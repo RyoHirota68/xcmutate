@@ -111,6 +111,10 @@ public enum Instrumenter {
     /// - Recording (only when `XCMUTATE_TRACE` is set): the first time a switch is evaluated,
     ///   one line is appended: `R <ID>` (reached) or `A <ID>` (evaluated as active). Written only once per ID.
     ///   When not recording, the extra cost is a single nil check of a `static let` determined at startup
+    /// - Recording per test (`XCMUTATE_TRACE_TESTS` as well): stderr goes into the trace, and a switch is recorded again
+    ///   after something other than reach records was appended, that is, after a test boundary. Every mutated file has
+    ///   a helper of its own that appends to the same file, so records that other helpers wrote do not count as a boundary
+    ///   (the trace is opened for reading as well, `O_RDWR | O_APPEND`, to look at what was appended)
     public static func helperSource(importFoundation: Bool = false, names: EnvironmentNames = EnvironmentNames()) -> String {
         let p = helperTypeName
         let lines = [
@@ -125,6 +129,7 @@ public enum Instrumenter {
             "@_silgen_name(\"dup2\") nonisolated fileprivate func \(p)Dup2(_ from: Int32, _ to: Int32) -> Int32",
             "@_silgen_name(\"lseek\") nonisolated fileprivate func \(p)Lseek(_ fd: Int32, _ offset: Int64, _ whence: Int32) -> Int64",
             "@_silgen_name(\"write\") nonisolated fileprivate func \(p)Write(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int",
+            "@_silgen_name(\"pread\") nonisolated fileprivate func \(p)Pread(_ fd: Int32, _ buffer: UnsafeMutableRawPointer, _ count: Int, _ offset: Int64) -> Int",
             "@_silgen_name(\"mmap\") nonisolated fileprivate func \(p)Mmap(_ address: UnsafeMutableRawPointer?, _ length: Int, _ protection: Int32, _ flags: Int32, _ fd: Int32, _ offset: Int64) -> UnsafeMutableRawPointer?",
             "nonisolated fileprivate enum \(p) {",
             "    static let shared: \(p)Shared? = \(p)Getenv(\"\(names.shared)\").flatMap { \(p)Shared(path: String(cString: $0)) }",
@@ -169,7 +174,7 @@ public enum Instrumenter {
             "        lock = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)",
             "        lock.initialize(to: 0)",
             "        if \(p)Getenv(\"\(names.testTrace)\") != nil {",
-            "            descriptor = \(p)Open(path, 9)",
+            "            descriptor = \(p)Open(path, 10)",
             "            if descriptor >= 0 { _ = \(p)Dup2(descriptor, 2) }",
             "        }",
             "    }",
@@ -177,7 +182,8 @@ public enum Instrumenter {
             "        \(p)Lock(lock)",
             "        defer { \(p)Unlock(lock) }",
             "        if descriptor >= 0 {",
-            "            if \(p)Lseek(descriptor, 0, 2) != size { seen.removeAll(keepingCapacity: true) }",
+            "            let end = \(p)Lseek(descriptor, 0, 2)",
+            "            if end != size, !onlyRecords(from: size, to: end) { seen.removeAll(keepingCapacity: true) }",
             "            if seen.insert(id).inserted {",
             "                let line = \"\\n\(testTraceMarker) R \" + String(id) + \"\\n\"",
             "                _ = line.withCString { \(p)Write(descriptor, $0, line.utf8.count) }",
@@ -188,6 +194,20 @@ public enum Instrumenter {
             "        guard seen.insert(id).inserted else { return }",
             "        _ = \(p)Fputs((active ? \"A \" : \"R \") + String(id) + \"\\n\", file)",
             "        _ = \(p)Fflush(file)",
+            "    }",
+            "    private func onlyRecords(from start: Int64, to end: Int64) -> Bool {",
+            "        guard start >= 0, end > start, end - start <= 65536 else { return false }",
+            "        let count = Int(end - start)",
+            "        let bytes = [UInt8](unsafeUninitializedCapacity: count) { buffer, initialized in",
+            "            let read = \(p)Pread(descriptor, buffer.baseAddress!, count, start)",
+            "            initialized = read > 0 ? read : 0",
+            "        }",
+            "        guard bytes.count == count else { return false }",
+            "        let prefix = Array(\"\(testTraceMarker) R \".utf8)",
+            "        for line in bytes.split(separator: 10) {",
+            "            guard line.count > prefix.count, line.starts(with: prefix), line.dropFirst(prefix.count).allSatisfy({ $0 >= 48 && $0 <= 57 }) else { return false }",
+            "        }",
+            "        return true",
             "    }",
             "}",
             "",

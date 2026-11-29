@@ -4,6 +4,12 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 <!-- Releasing: replace "Unreleased" in the heading of the version being released with the date of the tag (YYYY-MM-DD). New work goes into a "## [Unreleased]" section above the latest version. -->
 
+## [Unreleased]
+
+### Fixed
+
+- `--select-tests reach` with more than one mutated file: the baseline could run for hours and write a trace of gigabytes. Every mutated file has a helper of its own, and each took the records that the helpers of other files appended to the trace for a test boundary, so it recorded its switches again; two files whose code runs in turn wrote a record at every evaluation (a test of 0.001 s did not end within five minutes, with a trace of 1.4 GB). A helper now records a switch again only when something other than reach records was appended since it last looked. When it cannot tell (more than 64 KiB was appended, or the read fails), it records again as before, so a record is never missing.
+
 ## [0.15.0] - 2026-11-28
 
 ### Added
