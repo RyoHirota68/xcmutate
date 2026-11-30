@@ -103,15 +103,23 @@ public enum SimulatorCheck {
         return nil
     }
 
-    /// The warning for a simulator that is not booted; `nil` when it is booted.
-    public static func warning(for device: Device) -> String? {
+    /// The warning for a simulator that is not booted; `nil` when it is booted. `source`: where the destination came
+    /// from (`RunSession.source(of:settings:)`); when it came from the config file, the warning says so and how to
+    /// give another destination (on GitHub Actions: the action's input, which boots the simulator it names).
+    public static func warning(for device: Device, source: String = "the command line", githubActions: Bool = false) -> String? {
         guard !device.isBooted else { return nil }
-        return """
+        var text = """
         warning: the simulator \(device.name) (\(device.udid)) is not booted (state: \(device.state)). \
         xcodebuild boots a simulator that is not running for each test run and shuts it down again afterwards, \
         so every mutant pays for a boot and the run becomes several times slower. Boot it first and leave it running: \
         xcrun simctl boot \(device.udid)
         """
+        if DestinationAdvice.isFromFile(source) {
+            text += "\n  The destination came from \(source). " + (githubActions
+                ? "On GitHub Actions, write it in the input destination of the action (destination: platform=iOS Simulator,name=\(device.name)): the action boots the simulator it names, and the input wins over the file."
+                : "--destination on the command line wins over the file.")
+        }
+        return text
     }
 
     /// The platform that a destination builds for, or nil when it cannot be told: `platform=macOS`,
@@ -148,11 +156,36 @@ public enum SimulatorCheck {
     }
 
     /// Reads the simulator list and returns the warning, if any. Any failure (no `simctl`, a timeout) means no warning.
-    public static func warning(forDestination destination: String) -> String? {
+    public static func warning(forDestination destination: String, source: String = "the command line",
+                               githubActions: Bool = DestinationAdvice.onGitHubActions) -> String? {
         let fields = fields(ofDestination: destination)
         guard fields["id"] != nil || fields["name"] != nil else { return nil }
         guard let result = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "list", "devices", "-j"], timeout: 60), result.status == 0,
               let device = device(forDestination: destination, simctlJSON: Data(result.output.utf8)) else { return nil }
-        return warning(for: device)
+        return warning(for: device, source: source, githubActions: githubActions)
+    }
+}
+
+/// What to tell someone whose destination does not work: where it came from and how to give another one.
+public enum DestinationAdvice {
+    /// The run was started by the GitHub Action of this tool (its step sets `XCMUTATE_GITHUB_ACTION`), whose input
+    /// `destination` the messages can then name. A workflow that runs the tool itself gets the advice for the command line.
+    public static var onGitHubActions: Bool { ProcessInfo.processInfo.environment[ToolNaming.environmentPrefix + "GITHUB_ACTION"] == "1" }
+
+    /// Whether `source` (`RunSession.source(of:settings:)`) names the config file.
+    static func isFromFile(_ source: String) -> Bool {
+        source.hasPrefix("--profile ") || source.hasPrefix("`run` in ")
+    }
+
+    /// How to give another destination, for where the destination came from and where the run is.
+    static func howToChange(source: String, githubActions: Bool) -> String {
+        let device = "'platform=iOS Simulator,name=<device name>'"
+        if isFromFile(source) {
+            if githubActions {
+                return "It came from \(source), which names a simulator of the Mac where the file was written. On GitHub Actions, write the simulator of the runner in the input destination of the action (destination: platform=iOS Simulator,name=<device name>): the action boots it, and the input wins over the file. A step with `xcrun simctl list devices available` lists the simulators of the runner."
+            }
+            return "It came from \(source). Pass --destination \(device) (the command line wins over the file), or change the destination in the file. `xcrun simctl list devices available` lists the simulators of this Mac."
+        }
+        return "Name a simulator by its device name, for example 'platform=iOS Simulator,name=iPhone 17 Pro' (add ',OS=<version>' to choose a runtime). `xcrun simctl list devices available` lists the simulators of this Mac."
     }
 }

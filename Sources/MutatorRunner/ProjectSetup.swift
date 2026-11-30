@@ -225,7 +225,7 @@ public enum ProjectSetup {
                 nightlyWhy["workers"] = "one simulator: the privacy settings of the simulator could not be given to the worker simulators that more workers would create (\(problem)), and a permission dialog there stops shared processes and fails tests"
             } else if workers > 1 {
                 nightly["workers"] = workers
-                nightlyWhy["workers"] = "\(workers) simulators at once (\(facts.cores) cores, \(facts.memoryGB) GB: one per four cores and eight GB, at most four)"
+                nightlyWhy["workers"] = "\(workers) simulators at once: the value for this Mac (\(facts.cores) cores, \(facts.memoryGB) GB: one per four cores and eight GB, at most four); set it for the machine that runs the nightly job"
                 // Putting the simulator back works with one worker only; for many mutants the workers save more
                 if nightly["confirmKills"] != nil {
                     nightly["confirmKills"] = nil
@@ -318,11 +318,17 @@ public enum ProjectSetup {
     }
 
     /// The comment lines at the top of the file that init writes (and replaces when it writes again).
-    static var header: String {
-        [
+    /// The comment lines at the top of the file that init writes (and replaces when it writes again). The line about
+    /// the destination only when it is a simulator: `platform=macOS` works on every Mac.
+    static func header(simulator: Bool) -> String {
+        var lines = [
             "# The config file of \(ToolInfo.name). The run options (run, profiles): \(ConfigFile.runOptionsDocumentation)",
             "# The other keys (exclude, operators, ...): \(ConfigFile.keysDocumentation)",
-        ].joined(separator: "\n")
+        ]
+        if simulator {
+            lines.append("# The destination names a simulator of the Mac where init ran. On CI or another Mac, give the destination there: --destination, or the input destination of the GitHub Action (which boots the simulator), wins over this file.")
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// `text` without what an earlier init wrote besides `run` and `profiles`: its header lines and its paragraph
@@ -333,7 +339,8 @@ public enum ProjectSetup {
         var index = 0
         while index < lines.count {
             let line = lines[index]
-            if line.hasPrefix("# The config file of \(ToolInfo.name).") || line.hasPrefix("# The other keys (exclude, operators, ...):") {
+            if line.hasPrefix("# The config file of \(ToolInfo.name).") || line.hasPrefix("# The other keys (exclude, operators, ...):")
+                || line.hasPrefix("# The destination names a simulator of the Mac where init ran.") {
                 index += 1
             } else if line.hasPrefix("# Written by \(ToolInfo.name) init ") {
                 index += 1
@@ -351,7 +358,8 @@ public enum ProjectSetup {
     /// and what an earlier init wrote around them are replaced). `carried`: keys of a JSON file of an earlier version,
     /// written after them; `notes`: its explanations (`_` keys), as comments above those keys.
     static func yamlDocument(_ recommendation: Recommendation, existingText: String?, carried: [String: Any], notes: [String] = []) -> String {
-        var parts = [header]
+        let destination = recommendation.run["destination"] as? String ?? ""
+        var parts = [header(simulator: !destination.isEmpty && !destination.contains("platform=macOS"))]
         if let existingText {
             let kept = removingInitComments(ConfigFile.removingTopLevel(["run", "profiles"], from: existingText)).trimmingCharacters(in: .newlines)
             if !kept.isEmpty { parts.append(kept) }

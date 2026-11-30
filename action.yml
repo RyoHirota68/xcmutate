@@ -2,7 +2,7 @@
 #
 #   - uses: actions/checkout@v5
 #     with: { fetch-depth: 0 }
-#   - uses: RyoHirota68/xcmutate@v0.15.0
+#   - uses: RyoHirota68/xcmutate@v0.15.1
 #     with:
 #       workspace: App.xcworkspace
 #       scheme: App
@@ -35,8 +35,11 @@ inputs:
   destination:
     description: >-
       xcodebuild destination. For an iOS simulator give "platform=iOS Simulator,name=<device name>" or "id=<UDID>":
-      the action looks up the device, boots it and passes "id=<UDID>" to the tool.
-    default: platform=macOS
+      the action looks up the device, boots it and passes "id=<UDID>" to the tool. Empty: platform=macOS; with a profile,
+      the destination of the config file if it has one (not booted by the action; a warning says what to write for
+      a simulator), else platform=macOS. With --destination in args, that one (the action adds no
+      destination and boots nothing). The input wins over the destination of the file.
+    default: ""
   simulator-permissions:
     description: >-
       Permissions to grant on the simulator before the run, one per line as "<service> <bundle id>" (the services
@@ -70,7 +73,7 @@ inputs:
     description: "true: fail (exit code 3) when a mutant is not detected."
     default: "false"
   profile:
-    description: "A profile of the config file xcmutate.yml (--profile): its run options, under the inputs given here."
+    description: "A profile of the config file xcmutate.yml (--profile): its run options, under the inputs given here. Without the input destination, the destination of the config file is used if it has one (a warning says so)."
     default: ""
   stop-when-gate-decided:
     description: "true: stop as soon as the result of the gates (fail-on-survived, fail-under, baseline-report) can no longer change (--stop-when-gate-decided). The report covers the mutants that were run."
@@ -88,7 +91,7 @@ inputs:
     default: ""
   version:
     description: >-
-      Version of the tool: a release such as 0.15.0 (its binary is downloaded), or "source" (built from the
+      Version of the tool: a release such as 0.15.1 (its binary is downloaded), or "source" (built from the
       sources of the action's own ref and cached). Empty: the release of the action's ref when that is a tag
       v<version>, the sources otherwise.
     default: ""
@@ -128,6 +131,16 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Check the inputs
+      id: inputs
+      shell: bash
+      env:
+        INPUT_PROFILE: ${{ inputs.profile }}
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_DESTINATION: ${{ inputs.destination }}
+        INPUT_SIMULATOR_PERMISSIONS: ${{ inputs.simulator-permissions }}
+      run: '"${{ github.action_path }}/action/check-inputs.sh"'
+
     - name: Decide the version of xcmutate
       id: tool
       shell: bash
@@ -160,6 +173,7 @@ runs:
       shell: bash
       env:
         INPUT_DESTINATION: ${{ inputs.destination }}
+        DESTINATION_MODE: ${{ steps.inputs.outputs.destination-mode }}
         INPUT_SIMULATOR_PERMISSIONS: ${{ inputs.simulator-permissions }}
       run: '"${{ github.action_path }}/action/destination.sh"'
 
@@ -172,6 +186,7 @@ runs:
         INPUT_PACKAGE: ${{ inputs.package }}
         INPUT_SCHEME: ${{ inputs.scheme }}
         INPUT_DESTINATION: ${{ steps.destination.outputs.destination }}
+        DESTINATION_MODE: ${{ steps.inputs.outputs.destination-mode }}
         INPUT_SINCE: ${{ inputs.since }}
         INPUT_FILES: ${{ inputs.files }}
         INPUT_SELECT_TESTS: ${{ inputs.select-tests }}

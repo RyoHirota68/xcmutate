@@ -18,7 +18,7 @@ xcmutate is a mutation testing tool for Swift and Xcode projects. It changes you
 
 It works with XCTest and Swift Testing, on macOS and iOS simulators. UI tests are not supported ([What you need](#what-you-need)).
 
-> This is an early version (0.15.0; the first release was 0.13.0). Options and report formats may still change before 1.0.
+> This is an early version (0.15.1; the first release was 0.13.0). Options and report formats may still change before 1.0.
 
 ## What code coverage does not show
 
@@ -67,11 +67,11 @@ brew install RyoHirota68/tap/xcmutate
 `xcmutate init` tries the project and writes the options for later runs into a config file. For an app, boot a simulator first and leave it running; for a Swift package, run `xcmutate init` alone in the package directory. Add `--scheme <name>` when the project has more than one scheme.
 
 ```bash
-xcrun simctl boot <SIMULATOR-UDID>    # the UDID from xcrun simctl list devices
-xcmutate init --destination 'id=<SIMULATOR-UDID>'
+xcrun simctl boot "iPhone 17 Pro"    # a simulator from xcrun simctl list devices available
+xcmutate init --destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-`init` finds the workspace, project or package, its scheme and its unit-test targets. It then runs a sample of mutants (10 by default) twice, in the default mode and in the faster modes, and writes `xcmutate.yml` with a `run` object and the profiles `pr` and `nightly`, each choice with its reason as a comment. A faster mode goes into a profile only when it gave the same verdicts as the default mode and took less time per mutant. `init` builds the project at least three times and runs the tests for each mutant of the sample, so on a large app it takes several minutes or more. [docs/usage.md](docs/usage.md#init) describes what it writes and when it refuses to overwrite a file.
+`init` finds the workspace, project or package, its scheme and its unit-test targets. It then runs a sample of mutants (10 by default) twice, in the default mode and in the faster modes, and writes `xcmutate.yml` with a `run` object and the profiles `pr` and `nightly`, each choice with its reason as a comment. A faster mode goes into a profile only when it gave the same verdicts as the default mode and took less time per mutant. `init` builds the project at least three times and runs the tests for each mutant of the sample, so on a large app it takes several minutes or more. The file names the simulator of this Mac; on CI, give the destination of the runner there (`destination` of the GitHub Action, [docs/ci.md](docs/ci.md)). [docs/usage.md](docs/usage.md#init) describes what it writes and when it refuses to overwrite a file.
 
 Then, on a branch:
 
@@ -82,7 +82,7 @@ xcmutate run --profile pr
 The `pr` profile mutates the lines changed since the default branch (`origin/main`, for example, when `init` found one). On a branch that added the package above, the report ends like this:
 
 ```
-xcmutate 0.15.0: 2 mutants (scope: diff)
+xcmutate 0.15.1: 2 mutants (scope: diff)
   Killed 1, Survived 1
   …
 Survived / not reached:
@@ -103,9 +103,9 @@ xcmutate run --package . --scheme <scheme> --destination 'platform=macOS'
 For an app on an iOS simulator, boot the simulator first and leave it running; otherwise every mutant boots it again, which is several times slower. `--since origin/main` mutates only the lines you changed:
 
 ```bash
-xcrun simctl boot <SIMULATOR-UDID>
+xcrun simctl boot "iPhone 17 Pro"
 xcmutate run --since origin/main --workspace App.xcworkspace --scheme App \
-  --destination 'id=<SIMULATOR-UDID>' --only-testing AppTests
+  --destination 'platform=iOS Simulator,name=iPhone 17 Pro' --only-testing AppTests
 ```
 
 The copy leaves out files that git ignores. If the build needs some of them, such as `Pods`, a local `.xcconfig` or a generated Xcode project, create them in the copy with `--prepare`, for example `--prepare 'xcodegen generate'` ([docs/usage.md](docs/usage.md#when-the-build-cannot-find-a-file)).

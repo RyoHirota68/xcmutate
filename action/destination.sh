@@ -8,9 +8,17 @@
 # (camera, notifications, location, …) with a dialog over the app, the tests wait behind it whatever the mutant,
 # and the tool gives the destination up after a few mutants.
 #
-# Environment: INPUT_DESTINATION, INPUT_SIMULATOR_PERMISSIONS. Output (to $GITHUB_OUTPUT): destination.
+# Environment: INPUT_DESTINATION, DESTINATION_MODE (check-inputs.sh), INPUT_SIMULATOR_PERMISSIONS. Output (to
+# $GITHUB_OUTPUT): destination (empty when the destination of the profile is used).
 set -euo pipefail
 
+# The destination of the config file, or one among the further arguments (check-inputs.sh): nothing to look up or
+# boot here
+if [[ -z "${INPUT_DESTINATION:-}" && ( "${DESTINATION_MODE:-}" == "profile" || "${DESTINATION_MODE:-}" == "args" ) ]]; then
+  echo "destination=" >>"$GITHUB_OUTPUT"
+  echo "destination: $([[ "$DESTINATION_MODE" == profile ]] && echo "the one of the config file (not booted by the action), else platform=macOS" || echo "the one in args (not booted by the action)")"
+  exit 0
+fi
 DESTINATION="${INPUT_DESTINATION:-platform=macOS}"
 field() { echo "$DESTINATION" | tr ',' '\n' | sed -n "s/^ *$1=//p" | head -1; }
 UDID="$(field id)"

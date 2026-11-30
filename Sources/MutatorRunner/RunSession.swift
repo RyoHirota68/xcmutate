@@ -265,7 +265,7 @@ public final class RunSession {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         // A simulator that is not booted is booted and shut down by xcodebuild for every test run. Only warn; never boot it here.
-        if let message = SimulatorCheck.warning(forDestination: config.xcode.destination) { progress(message) }
+        if let message = SimulatorCheck.warning(forDestination: config.xcode.destination, source: Self.source(of: "destination", settings: config.settings)) { progress(message) }
 
         // 1. Generation (only reads the sources in the user's working tree; does not rewrite them)
         var start = Date()
@@ -508,7 +508,10 @@ public final class RunSession {
             }
             // No compiler error at all (a failure in a script phase, linking, signing, etc.): not caused by a mutant
             if CompilerDiagnostic.errors(inLog: text).isEmpty {
-                throw RunError.stage("build", Self.buildFailureWithoutCompilerErrors(log: text) + missingFileHint(inLog: text), log: log.path)
+                throw RunError.stage("build", Self.buildFailureWithoutCompilerErrors(log: text, destination: config.xcode.destination,
+                                                                                    destinationSource: Self.source(of: "destination", settings: config.settings),
+                                                                                    githubActions: DestinationAdvice.onGitHubActions)
+                                     + missingFileHint(inLog: text), log: log.path)
             }
             // The diagnostics point neither at a mutant's line nor at a declaration containing a mutant (inside a macro expansion, another file, etc.): bisect to find them one by one
             let suspects = analysis.suspects.isEmpty ? active : analysis.suspects
@@ -1196,10 +1199,23 @@ public final class RunSession {
         return "\(total)s"
     }
 
+    /// Where the value of a run option came from, for a message: the command line, the profile or the `run` object of
+    /// the config file (`RunReport.Settings`).
+    static func source(of key: String, settings: RunReport.Settings?) -> String {
+        let file = settings?.file.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "the config file"
+        if let setting = settings?.fromFile[key] {
+            if setting.source == RunProfile.actionDefaultSource { return setting.source }
+            return setting.source == "config" ? "`run` in \(file)" : "--\(setting.source) in \(file)"
+        }
+        if settings?.overriddenByCommandLine.contains(key) == true { return "the command line, which replaced the value in \(file)" }
+        return "the command line"
+    }
+
     /// The message for a build that failed without a compiler error: what `xcodebuild` itself said, and, where the
     /// cause is a known one, what to do about it. (A guess such as "a script phase, linking or signing?" in place of
     /// the error line that is in the log sends the reader the wrong way.)
-    static func buildFailureWithoutCompilerErrors(log: String) -> String {
+    static func buildFailureWithoutCompilerErrors(log: String, destination: String = "", destinationSource: String = "the command line",
+                                                  githubActions: Bool = false) -> String {
         let lines = log.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         var errors: [String] = []
         for line in lines where line.hasPrefix("xcodebuild: error:") || line.hasPrefix("error:") || line.contains(": error: ") {
@@ -1217,7 +1233,8 @@ public final class RunSession {
         } else if all.contains("requires a development team") || all.contains("No profiles for") || all.contains("Signing for") || all.contains("Code Signing Error") {
             hint = "\n  Code signing failed. For simulator and macOS test runs, --build-arg=CODE_SIGNING_ALLOWED=NO usually avoids it."
         } else if all.contains("Unable to find a destination matching") || all.contains("Unable to find a device matching") {
-            hint = "\n  Check --destination (for a simulator: 'id=<UDID>' from `xcrun simctl list devices`)."
+            let given = destination.isEmpty ? "The destination" : "The destination \(destination)"
+            hint = "\n  \(given) names no device that xcodebuild finds on this machine. " + DestinationAdvice.howToChange(source: destinationSource, githubActions: githubActions)
         }
         if errors.isEmpty {
             return "build-for-testing failed and the log names no error (a script phase, linking or signing may have failed); see the end of the log"

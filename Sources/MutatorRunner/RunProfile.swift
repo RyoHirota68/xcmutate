@@ -1,4 +1,5 @@
 import Foundation
+import MutatorCore
 
 /// The `run` options that the config file (`xcmutate.yml`) can hold, under `run` (for every run) and under `profiles.<name>`
 /// (with `run --profile <name>`). This table is the one place where a key of the file and a command-line option are
@@ -68,6 +69,24 @@ public enum RunProfile {
     static let weakeningValues: [String: Set<String>] = [
         "confirmKills": [KillConfirmation.none.rawValue],
     ]
+
+    /// The source of a destination that came from neither the command line nor the file: the default of the GitHub
+    /// Action (`actionDefaultDestinationVariable`).
+    public static let actionDefaultSource = "the default of the GitHub Action"
+    /// Set by the GitHub Action when it passes no destination (a profile and no input destination): the destination
+    /// to use when neither the command line nor the config file names one. Not a public option.
+    public static let actionDefaultDestinationVariable = ToolNaming.environmentPrefix + "ACTION_DEFAULT_DESTINATION"
+
+    /// `expansion` with the Action's default destination added, when the command line `given` and the file name none.
+    public static func withActionDefaultDestination(_ expansion: Expansion, given: [String], environment: [String: String]) -> Expansion {
+        guard let value = environment[actionDefaultDestinationVariable], !value.isEmpty, expansion.values["destination"] == nil,
+              !given.contains(where: { $0 == "--destination" || $0.hasPrefix("--destination=") }) else { return expansion }
+        var result = expansion
+        result.arguments += ["--destination", value]
+        result.values["destination"] = value
+        result.sources["destination"] = actionDefaultSource
+        return result
+    }
 
     /// The arguments for one value: `--option value`, or `--option=value` when the value starts with `-` (the
     /// parser would take `-quiet` for an option of its own; the help of `--build-arg` asks for this form).

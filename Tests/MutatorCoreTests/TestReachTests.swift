@@ -299,4 +299,53 @@ struct TestReachTests {
         #expect(reach.tests[big] == ["ATests/testOne", "BTests/testTwo"])
         #expect(reach.tests[small] == ["ATests/testOne", "BTests/testTwo"])
     }
+
+    /// When more than 64 KiB were appended since a helper last looked, it does not read them and records its switches
+    /// again, as it did before it could tell records from test boundaries: a record is never missing, and the worst case
+    /// is a duplicate. Two cases: a test boundary followed by a long log (the switch must be recorded for the new test),
+    /// and more than 64 KiB of lines that look like records of other helpers (recorded again although nothing but
+    /// records was appended).
+    @Test(.enabled(if: ExecutionOracleTests.available))
+    func moreThan64KiBSinceTheLastLookRecordsAgain() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-trace64-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let main = """
+        import Foundation
+        func isBig(_ x: Int) -> Bool { x > 10 }
+        func say(_ text: String) { FileHandle.standardError.write(Data((text + "\\n").utf8)) }
+        say("Test Case '-[M.ATests testOne]' started.")
+        _ = isBig(1)
+        say("Test Case '-[M.ATests testOne]' passed (0.001 seconds).")
+        say("Test Case '-[M.BTests testTwo]' started.")
+        say(String(repeating: "a line that the test logs\\n", count: 3000))
+        _ = isBig(2)
+        say("Test Case '-[M.BTests testTwo]' passed (0.001 seconds).")
+        say("Test Case '-[M.CTests testThree]' started.")
+        _ = isBig(3)
+        say(String(repeating: "\(Instrumenter.testTraceMarker) R 999999\\n", count: 4000))
+        _ = isBig(4)
+        say("Test Case '-[M.CTests testThree]' passed (0.001 seconds).")
+
+        """
+        let processor = FileProcessor(options: GeneratorOptions(operators: [.boundary]))
+        let instrumented = processor.process(source: main, file: "main.swift", firstID: 0)
+        expectValidInstrumentation(instrumented)
+        let mainFile = dir.appendingPathComponent("main.swift")
+        try instrumented.instrumented.write(to: mainFile, atomically: true, encoding: .utf8)
+        let exe = dir.appendingPathComponent("main").path
+        let compile = try #require(runProcess("/usr/bin/xcrun", ["swiftc", "-swift-version", "6", "-warnings-as-errors", "-o", exe, mainFile.path]))
+        try #require(compile.status == 0, "\(compile.output)")
+        let trace = dir.appendingPathComponent("tests.trace").path
+        let run = try #require(runProcess(exe, [], environment: [Instrumenter.traceEnvironmentVariable: trace, Instrumenter.testTraceEnvironmentVariable: "1"]))
+        #expect(run.status == 0)
+        let text = try String(contentsOfFile: trace, encoding: .utf8)
+        let big = try #require(instrumented.mutants.first).id
+        // The long log after the boundary of testTwo: the switch is recorded for testTwo
+        #expect(TestReach.parse(text).tests[big] == ["ATests/testOne", "BTests/testTwo", "CTests/testThree"])
+        // In testThree, more than 64 KiB of record lines between two evaluations: recorded twice
+        let third = try #require(text.range(of: "Test Case '-[M.CTests testThree]' started."))
+        let records = text[third.upperBound...].split(separator: "\n").filter { $0 == "\(Instrumenter.testTraceMarker) R \(big)" }
+        #expect(records.count == 2)
+    }
 }

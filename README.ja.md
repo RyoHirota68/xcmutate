@@ -18,7 +18,7 @@ xcmutate は、Swift / Xcode プロジェクト向けのミューテーション
 
 XCTest と Swift Testing に対応し、テストは macOS 上か iOS シミュレータ上で実行します。UI テストには対応していません（[必要なもの](#必要なもの)）。
 
-> これは初期の版です（0.15.0。最初のリリースは 0.13.0）。オプションやレポートの形式は、1.0 までに変わることがあります。
+> これは初期の版です（0.15.1。最初のリリースは 0.13.0）。オプションやレポートの形式は、1.0 までに変わることがあります。
 
 ## コードカバレッジでは分からないこと
 
@@ -69,11 +69,11 @@ brew install RyoHirota68/tap/xcmutate
 `xcmutate init` はプロジェクトを試し、以降の実行で使うオプションを設定ファイルに書きます。アプリの場合は、先にシミュレータを起動して、起動したままにしておきます。Swift パッケージの場合は、パッケージのディレクトリで `xcmutate init` だけを実行します。スキームが複数あるプロジェクトでは `--scheme <名前>` を付けます。
 
 ```bash
-xcrun simctl boot <SIMULATOR-UDID>    # UDID は xcrun simctl list devices で分かる
-xcmutate init --destination 'id=<SIMULATOR-UDID>'
+xcrun simctl boot "iPhone 17 Pro"    # シミュレータは xcrun simctl list devices available で分かる
+xcmutate init --destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-`init` は、ワークスペース・プロジェクト・パッケージと、そのスキーム、ユニットテストのターゲットを見つけます。続けて少数のミュータント（既定は 10 個）を、既定の方式と速い方式の 2 通りで試し、`run` と、プロファイル `pr`・`nightly` を `xcmutate.yml` に書きます。それぞれの選択の理由はコメントとして書かれます。速い方式は、既定の方式と同じ判定を出し、ミュータント1個あたりの時間が短かったときだけプロファイルに入ります。`init` はプロジェクトを少なくとも 3 回ビルドし、試すミュータントごとにテストを実行するので、大きなアプリでは数分以上かかります。何を書くか、どんなときにファイルを上書きしないかは [docs/usage.md](docs/usage.md#init) にあります。
+`init` は、ワークスペース・プロジェクト・パッケージと、そのスキーム、ユニットテストのターゲットを見つけます。続けて少数のミュータント（既定は 10 個）を、既定の方式と速い方式の 2 通りで試し、`run` と、プロファイル `pr`・`nightly` を `xcmutate.yml` に書きます。それぞれの選択の理由はコメントとして書かれます。速い方式は、既定の方式と同じ判定を出し、ミュータント1個あたりの時間が短かったときだけプロファイルに入ります。`init` はプロジェクトを少なくとも 3 回ビルドし、試すミュータントごとにテストを実行するので、大きなアプリでは数分以上かかります。ファイルにはこの Mac のシミュレータが書かれるので、CI では実行するマシンの destination を指定します（GitHub Action の `destination`。[docs/ci.md](docs/ci.md)）。何を書くか、どんなときにファイルを上書きしないかは [docs/usage.md](docs/usage.md#init) にあります。
 
 あとは、ブランチで次を実行します。
 
@@ -84,7 +84,7 @@ xcmutate run --profile pr
 `pr` プロファイルは、既定のブランチ（`init` が見つけた場合。たとえば `origin/main`）から変更した行を対象にします。上のパッケージを追加したブランチでは、レポートの最後は次のようになります。
 
 ```
-xcmutate 0.15.0: 2 mutants (scope: diff)
+xcmutate 0.15.1: 2 mutants (scope: diff)
   Killed 1, Survived 1
   …
 Survived / not reached:
@@ -105,9 +105,9 @@ xcmutate run --package . --scheme <scheme> --destination 'platform=macOS'
 iOS シミュレータ上のアプリでは、先にシミュレータを起動して、起動したままにしておきます。起動していないとミュータント1個ごとに起動し直すので、数倍遅くなります。`--since origin/main` で、変更した行だけを対象にします。
 
 ```bash
-xcrun simctl boot <SIMULATOR-UDID>
+xcrun simctl boot "iPhone 17 Pro"
 xcmutate run --since origin/main --workspace App.xcworkspace --scheme App \
-  --destination 'id=<SIMULATOR-UDID>' --only-testing AppTests
+  --destination 'platform=iOS Simulator,name=iPhone 17 Pro' --only-testing AppTests
 ```
 
 複製には、git が無視するファイルは入りません。git が無視するファイル（`Pods`・手元の `.xcconfig`・生成した Xcode プロジェクトなど）がビルドに要る場合は、`--prepare` で複製の中に作ります。たとえば `--prepare 'xcodegen generate'` です（[docs/usage.md](docs/usage.md#when-the-build-cannot-find-a-file)）。

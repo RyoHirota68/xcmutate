@@ -110,6 +110,23 @@ struct RunnerTests {
         }
         let packages = RunSession.buildFailureWithoutCompilerErrors(log: "xcodebuild: error: Could not resolve package dependencies:\n  Authentication failed\n")
         #expect(packages.contains("--package-cache"))
+        // A destination that names no device here: which one, where it came from, and how to name a simulator
+        let log = "xcodebuild: error: Unable to find a destination matching the provided destination specifier:\n\t\t{ platform:iOS Simulator, OS:27.2, name:iPhone Duo }\n"
+        let destination = RunSession.buildFailureWithoutCompilerErrors(log: log, destination: "platform=iOS Simulator,name=iPhone Duo,OS=27.2", destinationSource: "--profile pr in xcmutate.yml")
+        #expect(destination.contains("The destination platform=iOS Simulator,name=iPhone Duo,OS=27.2 names no device that xcodebuild finds on this machine. It came from --profile pr in xcmutate.yml."))
+        #expect(destination.contains("Pass --destination 'platform=iOS Simulator,name=<device name>'") && destination.contains("change the destination in the file"))
+        #expect(destination.contains("xcrun simctl list devices available") && !destination.contains("id=<UDID>") && !destination.contains("GitHub"))
+        // From the action, the input of the action is named
+        let action = RunSession.buildFailureWithoutCompilerErrors(log: log, destination: "platform=iOS Simulator,name=iPhone Duo,OS=27.2", destinationSource: "--profile pr in xcmutate.yml", githubActions: true)
+        #expect(action.contains("On GitHub Actions, write the simulator of the runner in the input destination of the action (destination: platform=iOS Simulator,name=<device name>): the action boots it"))
+        // Given on the command line: how to name a simulator
+        let typed = RunSession.buildFailureWithoutCompilerErrors(log: log, destination: "platform=iOS Simulator,name=Nope", destinationSource: "the command line", githubActions: true)
+        #expect(typed.contains("Name a simulator by its device name, for example 'platform=iOS Simulator,name=iPhone 17 Pro'") && !typed.contains("It came from"))
+        typealias Setting = RunReport.Settings.Setting
+        #expect(RunSession.source(of: "destination", settings: nil) == "the command line")
+        #expect(RunSession.source(of: "destination", settings: .init(file: "/r/xcmutate.yml", profile: "pr", fromFile: ["destination": Setting(value: "x", source: "profile pr")], overriddenByCommandLine: [])) == "--profile pr in xcmutate.yml")
+        #expect(RunSession.source(of: "destination", settings: .init(file: "/r/xcmutate.yml", profile: nil, fromFile: ["destination": Setting(value: "x", source: "config")], overriddenByCommandLine: [])) == "`run` in xcmutate.yml")
+        #expect(RunSession.source(of: "destination", settings: .init(file: "/r/xcmutate.yml", profile: "pr", fromFile: [:], overriddenByCommandLine: ["destination"])) == "the command line, which replaced the value in xcmutate.yml")
         let unknown = RunSession.buildFailureWithoutCompilerErrors(log: "note: something\n** TEST BUILD FAILED **\n")
         #expect(unknown.contains("the log names no error"))
     }

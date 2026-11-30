@@ -47,5 +47,10 @@ struct SimulatorCheckTests {
         #expect(message.hasSuffix("xcrun simctl boot AAAAAAAA-0000-0000-0000-000000000001"))
         let booted = try #require(SimulatorCheck.device(forDestination: "id=AAAAAAAA-0000-0000-0000-000000000002", simctlJSON: Self.json))
         #expect(SimulatorCheck.warning(for: booted) == nil)
+        // A destination from the config file: where it came from, and on GitHub Actions the input that boots it
+        let fromFile = try #require(SimulatorCheck.warning(for: shutdown, source: "--profile pr in xcmutate.yml", githubActions: true))
+        #expect(fromFile.contains("The destination came from --profile pr in xcmutate.yml. On GitHub Actions, write it in the input destination of the action (destination: platform=iOS Simulator,name=\(shutdown.name)): the action boots the simulator it names"))
+        let local = try #require(SimulatorCheck.warning(for: shutdown, source: "`run` in xcmutate.yml", githubActions: false))
+        #expect(local.contains("--destination on the command line wins over the file") && !local.contains("GitHub"))
     }
 }

@@ -82,7 +82,7 @@ There is no `--since` here, so every line of the package is mutated. On a real p
 While it runs, the tool prints its progress to standard error: the baseline, a line that starts with `timeouts:` (the limits after which a run is stopped, taken from the baseline), and one line per mutant. The report follows on standard output:
 
 ```
-xcmutate 0.15.0: 2 mutants (scope: all)
+xcmutate 0.15.1: 2 mutants (scope: all)
   Killed 1, Survived 1
   mutation score: 50.0% (detected / (detected + survived + not reached))
   among reached:  50.0% (detected / (detected + survived))
@@ -116,7 +116,7 @@ xcmutate run --package . --scheme Shop --destination 'platform=macOS' \
 ```
 
 ```
-xcmutate 0.15.0: 1 mutant (scope: only)
+xcmutate 0.15.1: 1 mutant (scope: only)
   Killed 1
 ```
 
@@ -226,7 +226,7 @@ xcmutate run --package . --scheme PriceKit --destination 'platform=macOS'
 The report:
 
 ```
-xcmutate 0.15.0: 11 mutants (scope: all)
+xcmutate 0.15.1: 11 mutants (scope: all)
   Killed 4, Survived 3, NotReached 4
   mutation score: 36.4% (detected / (detected + survived + not reached))
   among reached:  57.1% (detected / (detected + survived))
@@ -292,7 +292,7 @@ xcmutate run --package . --scheme PriceKit --destination 'platform=macOS' \
 ```
 
 ```
-xcmutate 0.15.0: 1 mutant (scope: only)
+xcmutate 0.15.1: 1 mutant (scope: only)
   Killed 1
 ```
 
@@ -322,17 +322,19 @@ The loop is the same. Three things are different.
 
 First, mutate only your change. `--since origin/main` keeps the mutants on lines changed since the merge base with `origin/main`. Uncommitted changes count as changed.
 
-Second, name a booted simulator. The tool does not choose or boot a simulator for you.
+Second, name a booted simulator. The tool does not choose or boot a simulator for you. Name it by its device name (add `,OS=<version>` when several runtimes have a device of that name):
 
 ```bash
-xcrun simctl list devices           # choose a simulator and copy its UDID
-xcrun simctl boot <SIMULATOR-UDID>  # boot it and leave it running
+xcrun simctl list devices available   # the simulators of this Mac
+xcrun simctl boot "iPhone 17 Pro"     # boot it and leave it running
 
 xcmutate run --since origin/main \
   --workspace App.xcworkspace --scheme App \
-  --destination 'id=<SIMULATOR-UDID>' \
+  --destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
   --only-testing AppTests
 ```
+
+For an app that you will run often, `xcmutate init --destination 'platform=iOS Simulator,name=iPhone 17 Pro'` tries the faster modes and writes these options into `xcmutate.yml`; then `xcmutate run --profile pr` is the whole command ([usage.md](usage.md#init)).
 
 If the simulator is not running, `xcodebuild` boots it for every mutant and shuts it down again. That makes a run several times slower (about 26 s instead of 5 s per mutant in one measurement).
 

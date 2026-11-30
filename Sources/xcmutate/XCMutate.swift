@@ -71,6 +71,8 @@ extension XCMutate {
         let config = try configFile(given: value(of: "--config"), root: root, cwd: cwd)
         do {
             profileExpansion = try RunProfile.expand(configAt: config, profile: value(of: "--profile"), given: arguments)
+            // The GitHub Action passes no destination with a profile: platform=macOS when the file has none either
+            profileExpansion = RunProfile.withActionDefaultDestination(profileExpansion, given: arguments, environment: ProcessInfo.processInfo.environment)
         } catch let failure as RunProfile.Failure {
             throw ValidationError(failure.description)
         }

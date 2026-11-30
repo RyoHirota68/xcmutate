@@ -87,10 +87,42 @@ check bash -c "grep -q 'the cached executable is version $THIS, not 0.0.1' '$OUT
 mv "$OUT/tool/bin/xcmutate.first" "$OUT/tool/bin/xcmutate"
 export PATH="$OUT/tool/bin:$PATH"
 
+echo "== check-inputs.sh"
+inputs() {   # inputs <VAR=value...>: one run of check-inputs.sh; its output in $OUT/inputs.log, the mode in $OUT/inputs-output.txt
+  : >"$OUT/inputs-output.txt"
+  env INPUT_PROFILE= INPUT_ARGS= INPUT_DESTINATION= INPUT_SIMULATOR_PERMISSIONS= GITHUB_OUTPUT="$OUT/inputs-output.txt" "$@" "$REPO/action/check-inputs.sh" >"$OUT/inputs.log" 2>&1
+}
+mode() { sed -n 's/^destination-mode=//p' "$OUT/inputs-output.txt"; }
+inputs INPUT_PROFILE=pr
+CHECK="a profile without a destination: mode profile, a warning that says what is used (the file's destination, else platform=macOS), what to write for a simulator and how to list the runner's simulators"
+check bash -c "[ \"\$(sed -n 's/^destination-mode=//p' '$OUT/inputs-output.txt')\" = profile ] && grep -q '::warning::the input destination is empty, so the run uses the destination of the config file (in the profile pr, else in run)' '$OUT/inputs.log' && grep -q 'or platform=macOS when the file has none' '$OUT/inputs.log' && grep -q 'name=iPhone 16' '$OUT/inputs.log' && grep -q 'destination: platform=macOS' '$OUT/inputs.log' && grep -q 'xcrun simctl list devices available' '$OUT/inputs.log' && ! grep -q 'simulator-permissions' '$OUT/inputs.log'"
+inputs INPUT_ARGS=$'--max-mutants\n3\n--profile\n\nnightly'
+CHECK="--profile among the further arguments counts as a profile, also with an empty line before its value"
+check bash -c "[ \"\$(sed -n 's/^destination-mode=//p' '$OUT/inputs-output.txt')\" = profile ] && grep -q 'in the profile nightly' '$OUT/inputs.log'"
+inputs INPUT_PROFILE=pr INPUT_SIMULATOR_PERMISSIONS='photos dev.example.App'
+CHECK="simulator-permissions with the destination of the file: a warning that they are not granted"
+check grep -q "::warning::simulator-permissions are not granted" "$OUT/inputs.log"
+inputs INPUT_ARGS=$'--destination\nplatform=iOS Simulator,name=iPhone 16' INPUT_SIMULATOR_PERMISSIONS='photos dev.example.App'
+CHECK="--destination in args with simulator-permissions: a warning that they are not granted, naming args"
+check bash -c "[ \"\$(sed -n 's/^destination-mode=//p' '$OUT/inputs-output.txt')\" = args ] && grep -q '::warning::simulator-permissions are not granted.*--destination in args' '$OUT/inputs.log'"
+inputs INPUT_PROFILE=pr INPUT_ARGS=$'--destination=platform=macOS'
+CHECK="--destination among the further arguments: mode args, no warning"
+check bash -c "[ \"\$(sed -n 's/^destination-mode=//p' '$OUT/inputs-output.txt')\" = args ] && ! grep -q '::warning::' '$OUT/inputs.log'"
+inputs INPUT_PROFILE=pr INPUT_DESTINATION=platform=macOS
+CHECK="a profile with the input destination: mode input, no warning"
+check bash -c "[ \"\$(sed -n 's/^destination-mode=//p' '$OUT/inputs-output.txt')\" = input ] && ! grep -q '::warning::' '$OUT/inputs.log'"
+inputs
+CHECK="no profile and no destination: mode default, no warning"
+check bash -c "[ \"\$(sed -n 's/^destination-mode=//p' '$OUT/inputs-output.txt')\" = default ] && ! grep -q '::warning::' '$OUT/inputs.log'"
+
 echo "== destination.sh"
 INPUT_DESTINATION="platform=macOS" "$REPO/action/destination.sh" >/dev/null
 CHECK="a macOS destination is handed on as it is"
 check bash -c "[ '$(output destination)' = 'platform=macOS' ]"
+CHECK="with the destination of the config file or of args: nothing is booted, and the destination handed on is empty"
+check bash -c ": >'$GITHUB_OUTPUT'; INPUT_DESTINATION= DESTINATION_MODE=profile '$REPO/action/destination.sh' >/dev/null && grep -qx 'destination=' '$GITHUB_OUTPUT' && : >'$GITHUB_OUTPUT' && INPUT_DESTINATION= DESTINATION_MODE=args '$REPO/action/destination.sh' >/dev/null && grep -qx 'destination=' '$GITHUB_OUTPUT'"
+CHECK="without a profile, an empty destination is platform=macOS"
+check bash -c ": >'$GITHUB_OUTPUT'; INPUT_DESTINATION= DESTINATION_MODE=default '$REPO/action/destination.sh' >/dev/null && grep -qx 'destination=platform=macOS' '$GITHUB_OUTPUT'"
 CHECK="a simulator platform without a name or an id is an error"
 check bash -c "INPUT_DESTINATION='platform=iOS Simulator' '$REPO/action/destination.sh' 2>&1 | grep -q '::error::'"
 CHECK="a simulator name that no device has is an error"
@@ -132,6 +164,19 @@ echo "== run.sh: the same gate, stopped as soon as its result is decided"
 run_action decided INPUT_FAIL_ON_SURVIVED=true INPUT_STOP_WHEN_GATE_DECIDED=true INPUT_SINCE=none INPUT_FILES="Sources/Sample/Age.swift"
 CHECK="the gate's exit code (3); the report says that the gate's result was decided and lists what was not run"
 check bash -c "[ '$(output exit-code)' = 3 ] && /usr/bin/python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r[\"gateDecidedEarly\"] and r[\"gateDecision\"].startswith(\"fails: --fail-on-survived\") and any(w[\"kind\"] == \"gateDecided\" for w in r[\"warnings\"]) else 1)' '$OUT/reports-decided/mutation.json'"
+
+echo "== run.sh: a profile without the input destination (the profile's destination is used, no --destination)"
+printf 'profiles:\n  pr:\n    destination: platform=macOS\n    maxMutants: 1\n  bare:\n    maxMutants: 1\n' >"$PROJECT/xcmutate.yml"
+run_action profile INPUT_DESTINATION= DESTINATION_MODE=profile INPUT_PROFILE=pr INPUT_SINCE=none INPUT_FILES="Sources/Sample/Age.swift"
+CHECK="exit code 0; the report says that the destination came from the profile pr (the command line did not replace it)"
+check bash -c "[ '$(output exit-code)' = 0 ] && /usr/bin/python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))[\"settings\"]; sys.exit(0 if s[\"fromFile\"][\"destination\"][\"source\"] == \"profile pr\" and \"destination\" not in s[\"overriddenByCommandLine\"] else 1)' '$OUT/reports-profile/mutation.json'"
+run_action bareprofile INPUT_DESTINATION= DESTINATION_MODE=profile INPUT_PROFILE=bare INPUT_SINCE=none INPUT_FILES="Sources/Sample/Age.swift"
+CHECK="a profile without a destination (and none in run): platform=macOS, the default of the action, recorded as such (exit code 0)"
+check bash -c "[ '$(output exit-code)' = 0 ] && /usr/bin/python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))[\"settings\"][\"fromFile\"][\"destination\"]; sys.exit(0 if d[\"source\"] == \"the default of the GitHub Action\" and d[\"value\"] == \"platform=macOS\" else 1)' '$OUT/reports-bareprofile/mutation.json'"
+rm -f "$PROJECT/xcmutate.yml"
+run_action nodestination INPUT_DESTINATION= INPUT_SINCE=none INPUT_FILES="Sources/Sample/Age.swift" INPUT_MAX_MUTANTS=1
+CHECK="without a profile, an empty destination runs on platform=macOS (exit code 0)"
+check bash -c "[ '$(output exit-code)' = 0 ] && /usr/bin/python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if not r.get(\"settings\") and r[\"results\"] else 1)' '$OUT/reports-nodestination/mutation.json'"
 
 echo "== run.sh: the whole file (since: none), no gate, further arguments, a limit on the number of mutants"
 run_action full INPUT_SINCE=none INPUT_FILES="Sources/Sample/Old Age.swift

@@ -3,7 +3,7 @@
 # undetected mutants as annotations, and records the exit code for the last step (so that the reports are uploaded
 # before the job fails).
 #
-# Environment: the INPUT_* variables of action.yml, and GitHub's GITHUB_OUTPUT, GITHUB_STEP_SUMMARY,
+# Environment: the INPUT_* variables of action.yml, DESTINATION_MODE (check-inputs.sh), and GitHub's GITHUB_OUTPUT, GITHUB_STEP_SUMMARY,
 # GITHUB_EVENT_NAME, GITHUB_BASE_REF.
 set -uo pipefail
 
@@ -25,7 +25,18 @@ if [[ "$containers" != 1 ]]; then
   echo "exit-code=64" >>"$GITHUB_OUTPUT"
   exit 0
 fi
-arguments+=(--scheme "$INPUT_SCHEME" --destination "${INPUT_DESTINATION:-platform=macOS}")
+arguments+=(--scheme "$INPUT_SCHEME")
+# Where the destination comes from (check-inputs.sh): the input; --destination in args (nothing to add); the config
+# file, with platform=macOS as a default that the tool uses only when the file has none; or platform=macOS
+if [[ -n "${INPUT_DESTINATION:-}" ]]; then
+  arguments+=(--destination "$INPUT_DESTINATION")
+elif [[ "${DESTINATION_MODE:-default}" == "profile" ]]; then
+  export XCMUTATE_ACTION_DEFAULT_DESTINATION=platform=macOS
+elif [[ "${DESTINATION_MODE:-default}" != "args" ]]; then
+  arguments+=(--destination platform=macOS)
+fi
+# The tool's messages about the destination name the inputs of the action
+export XCMUTATE_GITHUB_ACTION=1
 
 # The lines to look at: what the pull request changes, unless the workflow says otherwise
 SINCE="${INPUT_SINCE:-}"

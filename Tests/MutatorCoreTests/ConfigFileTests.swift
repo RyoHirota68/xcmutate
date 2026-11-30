@@ -156,6 +156,8 @@ struct ConfigFileTests {
         #expect(Set(read.keys) == ["run", "profiles", "exclude", "aridCalls"])
         #expect(text.hasPrefix("# The config file of xcmutate. The run options (run, profiles): \(ConfigFile.runOptionsDocumentation)"))
         #expect(text.contains("blob/v\(ToolInfo.version)/docs/usage.md"))
+        #expect(text.contains("\n# The destination names a simulator of the Mac where init ran. On CI or another Mac, give the destination there"))
+        #expect(text.contains("the value for this Mac (16 cores, 64 GB"))
         #expect(text.contains("    # failOnSurvived: true") && text.contains("    # stopWhenGateDecided: true"))
         #expect(text.contains("  # the scheme used for the trials\n  scheme: \"App\""))
         #expect(!text.contains("_why") && !text.contains("_gateExamples") && !text.contains("_estimate"))
@@ -260,6 +262,14 @@ struct ConfigFileTests {
             #expect(text.components(separatedBy: "# Written by xcmutate init").count == 2)
             #expect(text.components(separatedBy: "# The config file of xcmutate.").count == 2 && !text.contains("v0.0.1"))
             #expect(text.components(separatedBy: "# ours").count == 2)
+            #expect(text.components(separatedBy: "# The destination names a simulator").count == 2)
+            // The line about the destination only for a simulator: written again for macOS, it goes away
+            var facts = InitAndTimingTests.facts(simulator: false)
+            facts.defaultBranch = "origin/main"
+            let mac = ProjectSetup.recommend(facts: facts, plain: InitAndTimingTests.trial(seconds: 10), fast: nil, fastOptions: [])
+            try text.write(to: yaml, atomically: true, encoding: .utf8)
+            let macText = try ProjectSetup.output(mac, target: yaml, legacy: nil).text
+            #expect(!macText.contains("# The destination names a simulator") && macText.contains("# The config file of xcmutate.") && macText.contains("# ours"))
         }
     }
 
@@ -291,6 +301,26 @@ struct ConfigFileTests {
             try #"{"maxSwitchesPerExpression": 1e400}"#.write(to: json, atomically: true, encoding: .utf8)
             #expect(throws: (any Error).self) { try MutatorConfig.load(json) }
         }
+    }
+
+    /// The GitHub Action passes no destination with a profile and no input destination: the tool then takes the file's
+    /// destination, and platform=macOS (the Action's default) only when neither the command line nor the file has one,
+    /// recorded as coming from the Action.
+    @Test func theActionsDefaultDestinationAppliesOnlyWithoutAnother() throws {
+        let environment = [RunProfile.actionDefaultDestinationVariable: "platform=macOS"]
+        var bare = RunProfile.Expansion()
+        bare.arguments = ["--max-mutants", "1"]
+        let added = RunProfile.withActionDefaultDestination(bare, given: ["run"], environment: environment)
+        #expect(added.arguments == ["--max-mutants", "1", "--destination", "platform=macOS"] && added.sources["destination"] == "the default of the GitHub Action")
+        var fromFile = RunProfile.Expansion()
+        fromFile.arguments = ["--destination", "id=A"]
+        fromFile.values["destination"] = "id=A"
+        fromFile.sources["destination"] = "profile pr"
+        #expect(RunProfile.withActionDefaultDestination(fromFile, given: ["run"], environment: environment) == fromFile)
+        #expect(RunProfile.withActionDefaultDestination(bare, given: ["run", "--destination=id=B"], environment: environment) == bare)
+        #expect(RunProfile.withActionDefaultDestination(bare, given: ["run"], environment: [:]) == bare)
+        let settings = RunReport.Settings(file: "/r/xcmutate.yml", profile: "bare", fromFile: ["destination": .init(value: "platform=macOS", source: RunProfile.actionDefaultSource)], overriddenByCommandLine: [])
+        #expect(RunSession.source(of: "destination", settings: settings) == "the default of the GitHub Action")
     }
 
     /// The YAML writer: strings are quoted whatever they hold, so that they read back as the same strings.
