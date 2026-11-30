@@ -1,0 +1,91 @@
+#!/bin/bash
+# pre-push hook: checks what a push sends before it leaves the machine. For each commit that the remote does not have:
+# the lines it adds and its message are searched for names of private projects (a list kept outside the repository),
+# local paths and addresses, secrets and commit trailers; the author and the committer must use a GitHub noreply
+# address unless an allow entry says otherwise. A match that the allow list does not expect stops the push.
+#
+# Install in a clone (once):   git config core.hooksPath scripts/git-hooks
+#
+# XCMUTATE_PRIVATE_TERMS   a file of extended regular expressions, one per line, matched case-insensitively (names of
+#                          companies, apps, repositories, simulators, ticket prefixes...). Default:
+#                          ~/.config/xcmutate-release/private-terms.txt. Without the file this search is skipped, with a
+#                          note; the other searches still run.
+# scripts/git-hooks/pre-push.allow
+#                          expected matches: one extended regular expression per line, matched against
+#                          "<search>: <file>:<line>:<text>" (for a message: "<search>: commit <hash>:<line>:<text>").
+# XCMUTATE_SKIP_PUSH_CHECK=1 skips the check (for a push that only deletes a branch, say). Use it rarely.
+set -uo pipefail
+
+[[ "${XCMUTATE_SKIP_PUSH_CHECK:-}" == "1" ]] && exit 0
+remote="${1:-origin}"
+top="$(git rev-parse --show-toplevel)"
+terms="${XCMUTATE_PRIVATE_TERMS:-$HOME/.config/xcmutate-release/private-terms.txt}"
+allow="$top/scripts/git-hooks/pre-push.allow"
+zero=0000000000000000000000000000000000000000
+work="$(mktemp -d -t xcmutate-pre-push)"
+trap 'rm -rf "$work"' EXIT
+
+commits="$work/commits"
+: >"$commits"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [[ -z "${local_sha:-}" || "$local_sha" == "$zero" ]] && continue   # a deletion sends nothing
+  if [[ "$remote_sha" == "$zero" ]]; then
+    git rev-list "$local_sha" --not --remotes="$remote" >>"$commits"
+  else
+    git rev-list "$remote_sha..$local_sha" >>"$commits"
+  fi
+done
+sort -u -o "$commits" "$commits"
+[[ -s "$commits" ]] || exit 0
+
+# What the commits add, as "<file>:<line>:<text>", and their messages as "commit <hash>:<line>:<text>"
+added="$work/added"
+messages="$work/messages"
+: >"$added"
+: >"$messages"
+people="$work/people"
+: >"$people"
+while read -r commit; do
+  git show --format= --unified=0 --no-color --no-ext-diff "$commit" | awk '
+    /^\+\+\+ / { file = substr($0, 7); next }
+    /^@@ / { split($3, part, ","); line = substr(part[1], 2) + 0; next }
+    /^\+/ { print file ":" line ":" substr($0, 2); line++ }
+  ' >>"$added"
+  git log -1 --format=%B "$commit" | awk -v c="${commit:0:12}" '{ print "commit " c ":" NR ":" $0 }' >>"$messages"
+  git log -1 --format="commit ${commit:0:12}:0:author %an <%ae> committer %cn <%ce>" "$commit" >>"$people"
+done <"$commits"
+sort -u -o "$added" "$added"
+
+found="$work/found"
+: >"$found"
+search() {   # search <label> <file> <grep options and pattern...>
+  local label="$1" input="$2"
+  shift 2
+  grep "$@" "$input" 2>/dev/null | sed "s|^|$label: |" >>"$found" || true
+}
+if [[ -s "$terms" ]]; then
+  search "private term" "$added" -i -E -f "$terms"
+  search "private term" "$messages" -i -E -f "$terms"
+else
+  echo "pre-push: no list of private terms at $terms (XCMUTATE_PRIVATE_TERMS); that search is skipped" >&2
+fi
+search "path or address" "$added" -E '/Users/[a-z]|/private/tmp|/var/folders|@[a-z0-9.-]+\.(co\.jp|com)\b'
+search "path or address" "$messages" -E '/Users/[a-z]|/private/tmp|/var/folders|@[a-z0-9.-]+\.(co\.jp|com)\b'
+search "identifier" "$added" -E '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'
+search "secret" "$added" -i -E 'api[_-]?key|secret|passw|BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_|xox[baprs]-|AIza[0-9A-Za-z_-]{30,}'
+search "trailer" "$messages" -i -E '^commit [0-9a-f]+:[0-9]+:([A-Za-z-]+-by|Claude-[A-Za-z-]+|Co-authored-by):'
+search "address" "$people" -v -E 'author [^<]*<[^>]*@users\.noreply\.github\.com> committer [^<]*<[^>]*@users\.noreply\.github\.com>$'
+
+unexpected="$work/unexpected"
+if [[ -f "$allow" ]]; then
+  grep -v -E -f <(grep -v -E '^(#|$)' "$allow") "$found" >"$unexpected" || true
+else
+  cp "$found" "$unexpected"
+fi
+if [[ -s "$unexpected" ]]; then
+  echo "pre-push: the push was stopped. Matches that scripts/git-hooks/pre-push.allow does not expect:" >&2
+  cut -c1-240 "$unexpected" >&2
+  echo "pre-push: remove them (git commit --amend, or git rebase for older commits), or add a narrow entry to the allow list" >&2
+  exit 1
+fi
+echo "pre-push: $(wc -l <"$commits" | tr -d ' ') commit(s) checked, $(wc -l <"$found" | tr -d ' ') expected match(es)" >&2

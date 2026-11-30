@@ -205,14 +205,29 @@ Neither long check runs in CI ([docs/ci.md](docs/ci.md) explains why), so please
 - **Do not report what was not measured.** If a change makes a verdict depend on something that is not observed (a log line, an assumption about timing), it needs a self-check that fails loudly instead.
 - Record decisions. When you decide against something after measuring, write the numbers down in the pull request, and in [docs/speed.md](docs/speed.md#what-does-not-help) when users would otherwise try the same thing.
 
+## How a change reaches `main` and a release
+
+Development happens in this repository, also the maintainer's: every change goes through a branch and a pull request.
+
+1. Fork (or, for the maintainer, branch), make the change, and run the checks that [the table](#what-to-run-for-which-change) lists.
+2. Open a pull request against `main`. CI (`.github/workflows/ci.yml`) builds the tool and runs `swift test` on a
+   GitHub-hosted macOS runner; the long checks are not in CI, so the pull request quotes their result lines.
+3. For anything a user can notice, add one line to the `Unreleased` section at the top of `CHANGELOG.md` in the same
+   pull request (create the section if it is not there).
+4. The maintainer reviews and merges. Releases are tags on `main` ([docs/development/releasing.md](docs/development/releasing.md)).
+
+**Credit.** A contribution from outside keeps its author in the commits of the pull request. Its line in
+`CHANGELOG.md` ends with "Thanks to @<GitHub user name>." (the maintainer adds it when you have not).
+
+Agents that work on this repository follow [AGENTS.md](AGENTS.md), which `CLAUDE.md` points to.
+
 ## Commits and pull requests
 
-- Commit messages in English, imperative mood, one logical change per commit. Say what was verified when it is not obvious.
+- Commit messages in English, imperative mood, one logical change per commit. Say what was verified when it is not obvious. No `Co-Authored-By` or other trailers.
 - Keep pull requests focused. Link the issue with `Closes #<number>`, and say whether the change alters anything for existing users (options, output, exit codes, report formats, stable keys).
 - `README.ja.md` is the Japanese version of the README. If you cannot write Japanese, change `README.md` only and say so in the pull request; the maintainer brings the Japanese version in line.
 - A typo or a documentation-only change needs no checks: write "docs only" in the pull request.
-- For anything a user can notice, add a line to an "Unreleased" section at the top of `CHANGELOG.md` (create the section if it is not there).
-- Do not include names, paths or identifiers from private projects in code, tests, fixtures, documentation or commit messages. Describe a private project by its shape ("a large UIKit app with …"), not by its name.
+- Do not include names, paths or identifiers from private projects in code, tests, fixtures, documentation or commit messages. Describe a private project by its shape ("a large UIKit app with …"), not by its name. `scripts/git-hooks/pre-push` checks a push for this; install it with `git config core.hooksPath scripts/git-hooks` ([AGENTS.md](AGENTS.md#before-the-first-push)).
 
 ## License
 

@@ -1,0 +1,51 @@
+# Releasing
+
+How a version of xcmutate is published. The maintainer does this; contributors only add their line to the
+`Unreleased` section of `CHANGELOG.md` in their pull request.
+
+A release is a version tag `v<x.y.z>` on `main`. The tag starts the `Release` workflow
+(`.github/workflows/release.yml`), which checks that the tag is the version of the sources, runs the unit tests, builds
+the universal archive with `scripts/make-release.sh`, and attaches three files to a GitHub release:
+`xcmutate-<version>-macos-universal.tar.gz`, its `.sha256` and the Homebrew formula `xcmutate.rb`. It takes about 15 to
+20 minutes.
+
+## Steps
+
+1. **A release pull request.** On a branch from `main`:
+   - `ToolInfo.version` in `Sources/MutatorRunner/ToolInfo.swift`;
+   - the heading of the `Unreleased` section of `CHANGELOG.md` becomes `## [<version>] - <date of the tag>`;
+   - the places that name the version a user types or sees: `git grep -n '<previous version>' -- . ':!CHANGELOG.md'`
+     (the examples that pin the action in `action.yml`, `docs/ci.md` and `examples/workflows/`, `docs/install.md`, the
+     note at the top of both READMEs, sample output in the READMEs and `docs/getting-started.md`). Measurements made
+     with an earlier version keep their version.
+2. **Checks.** `swift build && swift test`, `scripts/verify-regressions.sh`, `scripts/verify-action.sh`,
+   `scripts/verify-time-limit.sh`, `scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process` on a
+   simulator of your own (464 of 464), and `scripts/make-release.sh`. Put the result lines in the pull request; merge it
+   when CI has passed.
+3. **The tag.** On the merged `main`:
+
+   ```bash
+   git switch main && git pull --ff-only
+   git tag v<version> && git push origin v<version>
+   ```
+
+   A tag that exists is never moved: the action and Homebrew download the archive of a tag, and a moved tag breaks
+   them. If something is wrong after the tag, make the next patch version.
+4. **The workflow.** `gh run list --limit 3`, `gh run watch <id>`. Then `gh release view v<version>`: the three files.
+   Download them and compare: `shasum -a 256 -c xcmutate-<version>-macos-universal.tar.gz.sha256`. If the workflow
+   fails, stop and find out why; do not move the tag.
+5. **The tap** (`RyoHirota68/homebrew-tap`). With the repository variable `HOMEBREW_TAP` and the secret
+   `HOMEBREW_TAP_TOKEN` set, the workflow commits the formula itself. Otherwise put the `xcmutate.rb` of the release
+   into `Formula/xcmutate.rb` of a clone of the tap, check that it names the archive of the tag and its SHA-256, commit
+   it as `xcmutate <version>` and push.
+6. **Check with Homebrew**, then put the Mac back as it was:
+
+   ```bash
+   export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+   brew tap RyoHirota68/tap
+   brew install RyoHirota68/tap/xcmutate && brew test RyoHirota68/tap/xcmutate && xcmutate --version
+   brew uninstall xcmutate && brew untap RyoHirota68/tap
+   ```
+
+7. **After the release.** A new `## [Unreleased]` section at the top of `CHANGELOG.md` collects the next changes.
+   The release notes come from `CHANGELOG.md`.
