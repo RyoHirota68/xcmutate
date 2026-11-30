@@ -5,7 +5,7 @@
 # The hook itself and this file spell out what they look for
 ^[a-z ]+: scripts/git-hooks/pre-push(\.allow)?:
 # AGENTS.md describes what the hook looks for
-^secret: AGENTS\.md:[0-9]+:.*local paths and addresses, secrets and commit trailers
+^secret: AGENTS\.md:[0-9]+:.*names from a list of private terms, local paths and addresses
 # The public name and its addresses (not for the search "address", which checks the author and the committer)
 ^(private term|path or address|secret|identifier): .*RyoHirota68
 ^(private term|path or address): .*users\.noreply\.github\.com
@@ -27,10 +27,3 @@
 ^secret: Sources/MutatorRunner/RunSession\.swift:[0-9]+:.*secret settings
 ^secret: Sources/MutatorRunner/SharedProcess\.swift:[0-9]+:.*can hold secrets
 ^secret: SECURITY\.md:
-# Not about this project's repository: GitHub serves release assets of a private repository only to an authenticated request
-^development record: action/install\.sh:[0-9]+:.*A private repository serves release assets
-# Names that look like ticket ids: hashes and encodings, and made-up simulator ids in tests
-^ticket-like: .*(SHA-(256|384)|UTF-(8|16))
-^ticket-like: Tests/MutatorCoreTests/RunnerTests\.swift:[0-9]+:.*ABC-123
-^ticket-like: Tests/MutatorCoreTests/LimitsAndReportingTests\.swift:[0-9]+:.*(AAAA-1111|BBBB-2222)
-^ticket-like: .*AAAAAAAA-0000-0000-0000-

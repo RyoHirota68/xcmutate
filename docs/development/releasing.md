@@ -1,7 +1,7 @@
 # Releasing
 
 How a version of xcmutate is published. The maintainer does this; contributors only add their line to the
-`Unreleased` section of `CHANGELOG.md` in their pull request.
+`## [Unreleased]` section of `CHANGELOG.md` in their pull request.
 
 A release is a version tag `v<x.y.z>` on `main`. The tag starts the `Release` workflow
 (`.github/workflows/release.yml`), which checks that the tag is the version of the sources, runs the unit tests, builds
@@ -13,7 +13,7 @@ the universal archive with `scripts/make-release.sh`, and attaches three files t
 
 1. **A release pull request.** On a branch from `main`:
    - `ToolInfo.version` in `Sources/MutatorRunner/ToolInfo.swift`;
-   - the heading of the `Unreleased` section of `CHANGELOG.md` becomes `## [<version>] - <date of the tag>`;
+   - the heading `## [Unreleased]` of `CHANGELOG.md` becomes `## [<version>] - <date of the tag>`;
    - the places that name the version a user types or sees: `git grep -n '<previous version>' -- . ':!CHANGELOG.md'`
      (the examples that pin the action in `action.yml`, `docs/ci.md` and `examples/workflows/`, `docs/install.md`, the
      note at the top of both READMEs, sample output in the READMEs and `docs/getting-started.md`). Measurements made
@@ -38,7 +38,13 @@ the universal archive with `scripts/make-release.sh`, and attaches three files t
    `HOMEBREW_TAP_TOKEN` set, the workflow commits the formula itself. Otherwise put the `xcmutate.rb` of the release
    into `Formula/xcmutate.rb` of a clone of the tap, check that it names the archive of the tag and its SHA-256, commit
    it as `xcmutate <version>` and push.
-6. **Check with Homebrew**, then put the Mac back as it was:
+6. **Check with Homebrew.** If xcmutate from the tap is installed already, upgrade it and check:
+
+   ```bash
+   brew update && brew upgrade RyoHirota68/tap/xcmutate && brew test RyoHirota68/tap/xcmutate && xcmutate --version
+   ```
+
+   Otherwise install it for the check, and remove it afterwards only because it was installed for the check:
 
    ```bash
    export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1

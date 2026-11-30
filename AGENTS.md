@@ -5,7 +5,7 @@ Instructions for coding agents (and people) who work on xcmutate, a mutation tes
 agent needs to work in this repository without asking. Claude Code reads it through `CLAUDE.md`.
 
 Development happens here, in public: a branch, a pull request, CI, then a merge into `main`. AI tools help with the
-development, and that may be said; commits carry no `Co-Authored-By` or other trailers.
+development, and that may be said.
 
 ## Rules
 
@@ -15,18 +15,18 @@ development, and that may be said; commits carry no `Co-Authored-By` or other tr
   by its shape ("a large UIKit app with about 1,200 tests"). The `pre-push` hook ([below](#before-the-first-push))
   checks every push for this.
 - **Commits** are made with your own GitHub account's name and address (if you do not want to publish an address,
-  GitHub gives you a noreply one under Settings → Emails). Never commit under someone else's name. No trailers.
+  GitHub gives you a noreply one under Settings → Emails). Never commit under someone else's name.
   Messages in English, imperative mood, one logical change per commit.
 - **No force push** to `main`. Work on a branch and open a pull request.
 - **Do not grow the default DerivedData** (`~/Library/Developer/Xcode/DerivedData`): every `xcodebuild` gets an explicit
   `-derivedDataPath` under the work directory or `.build/` (the scripts do this).
 - **Simulators**: create the ones you need, grant permissions right after creating them
-  (`xcrun simctl privacy <UDID> grant all <bundle id>`), and delete them when done. Never boot, shut down or delete a
-  simulator you did not create.
+  (`xcrun simctl privacy <UDID> grant all <bundle id>`), and delete them when done. Unless you are asked to, never boot,
+  shut down or delete a simulator you did not create.
 - `brew install`, `brew tap` and `sudo` only when the user asks for them.
 - `ToolInfo.version` (`Sources/MutatorRunner/ToolInfo.swift`) changes only in a release. Work that is not released yet
-  goes under `## [x.y.z] - Unreleased` (or `## [Unreleased]`) at the top of `CHANGELOG.md`: one line per pull request
-  for anything a user can notice.
+  goes under `## [Unreleased]` at the top of `CHANGELOG.md`: one line per pull request for anything a user can
+  notice. The release pull request turns that heading into `## [<version>] - <date>`.
 - **English documents** state facts with their conditions and avoid sales language, superlatives and filler (the tone
   of the existing `docs/`). Messages printed by the tool are in English. `README.ja.md` mirrors `README.md` section by
   section.
@@ -50,9 +50,10 @@ runtime, XcodeGen for `Fixtures/SampleApp`, `/usr/bin/python3`, and `gh` logged 
 ### Before the first push
 
 `scripts/git-hooks/pre-push` searches the lines that a push adds and its commit messages, and stops the push on an
-unexpected match: names from a list of private terms, local paths and addresses, secrets and commit trailers. With
-`git config xcmutate.requireNoreply true` it also requires a noreply address for the author and the committer (for
-someone who never wants an address in a commit). The list of private terms is kept outside the repository, in the
+unexpected match: names from a list of private terms, local paths and addresses, and secrets. Two more checks are
+for those who want them: `git config xcmutate.requireNoreply true` requires a noreply address for the author and the
+committer, and `git config xcmutate.noTrailers true` stops commits whose messages carry trailers (`Co-authored-by:`,
+`Signed-off-by:` and the like). The list of private terms is kept outside the repository, in the
 file that `XCMUTATE_PRIVATE_TERMS` names (default `~/.config/xcmutate-release/private-terms.txt`; one extended regular
 expression per line, `chmod 600`). Expected matches go into `scripts/git-hooks/pre-push.allow`, one narrow regular
 expression per line.
