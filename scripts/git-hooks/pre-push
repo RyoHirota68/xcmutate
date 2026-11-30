@@ -1,8 +1,8 @@
 #!/bin/bash
 # pre-push hook: checks what a push sends before it leaves the machine. For each commit that the remote does not have:
 # the lines it adds and its message are searched for names of private projects (a list kept outside the repository),
-# local paths and addresses, secrets and commit trailers; the author and the committer must use a GitHub noreply
-# address unless an allow entry says otherwise. A match that the allow list does not expect stops the push.
+# local paths and addresses, secrets and commit trailers. With `git config xcmutate.requireNoreply true` the author and
+# the committer must also use a GitHub noreply address. A match that the allow list does not expect stops the push.
 #
 # Install in a clone (once):   git config core.hooksPath scripts/git-hooks
 #
@@ -74,7 +74,9 @@ search "path or address" "$messages" -E '/Users/[a-z]|/private/tmp|/var/folders|
 search "identifier" "$added" -E '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'
 search "secret" "$added" -i -E 'api[_-]?key|secret|passw|BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_|xox[baprs]-|AIza[0-9A-Za-z_-]{30,}'
 search "trailer" "$messages" -i -E '^commit [0-9a-f]+:[0-9]+:([A-Za-z-]+-by|Claude-[A-Za-z-]+|Co-authored-by):'
-search "address" "$people" -v -E 'author [^<]*<[^>]*@users\.noreply\.github\.com> committer [^<]*<[^>]*@users\.noreply\.github\.com>$'
+if [[ "$(git config --bool xcmutate.requireNoreply 2>/dev/null)" == "true" ]]; then
+  search "address" "$people" -v -E 'author [^<]*<[^>]*@users\.noreply\.github\.com> committer [^<]*<[^>]*@users\.noreply\.github\.com>$'
+fi
 
 unexpected="$work/unexpected"
 if [[ -f "$allow" ]]; then

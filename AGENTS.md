@@ -14,9 +14,9 @@ development, and that may be said; commits carry no `Co-Authored-By` or other tr
   commit messages. A problem found in a private project is reproduced with a fixture of this repository and described
   by its shape ("a large UIKit app with about 1,200 tests"). The `pre-push` hook ([below](#before-the-first-push))
   checks every push for this.
-- **Commits** are by the public name `RyoHirota68` with the noreply address
-  `4515315+RyoHirota68@users.noreply.github.com` (set with `git config --local`). No trailers. Messages in English,
-  imperative mood, one logical change per commit.
+- **Commits** are made with your own GitHub account's name and address (if you do not want to publish an address,
+  GitHub gives you a noreply one under Settings → Emails). Never commit under someone else's name. No trailers.
+  Messages in English, imperative mood, one logical change per commit.
 - **No force push** to `main`. Work on a branch and open a pull request.
 - **Do not grow the default DerivedData** (`~/Library/Developer/Xcode/DerivedData`): every `xcodebuild` gets an explicit
   `-derivedDataPath` under the work directory or `.build/` (the scripts do this).
@@ -37,10 +37,8 @@ development, and that may be said; commits carry no `Co-Authored-By` or other tr
 ## Setting up a clone
 
 ```bash
-gh repo clone RyoHirota68/xcmutate && cd xcmutate
-git config --local user.name RyoHirota68
-git config --local user.email 4515315+RyoHirota68@users.noreply.github.com
-git config core.hooksPath scripts/git-hooks      # the pre-push check
+gh repo clone RyoHirota68/xcmutate && cd xcmutate   # or a fork of it
+git config core.hooksPath scripts/git-hooks          # the pre-push check
 swift build && swift test
 ```
 
@@ -52,8 +50,9 @@ runtime, XcodeGen for `Fixtures/SampleApp`, `/usr/bin/python3`, and `gh` logged 
 ### Before the first push
 
 `scripts/git-hooks/pre-push` searches the lines that a push adds and its commit messages, and stops the push on an
-unexpected match: names from a list of private terms, local paths and addresses, secrets, commit trailers, and an
-author or committer that is not a noreply address. The list of private terms is kept outside the repository, in the
+unexpected match: names from a list of private terms, local paths and addresses, secrets and commit trailers. With
+`git config xcmutate.requireNoreply true` it also requires a noreply address for the author and the committer (for
+someone who never wants an address in a commit). The list of private terms is kept outside the repository, in the
 file that `XCMUTATE_PRIVATE_TERMS` names (default `~/.config/xcmutate-release/private-terms.txt`; one extended regular
 expression per line, `chmod 600`). Expected matches go into `scripts/git-hooks/pre-push.allow`, one narrow regular
 expression per line.

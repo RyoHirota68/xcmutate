@@ -223,7 +223,7 @@ Agents that work on this repository follow [AGENTS.md](AGENTS.md), which `CLAUDE
 
 ## Commits and pull requests
 
-- Commit messages in English, imperative mood, one logical change per commit. Say what was verified when it is not obvious. No `Co-Authored-By` or other trailers.
+- Commit with your own GitHub account's name and address (GitHub offers a noreply address under Settings → Emails if you do not want to publish yours). Commit messages in English, imperative mood, one logical change per commit. Say what was verified when it is not obvious. No `Co-Authored-By` or other trailers.
 - Keep pull requests focused. Link the issue with `Closes #<number>`, and say whether the change alters anything for existing users (options, output, exit codes, report formats, stable keys).
 - `README.ja.md` is the Japanese version of the README. If you cannot write Japanese, change `README.md` only and say so in the pull request; the maintainer brings the Japanese version in line.
 - A typo or a documentation-only change needs no checks: write "docs only" in the pull request.
