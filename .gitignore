@@ -8,3 +8,6 @@ xcuserdata/
 /Fixtures/SampleApp/.instrumented/
 __pycache__/
 *.pyc
+
+# Instructions for this machine only (see AGENTS.md)
+CLAUDE.local.md
