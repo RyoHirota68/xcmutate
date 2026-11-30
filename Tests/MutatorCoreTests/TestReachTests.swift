@@ -247,4 +247,56 @@ struct TestReachTests {
         #expect(Trace.read(plain).reached == [big, small])
         #expect(try String(contentsOf: plain, encoding: .utf8).split(separator: "\n").count == 2)
     }
+
+    /// Every mutated file has a helper of its own, and all of them append to the same trace. A record that the helper
+    /// of another file writes is not a test boundary: switches that two files evaluate in turn are still recorded
+    /// once per test, not once per evaluation.
+    @Test(.enabled(if: ExecutionOracleTests.available))
+    func helpersOfSeveralFilesRecordOncePerTest() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-s8-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let main = """
+        import Foundation
+        func isBig(_ x: Int) -> Bool { x > 10 }
+        func boundary(_ text: String) { FileHandle.standardError.write(Data((text + "\\n").utf8)) }
+        boundary("Test Case '-[M.ATests testOne]' started.")
+        for i in 0..<500 { _ = isBig(i); _ = isSmall(i) }
+        boundary("Test Case '-[M.ATests testOne]' passed (0.001 seconds).")
+        boundary("Test Case '-[M.BTests testTwo]' started.")
+        for i in 0..<500 { _ = isSmall(i); _ = isBig(i) }
+        boundary("Test Case '-[M.BTests testTwo]' passed (0.001 seconds).")
+
+        """
+        let other = """
+        func isSmall(_ x: Int) -> Bool { x < 3 }
+
+        """
+        let processor = FileProcessor(options: GeneratorOptions(operators: [.boundary]))
+        let first = processor.process(source: main, file: "main.swift", firstID: 0)
+        let second = processor.process(source: other, file: "Other.swift", firstID: first.mutants.count)
+        expectValidInstrumentation(first)
+        expectValidInstrumentation(second)
+        let mainFile = dir.appendingPathComponent("main.swift")
+        let otherFile = dir.appendingPathComponent("Other.swift")
+        try first.instrumented.write(to: mainFile, atomically: true, encoding: .utf8)
+        try second.instrumented.write(to: otherFile, atomically: true, encoding: .utf8)
+        let exe = dir.appendingPathComponent("main").path
+        let compile = try #require(runProcess("/usr/bin/xcrun", ["swiftc", "-swift-version", "6", "-warnings-as-errors", "-o", exe, mainFile.path, otherFile.path]))
+        try #require(compile.status == 0, "\(compile.output)")
+        let trace = dir.appendingPathComponent("tests.trace").path
+        let run = try #require(runProcess(exe, [], environment: [Instrumenter.traceEnvironmentVariable: trace, Instrumenter.testTraceEnvironmentVariable: "1"]))
+        #expect(run.status == 0)
+        let text = try String(contentsOfFile: trace, encoding: .utf8)
+        let big = try #require(first.mutants.first).id
+        let small = try #require(second.mutants.first).id
+        let records = text.split(separator: "\n").filter { $0.hasPrefix(Instrumenter.testTraceMarker + " R ") }
+        #expect(records.filter { $0.hasSuffix(" R \(big)") }.count == 2)
+        #expect(records.filter { $0.hasSuffix(" R \(small)") }.count == 2)
+        let reach = TestReach.parse(text)
+        #expect(reach.suites[big] == ["ATests", "BTests"])
+        #expect(reach.suites[small] == ["ATests", "BTests"])
+        #expect(reach.tests[big] == ["ATests/testOne", "BTests/testTwo"])
+        #expect(reach.tests[small] == ["ATests/testOne", "BTests/testTwo"])
+    }
 }
