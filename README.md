@@ -186,11 +186,12 @@ For an app whose tests take many minutes, the steps that run all tests dominate.
 
 ## How it differs from Muter
 
-[Muter](https://github.com/muter-mutation-testing/muter) is the established mutation testing tool for Swift, and xcmutate learned from its design, its issue tracker and its test data. Compared with what Muter's README describes, xcmutate:
+[Muter](https://github.com/muter-mutation-testing/muter) is the established mutation testing tool for Swift, and xcmutate learned from its design, its issue tracker and its test data. Compared with what Muter's README and the notes of its release 17 describe, xcmutate:
 
-- mutates the lines of a diff (`--since`). Muter's README selects whole files.
+- mutates the lines of a diff (`--since`). Muter selects whole files.
 - reports code that no test runs (NotReached) separately from code whose change the tests miss (Survived), and checks its own verdicts.
 - has a CI gate for "no new gaps" (`--baseline-report`), a file of accepted equivalent mutants and a report for coding agents.
+- removes mutants that do not compile and builds again, and runs mutants of app-hosted tests on several iOS simulators at the same time (`--workers`). Muter 17 runs mutants in parallel for Swift Package Manager projects only.
 
 Muter is the better choice if you want a tool with a longer history, need UI tests, tvOS or watchOS, or start your tests with something other than `xcodebuild`. Muter was not run for this comparison, so there is no speed comparison. [docs/comparison.md](docs/comparison.md) has the details and their sources.
 

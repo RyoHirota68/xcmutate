@@ -91,10 +91,12 @@ Embedding mutants must not change what the program does while every mutant is of
 
 ## Muter's verification data
 
-`scripts/verify-muter-fixtures.sh` fetches Muter at a fixed commit and runs its mutation examples and sample projects through xcmutate.
+`scripts/verify-muter-fixtures.sh` fetches Muter at its release 17 (2026-11-25) and runs its mutation examples and sample projects through xcmutate.
 
-- Of the 27 mutants that Muter's unit tests expect, xcmutate makes 24 at the same position. The other 3 are intended differences.
-- Of the 105 mutants in Muter's regression snapshots, xcmutate makes 102. For 99 of them the result (detected or not) is the same. The 3 that differ are rewritten differently by the two tools (`>` becomes `<` in Muter and `>=` here).
+- Of the 56 mutants that Muter's unit tests expect, xcmutate makes 50 at the same position. The other 6 are intended differences of three shapes: xcmutate removes neither a declaration `let x = call()` or `var x = call()` nor a call that ends the body of a function that returns a value.
+- Muter's regression snapshots hold 85 mutants. xcmutate makes 57 of them, and for 54 the result (detected or not) is the same. The 3 that differ are rewritten differently by the two tools (`>` becomes `<` in Muter and `>=` here).
+- Of the 28 that xcmutate does not make, 26 are in branches of `#if` that are not compiled for macOS, where the run takes place. xcmutate leaves them out with the reason `inactive-if-config`; Muter reports all 26 as survived. One is a statement in a closure, which only `closure-statement-removal` (off by default) mutates; with that operator on, xcmutate detects it, as Muter does. One has no position in Muter's snapshot (line 0).
+- Before release 17, this page gave 102 of 105 mutants made and 99 with the same result, measured with an earlier development version. The current version makes 77 of those 105; the cause of the difference was not looked into.
 
 ## The tool on its own source
 
