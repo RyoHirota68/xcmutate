@@ -4,7 +4,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 <!-- Releasing: replace "Unreleased" in the heading of the version being released with the date of the tag (YYYY-MM-DD). New work goes into a "## [Unreleased]" section above the latest version. -->
 
-## [Unreleased]
+## [0.16.0] - 2026-12-01
 
 ### Changed
 
