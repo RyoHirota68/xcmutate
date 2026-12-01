@@ -152,7 +152,7 @@ runs:
       run: '"$ACTION_PATH/action/install.sh" key'
 
     - name: Cache the tool
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/xcmutate-tool/bin
         key: xcmutate-tool-${{ runner.os }}-${{ runner.arch }}-${{ steps.tool.outputs.key }}
