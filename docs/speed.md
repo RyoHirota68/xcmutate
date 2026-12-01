@@ -282,7 +282,7 @@ What the table says about choosing a number:
 
 ### 7. Reuse the work directory
 
-The work directory (`~/Library/Caches/xcmutate/…`, or `--work-dir`) keeps DerivedData between runs. Do not delete it between runs of the same repository. On the app, `build-for-testing` took 233 to 280 s from an empty DerivedData and 44 to 56 s afterwards. The default directory is shared by the worktrees of a repository, so a run in a new worktree builds on what a run in another left. `--package-cache <dir>` saves fetching Swift packages into a new work directory. A run removes default directories that were not used for 14 days, and `xcmutate clean` removes them when you are done with a repository.
+The work directory (`~/Library/Caches/xcmutate/…`, or `--work-dir`) keeps DerivedData between runs. Do not delete it between runs of the same repository. On the app, `build-for-testing` took 233 to 280 s from an empty DerivedData and 44 to 56 s afterwards. The default directory is shared by the worktrees of a repository, so a run in a new worktree builds on what a run in another left: on the fixture app (`Fixtures/SampleApp`), the build of a run in a second worktree took 3 s in the shared directory and 7 s in a new one. `--package-cache <dir>` saves fetching Swift packages into a new work directory. A run removes default directories that were not used for 14 days, and `xcmutate clean` removes them when you are done with a repository.
 
 ### 8. Do not repeat what was settled: `--reuse`
 
