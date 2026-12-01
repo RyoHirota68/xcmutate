@@ -196,4 +196,149 @@ import Testing
             #expect(WorkDirectoryInfo.entry(work).isOrphan)
         }
     }
+
+    /// A journal in `directory` of a run with `root`, with `observed` observations, finished or not.
+    private func journal(_ directory: URL, root: URL, startedAt: String = "2026-01-01T00:00:00Z", observed: Int, finished: Bool = false) throws {
+        let journal = Journal(url: directory.appendingPathComponent("journal/observations.jsonl"))
+        try journal.start(fingerprint: "f-\(root.path)", components: ["root": RunFingerprint.rootComponent(root), "tool": ToolInfo.version])
+        for id in 0..<observed {
+            try journal.record(MutantObservation(key: "k\(id)", id: id, attempt: 1, exitStatus: 0, timedOut: false, summary: nil, activated: true,
+                                                 runnerErrorPattern: nil, durationSeconds: 1, timeoutSeconds: 60))
+        }
+        if finished { try journal.recordFinished() }
+        journal.close()
+        // startedAt is written by start(); rewrite it so that the order of two journals is known
+        let url = journal.url
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let stamped = text.replacingOccurrences(of: #""startedAt":"[^"]*""#, with: "\"startedAt\":\"\(startedAt)\"", options: .regularExpression)
+        try stamped.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    /// Worktree A's run is cut short in the first directory. A normal run in worktree B keeps it and takes the
+    /// second; `--resume` in A finds the first again, and stops with a clear message while a process holds it.
+    @Test func anUnfinishedRunOfAnotherWorktreeIsKeptForItsResume() throws {
+        try withScratch { base in
+            let cache = base.appendingPathComponent("cache")
+            let main = base.appendingPathComponent("repo")
+            try makeRepository(main)
+            let worktree = base.appendingPathComponent("wt")
+            try git(["worktree", "add", "-q", "-b", "feature", worktree.path], in: main)
+            let first = WorkDirectoryInfo.defaultDirectory(forRoot: main, cacheRoot: cache)
+            let stem = first.deletingPathExtension().lastPathComponent
+
+            // A was interrupted in the first directory
+            let a = try WorkDirectoryInfo.choose(forRoot: main, cacheRoot: cache)
+            #expect(a.directory.path == first.path)
+            try journal(first, root: main, observed: 3)
+            a.lock.release()
+
+            // B: a normal run takes the second directory and says why
+            let b = try WorkDirectoryInfo.choose(forRoot: worktree, cacheRoot: cache)
+            #expect(b.directory.lastPathComponent == stem + "-2.noindex")
+            #expect(b.notes.contains { $0.contains("did not finish; it is kept for --resume there") })
+            try journal(b.directory, root: worktree, observed: 2)
+            b.lock.release()
+
+            // A --resume: the first directory, with A's journal
+            let resumed = try WorkDirectoryInfo.choose(forRoot: main, cacheRoot: cache, resume: true)
+            #expect(resumed.directory.path == first.path)
+            resumed.lock.release()
+            // B --resume: the second
+            let resumedB = try WorkDirectoryInfo.choose(forRoot: worktree, cacheRoot: cache, resume: true)
+            #expect(resumedB.directory.path == b.directory.path)
+            #expect(resumedB.notes.contains { $0.contains("continuing the run in") })
+
+            // A --resume while a process holds the first directory: stops and says so
+            let held = try WorkDirectoryLock.acquire(first, purpose: "run")
+            #expect { try WorkDirectoryInfo.choose(forRoot: main, cacheRoot: cache, resume: true) } throws: { error in
+                (error as? WorkDirectoryInfo.ResumeTargetInUse)?.directory == first.path
+                    && "\(error)".contains("is in \(first.path), which another \(ToolInfo.name) process is using (pid ")
+            }
+            // Resumedb is still possible while A's directory is held; then B's normal run, with both directories unfinished, takes the third
+            resumedB.lock.release()
+            held.release()
+
+            // A normal run of A replaces A's own unfinished run (as before): the first directory
+            let again = try WorkDirectoryInfo.choose(forRoot: main, cacheRoot: cache)
+            #expect(again.directory.path == first.path && again.notes.isEmpty)
+            again.lock.release()
+
+            // A third worktree: both directories hold unfinished runs of other roots, so it takes the third
+            let third = base.appendingPathComponent("wt3")
+            try git(["worktree", "add", "-q", "-b", "third", third.path], in: main)
+            let c = try WorkDirectoryInfo.choose(forRoot: third, cacheRoot: cache)
+            #expect(c.directory.lastPathComponent == stem + "-3.noindex")
+            #expect(c.notes.filter { $0.contains("kept for --resume there") }.count == 2)
+            c.lock.release()
+
+            // A root without a journal anywhere: --resume names the directories it looked in
+            #expect { try WorkDirectoryInfo.choose(forRoot: third, cacheRoot: cache, resume: true) } throws: { error in
+                guard let nothing = error as? WorkDirectoryInfo.NothingToResume else { return false }
+                return Set(nothing.lookedIn) == Set([first.path, b.directory.path, c.directory.path])
+                    && "\(error)".contains("no journal of an earlier run with this --root")
+            }
+        }
+    }
+
+    @Test func aFinishedRunOrOneWithoutResultsDoesNotKeepItsDirectory() throws {
+        try withScratch { base in
+            let cache = base.appendingPathComponent("cache")
+            let other = base.appendingPathComponent("other")
+            let mine = base.appendingPathComponent("mine")
+            for url in [other, mine] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+            // Same stem for both roots: the directories are named after `mine`, the journals belong to `other`
+            let first = WorkDirectoryInfo.defaultDirectory(forRoot: mine, cacheRoot: cache)
+            try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+            try journal(first, root: other, observed: 4, finished: true)
+            let finished = try WorkDirectoryInfo.choose(forRoot: mine, cacheRoot: cache)
+            #expect(finished.directory.path == first.path)
+            finished.lock.release()
+            try journal(first, root: other, observed: 0)
+            let empty = try WorkDirectoryInfo.choose(forRoot: mine, cacheRoot: cache)
+            #expect(empty.directory.path == first.path)
+            empty.lock.release()
+        }
+    }
+
+    /// When every directory is in use or holds an unfinished run of another root, the oldest of those runs gives way.
+    @Test func whenEveryDirectoryIsTakenTheOldestUnfinishedRunGivesWay() throws {
+        try withScratch { base in
+            let cache = base.appendingPathComponent("cache")
+            let mine = base.appendingPathComponent("mine")
+            let other = base.appendingPathComponent("other")
+            for url in [mine, other] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+            let stem = WorkDirectoryInfo.identity(forRoot: mine).stem
+            var held: [WorkDirectoryLock] = []
+            for slot in 1...WorkDirectoryInfo.maximumSlots {
+                let url = WorkDirectoryInfo.directory(stem: stem, slot: slot, cacheRoot: cache)
+                if slot == 3 || slot == 5 {
+                    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                    try journal(url, root: other, startedAt: slot == 5 ? "2026-01-01T00:00:00Z" : "2026-02-01T00:00:00Z", observed: 1)
+                } else {
+                    held.append(try WorkDirectoryLock.acquire(url, purpose: "run"))
+                }
+            }
+            let choice = try WorkDirectoryInfo.choose(forRoot: mine, cacheRoot: cache)
+            #expect(choice.directory.lastPathComponent == stem + "-5.noindex")
+            #expect(choice.notes.contains { $0.contains("cannot be continued afterwards") })
+            choice.lock.release()
+            held.forEach { $0.release() }
+        }
+    }
+
+    /// Reading another run's journal to see whose it is must not cut off its last line (that run may be writing it).
+    @Test func lookingAtAJournalDoesNotRepairIt() throws {
+        try withScratch { base in
+            let url = base.appendingPathComponent("journal/observations.jsonl")
+            try journal(base, root: base, observed: 1)
+            let half = "{\"observation\":{\"key\":"
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(half.utf8))
+            try handle.close()
+            let before = try Data(contentsOf: url)
+            #expect(WorkDirectoryInfo.journalState(base)?.observed == 1)
+            #expect(try Data(contentsOf: url) == before)
+        }
+    }
 }

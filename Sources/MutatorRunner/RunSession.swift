@@ -423,8 +423,9 @@ public final class RunSession {
                 if header.fingerprint == fingerprint {
                     progress("note: the run started at \(header.startedAt) with the same sources and options did not finish; its \(earlier.observations.count) results are discarded now. --resume would have continued from them")
                 } else if let root = header.components?["root"], root != fingerprintComponents["root"] {
-                    // Worktrees of a repository share the default work directory: a run in one of them ends what --resume could continue in another
-                    progress("note: this work directory held a run with another --root (another worktree of the repository) that started at \(header.startedAt) and did not finish; its \(earlier.observations.count) results are discarded now")
+                    // Without --work-dir this happens only when every default directory of the repository is taken
+                    // (`WorkDirectoryInfo.choose` skips those that hold such a run); with --work-dir, when two roots share one
+                    progress("note: this work directory held a run with another --root that started at \(header.startedAt) and did not finish; its \(earlier.observations.count) results are discarded now, and --resume cannot continue it any more")
                 }
             }
             try journal.start(fingerprint: fingerprint, components: fingerprintComponents)
@@ -1086,6 +1087,7 @@ public final class RunSession {
     func fingerprintParts(_ selected: [Mutant]) -> [String] {
         let x = config.xcode
         var parts = config.fingerprintParts
+        // The same text as `RunFingerprint.rootComponent`, which chooses the work directory of a --resume
         parts.append("root=\(config.root.path)")
         parts.append("xcode=\(x.container)|\(x.scheme ?? "")|\(x.destination)|\(x.testPlan ?? "")|\(x.extraBuildArguments)|\(x.extraTestArguments)|\(x.onlyTesting)|\(x.skipTesting)|\(x.buildSettings)|\(x.workingDirectory ?? "")")
         parts.append("prepare=\(config.prepareCommand ?? "")")

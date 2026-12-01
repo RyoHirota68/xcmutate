@@ -743,8 +743,8 @@ struct OtherOptions: ParsableArguments {
     @Option(help: "Work directory: the copy of the sources, the build, logs and reports (default: ~/Library/Caches/\(ToolNaming.cacheDirectoryName)/<hash>.noindex, one per repository, shared by its worktrees). `\(ToolInfo.name) clean` removes it.")
     var workDir: String?
 
-    @Option(help: "At the start of the run, remove the default work directories under ~/Library/Caches/\(ToolNaming.cacheDirectoryName) that no run has used for more than this many days (default: \(Run.defaultRemoveWorkDirsUnusedFor); 0: never). Directories in use are kept.")
-    var removeWorkDirsUnusedFor: Int?
+    @Option(help: "At the start of the run, remove the default work directories under ~/Library/Caches/\(ToolNaming.cacheDirectoryName) that no run has used for more than this many days (default: \(Run.defaultCleanUnusedAfter); 0: never). Directories in use are kept.")
+    var cleanUnusedAfter: Int?
 
     @Option(help: "What is copied into the work directory: git-root (the whole repository, so that references to files outside --root still resolve) or root (only --root).")
     var copyScope: CopyScope = .gitRoot
@@ -782,7 +782,7 @@ struct OtherOptions: ParsableArguments {
 
 struct Run: ParsableCommand {
     /// Days without use after which `run` removes a default work directory.
-    static let defaultRemoveWorkDirsUnusedFor = 14
+    static let defaultCleanUnusedAfter = 14
 
     static let configuration = CommandConfiguration(
         abstract: "Mutate the sources, build once, test each mutant.",
@@ -859,7 +859,7 @@ struct Run: ParsableCommand {
 
     @OptionGroup(title: "Work directory and other") var other: OtherOptions
     var workDir: String? { other.workDir }
-    var removeWorkDirsUnusedFor: Int? { other.removeWorkDirsUnusedFor }
+    var cleanUnusedAfter: Int? { other.cleanUnusedAfter }
     var copyScope: CopyScope { other.copyScope }
     var config: String? { other.config }
     var disableOperator: [String] { other.disableOperator }
@@ -895,7 +895,7 @@ struct Run: ParsableCommand {
         }
         if let failUnder, !(0...100).contains(failUnder) { throw ValidationError("--fail-under takes a percentage between 0 and 100.") }
         if let maxMutants, maxMutants < 1 { throw ValidationError("--max-mutants takes a number of 1 or more.") }
-        if let days = removeWorkDirsUnusedFor, days < 0 { throw ValidationError("--remove-work-dirs-unused-for takes a number of days, 0 or more (0: never remove).") }
+        if let days = cleanUnusedAfter, days < 0 { throw ValidationError("--clean-unused-after takes a number of days, 0 or more (0: never remove).") }
         if let timeLimit, TimeLimit.parse(timeLimit) == nil { throw ValidationError("--time-limit takes a duration such as 90s, 45m, 2h or 1h30m (a bare number is seconds), got \(timeLimit).") }
     }
 
@@ -1112,7 +1112,7 @@ struct Run: ParsableCommand {
             workURL = URL(fileURLWithPath: Paths.canonical(URL(fileURLWithPath: workDir, relativeTo: cwd)))
         } else {
             do {
-                let choice = try WorkDirectoryInfo.choose(forRoot: rootURL)
+                let choice = try WorkDirectoryInfo.choose(forRoot: rootURL, resume: resume)
                 workChoice = choice
                 workURL = choice.directory
                 // Written now, so that a run that stops before the session starts leaves a directory that is known as
@@ -1120,14 +1120,20 @@ struct Run: ParsableCommand {
                 WorkDirectoryInfo.write(to: workURL, root: rootURL, repository: choice.identity.repository)
                 for note in choice.notes { FileHandle.standardError.write(Data("\(ToolInfo.name): note: \(note)\n".utf8)) }
             } catch let error as WorkDirectoryInfo.AllInUse {
-                FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: \(error)\n".utf8))
+                FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: [work-dir] \(error)\n".utf8))
+                throw ExitCode(ExitCodes.infrastructure)
+            } catch let error as WorkDirectoryInfo.NothingToResume {
+                FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: [resume] \(error)\n".utf8))
+                throw ExitCode(ExitCodes.infrastructure)
+            } catch let error as WorkDirectoryInfo.ResumeTargetInUse {
+                FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: [resume] \(error)\n".utf8))
                 throw ExitCode(ExitCodes.infrastructure)
             }
         }
-        let removeAfter = removeWorkDirsUnusedFor ?? Self.defaultRemoveWorkDirsUnusedFor
+        let removeAfter = cleanUnusedAfter ?? Self.defaultCleanUnusedAfter
         for removed in WorkDirectoryInfo.removeUnused(olderThanDays: removeAfter, keeping: [workURL]) {
             let root = removed.entry.info.map { "root \($0.root)" } ?? "root unknown"
-            FileHandle.standardError.write(Data("\(ToolInfo.name): removed the work directory \(removed.entry.url.path) (\(root), \(WorkDirectoryInfo.formatSize(removed.entry.sizeBytes))): not used for \(removed.unusedDays) days (--remove-work-dirs-unused-for \(removeAfter); 0 turns this off)\n".utf8))
+            FileHandle.standardError.write(Data("\(ToolInfo.name): removed the work directory \(removed.entry.url.path) (\(root), \(WorkDirectoryInfo.formatSize(removed.entry.sizeBytes))): not used for \(removed.unusedDays) days (--clean-unused-after \(removeAfter); 0 turns this off)\n".utf8))
         }
         // One line at the end, also after a failure: where the gigabytes are and how to remove them
         defer {
@@ -1563,7 +1569,7 @@ struct Clean: ParsableCommand {
         The work directory holds the copy of the sources, the build, logs and reports. \
         Without options: the work directories of the current repository (under ~/Library/Caches/\(ToolNaming.cacheDirectoryName)), \
         which all of its worktrees share. The build inside can take gigabytes; deleting a repository does not delete \
-        it. `run` removes the ones that no run used for \(Run.defaultRemoveWorkDirsUnusedFor) days (--remove-work-dirs-unused-for). --orphans removes the \
+        it. `run` removes the ones that no run used for \(Run.defaultCleanUnusedAfter) days (--clean-unused-after). --orphans removes the \
         directories whose repository (or, outside git, root) no longer exists, --all every one of them. \
         Simulators that a run with --workers left behind are removed as well.
 

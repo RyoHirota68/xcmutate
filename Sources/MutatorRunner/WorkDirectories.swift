@@ -8,7 +8,7 @@ import MutatorCore
 /// path of the root inside its worktree, so every worktree of a repository builds in the same directory and reuses
 /// its DerivedData. A root outside git keeps a directory per path. While a run holds that directory, another run
 /// takes `<hash>-2.noindex`, `<hash>-3.noindex` and so on. `run` removes default directories that were not used for
-/// a number of days (`--remove-work-dirs-unused-for`), and `xcmutate clean` removes them on request.
+/// a number of days (`--clean-unused-after`), and `xcmutate clean` removes them on request.
 /// The name ends in `.noindex` so that Spotlight does not index the copy and the build products.
 public enum WorkDirectoryInfo {
     /// Marker file written into every work directory. `clean` refuses to delete a directory without it
@@ -137,14 +137,60 @@ public enum WorkDirectoryInfo {
         }
     }
 
+    /// `--resume`: no work directory of the repository holds a journal of a run with this `--root`.
+    public struct NothingToResume: Error, CustomStringConvertible {
+        public var lookedIn: [String]
+        public var description: String {
+            lookedIn.isEmpty
+                ? "no journal of an earlier run: this repository has no default work directory yet; run without --resume"
+                : "no journal of an earlier run with this --root in the work directories of this repository (looked in \(lookedIn.joined(separator: ", "))); run without --resume"
+        }
+    }
+
+    /// `--resume`: the journal of a run with this `--root` is in a directory that a running process holds.
+    public struct ResumeTargetInUse: Error, CustomStringConvertible {
+        public var directory: String
+        public var startedAt: String
+        public var holder: String?
+        public var description: String {
+            "the run to continue (started at \(startedAt)) is in \(directory), which another \(ToolInfo.name) process is using\(holder.map { " (\($0))" } ?? ""). Wait for it to end or stop it, then run with --resume again"
+        }
+    }
+
+    /// What the journal of a work directory says about whose run it is.
+    struct JournalState: Equatable {
+        var startedAt: String
+        /// The component `root` of the run's fingerprint (nil in journals of versions that did not record components).
+        var root: String?
+        var finished: Bool
+        var observed: Int
+    }
+
+    /// Read without repairing: another run may be appending to it.
+    static func journalState(_ directory: URL) -> JournalState? {
+        let journal = Journal(url: directory.appendingPathComponent("journal/observations.jsonl"))
+        guard journal.load(repair: false), let header = journal.header else { return nil }
+        return JournalState(startedAt: header.startedAt, root: header.components?["root"], finished: journal.finished,
+                            observed: journal.observations.count)
+    }
+
     /// How many directories one root may have at the same time (runs side by side).
     public static let maximumSlots = 8
 
-    /// The first default directory of `root` that no other process holds, locked. When the first one does not exist
-    /// and the one of versions up to 0.15 does, that one is moved there (with its DerivedData and SourcePackages).
-    public static func choose(forRoot root: URL, cacheRoot: URL = cacheRoot, identity given: Identity? = nil) throws -> Choice {
+    /// The work directory of a run without `--work-dir`, locked.
+    ///
+    /// A run takes the first directory of the repository (`<hash>.noindex`, `<hash>-2.noindex`, …) that no other
+    /// process holds and that does not hold an unfinished run of another `--root` (another worktree's run that
+    /// `--resume` can still continue there). Only when every directory is taken or holds such a run does it take
+    /// the first of the latter, whose results are then lost. When the first directory does not exist and the one of
+    /// versions up to 0.15 does, that one is moved there (with its DerivedData and SourcePackages).
+    ///
+    /// With `resume`, it takes the directory whose journal belongs to a run with this `--root` (unfinished first,
+    /// then the latest), or stops: when there is none (`NothingToResume`), or when a process holds it (`ResumeTargetInUse`).
+    public static func choose(forRoot root: URL, cacheRoot: URL = cacheRoot, identity given: Identity? = nil, resume: Bool = false) throws -> Choice {
         let fm = FileManager.default
         let identity = given ?? Self.identity(forRoot: root)
+        let rootComponent = RunFingerprint.rootComponent(root)
         let first = directory(stem: identity.stem, slot: 1, cacheRoot: cacheRoot)
         let legacy = legacyDirectory(forRoot: root, cacheRoot: cacheRoot)
         var notes: [String] = []
@@ -153,25 +199,67 @@ public enum WorkDirectoryInfo {
            fm.fileExists(atPath: legacy.path, isDirectory: &isDirectory), isDirectory.boolValue,
            read(legacy)?.tool == ToolInfo.name, let lock = try? WorkDirectoryLock.acquire(legacy, purpose: "run") {
             // The lock follows the file, so it holds the moved directory too
-            do {
-                try fm.moveItem(at: legacy, to: first)
+            if (try? fm.moveItem(at: legacy, to: first)) != nil {
                 notes.append("moved the work directory that earlier versions used for this root (\(legacy.path)) to \(first.path), which every worktree of the repository shares")
-                return Choice(directory: first, lock: lock, identity: identity, notes: notes)
-            } catch {
-                lock.release()
+                if !resume || journalState(first)?.root == rootComponent {
+                    return Choice(directory: first, lock: lock, identity: identity, notes: notes)
+                }
+            }
+            lock.release()
+        }
+        let slots = (1...maximumSlots).map { directory(stem: identity.stem, slot: $0, cacheRoot: cacheRoot) }
+
+        if resume {
+            // The directory of the earlier version is looked at too when it was not moved (the first directory existed)
+            let candidates = (slots + [legacy]).filter { fm.fileExists(atPath: $0.path) }
+            var matches: [(url: URL, journal: JournalState)] = []
+            for url in candidates {
+                if let journal = journalState(url), journal.root == rootComponent { matches.append((url, journal)) }
+            }
+            guard let target = matches.max(by: { ($0.journal.finished ? 0 : 1, $0.journal.startedAt) < ($1.journal.finished ? 0 : 1, $1.journal.startedAt) }) else {
+                throw NothingToResume(lookedIn: candidates.map(\.path))
+            }
+            do {
+                let lock = try WorkDirectoryLock.acquire(target.url, purpose: "run")
+                if target.url.path != first.path {
+                    notes.append("continuing the run in \(target.url.path), the work directory of this repository that holds the journal of this --root")
+                }
+                return Choice(directory: target.url, lock: lock, identity: identity, notes: notes)
+            } catch let busy as WorkDirectoryLock.Busy {
+                throw ResumeTargetInUse(directory: target.url.path, startedAt: target.journal.startedAt, holder: busy.holder)
             }
         }
+
         var busy: [String] = []
-        for slot in 1...maximumSlots {
-            let url = directory(stem: identity.stem, slot: slot, cacheRoot: cacheRoot)
+        var keptForResume: [(url: URL, journal: JournalState)] = []
+        for url in slots {
+            let lock: WorkDirectoryLock
             do {
-                let lock = try WorkDirectoryLock.acquire(url, purpose: "run")
-                if !busy.isEmpty {
-                    notes.append("the work directory \(busy[0]) is in use by another \(ToolInfo.name) process, so this run uses \(url.path)\(busy.count > 1 ? " (\(busy.count) directories before it are in use)" : "")")
-                }
-                return Choice(directory: url, lock: lock, identity: identity, notes: notes)
+                lock = try WorkDirectoryLock.acquire(url, purpose: "run")
             } catch is WorkDirectoryLock.Busy {
                 busy.append(url.path)
+                continue
+            }
+            // An unfinished run of another root: kept for its --resume (the run of the same root replaces its own, as before)
+            if let journal = journalState(url), !journal.finished, journal.observed > 0, let other = journal.root, other != rootComponent {
+                keptForResume.append((url, journal))
+                lock.release()
+                continue
+            }
+            for skipped in keptForResume {
+                notes.append("the work directory \(skipped.url.path) holds a run with another --root (another worktree of the repository) that started at \(skipped.journal.startedAt) and did not finish; it is kept for --resume there, so this run uses \(url.path)")
+            }
+            if !busy.isEmpty {
+                notes.append("the work directory \(busy[0]) is in use by another \(ToolInfo.name) process, so this run uses \(url.path)\(busy.count > 1 ? " (\(busy.count) directories before it are in use)" : "")")
+            }
+            return Choice(directory: url, lock: lock, identity: identity, notes: notes)
+        }
+        // Every directory is in use or holds an unfinished run of another root: the oldest of those runs gives way
+        // (the session says that its results are discarded)
+        for kept in keptForResume.sorted(by: { $0.journal.startedAt < $1.journal.startedAt }) {
+            if let lock = try? WorkDirectoryLock.acquire(kept.url, purpose: "run") {
+                notes.append("all \(maximumSlots) work directories of this root are in use or hold unfinished runs of other roots; this run uses \(kept.url.path), whose unfinished run cannot be continued afterwards")
+                return Choice(directory: kept.url, lock: lock, identity: identity, notes: notes)
             }
         }
         throw AllInUse(directories: busy)
@@ -273,7 +361,8 @@ public enum WorkDirectoryInfo {
 
     /// Disk usage in bytes (`du -sk`; APFS clones are counted at their full size, so this is an upper bound).
     public static func size(of directory: URL) -> Int64 {
-        guard let result = try? Subprocess.capture(["/usr/bin/du", "-sk", directory.path], timeout: 600),
+        // Also after Ctrl-C or --time-limit, when the run reports the size of its work directory at its end
+        guard let result = try? Subprocess.capture(["/usr/bin/du", "-sk", directory.path], timeout: 600, ignoresInterrupt: true),
               let first = result.output.split(whereSeparator: { $0 == "\t" || $0 == " " }).first, let kilobytes = Int64(first) else { return 0 }
         return kilobytes * 1024
     }
