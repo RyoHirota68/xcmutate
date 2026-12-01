@@ -23,7 +23,7 @@ import Testing
     func insideComparison(_ f: Bool, _ x: Int) -> Bool { x < (f ? 1 : 2) }
     func conditionIsComparison(_ a: Int, _ b: Int) -> Int { a == b ? 1 : 2 }
 
-    func 判定(_ 値: Int) -> Bool { let 名前 = "バルーンの表示判定🎈"; return 名前.count > 0 && 値 > 1 }
+    func 判定(_ 値: Int) -> Bool { let 名前 = "表示する名前🎈"; return 名前.count > 0 && 値 > 1 }
 
     var log: [String] = []
     func record(_ s: String) { log.append(s) }
