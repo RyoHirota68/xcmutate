@@ -173,7 +173,7 @@ import Testing
             #expect(WorkDirectoryInfo.removeUnused(olderThanDays: 0, keeping: [], cacheRoot: cache, now: now).isEmpty)
             let removed = WorkDirectoryInfo.removeUnused(olderThanDays: 14, keeping: [directory("dddd.noindex")], cacheRoot: cache, now: now)
             #expect(removed.map(\.entry.url.lastPathComponent).sorted() == ["aaaa-2.noindex", "aaaa.noindex"])
-            #expect(removed.allSatisfy { $0.unusedDays == 15 && $0.entry.sizeBytes > 0 && $0.entry.info?.root == "/gone" })
+            #expect(removed.allSatisfy { $0.unusedDays == 15 && ($0.entry.sizeBytes ?? 0) > 0 && $0.entry.info?.root == "/gone" })
             let left = Set(try FileManager.default.contentsOfDirectory(atPath: cache.path))
             #expect(left == ["bbbb.noindex", "cccc.noindex", "dddd.noindex", "verify.noindex", "eeee.noindex", "ffff.noindex", "9999.noindex", "impact-App-aaaa.json"])
             #expect(FileManager.default.fileExists(atPath: base.appendingPathComponent("elsewhere/DerivedData/file").path))
@@ -339,6 +339,126 @@ import Testing
             let before = try Data(contentsOf: url)
             #expect(WorkDirectoryInfo.journalState(base)?.observed == 1)
             #expect(try Data(contentsOf: url) == before)
+        }
+    }
+
+    /// A removal renames the directory aside under its lock before deleting it: a run that starts meanwhile makes a
+    /// new directory at the old path and locks a new file, which the removal does not touch.
+    @Test func aRemovalMovesTheDirectoryAsideBeforeDeletingIt() throws {
+        try withScratch { base in
+            let cache = base.appendingPathComponent("cache")
+            let directory = cache.appendingPathComponent("abcd.noindex")
+            try marker(directory, root: "/gone", lastUsed: Date())
+            let removal = try WorkDirectoryLock.acquire(directory, purpose: "clean", createDirectory: false)
+            let trash = try WorkDirectoryInfo.moveAside(directory)
+            #expect(trash.lastPathComponent.hasPrefix(".xcmutate-trash-") && trash.deletingLastPathComponent().path == cache.path)
+            // A run that starts now: the old path is free, and its lock is not the removal's
+            let run = try WorkDirectoryLock.acquire(directory, purpose: "run")
+            try Data("new".utf8).write(to: directory.appendingPathComponent("new-file"))
+            try FileManager.default.removeItem(at: trash)
+            removal.release()
+            #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("new-file").path))
+            #expect(WorkDirectoryLock.isHeld(directory))
+            run.release()
+
+            // remove(_:holding:) leaves neither the directory nor its trash
+            let other = cache.appendingPathComponent("ef01.noindex")
+            try marker(other, root: "/gone", lastUsed: Date())
+            let lock = try WorkDirectoryLock.acquire(other, purpose: "clean", createDirectory: false)
+            try WorkDirectoryInfo.remove(other, holding: lock)
+            lock.release()
+            let left = try FileManager.default.contentsOfDirectory(atPath: cache.path)
+            #expect(left == ["abcd.noindex"])
+
+            // A trash directory that a stopped removal left is deleted by the next run, also with removal turned off
+            try FileManager.default.createDirectory(at: cache.appendingPathComponent(".xcmutate-trash-left"), withIntermediateDirectories: true)
+            _ = WorkDirectoryInfo.removeUnused(olderThanDays: 0, keeping: [], cacheRoot: cache)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: cache.path) == ["abcd.noindex"])
+        }
+    }
+
+    /// The lock file is replaced between `open` and the check (a removal moved the directory away and a run made it
+    /// again): the lock is taken again, on the file that is at the path now.
+    @Test func theLockIsTakenAgainWhenItsFileWasReplaced() throws {
+        try withScratch { base in
+            let directory = base.appendingPathComponent("work")
+            let lockFile = directory.appendingPathComponent(WorkDirectoryLock.fileName)
+            var replaced = 0
+            let lock = try WorkDirectoryLock.acquire(directory, purpose: "run", createDirectory: true) {
+                replaced += 1
+                try? FileManager.default.removeItem(at: lockFile)
+                FileManager.default.createFile(atPath: lockFile.path, contents: nil)
+            }
+            #expect(replaced == 1)
+            // The lock holds the file at the path: another attempt finds it taken
+            #expect(WorkDirectoryLock.isHeld(directory))
+            lock.release()
+            #expect(!WorkDirectoryLock.isHeld(directory))
+        }
+    }
+
+    @Test func aDirectoryThatIsGoneIsNotMadeAgainToBeLocked() throws {
+        try withScratch { base in
+            let missing = base.appendingPathComponent("moved-away")
+            #expect(throws: WorkDirectoryLock.Busy.self) { _ = try WorkDirectoryLock.acquire(missing, purpose: "run", createDirectory: false) }
+            #expect(!FileManager.default.fileExists(atPath: missing.path))
+        }
+    }
+
+    /// `--resume` continues the latest run of its root; when that one finished, there is nothing to continue, even if
+    /// an older unfinished run of the root is in another directory. A run without --resume gives up such runs.
+    @Test func resumeTakesTheLatestRunOfItsRootAndANormalRunGivesUpOlderOnes() throws {
+        try withScratch { base in
+            let cache = base.appendingPathComponent("cache")
+            let root = base.appendingPathComponent("root")
+            let other = base.appendingPathComponent("other")
+            for url in [root, other] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+            let stem = WorkDirectoryInfo.identity(forRoot: root).stem
+            let first = WorkDirectoryInfo.directory(stem: stem, slot: 1, cacheRoot: cache)
+            let second = WorkDirectoryInfo.directory(stem: stem, slot: 2, cacheRoot: cache)
+            for url in [first, second] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+
+            try journal(first, root: root, startedAt: "2026-01-01T00:00:00Z", observed: 2)
+            try journal(second, root: root, startedAt: "2026-02-01T00:00:00Z", observed: 5, finished: true)
+            #expect { try WorkDirectoryInfo.choose(forRoot: root, cacheRoot: cache, resume: true) } throws: { error in
+                guard let nothing = error as? WorkDirectoryInfo.NothingToResume else { return false }
+                return nothing.finished?.directory == second.path && "\(error)".contains("finished; there is nothing to continue")
+            }
+            try journal(second, root: root, startedAt: "2026-02-01T00:00:00Z", observed: 5)
+            let resumed = try WorkDirectoryInfo.choose(forRoot: root, cacheRoot: cache, resume: true)
+            #expect(resumed.directory.path == second.path)
+            resumed.lock.release()
+
+            // A normal run of the root takes the first directory (its own older unfinished run there is replaced, as
+            // before) and gives up its unfinished run in the second
+            try journal(second, root: root, startedAt: "2026-02-01T00:00:00Z", observed: 5)
+            let normal = try WorkDirectoryInfo.choose(forRoot: root, cacheRoot: cache)
+            #expect(normal.directory.path == first.path)
+            #expect(normal.notes.contains { $0.contains("is given up: this run") && $0.contains(second.path) })
+            #expect(WorkDirectoryInfo.journalState(second) == nil)
+            normal.lock.release()
+
+            // The second directory no longer holds a run that keeps it from another root
+            try journal(first, root: root, startedAt: "2026-03-01T00:00:00Z", observed: 1)
+            let fromOther = try WorkDirectoryInfo.choose(forRoot: other, cacheRoot: cache, identity: WorkDirectoryInfo.identity(forRoot: root))
+            #expect(fromOther.directory.path == second.path)
+            fromOther.lock.release()
+        }
+    }
+
+    @Test func cleanNamesAnUnfinishedRunAndSizesCanBeUnknown() throws {
+        try withScratch { base in
+            let root = base.appendingPathComponent("root")
+            let work = base.appendingPathComponent("work")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            WorkDirectoryInfo.write(to: work, root: root)
+            #expect(WorkDirectoryInfo.unfinishedRunDescription(work) == nil)
+            try journal(work, root: root, startedAt: "2026-01-01T00:00:00Z", observed: 3)
+            #expect(WorkDirectoryInfo.unfinishedRunDescription(work) == "an unfinished run of --root \(root.path) (started at 2026-01-01T00:00:00Z, 3 results)")
+            try journal(work, root: root, observed: 3, finished: true)
+            #expect(WorkDirectoryInfo.unfinishedRunDescription(work) == nil)
+            #expect(WorkDirectoryInfo.formatSize(nil) == "size unknown")
+            #expect((WorkDirectoryInfo.size(of: work, timeout: 60) ?? 0) > 0)
         }
     }
 }

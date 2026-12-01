@@ -888,7 +888,7 @@ public enum ProjectSetup {
             let build = (try? String(contentsOf: work.appendingPathComponent("build.log"), encoding: .utf8)) ?? ""
             let trials = ["plain.log", "fast.log"].compactMap { try? String(contentsOf: work.appendingPathComponent($0), encoding: .utf8) }
             if saysDiskFull("\(error)") || saysDiskFull(build, errorLinesOnly: true) || trials.contains(where: { saysDiskFull($0, errorLinesOnly: true) }) {
-                let used = WorkDirectoryInfo.formatSize(WorkDirectoryInfo.size(of: work))
+                let used = WorkDirectoryInfo.formatSize(WorkDirectoryInfo.size(of: work, timeout: 60))
                 throw Failure("the disk is full (No space left on device; \(freeSpace(at: work).map { "\($0) free" } ?? "free space unknown") on the volume of \(base.path)). init needs room for a build and two work copies of the project (\(used) when it stopped; removed now). Free some space, or give --work-dir on a volume with more room. What failed: \(error)")
             }
             throw error

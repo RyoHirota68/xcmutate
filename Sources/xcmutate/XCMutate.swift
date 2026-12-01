@@ -1142,7 +1142,11 @@ struct Run: ParsableCommand {
                 let command = workDir != nil ? "\(ToolInfo.name) clean --work-dir \(workURL.path)"
                     : root != nil ? "\(ToolInfo.name) clean --root \(rootURL.path)" : "\(ToolInfo.name) clean"
                 let automatic = workDir == nil && removeAfter > 0 ? ", or a run after \(removeAfter) days without use" : ""
-                FileHandle.standardError.write(Data("\(ToolInfo.name): work directory \(workURL.path): \(WorkDirectoryInfo.formatSize(WorkDirectoryInfo.size(of: workURL))), kept for the next run (`\(command)` removes it\(automatic))\n".utf8))
+                // A few seconds at most. After Ctrl-C it is not measured (the user wants the run to end); after
+                // --time-limit or a decided gate it is, and a second Ctrl-C still ends the process
+                let byUser = InterruptState.isInterrupted && !InterruptState.timeLimitReached && InterruptState.gateDecision == nil
+                let size = byUser ? nil : WorkDirectoryInfo.size(of: workURL, timeout: 5, ignoresInterrupt: true)
+                FileHandle.standardError.write(Data("\(ToolInfo.name): work directory \(workURL.path): \(WorkDirectoryInfo.formatSize(size)), kept for the next run (`\(command)` removes it\(automatic))\n".utf8))
             }
         }
         let outputs = try reportOutputs(workURL: workURL, cwd: cwd)
@@ -1646,19 +1650,29 @@ struct Clean: ParsableCommand {
         var total: Int64 = 0
         var skippedBusy = 0
         for entry in entries {
-            total += entry.sizeBytes
             let root = entry.info.map { "root \($0.root)\(entry.isOrphan ? ($0.repository != nil ? " (its repository no longer exists)" : " (no longer exists)") : ""), last used \($0.lastUsedAt)" } ?? "root unknown (no marker file: a directory that holds several work directories, or one made by an earlier version)"
             print("\(dryRun ? "would remove" : "removing") \(entry.url.path)  \(WorkDirectoryInfo.formatSize(entry.sizeBytes))  \(root)")
-            if WorkDirectoryLock.isHeld(entry.url) {
-                print("  skipped: a \(ToolInfo.name) run is using it")
-                skippedBusy += 1
-                total -= entry.sizeBytes
+            if let unfinished = WorkDirectoryInfo.unfinishedRunDescription(entry.url) {
+                print("  it holds \(unfinished), which --resume could continue; \(dryRun ? "removing the directory would lose it" : "it is lost with the directory")")
+            }
+            if dryRun {
+                if WorkDirectoryLock.isHeld(entry.url) {
+                    print("  would be skipped: a \(ToolInfo.name) run is using it")
+                    skippedBusy += 1
+                } else {
+                    total += entry.sizeBytes ?? 0
+                }
                 continue
             }
-            if !dryRun {
-                try FileManager.default.removeItem(at: entry.url)
-                PackageLockFiles.remove(derivedData: entry.url.appendingPathComponent("DerivedData"))
+            // The lock is held while the directory is renamed aside and deleted, so no run can start in it meanwhile
+            guard let lock = try? WorkDirectoryLock.acquire(entry.url, purpose: "clean", createDirectory: false) else {
+                print("  skipped: a \(ToolInfo.name) run is using it")
+                skippedBusy += 1
+                continue
             }
+            try WorkDirectoryInfo.remove(entry.url, holding: lock)
+            lock.release()
+            total += entry.sizeBytes ?? 0
         }
         let removed = entries.count - skippedBusy
         print("\(dryRun ? "would free" : "freed") about \(WorkDirectoryInfo.formatSize(total)) in \(removed) director\(removed == 1 ? "y" : "ies")")

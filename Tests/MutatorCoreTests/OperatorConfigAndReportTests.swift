@@ -750,7 +750,7 @@ struct ConfigJournalAndReportTests {
         let entry = WorkDirectoryInfo.entry(dir)
         #expect(entry.info?.root == "/nonexistent/root")
         #expect(entry.isOrphan)
-        #expect(entry.sizeBytes > 0)
+        #expect((entry.sizeBytes ?? 0) > 0)
     }
 
     @Test func remainingTimeIsShortAndReadable() {

@@ -29,7 +29,8 @@ public enum WorkDirectoryInfo {
     public struct Entry: Sendable {
         public var url: URL
         public var info: Info?
-        public var sizeBytes: Int64
+        /// Nil when `du` did not finish in time.
+        public var sizeBytes: Int64?
         /// Nothing that would use the directory again exists any more: for a directory of a git repository, the
         /// repository's shared git directory (every worktree and the main checkout are gone); otherwise the root.
         /// A worktree removed while others of its repository remain does not make the directory an orphan, since
@@ -57,17 +58,31 @@ public enum WorkDirectoryInfo {
     }
 
     public static func identity(forRoot root: URL) -> Identity {
-        guard let result = try? Subprocess.capture(["git", "-C", root.path, "rev-parse", "--git-common-dir", "--show-toplevel"], timeout: 60),
-              result.status == 0 else { return Identity(repository: nil, root: root.path) }
-        let lines = result.output.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
+        // `--path-format=absolute` (git 2.31 and later) prints the common directory resolved; older versions print it
+        // relative to the root, which `identity(root:commonDirectory:topLevel:)` resolves
+        var output: String?
+        for arguments in [["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"], ["rev-parse", "--git-common-dir", "--show-toplevel"]] {
+            if let result = try? Subprocess.capture(["git", "-C", root.path] + arguments, timeout: 60), result.status == 0 {
+                output = result.output
+                break
+            }
+        }
+        guard let output else { return Identity(repository: nil, root: root.path) }
+        let lines = output.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
         guard lines.count >= 2 else { return Identity(repository: nil, root: root.path) }
         return identity(root: root, commonDirectory: lines[lines.count - 2], topLevel: lines[lines.count - 1])
     }
 
     /// - Parameter commonDirectory: as `git -C <root> rev-parse --git-common-dir` prints it (relative to the root, or absolute).
     static func identity(root: URL, commonDirectory: String, topLevel: String) -> Identity {
-        let common = commonDirectory.hasPrefix("/") ? URL(fileURLWithPath: commonDirectory) : root.appendingPathComponent(commonDirectory)
         let rootPath = CanonicalPath.of(root)
+        // A relative directory is resolved by the file system (`realpath`), from the root with its links resolved:
+        // `..` after a symbolic link is the parent of the link's target, which string handling would get wrong
+        let joined = commonDirectory.hasPrefix("/") ? commonDirectory : rootPath + "/" + commonDirectory
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+        let common = realpath(joined, &buffer) != nil
+            ? URL(fileURLWithPath: String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
+            : URL(fileURLWithPath: joined)
         let top = CanonicalPath.of(URL(fileURLWithPath: topLevel))
         let relative: String
         if rootPath == top {
@@ -140,8 +155,13 @@ public enum WorkDirectoryInfo {
     /// `--resume`: no work directory of the repository holds a journal of a run with this `--root`.
     public struct NothingToResume: Error, CustomStringConvertible {
         public var lookedIn: [String]
+        /// The latest run of this `--root` finished (its directory and start), so there is nothing to continue.
+        public var finished: (directory: String, startedAt: String)?
         public var description: String {
-            lookedIn.isEmpty
+            if let finished {
+                return "the latest run of this --root (started at \(finished.startedAt), in \(finished.directory)) finished; there is nothing to continue. Run without --resume"
+            }
+            return lookedIn.isEmpty
                 ? "no journal of an earlier run: this repository has no default work directory yet; run without --resume"
                 : "no journal of an earlier run with this --root in the work directories of this repository (looked in \(lookedIn.joined(separator: ", "))); run without --resume"
         }
@@ -164,6 +184,15 @@ public enum WorkDirectoryInfo {
         var root: String?
         var finished: Bool
         var observed: Int
+    }
+
+    /// For `clean`: the unfinished run in `directory` that `--resume` could continue (with the root of the marker
+    /// file when the journal is of that root), or nil.
+    public static func unfinishedRunDescription(_ directory: URL) -> String? {
+        guard let journal = journalState(directory), !journal.finished, journal.observed > 0 else { return nil }
+        let info = read(directory)
+        let root = info.flatMap { journal.root == RunFingerprint.rootComponent(URL(fileURLWithPath: $0.root)) ? " of --root \($0.root)" : nil } ?? ""
+        return "an unfinished run\(root) (started at \(journal.startedAt), \(journal.observed) results)"
     }
 
     /// Read without repairing: another run may be appending to it.
@@ -197,10 +226,14 @@ public enum WorkDirectoryInfo {
         var isDirectory: ObjCBool = false
         if legacy.path != first.path, !fm.fileExists(atPath: first.path),
            fm.fileExists(atPath: legacy.path, isDirectory: &isDirectory), isDirectory.boolValue,
-           read(legacy)?.tool == ToolInfo.name, let lock = try? WorkDirectoryLock.acquire(legacy, purpose: "run") {
-            // The lock follows the file, so it holds the moved directory too
-            if (try? fm.moveItem(at: legacy, to: first)) != nil {
-                notes.append("moved the work directory that earlier versions used for this root (\(legacy.path)) to \(first.path), which every worktree of the repository shares")
+           read(legacy)?.tool == ToolInfo.name,
+           // Without making the directory again: another run may have moved it away since the look above
+           let lock = try? WorkDirectoryLock.acquire(legacy, purpose: "run", createDirectory: false) {
+            // The lock follows the file, so it holds the moved directory too. Checked again under the lock
+            if read(legacy)?.tool == ToolInfo.name, !fm.fileExists(atPath: first.path), rename(legacy.path, first.path) == 0 {
+                // xcodebuild's lock files in the temporary directory are named after the old DerivedData path
+                PackageLockFiles.remove(derivedData: legacy.appendingPathComponent("DerivedData"))
+                notes.append("moved the work directory that earlier versions used for this root (\(legacy.path)) to \(first.path), which every worktree of the repository shares; its packages are reused, most of the build is made again because the path of the copy changed")
                 if !resume || journalState(first)?.root == rootComponent {
                     return Choice(directory: first, lock: lock, identity: identity, notes: notes)
                 }
@@ -216,8 +249,12 @@ public enum WorkDirectoryInfo {
             for url in candidates {
                 if let journal = journalState(url), journal.root == rootComponent { matches.append((url, journal)) }
             }
-            guard let target = matches.max(by: { ($0.journal.finished ? 0 : 1, $0.journal.startedAt) < ($1.journal.finished ? 0 : 1, $1.journal.startedAt) }) else {
+            // The latest run of this root: an older unfinished one was given up when a later run started anew
+            guard let target = matches.max(by: { $0.journal.startedAt < $1.journal.startedAt }) else {
                 throw NothingToResume(lookedIn: candidates.map(\.path))
+            }
+            if target.journal.finished {
+                throw NothingToResume(lookedIn: candidates.map(\.path), finished: (target.url.path, target.journal.startedAt))
             }
             do {
                 let lock = try WorkDirectoryLock.acquire(target.url, purpose: "run")
@@ -252,17 +289,35 @@ public enum WorkDirectoryInfo {
             if !busy.isEmpty {
                 notes.append("the work directory \(busy[0]) is in use by another \(ToolInfo.name) process, so this run uses \(url.path)\(busy.count > 1 ? " (\(busy.count) directories before it are in use)" : "")")
             }
+            notes += discardOwnUnfinished(in: slots.filter { $0.path != url.path }, rootComponent: rootComponent, now: url)
             return Choice(directory: url, lock: lock, identity: identity, notes: notes)
         }
         // Every directory is in use or holds an unfinished run of another root: the oldest of those runs gives way
         // (the session says that its results are discarded)
         for kept in keptForResume.sorted(by: { $0.journal.startedAt < $1.journal.startedAt }) {
-            if let lock = try? WorkDirectoryLock.acquire(kept.url, purpose: "run") {
+            if let lock = try? WorkDirectoryLock.acquire(kept.url, purpose: "run", createDirectory: false) {
+                notes += discardOwnUnfinished(in: slots.filter { $0.path != kept.url.path }, rootComponent: rootComponent, now: kept.url)
                 notes.append("all \(maximumSlots) work directories of this root are in use or hold unfinished runs of other roots; this run uses \(kept.url.path), whose unfinished run cannot be continued afterwards")
                 return Choice(directory: kept.url, lock: lock, identity: identity, notes: notes)
             }
         }
         throw AllInUse(directories: busy)
+    }
+
+    /// A run without `--resume` starts its root anew, as it always did in its own directory: unfinished runs of the
+    /// same root in the other directories are given up (their journals removed), so that they do not keep those
+    /// directories from the runs of other roots. A directory that a process holds is left alone.
+    static func discardOwnUnfinished(in directories: [URL], rootComponent: String, now: URL) -> [String] {
+        var notes: [String] = []
+        for url in directories where FileManager.default.fileExists(atPath: url.path) {
+            guard let journal = journalState(url), !journal.finished, journal.root == rootComponent,
+                  let lock = try? WorkDirectoryLock.acquire(url, purpose: "run", createDirectory: false) else { continue }
+            if (try? FileManager.default.removeItem(at: url.appendingPathComponent("journal/observations.jsonl"))) != nil, journal.observed > 0 {
+                notes.append("the unfinished run of this --root in \(url.path) (started at \(journal.startedAt), \(journal.observed) results) is given up: this run, in \(now.path), starts anew")
+            }
+            lock.release()
+        }
+        return notes
     }
 
     /// Hash that does not change between runs (FNV-1a).
@@ -306,7 +361,7 @@ public enum WorkDirectoryInfo {
     public static func isRemovable(_ directory: URL) -> Bool { isOwn(directory) }
 
     public static func entry(_ directory: URL) -> Entry {
-        Entry(url: directory, info: read(directory), sizeBytes: size(of: directory))
+        Entry(url: directory, info: read(directory), sizeBytes: size(of: directory, timeout: 600))
     }
 
     /// Every directory under the default cache root (including those made by versions before `.noindex`).
@@ -328,10 +383,14 @@ public enum WorkDirectoryInfo {
     /// tool and a readable time of last use qualifies; never a symbolic link, one of `keeping`, or one that a process
     /// holds (the lock is taken while it is removed, so a run that starts meanwhile takes another directory).
     public static func removeUnused(olderThanDays days: Int, keeping: [URL], cacheRoot: URL = cacheRoot, now: Date = Date()) -> [Removed] {
-        guard days > 0 else { return [] }
         let fm = FileManager.default
-        let kept = Set(keeping.map { CanonicalPath.of($0) })
         let names = ((try? fm.contentsOfDirectory(atPath: cacheRoot.path)) ?? []).sorted()
+        // What an earlier removal left (it was stopped while deleting), also when nothing is removed for its age
+        for name in names where name.hasPrefix(trashPrefix) {
+            try? fm.removeItem(at: cacheRoot.appendingPathComponent(name))
+        }
+        guard days > 0 else { return [] }
+        let kept = Set(keeping.map { CanonicalPath.of($0) })
         var removed: [Removed] = []
         for name in names where isDefaultName(name) {
             let url = cacheRoot.appendingPathComponent(name)
@@ -342,35 +401,59 @@ public enum WorkDirectoryInfo {
                   let last = ISO8601DateFormatter().date(from: info.lastUsedAt) else { continue }
             let age = now.timeIntervalSince(last)
             guard age > Double(days) * 86_400 else { continue }
-            guard let lock = try? WorkDirectoryLock.acquire(url, purpose: "clean") else { continue }
+            guard let lock = try? WorkDirectoryLock.acquire(url, purpose: "clean", createDirectory: false) else { continue }
             // Read again under the lock: a run may have used it between the first look and the lock
             guard let again = read(url), again.lastUsedAt == info.lastUsedAt else {
                 lock.release()
                 continue
             }
-            let size = size(of: url)
-            do {
-                try fm.removeItem(at: url)
-                PackageLockFiles.remove(derivedData: url.appendingPathComponent("DerivedData"))
+            let size = size(of: url, timeout: 5)
+            if (try? remove(url, holding: lock)) != nil {
                 removed.append(Removed(entry: Entry(url: url, info: info, sizeBytes: size), unusedDays: Int(age / 86_400)))
-            } catch {}
+            }
             lock.release()
         }
         return removed
     }
 
-    /// Disk usage in bytes (`du -sk`; APFS clones are counted at their full size, so this is an upper bound).
-    public static func size(of directory: URL) -> Int64 {
-        // Also after Ctrl-C or --time-limit, when the run reports the size of its work directory at its end
-        guard let result = try? Subprocess.capture(["/usr/bin/du", "-sk", directory.path], timeout: 600, ignoresInterrupt: true),
-              let first = result.output.split(whereSeparator: { $0 == "\t" || $0 == " " }).first, let kilobytes = Int64(first) else { return 0 }
+    /// Disk usage in bytes (`du -sk`; APFS clones are counted at their full size, so this is an upper bound), or nil
+    /// when `du` did not finish within `timeout` seconds or was stopped by Ctrl-C.
+    /// - Parameter ignoresInterrupt: measure also after the run was cut short (by `--time-limit`), when Ctrl-C would
+    ///   otherwise stop `du` at once. A second Ctrl-C still ends the process.
+    public static func size(of directory: URL, timeout: TimeInterval, ignoresInterrupt: Bool = false) -> Int64? {
+        guard let result = try? Subprocess.capture(["/usr/bin/du", "-sk", directory.path], timeout: timeout, ignoresInterrupt: ignoresInterrupt),
+              result.status == 0,
+              let first = result.output.split(whereSeparator: { $0 == "\t" || $0 == " " }).first, let kilobytes = Int64(first) else { return nil }
         return kilobytes * 1024
     }
 
-    public static func formatSize(_ bytes: Int64) -> String {
+    public static func formatSize(_ bytes: Int64?) -> String {
+        guard let bytes else { return "size unknown" }
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         return formatter.string(fromByteCount: bytes)
+    }
+
+    /// Names that a removal gives a directory before it deletes it (`.xcmutate-trash-<UUID>`).
+    static let trashPrefix = "." + ToolNaming.toolName + "-trash-"
+
+    /// Removes `directory`, whose lock the caller holds. It is first renamed, in one step, to a name that no run
+    /// uses, next to it (on the same volume), and deleted from there: a run that starts while the gigabytes are being
+    /// deleted finds no directory at the old path, makes a new one and takes a new lock, instead of locking a lock
+    /// file that the removal is about to delete and losing its files to it. What a removal that was stopped leaves
+    /// under the cache root is deleted by the next run.
+    public static func remove(_ directory: URL, holding lock: WorkDirectoryLock) throws {
+        let trash = try moveAside(directory)
+        PackageLockFiles.remove(derivedData: directory.appendingPathComponent("DerivedData"))
+        try FileManager.default.removeItem(at: trash)
+    }
+
+    static func moveAside(_ directory: URL) throws -> URL {
+        let trash = directory.deletingLastPathComponent().appendingPathComponent(trashPrefix + UUID().uuidString)
+        guard rename(directory.path, trash.path) == 0 else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: directory.path, NSLocalizedDescriptionKey: "cannot rename \(directory.path): \(String(cString: strerror(errno)))"])
+        }
+        return trash
     }
 }
 
