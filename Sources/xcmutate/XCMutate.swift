@@ -740,8 +740,11 @@ struct LimitOptions: ParsableArguments {
 
 /// `run`: the options under the heading "Work directory and other" of its help.
 struct OtherOptions: ParsableArguments {
-    @Option(help: "Work directory: the copy of the sources, the build, logs and reports (default: ~/Library/Caches/\(ToolNaming.cacheDirectoryName)/<hash of root>.noindex). `\(ToolInfo.name) clean` removes it.")
+    @Option(help: "Work directory: the copy of the sources, the build, logs and reports (default: ~/Library/Caches/\(ToolNaming.cacheDirectoryName)/<hash>.noindex, one per repository, shared by its worktrees). `\(ToolInfo.name) clean` removes it.")
     var workDir: String?
+
+    @Option(help: "At the start of the run, remove the default work directories under ~/Library/Caches/\(ToolNaming.cacheDirectoryName) that no run has used for more than this many days (default: \(Run.defaultRemoveWorkDirsUnusedFor); 0: never). Directories in use are kept.")
+    var removeWorkDirsUnusedFor: Int?
 
     @Option(help: "What is copied into the work directory: git-root (the whole repository, so that references to files outside --root still resolve) or root (only --root).")
     var copyScope: CopyScope = .gitRoot
@@ -778,6 +781,9 @@ struct OtherOptions: ParsableArguments {
 }
 
 struct Run: ParsableCommand {
+    /// Days without use after which `run` removes a default work directory.
+    static let defaultRemoveWorkDirsUnusedFor = 14
+
     static let configuration = CommandConfiguration(
         abstract: "Mutate the sources, build once, test each mutant.",
         discussion: """
@@ -853,6 +859,7 @@ struct Run: ParsableCommand {
 
     @OptionGroup(title: "Work directory and other") var other: OtherOptions
     var workDir: String? { other.workDir }
+    var removeWorkDirsUnusedFor: Int? { other.removeWorkDirsUnusedFor }
     var copyScope: CopyScope { other.copyScope }
     var config: String? { other.config }
     var disableOperator: [String] { other.disableOperator }
@@ -888,6 +895,7 @@ struct Run: ParsableCommand {
         }
         if let failUnder, !(0...100).contains(failUnder) { throw ValidationError("--fail-under takes a percentage between 0 and 100.") }
         if let maxMutants, maxMutants < 1 { throw ValidationError("--max-mutants takes a number of 1 or more.") }
+        if let days = removeWorkDirsUnusedFor, days < 0 { throw ValidationError("--remove-work-dirs-unused-for takes a number of days, 0 or more (0: never remove).") }
         if let timeLimit, TimeLimit.parse(timeLimit) == nil { throw ValidationError("--time-limit takes a duration such as 90s, 45m, 2h or 1h30m (a bare number is seconds), got \(timeLimit).") }
     }
 
@@ -1096,8 +1104,41 @@ struct Run: ParsableCommand {
         // One spelling of the path whether or not the directory exists yet: `standardizedFileURL` turns
         // `/private/tmp/x` into `/tmp/x` only when `x` exists, so the first run and a `--resume` after it would see
         // two paths, and the paths are part of what `--resume` compares
-        let workURL = workDir.map { URL(fileURLWithPath: Paths.canonical(URL(fileURLWithPath: $0, relativeTo: cwd))) }
-            ?? WorkDirectoryInfo.defaultDirectory(forRoot: rootURL)
+        // The default directory is chosen by taking its lock: the first of the repository's directories that no
+        // other run holds. The lock is handed to the session, so no run can take it in between
+        var workChoice: WorkDirectoryInfo.Choice?
+        let workURL: URL
+        if let workDir {
+            workURL = URL(fileURLWithPath: Paths.canonical(URL(fileURLWithPath: workDir, relativeTo: cwd)))
+        } else {
+            do {
+                let choice = try WorkDirectoryInfo.choose(forRoot: rootURL)
+                workChoice = choice
+                workURL = choice.directory
+                // Written now, so that a run that stops before the session starts leaves a directory that is known as
+                // the tool's (with its time of use) and is removed when unused like any other
+                WorkDirectoryInfo.write(to: workURL, root: rootURL, repository: choice.identity.repository)
+                for note in choice.notes { FileHandle.standardError.write(Data("\(ToolInfo.name): note: \(note)\n".utf8)) }
+            } catch let error as WorkDirectoryInfo.AllInUse {
+                FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: \(error)\n".utf8))
+                throw ExitCode(ExitCodes.infrastructure)
+            }
+        }
+        let removeAfter = removeWorkDirsUnusedFor ?? Self.defaultRemoveWorkDirsUnusedFor
+        for removed in WorkDirectoryInfo.removeUnused(olderThanDays: removeAfter, keeping: [workURL]) {
+            let root = removed.entry.info.map { "root \($0.root)" } ?? "root unknown"
+            FileHandle.standardError.write(Data("\(ToolInfo.name): removed the work directory \(removed.entry.url.path) (\(root), \(WorkDirectoryInfo.formatSize(removed.entry.sizeBytes))): not used for \(removed.unusedDays) days (--remove-work-dirs-unused-for \(removeAfter); 0 turns this off)\n".utf8))
+        }
+        // One line at the end, also after a failure: where the gigabytes are and how to remove them
+        defer {
+            // Only a directory that is the tool's (a --work-dir that was refused is someone else's)
+            if WorkDirectoryInfo.read(workURL)?.tool == ToolInfo.name {
+                let command = workDir != nil ? "\(ToolInfo.name) clean --work-dir \(workURL.path)"
+                    : root != nil ? "\(ToolInfo.name) clean --root \(rootURL.path)" : "\(ToolInfo.name) clean"
+                let automatic = workDir == nil && removeAfter > 0 ? ", or a run after \(removeAfter) days without use" : ""
+                FileHandle.standardError.write(Data("\(ToolInfo.name): work directory \(workURL.path): \(WorkDirectoryInfo.formatSize(WorkDirectoryInfo.size(of: workURL))), kept for the next run (`\(command)` removes it\(automatic))\n".utf8))
+            }
+        }
         let outputs = try reportOutputs(workURL: workURL, cwd: cwd)
         var copyRoot: URL?
         if copyScope == .gitRoot,
@@ -1196,7 +1237,9 @@ struct Run: ParsableCommand {
         if !noCaffeinate { SleepPrevention.start() }
         let runReport: RunReport
         do {
-            runReport = try RunSession(config: config).run()
+            let session = RunSession(config: config)
+            session.heldLock = workChoice?.lock
+            runReport = try session.run()
         } catch RunError.interrupted {
             if InterruptState.timeLimitReached {
                 // Nothing to report: the time was up during the build or the baseline
@@ -1518,9 +1561,10 @@ struct Clean: ParsableCommand {
         abstract: "Remove the work directory of `run`.",
         discussion: """
         The work directory holds the copy of the sources, the build, logs and reports. \
-        Without options: the work directory of the current repository (under ~/Library/Caches/\(ToolNaming.cacheDirectoryName)). \
-        Each repository has its own, and the build inside can take gigabytes; deleting a repository or a worktree does \
-        not delete it. --orphans removes the directories whose repository no longer exists, --all every one of them. \
+        Without options: the work directories of the current repository (under ~/Library/Caches/\(ToolNaming.cacheDirectoryName)), \
+        which all of its worktrees share. The build inside can take gigabytes; deleting a repository does not delete \
+        it. `run` removes the ones that no run used for \(Run.defaultRemoveWorkDirsUnusedFor) days (--remove-work-dirs-unused-for). --orphans removes the \
+        directories whose repository (or, outside git, root) no longer exists, --all every one of them. \
         Simulators that a run with --workers left behind are removed as well.
 
         Examples:
@@ -1537,7 +1581,7 @@ struct Clean: ParsableCommand {
     @Flag(help: "Every directory under ~/Library/Caches/\(ToolNaming.cacheDirectoryName), whichever checkout or session it belongs to (on a shared machine, look at --all --dry-run first; directories that a run is using are skipped).")
     var all = false
 
-    @Flag(help: "Only directories under ~/Library/Caches/\(ToolNaming.cacheDirectoryName) whose root no longer exists (removed worktrees).")
+    @Flag(help: "Only directories under ~/Library/Caches/\(ToolNaming.cacheDirectoryName) whose repository no longer exists (no worktree of it is left), or, for a root outside git, whose root no longer exists.")
     var orphans = false
 
     @Flag(help: "Show what would be removed and its size, without removing.")
@@ -1580,10 +1624,10 @@ struct Clean: ParsableCommand {
             } else {
                 rootURL = cwd.standardizedFileURL
             }
-            // Both the current name (with .noindex) and the name used by earlier versions
+            // Every directory of the repository and root (the first one and those that runs side by side took), and
+            // those that earlier versions made per path of the root (with and without .noindex)
             let current = WorkDirectoryInfo.defaultDirectory(forRoot: rootURL)
-            let legacy = current.deletingPathExtension()
-            entries = [current, legacy].filter { FileManager.default.fileExists(atPath: $0.path) }.map(WorkDirectoryInfo.entry)
+            entries = WorkDirectoryInfo.existingDefaultDirectories(forRoot: rootURL).map(WorkDirectoryInfo.entry)
             if entries.isEmpty {
                 print("nothing to remove: no work directory for \(rootURL.path) (\(current.path))")
                 return
@@ -1597,7 +1641,7 @@ struct Clean: ParsableCommand {
         var skippedBusy = 0
         for entry in entries {
             total += entry.sizeBytes
-            let root = entry.info.map { "root \($0.root)\(entry.isOrphan ? " (no longer exists)" : ""), last used \($0.lastUsedAt)" } ?? "root unknown (no marker file: a directory that holds several work directories, or one made by an earlier version)"
+            let root = entry.info.map { "root \($0.root)\(entry.isOrphan ? ($0.repository != nil ? " (its repository no longer exists)" : " (no longer exists)") : ""), last used \($0.lastUsedAt)" } ?? "root unknown (no marker file: a directory that holds several work directories, or one made by an earlier version)"
             print("\(dryRun ? "would remove" : "removing") \(entry.url.path)  \(WorkDirectoryInfo.formatSize(entry.sizeBytes))  \(root)")
             if WorkDirectoryLock.isHeld(entry.url) {
                 print("  skipped: a \(ToolInfo.name) run is using it")

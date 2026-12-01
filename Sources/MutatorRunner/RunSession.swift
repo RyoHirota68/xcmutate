@@ -206,6 +206,10 @@ public final class RunSession {
     /// The text of each file as last instrumented, and the positions of the mutated branches (used to identify compile errors).
     var branchMaps: [String: (text: String, branches: [Int: ByteRange])] = [:]
 
+    /// The lock of the work directory, when the caller took it already (it chose the default directory by
+    /// taking the first one that no other run holds). Otherwise `run()` takes it.
+    public var heldLock: WorkDirectoryLock?
+
     public init(config: RunConfiguration) {
         self.config = config
         let work = config.workDirectory
@@ -236,10 +240,14 @@ public final class RunSession {
             throw RunError.stage("work-dir", refusal.description, log: nil)
         }
         let workLock: WorkDirectoryLock
-        do {
-            workLock = try WorkDirectoryLock.acquire(config.workDirectory, purpose: "run")
-        } catch let busy as WorkDirectoryLock.Busy {
-            throw RunError.stage("work-dir", busy.description, log: nil)
+        if let heldLock {
+            workLock = heldLock
+        } else {
+            do {
+                workLock = try WorkDirectoryLock.acquire(config.workDirectory, purpose: "run")
+            } catch let busy as WorkDirectoryLock.Busy {
+                throw RunError.stage("work-dir", busy.description, log: nil)
+            }
         }
         defer { workLock.release() }
         // xcodebuild leaves lock files for this DerivedData directory in the temporary directory (removed while the
@@ -411,8 +419,13 @@ public final class RunSession {
         } else {
             // A run that was stopped before its end left results that --resume would use; starting anew discards them
             let earlier = Journal(url: journal.url)
-            if earlier.load(), let header = earlier.header, header.fingerprint == fingerprint, !earlier.finished, !earlier.observations.isEmpty {
-                progress("note: the run started at \(header.startedAt) with the same sources and options did not finish; its \(earlier.observations.count) results are discarded now. --resume would have continued from them")
+            if earlier.load(), let header = earlier.header, !earlier.finished, !earlier.observations.isEmpty {
+                if header.fingerprint == fingerprint {
+                    progress("note: the run started at \(header.startedAt) with the same sources and options did not finish; its \(earlier.observations.count) results are discarded now. --resume would have continued from them")
+                } else if let root = header.components?["root"], root != fingerprintComponents["root"] {
+                    // Worktrees of a repository share the default work directory: a run in one of them ends what --resume could continue in another
+                    progress("note: this work directory held a run with another --root (another worktree of the repository) that started at \(header.startedAt) and did not finish; its \(earlier.observations.count) results are discarded now")
+                }
             }
             try journal.start(fingerprint: fingerprint, components: fingerprintComponents)
         }

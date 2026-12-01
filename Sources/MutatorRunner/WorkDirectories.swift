@@ -3,8 +3,12 @@ import MutatorCore
 
 /// Work directories (the copy of the sources, DerivedData, results, logs, journal and reports of `run`).
 ///
-/// The default location is `~/Library/Caches/xcmutate/<hash of --root>.noindex`: one per root, so a
-/// worktree-per-branch workflow leaves one behind for every worktree. `xcmutate clean` removes them.
+/// The default location is `~/Library/Caches/xcmutate/<hash>.noindex`, one per repository and root: the hash is
+/// made from the git directory that all worktrees of the repository share (`git rev-parse --git-common-dir`) and the
+/// path of the root inside its worktree, so every worktree of a repository builds in the same directory and reuses
+/// its DerivedData. A root outside git keeps a directory per path. While a run holds that directory, another run
+/// takes `<hash>-2.noindex`, `<hash>-3.noindex` and so on. `run` removes default directories that were not used for
+/// a number of days (`--remove-work-dirs-unused-for`), and `xcmutate clean` removes them on request.
 /// The name ends in `.noindex` so that Spotlight does not index the copy and the build products.
 public enum WorkDirectoryInfo {
     /// Marker file written into every work directory. `clean` refuses to delete a directory without it
@@ -14,25 +18,163 @@ public enum WorkDirectoryInfo {
     public struct Info: Codable, Sendable {
         public var tool: String
         public var toolVersion: String
-        /// The `--root` this directory was used for.
+        /// The `--root` of the last run that used this directory.
         public var root: String
         public var lastUsedAt: String
+        /// The git directory that every worktree of the root's repository shares (`git rev-parse --git-common-dir`);
+        /// nil when the root is not in a git repository, and in markers written by versions up to 0.15.
+        public var repository: String?
     }
 
     public struct Entry: Sendable {
         public var url: URL
         public var info: Info?
         public var sizeBytes: Int64
-        /// The root no longer exists (e.g. a removed worktree).
-        public var isOrphan: Bool { info.map { !FileManager.default.fileExists(atPath: $0.root) } ?? false }
+        /// Nothing that would use the directory again exists any more: for a directory of a git repository, the
+        /// repository's shared git directory (every worktree and the main checkout are gone); otherwise the root.
+        /// A worktree removed while others of its repository remain does not make the directory an orphan, since
+        /// they share it.
+        public var isOrphan: Bool {
+            info.map { !FileManager.default.fileExists(atPath: $0.repository ?? $0.root) } ?? false
+        }
     }
 
     public static var cacheRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/" + ToolNaming.cacheDirectoryName)
     }
 
-    public static func defaultDirectory(forRoot root: URL) -> URL {
+    /// What the name of the default work directory is made from.
+    public struct Identity: Equatable, Sendable {
+        /// The shared git directory of the root's repository, canonical; nil outside git.
+        public var repository: String?
+        /// Inside git: the root relative to the top level of its worktree ("" for the top level). Outside git: the
+        /// path of the root.
+        public var root: String
+
+        var hashed: String { repository.map { "repository\u{0}\($0)\u{0}\(root)" } ?? root }
+        /// The name of the first default directory without `.noindex`.
+        public var stem: String { String(WorkDirectoryInfo.stableHash(hashed), radix: 16) }
+    }
+
+    public static func identity(forRoot root: URL) -> Identity {
+        guard let result = try? Subprocess.capture(["git", "-C", root.path, "rev-parse", "--git-common-dir", "--show-toplevel"], timeout: 60),
+              result.status == 0 else { return Identity(repository: nil, root: root.path) }
+        let lines = result.output.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
+        guard lines.count >= 2 else { return Identity(repository: nil, root: root.path) }
+        return identity(root: root, commonDirectory: lines[lines.count - 2], topLevel: lines[lines.count - 1])
+    }
+
+    /// - Parameter commonDirectory: as `git -C <root> rev-parse --git-common-dir` prints it (relative to the root, or absolute).
+    static func identity(root: URL, commonDirectory: String, topLevel: String) -> Identity {
+        let common = commonDirectory.hasPrefix("/") ? URL(fileURLWithPath: commonDirectory) : root.appendingPathComponent(commonDirectory)
+        let rootPath = CanonicalPath.of(root)
+        let top = CanonicalPath.of(URL(fileURLWithPath: topLevel))
+        let relative: String
+        if rootPath == top {
+            relative = ""
+        } else if rootPath.hasPrefix(top + "/") {
+            relative = String(rootPath.dropFirst(top.count + 1))
+        } else {
+            return Identity(repository: nil, root: root.path)
+        }
+        return Identity(repository: CanonicalPath.of(common), root: relative)
+    }
+
+    /// The first default work directory of `root`.
+    public static func defaultDirectory(forRoot root: URL, cacheRoot: URL = cacheRoot) -> URL {
+        directory(stem: identity(forRoot: root).stem, slot: 1, cacheRoot: cacheRoot)
+    }
+
+    static func directory(stem: String, slot: Int, cacheRoot: URL) -> URL {
+        cacheRoot.appendingPathComponent(stem + (slot > 1 ? "-\(slot)" : "") + ".noindex")
+    }
+
+    /// The default directory of versions up to 0.15: one per path of the root.
+    public static func legacyDirectory(forRoot root: URL, cacheRoot: URL = cacheRoot) -> URL {
         cacheRoot.appendingPathComponent(String(stableHash(root.path), radix: 16) + ".noindex")
+    }
+
+    /// Whether the name is one that `run` gives a default work directory (`<hash>.noindex`, `<hash>-<n>.noindex`).
+    static func isDefaultName(_ name: String) -> Bool { parseDefaultName(name) != nil }
+
+    static func parseDefaultName(_ name: String) -> (stem: String, slot: Int)? {
+        guard name.hasSuffix(".noindex") else { return nil }
+        let base = name.dropLast(".noindex".count)
+        let parts = base.split(separator: "-", omittingEmptySubsequences: false)
+        guard (1...2).contains(parts.count), (1...16).contains(parts[0].count),
+              parts[0].allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) else { return nil }
+        guard parts.count == 2 else { return (String(parts[0]), 1) }
+        guard let slot = Int(parts[1]), slot >= 2, String(slot) == parts[1] else { return nil }
+        return (String(parts[0]), slot)
+    }
+
+    /// The default directories of `root` that exist: every slot, and the directories of earlier versions (per path,
+    /// with and without `.noindex`).
+    public static func existingDefaultDirectories(forRoot root: URL, cacheRoot: URL = cacheRoot) -> [URL] {
+        let stem = identity(forRoot: root).stem
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: cacheRoot.path)) ?? []
+        let slots = names.filter { parseDefaultName($0)?.stem == stem }.map { cacheRoot.appendingPathComponent($0) }
+        let legacy = legacyDirectory(forRoot: root, cacheRoot: cacheRoot)
+        var seen: Set<String> = []
+        return (slots + [legacy, legacy.deletingPathExtension()])
+            .filter { seen.insert($0.standardizedFileURL.path).inserted && FileManager.default.fileExists(atPath: $0.path) }
+            .sorted { $0.path < $1.path }
+    }
+
+    /// The work directory a run takes when no `--work-dir` is given, locked for that run.
+    public struct Choice {
+        public var directory: URL
+        public var lock: WorkDirectoryLock
+        public var identity: Identity
+        /// What standard error should say about the choice (a further slot taken, a directory of an earlier version moved).
+        public var notes: [String] = []
+    }
+
+    public struct AllInUse: Error, CustomStringConvertible {
+        public var directories: [String]
+        public var description: String {
+            "the \(directories.count) default work directories of this root are all in use by other \(ToolInfo.name) processes (\(directories.first ?? "")…). Wait for one of them, or give this run its own --work-dir"
+        }
+    }
+
+    /// How many directories one root may have at the same time (runs side by side).
+    public static let maximumSlots = 8
+
+    /// The first default directory of `root` that no other process holds, locked. When the first one does not exist
+    /// and the one of versions up to 0.15 does, that one is moved there (with its DerivedData and SourcePackages).
+    public static func choose(forRoot root: URL, cacheRoot: URL = cacheRoot, identity given: Identity? = nil) throws -> Choice {
+        let fm = FileManager.default
+        let identity = given ?? Self.identity(forRoot: root)
+        let first = directory(stem: identity.stem, slot: 1, cacheRoot: cacheRoot)
+        let legacy = legacyDirectory(forRoot: root, cacheRoot: cacheRoot)
+        var notes: [String] = []
+        var isDirectory: ObjCBool = false
+        if legacy.path != first.path, !fm.fileExists(atPath: first.path),
+           fm.fileExists(atPath: legacy.path, isDirectory: &isDirectory), isDirectory.boolValue,
+           read(legacy)?.tool == ToolInfo.name, let lock = try? WorkDirectoryLock.acquire(legacy, purpose: "run") {
+            // The lock follows the file, so it holds the moved directory too
+            do {
+                try fm.moveItem(at: legacy, to: first)
+                notes.append("moved the work directory that earlier versions used for this root (\(legacy.path)) to \(first.path), which every worktree of the repository shares")
+                return Choice(directory: first, lock: lock, identity: identity, notes: notes)
+            } catch {
+                lock.release()
+            }
+        }
+        var busy: [String] = []
+        for slot in 1...maximumSlots {
+            let url = directory(stem: identity.stem, slot: slot, cacheRoot: cacheRoot)
+            do {
+                let lock = try WorkDirectoryLock.acquire(url, purpose: "run")
+                if !busy.isEmpty {
+                    notes.append("the work directory \(busy[0]) is in use by another \(ToolInfo.name) process, so this run uses \(url.path)\(busy.count > 1 ? " (\(busy.count) directories before it are in use)" : "")")
+                }
+                return Choice(directory: url, lock: lock, identity: identity, notes: notes)
+            } catch is WorkDirectoryLock.Busy {
+                busy.append(url.path)
+            }
+        }
+        throw AllInUse(directories: busy)
     }
 
     /// Hash that does not change between runs (FNV-1a).
@@ -45,10 +187,12 @@ public enum WorkDirectoryInfo {
         return hash
     }
 
-    static func write(to directory: URL, root: URL) {
+    /// - Parameter repository: the shared git directory of the root; looked up when not given.
+    public static func write(to directory: URL, root: URL, repository: String? = nil, now: Date = Date()) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let info = Info(tool: ToolInfo.name, toolVersion: ToolInfo.version, root: root.path,
-                        lastUsedAt: ISO8601DateFormatter().string(from: Date()))
+                        lastUsedAt: ISO8601DateFormatter().string(from: now),
+                        repository: repository ?? identity(forRoot: root).repository)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try? encoder.encode(info).write(to: directory.appendingPathComponent(fileName))
@@ -59,7 +203,7 @@ public enum WorkDirectoryInfo {
         return try? JSONDecoder().decode(Info.self, from: data)
     }
 
-    public static func isUnderCacheRoot(_ directory: URL) -> Bool {
+    public static func isUnderCacheRoot(_ directory: URL, cacheRoot: URL = cacheRoot) -> Bool {
         let root = CanonicalPath.of(cacheRoot) + "/"
         return CanonicalPath.of(directory).hasPrefix(root)
     }
@@ -78,10 +222,53 @@ public enum WorkDirectoryInfo {
     }
 
     /// Every directory under the default cache root (including those made by versions before `.noindex`).
-    public static func listDefault() -> [Entry] {
+    public static func listDefault(cacheRoot: URL = cacheRoot) -> [Entry] {
         let children = (try? FileManager.default.contentsOfDirectory(at: cacheRoot, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         return children.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
             .sorted { $0.path < $1.path }.map(entry)
+    }
+
+    /// A default work directory that `run` removed because it was not used for long.
+    public struct Removed: Sendable {
+        public var entry: Entry
+        /// Whole days since it was last used.
+        public var unusedDays: Int
+    }
+
+    /// The default work directories under `cacheRoot` that were last used more than `days` days ago, which a run
+    /// removes at its start. Only a directory directly under `cacheRoot` with a default name, the marker file of this
+    /// tool and a readable time of last use qualifies; never a symbolic link, one of `keeping`, or one that a process
+    /// holds (the lock is taken while it is removed, so a run that starts meanwhile takes another directory).
+    public static func removeUnused(olderThanDays days: Int, keeping: [URL], cacheRoot: URL = cacheRoot, now: Date = Date()) -> [Removed] {
+        guard days > 0 else { return [] }
+        let fm = FileManager.default
+        let kept = Set(keeping.map { CanonicalPath.of($0) })
+        let names = ((try? fm.contentsOfDirectory(atPath: cacheRoot.path)) ?? []).sorted()
+        var removed: [Removed] = []
+        for name in names where isDefaultName(name) {
+            let url = cacheRoot.appendingPathComponent(name)
+            guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  values.isDirectory == true, values.isSymbolicLink != true,
+                  !kept.contains(CanonicalPath.of(url)),
+                  let info = read(url), info.tool == ToolInfo.name,
+                  let last = ISO8601DateFormatter().date(from: info.lastUsedAt) else { continue }
+            let age = now.timeIntervalSince(last)
+            guard age > Double(days) * 86_400 else { continue }
+            guard let lock = try? WorkDirectoryLock.acquire(url, purpose: "clean") else { continue }
+            // Read again under the lock: a run may have used it between the first look and the lock
+            guard let again = read(url), again.lastUsedAt == info.lastUsedAt else {
+                lock.release()
+                continue
+            }
+            let size = size(of: url)
+            do {
+                try fm.removeItem(at: url)
+                PackageLockFiles.remove(derivedData: url.appendingPathComponent("DerivedData"))
+                removed.append(Removed(entry: Entry(url: url, info: info, sizeBytes: size), unusedDays: Int(age / 86_400)))
+            } catch {}
+            lock.release()
+        }
+        return removed
     }
 
     /// Disk usage in bytes (`du -sk`; APFS clones are counted at their full size, so this is an upper bound).

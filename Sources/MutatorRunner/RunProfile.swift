@@ -61,6 +61,7 @@ public enum RunProfile {
         Key(name: "reporter", option: "--reporter", kind: .strings),
         Key(name: "report", option: "--report", kind: .strings),
         Key(name: "workDir", option: "--work-dir", kind: .string, isPath: true),
+        Key(name: "removeWorkDirsUnusedFor", option: "--remove-work-dirs-unused-for", kind: .number),
     ]
 
     /// Values that make verdicts weaker, which the file cannot hold (the command line still can). As with

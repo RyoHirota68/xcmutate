@@ -109,6 +109,7 @@ profiles:
 | `reporter` | [`--reporter`](reports.md) | string or list |
 | `report` | [`--report`](reports.md) | string or list (`json:out/m.json`) |
 | `workDir` | [`--work-dir`](#options) | path |
+| `removeWorkDirsUnusedFor` | [`--remove-work-dirs-unused-for`](#options) | number |
 
 - A value is turned into its option and read by the same parser as the command line, so it is checked the same way, and it is part of what `--resume` compares.
 - Values are read with the types of JSON (YAML 1.2): only `true` and `false` are booleans, only decimal numbers are numbers, and anything else without quotes is a string. `yes`, `no`, `on` and `off` are strings, so `failOnSurvived: yes` stops the run (YAML 1.1 would have read it as true); `timeLimit: 3h` is a string, while `timeLimit: 90` is a number and stops the run with a hint to write `"90"`. A key that is there twice, a merge key (`<<`), a number out of range and a tag other than the standard ones stop the run. A key whose children are all commented out (`run:` alone) counts as empty.
@@ -152,7 +153,8 @@ Target and build:
 | `--build-arg=<arg>` / `--test-arg=<arg>` | Extra argument for `build-for-testing` / `test-without-building` (repeatable) |
 | `--keep-warnings-as-errors` | By default the build gets `SWIFT_TREAT_WARNINGS_AS_ERRORS=NO` and `GCC_TREAT_WARNINGS_AS_ERRORS=NO`, because mutated code produces warnings. This flag stops that |
 | `--package-cache <dir>` | An existing `SourcePackages` directory, cloned into `<work-dir>/DerivedData/SourcePackages` before the first build. Avoids fetching packages again |
-| `--work-dir <dir>` | Work directory. Default: `~/Library/Caches/xcmutate/<hash of root>.noindex`. `run` deletes `src`, `logs`, `results` and `traces` inside it, so it only accepts a directory that does not exist, is empty, or is a work directory of the tool ([configuration.md](configuration.md#the-work-directory)) |
+| `--work-dir <dir>` | Work directory. Default: `~/Library/Caches/xcmutate/<hash>.noindex`, one per repository and root, shared by the repository's worktrees. `run` deletes `src`, `logs`, `results` and `traces` inside it, so it only accepts a directory that does not exist, is empty, or is a work directory of the tool ([configuration.md](configuration.md#the-work-directory)) |
+| `--remove-work-dirs-unused-for <days>` | At the start of the run, remove the default work directories that no run has used for more than this many days. Default 14; `0` never removes. Directories in use are kept ([configuration.md](configuration.md#the-work-directory)) |
 | `--copy-scope git-root\|root` | What is copied. Default `git-root`: the whole git repository that contains `--root`, so that references such as `../Shared/Base.xcconfig` still resolve |
 
 Which mutants:
@@ -355,6 +357,8 @@ A stored Killed is taken over only if all of this holds:
 | The mutant is the same | Same stable key, and the same tokens in the declaration that encloses it |
 | A test that killed it is unchanged and still runs | Every file that declares or extends the test's type, or one of its superclasses, is byte-identical, and the baseline of this run ran a test with that identifier |
 
+The worktrees of a repository share the default work directory, and with it the stored results. A result is taken over only under the conditions above, so a Killed of one branch is never taken over for other code; but a run in a worktree whose product code differs replaces the stored results. To keep the results of two branches, give one of them its own `--work-dir`.
+
 Survived, NotReached, Crash, Timeout and everything else are always run again. In the report, a result that was taken over has `reused: true`, and `reuse` at the top has `reusedCount`, `storedCount` and, when nothing was taken over, `refusal` with the reason.
 
 The option assumes three things that it does not check: a test does not depend on code written in another file that declares tests, tests do not depend on each other's order or leftovers, and nothing outside the repository changed (the Xcode version is checked; the operating system and the simulator runtime are not). So make a full run without `--reuse` regularly, and when a reused result surprises you.
@@ -455,7 +459,8 @@ The work copy contains what git tracks plus untracked files that are not ignored
 - `--stop-when-gate-decided` does the same when the result of the requested gates can no longer change. The report has `gateDecidedEarly: true`, `gateDecision` and a `gateDecided` warning, and the exit code is the gate's result.
 - `--resume` with the same options skips the recorded mutants and runs the rest. The build and the baseline are repeated. The time limit is not compared, so a run that the limit cut short can be continued with another limit, or none.
 - `--resume` is refused (exit code 2), with a message that says what changed, when the tool version, the repository state (HEAD, uncommitted changes, contents of untracked files), the list of mutants, the baseline's test count, or an option that decides results has changed. Those options are the `xcodebuild` arguments, `--prepare`, the timeouts, `--select-tests`, `--no-recheck-survivors`, `--max-mutants`, `--shared-process` (and `auto`), `--trust-shared-survivors`, `--no-direct-launch`, `--no-narrow-gate`, `--no-stop-at-first-failure`, `--workers` and the destinations, `--confirm-kills`, `--reuse` and `--copy-scope`. Changes to files that git ignores, and the Xcode version, are not covered.
-- `run` takes a lock on its work directory. A second run with the same work directory stops with exit code 2 and names the process that holds it. Give parallel runs of one checkout a `--work-dir` each.
+- `run` takes a lock on its work directory. A second run with the same `--work-dir` stops with exit code 2 and names the process that holds it. Without `--work-dir`, the second run takes another default directory of the repository (`<hash>-2.noindex`), which starts without a build.
+- The worktrees of a repository share the default work directory. `--resume` continues only the run of the same `--root`; after a run in another worktree there is nothing to continue (the run that discards the journal says so).
 
 ## init
 
@@ -508,16 +513,18 @@ A key has the form `file::declaration::operator::hash`. The hash covers the para
 
 ## clean
 
-There is one work directory per `--root`, and with DerivedData inside it can take gigabytes. Removing a git worktree does not remove its work directory.
+There is one default work directory per repository and root, shared by the worktrees of the repository, and with DerivedData inside it can take gigabytes. `run` prints its path and size at the end, and removes default directories that no run has used for 14 days at its start (`--remove-work-dirs-unused-for`, [configuration.md](configuration.md#the-work-directory)). `clean` removes them when you ask.
 
 ```bash
-xcmutate clean                    # the work directory of the current repository
-xcmutate clean --root <dir>       # the one for run --root <dir>
+xcmutate clean                    # the work directories of the current repository (all its worktrees use them)
+xcmutate clean --root <dir>       # those for run --root <dir>
 xcmutate clean --work-dir <dir>   # a directory given to run --work-dir
-xcmutate clean --orphans          # those whose root no longer exists
+xcmutate clean --orphans          # those whose repository no longer exists
 xcmutate clean --all              # everything under ~/Library/Caches/xcmutate
 xcmutate clean --all --dry-run    # only show what would be removed, with sizes
 ```
+
+Without options and with `--root`, `clean` removes every directory of that repository and root: the first one, those that runs side by side took (`<hash>-2.noindex` and so on), and the one that versions up to 0.15 made for the path of the root. `--orphans` removes a directory when the git directory of its repository no longer exists, that is when the repository and all its worktrees were deleted; removing one worktree does not make the directory an orphan, since the other worktrees use it. For a directory of a root outside git, and one made by versions up to 0.15 (no repository in its marker file), it is the root that must no longer exist.
 
 Every form of `clean` also deletes worker simulators whose run no longer exists. A work directory that a run is using is skipped. `--all` removes the work directories of every checkout on the machine, so on a shared machine look at `--all --dry-run` first. A directory given with `--work-dir` is removed only if it contains the marker file that `run` writes (`xcmutate-workdir.json`).
 

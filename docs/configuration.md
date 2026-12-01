@@ -90,25 +90,41 @@ Written by `xcmutate accept` and read by `run` from `--root` (or `--accepted <pa
 
 ## The work directory
 
-`run` keeps everything it produces outside your repository, in `--work-dir`. The default is `~/Library/Caches/xcmutate/<hash of root>.noindex` (the `.noindex` suffix keeps Spotlight away).
+`run` keeps everything it produces outside your repository, in `--work-dir`. The default is `~/Library/Caches/xcmutate/<hash>.noindex` (the `.noindex` suffix keeps Spotlight away), one per repository and root. The hash is made from the git directory that all worktrees of the repository share (`git rev-parse --git-common-dir`) and the path of `--root` inside its worktree, so every worktree of a repository uses the same directory, and a run in one worktree builds on the DerivedData that a run in another left behind. For a root outside git, the hash is made from the path of the root, as in versions up to 0.15.
+
+- While a run holds the directory, another run of the same repository and root takes `<hash>-2.noindex` (then `-3`, and so on up to 8) and says so, instead of stopping. A later run takes the first one that is free again.
+- Versions up to 0.15 made a directory per path of the root. When the shared directory does not exist yet, the first run moves the directory of its root there, build included, and says so. The directories of other worktrees are left as they are and removed once they have not been used for the number of days below.
+- At its start, `run` removes the default directories that no run has used for more than 14 days, and prints one line for each, with its root and size. `--remove-work-dirs-unused-for <days>` (key `removeWorkDirsUnusedFor`) changes the number of days, and `0` turns the removal off. Only directories directly under `~/Library/Caches/xcmutate` that have a default name, the marker file and a time of last use are removed; never one that a run holds, nor the one that this run uses. A `--work-dir` outside that directory is never removed automatically. The time of last use is the start of the last run in the directory.
+- At its end, also when it stops with an error, `run` prints the path and the size of its work directory and the `clean` command that removes it.
 
 | Path | Content |
 |------|---------|
 | `src/` | The work copy |
 | `DerivedData/` | Build products (and `SourcePackages`) |
+| `TestDerivedData/`, `TestDerivedData-w<n>/` | What `test-without-building` writes besides the result bundles, one per worker: logs, and the coverage data of the last test run when the scheme gathers coverage. Each run writes over it |
 | `journal/observations.jsonl` | One line per finished mutant, used by `--resume` |
 | `report/` | Default location of the `json`, `markdown`, `html` and `stryker` reports |
-| logs and result bundles | Build and test logs; per-mutant `.xcresult` bundles are removed unless `--keep-results` is given |
-| `xcmutate-workdir.json` | Marker: tool, version, root and time of last use |
+| logs and result bundles | Build and test logs (`logs-previous/` holds those of the run before); per-mutant `.xcresult` bundles are removed unless `--keep-results` is given |
+| `reuse/killed.json` | The results that `--reuse` takes over |
+| `xcmutate-workdir.json` | Marker: tool, version, the root of the last run, its repository, and the time of last use |
 | `xcmutate.lock` | Held by the run that uses the directory |
 
+What one run leaves for the next is used only when it belongs to the same sources, so a directory shared by worktrees on different branches cannot carry a result from one branch to another:
+
+- `src/` is copied anew by every run, and the build is made from it.
+- `--resume` continues only a run with the same `--root`, the same repository state and the same options (the journal records them). A run in another worktree in between starts its own journal, and the unfinished run cannot be continued any more; the run says so in a note.
+- `--reuse` takes over a Killed only while every file of the repository outside the tests, the shared test files and the test that killed the mutant are byte for byte the same ([usage.md](usage.md#reusing-results)). A run in a worktree whose product code differs keeps nothing of the stored results and replaces them, so runs that alternate between two branches each run their mutants again. Give one of them its own `--work-dir` to keep both.
+- `logs-previous/` and the reports under `report/` are those of the last run in the directory, which may have been made in another worktree.
+
+| Path | Content |
+|------|---------|
 `run` deletes `src/`, `logs/`, `results/` and `traces/` at its start. It therefore refuses, before deleting anything (exit code 2), a `--work-dir` that
 
 - exists, is not empty and was not made by the tool (no marker file, and not under `~/Library/Caches/xcmutate`);
 - is `--root`, the repository that holds it, or a directory above them; the home directory or a directory above it; or `/`;
 - is inside the tree that is copied without being ignored by git (the copy would contain the work directory). A directory under `.build/` is fine.
 
-Two runs cannot use one work directory at the same time: the second stops with exit code 2 and names the first. Remove work directories with `xcmutate clean` ([usage.md](usage.md#clean)).
+Two runs cannot use one work directory at the same time. With a `--work-dir`, the second stops with exit code 2 and names the first; with the default, it takes another directory (above). Remove work directories with `xcmutate clean` ([usage.md](usage.md#clean)).
 
 ## Environment variables
 
