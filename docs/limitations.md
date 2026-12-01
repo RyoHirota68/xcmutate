@@ -11,7 +11,7 @@ This page collects in one place what the tool does not do, what has not been tri
 - Mutation is syntactic: the tool does not know types. Some mutants do not compile; they are found and removed, at the cost of a rebuild. Some are equivalent; record them with `accept`.
 - Files that git ignores, files outside the repository and git submodules are not in the work copy. Create them with `--prepare`.
 - `--shared-process` needs tests that pass twice in a row in one process, and no UI test target in the selection. Tests that send the app to the background (by opening another app or a URL) need `xcodebuild` to start the host; the tool switches to it by itself, with a warning.
-- Only one run can use a work directory at a time, which by default means one run per checkout. Give parallel runs a `--work-dir` each.
+- Only one run can use a work directory at a time. Without `--work-dir`, a second run of the same repository takes another default directory, which starts without a build; with `--work-dir`, give parallel runs one each.
 - Mutating a whole large app in one go is not practical. Use `--since`, a nightly run, or a sample with `--max-mutants`.
 
 ## Not yet verified

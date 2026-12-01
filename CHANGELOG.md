@@ -4,6 +4,18 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 <!-- Releasing: replace "Unreleased" in the heading of the version being released with the date of the tag (YYYY-MM-DD). New work goes into a "## [Unreleased]" section above the latest version. -->
 
+## [Unreleased]
+
+### Changed
+
+- The default work directory is one per repository and root instead of one per path of the root: its name is made from the git directory that all worktrees of the repository share and the path of `--root` inside its worktree, so a run in a new worktree builds on the DerivedData that a run in another left. While a run holds it, a run of the same repository takes `<hash>-2.noindex` (up to 8) instead of stopping. The directory that earlier versions made for the root is moved there by the first run, when the shared one does not exist yet (its packages are reused; most of the build is made again, since the path of the copy changes). A root outside git keeps a directory per path. A run does not take a directory that holds an unfinished run of another root, so `--resume` finds the latest run of its root in whichever directory of the repository holds it; it stops with a message when none does, when that run finished, or when another process uses that directory. A run without `--resume` gives up the unfinished runs of its root in the other directories when it starts its own journal; a run that stops before leaves them. `--resume` continues a run only for the same root and sources, and `--reuse` takes over results only for the same sources, as before. `clean` says when a directory holds an unfinished run that `--resume` could continue. `clean` removes every directory of the repository and root, and `clean --orphans` removes a directory when its repository no longer exists, no longer when only the worktree of its last run was removed.
+
+### Added
+
+- `run` removes, at its start, the default work directories under `~/Library/Caches/xcmutate` that no run has used for more than 14 days, and prints each one with its root and size. `--clean-unused-after <days>` (key `cleanUnusedAfter`) sets the number of days; `0` turns it off. Directories in use, the one of the run, and directories without the marker file or a default name are never removed.
+- At its end, also after an error, `run` prints the path and size of its work directory and the `clean` command that removes it (`du` for at most 5 seconds; not after Ctrl-C).
+- `run` and `clean` remove a work directory under its lock, after renaming it aside in one step, so that a run that starts during the removal does not lose its files to it.
+
 ## [0.15.1] - 2026-11-30
 
 ### Fixed

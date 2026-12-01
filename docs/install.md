@@ -88,6 +88,6 @@ The GitHub Action installs the tool by itself: the release binary, or a build fr
 
 Delete the executable, or run `brew uninstall xcmutate`.
 
-The tool keeps work directories under `~/Library/Caches/xcmutate/`. `xcmutate clean --all` removes them; run it before you delete the executable, or delete that directory by hand.
+The tool keeps work directories under `~/Library/Caches/xcmutate/`, one per repository, and removes those that no run has used for 14 days. `xcmutate clean --all` removes them all; run it before you delete the executable, or delete that directory by hand.
 
 Outside the directories you name on the command line, the tool writes only there. Two things happen on your simulators: the app under test is installed on the simulator you name, and `run --workers` creates worker simulators, which it deletes again.

@@ -43,6 +43,9 @@ public struct RunConfiguration: Sendable {
     public var copyRoot: URL?
     /// Continues from the record of the previous run (`<work-dir>/journal/observations.jsonl`).
     public var resume = false
+    /// Unfinished runs of this root in other default work directories, given up when this run (without `--resume`)
+    /// starts its journal (`WorkDirectoryInfo.giveUp`).
+    public var giveUpUnfinished: [WorkDirectoryInfo.UnfinishedRun] = []
     /// Warnings found by the caller (CLI) (unknown keys in the config file, files excluded although they are in the diff, etc.).
     public var initialWarnings: [RunWarning] = []
     /// Files excluded from the targets (listed in the report).
@@ -206,6 +209,10 @@ public final class RunSession {
     /// The text of each file as last instrumented, and the positions of the mutated branches (used to identify compile errors).
     var branchMaps: [String: (text: String, branches: [Int: ByteRange])] = [:]
 
+    /// The lock of the work directory, when the caller took it already (it chose the default directory by
+    /// taking the first one that no other run holds). Otherwise `run()` takes it.
+    public var heldLock: WorkDirectoryLock?
+
     public init(config: RunConfiguration) {
         self.config = config
         let work = config.workDirectory
@@ -236,10 +243,14 @@ public final class RunSession {
             throw RunError.stage("work-dir", refusal.description, log: nil)
         }
         let workLock: WorkDirectoryLock
-        do {
-            workLock = try WorkDirectoryLock.acquire(config.workDirectory, purpose: "run")
-        } catch let busy as WorkDirectoryLock.Busy {
-            throw RunError.stage("work-dir", busy.description, log: nil)
+        if let heldLock {
+            workLock = heldLock
+        } else {
+            do {
+                workLock = try WorkDirectoryLock.acquire(config.workDirectory, purpose: "run")
+            } catch let busy as WorkDirectoryLock.Busy {
+                throw RunError.stage("work-dir", busy.description, log: nil)
+            }
         }
         defer { workLock.release() }
         // xcodebuild leaves lock files for this DerivedData directory in the temporary directory (removed while the
@@ -411,9 +422,17 @@ public final class RunSession {
         } else {
             // A run that was stopped before its end left results that --resume would use; starting anew discards them
             let earlier = Journal(url: journal.url)
-            if earlier.load(), let header = earlier.header, header.fingerprint == fingerprint, !earlier.finished, !earlier.observations.isEmpty {
-                progress("note: the run started at \(header.startedAt) with the same sources and options did not finish; its \(earlier.observations.count) results are discarded now. --resume would have continued from them")
+            if earlier.load(), let header = earlier.header, !earlier.finished, !earlier.observations.isEmpty {
+                if header.fingerprint == fingerprint {
+                    progress("note: the run started at \(header.startedAt) with the same sources and options did not finish; its \(earlier.observations.count) results are discarded now. --resume would have continued from them")
+                } else if let root = header.components?["root"], root != fingerprintComponents["root"] {
+                    // Without --work-dir this happens only when every default directory of the repository is taken
+                    // (`WorkDirectoryInfo.choose` skips those that hold such a run); with --work-dir, when two roots share one
+                    progress("note: this work directory held a run with another --root that started at \(header.startedAt) and did not finish; its \(earlier.observations.count) results are discarded now, and --resume cannot continue it any more")
+                }
             }
+            // Only now, when the run is past its checks and starts its own record: a run that stops earlier leaves them
+            for note in WorkDirectoryInfo.giveUp(config.giveUpUnfinished, root: config.root, now: config.workDirectory) { progress("note: " + note) }
             try journal.start(fingerprint: fingerprint, components: fingerprintComponents)
         }
         func stopIfInterrupted() throws {
@@ -1073,6 +1092,7 @@ public final class RunSession {
     func fingerprintParts(_ selected: [Mutant]) -> [String] {
         let x = config.xcode
         var parts = config.fingerprintParts
+        // The same text as `RunFingerprint.rootComponent`, which chooses the work directory of a --resume
         parts.append("root=\(config.root.path)")
         parts.append("xcode=\(x.container)|\(x.scheme ?? "")|\(x.destination)|\(x.testPlan ?? "")|\(x.extraBuildArguments)|\(x.extraTestArguments)|\(x.onlyTesting)|\(x.skipTesting)|\(x.buildSettings)|\(x.workingDirectory ?? "")")
         parts.append("prepare=\(config.prepareCommand ?? "")")

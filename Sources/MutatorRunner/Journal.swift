@@ -130,8 +130,10 @@ final class Journal {
     }
 
     /// Reads an existing journal, cutting off a damaged tail. Returns false if there is no usable journal.
+    /// - Parameter repair: false to leave the file as it is (a journal that another run may be appending to, read
+    ///   only to see whose it is: its last line may be half written).
     @discardableResult
-    func load() -> Bool {
+    func load(repair: Bool = true) -> Bool {
         guard let data = try? Data(contentsOf: url), !data.isEmpty else { return false }
         var validEnd = 0
         var offset = 0
@@ -147,7 +149,7 @@ final class Journal {
             offset = newline + 1
             validEnd = offset
         }
-        if validEnd < data.count, let handle = try? FileHandle(forWritingTo: url) {
+        if repair, validEnd < data.count, let handle = try? FileHandle(forWritingTo: url) {
             try? handle.truncate(atOffset: UInt64(validEnd))
             try? handle.close()
         }
@@ -230,7 +232,7 @@ enum RunFingerprint {
     /// The parts of the fingerprint by name, each as a short hash (the list of mutants and the state of the sources
     /// are long): the options one by one, `mutants`, `sources`, `tool`.
     static func components(copyRoot: URL, parts: [String], ignoring: Set<String> = [], toolVersion: String = ToolInfo.version) -> [String: String] {
-        func short(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() }
+        let short = componentHash
         var result = ["tool": toolVersion, "sources": short(repositoryState(copyRoot, ignoring: ignoring))]
         for (index, part) in parts.enumerated() {
             let name = part.split(separator: "=", maxSplits: 1).first.map(String.init) ?? "option \(index)"
@@ -238,6 +240,14 @@ enum RunFingerprint {
         }
         return result
     }
+
+    /// The short hash that `components` keeps of one part.
+    static func componentHash(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The component `root` of a run with this `--root` (the part that `RunSession.fingerprintParts` writes).
+    static func rootComponent(_ root: URL) -> String { componentHash("root=\(root.path)") }
 
     /// What differs between the components of the run to be continued and those of this run, in words.
     static func differences(earlier: [String: String]?, now: [String: String]) -> String? {

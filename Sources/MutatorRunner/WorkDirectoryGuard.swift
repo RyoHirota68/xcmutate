@@ -86,21 +86,50 @@ public final class WorkDirectoryLock {
     /// Takes the lock without waiting.
     /// - Parameter purpose: what the holder is doing (`run`, `clean`), shown to a process that finds the lock taken.
     public static func acquire(_ directory: URL, purpose: String) throws -> WorkDirectoryLock {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try acquire(directory, purpose: purpose, createDirectory: true, afterLocking: nil)
+    }
+
+    /// - Parameter createDirectory: false to take the lock only of a directory that exists (one that another process
+    ///   may move away meanwhile must not be made again, empty, by the attempt to lock it).
+    public static func acquire(_ directory: URL, purpose: String, createDirectory: Bool) throws -> WorkDirectoryLock {
+        try acquire(directory, purpose: purpose, createDirectory: createDirectory, afterLocking: nil)
+    }
+
+    /// - Parameter afterLocking: for tests only: called once after the first `flock` succeeded.
+    static func acquire(_ directory: URL, purpose: String, createDirectory: Bool, afterLocking: (() -> Void)?) throws -> WorkDirectoryLock {
         let path = directory.appendingPathComponent(fileName).path
-        let descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
-        guard descriptor >= 0 else {
-            throw Busy(directory: directory.path, holder: "the lock file \(path) cannot be opened: \(String(cString: strerror(errno)))")
+        var hook = afterLocking
+        // The lock file can be replaced between open and flock: a removal moves the directory away (the lock then
+        // holds a file that is no longer at this path) and a run makes it again. Then the lock is taken again
+        for _ in 0..<5 {
+            if createDirectory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+            let descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+            guard descriptor >= 0 else {
+                throw Busy(directory: directory.path, holder: "the lock file \(path) cannot be opened: \(String(cString: strerror(errno)))")
+            }
+            guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+                let holder = (try? String(contentsOfFile: path, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+                close(descriptor)
+                throw Busy(directory: directory.path, holder: holder.flatMap { $0.isEmpty ? nil : $0 })
+            }
+            hook?()
+            hook = nil
+            var held = stat()
+            var current = stat()
+            guard fstat(descriptor, &held) == 0, stat(path, &current) == 0, held.st_ino == current.st_ino, held.st_dev == current.st_dev else {
+                flock(descriptor, LOCK_UN)
+                close(descriptor)
+                if !createDirectory, !FileManager.default.fileExists(atPath: directory.path) {
+                    throw Busy(directory: directory.path, holder: "the directory was moved away while it was being locked")
+                }
+                continue
+            }
+            ftruncate(descriptor, 0)
+            let text = "pid \(getpid()), \(ToolInfo.name) \(purpose), since \(ISO8601DateFormatter().string(from: Date()))\n"
+            _ = text.withCString { write(descriptor, $0, strlen($0)) }
+            return WorkDirectoryLock(descriptor: descriptor)
         }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-            let holder = (try? String(contentsOfFile: path, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-            close(descriptor)
-            throw Busy(directory: directory.path, holder: holder.flatMap { $0.isEmpty ? nil : $0 })
-        }
-        ftruncate(descriptor, 0)
-        let text = "pid \(getpid()), \(ToolInfo.name) \(purpose), since \(ISO8601DateFormatter().string(from: Date()))\n"
-        _ = text.withCString { write(descriptor, $0, strlen($0)) }
-        return WorkDirectoryLock(descriptor: descriptor)
+        throw Busy(directory: directory.path, holder: "its lock file was replaced again and again while it was being locked")
     }
 
     /// Whether another process holds the lock of `directory` (false if there is no lock file).
