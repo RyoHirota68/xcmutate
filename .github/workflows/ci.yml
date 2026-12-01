@@ -38,7 +38,7 @@ jobs:
     env:
       XCODE_VERSION: ${{ inputs.xcode || vars.CI_XCODE || '' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Select Xcode
         if: env.XCODE_VERSION != ''
