@@ -1,0 +1,12 @@
+# Dependabot opens a pull request when a newer version of a dependency is out:
+# the Swift packages of Package.swift and the actions used by the workflows and action.yml.
+version: 2
+updates:
+  - package-ecosystem: swift
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
