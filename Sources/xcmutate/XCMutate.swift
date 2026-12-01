@@ -1195,6 +1195,7 @@ struct Run: ParsableCommand {
         config.accepted = try AcceptedFile.load(acceptedURL)
         config.copyRoot = layout.copyRoot
         config.resume = resume
+        config.giveUpUnfinished = workChoice?.ownUnfinishedElsewhere ?? []
         if !profileExpansion.sources.isEmpty || !profileExpansion.overridden.isEmpty {
             config.settings = RunReport.Settings(file: profileExpansion.file, profile: profileExpansion.profile,
                                                  fromFile: Dictionary(uniqueKeysWithValues: profileExpansion.sources.map { key, source in
@@ -1612,11 +1613,15 @@ struct Clean: ParsableCommand {
             for name in SimulatorWorkers.removeOrphans() { print("removed the worker simulator \(name) (its run no longer exists)") }
         }
         var entries: [WorkDirectoryInfo.Entry] = []
+        if !dryRun { WorkDirectoryInfo.sweepTrash(in: WorkDirectoryInfo.cacheRoot) }
         if all || orphans {
             entries = WorkDirectoryInfo.listDefault()
             if orphans { entries = entries.filter(\.isOrphan) }
         } else if let workDir {
             let url = URL(fileURLWithPath: Paths.canonical(URL(fileURLWithPath: workDir, relativeTo: cwd)))
+            // What an earlier `clean --work-dir` that was stopped left next to it (`.xcmutate-trash-*`; outside the
+            // cache root, no run sweeps there)
+            if !dryRun { WorkDirectoryInfo.sweepTrash(in: url.deletingLastPathComponent()) }
             guard FileManager.default.fileExists(atPath: url.path) else {
                 print("nothing to remove: \(url.path) does not exist")
                 return
@@ -1624,6 +1629,7 @@ struct Clean: ParsableCommand {
             guard WorkDirectoryInfo.isRemovable(url) else {
                 throw ValidationError("\(url.path) was not created by \(ToolInfo.name) (no \(WorkDirectoryInfo.fileName) inside); not removing it.")
             }
+
             entries = [WorkDirectoryInfo.entry(url)]
         } else {
             let rootURL: URL
@@ -1666,6 +1672,10 @@ struct Clean: ParsableCommand {
             }
             // The lock is held while the directory is renamed aside and deleted, so no run can start in it meanwhile
             guard let lock = try? WorkDirectoryLock.acquire(entry.url, purpose: "clean", createDirectory: false) else {
+                if !FileManager.default.fileExists(atPath: entry.url.path) {
+                    print("  already gone (another process removed it)")
+                    continue
+                }
                 print("  skipped: a \(ToolInfo.name) run is using it")
                 skippedBusy += 1
                 continue

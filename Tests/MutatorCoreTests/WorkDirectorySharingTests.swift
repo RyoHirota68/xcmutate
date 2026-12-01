@@ -434,7 +434,20 @@ import Testing
             try journal(second, root: root, startedAt: "2026-02-01T00:00:00Z", observed: 5)
             let normal = try WorkDirectoryInfo.choose(forRoot: root, cacheRoot: cache)
             #expect(normal.directory.path == first.path)
-            #expect(normal.notes.contains { $0.contains("is given up: this run") && $0.contains(second.path) })
+            // Choosing gives up nothing: a run that stops before it starts its journal leaves the other run as it was
+            #expect(normal.ownUnfinishedElsewhere.map { "\($0.directory.path) \($0.startedAt)" } == ["\(second.path) 2026-02-01T00:00:00Z"])
+            #expect(WorkDirectoryInfo.journalState(second)?.observed == 5)
+            // While a process holds that directory, or after another run replaced the journal there, nothing is given up
+            let held = try WorkDirectoryLock.acquire(second, purpose: "run")
+            #expect(WorkDirectoryInfo.giveUp(normal.ownUnfinishedElsewhere, root: root, now: first).isEmpty)
+            held.release()
+            try journal(second, root: root, startedAt: "2026-02-02T00:00:00Z", observed: 5)
+            #expect(WorkDirectoryInfo.giveUp(normal.ownUnfinishedElsewhere, root: root, now: first).isEmpty)
+            #expect(WorkDirectoryInfo.journalState(second)?.observed == 5)
+            // At the start of the journal, the run that was seen is given up
+            try journal(second, root: root, startedAt: "2026-02-01T00:00:00Z", observed: 5)
+            let notes = WorkDirectoryInfo.giveUp(normal.ownUnfinishedElsewhere, root: root, now: first)
+            #expect(notes.count == 1 && notes[0].contains("is given up: this run") && notes[0].contains(second.path))
             #expect(WorkDirectoryInfo.journalState(second) == nil)
             normal.lock.release()
 
@@ -459,6 +472,23 @@ import Testing
             #expect(WorkDirectoryInfo.unfinishedRunDescription(work) == nil)
             #expect(WorkDirectoryInfo.formatSize(nil) == "size unknown")
             #expect((WorkDirectoryInfo.size(of: work, timeout: 60) ?? 0) > 0)
+        }
+    }
+
+    /// Two processes delete the same trash directory: the one that finds parts gone does not fail.
+    @Test func deletingTrashThatAnotherProcessDeletesIsNotAnError() throws {
+        try withScratch { base in
+            let gone = base.appendingPathComponent(".xcmutate-trash-gone")
+            try WorkDirectoryInfo.deleteTrash(gone)
+            let trash = base.appendingPathComponent(".xcmutate-trash-busy")
+            try marker(trash, root: "/gone", lastUsed: Date())
+            // A sweep leaves a trash directory whose lock a process holds (it is deleting it)
+            let deleting = try WorkDirectoryLock.acquire(trash, purpose: "clean", createDirectory: false)
+            WorkDirectoryInfo.sweepTrash(in: base)
+            #expect(FileManager.default.fileExists(atPath: trash.path))
+            deleting.release()
+            WorkDirectoryInfo.sweepTrash(in: base)
+            #expect(!FileManager.default.fileExists(atPath: trash.path))
         }
     }
 }

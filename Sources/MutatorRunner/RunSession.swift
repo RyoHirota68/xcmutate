@@ -43,6 +43,9 @@ public struct RunConfiguration: Sendable {
     public var copyRoot: URL?
     /// Continues from the record of the previous run (`<work-dir>/journal/observations.jsonl`).
     public var resume = false
+    /// Unfinished runs of this root in other default work directories, given up when this run (without `--resume`)
+    /// starts its journal (`WorkDirectoryInfo.giveUp`).
+    public var giveUpUnfinished: [WorkDirectoryInfo.UnfinishedRun] = []
     /// Warnings found by the caller (CLI) (unknown keys in the config file, files excluded although they are in the diff, etc.).
     public var initialWarnings: [RunWarning] = []
     /// Files excluded from the targets (listed in the report).
@@ -428,6 +431,8 @@ public final class RunSession {
                     progress("note: this work directory held a run with another --root that started at \(header.startedAt) and did not finish; its \(earlier.observations.count) results are discarded now, and --resume cannot continue it any more")
                 }
             }
+            // Only now, when the run is past its checks and starts its own record: a run that stops earlier leaves them
+            for note in WorkDirectoryInfo.giveUp(config.giveUpUnfinished, root: config.root, now: config.workDirectory) { progress("note: " + note) }
             try journal.start(fingerprint: fingerprint, components: fingerprintComponents)
         }
         func stopIfInterrupted() throws {

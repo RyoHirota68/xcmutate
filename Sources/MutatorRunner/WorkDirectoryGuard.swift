@@ -86,13 +86,17 @@ public final class WorkDirectoryLock {
     /// Takes the lock without waiting.
     /// - Parameter purpose: what the holder is doing (`run`, `clean`), shown to a process that finds the lock taken.
     public static func acquire(_ directory: URL, purpose: String) throws -> WorkDirectoryLock {
-        try acquire(directory, purpose: purpose, createDirectory: true)
+        try acquire(directory, purpose: purpose, createDirectory: true, afterLocking: nil)
     }
 
     /// - Parameter createDirectory: false to take the lock only of a directory that exists (one that another process
     ///   may move away meanwhile must not be made again, empty, by the attempt to lock it).
+    public static func acquire(_ directory: URL, purpose: String, createDirectory: Bool) throws -> WorkDirectoryLock {
+        try acquire(directory, purpose: purpose, createDirectory: createDirectory, afterLocking: nil)
+    }
+
     /// - Parameter afterLocking: for tests only: called once after the first `flock` succeeded.
-    public static func acquire(_ directory: URL, purpose: String, createDirectory: Bool, afterLocking: (() -> Void)? = nil) throws -> WorkDirectoryLock {
+    static func acquire(_ directory: URL, purpose: String, createDirectory: Bool, afterLocking: (() -> Void)?) throws -> WorkDirectoryLock {
         let path = directory.appendingPathComponent(fileName).path
         var hook = afterLocking
         // The lock file can be replaced between open and flock: a removal moves the directory away (the lock then

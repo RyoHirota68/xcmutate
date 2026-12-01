@@ -143,6 +143,15 @@ public enum WorkDirectoryInfo {
         public var identity: Identity
         /// What standard error should say about the choice (a further slot taken, a directory of an earlier version moved).
         public var notes: [String] = []
+        /// Unfinished runs of this `--root` in the repository's other directories, which a run without `--resume`
+        /// gives up when it starts its journal (`giveUp`), not before: a run that stops earlier leaves them.
+        public var ownUnfinishedElsewhere: [UnfinishedRun] = []
+    }
+
+    /// An unfinished run in a work directory, as it was seen when the directory of a run was chosen.
+    public struct UnfinishedRun: Sendable, Equatable {
+        public var directory: URL
+        public var startedAt: String
     }
 
     public struct AllInUse: Error, CustomStringConvertible {
@@ -289,33 +298,45 @@ public enum WorkDirectoryInfo {
             if !busy.isEmpty {
                 notes.append("the work directory \(busy[0]) is in use by another \(ToolInfo.name) process, so this run uses \(url.path)\(busy.count > 1 ? " (\(busy.count) directories before it are in use)" : "")")
             }
-            notes += discardOwnUnfinished(in: slots.filter { $0.path != url.path }, rootComponent: rootComponent, now: url)
-            return Choice(directory: url, lock: lock, identity: identity, notes: notes)
+            return Choice(directory: url, lock: lock, identity: identity, notes: notes,
+                          ownUnfinishedElsewhere: ownUnfinished(in: slots.filter { $0.path != url.path }, rootComponent: rootComponent))
         }
         // Every directory is in use or holds an unfinished run of another root: the oldest of those runs gives way
         // (the session says that its results are discarded)
         for kept in keptForResume.sorted(by: { $0.journal.startedAt < $1.journal.startedAt }) {
             if let lock = try? WorkDirectoryLock.acquire(kept.url, purpose: "run", createDirectory: false) {
-                notes += discardOwnUnfinished(in: slots.filter { $0.path != kept.url.path }, rootComponent: rootComponent, now: kept.url)
                 notes.append("all \(maximumSlots) work directories of this root are in use or hold unfinished runs of other roots; this run uses \(kept.url.path), whose unfinished run cannot be continued afterwards")
-                return Choice(directory: kept.url, lock: lock, identity: identity, notes: notes)
+                return Choice(directory: kept.url, lock: lock, identity: identity, notes: notes,
+                              ownUnfinishedElsewhere: ownUnfinished(in: slots.filter { $0.path != kept.url.path }, rootComponent: rootComponent))
             }
         }
         throw AllInUse(directories: busy)
     }
 
-    /// A run without `--resume` starts its root anew, as it always did in its own directory: unfinished runs of the
-    /// same root in the other directories are given up (their journals removed), so that they do not keep those
-    /// directories from the runs of other roots. A directory that a process holds is left alone.
-    static func discardOwnUnfinished(in directories: [URL], rootComponent: String, now: URL) -> [String] {
+    /// The unfinished runs of the root in `directories` (read without their locks: only candidates).
+    static func ownUnfinished(in directories: [URL], rootComponent: String) -> [UnfinishedRun] {
+        directories.filter { FileManager.default.fileExists(atPath: $0.path) }.compactMap { url in
+            guard let journal = journalState(url), !journal.finished, journal.observed > 0, journal.root == rootComponent else { return nil }
+            return UnfinishedRun(directory: url, startedAt: journal.startedAt)
+        }
+    }
+
+    /// A run without `--resume` starts its root anew, as it always did in its own directory: when it starts its
+    /// journal, the unfinished runs of the same root in the other directories are given up (their journals removed),
+    /// so that they do not keep those directories from the runs of other roots. Each is locked and read again first;
+    /// one that a process holds, or that is no longer the run that was seen, is left alone.
+    /// - Returns: a note for each run given up.
+    public static func giveUp(_ runs: [UnfinishedRun], root: URL, now: URL) -> [String] {
+        let rootComponent = RunFingerprint.rootComponent(root)
         var notes: [String] = []
-        for url in directories where FileManager.default.fileExists(atPath: url.path) {
-            guard let journal = journalState(url), !journal.finished, journal.root == rootComponent,
-                  let lock = try? WorkDirectoryLock.acquire(url, purpose: "run", createDirectory: false) else { continue }
-            if (try? FileManager.default.removeItem(at: url.appendingPathComponent("journal/observations.jsonl"))) != nil, journal.observed > 0 {
-                notes.append("the unfinished run of this --root in \(url.path) (started at \(journal.startedAt), \(journal.observed) results) is given up: this run, in \(now.path), starts anew")
+        for run in runs {
+            guard let lock = try? WorkDirectoryLock.acquire(run.directory, purpose: "run", createDirectory: false) else { continue }
+            defer { lock.release() }
+            guard let journal = journalState(run.directory), !journal.finished, journal.root == rootComponent,
+                  journal.startedAt == run.startedAt else { continue }
+            if (try? FileManager.default.removeItem(at: run.directory.appendingPathComponent("journal/observations.jsonl"))) != nil {
+                notes.append("the unfinished run of this --root in \(run.directory.path) (started at \(journal.startedAt), \(journal.observed) results) is given up: this run, in \(now.path), starts anew")
             }
-            lock.release()
         }
         return notes
     }
@@ -386,9 +407,7 @@ public enum WorkDirectoryInfo {
         let fm = FileManager.default
         let names = ((try? fm.contentsOfDirectory(atPath: cacheRoot.path)) ?? []).sorted()
         // What an earlier removal left (it was stopped while deleting), also when nothing is removed for its age
-        for name in names where name.hasPrefix(trashPrefix) {
-            try? fm.removeItem(at: cacheRoot.appendingPathComponent(name))
-        }
+        sweepTrash(in: cacheRoot)
         guard days > 0 else { return [] }
         let kept = Set(keeping.map { CanonicalPath.of($0) })
         var removed: [Removed] = []
@@ -445,7 +464,32 @@ public enum WorkDirectoryInfo {
     public static func remove(_ directory: URL, holding lock: WorkDirectoryLock) throws {
         let trash = try moveAside(directory)
         PackageLockFiles.remove(derivedData: directory.appendingPathComponent("DerivedData"))
-        try FileManager.default.removeItem(at: trash)
+        try deleteTrash(trash)
+    }
+
+    /// Deletes a trash directory. Another process may be deleting the same one (a sweep of leftovers): what it
+    /// deleted first is not an error, and the directory is gone when this returns without throwing.
+    static func deleteTrash(_ trash: URL) throws {
+        for attempt in 1...3 {
+            do {
+                try FileManager.default.removeItem(at: trash)
+                return
+            } catch {
+                if !FileManager.default.fileExists(atPath: trash.path) { return }
+                if attempt == 3 { throw error }
+            }
+        }
+    }
+
+    /// Deletes what removals left in `parent` (`.xcmutate-trash-*`, after a removal was stopped). One whose lock a
+    /// process holds is being deleted by it and is left to it.
+    public static func sweepTrash(in parent: URL) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []
+        for name in names where name.hasPrefix(trashPrefix) {
+            let trash = parent.appendingPathComponent(name)
+            if WorkDirectoryLock.isHeld(trash) { continue }
+            try? deleteTrash(trash)
+        }
     }
 
     static func moveAside(_ directory: URL) throws -> URL {
