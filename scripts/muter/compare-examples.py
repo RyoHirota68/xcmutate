@@ -2,6 +2,8 @@
 """Processes Muter's mutation input examples (Tests/fixtures/MutationExamples) with xcmutate and checks whether
 (1) instrumentation and static verification pass, (2) instrumentation introduces no new compile errors, and
 (3) the mutants expected by Muter's unit tests are created.
+Sources that Muter's tests hold as string literals ("inlineSources" in the expectations) are written to the work
+directory first and processed the same way.
 
     python3 scripts/muter/compare-examples.py <xcmutate> <muter checkout> <work directory>
 """
@@ -19,7 +21,27 @@ op_map = expected["operatorMap"]
 muter_ops = {v: k for k, vs in op_map.items() for v in vs}
 work.mkdir(parents=True, exist_ok=True)
 
-files = sorted(str(p.relative_to(root)) for p in root.rglob("*.swift"))
+
+def extract_inline(test_file, variable):
+    """The text of the multi-line string literal `let <variable> =` in one of Muter's test files, with the
+    indentation of its closing delimiter removed, as Swift does."""
+    text = (muter / test_file).read_text()
+    m = re.search(r"let " + re.escape(variable) + r' =\n( *)"""\n(.*?)\n\1"""\n', text, re.S)
+    if not m:
+        sys.exit(f"{test_file}: no string literal {variable}")
+    indent = m.group(1)
+    return "\n".join(l[len(indent):] if l.startswith(indent) else l for l in m.group(2).split("\n")) + "\n"
+
+
+inline_root = work / "inline"
+for name, spec in expected.get("inlineSources", {}).items():
+    path = inline_root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(extract_inline(spec["file"], spec["variable"]))
+
+# (root, path relative to it); the relative path is the key of the expectations
+files = [(root, str(p.relative_to(root))) for p in sorted(root.rglob("*.swift"))]
+files += [(inline_root, name) for name in sorted(expected.get("inlineSources", {}))]
 failures = []
 rows = []
 
@@ -35,16 +57,16 @@ def errors(path):
     return msgs
 
 
-for f in files:
-    listing = json.loads(subprocess.run([binary, "list", "--format", "json", "--root", str(root), str(root / f)],
+for base, f in files:
+    listing = json.loads(subprocess.run([binary, "list", "--format", "json", "--root", str(base), str(base / f)],
                                         capture_output=True, text=True, check=True).stdout)
     entry = listing["files"][0]
     mutants = entry["mutants"]
     out_dir = work / "instrumented"
-    inst = subprocess.run([binary, "instrument", "--root", str(root), "--output-dir", str(out_dir), str(root / f)],
+    inst = subprocess.run([binary, "instrument", "--root", str(base), "--output-dir", str(out_dir), str(base / f)],
                           capture_output=True, text=True)
     static_ok = inst.returncode == 0 and entry["verification"]["missingIDs"] == [] and not entry["verification"]["hasSyntaxError"]
-    before, after = errors(root / f), errors(out_dir / f)
+    before, after = errors(base / f), errors(out_dir / f)
     new_errors = sorted(after - before)
     if not static_ok:
         failures.append(f"{f}: static verification failed: {inst.stderr.strip()}")

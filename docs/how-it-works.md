@@ -13,7 +13,7 @@
 - Report unreached code and weak assertions separately. "No test runs this line" and "tests run it but do not notice the change" are different problems.
 - Give coding agents a compact JSON report that says, per function, what changed unnoticed and what a test would have to tell apart.
 
-The list states what this tool aims for. It makes no claim about what other tools lack. What is said on this page about Muter comes from reading its source and issue tracker (commit `5c85409`, 2026-10-23, which was still its latest commit on 2026-11-24). No other mutation testing tool, Muter included, was run for a comparison.
+The list states what this tool aims for. It makes no claim about what other tools lack. What is said on this page about Muter comes from reading its source and issue tracker at commit `5c85409` (2026-10-23), and from the notes of its release 17 (2026-11-25). No other mutation testing tool, Muter included, was run for a comparison.
 
 ## One build for all mutants (mutant schemata)
 
@@ -58,7 +58,7 @@ To switch a mutant on for the tests, `run` puts `TEST_RUNNER_XCMUTATE_ACTIVE=<id
 
 ## Self-checks
 
-A mutation testing tool can fail silently. Muter's issue tracker has reports of runs in which no mutant was applied and every mutant was reported as survived (issues #307 and #321, as read on 2026-11-20 at Muter commit `5c85409`; Muter itself was not run to confirm them). The checks below exist so that this tool reports a problem with itself instead of a wrong result. [verification.md](verification.md) says how the tool as a whole is checked.
+A mutation testing tool can fail silently. Muter's issue tracker had reports of runs in which no mutant was applied and every mutant was reported as survived (issues #307 and #321, read on 2026-11-20 at Muter commit `5c85409`; Muter itself was not run to confirm them). The notes of Muter's release 17 (2026-11-25) say that this is fixed: mutants are now inserted after a file is parsed again and in nested blocks, and they turn on in iOS Simulator test hosts (#319, #303); both issues were closed on 2026-11-26. A failure of this kind gives a report that looks like any other. The checks below exist so that this tool reports a problem with itself instead of a wrong result. [verification.md](verification.md) says how the tool as a whole is checked.
 
 | Check | What it catches |
 |-------|-----------------|

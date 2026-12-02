@@ -1,6 +1,6 @@
 {
-  "source": "muter-mutation-testing/muter (MIT License, Copyright (c) 2020 Muter), commit 5c85409",
-  "note": "Muter のユニットテスト（Tests/MutationOperators/*Tests.swift とそのスナップショット）が期待しているミュータントの位置。Muter の位置は書き換える式・文の終わりの行と列（1 始まり）。operator は Muter の名前",
+  "source": "muter-mutation-testing/muter (MIT License, Copyright (c) 2020 Muter), tag 17 (commit 9e46bd6)",
+  "note": "The positions of the mutants that Muter's unit tests (Tests/MutationOperators/*Tests.swift and their snapshots) expect. A Muter position is the line and column (from 1) of the end of the rewritten expression or statement. Operators have Muter's names.",
   "operatorMap": {
     "RelationalOperatorReplacement": ["equality-flip", "boundary"],
     "ChangeLogicalConnector": ["logical-connector"],
@@ -9,7 +9,7 @@
   },
   "files": {
     "NegateConditionals/sampleWithConditionalOperators.swift": {
-      "test": "ROROperatorTests.test_visitor（スナップショット test_visitor.1.txt）",
+      "test": "ROROperatorTests.test_visitor (snapshot test_visitor.1.txt)",
       "RelationalOperatorReplacement": [[3, 19], [4, 19], [5, 19], [6, 19], [7, 19], [8, 19], [10, 14], [14, 18], [30, 23]]
     },
     "NegateConditionals/conditionalConformanceConstraints.swift": {
@@ -21,7 +21,7 @@
       "ChangeLogicalConnector": [[6, 18], [10, 17], [15, 18]]
     },
     "LogicalOperator/sampleWithFailuresParsing.swift": {
-      "test": "ChangeLogicalConnectorOperatorTests.test_sampleWithFailuresParsing（スナップショットのスイッチ）",
+      "test": "ChangeLogicalConnectorOperatorTests.test_sampleWithFailuresParsing (the switch in the snapshot)",
       "ChangeLogicalConnector": [[55, 24]]
     },
     "TernaryOperator/sampleWithTernaryOperator.swift": {
@@ -35,7 +35,17 @@
     "SideEffect/sampleWithSideEffects.swift": {
       "test": "RemoveSideEffectsOperatorTests.test_visitor",
       "RemoveSideEffects": [[3, 27], [10, 27], [20, 62], [30, 71], [31, 70], [39, 6], [44, 19], [48, 19], [52, 19], [56, 19]]
+    },
+    "RewriterTests/sampleWithAllOperators.swift": {
+      "test": "RewriterTests.test_allOperatorsWithImplicitReturn (snapshot test_allOperatorsWithImplicitReturn.1.txt; the input is in inlineSources). In Muter 17 the snapshot of test_allOperatorsWithImplicitReturnSourceCode gained the nested switch at 26:27 (#303)",
+      "RelationalOperatorReplacement": [[7, 19], [8, 19], [9, 19], [10, 19], [11, 19], [12, 19], [14, 14], [18, 18], [26, 27], [146, 26], [159, 75]],
+      "ChangeLogicalConnector": [[32, 22], [36, 21]],
+      "SwapTernary": [[18, 43], [125, 32], [129, 36], [133, 37], [133, 44]],
+      "RemoveSideEffects": [[26, 37], [42, 31], [49, 31], [60, 66], [70, 75], [71, 74], [79, 10], [92, 16], [98, 16], [104, 16], [110, 16]]
     }
+  },
+  "inlineSources": {
+    "RewriterTests/sampleWithAllOperators.swift": {"file": "Tests/MutationSchemata/RewriterTests.swift", "variable": "allOperatorsSourceCode"}
   },
   "unreferenced": [
     "LogicalOperator/sampleWithCompilerDirectives.swift",
@@ -44,8 +54,11 @@
     "TernaryOperator/changedNestedTernaryOperator.swift"
   ],
   "intendedDifferences": {
-    "SideEffect/sampleWithSideEffects.swift:30": "`let x = 呼び出し` の宣言の削除。xcmutate は宣言を削除しない（後で変数を使うとコンパイルできないため。メモ 8.2）",
-    "SideEffect/sampleWithSideEffects.swift:31": "`var x = 呼び出し` の宣言の削除。同上",
-    "SideEffect/sampleWithSideEffects.swift:10": "値を返す関数（`-> Int`）の本体の最後の文になっている呼び出し。xcmutate はこの位置の呼び出しを削除しない（理由 never-returning）。別のファイルで宣言された、戻らない（`-> Never`）関数の呼び出しかもしれず、削除すると関数全体がコンパイルできなくなるため。この入力例自体は return が無く、そのままではコンパイルできない"
+    "SideEffect/sampleWithSideEffects.swift:30": "Removal of the declaration `let x = call()`. xcmutate does not remove declarations: code that uses the variable later would not compile",
+    "SideEffect/sampleWithSideEffects.swift:31": "Removal of the declaration `var x = call()`. Same reason as line 30",
+    "SideEffect/sampleWithSideEffects.swift:10": "A call that is the last statement of the body of a function that returns a value (`-> Int`). xcmutate does not remove a call in this position (reason never-returning): it may call a function declared in another file that never returns (`-> Never`), and removing it would make the whole function fail to compile. This input has no return and does not compile as it is",
+    "RewriterTests/sampleWithAllOperators.swift:49": "The same shape as SideEffect/sampleWithSideEffects.swift:10 (a call that is the last statement of the body of a function that returns a value)",
+    "RewriterTests/sampleWithAllOperators.swift:70": "The same shape as SideEffect/sampleWithSideEffects.swift:30 (removal of the declaration `let x = call()`)",
+    "RewriterTests/sampleWithAllOperators.swift:71": "The same shape as SideEffect/sampleWithSideEffects.swift:31 (removal of the declaration `var x = call()`)"
   }
 }

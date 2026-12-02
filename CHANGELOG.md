@@ -4,6 +4,12 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 <!-- Releasing: replace "Unreleased" in the heading of the version being released with the date of the tag (YYYY-MM-DD). New work goes into a "## [Unreleased]" section above the latest version. -->
 
+## [Unreleased]
+
+### Changed
+
+- docs/comparison.md and the README compare with Muter's release 17 (2026-11-25) instead of a commit of October 2026. `scripts/verify-muter-fixtures.sh` checks against that release, and its comparison of mutation examples also takes the all-operators source that Muter's tests keep in a string (56 expected mutants instead of 27). Its comparison with Muter's regression snapshots also matches a `ternary-swap` that ends on a later line, and names the reason for a mutant that xcmutate leaves out when its range holds Muter's line. A unit test runs the shapes of the bugs that Muter 17 fixed through xcmutate.
+
 ## [0.16.0] - 2026-12-01
 
 ### Changed

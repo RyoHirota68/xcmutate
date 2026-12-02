@@ -44,7 +44,7 @@ SOFTWARE.
 
 | Path | What it is | Origin | Licence |
 |------|-----------|--------|---------|
-| `Fixtures/muter/expected-examples.json` | Positions of the mutants that Muter's unit tests expect, transcribed from Muter's tests and snapshots (data, no source code) | https://github.com/muter-mutation-testing/muter at commit `5c854098e61d1a093ef9c4e53a5ebc6de07b3a32` | MIT License, Copyright (c) 2020 Muter. The license text is in `Fixtures/muter/LICENSE-muter.txt` |
+| `Fixtures/muter/expected-examples.json` | Positions of the mutants that Muter's unit tests expect, transcribed from Muter's tests and snapshots (data, no source code) | https://github.com/muter-mutation-testing/muter at tag `17` (commit `9e46bd62c69ab0c89651dc59d3bca4687ad88a77`) | MIT License, Copyright (c) 2020 Muter. The license text is in `Fixtures/muter/LICENSE-muter.txt` |
 
 No source file of Muter or of any other mutation testing tool is included in this repository.
 

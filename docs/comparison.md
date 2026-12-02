@@ -1,15 +1,19 @@
 # How xcmutate differs from Muter
 
-[Muter](https://github.com/muter-mutation-testing/muter) is the established mutation testing tool for Swift, and xcmutate learned from its design, its issue tracker and its test data. Both embed all mutants in one build as switches, and both work on a copy of the project. The comparison rests on Muter's README and operator page at commit `5c85409` (2026-10-23, still the latest on 2026-11-24). Muter was not run, so there is no speed comparison.
+[Muter](https://github.com/muter-mutation-testing/muter) is the established mutation testing tool for Swift, and xcmutate learned from its design, its issue tracker and its test data. Both embed all mutants in one build as switches, and both work on a copy of the project. The comparison rests on Muter's README, its operator page and the notes of its release 17 (2026-11-25). Muter was not run, so there is no speed comparison.
 
 What xcmutate does:
 
-- It mutates the lines of a diff (`--since <ref>`). Muter's README selects whole files (`--files-to-mutate`).
-- It reports code that no test runs (NotReached) separately from code whose change the tests miss (Survived).
+- It mutates the lines of a diff (`--since <ref>`). Muter selects whole files (`--files-to-mutate`, which takes glob expressions) and can leave out files whose coverage is below `coverageThreshold`.
+- It reports code that no test runs (NotReached) separately from code whose change the tests miss (Survived). The baseline records which mutants the tests evaluate. Muter uses the code coverage of a test run to leave out code that no test runs (`--skip-coverage` skips that step).
 - It checks its own verdicts, as described in [verification.md](verification.md#what-each-verdict-needs), and warns when a run left state behind.
 - It has a CI gate for "no new gaps" (`--baseline-report`), a file of accepted equivalent mutants, a report for coding agents and the mutation-testing-elements schema. Muter's README lists plain, JSON, HTML and Xcode reports.
-- It has 27 operators, 19 of them on by default. Muter's operator page describes four.
-- Its verdicts are compared with Muter's test data: for 99 of the 102 mutants that both tools make, the result is the same ([verification.md](verification.md#muters-verification-data)).
+- It has 27 operators, 19 of them on by default. Muter's operator page at release 17 describes four. Muter's `master` branch has added operators since that release; its operator page there listed six on 2026-12-01.
+- It removes mutants that do not compile and builds again ([usage.md](usage.md#mutants-that-do-not-compile)). Muter's README recommends a split run for this case: `muter mutate-without-running` applies the mutants and saves the plan as `muter-mappings.json`, you fix what does not compile, and `muter run-without-mutating` runs the plan.
+- It runs mutants on several iOS simulators at the same time (`--workers`, for app-hosted tests too) or several mutants in one test process (`--shared-process`). Muter 17 runs mutants in parallel with `mutationTestWorkers`, for Swift Package Manager projects (`executable: swift`) only.
+- Its verdicts are compared with Muter's test data: for 54 of the 57 mutants of Muter's regression snapshots that both tools make, the result is the same ([verification.md](verification.md#muters-verification-data)).
+
+Both tools, as of Muter 17: take Xcode test plans, detect Swift Testing failures, read a configuration file from a path given on the command line (`--configuration` in Muter, `--config` here), and stop a mutant's test run after a time limit taken from the baseline (Muter: 3 times the baseline, at least 10 seconds, or `mutationTestTimeout`; xcmutate: [Timeouts](usage.md#timeouts)).
 
 When Muter is the better choice:
 
@@ -30,15 +34,21 @@ xcmutate's `--reuse` takes over only a Killed, and only while no product file ch
 
 ## Where the facts about Muter come from
 
-They were read on 2026-11-24 at commit `5c85409` (2026-10-23), which was then the latest commit on Muter's `master` branch. Its latest release tag was `16` (2023-09-16).
+They were read on 2026-12-01 at release tag `17` (2026-11-25, commit `9e46bd6`). Earlier versions of this page rested on commit `5c85409` (2026-10-23) of Muter's `master` branch; the release before 17 was `16` (2023-09-16). After the tag, `master` has moved on (41 commits on 2026-12-01); this page does not describe those changes beyond the number of operators.
 
 | Statement | Source |
 |---|---|
 | All mutants are embedded in one build as switches | README, "Mutant Schemata" |
 | Muter works on a copy of the project | README, "How Does It Work?" |
-| Files are selected with `--files-to-mutate` | README, "Available Flags", and the CI example at the top |
+| Files are selected with `--files-to-mutate`, which takes glob expressions | README, "Available Flags", and the CI example at the top |
+| Files below a coverage value are left out | README, "Configuration Options", `coverageThreshold`; release notes, #252 |
+| Code without coverage is left out | README, "Available Flags", `--skip-coverage`; release notes, #324 |
 | The reports are plain, JSON, HTML and Xcode | README, "Available Report Formats" |
-| Four operators are described | `Docs/mutation_operators.md`; the README names the same four for `--operators` |
+| Four operators are described at the release; six on `master` on 2026-12-01 | `Docs/mutation_operators.md` at tag `17` and on `master`; the README names the same four for `--operators` |
+| The split run for a mutated project that does not compile | README, "Using Muter's test plan"; release notes, #273 |
+| Parallel workers for Swift Package Manager projects only | README, "Configuration Options", `mutationTestWorkers`; release notes, #312 |
+| Test plans, Swift Testing, `--configuration` | Release notes, #268, #306 and #256; README, "Available Flags", for `--configuration` |
+| The default time limit per mutant | README, "Configuration Options", `mutationTestTimeout`; release notes, #294 and #312 |
 | Developed since 2018 | The creation date of the repository |
 | UI test suites, tvOS and watchOS | README, "FAQs" |
 | Any executable can start the tests | README, "Configuration Options", `executable` |

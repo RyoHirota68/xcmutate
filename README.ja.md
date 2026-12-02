@@ -192,11 +192,12 @@ Run Script のビルドフェーズから `--reporter xcode` を呼ぶと、生�
 
 ## Muter との違い
 
-Swift のミューテーションテストツールとしては [Muter](https://github.com/muter-mutation-testing/muter) が広く使われています。xcmutate は、Muter の設計・issue・テストデータから学びました。Muter の README に書かれていることと比べると、xcmutate には次の違いがあります。
+Swift のミューテーションテストツールとしては [Muter](https://github.com/muter-mutation-testing/muter) が広く使われています。xcmutate は、Muter の設計・issue・テストデータから学びました。Muter の README と版 17 のリリースノートに書かれていることと比べると、xcmutate には次の違いがあります。
 
-- 差分の行を書き換えの対象にします（`--since`）。Muter の README では、ファイル単位で選びます。
+- 差分の行を書き換えの対象にします（`--since`）。Muter では、ファイル単位で選びます。
 - どのテストも実行していないコード（NotReached）と、書き換えてもテストが気づかないコード（Survived）を分けて報告し、自分の判定を確かめます。
 - 「新しい抜けを増やしていないか」を判定する CI 向けのゲート（`--baseline-report`）、承認した等価なミュータントのファイル、コーディングエージェント向けのレポートがあります。
+- コンパイルできないミュータントを取り除いてビルドし直します。アプリをホストにしたテストでも、複数の iOS シミュレータでミュータントを同時に実行できます（`--workers`）。Muter 17 がミュータントを並列に実行するのは、Swift Package Manager のプロジェクトだけです。
 
 実績の長いツールを使いたい場合、UI テスト・tvOS・watchOS が必要な場合、テストを `xcodebuild` 以外で起動している場合は、Muter のほうが向いています。この比較のために Muter を実行してはいないので、速さの比較はありません。詳細と根拠は [docs/comparison.md](docs/comparison.md) にあります。
 

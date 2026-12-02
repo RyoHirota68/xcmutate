@@ -18,7 +18,7 @@
 # Killed becomes Timeout). This does not happen with xcmutate's default work directory (under ~/Library/Caches)
 set -uo pipefail
 
-MUTER_COMMIT=5c854098e61d1a093ef9c4e53a5ebc6de07b3a32
+MUTER_COMMIT=9e46bd62c69ab0c89651dc59d3bca4687ad88a77  # tag 17 (2026-11-25)
 UDID="${1:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
