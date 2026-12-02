@@ -999,9 +999,8 @@ struct Run: ParsableCommand {
         let configURL = try configFile(given: config, root: rootURL, cwd: cwd)
         let mutatorConfig = try loadConfig(configURL)
         var initialWarnings = (mutatorConfig.loadWarnings + profileExpansion.warnings).map { RunWarning(kind: "config", message: $0) }
-        if !profileExpansion.sources.isEmpty || !profileExpansion.overridden.isEmpty {
-            let used = profileExpansion.sources.keys.sorted().map { "\($0)=\(profileExpansion.values[$0] ?? "") (\(profileExpansion.sources[$0] ?? ""))" }
-            FileHandle.standardError.write(Data("\(ToolInfo.name): settings from \(URL(fileURLWithPath: profileExpansion.file ?? "").lastPathComponent): \(used.isEmpty ? "none" : used.joined(separator: ", "))\(profileExpansion.overridden.isEmpty ? "" : "; the command line replaced \(profileExpansion.overridden.joined(separator: ", "))")\n".utf8))
+        if let summary = RunProfile.summary(of: profileExpansion) {
+            FileHandle.standardError.write(Data("\(ToolInfo.name): \(summary)\n".utf8))
         }
         var excluded = RunReport.Excluded()
 
@@ -1196,13 +1195,7 @@ struct Run: ParsableCommand {
         config.copyRoot = layout.copyRoot
         config.resume = resume
         config.giveUpUnfinished = workChoice?.ownUnfinishedElsewhere ?? []
-        if !profileExpansion.sources.isEmpty || !profileExpansion.overridden.isEmpty {
-            config.settings = RunReport.Settings(file: profileExpansion.file, profile: profileExpansion.profile,
-                                                 fromFile: Dictionary(uniqueKeysWithValues: profileExpansion.sources.map { key, source in
-                                                     (key, RunReport.Settings.Setting(value: profileExpansion.values[key] ?? "", source: source))
-                                                 }),
-                                                 overriddenByCommandLine: profileExpansion.overridden)
-        }
+        config.settings = RunProfile.settings(of: profileExpansion)
         config.sharedProcess = speed.sharedProcess && !speed.sharedProcessAuto
         config.sharedProcessAuto = speed.sharedProcessAuto
         config.trustSharedSurvivors = trustSharedSurvivors

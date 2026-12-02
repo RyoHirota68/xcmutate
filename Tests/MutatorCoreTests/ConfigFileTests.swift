@@ -305,13 +305,14 @@ struct ConfigFileTests {
 
     /// The GitHub Action passes no destination with a profile and no input destination: the tool then takes the file's
     /// destination, and platform=macOS (the Action's default) only when neither the command line nor the file has one,
-    /// recorded as coming from the Action.
+    /// recorded as a default, not as a value of the file.
     @Test func theActionsDefaultDestinationAppliesOnlyWithoutAnother() throws {
         let environment = [RunProfile.actionDefaultDestinationVariable: "platform=macOS"]
         var bare = RunProfile.Expansion()
         bare.arguments = ["--max-mutants", "1"]
         let added = RunProfile.withActionDefaultDestination(bare, given: ["run"], environment: environment)
-        #expect(added.arguments == ["--max-mutants", "1", "--destination", "platform=macOS"] && added.sources["destination"] == "the default of the GitHub Action")
+        #expect(added.arguments == ["--max-mutants", "1", "--destination", "platform=macOS"])
+        #expect(added.defaults == ["destination": "the default of the GitHub Action"] && added.sources.isEmpty)
         var fromFile = RunProfile.Expansion()
         fromFile.arguments = ["--destination", "id=A"]
         fromFile.values["destination"] = "id=A"
@@ -319,8 +320,44 @@ struct ConfigFileTests {
         #expect(RunProfile.withActionDefaultDestination(fromFile, given: ["run"], environment: environment) == fromFile)
         #expect(RunProfile.withActionDefaultDestination(bare, given: ["run", "--destination=id=B"], environment: environment) == bare)
         #expect(RunProfile.withActionDefaultDestination(bare, given: ["run"], environment: [:]) == bare)
-        let settings = RunReport.Settings(file: "/r/xcmutate.yml", profile: "bare", fromFile: ["destination": .init(value: "platform=macOS", source: RunProfile.actionDefaultSource)], overriddenByCommandLine: [])
+        let settings = RunReport.Settings(file: "/r/xcmutate.yml", profile: "bare", fromFile: [:], overriddenByCommandLine: [],
+                                          defaults: ["destination": .init(value: "platform=macOS", source: RunProfile.actionDefaultSource)])
         #expect(RunSession.source(of: "destination", settings: settings) == "the default of the GitHub Action")
+    }
+
+    /// The record of the run options and the line printed at its start: values of the file in `fromFile`, the Action's
+    /// default destination in `defaults`, and nothing at all when there is neither.
+    @Test func theRecordKeepsDefaultsApartFromTheFile() throws {
+        var expansion = RunProfile.Expansion()
+        expansion.file = "/r/xcmutate.yml"
+        expansion.profile = "pr"
+        expansion.arguments = ["--scheme", "App"]
+        expansion.values["scheme"] = "App"
+        expansion.sources["scheme"] = "profile pr"
+        let added = RunProfile.withActionDefaultDestination(expansion, given: ["run"], environment: [RunProfile.actionDefaultDestinationVariable: "platform=macOS"])
+        let settings = try #require(RunProfile.settings(of: added))
+        #expect(settings.fromFile == ["scheme": .init(value: "App", source: "profile pr")])
+        #expect(settings.defaults == ["destination": .init(value: "platform=macOS", source: "the default of the GitHub Action")])
+        #expect(RunProfile.summary(of: added) == "settings from xcmutate.yml: scheme=App (profile pr); defaults: destination=platform=macOS (the default of the GitHub Action)")
+
+        // A profile with no run option of its own: the file gave nothing, the default is still recorded
+        var empty = RunProfile.Expansion()
+        empty.file = "/r/xcmutate.yml"
+        empty.profile = "bare"
+        let onlyDefault = RunProfile.withActionDefaultDestination(empty, given: ["run"], environment: [RunProfile.actionDefaultDestinationVariable: "platform=macOS"])
+        let record = try #require(RunProfile.settings(of: onlyDefault))
+        #expect(record.fromFile.isEmpty && record.defaults?["destination"]?.value == "platform=macOS")
+        #expect(RunProfile.summary(of: onlyDefault) == "settings from xcmutate.yml: none; defaults: destination=platform=macOS (the default of the GitHub Action)")
+
+        // Without a default, `defaults` is left out of the JSON, as before
+        let plain = try #require(RunProfile.settings(of: expansion))
+        #expect(plain.defaults == nil)
+        let json = try #require(String(data: JSONEncoder().encode(plain), encoding: .utf8))
+        #expect(!json.contains("defaults") && json.contains("fromFile"))
+        let withDefault = try #require(String(data: JSONEncoder().encode(record), encoding: .utf8))
+        #expect(withDefault.contains(#""defaults":{"destination":{"#))
+        #expect(RunProfile.summary(of: expansion) == "settings from xcmutate.yml: scheme=App (profile pr)")
+        #expect(RunProfile.settings(of: empty) == nil && RunProfile.summary(of: empty) == nil)
     }
 
     /// The YAML writer: strings are quoted whatever they hold, so that they read back as the same strings.
