@@ -2,7 +2,7 @@
 #
 #   - uses: actions/checkout@v5
 #     with: { fetch-depth: 0 }
-#   - uses: RyoHirota68/xcmutate@v0.16.0
+#   - uses: RyoHirota68/xcmutate@v0.17.0
 #     with:
 #       workspace: App.xcworkspace
 #       scheme: App
@@ -91,7 +91,7 @@ inputs:
     default: ""
   version:
     description: >-
-      Version of the tool: a release such as 0.16.0 (its binary is downloaded), or "source" (built from the
+      Version of the tool: a release such as 0.17.0 (its binary is downloaded), or "source" (built from the
       sources of the action's own ref and cached). Empty: the release of the action's ref when that is a tag
       v<version>, the sources otherwise.
     default: ""
