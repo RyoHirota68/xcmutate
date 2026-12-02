@@ -4,6 +4,12 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 <!-- Releasing: replace "Unreleased" in the heading of the version being released with the date of the tag (YYYY-MM-DD). New work goes into a "## [Unreleased]" section above the latest version. -->
 
+## [Unreleased]
+
+### Changed
+
+- docs/ci.md describes how to cache the build on a hosted runner: restore the work directory's `DerivedData` with its marker file `xcmutate-workdir.json` (without it, `run` refuses the directory), and give every file a modification time from its content before the run, so that Xcode compiles only what changed. Checked on GitHub with the iOS app of the test repository; a cache of `DerivedData` alone, or without the modification times, does not help.
+
 ## [0.17.0] - 2026-12-02
 
 ### Fixed
