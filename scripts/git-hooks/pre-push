@@ -33,7 +33,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   if [[ "$remote_sha" == "$zero" ]]; then
     git rev-list "$local_sha" --not --remotes="$remote" >>"$commits"
   else
-    git rev-list "$remote_sha..$local_sha" >>"$commits"
+    # Not only what the remote branch lacks: after a rebase that range holds commits that other branches of the
+    # remote already have (a merge on main, with GitHub as the committer)
+    git rev-list "$local_sha" --not "$remote_sha" --remotes="$remote" >>"$commits"
   fi
 done
 sort -u -o "$commits" "$commits"
