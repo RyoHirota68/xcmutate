@@ -4,16 +4,16 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 <!-- Releasing: replace "Unreleased" in the heading of the version being released with the date of the tag (YYYY-MM-DD). New work goes into a "## [Unreleased]" section above the latest version. -->
 
-## [Unreleased]
-
-### Changed
-
-- docs/comparison.md and the README compare with Muter's release 17 (2026-11-25) instead of a commit of October 2026. `scripts/verify-muter-fixtures.sh` checks against that release, and its comparison of mutation examples also takes the all-operators source that Muter's tests keep in a string (56 expected mutants instead of 27). Its comparison with Muter's regression snapshots also matches a `ternary-swap` that ends on a later line, and names the reason for a mutant that xcmutate leaves out when its range holds Muter's line. A unit test runs the shapes of the bugs that Muter 17 fixed through xcmutate.
+## [0.17.0] - 2026-12-02
 
 ### Fixed
 
 - With `--shared-process` on a simulator, a test target built by Xcode 26 no longer makes the tool fall back to `xcodebuild` with the warning `directLaunchUnavailable`. Xcode 26 writes the Main Thread Checker into the `.xctestrun` file as `__SIMRUNTIMEROOT__/usr/lib/libMainThreadChecker.dylib`, and the tool now writes out that placeholder as the root of the simulator's runtime and starts the test host itself. On a GitHub-hosted runner (Xcode 26.6) with 13 survivors in 17 mutants, the mutant phase took 1 min 56 s instead of 6 min 29 s, with the same verdicts.
 - The JSON report put the action's default destination (`platform=macOS`, used when the action runs a profile without the input `destination` and the config file names none) in `settings.fromFile`, which is meant for values of the config file. It now goes into a new field `settings.defaults`. The line `settings from xcmutate.yml: …` at the start of a run lists it after `defaults:`. The report `version` stays 2, since the field is new and `fromFile` keeps its meaning; reports of 0.15.1 and 0.16.0 have the default in `fromFile`, with the source "the default of the GitHub Action". docs/reports.md describes `settings`.
+
+### Changed
+
+- docs/comparison.md and the README compare with Muter's release 17 (2026-11-25) instead of a commit of October 2026. `scripts/verify-muter-fixtures.sh` checks against that release, and its comparison of mutation examples also takes the all-operators source that Muter's tests keep in a string (56 expected mutants instead of 27). Its comparison with Muter's regression snapshots also matches a `ternary-swap` that ends on a later line, and names the reason for a mutant that xcmutate leaves out when its range holds Muter's line. A unit test runs the shapes of the bugs that Muter 17 fixed through xcmutate.
 
 ## [0.16.0] - 2026-12-01
 

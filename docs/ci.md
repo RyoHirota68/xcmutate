@@ -34,7 +34,7 @@ On 2026-12-02 the input `profile` was run with `uses: RyoHirota68/xcmutate@v0.16
 
 Two things seen on the simulator do not come from the profile:
 
-- Both runs on the simulator gave the warning `directLaunchUnavailable`. The `.xctestrun` file that Xcode wrote on the runner has `__SIMRUNTIMEROOT__` in `DYLD_INSERT_LIBRARIES` (for the Main Thread Checker), a placeholder that 0.16.0 does not expand, so `xcodebuild` started every test host. The verdicts are not affected; the runs are slower than they could be. Later versions expand it (below).
+- Both runs on the simulator gave the warning `directLaunchUnavailable`. The `.xctestrun` file that Xcode wrote on the runner has `__SIMRUNTIMEROOT__` in `DYLD_INSERT_LIBRARIES` (for the Main Thread Checker), a placeholder that 0.16.0 does not expand, so `xcodebuild` started every test host. The verdicts are not affected; the runs are slower than they could be. 0.17.0 expands it (below).
 - In the first attempt of that job, the baseline of the run with the profile stopped after about a minute with `xcodebuild` status 70, before any test had ended, and the step failed with exit code 6. Its log was not kept. The job passed when it was run again.
 
 Later on 2026-12-02 the app got a second file whose tests check little (17 mutants with `Cart.swift`, 13 of them survive), and the same job ran with `shared-process: true` twice, on two runners of the same image (Xcode 26.6, an iPhone 17 Pro simulator): with `v0.16.0`, and with the commit that expands `__SIMRUNTIMEROOT__` (the action built the tool from that commit's sources, 7 min 38 s):
@@ -79,7 +79,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0           # the diff against the base branch needs its history
-      - uses: RyoHirota68/xcmutate@v0.16.0   # a released version; the tag must exist
+      - uses: RyoHirota68/xcmutate@v0.17.0   # a released version; the tag must exist
         with:
           workspace: App.xcworkspace
           scheme: App
@@ -107,7 +107,7 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `max-mutants` | Examine at most this many mutants ([below](#keeping-a-run-inside-a-time-budget)) | none |
 | `time-limit` | Stop after this time and report what was run, e.g. `45m` | none |
 | `args` | Further arguments for `xcmutate run`, one per line. An option and its value are two arguments: two lines | none |
-| `version` | A release such as `0.16.0` or `v0.16.0`, or `source`. A release that is named and cannot be downloaded fails the step | the release of the action's tag; the sources when the action is used by branch or commit |
+| `version` | A release such as `0.17.0` or `v0.17.0`, or `source`. A release that is named and cannot be downloaded fails the step | the release of the action's tag; the sources when the action is used by branch or commit |
 | `work-dir` | Work directory of the run | a directory under the runner's temporary directory |
 | `package-cache` | A `SourcePackages` directory to seed the build with ([Caching](#caching)) | none |
 | `report-directory` | Where `mutation.json`, `mutation.md`, `mutation.html` and `progress.jsonl` (the progress of the run, [reports.md](reports.md#the-progress-file)) go; they are uploaded together | `mutation-report` |
@@ -119,7 +119,7 @@ Outputs: `exit-code`, `score` (0 to 1), `undetected` (the number of Survived and
 
 **How the tool gets there.**
 
-- For a release (`uses: …@v0.16.0`, or `version: 0.16.0`) the action downloads `xcmutate-<version>-macos-universal.tar.gz` from the release and checks its SHA-256.
+- For a release (`uses: …@v0.17.0`, or `version: 0.17.0`) the action downloads `xcmutate-<version>-macos-universal.tar.gz` from the release and checks its SHA-256.
 - When the action is used by a branch or a commit, or with `version: source`, it builds the tool from the sources of the action's checkout with `swift build -c release`. That takes several minutes and needs Swift 6.3 or newer on the runner. If the runner's Swift is older, the action stops before the build and says why.
 - If the download fails, the result depends on where the version came from. A version named in `version` fails the step, because the job would otherwise run another version than the one it asked for. A version taken from the action's tag is built from the sources of that tag instead, with a notice.
 - The executable is cached with `actions/cache`, keyed by the version, or by a hash of the sources and the Swift version. A cached executable whose `--version` is not the one asked for is not used.
@@ -146,7 +146,7 @@ A profile of `xcmutate.yml` holds run options. `xcmutate init` writes the destin
 - The other options of the profile apply as written. `workers` in a nightly profile is the value for the Mac where `init` ran; set it for the runner.
 
 ```yaml
-- uses: RyoHirota68/xcmutate@v0.16.0
+- uses: RyoHirota68/xcmutate@v0.17.0
   with:
     workspace: App.xcworkspace
     scheme: App
@@ -238,7 +238,7 @@ In the order in which they should be tried:
 - Projects that generate their Xcode project need `--prepare 'xcodegen generate'` (or the equivalent); the command runs in the work copy. With the action, pass it through `args` (`--prepare` on one line, the command on the next).
 - Files that git ignores are not in the work copy. Create them in `--prepare` ([usage.md](usage.md#when-the-build-cannot-find-a-file)).
 - Accepted mutants (`xcmutate.accepted.json`, committed in your repository) do not count as undetected, so a gate does not fail for them.
-- **Pin the version** (`@v0.16.0`, not a branch), so that results do not change under you.
+- **Pin the version** (`@v0.17.0`, not a branch), so that results do not change under you.
 - Xcode build phase instead of CI: `--reporter xcode` prints survivors as warnings that Xcode shows on the source lines.
 
 ## A large app
