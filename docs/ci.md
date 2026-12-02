@@ -228,8 +228,62 @@ In the order in which they should be tried:
 
 - The tool. The action caches the executable. Without the action, cache the file itself, keyed by the version.
 - Swift packages of your project. `--package-cache <SourcePackages directory>` clones an existing package checkout into the work directory's DerivedData before the first build, so packages are not fetched again (`package-cache` input of the action). The example workflows keep such a directory with `actions/cache`, keyed by the hash of `Package.resolved`; when the directory does not exist yet, the action fills it from the build of that run.
-- The build. The work directory (`--work-dir`) holds the DerivedData of the instrumented build, and a later run with the same work directory builds incrementally: on a developer's Mac, 233 to 280 s from nothing against 44 to 56 s afterwards on a large app ([speed.md](speed.md)). Whether that carries over to a hosted runner **has not been tried**: a fresh checkout gives every file a new modification time, and a cache of several gigabytes takes time to restore. On a self-hosted runner, where the work directory simply stays, it does carry over; give every job that can run at the same time its own `--work-dir`, since one run locks its work directory.
+- The build. The work directory (`--work-dir`) holds the DerivedData of the instrumented build, and a later run with the same work directory builds incrementally: on a developer's Mac, 233 to 280 s from nothing against 44 to 56 s afterwards on a large app ([speed.md](speed.md)). On a self-hosted runner, where the work directory simply stays, this carries over; give every job that can run at the same time its own `--work-dir`, since one run locks its work directory. On a hosted runner, see [the build on a hosted runner](#the-build-on-a-hosted-runner) below.
 - Results. `--reuse` takes over Killed results from an earlier run in the same work directory while no product code changed ([usage.md](usage.md#reusing-results)). It helps a re-run after tests were added, on a runner that keeps the work directory.
+
+#### The build on a hosted runner
+
+A cache of the DerivedData makes the next build incremental only when two more things are in place:
+
+- **The marker file.** Restore `xcmutate-workdir.json` of the work directory together with `DerivedData`. A work directory that holds `DerivedData` alone was not made by the tool, and `run` refuses it (exit code 2) before it deletes anything.
+- **Modification times.** A fresh checkout gives every file a new modification time, the work copy keeps those times, and Xcode then compiles every file again. Give each file a time that depends only on its content, before the run: the same content gets the same time as when the cache was made, changed content another one.
+
+The action's work directory is `$RUNNER_TEMP/xcmutate-work` unless `work-dir` says otherwise; it is the same path in every run, as the build needs.
+
+```yaml
+- uses: actions/checkout@v5
+
+# The same content gets the same modification time in every run (from the blob id of git; no history needed)
+- name: Modification times from the content
+  run: |
+    git ls-files -s -z | python3 -c '
+    import os, sys
+    for entry in sys.stdin.buffer.read().decode().split("\0"):
+        if not entry:
+            continue
+        info, path = entry.split("\t", 1)
+        mode, blob = info.split()[:2]
+        if mode != "160000":
+            time = 946684800 + int(blob[:8], 16) % 900000000
+            os.utime(path, (time, time), follow_symlinks=False)'
+
+- uses: actions/cache@v5
+  with:
+    path: |
+      ${{ runner.temp }}/xcmutate-work/DerivedData
+      ${{ runner.temp }}/xcmutate-work/xcmutate-workdir.json
+    key: xcmutate-deriveddata-${{ github.sha }}
+    restore-keys: xcmutate-deriveddata-
+
+- uses: RyoHirota68/xcmutate@v0.17.0
+  with:
+    # ...
+```
+
+This was checked on 2026-12-02 in [xcmutate-action-test](https://github.com/RyoHirota68/xcmutate-action-test) (`macos-latest`, Xcode 26.6), with the iOS app, one file mutated (`files`), and a commit between the run that saved the cache and the run that restored it. Which files the build compiled tells whether it was incremental (the build log in the work directory):
+
+| Setup | Compiled after the change | Build |
+|---|---|---|
+| No cache (7 runs) | every file of the app and of the tests (listed in one of the runs) | 49 to 144 s |
+| The cache without setting modification times | every file | 51 s |
+| The cache, times from the content (above) | the mutated file and the changed test file only | 35 s |
+| The cache, times from the last commit of each file | the mutated file and the changed file only | 131 s |
+| [`irgaly/xcode-cache`](https://github.com/irgaly/xcode-cache) 1.9.2 (it stores modification times with a hash of each file and puts them back), on the whole work directory | the mutated file and the changed file only | 56 s |
+
+- In the run with times from the content, the change was a new test that kills a mutant that had survived. The build picked it up: the mutant was Killed, the other verdicts stayed. In the other runs the verdicts were those of the runs without a cache.
+- The cache held 30 MB; restoring it took 1 to 3 s, saving it 3 s.
+- On this small app the build time says little: most of it is not compiling, and it varied between 49 and 144 s on fresh runners. What the cache saves on a large app was not measured on a hosted runner; on a Mac it is the difference above (233 to 280 s against 44 to 56 s). A DerivedData of several gigabytes also takes longer to restore and counts against the cache limit of the repository.
+- Times from the last commit of each file need the whole history and can give two different contents the same time (a merge commit that changes a file is not counted by `git log --name-only`), so the times from the content are preferred.
 
 ### Practical notes
 
