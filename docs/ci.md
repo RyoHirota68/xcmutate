@@ -34,10 +34,23 @@ On 2026-12-02 the input `profile` was run with `uses: RyoHirota68/xcmutate@v0.16
 
 Two things seen on the simulator do not come from the profile:
 
-- Both runs on the simulator gave the warning `directLaunchUnavailable`. The `.xctestrun` file that Xcode wrote on the runner has `__SIMRUNTIMEROOT__` in `DYLD_INSERT_LIBRARIES` (for the Main Thread Checker), a placeholder that the tool does not expand, so `xcodebuild` started every test host. The verdicts are not affected; the runs are slower than they could be.
+- Both runs on the simulator gave the warning `directLaunchUnavailable`. The `.xctestrun` file that Xcode wrote on the runner has `__SIMRUNTIMEROOT__` in `DYLD_INSERT_LIBRARIES` (for the Main Thread Checker), a placeholder that 0.16.0 does not expand, so `xcodebuild` started every test host. The verdicts are not affected; the runs are slower than they could be. Later versions expand it (below).
 - In the first attempt of that job, the baseline of the run with the profile stopped after about a minute with `xcodebuild` status 70, before any test had ended, and the step failed with exit code 6. Its log was not kept. The job passed when it was run again.
 
-Not tried on GitHub: `baseline-report` (and the nightly workflow that makes the baseline), `package-cache`, `select-tests: impact` and `shared-process: true` on a simulator, and the example workflows as they are written. How the job summary and the warnings look in the browser was not looked at. For the rest, this is what was checked on a Mac:
+Later on 2026-12-02 the app got a second file whose tests check little (17 mutants with `Cart.swift`, 13 of them survive), and the same job ran with `shared-process: true` twice, on two runners of the same image (Xcode 26.6, an iPhone 17 Pro simulator): with `v0.16.0`, and with the commit that expands `__SIMRUNTIMEROOT__` (the action built the tool from that commit's sources, 7 min 38 s):
+
+| | 0.16.0 | Expanding `__SIMRUNTIMEROOT__` |
+|---|---|---|
+| Warnings | `directLaunchUnavailable` (the placeholder) | none |
+| Shared process | started by `xcodebuild`; 15 runs under `xcodebuild` | started by the tool; 11 survivors confirmed in a new process started by the tool, 4 runs under `xcodebuild` |
+| Verdicts | Killed 4, Survived 13 | the same, mutant by mutant |
+| Mutant phase and final baseline | 6 min 29 s | 1 min 56 s |
+| Confirming a survivor | 8 to 16 s each (a launch by `xcodebuild`) | 2 to 10 s each |
+| Whole run (build 88 s / 106 s, baseline 185 s / 89 s) | 11 min 43 s | 6 min 2 s |
+
+The baselines differ because the runners differ; the mutant phase is the part that the change affects.
+
+Not tried on GitHub: `baseline-report` (and the nightly workflow that makes the baseline), `package-cache`, `select-tests: impact` on a simulator, and the example workflows as they are written. How the job summary and the warnings look in the browser was not looked at. For the rest, this is what was checked on a Mac:
 
 | | Checked | Not checked |
 |---|---|---|
