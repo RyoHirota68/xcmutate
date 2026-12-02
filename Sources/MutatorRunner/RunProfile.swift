@@ -85,8 +85,33 @@ public enum RunProfile {
         var result = expansion
         result.arguments += ["--destination", value]
         result.values["destination"] = value
-        result.sources["destination"] = actionDefaultSource
+        result.defaults["destination"] = actionDefaultSource
         return result
+    }
+
+    /// The record of the run options for the report: the keys of the file, the keys the command line replaced, and
+    /// the values that came from neither (`defaults`). nil when there is none of them.
+    public static func settings(of expansion: Expansion) -> RunReport.Settings? {
+        guard !expansion.sources.isEmpty || !expansion.overridden.isEmpty || !expansion.defaults.isEmpty else { return nil }
+        func record(_ sources: [String: String]) -> [String: RunReport.Settings.Setting] {
+            Dictionary(uniqueKeysWithValues: sources.map { key, source in (key, .init(value: expansion.values[key] ?? "", source: source)) })
+        }
+        return RunReport.Settings(file: expansion.file, profile: expansion.profile, fromFile: record(expansion.sources),
+                                  overriddenByCommandLine: expansion.overridden,
+                                  defaults: expansion.defaults.isEmpty ? nil : record(expansion.defaults))
+    }
+
+    /// The line printed at the start of a run: the keys of the file with their values and where they came from, the
+    /// keys the command line replaced, and the values that came from neither. nil when there is none of them.
+    public static func summary(of expansion: Expansion) -> String? {
+        guard !expansion.sources.isEmpty || !expansion.overridden.isEmpty || !expansion.defaults.isEmpty else { return nil }
+        func list(_ sources: [String: String]) -> String {
+            sources.keys.sorted().map { "\($0)=\(expansion.values[$0] ?? "") (\(sources[$0] ?? ""))" }.joined(separator: ", ")
+        }
+        var line = "settings from \(URL(fileURLWithPath: expansion.file ?? "").lastPathComponent): \(expansion.sources.isEmpty ? "none" : list(expansion.sources))"
+        if !expansion.overridden.isEmpty { line += "; the command line replaced \(expansion.overridden.joined(separator: ", "))" }
+        if !expansion.defaults.isEmpty { line += "; defaults: \(list(expansion.defaults))" }
+        return line
     }
 
     /// The arguments for one value: `--option value`, or `--option=value` when the value starts with `-` (the
@@ -125,6 +150,9 @@ public enum RunProfile {
         public var arguments: [String] = []
         /// Key → "profile <name>" or "config" (only the keys that were used).
         public var sources: [String: String] = [:]
+        /// Key → where the value came from, for values that came from neither the command line nor the file
+        /// (`actionDefaultSource`).
+        public var defaults: [String: String] = [:]
         /// Key → its value as text, for the record of the run.
         public var values: [String: String] = [:]
         /// Keys of the file that the command line replaced.

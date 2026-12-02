@@ -130,7 +130,7 @@ A profile of `xcmutate.yml` holds run options. `xcmutate init` writes the destin
     destination: platform=iOS Simulator,name=iPhone 16
 ```
 
-When a destination from the profile names no device that `xcodebuild` finds, or a simulator that is not booted, the tool's message says which destination it was and that it came from the profile, and, when the action runs it, to write the simulator in the input `destination`. The report's `settings` record a destination that came from the action's default as "the default of the GitHub Action". Before 0.15.1, a profile with a simulator and no `destination` ran on `platform=macOS` (the action passed it) and failed in `xcodebuild` with "Unable to find a destination matching". Not tried on GitHub yet: a profile with the action.
+When a destination from the profile names no device that `xcodebuild` finds, or a simulator that is not booted, the tool's message says which destination it was and that it came from the profile, and, when the action runs it, to write the simulator in the input `destination`. The report records a destination that came from the action's default in `settings.defaults`, with the source "the default of the GitHub Action", and not in `settings.fromFile` (0.15.1 and 0.16.0 put it in `fromFile`). Before 0.15.1, a profile with a simulator and no `destination` ran on `platform=macOS` (the action passed it) and failed in `xcodebuild` with "Unable to find a destination matching". Not tried on GitHub yet: a profile with the action.
 
 ### "No new gaps": a baseline report
 

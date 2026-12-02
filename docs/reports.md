@@ -59,7 +59,16 @@ Reports are written even when a gate fails, the run is interrupted or `--time-li
 
 ### The JSON report
 
-Top-level fields: `version`, `tool` (name and version), `startedAt` / `finishedAt`, `commit` (`sha`, and `dirty` for uncommitted changes), `root`, `scope`, `score`, `reachedScore`, `counts` per result kind, `durations`, `baseline`, `fileScores`, `files`, `results`, `ignored` (candidates that were not made into mutants) and `ignoredByReason`, `excluded` (files left out: `counts` per reason and `files`), `skippedFiles`, `testSelection`, `warnings`, and `interrupted`, `pendingKeys`, `resumedCount` for interrupted or resumed runs; `reuse` with `--reuse`; `acceptance` appears when accepted mutants are involved.
+Top-level fields: `version`, `tool` (name and version), `startedAt` / `finishedAt`, `commit` (`sha`, and `dirty` for uncommitted changes), `root`, `scope`, `score`, `reachedScore`, `counts` per result kind, `durations`, `baseline`, `fileScores`, `files`, `results`, `ignored` (candidates that were not made into mutants) and `ignoredByReason`, `excluded` (files left out: `counts` per reason and `files`), `skippedFiles`, `testSelection`, `warnings`, and `interrupted`, `pendingKeys`, `resumedCount` for interrupted or resumed runs; `reuse` with `--reuse`; `acceptance` appears when accepted mutants are involved; `settings` when the config file gave run options or a default was used.
+
+`settings` records where the run options came from ([usage.md](usage.md#run-options-in-the-config-file-run-and-profiles)):
+
+- `file` and `profile`: the config file and the profile (`--profile`, or `null`).
+- `fromFile`: each key that the file gave, with its `value` and its `source` (`config` for the `run` object, `profile <name>` for a profile). It holds only values of the file.
+- `overriddenByCommandLine`: the keys of the file that the command line replaced.
+- `defaults`: each key whose value came from neither the command line nor the file, with its `value` and `source`. Today this is only `destination` with the source "the default of the GitHub Action" (`platform=macOS`, when the action runs a profile without the input `destination` and neither the profile nor `run` names one). Absent when no such value was used.
+
+The report `version` stays 2 with `defaults`: it is a new field, and `fromFile` keeps the meaning it had. Reports of 0.16.0 and earlier have no `defaults`, and those of 0.15.1 and 0.16.0 put the action's default destination in `fromFile`; a reader of such a report can tell it from a value of the file by its `source`.
 
 Each entry of `results` has `status`, `detail`, `durationSeconds`, `attempts`, `killedBy` (the failing tests) and `mutant`: the stable `key`, the numeric `id`, `file`, `start` / `end`, `operator`, `original` / `replacement`, `originalExpression` / `mutatedExpression` and `enclosingDecl`. With `--select-tests reach` an entry also has `selectedTests` and `coveredBy`.
 

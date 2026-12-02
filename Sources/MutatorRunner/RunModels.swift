@@ -330,14 +330,17 @@ public struct RunReport: Codable, Sendable {
     /// With `gateDecidedEarly`: how the result was decided ("fails: …" or "passes: …").
     public var gateDecision: String?
     /// The run options that came from the config file: the file, the profile, each key with its value and where it came
-    /// from (`config` for its `run` object, `profile <name>`), and the keys that the command line replaced. Absent
-    /// when the file gave no run option.
+    /// from (`config` for its `run` object, `profile <name>`), and the keys that the command line replaced. Values that
+    /// came from neither the command line nor the file are in `defaults`. Absent when there is none of these.
     public var settings: Settings?
     public struct Settings: Codable, Sendable, Equatable {
         public var file: String?
         public var profile: String?
         public var fromFile: [String: Setting]
         public var overriddenByCommandLine: [String]
+        /// Values that came from neither the command line nor the file, with where they came from (the default
+        /// destination of the GitHub Action). Absent when there is none.
+        public var defaults: [String: Setting]?
         public struct Setting: Codable, Sendable, Equatable {
             public var value: String
             public var source: String
@@ -346,11 +349,13 @@ public struct RunReport: Codable, Sendable {
                 self.source = source
             }
         }
-        public init(file: String?, profile: String?, fromFile: [String: Setting], overriddenByCommandLine: [String]) {
+        public init(file: String?, profile: String?, fromFile: [String: Setting], overriddenByCommandLine: [String],
+                    defaults: [String: Setting]? = nil) {
             self.file = file
             self.profile = profile
             self.fromFile = fromFile
             self.overriddenByCommandLine = overriddenByCommandLine
+            self.defaults = defaults
         }
     }
     /// `--max-mutants`: present when fewer mutants were examined than the selection holds.

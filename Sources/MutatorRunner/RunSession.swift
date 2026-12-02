@@ -1220,11 +1220,11 @@ public final class RunSession {
     }
 
     /// Where the value of a run option came from, for a message: the command line, the profile or the `run` object of
-    /// the config file (`RunReport.Settings`).
+    /// the config file, or a default such as that of the GitHub Action (`RunReport.Settings`).
     static func source(of key: String, settings: RunReport.Settings?) -> String {
         let file = settings?.file.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "the config file"
+        if let setting = settings?.defaults?[key] { return setting.source }
         if let setting = settings?.fromFile[key] {
-            if setting.source == RunProfile.actionDefaultSource { return setting.source }
             return setting.source == "config" ? "`run` in \(file)" : "--\(setting.source) in \(file)"
         }
         if settings?.overriddenByCommandLine.contains(key) == true { return "the command line, which replaced the value in \(file)" }

@@ -171,8 +171,8 @@ run_action profile INPUT_DESTINATION= DESTINATION_MODE=profile INPUT_PROFILE=pr 
 CHECK="exit code 0; the report says that the destination came from the profile pr (the command line did not replace it)"
 check bash -c "[ '$(output exit-code)' = 0 ] && /usr/bin/python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))[\"settings\"]; sys.exit(0 if s[\"fromFile\"][\"destination\"][\"source\"] == \"profile pr\" and \"destination\" not in s[\"overriddenByCommandLine\"] else 1)' '$OUT/reports-profile/mutation.json'"
 run_action bareprofile INPUT_DESTINATION= DESTINATION_MODE=profile INPUT_PROFILE=bare INPUT_SINCE=none INPUT_FILES="Sources/Sample/Age.swift"
-CHECK="a profile without a destination (and none in run): platform=macOS, the default of the action, recorded as such (exit code 0)"
-check bash -c "[ '$(output exit-code)' = 0 ] && /usr/bin/python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))[\"settings\"][\"fromFile\"][\"destination\"]; sys.exit(0 if d[\"source\"] == \"the default of the GitHub Action\" and d[\"value\"] == \"platform=macOS\" else 1)' '$OUT/reports-bareprofile/mutation.json'"
+CHECK="a profile without a destination (and none in run): platform=macOS, the default of the action, recorded in defaults and not in fromFile (exit code 0)"
+check bash -c "[ '$(output exit-code)' = 0 ] && /usr/bin/python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))[\"settings\"]; d=s[\"defaults\"][\"destination\"]; sys.exit(0 if d[\"source\"] == \"the default of the GitHub Action\" and d[\"value\"] == \"platform=macOS\" and \"destination\" not in s[\"fromFile\"] else 1)' '$OUT/reports-bareprofile/mutation.json'"
 rm -f "$PROJECT/xcmutate.yml"
 run_action nodestination INPUT_DESTINATION= INPUT_SINCE=none INPUT_FILES="Sources/Sample/Age.swift" INPUT_MAX_MUTANTS=1
 CHECK="without a profile, an empty destination runs on platform=macOS (exit code 0)"
