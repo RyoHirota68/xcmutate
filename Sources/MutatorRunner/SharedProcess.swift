@@ -282,16 +282,51 @@ enum SharedProcess {
         var developerDirectory: String
         var productsDirectory: String
         var derivedData: String
+        /// The root of the simulator runtime of each simulator, by its UDID in upper case: what `__SIMRUNTIMEROOT__`
+        /// stands for. Xcode 26 writes that placeholder for the Main Thread Checker
+        /// (`__SIMRUNTIMEROOT__/usr/lib/libMainThreadChecker.dylib`) when it builds for one simulator; Xcode 27 writes
+        /// the path itself.
+        var simulatorRuntimeRoots: [String: String] = [:]
 
-        func expand(_ text: String, host: String) -> String {
+        /// - Parameter simulatorUDID: the simulator the host runs on; nil on macOS, where `__SIMRUNTIMEROOT__` stays.
+        func expand(_ text: String, host: String, simulatorUDID: String? = nil) -> String {
             var result = text
-            for (name, value) in [("__TESTHOST__", host), ("__TESTROOT__", productsDirectory), ("__DERIVEDDATA__", derivedData),
-                                  ("__PLATFORMS__", developerDirectory + "/Platforms"),
-                                  ("__SHAREDFRAMEWORKS__", URL(fileURLWithPath: developerDirectory).deletingLastPathComponent().appendingPathComponent("SharedFrameworks").path),
-                                  ("__DEVELOPERUSRLIB__", developerDirectory + "/usr/lib")] {
+            var names = [("__TESTHOST__", host), ("__TESTROOT__", productsDirectory), ("__DERIVEDDATA__", derivedData),
+                         ("__PLATFORMS__", developerDirectory + "/Platforms"),
+                         ("__SHAREDFRAMEWORKS__", URL(fileURLWithPath: developerDirectory).deletingLastPathComponent().appendingPathComponent("SharedFrameworks").path),
+                         ("__DEVELOPERUSRLIB__", developerDirectory + "/usr/lib")]
+            if let udid = simulatorUDID, let root = simulatorRuntimeRoots[udid.uppercased()] { names.append(("__SIMRUNTIMEROOT__", root)) }
+            for (name, value) in names {
                 result = result.replacingOccurrences(of: name, with: value)
             }
             return result
+        }
+
+        /// The runtime root of each simulator, from `xcrun simctl list devices -j` (devices by runtime identifier) and
+        /// `xcrun simctl list runtimes -j` (the `runtimeRoot` of each runtime). A simulator whose runtime has no root
+        /// in the list is left out.
+        static func simulatorRuntimeRoots(devicesJSON: Data, runtimesJSON: Data) -> [String: String] {
+            guard let devices = (try? JSONSerialization.jsonObject(with: devicesJSON) as? [String: Any])?["devices"] as? [String: [[String: Any]]],
+                  let runtimes = (try? JSONSerialization.jsonObject(with: runtimesJSON) as? [String: Any])?["runtimes"] as? [[String: Any]] else { return [:] }
+            var roots: [String: String] = [:]
+            for runtime in runtimes {
+                if let identifier = runtime["identifier"] as? String, let root = runtime["runtimeRoot"] as? String, !root.isEmpty { roots[identifier] = root }
+            }
+            var result: [String: String] = [:]
+            for (runtime, list) in devices {
+                guard let root = roots[runtime] else { continue }
+                for device in list { if let udid = device["udid"] as? String { result[udid.uppercased()] = root } }
+            }
+            return result
+        }
+
+        /// `simulatorRuntimeRoots(devicesJSON:runtimesJSON:)` from `simctl`; empty when it cannot be read.
+        static func simulatorRuntimeRoots() -> [String: String] {
+            func list(_ kind: String) -> Data? {
+                (try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "list", kind, "-j"], timeout: 60)).flatMap { $0.status == 0 ? Data($0.output.utf8) : nil }
+            }
+            guard let devices = list("devices"), let runtimes = list("runtimes") else { return [:] }
+            return simulatorRuntimeRoots(devicesJSON: devices, runtimesJSON: runtimes)
         }
 
         /// True if a placeholder that is not known is left in the text (then nothing is launched directly).
@@ -305,18 +340,19 @@ enum SharedProcess {
     static func directLaunch(unit: Target, driver: Driver, simulatorUDID: String?, placeholders: Placeholders,
                              session: [String: String]) -> Result<DirectLaunch, Unavailable> {
         var environment: [String: String] = [:]
+        let simulator = driver.isMacOS ? nil : simulatorUDID
         for (key, value) in unit.environment {
-            let expanded = placeholders.expand(value, host: unit.hostPath)
+            let expanded = placeholders.expand(value, host: unit.hostPath, simulatorUDID: simulator)
             guard !Placeholders.hasUnknown(expanded) else {
                 return .failure(Unavailable("the environment of \(unit.blueprintName) in the .xctestrun file has a placeholder that is not known (\(key)=\(value))"))
             }
             environment[key] = expanded
         }
-        let host = placeholders.expand(unit.hostPath, host: "")
+        let host = placeholders.expand(unit.hostPath, host: "", simulatorUDID: simulator)
         guard !host.isEmpty, !Placeholders.hasUnknown(host) else {
             return .failure(Unavailable("the test host of \(unit.blueprintName) is not known (\(unit.hostPath))"))
         }
-        let arguments = unit.commandLineArguments.map { placeholders.expand($0, host: host) }
+        let arguments = unit.commandLineArguments.map { placeholders.expand($0, host: host, simulatorUDID: simulator) }
         if !driver.isMacOS, simulatorUDID == nil {
             return .failure(Unavailable("the destination does not name a simulator by id"))
         }

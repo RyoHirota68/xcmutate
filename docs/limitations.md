@@ -27,7 +27,7 @@ Toolchains and platforms:
 
 Distribution and CI:
 
-- Parts of the GitHub Action. It ran on GitHub with a Swift package and with an iOS app on a simulator, from the release binary and from the sources, on a pull request, with a failing gate, and with a profile (with and without the input `destination`). Not tried on GitHub: `baseline-report`, `package-cache`, `select-tests: impact` and `shared-process: true` on a simulator, and the example workflows as they are written ([ci.md](ci.md#what-has-been-verified)).
+- Parts of the GitHub Action. It ran on GitHub with a Swift package and with an iOS app on a simulator, from the release binary and from the sources, on a pull request, with a failing gate, and with a profile (with and without the input `destination`). Not tried on GitHub: `baseline-report`, `package-cache`, `select-tests: impact` on a simulator, and the example workflows as they are written ([ci.md](ci.md#what-has-been-verified)).
 
 Options of 0.15.0:
 

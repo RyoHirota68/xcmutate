@@ -77,6 +77,51 @@ struct UnitsAndDirectLaunchTests {
         #expect(SharedProcess.Placeholders.hasUnknown("__SOMETHINGNEW__/x"))
     }
 
+    @Test func theRuntimeRootOfTheSimulatorIsWrittenOut() throws {
+        // As `xcrun simctl list devices -j` and `xcrun simctl list runtimes -j` print them
+        let devices = Data(#"""
+        {"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-26-5": [{"udid": "aaaa-1111", "name": "iPhone 17 Pro"}],
+                     "com.apple.CoreSimulator.SimRuntime.iOS-18-6": [{"udid": "BBBB-2222", "name": "iPhone 16"}],
+                     "com.apple.CoreSimulator.SimRuntime.watchOS-11-0": [{"udid": "CCCC-3333", "name": "Watch"}]}}
+        """#.utf8)
+        let runtimes = Data(#"""
+        {"runtimes": [{"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-5", "runtimeRoot": "/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot"},
+                      {"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-18-6", "runtimeRoot": "/Runtimes/iOS 18.6.simruntime/Contents/Resources/RuntimeRoot"}]}
+        """#.utf8)
+        let roots = SharedProcess.Placeholders.simulatorRuntimeRoots(devicesJSON: devices, runtimesJSON: runtimes)
+        // A device whose runtime is not listed is left out; UDIDs are compared in upper case
+        #expect(roots == ["AAAA-1111": "/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot",
+                          "BBBB-2222": "/Runtimes/iOS 18.6.simruntime/Contents/Resources/RuntimeRoot"])
+        #expect(SharedProcess.Placeholders.simulatorRuntimeRoots(devicesJSON: Data("x".utf8), runtimesJSON: runtimes).isEmpty)
+
+        var p = Self.placeholders
+        p.simulatorRuntimeRoots = roots
+        #expect(p.expand("__SIMRUNTIMEROOT__/usr/lib/libMainThreadChecker.dylib", host: "", simulatorUDID: "aaaa-1111")
+                == "/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot/usr/lib/libMainThreadChecker.dylib")
+        // Without a simulator, or for one that is not known, the placeholder stays (and nothing is started directly)
+        #expect(p.expand("__SIMRUNTIMEROOT__/x", host: "") == "__SIMRUNTIMEROOT__/x")
+        #expect(p.expand("__SIMRUNTIMEROOT__/x", host: "", simulatorUDID: "DDDD") == "__SIMRUNTIMEROOT__/x")
+
+        // The environment that Xcode 26 writes for an app-hosted bundle built for one simulator
+        var unit = Self.target("AppTests", configuration: nil)
+        unit.hostPath = "/p/Debug-iphonesimulator/App.app"
+        unit.hostBundleIdentifier = "dev.example.App"
+        unit.isAppHosted = true
+        unit.environment = ["DYLD_INSERT_LIBRARIES": "__TESTHOST__/Frameworks/libXCTestBundleInject.dylib:__SIMRUNTIMEROOT__/usr/lib/libMainThreadChecker.dylib:/usr/lib/libRPAC.dylib"]
+        let launch = try SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: "AAAA-1111", placeholders: p, session: [:]).get()
+        #expect(launch.environment["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES"]
+                == "/w/libDriver.dylib:/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot/usr/lib/libMainThreadChecker.dylib:/usr/lib/libRPAC.dylib")
+        let unknown = SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: "DDDD", placeholders: p, session: [:])
+        guard case let .failure(reason) = unknown else { Issue.record("started a host with a placeholder that is not known"); return }
+        #expect(reason.description.contains("__SIMRUNTIMEROOT__"))
+        // On macOS the simulator's runtime does not apply
+        unit.hostPath = "/p/Debug/App.app"
+        guard case let .failure(onMac) = SharedProcess.directLaunch(unit: unit, driver: Self.macDriver, simulatorUDID: "AAAA-1111", placeholders: p, session: [:]) else {
+            Issue.record("expanded the runtime root of a simulator for macOS"); return
+        }
+        #expect(onMac.description.contains("__SIMRUNTIMEROOT__"))
+    }
+
     @Test func anAppOnASimulatorIsLaunchedWithTheDriverLibraryInserted() throws {
         var unit = Self.target("AppTests", configuration: "Japanese")
         unit.hostPath = "/p/Debug-iphonesimulator/App.app"

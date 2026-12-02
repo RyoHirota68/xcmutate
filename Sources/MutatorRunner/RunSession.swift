@@ -861,7 +861,8 @@ public final class RunSession {
                                                       expectedTests: evidence.testCount, launchTimeout: max(workerTimeout, 180),
                                                       timeoutFactor: config.timeoutFactor, timeoutConstant: config.timeoutConstant,
                                                       placeholders: .init(developerDirectory: developer, productsDirectory: xctestrun.deletingLastPathComponent().path,
-                                                                          derivedData: derivedData.path),
+                                                                          derivedData: derivedData.path,
+                                                                          simulatorRuntimeRoots: xcode.simulatorUDID == nil ? [:] : SharedProcess.Placeholders.simulatorRuntimeRoots()),
                                                       directLaunch: config.directLaunch && !developer.isEmpty, names: names,
                                                       confirmation: config.confirmKills)
                     if units.count > 1 {
