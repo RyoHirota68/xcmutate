@@ -8,9 +8,11 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Changed
 
-- The JSON report keeps the action's default destination (`platform=macOS`, used when the action runs a profile without the input `destination` and the config file names none) in a new field `settings.defaults` instead of `settings.fromFile`, which now holds only values of the config file. The line `settings from xcmutate.yml: …` at the start of a run lists it after `defaults:`. The report `version` stays 2, since the field is new and `fromFile` keeps its meaning; reports of 0.15.1 and 0.16.0 have the default in `fromFile`, with the source "the default of the GitHub Action". docs/reports.md describes `settings`.
-
 - docs/comparison.md and the README compare with Muter's release 17 (2026-11-25) instead of a commit of October 2026. `scripts/verify-muter-fixtures.sh` checks against that release, and its comparison of mutation examples also takes the all-operators source that Muter's tests keep in a string (56 expected mutants instead of 27). Its comparison with Muter's regression snapshots also matches a `ternary-swap` that ends on a later line, and names the reason for a mutant that xcmutate leaves out when its range holds Muter's line. A unit test runs the shapes of the bugs that Muter 17 fixed through xcmutate.
+
+### Fixed
+
+- The JSON report put the action's default destination (`platform=macOS`, used when the action runs a profile without the input `destination` and the config file names none) in `settings.fromFile`, which is meant for values of the config file. It now goes into a new field `settings.defaults`. The line `settings from xcmutate.yml: …` at the start of a run lists it after `defaults:`. The report `version` stays 2, since the field is new and `fromFile` keeps its meaning; reports of 0.15.1 and 0.16.0 have the default in `fromFile`, with the source "the default of the GitHub Action". docs/reports.md describes `settings`.
 
 ## [0.16.0] - 2026-12-01
 
