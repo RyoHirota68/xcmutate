@@ -88,7 +88,18 @@ public struct TestReach: Sendable, Equatable {
                 sawBoundary = true
                 continue
             }
-            if line.contains("Test Suite '") { result.outside.formUnion(leading); leading = []; sawBoundary = true; continue }
+            if line.contains("Test Suite '") {
+                result.outside.formUnion(leading)
+                leading = []
+                // The end of the outermost suite ends the test process. A process that starts after it (`swift test
+                // --parallel` runs every XCTest test in one; Swift Testing follows in another) begins its record at its
+                // first switch again, after its first start lines: as at the start of the file, records directly
+                // followed by the end of a test belong to that test.
+                let outermost = ["Test Suite 'All tests' ", "Test Suite 'Selected tests' "].contains { line.contains($0) }
+                sawBoundary = !(outermost && (line.contains(" passed at ") || line.contains(" failed at ")))
+                if !sawBoundary { xcTest = nil }
+                continue
+            }
             // Swift Testing: "◇ Suite X started." "◇ Test f() started." "✔ Test f() passed after …" "✘ Suite X failed after …"
             guard let first = line.unicodeScalars.first, !first.isASCII else { continue }
             line = line.drop { !$0.isASCII || $0 == " " }
@@ -152,7 +163,7 @@ public struct TestReach: Sendable, Equatable {
 
 /// The suites of a test run, read from the result bundle (`xcresulttool get test-results tests`).
 /// Console output names suites and tests by display name; this maps a name to what `-only-testing:` takes.
-public struct TestSuiteInfo: Sendable, Equatable {
+public struct TestSuiteInfo: Sendable, Equatable, Codable {
     /// Test bundle (the target name in `-only-testing:<target>/<suite>`).
     public var bundle: String
     /// Name as shown (the display name of a Swift Testing suite, the class name for XCTest).
@@ -184,6 +195,10 @@ public struct TestSuiteInfo: Sendable, Equatable {
     }
 
     static func load(_ bundle: URL) -> [TestSuiteInfo]? {
+        // A run of `swift test` (`--runner swiftpm`) leaves its suites in the directory
+        if let data = FileManager.default.contents(atPath: bundle.appendingPathComponent(SwiftPMResults.suitesFileName).path) {
+            return try? JSONDecoder().decode([TestSuiteInfo].self, from: data)
+        }
         guard let result = try? Subprocess.capture(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle.path, "--compact"], timeout: 300),
               result.status == 0, let start = result.output.firstIndex(of: "{"),
               let json = try? JSONSerialization.jsonObject(with: Data(result.output[start...].utf8)) as? [String: Any] else { return nil }

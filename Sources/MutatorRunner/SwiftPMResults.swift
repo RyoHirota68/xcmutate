@@ -14,6 +14,7 @@ import Foundation
 /// Test identifiers are written as `Suite/test()`, as in a result bundle of `xcodebuild`.
 enum SwiftPMResults {
     static let summaryFileName = "xcmutate-summary.json"
+    static let suitesFileName = "xcmutate-suites.json"
 
     /// The Swift Testing file beside the XCTest file.
     static func swiftTestingFile(for xunit: URL) -> URL {
@@ -25,6 +26,7 @@ enum SwiftPMResults {
         var name: String
         var failure: String?
         var skipped: Bool
+        var seconds: Double? = nil
 
         var identifier: String {
             let suite = classname.split(separator: ".").last.map(String.init) ?? classname
@@ -38,7 +40,8 @@ enum SwiftPMResults {
             var cases: [Case] = []
             func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
                 switch element {
-                case "testcase": cases.append(Case(classname: attributes["classname"] ?? "", name: attributes["name"] ?? "?", failure: nil, skipped: false))
+                case "testcase": cases.append(Case(classname: attributes["classname"] ?? "", name: attributes["name"] ?? "?", failure: nil, skipped: false,
+                                                   seconds: attributes["time"].flatMap(Double.init)))
                 case "failure", "error": if !cases.isEmpty { cases[cases.count - 1].failure = attributes["message"] ?? element }
                 case "skipped": if !cases.isEmpty { cases[cases.count - 1].skipped = true }
                 default: break
@@ -121,8 +124,34 @@ enum SwiftPMResults {
     /// The summary of one run, from its two result files and its log. Nil when neither file exists and the log shows
     /// no crash: the run gives no evidence (RunnerError).
     static func summary(xunit: URL, log: String) -> TestSummary? {
-        let xctest = FileManager.default.contents(atPath: xunit.path).flatMap(cases)
-        let testing = FileManager.default.contents(atPath: swiftTestingFile(for: xunit).path).flatMap(cases)
+        summary(xctest: xunit, testing: swiftTestingFile(for: xunit), log: log)
+    }
+
+    /// The suites of a run, for `--select-tests reach` (as `TestSuiteInfo.load` reads them from a result bundle): the
+    /// test bundle is the module, the suite the type of the XCTest class or Swift Testing suite. A Swift Testing
+    /// function outside a suite is a suite of its own.
+    static func suites(xctest: URL, testing: URL) -> [TestSuiteInfo] {
+        var order: [String] = []
+        var byKey: [String: TestSuiteInfo] = [:]
+        for file in [xctest, testing] {
+            for c in FileManager.default.contents(atPath: file.path).flatMap(cases) ?? [] {
+                let parts = c.classname.split(separator: ".").map(String.init)
+                let bundle = parts.first ?? c.classname
+                let identifier = parts.count > 1 ? parts[1...].joined(separator: ".") : c.name
+                let key = bundle + "/" + identifier
+                if byKey[key] == nil { order.append(key); byKey[key] = TestSuiteInfo(bundle: bundle, name: identifier, identifier: identifier, testCount: 0, seconds: 0) }
+                guard var suite = byKey[key] else { continue }
+                suite.testCount += 1
+                if let seconds = c.seconds { suite.seconds = (suite.seconds ?? 0) + seconds }
+                byKey[key] = suite
+            }
+        }
+        return order.compactMap { byKey[$0] }
+    }
+
+    static func summary(xctest xctestFile: URL, testing testingFile: URL, log: String) -> TestSummary? {
+        let xctest = FileManager.default.contents(atPath: xctestFile.path).flatMap(cases)
+        let testing = FileManager.default.contents(atPath: testingFile.path).flatMap(cases)
         let crash = crashes(inLog: log)
         guard xctest != nil || testing != nil || crash.crashed else { return nil }
         var all = (xctest ?? []) + (testing ?? [])

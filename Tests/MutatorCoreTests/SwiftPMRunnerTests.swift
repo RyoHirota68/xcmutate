@@ -128,8 +128,8 @@ struct SwiftPMRunnerTests {
         }
         let noPackage = try run(["run", "--project", "App.xcodeproj", "--scheme", "App", "--runner", "swiftpm"])
         #expect(noPackage.0 == 64 && noPackage.1.contains("--runner swiftpm needs --package"))
-        let shared = try run(["run", "--package", ".", "--runner", "swiftpm", "--shared-process", "--select-tests", "reach"])
-        #expect(shared.0 == 64 && shared.1.contains("does not support --shared-process, --select-tests yet"))
+        let shared = try run(["run", "--package", ".", "--runner", "swiftpm", "--shared-process", "--select-tests", "auto"])
+        #expect(shared.0 == 64 && shared.1.contains("does not support --shared-process, --select-tests auto yet"))
         let simulator = try run(["run", "--package", ".", "--runner", "swiftpm", "--destination", "platform=iOS Simulator,name=iPhone 16"])
         #expect(simulator.0 == 64 && simulator.1.contains("runs the tests on this Mac"))
     }
@@ -153,5 +153,71 @@ struct SwiftPMFilterTests {
         #expect(try matches("LogicKitTests/DiscountTests/discountSteps(subtotal:expected:)", "LogicKitTests.DiscountTests/discountSteps(subtotal:expected:)"))
         #expect(try matches("LogicKitTests/headOfEmpty()", "LogicKitTests.headOfEmpty()"))
         #expect(try !matches("Other", "LogicKitTests.SubtotalTests/testTax"))
+    }
+}
+
+
+/// `--runner swiftpm --select-tests reach`: the record of a run in which every XCTest test has a process of its own,
+/// and the suites from SwiftPM's result files.
+@Suite("--runner swiftpm: reach")
+struct SwiftPMReachTests {
+    /// Each process begins its record at its first switch, after its start lines: the records before the end of its
+    /// test belong to that test, also after the end of an earlier process. (The trace that such a run wrote.)
+    @Test func recordsOfEveryProcessBelongToItsTest() {
+        let marker = Instrumenter.testTraceMarker + " R "
+        let trace = """
+        \(marker)0
+        \(marker)1
+        Test Case '-[LogicKitTests.SubtotalTests testA]' passed (0.001 seconds).
+        Test Suite 'SubtotalTests' passed at 2026-12-11 16:42:33.975.
+        Test Suite 'LogicKitTests.xctest' passed at 2026-12-11 16:42:33.975.
+        Test Suite 'Selected tests' passed at 2026-12-11 16:42:33.975.
+        \(marker)0
+        \(marker)2
+        Test Case '-[LogicKitTests.SubtotalTests testB]' passed (0.000 seconds).
+        Test Suite 'SubtotalTests' passed at 2026-12-11 16:42:34.024.
+        Test Suite 'Selected tests' passed at 2026-12-11 16:42:34.024.
+        \(marker)4
+        ◇ Test case passing 1 argument x → 1 to steps(x:) started.
+        \(marker)4
+        ✔ Test steps(x:) with 2 test cases passed after 0.001 seconds.
+        ◇ Test other() started.
+        \(marker)5
+        ✔ Test other() passed after 0.001 seconds.
+        ✔ Suite DiscountTests passed after 0.001 seconds.
+        """
+        let reach = TestReach.parse(trace)
+        #expect(reach.tests[0] == ["SubtotalTests/testA", "SubtotalTests/testB"])
+        #expect(reach.tests[2] == ["SubtotalTests/testB"])
+        #expect(reach.tests[4] == ["DiscountTests/steps(x:)"])
+        #expect(reach.tests[5] == ["DiscountTests/other()"])
+        #expect(reach.outside.isEmpty)
+        #expect(reach.reliable)
+        // Within one process (no outermost end in between) records before a test's end stay outside, as before
+        let oneProcess = TestReach.parse("""
+        Test Case '-[M.S testA]' started.
+        Test Case '-[M.S testA]' passed (0.001 seconds).
+        Test Suite 'S' passed at 2026-12-11 16:42:33.975.
+        \(marker)7
+        Test Case '-[M.S testB]' passed (0.001 seconds).
+        """)
+        #expect(oneProcess.outside == [7])
+    }
+
+    @Test func suitesComeFromTheResultFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-suites-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let xctest = dir.appendingPathComponent("xctest.xml"), testing = dir.appendingPathComponent("swift-testing.xml")
+        try SwiftPMRunnerTests.passingXCTest.write(to: xctest, atomically: true, encoding: .utf8)
+        try """
+        <testsuites><testsuite name="TestResults" tests="2">
+        <testcase classname="LogicKitTests.DiscountTests" name="discountSteps(subtotal:expected:)" time="0.25" />
+        <testcase classname="LogicKitTests" name="topLevel()" time="0.5" />
+        </testsuite></testsuites>
+        """.write(to: testing, atomically: true, encoding: .utf8)
+        let suites = SwiftPMResults.suites(xctest: xctest, testing: testing)
+        #expect(suites.map(\.onlyTestingIdentifier) == ["LogicKitTests/SubtotalTests", "LogicKitTests/DiscountTests", "LogicKitTests/topLevel()"])
+        #expect(suites.map(\.testCount) == [2, 1, 1])
+        #expect(suites[0].seconds == 0.6)
     }
 }
