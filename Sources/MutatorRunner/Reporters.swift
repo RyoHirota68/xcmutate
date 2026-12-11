@@ -424,7 +424,8 @@ public enum XcodeReport {
 /// file in the pull request (`::warning file=…,line=…,col=…,title=…::message`).
 ///
 /// GitHub shows at most ten warnings per step, so no more are written; a notice says how many were left out.
-/// Survived comes before NotReached: a test that runs the code and checks nothing is the more specific finding.
+/// One annotation per line, so that the ten cover ten places; it says how many more mutants that line has.
+/// The order is that of `UndetectedOrder`.
 public enum GitHubReport {
     public static let maxAnnotations = 10
 
@@ -438,14 +439,16 @@ public enum GitHubReport {
             if let base, absolute.hasPrefix(base + "/") { return String(absolute.dropFirst(base.count + 1)) }
             return file
         }
-        let undetected = report.results.filter { $0.status == .survived } + report.results.filter { $0.status == .notReached }
+        let undetectedLines = UndetectedOrder.lines(report.results)
+        let undetectedCount = undetectedLines.reduce(0) { $0 + $1.count }
         // First, and within the ten that GitHub shows: an annotation list without it would read as "nothing found"
         var maxAnnotations = maxAnnotations
         if let note = report.notRunNote {
             lines.append("::warning title=\(property("\(ToolInfo.name): incomplete"))::" + data(note + "."))
             maxAnnotations -= 1
         }
-        for r in undetected.prefix(maxAnnotations) {
+        for line in undetectedLines.prefix(maxAnnotations) {
+            let r = line[0]
             let m = r.mutant
             let what: String
             switch (r.status, r.narrowedOnly == true) {
@@ -454,13 +457,17 @@ public enum GitHubReport {
             default: what = "no test fails with this change"
             }
             let title = "Mutant \(r.status == .notReached ? "not reached" : "survived"): \(m.operator.rawValue)"
+            let others = line.count - 1
+            let more = others == 0 ? "" : " \(others) more undetected \(others == 1 ? "mutant" : "mutants") on this line."
             lines.append("::warning file=\(property(path(m.file))),line=\(m.start.line),col=\(m.start.column),title=\(property(title))::"
-                + data("\(ReportText.change(m)): \(what). Key: \(m.key)"))
+                + data("\(ReportText.change(m)): \(what).\(more) Key: \(m.key)"))
         }
-        if undetected.count > maxAnnotations {
-            lines.append("::notice title=\(property(ToolInfo.name))::" + data("\(undetected.count - maxAnnotations) more undetected mutants are not shown as annotations (GitHub shows \(maxAnnotations) per step). The Markdown and JSON reports list all \(undetected.count)."))
+        if undetectedLines.count > maxAnnotations {
+            let left = undetectedLines.dropFirst(maxAnnotations)
+            let leftMutants = left.reduce(0) { $0 + $1.count }
+            lines.append("::notice title=\(property(ToolInfo.name))::" + data("\(leftMutants) more undetected \(leftMutants == 1 ? "mutant" : "mutants") on \(left.count) other \(left.count == 1 ? "line is" : "lines are") not shown as annotations (GitHub shows \(Self.maxAnnotations) per step; one per line). The Markdown and JSON reports list all \(undetectedCount)."))
         }
-        if undetected.isEmpty, !report.interrupted {
+        if undetectedCount == 0, !report.interrupted {
             // Without it the output is empty, which does not tell a run that found nothing from one that did not write
             let detected = report.results.filter { $0.status.isDetected }.count
             lines.append("::notice title=\(property(ToolInfo.name))::" + data(report.results.isEmpty
@@ -481,6 +488,50 @@ public enum GitHubReport {
     /// The message of a workflow command.
     static func data(_ text: String) -> String {
         text.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: "\r", with: "%0D").replacingOccurrences(of: "\n", with: "%0A")
+    }
+}
+
+/// The order of undetected mutants in the `github` and `markdown` reports, grouped by line.
+///
+/// Survived comes before NotReached: a test that runs the code and checks nothing is the more specific finding. Within
+/// each, operators whose survivors were more often equivalent on real code go to the back, so that a short list holds
+/// the mutants most likely to lead to a test. The shares are those measured in docs/operators.md ("The rule"); an
+/// operator without a measured share counts as 0. Then file, line, column and key, so that the order does not depend on
+/// the order in which the mutants finished.
+///
+/// Lines come in the order of their first mutant, and a line's mutants stay together in that order.
+enum UndetectedOrder {
+    /// Equivalent mutants among those that the tests reached, from the campaign of 2026-11-21 (docs/operators.md).
+    static let equivalentShare: [MutationOperator: Double] = [
+        .tryOptionalNil: 0.31, .conditionRemoval: 0.20, .boundary: 0.096, .sideEffectRemoval: 0.073,
+        .booleanLiteral: 0.059, .switchCaseRemoval: 0.055, .implicitReturnValue: 1.0 / 19, .guardRemoval: 0.013,
+    ]
+
+    static func lines(_ results: [MutantResult]) -> [[MutantResult]] {
+        var lines: [[MutantResult]] = []
+        var index: [String: Int] = [:]
+        for r in results.filter({ $0.status.isUndetected }).sorted(by: precedes) {
+            let place = "\(r.mutant.file)\u{0}\(r.mutant.start.line)"
+            if let i = index[place] {
+                lines[i].append(r)
+            } else {
+                index[place] = lines.count
+                lines.append([r])
+            }
+        }
+        return lines
+    }
+
+    static func precedes(_ a: MutantResult, _ b: MutantResult) -> Bool {
+        let statusA = a.status == .survived ? 0 : 1, statusB = b.status == .survived ? 0 : 1
+        if statusA != statusB { return statusA < statusB }
+        let shareA = equivalentShare[a.mutant.operator] ?? 0, shareB = equivalentShare[b.mutant.operator] ?? 0
+        if shareA != shareB { return shareA < shareB }
+        let (x, y) = (a.mutant, b.mutant)
+        if x.file != y.file { return x.file < y.file }
+        if x.start.line != y.start.line { return x.start.line < y.start.line }
+        if x.start.column != y.start.column { return x.start.column < y.start.column }
+        return x.key < y.key
     }
 }
 
@@ -527,10 +578,12 @@ public enum MarkdownReport {
             }
         }
 
-        let survivors = report.results.filter { $0.status.isUndetected }
+        let survivors = UndetectedOrder.lines(report.results).flatMap { $0 }
         if !survivors.isEmpty {
             out.append("")
             out.append("### Survived / not reached (\(survivors.count))")
+            out.append("")
+            out.append("Survived first, then the kinds of mutants that are less often equivalent; mutants on the same line are listed together. The first of each line is the one that the `github` report annotates.")
             out.append("")
             out.append("| Location | Result | Operator | Change | Key |")
             out.append("|---|---|---|---|---|")
