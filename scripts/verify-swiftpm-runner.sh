@@ -1,0 +1,121 @@
+#!/bin/bash
+# Checks --runner swiftpm against --runner xcodebuild on macOS (no simulator).
+#
+#   scripts/verify-swiftpm-runner.sh
+#
+# 1. Fixtures/LogicKit (XCTest and Swift Testing) with both runners: the same mutants and the same verdict for each.
+# 2. A copy with cases that must give each kind of result with swift test: a crash in an XCTest test and in a Swift
+#    Testing test (Crash), a loop that never ends (Timeout, and no test process left running afterwards), a mutant that
+#    does not compile (CompileError, removed by one rebuild), assertions that fail (Killed, with the assertion's
+#    message), and survivors.
+#
+# Reports and logs go to .build/swiftpm-runner/.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+REPO="$PWD"
+BIN="${XCMUTATE_BIN:-}"
+OUT="$REPO/.build/swiftpm-runner"
+if [ -z "$BIN" ]; then
+  swift build --product xcmutate >/dev/null || { echo "swift build failed"; exit 1; }
+  BIN="$REPO/.build/debug/xcmutate"
+fi
+rm -rf "$OUT"
+mkdir -p "$OUT"
+failures=0
+check() { if "$@"; then echo "  ok: $CHECK"; else echo "  FAILED: $CHECK"; failures=$((failures + 1)); fi; }
+
+copy() {   # copy <name>: a git repository with Fixtures/LogicKit
+  rsync -a --exclude .build "$REPO/Fixtures/LogicKit/" "$OUT/$1/"
+  git -C "$OUT/$1" init -q
+  git -C "$OUT/$1" add -A
+  git -C "$OUT/$1" -c user.name=check -c user.email=check@example.invalid commit -q -m fixture
+}
+
+echo "== 1. LogicKit with xcodebuild and with swift test"
+copy same
+(cd "$OUT/same" && "$BIN" run --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
+  --reporter json --json-output "$OUT/xcodebuild.json" >"$OUT/xcodebuild.log" 2>&1)
+(cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
+  --reporter json --json-output "$OUT/swiftpm.json" >"$OUT/swiftpm.log" 2>&1)
+CHECK="the same mutants and the same verdicts (and at least one Killed and one Survived)"
+check /usr/bin/python3 - "$OUT/xcodebuild.json" "$OUT/swiftpm.json" <<'PY'
+import json, sys
+a, b = ({r["mutant"]["key"]: r["status"] for r in json.load(open(p))["results"]} for p in sys.argv[1:3])
+sys.exit(0 if a == b and "Killed" in a.values() and "Survived" in a.values() else 1)
+PY
+
+echo "== 2. Each kind of result with swift test"
+copy kinds
+cat >"$OUT/kinds/Sources/LogicKit/Edge.swift" <<'SWIFT'
+public enum Edge {
+    public static func firstOrZero(_ values: [Int]) -> Int {
+        values.isEmpty ? 0 : values[0]
+    }
+    public static func countUp(to limit: Int) -> Int {
+        var i = 0
+        while i < limit {
+            i += 1
+        }
+        return i
+    }
+    public static func join(_ a: String, _ b: String) -> String {
+        a + b
+    }
+    public static func head(_ values: [Int]) -> Int {
+        values.count > 0 ? values[0] : -1
+    }
+}
+SWIFT
+cat >"$OUT/kinds/Tests/LogicKitTests/EdgeXCTests.swift" <<'SWIFT'
+import LogicKit
+import XCTest
+
+final class EdgeXCTests: XCTestCase {
+    func testFirstOrZero() {
+        XCTAssertEqual(Edge.firstOrZero([]), 0)
+        XCTAssertEqual(Edge.firstOrZero([7]), 7)
+    }
+    func testCountUp() {
+        XCTAssertEqual(Edge.countUp(to: 3), 3)
+    }
+}
+SWIFT
+cat >"$OUT/kinds/Tests/LogicKitTests/EdgeTests.swift" <<'SWIFT'
+import LogicKit
+import Testing
+
+@Test func headOfEmptyIsMinusOne() {
+    #expect(Edge.head([]) == -1)
+    #expect(Edge.head([4]) == 4)
+}
+
+@Test func joinConcatenates() {
+    #expect(Edge.join("a", "b") == "ab")
+}
+SWIFT
+git -C "$OUT/kinds" add -A
+git -C "$OUT/kinds" -c user.name=check -c user.email=check@example.invalid commit -q -m edge
+(cd "$OUT/kinds" && "$BIN" run --package . --runner swiftpm --work-dir "$OUT/work-kinds" --enable-operator arithmetic \
+  --enable-operator compound-assignment --timeout-constant 15 --reporter json --json-output "$OUT/kinds.json" \
+  Sources/LogicKit/Edge.swift >"$OUT/kinds.log" 2>&1)
+status() { /usr/bin/python3 -c 'import json,sys; r=[x for x in json.load(open(sys.argv[1]))["results"] if x["mutant"]["start"]["line"]==int(sys.argv[2]) and x["mutant"]["operator"]==sys.argv[3]]; print(r[0]["status"] if r else "none")' "$OUT/kinds.json" "$1" "$2"; }
+CHECK="an XCTest test that crashes: Crash (ternary-swap of firstOrZero)"
+check test "$(status 3 ternary-swap)" = Crash
+CHECK="a Swift Testing test that crashes: Crash (boundary of head)"
+check test "$(status 16 boundary)" = Crash
+CHECK="a loop that never ends: Timeout (compound-assignment of countUp)"
+check test "$(status 8 compound-assignment)" = Timeout
+CHECK="no test process of the run is left after the timeout"
+check bash -c "! pgrep -f '$OUT/work-kinds/DerivedData/SwiftPM/' >/dev/null"
+CHECK="String + String turned into -: CompileError, with the compiler's message, and one rebuild"
+compile_status="$(status 13 arithmetic)"
+check bash -c "[ '$compile_status' = CompileError ] && /usr/bin/python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d[\"durations\"][\"buildCount\"] == 2 and any(\"cannot be applied to two\" in (r.get(\"detail\") or \"\") for r in d[\"results\"]) else 1)' '$OUT/kinds.json'"
+CHECK="a failing XCTest assertion: Killed, with its message (boundary of countUp)"
+killed_status="$(status 7 boundary)"
+check bash -c "[ '$killed_status' = Killed ] && grep -q 'XCTAssertEqual failed' '$OUT/kinds.json'"
+
+if [[ "$failures" -gt 0 ]]; then
+  echo "$failures check(s) failed (logs: $OUT)"
+  exit 1
+fi
+echo "all checks of --runner swiftpm passed"

@@ -186,6 +186,7 @@ It fetches public packages at fixed commits into `.build/campaign` (nothing of t
 | Shared processes, starting test hosts, workers | The full fixture check in the default mode and with `--shared-process`, `scripts/verify-fixture-units.sh` both ways, `scripts/verify-muter-fixtures.sh` both ways (`MUTER_RUN_ARGS=--shared-process`), and `scripts/compare-reports.py` on each pair |
 | The order of runs, the runs without mutants, timeouts (anything whose cost grows with the length of the tests) | Also `scripts/measure-load.sh` before and after, with and without `--shared-process`, and `scripts/compare-reports.py` on each pair |
 | `--reuse` | `scripts/verify-reuse.sh <SIMULATOR-UDID>` |
+| `--runner swiftpm`, `Sources/MutatorRunner/SwiftPMResults.swift` | `scripts/verify-swiftpm-runner.sh` |
 | Interrupting, `--time-limit`, `--resume`, `--max-mutants` | `scripts/verify-time-limit.sh` |
 | `--select-tests impact`, `--write-impact-map` | `scripts/verify-impact.sh` |
 | `init`, run options in the config file | `scripts/verify-init.sh`, and `init` on the fixture app with a simulator of your own |

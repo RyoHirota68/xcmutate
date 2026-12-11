@@ -1,7 +1,17 @@
 import Foundation
 
+/// What builds and runs the tests.
+public enum TestRunner: String, Sendable {
+    /// `xcodebuild build-for-testing` and `test-without-building`.
+    case xcodebuild
+    /// `swift build --build-tests` and `swift test --skip-build --parallel` in the package directory (`--runner swiftpm`).
+    case swiftpm
+}
+
 /// How xcodebuild is invoked (the arguments passed by the user).
 public struct XcodeOptions: Sendable {
+    /// What builds and runs the tests.
+    public var runner: TestRunner = .xcodebuild
     /// `-project <path>` or `-workspace <path>` (converted to an absolute path inside the work copy).
     public var container: [String]
     public var scheme: String?
@@ -41,8 +51,15 @@ struct Xcode {
     /// two invocations must not share it.
     var testDerivedDataName = "TestDerivedData"
 
+    /// `--runner swiftpm`: SwiftPM's build directory (`--scratch-path`), inside the DerivedData of the work directory.
+    var scratchPath: URL { derivedData.appendingPathComponent("SwiftPM") }
+
     func buildForTesting(resultBundle: URL, log: URL) throws -> ProcessOutcome {
         try? FileManager.default.removeItem(at: resultBundle)
+        if options.runner == .swiftpm {
+            let args = ["swift", "build", "--build-tests", "--scratch-path", scratchPath.path] + options.extraBuildArguments
+            return try Subprocess.run(args, cwd: options.workingDirectory, logPath: log.path)
+        }
         var args = ["xcodebuild", "build-for-testing"] + options.container
         if let scheme = options.scheme { args += ["-scheme", scheme] }
         args += ["-destination", options.destination]
@@ -68,6 +85,8 @@ struct Xcode {
     /// - Parameter since: when the build started. Files that were last written before it come from an earlier
     ///   build (another test plan, another SDK) and are not candidates, unless nothing newer exists.
     func xctestrun(since: Date?) -> (chosen: URL?, others: [URL]) {
+        // SwiftPM has no .xctestrun: its build directory stands for "the built tests"
+        if options.runner == .swiftpm { return (FileManager.default.fileExists(atPath: scratchPath.path) ? scratchPath : nil, []) }
         let products = derivedData.appendingPathComponent("Build/Products")
         func modified(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
         let files = ((try? FileManager.default.contentsOfDirectory(at: products, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
@@ -86,6 +105,7 @@ struct Xcode {
     func testWithoutBuilding(xctestrun: URL, environment: [String: String], resultBundle: URL, log: URL, timeout: TimeInterval?,
                              watch: LogWatch? = nil) throws -> ProcessOutcome {
         try? FileManager.default.removeItem(at: resultBundle)
+        if options.runner == .swiftpm { return try swiftTest(environment: environment, resultBundle: resultBundle, log: log, timeout: timeout) }
         var args = ["xcodebuild", "test-without-building", "-xctestrun", xctestrun.path,
                     "-destination", options.destination, "-collect-test-diagnostics", "never",
                     "-resultBundlePath", resultBundle.path,
@@ -99,6 +119,30 @@ struct Xcode {
         // A run that is out of time is stopped at once: its result bundle is not read (a Timeout is decided by the
         // record of the switch, which the helper flushes line by line), so there is nothing to wait for
         return try Subprocess.run(args, environment: environment, logPath: log.path, timeout: timeout, stop: .immediate, watch: watch)
+    }
+
+    /// `swift test` with the switches of one run. The variables that `xcodebuild` passes on without their prefix
+    /// `TEST_RUNNER_` are set as they are: `swift test` passes its environment to the test processes. The results are
+    /// written as a summary into the result directory, where `TestSummary.load` reads them. Without the log watch of
+    /// `xcodebuild` runs (XCTest under `--parallel` writes no lines per test), only the limit of the whole run applies.
+    private func swiftTest(environment: [String: String], resultBundle: URL, log: URL, timeout: TimeInterval?) throws -> ProcessOutcome {
+        try FileManager.default.createDirectory(at: resultBundle, withIntermediateDirectories: true)
+        let xunit = resultBundle.appendingPathComponent("tests.xml")
+        var variables: [String: String] = [:]
+        for (key, value) in environment { variables[key.hasPrefix("TEST_RUNNER_") ? String(key.dropFirst("TEST_RUNNER_".count)) : key] = value }
+        let args = ["swift", "test", "--skip-build", "--parallel", "--scratch-path", scratchPath.path, "--xunit-output", xunit.path]
+            + options.extraTestArguments
+        let outcome = try Subprocess.run(args, cwd: options.workingDirectory, environment: variables, logPath: log.path, timeout: timeout, stop: .immediate)
+        // With --parallel, SwiftPM starts each XCTest process in a process group of its own, which stopping `swift test`
+        // does not reach: a test that never ends would go on running. Every test process runs a bundle from this work
+        // directory's build, so its path tells them apart from anything else on the Mac
+        if outcome.timedOut || InterruptState.isInterrupted {
+            _ = try? Subprocess.capture(["/usr/bin/pkill", "-KILL", "-f", NSRegularExpression.escapedPattern(for: scratchPath.path + "/")], timeout: 30, ignoresInterrupt: true)
+        }
+        if !outcome.timedOut, let summary = SwiftPMResults.summary(xunit: xunit, log: (try? String(contentsOf: log, encoding: .utf8)) ?? "") {
+            try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+        }
+        return outcome
     }
 
     /// Bundle IDs of the test host apps (to stop them on the simulator on a timeout).
@@ -213,6 +257,10 @@ public struct TestSummary: Codable, Sendable, Equatable {
     }
 
     static func load(_ bundle: URL) -> TestSummary? {
+        // A run of `swift test` (`--runner swiftpm`) leaves its summary in the directory
+        if let data = FileManager.default.contents(atPath: bundle.appendingPathComponent(SwiftPMResults.summaryFileName).path) {
+            return try? JSONDecoder().decode(TestSummary.self, from: data)
+        }
         guard FileManager.default.fileExists(atPath: bundle.path),
               let result = try? Subprocess.capture(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", bundle.path, "--compact"], timeout: 120),
               result.status == 0,
@@ -243,7 +291,9 @@ struct CompilerDiagnostic: Hashable {
 
     static func errors(inLog log: String) -> [CompilerDiagnostic] {
         var result: [CompilerDiagnostic] = []
-        for line in log.split(separator: "\n") {
+        // `swift build` colors its diagnostics also when writing to a file (`ESC[1;31merror: ESC[1;39m…`)
+        let plain = log.contains("\u{1B}[") ? log.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression) : log
+        for line in plain.split(separator: "\n") {
             guard line.hasPrefix("/"), let range = line.range(of: ": error: ") else { continue }
             let location = line[..<range.lowerBound].split(separator: ":")
             guard location.count >= 3, let l = Int(location[location.count - 2]), let c = Int(location[location.count - 1]) else { continue }
