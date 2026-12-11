@@ -110,8 +110,15 @@ inputs:
   annotations:
     description: "true: undetected mutants become warnings on their source lines."
     default: "true"
+  pull-request-comment:
+    description: >-
+      true: in a pull_request event, post one comment on the pull request with the score, the declarations that the
+      tests reach without detecting a mutant, the first undetected mutants and the result of the gates, and edit it on
+      later runs. Needs "permissions: pull-requests: write" in the workflow; with a token that cannot write (a pull
+      request from a fork) the step gives a warning.
+    default: "false"
   token:
-    description: "Token used to download the release binary."
+    description: "Token used to download the release binary, and to write the pull-request comment."
     default: ${{ github.token }}
 
 outputs:
@@ -203,6 +210,7 @@ runs:
         INPUT_PACKAGE_CACHE: ${{ inputs.package-cache }}
         INPUT_REPORT_DIRECTORY: ${{ inputs.report-directory }}
         INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+        INPUT_PULL_REQUEST_COMMENT: ${{ inputs.pull-request-comment }}
       run: '"${{ github.action_path }}/action/run.sh"'
 
     - name: Upload the reports
@@ -212,6 +220,15 @@ runs:
         name: ${{ inputs.artifact-name }}
         path: ${{ inputs.report-directory }}
         if-no-files-found: ignore
+
+    - name: Comment on the pull request
+      if: always() && inputs.pull-request-comment == 'true'
+      shell: bash
+      env:
+        COMMENT_FILE: ${{ inputs.report-directory }}/comment.md
+        EXIT_CODE: ${{ steps.run.outputs.exit-code }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: '"${{ github.action_path }}/action/comment.sh"'
 
     - name: Result
       shell: bash

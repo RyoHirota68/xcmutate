@@ -693,6 +693,57 @@ public enum MarkdownReport {
     }
 }
 
+/// A short Markdown summary for one comment on a pull request, which the GitHub Action posts and edits on every push.
+///
+/// The first line is a hidden marker by which the action finds its comment again. Then the score and the counts, the
+/// declarations that the tests reach without detecting any mutant (at most 5), and the undetected mutants in the
+/// order of the annotations, one per line (at most 10). The full lists are in the job summary and the artifact.
+public enum CommentReport {
+    public static let marker = "<!-- xcmutate: pull request comment -->"
+    static let maxDeclarations = 5
+    static let maxLines = 10
+
+    public static func render(_ report: RunReport) -> String {
+        func cell(_ text: String) -> String { text.replacingOccurrences(of: "|", with: "\\|") }
+        var out = [marker, "### Mutation testing"]
+        let counts = report.counts
+        let undetected = (counts["Survived"] ?? 0) + (counts["NotReached"] ?? 0)
+        let detected = report.results.filter { $0.status.isDetected }.count
+        var summary = report.results.isEmpty ? "No mutants were run (scope: \(report.scope))." :
+            "**\(ReportText.percent(report.score))** of \(report.results.count) mutants detected (scope: \(report.scope)): \(detected) detected, \(counts["Survived"] ?? 0) survived, \(counts["NotReached"] ?? 0) not reached"
+        if let accepted = counts["Accepted"], accepted > 0 { summary += ", \(accepted) accepted" }
+        if report.unevaluatedCount > 0 { summary += ", \(report.unevaluatedCount) not evaluated" }
+        if !report.results.isEmpty { summary += "." }
+        out.append(summary)
+        if report.interrupted { out.append("") ; out.append("> \(report.pendingKeys.count) mutants were not run (\(report.timeLimitReached == true ? "time limit" : report.gateDecidedEarly == true ? "the gate was decided" : "interrupted")).") }
+        if let note = report.notRunNote { out.append(""); out.append("> Incomplete: \(note).") }
+        let pseudo = report.declarationSummaries.filter { $0.kind == "pseudoTested" }
+        if !pseudo.isEmpty {
+            out.append("")
+            out.append("**Reached, none detected** (the tests run these and check nothing that the mutants change):")
+            for d in pseudo.prefix(maxDeclarations) { out.append("- `\(d.declaration)` in `\(d.file):\(d.lines.start)` (\(d.survived) survived)") }
+            if pseudo.count > maxDeclarations { out.append("- … \(pseudo.count - maxDeclarations) more") }
+        }
+        let lines = UndetectedOrder.lines(report.results)
+        if !lines.isEmpty {
+            out.append("")
+            out.append("| Location | Result | Change |")
+            out.append("|---|---|---|")
+            for line in lines.prefix(maxLines) {
+                let r = line[0], m = r.mutant
+                let more = line.count > 1 ? " (+\(line.count - 1) on this line)" : ""
+                out.append("| `\(cell(m.file)):\(m.start.line)` | \(r.status == .survived ? "Survived" : "Not reached") | \(m.operator.rawValue): \(cell(ReportText.change(m)))\(more) |")
+            }
+            let shown = lines.prefix(maxLines).reduce(0) { $0 + $1.count }
+            if undetected > shown { out.append(""); out.append("\(undetected - shown) more undetected mutants on \(lines.count - min(lines.count, maxLines)) other lines: see the job summary.") }
+        } else if !report.results.isEmpty {
+            out.append("")
+            out.append("No undetected mutants.")
+        }
+        return out.joined(separator: "\n") + "\n"
+    }
+}
+
 /// Output in the JSON schema of mutation-testing-elements (Stryker) (mutation-testing-report-schema 2).
 /// This JSON can be passed as is to the display component (HTML) that reads the same schema, or to the Stryker Dashboard.
 ///

@@ -801,7 +801,7 @@ struct VerdictOptions: ParsableArguments {
 
 /// `run`: the options under the heading "Reports and CI gates" of its help.
 struct ReportOptions: ParsableArguments {
-    @Option(help: "Report format (repeatable): text (the default), json, agent, markdown, html, stryker, xcode, github. agent, xcode and github print to standard output (text then goes to standard error); the others write a file under <work-dir>/report/ unless --report gives a path.")
+    @Option(help: "Report format (repeatable): text (the default), json, agent, markdown, html, stryker, xcode, github, comment. agent, xcode and github print to standard output (text then goes to standard error); the others write a file under <work-dir>/report/ unless --report gives a path.")
     var reporter: [String] = ["text"]
 
     @Option(help: "Write a report to a path, as <format>:<path> (repeatable; '-' is standard output). Example: --report html:out/mutation.html")
@@ -1026,8 +1026,8 @@ struct Run: ParsableCommand {
         }
     }
 
-    static let formats = ["text", "json", "agent", "xcode", "github", "markdown", "html", "stryker"]
-    static let defaultFileNames = ["json": "mutation.json", "markdown": "mutation.md", "html": "mutation.html", "stryker": "mutation-stryker.json"]
+    static let formats = ["text", "json", "agent", "xcode", "github", "markdown", "html", "stryker", "comment"]
+    static let defaultFileNames = ["json": "mutation.json", "markdown": "mutation.md", "html": "mutation.html", "stryker": "mutation-stryker.json", "comment": "mutation-comment.md"]
 
     /// Which format goes where. A nil path means standard output (text goes to standard error when another format uses standard output).
     func reportOutputs(workURL: URL, cwd: URL) throws -> [(format: String, path: URL?)] {
@@ -1408,6 +1408,7 @@ extension Run {
             case "html": data = Data(try HTMLReport.render(runReport).utf8)
             case "markdown": data = Data(MarkdownReport.render(runReport).utf8)
             case "github": data = Data(GitHubReport.render(runReport, workspace: ProcessInfo.processInfo.environment["GITHUB_WORKSPACE"]).utf8)
+            case "comment": data = Data(CommentReport.render(runReport).utf8)
             default: data = Data(XcodeReport.render(runReport).utf8)
             }
             if let path = output.path {
@@ -1500,7 +1501,7 @@ struct Merge: ParsableCommand {
     @Argument(help: "The JSON reports of the shards.")
     var reports: [String]
 
-    @Option(help: "Report format (repeatable): text (the default), json, agent, markdown, html, stryker, xcode, github. agent, xcode and github print to standard output (text then goes to standard error); the others write a file under ./report/ unless --report gives a path.")
+    @Option(help: "Report format (repeatable): text (the default), json, agent, markdown, html, stryker, xcode, github, comment. agent, xcode and github print to standard output (text then goes to standard error); the others write a file under ./report/ unless --report gives a path.")
     var reporter: [String] = ["text"]
 
     @Option(help: "Write a report to a path, as <format>:<path> (repeatable; '-' is standard output).")

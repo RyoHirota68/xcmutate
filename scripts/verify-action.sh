@@ -160,6 +160,49 @@ result=$?
 CHECK="result.sh fails the job with that code and says why"
 check bash -c "[ $result -eq 3 ] && grep -q '::error::xcmutate: mutants were not detected' '$OUT/result.out'"
 
+echo "== comment.sh: the pull-request comment"
+run_action comment INPUT_FAIL_ON_SURVIVED=true INPUT_PULL_REQUEST_COMMENT=true
+CHECK="with pull-request-comment the comment report is written, with its marker, the score and the undetected mutant"
+check bash -c "head -1 '$OUT/reports-comment/comment.md' | grep -qx '<!-- xcmutate: pull request comment -->' && grep -q 'mutants detected' '$OUT/reports-comment/comment.md' && grep -q 'Sources/Sample/Age.swift:1' '$OUT/reports-comment/comment.md'"
+CHECK="without it there is no comment report"
+check test ! -e "$OUT/reports-gate/comment.md"
+# A stand-in for gh: answers the list of comments from $FAKE_COMMENTS and records every call
+mkdir -p "$OUT/fake-gh"
+cat >"$OUT/fake-gh/gh" <<'GH'
+#!/bin/bash
+echo "$*" >>"$FAKE_GH_LOG"
+if [[ "$*" == *"--paginate"* ]]; then cat "$FAKE_COMMENTS"; exit 0; fi
+[[ -n "${FAKE_GH_FAIL:-}" ]] && exit 1
+exit 0
+GH
+chmod +x "$OUT/fake-gh/gh"
+echo '{"pull_request": {"number": 42}}' >"$OUT/event.json"
+comment() {   # comment <label> [VAR=value...]
+  local label="$1"
+  shift
+  : >"$OUT/gh-$label.log"
+  env PATH="$OUT/fake-gh:$PATH" FAKE_GH_LOG="$OUT/gh-$label.log" COMMENT_FILE="$OUT/reports-comment/comment.md" EXIT_CODE=3 \
+    GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$OUT/event.json" GITHUB_REPOSITORY=owner/repo GITHUB_RUN_ID=7 "$@" \
+    "$REPO/action/comment.sh" >"$OUT/comment-$label.out" 2>&1
+}
+: >"$OUT/no-comments.txt"
+comment new FAKE_COMMENTS="$OUT/no-comments.txt"
+CHECK="no comment of the action yet: one is posted on the pull request, with the gate's result and a link to the run"
+check bash -c "grep -q '^api -X POST repos/owner/repo/issues/42/comments -f body=<!-- xcmutate: pull request comment -->' '$OUT/gh-new.log' && grep -q 'Gate failed' '$OUT/gh-new.log' && grep -q 'actions/runs/7' '$OUT/gh-new.log' && grep -q 'commented on pull request #42' '$OUT/comment-new.out'"
+echo 1234 >"$OUT/one-comment.txt"
+comment again FAKE_COMMENTS="$OUT/one-comment.txt"
+CHECK="a comment of an earlier run: it is edited, not posted again"
+check bash -c "grep -q '^api -X PATCH repos/owner/repo/issues/comments/1234 ' '$OUT/gh-again.log' && ! grep -q 'POST' '$OUT/gh-again.log'"
+comment fork FAKE_COMMENTS="$OUT/no-comments.txt" FAKE_GH_FAIL=1
+CHECK="a token that cannot write (a fork): a warning, and the step succeeds"
+check bash -c "[ $? -eq 0 ] && grep -q '::warning::xcmutate: pull-request-comment: the comment could not be written' '$OUT/comment-fork.out'"
+comment push FAKE_COMMENTS="$OUT/no-comments.txt" GITHUB_EVENT_NAME=push
+CHECK="not a pull request: no call to GitHub"
+check bash -c "[ ! -s '$OUT/gh-push.log' ] && grep -q 'not a pull request' '$OUT/comment-push.out'"
+comment noreport FAKE_COMMENTS="$OUT/no-comments.txt" COMMENT_FILE="$OUT/none.md" EXIT_CODE=2
+CHECK="no report (the run failed early): a warning and no call to GitHub"
+check bash -c "[ ! -s '$OUT/gh-noreport.log' ] && grep -q 'the run wrote no report' '$OUT/comment-noreport.out'"
+
 echo "== run.sh: the same gate, stopped as soon as its result is decided"
 run_action decided INPUT_FAIL_ON_SURVIVED=true INPUT_STOP_WHEN_GATE_DECIDED=true INPUT_SINCE=none INPUT_FILES="Sources/Sample/Age.swift"
 CHECK="the gate's exit code (3); the report says that the gate's result was decided and lists what was not run"

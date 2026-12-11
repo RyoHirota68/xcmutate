@@ -28,6 +28,8 @@ With `package:` in a subdirectory, only the Swift files below that directory are
 
 On 2026-12-02 the input `profile` was run with `uses: RyoHirota68/xcmutate@v0.16.0` in the same repository (`macos-latest`, image `macos-26-arm64`). Its `xcmutate.yml` had a profile `pr` as `init` writes it on a Mac (`destination: platform=iOS Simulator,name=iPhone 17 Pro,OS=27.2`, an OS version that the runner did not have, `selectTests: reach`, `sharedProcess: auto`) and a profile `package` (`destination: platform=macOS`, `selectTests: reach`):
 
+On 2026-12-11 the input `pull-request-comment` was run from the branch of its pull request in the same repository (`macos-latest`), on a pull request that added a function to the package: the first run posted the comment (7 mutants, all not reached, three lines listed with "+4 on this line" on the first, "Every requested gate passed" and a link to the run). A second push added a test, and the second run edited the same comment (2 detected, 4 survived, 1 not reached); the pull request still had one comment.
+
 - **A profile with a simulator, no `destination`** (the app, with `simulator-permissions`). The step "Check the inputs" gave the warning about the destination of the config file, and the second warning about `simulator-permissions`. Nothing was booted. The build stopped after about a minute with exit code 2, and the message named the destination, said that it came from `--profile pr in xcmutate.yml`, and said to write the simulator of the runner in the input `destination`. The job took 1 min 47 s, and 1 min 23 s when it was run again.
 - **The same profile with `destination`** (`platform=iOS Simulator,name=iPhone 17 Pro`, the runner's simulator of that name at its own OS version, and `simulator-permissions`). The action booted the simulator, granted the permission and passed `id=<UDID>`. The settings line read `selectTests=reach (profile pr), sharedProcess=auto (profile pr); the command line replaced destination`, and the report's `settings` recorded the same (`overriddenByCommandLine: ["destination"]`). The same job then ran the action again with the options typed (`select-tests: reach`, `shared-process: auto`, the same `destination`): the same verdict for each of the 7 mutants (Killed 3, Survived 2, NotReached 2, score 42.9 %), exit code 0 in both. Booting took 2 min 12 s, the run with the profile 6 min 21 s (the build 67 s, the baseline 67 s), the run with the options typed 2 min 6 s; the whole job 11 min 10 s.
 - **The Swift package with the profile `package`, no `destination`.** The warning, then a normal run on macOS: `destination=platform=macOS (profile package), selectTests=reach (profile package)`, Killed 1, Survived 1, exit code 0. The job took 1 min 27 s.
@@ -113,7 +115,8 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `report-directory` | Where `mutation.json`, `mutation.md`, `mutation.html` and `progress.jsonl` (the progress of the run, [reports.md](reports.md#the-progress-file)) go; they are uploaded together | `mutation-report` |
 | `artifact-name` | Name of the uploaded artifact; empty for none | `mutation-report` |
 | `annotations` | `true`: undetected mutants become warnings on their lines | `true` |
-| `token` | Token for downloading the release binary | the workflow's token |
+| `pull-request-comment` | `true`: one comment on the pull request with the result, edited by later runs ([below](#a-comment-on-the-pull-request)). Needs `pull-requests: write` | `false` |
+| `token` | Token for downloading the release binary and for writing the comment | the workflow's token |
 
 Outputs: `exit-code`, `score` (0 to 1), `undetected` (the number of Survived and NotReached), `report` (the path of the JSON report).
 
@@ -125,6 +128,18 @@ Outputs: `exit-code`, `score` (0 to 1), `undetected` (the number of Survived and
 - The executable is cached with `actions/cache`, keyed by the version, or by a hash of the sources and the Swift version. A cached executable whose `--version` is not the one asked for is not used.
 
 **Annotations.** GitHub shows at most ten warnings per step, so the action writes ten, one per line (survivors before unreached code, and kinds of mutants that are rarely equivalent first), and a notice with the number that was left out. A warning says how many more mutants its line has. The job summary and the artifact have all of them; [reports.md](reports.md#report-formats) gives the order.
+
+#### A comment on the pull request
+
+With `pull-request-comment: true`, the action posts one comment on the pull request and edits it on every later run, so that the result is where reviewers look without opening the run. The comment holds the score and the counts, up to five declarations that the tests reach without detecting any mutant, up to ten lines with undetected mutants (one per line, in the order of the annotations), the result of the gates and a link to the run. The tool writes its text (`--report comment:<path>`, [reports.md](reports.md#report-formats)); the action finds its earlier comment by the hidden first line `<!-- xcmutate: pull request comment -->`.
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+```
+
+The workflow needs `pull-requests: write`. A pull request from a fork gets a token that cannot write; the step then gives a warning and the job's result does not change. Outside a `pull_request` event nothing is posted.
 
 Ready-made workflows are in [`examples/workflows/`](../examples/workflows):
 
