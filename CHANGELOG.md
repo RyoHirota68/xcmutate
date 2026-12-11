@@ -9,6 +9,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 ### Added
 
 - The text, Markdown and JSON reports sum up the results per declaration: the functions, initializers, accessors and properties that have Survived mutants, those whose reached mutants were none of them detected first ("pseudo-tested", as Descartes calls them: the tests run the code and check nothing that the mutants change), then those partly detected. Overloads stay apart. When not every mutant of a declaration was run (`--since`, `--only`, `--max-mutants`, an interrupted run), the reports say so; the JSON report has the new fields `declarations` and `declarationsIncomplete` and keeps `version` 2. docs/reports.md describes the list. Closes #18.
+- `xcmutate show <key>` prints a mutant as a diff of its file, and `xcmutate apply <key>` writes it into the file of the working tree as plain code, so that a new test can be tried against the mutant in Xcode. `apply` writes only a file that git tracks and that has no uncommitted changes, and prints how to undo it (`git restore -- <file>`). Both look the key up in the current source with the options of the config file, and say so when no mutant has the key. The agent guide points to `show`. docs/usage.md describes both. Closes #21.
 
 ### Changed
 

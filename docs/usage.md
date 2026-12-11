@@ -8,6 +8,7 @@ This page describes every subcommand and option. If you are new to the tool, sta
 | [`accept`](#accept) | Record equivalent mutants in `xcmutate.accepted.json` |
 | [`clean`](#clean) | Remove work directories |
 | [`list`](#list-and-instrument) | List mutants and ignored candidates without writing files |
+| [`show`, `apply`](#show-and-apply) | Print a mutant as a diff, or write it into its file to try a test against it |
 | [`instrument`](#list-and-instrument) | Only embed the mutants into source files |
 | [`agent-guide`](#agent-guide) | Print the procedure for coding agents |
 
@@ -546,6 +547,20 @@ xcmutate instrument --in-place --manifest mutants.json Sources/*.swift   # use o
 - `instrument` verifies before writing: exactly one switch per mutant id, no syntax error, the same number of lines as before. A file that fails is not written, and the exit code is 2.
 - `instrument --in-place` overwrites the files you name.
 - Both accept `--arid`, `--disable-operator`, `--enable-operator`, `--max-switches-per-expression` and `--config`.
+
+## show and apply
+
+```bash
+xcmutate show '<stable key>'    # the mutant as a diff of its file
+xcmutate apply '<stable key>'   # the mutant written into the file; undo with git restore
+```
+
+`apply` is for writing a test against a survivor in Xcode: apply the mutant, run the new test and see it fail, `git restore -- <file>`, run it again and see it pass. `xcmutate run --only '<key>'` checks the same in the work copy, but takes a build and a run.
+
+- The key is looked up in the current source of its file. The file is the part of the key before the first `::`, relative to the root (`--root`, the same default as for `run`). The mutants are made with the config file and with `--arid`, `--disable-operator`, `--enable-operator` and `--max-switches-per-expression`: give the same as the run that reported the key, or a mutant of an operator that is off by default is not found.
+- A key that names no mutant of the current source is an error (exit code 64). A key changes when the code it names changes ([accept](#accept) describes what changes a key); run again, or look the key up with `list --keys <file>`.
+- The mutant is written as plain code, as the switch of a run would execute it: the mutated expression in parentheses, nothing for a removed statement (its line stays, empty), `where false` after each pattern for `switch-case-removal`. The mutated code is on one line, as in the switch, so a mutant whose code spans several lines makes the file shorter.
+- `apply` writes only a file that git tracks and that has no uncommitted changes, staged or not, so that `git restore -- <file>` undoes exactly the mutant. It reads the file again just before writing and writes nothing when it changed in between. It prints the diff and the command to undo it.
 
 ## agent-guide
 
