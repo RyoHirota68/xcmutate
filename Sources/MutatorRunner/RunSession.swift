@@ -90,6 +90,8 @@ public struct RunConfiguration: Sendable {
     public var recheckSurvivors = false
     /// `--max-mutants`: at most this many mutants are examined, chosen by their stable keys (`MutantSample`).
     public var maxMutants: Int?
+    /// `--shard k/n`: only the mutants of share k of n (`ShardAssignment`), after `--only` and `--max-mutants`.
+    public var shard: (index: Int, count: Int)?
     /// `--time-limit`: seconds after which the run is cut short and reports what it has, and the text the user gave.
     public var timeLimit: Double?
     public var timeLimitText: String?
@@ -350,6 +352,15 @@ public final class RunSession {
             progress(message)
             warnings.append(RunWarning(kind: "sampled", message: message))
         }
+        var shardInfo: RunReport.Shard?
+        if let shard = config.shard {
+            // After --only and --max-mutants, so that the shards together hold what one run would (--max-mutants 100
+            // gives 100 mutants over all shards)
+            let keys = selected.map(\.key)
+            shardInfo = RunReport.Shard(index: shard.index, count: shard.count, candidates: keys.count, candidatesDigest: ShardAssignment.digest(keys))
+            selected = selected.filter { ShardAssignment.share(of: $0.key, count: shard.count) == shard.index - 1 }
+            progress("--shard \(shard.index)/\(shard.count): \(selected.count) of \(keys.count) mutants")
+        }
         durations.generationSeconds = Date().timeIntervalSince(start)
         progress("\(selected.count) mutant\(selected.count == 1 ? "" : "s") in \(config.files.count) file\(config.files.count == 1 ? "" : "s") (\(ignored.count) ignored)")
         let timeLimit = config.timeLimit.map { TimeLimit(seconds: $0, describedAs: config.timeLimitText ?? "\(Int($0))s") }
@@ -394,6 +405,7 @@ public final class RunSession {
             report.gateDecidedEarly = interrupted && InterruptState.gateDecision != nil ? true : nil
             report.gateDecision = interrupted ? InterruptState.gateDecision : nil
             report.sampling = sampling
+            report.shard = shardInfo
             report.pendingKeys = pending
             report.resumedCount = resumedCount
             report.reuse = reuseSummary

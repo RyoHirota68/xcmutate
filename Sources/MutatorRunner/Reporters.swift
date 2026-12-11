@@ -9,7 +9,7 @@ public struct JSONReport: Encodable {
 
     enum CodingKeys: String, CodingKey {
         case version, keyVersion, tool, startedAt, finishedAt, commit, scope, score, reachedScore, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
-             excluded, baseline, durations, testSelection, acceptance, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, sampling, pendingKeys, resumedCount, reuse,
+             excluded, baseline, durations, testSelection, acceptance, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
              results, ignored, ignoredByReason, warnings
     }
 
@@ -37,6 +37,8 @@ public struct JSONReport: Encodable {
         try c.encodeIfPresent(report.gateDecision, forKey: .gateDecision)
         try c.encodeIfPresent(report.settings, forKey: .settings)
         try c.encodeIfPresent(report.sampling, forKey: .sampling)
+        try c.encodeIfPresent(report.shard, forKey: .shard)
+        try c.encodeIfPresent(report.mergedShards, forKey: .mergedShards)
         try c.encode(report.pendingKeys, forKey: .pendingKeys)
         try c.encode(report.resumedCount, forKey: .resumedCount)
         try c.encodeIfPresent(report.reuse, forKey: .reuse)
@@ -261,6 +263,12 @@ public enum TextReport {
         out.append("\(ToolInfo.name) \(report.tool.version): \(report.results.count) mutant\(report.results.count == 1 ? "" : "s") (scope: \(report.scope))" + (report.interrupted ? " — \(report.gateDecidedEarly == true ? "GATE DECIDED" : report.timeLimitReached == true ? "TIME LIMIT REACHED" : "INTERRUPTED"), \(report.pendingKeys.count) not run" : ""))
         if let sampling = report.sampling {
             out.append("  sample: \(sampling.limit) of \(sampling.candidates) mutants, chosen by their stable keys (--max-mutants); the others were not examined")
+        }
+        if let shard = report.shard {
+            out.append("  shard \(shard.index) of \(shard.count): \(report.results.count + report.pendingKeys.count) of \(shard.candidates) mutants; the score is that of this shard (`\(ToolInfo.name) merge` combines the shards)")
+        }
+        if let shards = report.mergedShards {
+            out.append("  merged from \(shards) shards (run --shard); the times add up those of the shards")
         }
         let countText = order.compactMap { key in counts[key].map { "\(key) \($0)" } }.joined(separator: ", ")
         out.append("  " + (countText.isEmpty ? "(no mutants)" : countText))
@@ -590,6 +598,14 @@ public enum MarkdownReport {
         }
         if let sampling = report.sampling {
             out.append("> **Sample**: \(sampling.limit) of \(sampling.candidates) mutants were examined, chosen by their stable keys (`--max-mutants`). The numbers below are those of the sample.")
+            out.append("")
+        }
+        if let shard = report.shard {
+            out.append("> **Shard \(shard.index) of \(shard.count)**: \(report.results.count + report.pendingKeys.count) of \(shard.candidates) mutants. The numbers below are those of this shard; `\(ToolInfo.name) merge` combines the shards.")
+            out.append("")
+        }
+        if let shards = report.mergedShards {
+            out.append("> **Merged** from \(shards) shards (`run --shard`). The times add up those of the shards.")
             out.append("")
         }
         if let note = report.notRunNote {

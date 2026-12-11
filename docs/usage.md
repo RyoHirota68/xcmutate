@@ -5,6 +5,7 @@ This page describes every subcommand and option. If you are new to the tool, sta
 | Subcommand | Purpose |
 |------------|---------|
 | [`run`](#run) | Run mutation testing: build once, then test once per mutant |
+| [`merge`](#merge) | Combine the JSON reports of the shards of a run (`run --shard`) and check the gates |
 | [`accept`](#accept) | Record equivalent mutants in `xcmutate.accepted.json` |
 | [`clean`](#clean) | Remove work directories |
 | [`list`](#list-and-instrument) | List mutants and ignored candidates without writing files |
@@ -171,6 +172,7 @@ Which mutants:
 | `--config <path>` | Config file. Default: `<root>/xcmutate.yml` (or `xcmutate.config.json` of versions up to 0.14). A path that ends in `.json` is read as JSON, any other as YAML |
 | `--accepted <path>` | Accepted mutants file. Default: `<root>/xcmutate.accepted.json` |
 | `--max-mutants <n>` | Examine at most `n` mutants, chosen by their stable keys. The score and the gates are those of the sample ([ci.md](ci.md#keeping-a-run-inside-a-time-budget)) |
+| `--shard <k>/<n>` | Run only share `k` of `n` of the mutants, by a hash of their stable keys, for one job of a CI matrix. Takes no gate; [`merge`](#merge) combines the shards ([ci.md](ci.md#splitting-a-run-across-machines)) |
 
 Which tests:
 
@@ -459,7 +461,7 @@ The work copy contains what git tracks plus untracked files that are not ignored
 - `--time-limit <duration>` does the same when the time is up, counted from the start of the run. The report also has `timeLimitReached: true` and a `timeLimit` warning. The exit code is 0 without a gate. With a gate it is the code of a gate that the results so far already fail, and otherwise 7. If the time is up during the build or the baseline, there is no report and the exit code is 2.
 - `--stop-when-gate-decided` does the same when the result of the requested gates can no longer change. The report has `gateDecidedEarly: true`, `gateDecision` and a `gateDecided` warning, and the exit code is the gate's result.
 - `--resume` with the same options skips the recorded mutants and runs the rest. The build and the baseline are repeated. The time limit is not compared, so a run that the limit cut short can be continued with another limit, or none.
-- `--resume` is refused (exit code 2), with a message that says what changed, when the tool version, the repository state (HEAD, uncommitted changes, contents of untracked files), the list of mutants, the baseline's test count, or an option that decides results has changed. Those options are the `xcodebuild` arguments, `--prepare`, the timeouts, `--select-tests`, `--no-recheck-survivors`, `--max-mutants`, `--shared-process` (and `auto`), `--trust-shared-survivors`, `--no-direct-launch`, `--no-narrow-gate`, `--no-stop-at-first-failure`, `--workers` and the destinations, `--confirm-kills`, `--reuse` and `--copy-scope`. Changes to files that git ignores, and the Xcode version, are not covered.
+- `--resume` is refused (exit code 2), with a message that says what changed, when the tool version, the repository state (HEAD, uncommitted changes, contents of untracked files), the list of mutants, the baseline's test count, or an option that decides results has changed. Those options are the `xcodebuild` arguments, `--prepare`, the timeouts, `--select-tests`, `--no-recheck-survivors`, `--max-mutants`, `--shard`, `--shared-process` (and `auto`), `--trust-shared-survivors`, `--no-direct-launch`, `--no-narrow-gate`, `--no-stop-at-first-failure`, `--workers` and the destinations, `--confirm-kills`, `--reuse` and `--copy-scope`. Changes to files that git ignores, and the Xcode version, are not covered.
 - `run` takes a lock on its work directory. A second run with the same `--work-dir` stops with exit code 2 and names the process that holds it. Without `--work-dir`, the second run takes another default directory of the repository (`<hash>-2.noindex`), which starts without a build.
 - The worktrees of a repository share the default work directories. A run does not take a directory that holds an unfinished run of another `--root`; it takes the next one, so `--resume` in the worktree that was interrupted finds its run in the directory where it was left. `--resume` continues the latest run of the same `--root`. It stops with exit code 2 when no directory of the repository holds a journal of that `--root` (it names the directories it looked in), when that run finished, and when another process is using its directory (it names the process). A run without `--resume` gives up the unfinished runs of its `--root` in the other directories, with a note, when it starts its own journal; a run that stops before (a wrong option or config value, an unreadable `--baseline-report`, Ctrl-C while the mutants are made) leaves them. The journal is started before the build.
 
@@ -494,6 +496,17 @@ The file it writes:
 - An existing `xcmutate.yml` keeps its other keys and its comments. When it already has `run` or `profiles`, `init` writes nothing, shows what it would write and ends with exit code 1; `--force` replaces those two keys. (A file in flow style, `{…}`, cannot be edited by lines; it is then written anew from its values, without its comments, and `init` says so.)
 - When `xcmutate.config.json` of an earlier version is at the root (alone, or beside the YAML file, or with `--config` naming a YAML file), `init` writes nothing, shows the YAML file it would write, and ends with exit code 1. That file holds the settings of the JSON file that the YAML file does not have, its `_` explanations as comments, and the run options of `init` in place of the JSON file's `run` and `profiles` (the message names them). With `--force` it writes the YAML file and removes `xcmutate.config.json` (git still has it), so that the root has one config file. `--config xcmutate.config.json` keeps writing JSON instead, with the reasons under `_why`.
 - Writing again replaces what `init` wrote before: the header, the paragraph with the estimate, `run` and `profiles`.
+
+## merge
+
+```bash
+xcmutate merge shard-1.json shard-2.json shard-3.json shard-4.json \
+  --report markdown:mutation.md --report json:mutation.json --fail-under 80
+```
+
+`merge` reads the JSON reports of the n shards of a run (`run --shard k/n --report json:…`), checks that they are the n shards of one split, and writes one report. The reports and the gates (`--fail-on-survived`, `--fail-under`, `--baseline-report`) are those of `run`, and so are the exit codes. Reports in a format with a default file go under `./report/`. With `--baseline-report`, git is asked in the root that the reports name (or `--root`) whether a file existed at the earlier report's commit.
+
+It refuses with exit code 2 a shard that is missing or given twice, reports of another split, commit, scope or tool version, a mutant in a shard it does not belong to, and shards that together do not hold exactly the mutants that were split. The merged report numbers its mutants again (the numeric ids repeat across shards), and its times add up those of the shards. [ci.md](ci.md#splitting-a-run-across-machines) has a workflow.
 
 ## accept
 

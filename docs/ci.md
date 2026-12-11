@@ -224,6 +224,56 @@ In the order in which they should be tried:
 
 `--time-limit` keeps the mutants that the tool got to, in its own order; `--max-mutants` keeps a sample spread over the code. A nightly run of a large project can use both: a sample that fits the night, and the limit as a guard.
 
+### Splitting a run across machines
+
+When the mutants of a nightly run take hours, `run --shard k/n` splits them across n jobs, and `xcmutate merge` makes one report of the n JSON reports and checks the gates over all of them.
+
+- The share of a mutant depends on its stable key alone (SHA-256 of the key, modulo n), so every job splits the same sources the same way without talking to the others. The split comes after `--only` and `--max-mutants`: `--max-mutants 200 --shard 2/4` is the second quarter of the same 200.
+- A run with `--shard` takes no gate: the score of one shard says nothing about the run. Give the gates to `merge`.
+- `merge` refuses (exit code 2) a set of reports that is not the n shards of one split: a shard missing or given twice, reports of another commit, other sources or options, another tool version. Each report records how many mutants were split and a digest of their keys, and the shards together must hold exactly those. Missing work cannot pass a gate this way.
+- A shard that was cut short (`--time-limit`) leaves its mutants as not run in the merged report, as one run would.
+- `--resume` continues a shard in its own work directory; a different `--shard` is refused.
+- Every shard builds the project and runs the tests without mutants once. Splitting pays off only when the mutants take much longer than that; a pull request with a few mutants does not gain. The merged report adds up the times of the shards (machine time), not the wall-clock time of the jobs side by side. How much faster a split run is on GitHub's runners has not been measured.
+
+On GitHub, a matrix job per shard and one job that merges (the action has no input for `--shard` yet; this uses the tool directly):
+
+```yaml
+jobs:
+  mutants:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install RyoHirota68/tap/xcmutate
+      - run: |
+          xcmutate run --workspace App.xcworkspace --scheme App --destination "id=$UDID" \
+            --shard ${{ matrix.shard }}/4 --no-caffeinate --report json:shard-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shard-${{ matrix.shard }}
+          path: shard-${{ matrix.shard }}.json
+  merge:
+    needs: mutants
+    if: always()
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install RyoHirota68/tap/xcmutate
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          merge-multiple: true
+      - run: |
+          xcmutate merge shard-*.json --report "markdown:$GITHUB_STEP_SUMMARY" \
+            --report json:mutation.json --report html:mutation.html --fail-under 70
+```
+
+Boot the simulator in each shard job as in [the plain shell section](#without-the-action-plain-shell). This workflow has not been run on GitHub; `run --shard` and `merge` were checked on a Mac (three shards of a package merged into the same keys, verdicts and score as one run).
+
 ### Caching
 
 - The tool. The action caches the executable. Without the action, cache the file itself, keyed by the version.
