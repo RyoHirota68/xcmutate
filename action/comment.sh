@@ -1,0 +1,50 @@
+#!/bin/bash
+# Step of the GitHub Action (action.yml), with the input pull-request-comment: posts the comment report of the run on the
+# pull request, or edits the comment that an earlier run of the action posted there (found by the marker in its first
+# line), so that a pull request has one comment that follows its pushes. Adds the result of the gates and a link to
+# the run. A token that may not write (a pull request from a fork) gives a warning, not a failed job.
+#
+# Environment: COMMENT_FILE (the comment report), EXIT_CODE (of the tool), GH_TOKEN, and GitHub's GITHUB_EVENT_NAME,
+# GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_RUN_ID.
+set -uo pipefail
+MARKER='<!-- xcmutate: pull request comment -->'
+
+if [[ "${GITHUB_EVENT_NAME:-}" != pull_request* ]]; then
+  echo "xcmutate: pull-request-comment: the event is ${GITHUB_EVENT_NAME:-unknown}, not a pull request; no comment."
+  exit 0
+fi
+number=$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pull_request"]["number"])' "${GITHUB_EVENT_PATH:-}" 2>/dev/null)
+if [[ -z "$number" ]]; then
+  echo "::warning::xcmutate: pull-request-comment: the number of the pull request is not in the event; no comment."
+  exit 0
+fi
+if [[ ! -s "${COMMENT_FILE:-}" ]]; then
+  echo "::warning::xcmutate: pull-request-comment: the run wrote no report (exit code ${EXIT_CODE:-unknown}); no comment."
+  exit 0
+fi
+
+case "${EXIT_CODE:-2}" in
+  0) gate="Every requested gate passed." ;;
+  3) gate="**Gate failed**: mutants were not detected (fail-on-survived)." ;;
+  4) gate="**Gate failed**: the score is below the threshold (fail-under)." ;;
+  5) gate="**Gate failed**: there are undetected mutants that the baseline report does not have (baseline-report)." ;;
+  7) gate="**Not confirmed**: not everything could be examined (see the job summary)." ;;
+  *) gate="The run ended with exit code ${EXIT_CODE:-unknown}; see the log." ;;
+esac
+body="$(cat "$COMMENT_FILE")"$'\n\n'"$gate [Run](${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID:-})"
+
+existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$number/comments" \
+  --jq ".[] | select(.body | startswith(\"$MARKER\")) | .id" 2>/dev/null | head -1)
+if [[ -n "$existing" ]]; then
+  if gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -f body="$body" >/dev/null; then
+    echo "xcmutate: updated the comment on pull request #$number."
+    exit 0
+  fi
+else
+  if gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$body" >/dev/null; then
+    echo "xcmutate: commented on pull request #$number."
+    exit 0
+  fi
+fi
+echo "::warning::xcmutate: pull-request-comment: the comment could not be written. The workflow needs \"permissions: pull-requests: write\", and a pull request from a fork gets a token that cannot write."
+exit 0

@@ -11,7 +11,7 @@ REPORTS="${INPUT_REPORT_DIRECTORY:-mutation-report}"
 mkdir -p "$REPORTS"
 # Reports of an earlier run in the same directory (a self-hosted runner, a restored cache) must not be taken for
 # the reports of this one when this one fails before it writes any
-for old in mutation.json mutation.md mutation.html progress.jsonl; do
+for old in mutation.json mutation.md mutation.html progress.jsonl comment.md; do
   if [[ -e "$REPORTS/$old" ]]; then rm -f "${REPORTS:?}/$old"; fi
 done
 arguments=(run)
@@ -71,6 +71,7 @@ if [[ -n "${INPUT_PACKAGE_CACHE:-}" && -d "${INPUT_PACKAGE_CACHE}" ]]; then argu
 # The progress file is uploaded with the reports: for a job that was cancelled or timed out, it shows how far the run got
 arguments+=(--no-caffeinate --progress-file "$REPORTS/progress.jsonl" --reporter text --report "json:$REPORTS/mutation.json" --report "markdown:$REPORTS/mutation.md" --report "html:$REPORTS/mutation.html")
 if [[ "${INPUT_ANNOTATIONS:-true}" == "true" ]]; then arguments+=(--report "github:-"); fi
+if [[ "${INPUT_PULL_REQUEST_COMMENT:-false}" == "true" ]]; then arguments+=(--report "comment:$REPORTS/comment.md"); fi
 
 # Further arguments: one per line, taken as they are (no word splitting, so values may hold spaces)
 while IFS= read -r line; do

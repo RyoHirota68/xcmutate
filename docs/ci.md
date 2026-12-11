@@ -113,7 +113,8 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `report-directory` | Where `mutation.json`, `mutation.md`, `mutation.html` and `progress.jsonl` (the progress of the run, [reports.md](reports.md#the-progress-file)) go; they are uploaded together | `mutation-report` |
 | `artifact-name` | Name of the uploaded artifact; empty for none | `mutation-report` |
 | `annotations` | `true`: undetected mutants become warnings on their lines | `true` |
-| `token` | Token for downloading the release binary | the workflow's token |
+| `pull-request-comment` | `true`: one comment on the pull request with the result, edited by later runs ([below](#a-comment-on-the-pull-request)). Needs `pull-requests: write` | `false` |
+| `token` | Token for downloading the release binary and for writing the comment | the workflow's token |
 
 Outputs: `exit-code`, `score` (0 to 1), `undetected` (the number of Survived and NotReached), `report` (the path of the JSON report).
 
@@ -125,6 +126,18 @@ Outputs: `exit-code`, `score` (0 to 1), `undetected` (the number of Survived and
 - The executable is cached with `actions/cache`, keyed by the version, or by a hash of the sources and the Swift version. A cached executable whose `--version` is not the one asked for is not used.
 
 **Annotations.** GitHub shows at most ten warnings per step, so the action writes ten, one per line (survivors before unreached code, and kinds of mutants that are rarely equivalent first), and a notice with the number that was left out. A warning says how many more mutants its line has. The job summary and the artifact have all of them; [reports.md](reports.md#report-formats) gives the order.
+
+#### A comment on the pull request
+
+With `pull-request-comment: true`, the action posts one comment on the pull request and edits it on every later run, so that the result is where reviewers look without opening the run. The comment holds the score and the counts, up to five declarations that the tests reach without detecting any mutant, up to ten lines with undetected mutants (one per line, in the order of the annotations), the result of the gates and a link to the run. The tool writes its text (`--report comment:<path>`, [reports.md](reports.md#report-formats)); the action finds its earlier comment by the hidden first line `<!-- xcmutate: pull request comment -->`.
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+```
+
+The workflow needs `pull-requests: write`. A pull request from a fork gets a token that cannot write; the step then gives a warning and the job's result does not change. Outside a `pull_request` event nothing is posted.
 
 Ready-made workflows are in [`examples/workflows/`](../examples/workflows):
 
