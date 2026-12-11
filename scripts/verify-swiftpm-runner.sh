@@ -9,6 +9,9 @@
 #    does not compile (CompileError, removed by one rebuild), assertions that fail (Killed, with the assertion's
 #    message), and survivors.
 #
+# 3. LogicKit with --only-testing (one suite) and with --skip-testing (that suite), with both runners: the same
+#    verdicts, and the counts of tests that the baseline ran.
+#
 # Reports and logs go to .build/swiftpm-runner/.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -113,6 +116,21 @@ check bash -c "[ '$compile_status' = CompileError ] && /usr/bin/python3 -c 'impo
 CHECK="a failing XCTest assertion: Killed, with its message (boundary of countUp)"
 killed_status="$(status 7 boundary)"
 check bash -c "[ '$killed_status' = Killed ] && grep -q 'XCTAssertEqual failed' '$OUT/kinds.json'"
+
+echo "== 3. --only-testing and --skip-testing"
+for option in only skip; do
+  (cd "$OUT/same" && "$BIN" run --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
+    --$option-testing LogicKitTests/SubtotalTests --reporter json --json-output "$OUT/xcodebuild-$option.json" >"$OUT/xcodebuild-$option.log" 2>&1)
+  (cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
+    --$option-testing LogicKitTests/SubtotalTests --reporter json --json-output "$OUT/swiftpm-$option.json" >"$OUT/swiftpm-$option.log" 2>&1)
+  CHECK="--$option-testing LogicKitTests/SubtotalTests: the same verdicts with both runners, and the baseline ran the same number of tests"
+  check /usr/bin/python3 - "$OUT/xcodebuild-$option.json" "$OUT/swiftpm-$option.json" "$OUT/xcodebuild-$option.log" "$OUT/swiftpm-$option.log" <<'PY'
+import json, re, sys
+a, b = ({r["mutant"]["key"]: r["status"] for r in json.load(open(p))["results"]} for p in sys.argv[1:3])
+counts = [re.search(r"baseline passed: (\d+) tests", open(p).read()) for p in sys.argv[3:5]]
+sys.exit(0 if a == b and a and all(counts) and counts[0].group(1) == counts[1].group(1) else 1)
+PY
+done
 
 if [[ "$failures" -gt 0 ]]; then
   echo "$failures check(s) failed (logs: $OUT)"
