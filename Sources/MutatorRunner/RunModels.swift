@@ -502,6 +502,60 @@ public struct RunReport: Codable, Sendable {
     /// The difference from `score` is the share of "code the tests do not execute (NotReached)".
     public var reachedScore: Double? { Self.score(results, reachedOnly: true) }
 
+    /// A declaration (function, initializer, accessor, property, subscript) with undetected mutants that the tests reach.
+    ///
+    /// `pseudoTested`: none of its mutants that were evaluated was detected, although the tests reach some of them; the
+    /// tests run this code and check nothing that these mutants change. `partiallyTested`: some were detected, some survived.
+    /// Both cover only the mutants of this run: with `--since`, `--only`, `--max-mutants` or an interrupted run, a mutant
+    /// that was not run could be detected (`RunReport.declarationsIncomplete`).
+    public struct DeclarationSummary: Codable, Sendable, Equatable {
+        public var file: String
+        /// The declaration's name as in the mutants' `enclosingDecl` (overloads share it; `lines` tells them apart).
+        public var declaration: String
+        public var lines: LineSpan
+        /// `pseudoTested` or `partiallyTested`.
+        public var kind: String
+        public var detected: Int
+        public var survived: Int
+        public var notReached: Int
+        /// CompileError, RunnerError, NotActivated: no verdict.
+        public var notEvaluated: Int
+    }
+
+    /// Declarations with Survived mutants: those with none detected first, then by the number of survivors.
+    /// Accepted mutants are left out. Grouped by file, name and line range, so that overloads stay apart.
+    public var declarationSummaries: [DeclarationSummary] {
+        var order: [String] = []
+        var groups: [String: [MutantResult]] = [:]
+        for r in results where r.status != .accepted {
+            let m = r.mutant
+            let id = "\(m.file)\u{0}\(m.scope.id)\u{0}\(m.scope.lines.start)\u{0}\(m.scope.lines.end)"
+            if groups[id] == nil { order.append(id) }
+            groups[id, default: []].append(r)
+        }
+        let summaries: [DeclarationSummary] = order.compactMap { id in
+            let rs = groups[id] ?? []
+            let survived = rs.filter { $0.status == .survived }.count
+            guard survived > 0, let m = rs.first?.mutant else { return nil }
+            let detected = rs.filter { $0.status.isDetected }.count
+            return DeclarationSummary(file: m.file, declaration: m.scope.id, lines: m.scope.lines,
+                                      kind: detected == 0 ? "pseudoTested" : "partiallyTested", detected: detected, survived: survived,
+                                      notReached: rs.filter { $0.status == .notReached }.count,
+                                      notEvaluated: rs.filter { [.compileError, .runnerError, .notActivated].contains($0.status) }.count)
+        }
+        return summaries.sorted { a, b in
+            if (a.kind == "pseudoTested") != (b.kind == "pseudoTested") { return a.kind == "pseudoTested" }
+            if a.survived != b.survived { return a.survived > b.survived }
+            if a.file != b.file { return a.file < b.file }
+            return a.lines.start < b.lines.start
+        }
+    }
+
+    /// Whether the declarations' mutants may not all have been run: a diff, `--only`, a sample, or an interrupted run.
+    public var declarationsIncomplete: Bool {
+        scope == "diff" || scope == "only" || sampling != nil || interrupted
+    }
+
     static func score(_ results: [MutantResult], reachedOnly: Bool) -> Double? {
         let detected = results.filter { $0.status.isDetected }.count
         let undetected = results.filter { reachedOnly ? $0.status == .survived : $0.status.isUndetected }.count
