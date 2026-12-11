@@ -1,4 +1,5 @@
 import Foundation
+import MutatorCore
 
 /// What builds and runs the tests.
 public enum TestRunner: String, Sendable {
@@ -139,22 +140,56 @@ struct Xcode {
     /// `xcodebuild` runs (XCTest under `--parallel` writes no lines per test), only the limit of the whole run applies.
     private func swiftTest(environment: [String: String], resultBundle: URL, log: URL, timeout: TimeInterval?) throws -> ProcessOutcome {
         try FileManager.default.createDirectory(at: resultBundle, withIntermediateDirectories: true)
-        let xunit = resultBundle.appendingPathComponent("tests.xml")
         var variables: [String: String] = [:]
         for (key, value) in environment { variables[key.hasPrefix("TEST_RUNNER_") ? String(key.dropFirst("TEST_RUNNER_".count)) : key] = value }
-        let args = ["swift", "test", "--skip-build", "--parallel", "--scratch-path", scratchPath.path, "--xunit-output", xunit.path]
-            + options.onlyTesting.flatMap { ["--filter", Self.swiftTestPattern(for: $0)] }
+        let filters = options.onlyTesting.flatMap { ["--filter", Self.swiftTestPattern(for: $0)] }
             + options.skipTesting.flatMap { ["--skip", Self.swiftTestPattern(for: $0)] }
-            + options.extraTestArguments
-        let outcome = try Subprocess.run(args, cwd: options.workingDirectory, environment: variables, logPath: log.path, timeout: timeout, stop: .immediate)
-        // With --parallel, SwiftPM starts each XCTest process in a process group of its own, which stopping `swift test`
-        // does not reach: a test that never ends would go on running. Every test process runs a bundle from this work
-        // directory's build, so its path tells them apart from anything else on the Mac
-        if outcome.timedOut || InterruptState.isInterrupted {
-            _ = try? Subprocess.capture(["/usr/bin/pkill", "-KILL", "-f", NSRegularExpression.escapedPattern(for: scratchPath.path + "/")], timeout: 30, ignoresInterrupt: true)
+        let base = ["swift", "test", "--skip-build", "--scratch-path", scratchPath.path]
+        func run(_ arguments: [String], log: URL) throws -> ProcessOutcome {
+            let outcome = try Subprocess.run(base + arguments + filters + options.extraTestArguments, cwd: options.workingDirectory,
+                                             environment: variables, logPath: log.path, timeout: timeout, stop: .immediate)
+            // With --parallel, SwiftPM starts each XCTest process in a process group of its own, which stopping
+            // `swift test` does not reach: a test that never ends would go on running. Every test process runs a bundle
+            // from this worker's build directory, so its path tells them apart from anything else on the Mac
+            if outcome.timedOut || InterruptState.isInterrupted {
+                _ = try? Subprocess.capture(["/usr/bin/pkill", "-KILL", "-f", NSRegularExpression.escapedPattern(for: scratchPath.path + "/")], timeout: 30, ignoresInterrupt: true)
+            }
+            return outcome
         }
-        if !outcome.timedOut, let summary = SwiftPMResults.summary(xunit: xunit, log: (try? String(contentsOf: log, encoding: .utf8)) ?? "") {
-            try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+        let outcome: ProcessOutcome
+        let xctest: URL
+        let testing: URL
+        if variables.keys.contains(where: { $0.hasPrefix(Instrumenter.testTraceEnvironmentVariable) }) {
+            // The run that records which tests reach which switches (--select-tests reach): the trace must show one
+            // test at a time. XCTest runs with --parallel (its result file needs it) on one worker, which starts the
+            // processes of its tests one after the other; then Swift Testing runs alone without parallelism.
+            xctest = resultBundle.appendingPathComponent("xctest.xml")
+            testing = resultBundle.appendingPathComponent("swift-testing.xml")
+            let xctestLog = log.deletingPathExtension().appendingPathExtension("xctest.log")
+            let testingLog = log.deletingPathExtension().appendingPathExtension("swift-testing.log")
+            let first = try run(["--parallel", "--num-workers", "1", "--disable-swift-testing", "--xunit-output", xctest.path], log: xctestLog)
+            var combined = first
+            if !first.timedOut, !InterruptState.isInterrupted {
+                let second = try run(["--no-parallel", "--disable-xctest", "--xunit-output", testing.path], log: testingLog)
+                combined.status = first.status != 0 ? first.status : second.status
+                combined.timedOut = second.timedOut
+                combined.duration += second.duration
+            }
+            let text = [xctestLog, testingLog].compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
+            try? text.write(to: log, atomically: true, encoding: .utf8)
+            outcome = combined
+        } else {
+            xctest = resultBundle.appendingPathComponent("tests.xml")
+            testing = SwiftPMResults.swiftTestingFile(for: xctest)
+            outcome = try run(["--parallel", "--xunit-output", xctest.path], log: log)
+        }
+        if !outcome.timedOut {
+            let logText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            if let summary = SwiftPMResults.summary(xctest: xctest, testing: testing, log: logText) {
+                try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+            }
+            try? JSONEncoder().encode(SwiftPMResults.suites(xctest: xctest, testing: testing))
+                .write(to: resultBundle.appendingPathComponent(SwiftPMResults.suitesFileName))
         }
         return outcome
     }

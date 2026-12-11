@@ -12,6 +12,8 @@
 # 3. LogicKit with --only-testing (one suite) and with --skip-testing (that suite), with both runners: the same
 #    verdicts, and the counts of tests that the baseline ran.
 # 4. LogicKit with --workers 3: the verdicts of one worker, and a build directory of its own for each worker.
+# 5. LogicKit with --select-tests reach with both runners: the same verdicts, the same tests that reach each
+#    mutant, and the same narrowed selections.
 #
 # Reports and logs go to .build/swiftpm-runner/.
 set -uo pipefail
@@ -138,6 +140,20 @@ echo "== 4. --workers 3"
   --reporter json --json-output "$OUT/workers.json" >"$OUT/workers.log" 2>&1)
 CHECK="three workers give the verdicts of one, each with a clone of the build directory"
 check bash -c "[ -d '$OUT/work-workers/DerivedData/SwiftPM-w1' ] && [ -d '$OUT/work-workers/DerivedData/SwiftPM-w2' ] && /usr/bin/python3 -c 'import json,sys; a,b=({r[\"mutant\"][\"key\"]: r[\"status\"] for r in json.load(open(p))[\"results\"]} for p in sys.argv[1:3]); sys.exit(0 if a == b else 1)' '$OUT/swiftpm.json' '$OUT/workers.json'"
+
+echo "== 5. --select-tests reach"
+(cd "$OUT/same" && "$BIN" run --package . --scheme LogicKit --destination platform=macOS --select-tests reach --work-dir "$OUT/work-xcodebuild" \
+  --reporter json --json-output "$OUT/reach-xcodebuild.json" >"$OUT/reach-xcodebuild.log" 2>&1)
+(cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --select-tests reach --work-dir "$OUT/work-swiftpm" \
+  --reporter json --json-output "$OUT/reach-swiftpm.json" >"$OUT/reach-swiftpm.log" 2>&1)
+CHECK="the same verdicts, the same tests reaching each mutant and the same narrowed selections, some of them narrowed"
+check /usr/bin/python3 - "$OUT/reach-xcodebuild.json" "$OUT/reach-swiftpm.json" <<'PY'
+import json, sys
+def facts(path):
+    return {r["mutant"]["key"]: (r["status"], tuple(r.get("selectedTests") or []), tuple(sorted(r.get("coveredBy") or []))) for r in json.load(open(path))["results"]}
+a, b = facts(sys.argv[1]), facts(sys.argv[2])
+sys.exit(0 if a == b and any(v[1] for v in a.values()) else 1)
+PY
 
 if [[ "$failures" -gt 0 ]]; then
   echo "$failures check(s) failed (logs: $OUT)"
