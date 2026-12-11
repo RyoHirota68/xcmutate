@@ -14,6 +14,8 @@
 # 4. LogicKit with --workers 3: the verdicts of one worker, and a build directory of its own for each worker.
 # 5. LogicKit with --select-tests reach with both runners: the same verdicts, the same tests that reach each
 #    mutant, and the same narrowed selections.
+# 6. --shared-process: LogicKit gives the verdicts of one process per mutant, in a shared process that the tool
+#    started itself; the cases of step 2 give the same kinds of result there.
 #
 # Reports and logs go to .build/swiftpm-runner/.
 set -uo pipefail
@@ -154,6 +156,22 @@ def facts(path):
 a, b = facts(sys.argv[1]), facts(sys.argv[2])
 sys.exit(0 if a == b and any(v[1] for v in a.values()) else 1)
 PY
+
+echo "== 6. --shared-process"
+(cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --shared-process --work-dir "$OUT/work-shared" \
+  --reporter json --json-output "$OUT/shared.json" >"$OUT/shared.log" 2>&1)
+CHECK="LogicKit in shared processes: the verdicts of one process per mutant, in a process that the tool started (no xcodebuild)"
+check /usr/bin/python3 - "$OUT/swiftpm.json" "$OUT/shared.json" <<'PY'
+import json, sys
+a, b = ({r["mutant"]["key"]: r["status"] for r in json.load(open(p))["results"]} for p in sys.argv[1:3])
+shared = json.load(open(sys.argv[2]))["durations"]["sharedProcess"]
+sys.exit(0 if a == b and shared["processes"] >= 1 and shared["directProcesses"] == shared["processes"] else 1)
+PY
+(cd "$OUT/kinds" && "$BIN" run --package . --runner swiftpm --shared-process --work-dir "$OUT/work-kinds-shared" --enable-operator arithmetic \
+  --enable-operator compound-assignment --timeout-constant 15 --reporter json --json-output "$OUT/kinds-shared.json" \
+  Sources/LogicKit/Edge.swift >"$OUT/kinds-shared.log" 2>&1)
+CHECK="the cases of step 2 in shared processes: the same verdicts (crashes, timeout, compile error, kills), no test process left"
+check bash -c "/usr/bin/python3 -c 'import json,sys; a,b=({r[\"mutant\"][\"key\"]: r[\"status\"] for r in json.load(open(p))[\"results\"]} for p in sys.argv[1:3]); sys.exit(0 if a == b else 1)' '$OUT/kinds.json' '$OUT/kinds-shared.json' && ! pgrep -f '$OUT/work-kinds-shared/DerivedData/' >/dev/null"
 
 if [[ "$failures" -gt 0 ]]; then
   echo "$failures check(s) failed (logs: $OUT)"

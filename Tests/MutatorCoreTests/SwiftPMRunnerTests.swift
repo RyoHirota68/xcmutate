@@ -128,8 +128,8 @@ struct SwiftPMRunnerTests {
         }
         let noPackage = try run(["run", "--project", "App.xcodeproj", "--scheme", "App", "--runner", "swiftpm"])
         #expect(noPackage.0 == 64 && noPackage.1.contains("--runner swiftpm needs --package"))
-        let shared = try run(["run", "--package", ".", "--runner", "swiftpm", "--shared-process", "--select-tests", "auto"])
-        #expect(shared.0 == 64 && shared.1.contains("does not support --shared-process, --select-tests auto yet"))
+        let shared = try run(["run", "--package", ".", "--runner", "swiftpm", "--select-tests", "auto", "--test-plan", "P"])
+        #expect(shared.0 == 64 && shared.1.contains("does not support --select-tests auto, --test-plan / --only-test-configuration yet"))
         let simulator = try run(["run", "--package", ".", "--runner", "swiftpm", "--destination", "platform=iOS Simulator,name=iPhone 16"])
         #expect(simulator.0 == 64 && simulator.1.contains("runs the tests on this Mac"))
     }

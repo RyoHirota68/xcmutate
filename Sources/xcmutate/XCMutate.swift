@@ -749,7 +749,7 @@ struct ProjectOptions: ParsableArguments {
     @Option(help: "A SourcePackages directory to copy into the work directory before the first build, so that packages are not fetched again.")
     var packageCache: String?
 
-    @Option(help: "What builds and runs the tests: xcodebuild (the default), or swiftpm for a Swift package: `swift build --build-tests` once, then `swift test --skip-build --parallel` per mutant, on this Mac (no --scheme, no --destination). With swiftpm, --build-arg and --test-arg go to swift build and swift test. --only-testing and --skip-testing become swift test --filter and --skip. --workers runs that many swift test side by side, each from a clone of the build. --select-tests reach records the tests one at a time in the run without mutants. Not yet with --shared-process, --select-tests auto or impact, test plans, --confirm-kills restore or --package-cache.")
+    @Option(help: "What builds and runs the tests: xcodebuild (the default), or swiftpm for a Swift package: `swift build --build-tests` once, then `swift test --skip-build --parallel` per mutant, on this Mac (no --scheme, no --destination). With swiftpm, --build-arg and --test-arg go to swift build and swift test. --only-testing and --skip-testing become swift test --filter and --skip. --workers runs that many swift test side by side, each from a clone of the build. --select-tests reach records the tests one at a time in the run without mutants. --shared-process runs the shared processes in the xctest agent as for a package under xcodebuild. Not yet with --select-tests auto or impact, test plans, --confirm-kills restore or --package-cache.")
     var runner: TestRunner = .xcodebuild
 }
 
@@ -999,7 +999,6 @@ struct Run: ParsableCommand {
                 throw ValidationError("--runner swiftpm runs the tests on this Mac: leave out --destination, or give 'platform=macOS'.")
             }
             var unsupported: [String] = []
-            if sharedProcess { unsupported.append("--shared-process") }
             if selectTests != .none, selectTests != .reach { unsupported.append("--select-tests \(selectTests.rawValue)") }
             if testPlan != nil || !onlyTestConfiguration.isEmpty { unsupported.append("--test-plan / --only-test-configuration") }
             if confirmKills == .restore { unsupported.append("--confirm-kills restore") }
