@@ -805,10 +805,17 @@ public final class RunSession {
             warnings.append(RunWarning(kind: "sharedDestination", message: message))
         }
         try stopIfInterrupted()
-        let workers = destinations.enumerated().map { index, destination -> MutantExecutor.Worker in
+        let workers = try destinations.enumerated().map { index, destination -> MutantExecutor.Worker in
             var worker = runXcode
             worker.options.destination = destination
-            if index > 0 { worker.testDerivedDataName = "TestDerivedData-w\(index)" }
+            if index > 0 {
+                worker.testDerivedDataName = "TestDerivedData-w\(index)"
+                // swift test: a build directory of its own, which SwiftPM can lock while the other workers test
+                if worker.options.runner == .swiftpm {
+                    worker.scratchName = "SwiftPM-w\(index)"
+                    try worker.cloneScratchPath(from: runXcode)
+                }
+            }
             return MutantExecutor.Worker(index: index, xcode: worker)
         }
         // A destination that shares the CPU with others is slower

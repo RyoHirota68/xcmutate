@@ -749,7 +749,7 @@ struct ProjectOptions: ParsableArguments {
     @Option(help: "A SourcePackages directory to copy into the work directory before the first build, so that packages are not fetched again.")
     var packageCache: String?
 
-    @Option(help: "What builds and runs the tests: xcodebuild (the default), or swiftpm for a Swift package: `swift build --build-tests` once, then `swift test --skip-build --parallel` per mutant, on this Mac (no --scheme, no --destination). With swiftpm, --build-arg and --test-arg go to swift build and swift test. --only-testing and --skip-testing become swift test --filter and --skip. Not yet with --shared-process, --select-tests, --workers, test plans, --confirm-kills restore or --package-cache.")
+    @Option(help: "What builds and runs the tests: xcodebuild (the default), or swiftpm for a Swift package: `swift build --build-tests` once, then `swift test --skip-build --parallel` per mutant, on this Mac (no --scheme, no --destination). With swiftpm, --build-arg and --test-arg go to swift build and swift test. --only-testing and --skip-testing become swift test --filter and --skip. --workers runs that many swift test side by side, each from a clone of the build. Not yet with --shared-process, --select-tests, test plans, --confirm-kills restore or --package-cache.")
     var runner: TestRunner = .xcodebuild
 }
 
@@ -1001,7 +1001,6 @@ struct Run: ParsableCommand {
             var unsupported: [String] = []
             if sharedProcess { unsupported.append("--shared-process") }
             if selectTests != .none { unsupported.append("--select-tests") }
-            if let workers, workers > 1 { unsupported.append("--workers") }
             if testPlan != nil || !onlyTestConfiguration.isEmpty { unsupported.append("--test-plan / --only-test-configuration") }
             if confirmKills == .restore { unsupported.append("--confirm-kills restore") }
             if packageCache != nil { unsupported.append("--package-cache") }
