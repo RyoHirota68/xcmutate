@@ -1,0 +1,35 @@
+#!/bin/bash
+# Stands in for xcodebuild in Muter's configuration (scripts/benchmark-muter.sh). Muter recognizes the build
+# system by the executable's name, so this file is named xcodebuild.
+#
+# 1. Muter's coverage run and its test-without-building runs pass no -derivedDataPath, so xcodebuild would write
+#    into ~/Library/Developer/Xcode/DerivedData. Those runs get BENCH_MUTER_DERIVED_DATA instead. Muter's own
+#    build-for-testing passes -derivedDataPath and is left alone.
+# 2. Each invocation writes two tab-separated lines to BENCH_MUTER_TIMES, "start <id> <action> <time>" before
+#    xcodebuild starts and "end <id> <action> <time> <exit status>" after it ends, so that the build, the coverage
+#    run, the baseline and the mutants can be timed apart. A run that Muter stops at its time limit is killed
+#    together with this script and has no "end" line.
+set -u
+action=other
+for a in "$@"; do
+  case "$a" in
+    build-for-testing|test-without-building|-showBuildSettings) action="$a" ;;
+    -enableCodeCoverage) action=coverage ;;
+  esac
+done
+args=("$@")
+has_dd=0
+for a in "$@"; do [[ "$a" == "-derivedDataPath" ]] && has_dd=1; done
+if [[ $has_dd == 0 ]]; then
+  args+=(-derivedDataPath "${BENCH_MUTER_DERIVED_DATA:?}")
+fi
+if [[ "$action" == other ]]; then
+  for a in "$@"; do [[ "$a" == test ]] && action=test; done
+fi
+now() { python3 -c 'import time; print(f"{time.time():.3f}")'; }
+times="${BENCH_MUTER_TIMES:-/dev/null}"
+printf 'start\t%s\t%s\t%s\n' "$$" "$action" "$(now)" >>"$times"
+/usr/bin/xcodebuild "${args[@]}"
+status=$?
+printf 'end\t%s\t%s\t%s\t%s\n' "$$" "$action" "$(now)" "$status" >>"$times"
+exit $status

@@ -200,7 +200,7 @@ For an app whose tests take many minutes, the steps that run all tests dominate.
 - has a CI gate for "no new gaps" (`--baseline-report`), a file of accepted equivalent mutants and a report for coding agents.
 - removes mutants that do not compile and builds again, and runs mutants of app-hosted tests on several iOS simulators at the same time (`--workers`). Muter 17 runs mutants in parallel for Swift Package Manager projects only.
 
-Muter is the better choice if you want a tool with a longer history, need UI tests, tvOS or watchOS, or start your tests with something other than `xcodebuild` or `swift test`. Muter was not run for this comparison, so there is no speed comparison. [docs/comparison.md](docs/comparison.md) has the details and their sources.
+Muter is the better choice if you want a tool with a longer history, need UI tests, tvOS or watchOS, or start your tests with something other than `xcodebuild` or `swift test`. On one iOS app on GitHub-hosted runners, the two tools made the same 49 mutants with the same verdicts; the median run took 1,856 s with Muter and 835 s with xcmutate ([measurements](docs/comparison.md#measured-against-muter)). [docs/comparison.md](docs/comparison.md) has the details and their sources.
 
 ## Documentation
 
