@@ -76,6 +76,13 @@ def xcmutate_mutants(report):
     return out
 
 
+def verdict(m):
+    """The verdict in xcmutate's words, with Muter's own word when it differs."""
+    if m["rawStatus"] == m["status"]:
+        return m["status"]
+    return f"{m['status']} (Muter: `{m['rawStatus']}`)"
+
+
 def key(m):
     return (m["file"], m["line"], m["column"], m["original"].strip(), m["replacement"].strip())
 
@@ -277,7 +284,7 @@ for part in ("smoke", "matched", "pr"):
             for name, ms in (("muter", muter), (other, mine)):
                 for m in sorted(undetected(ms), key=lambda m: (m["file"], m["line"], m["column"])):
                     md.append(f"| {m['file']}:{m['line']}:{m['column']} {m['operator']} `{m['original']}` → `{m['replacement']}` | "
-                              f"{name} | {m['rawStatus']} | {'yes' if m['line'] in diff_lines.get(m['file'], set()) else 'no'} |")
+                              f"{name} | {verdict(m)} | {'yes' if m['line'] in diff_lines.get(m['file'], set()) else 'no'} |")
 
 text = "\n".join(md) + "\n"
 with open(os.path.join(OUT, "summary.md"), "w") as f:
