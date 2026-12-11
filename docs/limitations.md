@@ -5,7 +5,7 @@ This page collects in one place what the tool does not do, what has not been tri
 ## Limitations
 
 - UI tests are not supported. Leave UI test targets out with `--only-testing` or `--skip-testing`.
-- Linux is not supported: the tool drives `xcodebuild`.
+- Linux is not supported: the tool drives `xcodebuild`. The code that it embeds compiles on Linux (`instrument` output can be built and run there), but `run` cannot run the tests there yet (#28).
 - Tests are started through `xcodebuild` only. A project whose tests are run with `swift test` or another build system has to offer a scheme that `xcodebuild` can test.
 - By default every mutant costs one launch of the test host: about 5 to 8 s on an iOS simulator with an app-hosted test target. `--shared-process` reduces this, with conditions ([speed.md](speed.md)).
 - Mutation is syntactic: the tool does not know types. Some mutants do not compile; they are found and removed, at the cost of a rebuild. Some are equivalent; record them with `accept`.
