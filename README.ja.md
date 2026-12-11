@@ -206,7 +206,7 @@ Swift のミューテーションテストツールとしては [Muter](https://
 - 「新しい抜けを増やしていないか」を判定する CI 向けのゲート（`--baseline-report`）、承認した等価なミュータントのファイル、コーディングエージェント向けのレポートがあります。
 - コンパイルできないミュータントを取り除いてビルドし直します。アプリをホストにしたテストでも、複数の iOS シミュレータでミュータントを同時に実行できます（`--workers`）。Muter 17 がミュータントを並列に実行するのは、Swift Package Manager のプロジェクトだけです。
 
-実績の長いツールを使いたい場合、UI テスト・tvOS・watchOS が必要な場合、テストを `xcodebuild` と `swift test` 以外で起動している場合は、Muter のほうが向いています。この比較のために Muter を実行してはいないので、速さの比較はありません。詳細と根拠は [docs/comparison.md](docs/comparison.md) にあります。
+実績の長いツールを使いたい場合、UI テスト・tvOS・watchOS が必要な場合、テストを `xcodebuild` と `swift test` 以外で起動している場合は、Muter のほうが向いています。GitHub の runner で 1 つの iOS アプリに両方を実行したところ、両者は同じ 49 個のミュータントを作り、判定もすべて一致しました。実行時間の中央値は Muter が 1,856 秒、xcmutate が 835 秒でした（[測定](docs/comparison.md#measured-against-muter)）。詳細と根拠は [docs/comparison.md](docs/comparison.md) にあります。
 
 ## 文書
 

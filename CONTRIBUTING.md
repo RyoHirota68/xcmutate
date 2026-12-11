@@ -106,6 +106,8 @@ scripts/verify-muter-fixtures.sh [<SIMULATOR-UDID>]
 
 This fetches Muter at a fixed commit into `.build/external/muter` (nothing of it is committed here), runs its mutation examples and sample projects through xcmutate, and compares with Muter's unit-test expectations and regression snapshots. The macOS projects need no simulator; the iOS sample runs only when a UDID is given. A summary is written to `.build/muter-reports/summary.txt`. [docs/verification.md](docs/verification.md#muters-verification-data) says what to expect.
 
+To time xcmutate and Muter on the same iOS app, boot a simulator and run `scripts/benchmark-muter.sh <SIMULATOR-UDID> <output-dir>`. It builds Muter 17 and downloads a released xcmutate into `<output-dir>/tools`, and takes about two hours with three rounds. [docs/comparison.md](docs/comparison.md#raw-reports-and-how-to-run-it-again) has the published results and their raw reports.
+
 ## Checking `--reuse`
 
 ```bash

@@ -8,6 +8,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Added
 
+- docs/comparison.md has measurements of xcmutate and Muter 17 on the same iOS app: the same 49 mutants, one pull request, and sample pull request 7, with every run's time and verdicts and links to the raw reports. `scripts/benchmark-muter.sh` runs them again, and the README links the results.
 - Experimental `test-scope` and `compare` for pull requests that change only tests: `test-scope` names the changed tests and chooses production files for a run with them (from an impact map, or every file with the reason), and `compare` matches two reports by stable key and says which mutants the tests after a change detect that the tests before it did not, only when the production sources are the same ([docs/usage.md](docs/usage.md#pull-requests-that-change-only-tests-test-scope-and-compare-experimental)).
 - `init --prepare <command>`: the trials run it in the copy before each build, as a run does, and `init` writes it into `run` as the new key `prepare` (files that git ignores, such as generated sources, are not in the copy).
 - `init` prints the times it measured: finding the project, the discovery build in the checkout, and per trial the copy, the builds in the copy, the baseline, the mutants and the final baseline. The estimate for a pull request is printed apart from them, marked "not measured".
