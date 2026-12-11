@@ -131,6 +131,8 @@ struct Xcode {
         var variables: [String: String] = [:]
         for (key, value) in environment { variables[key.hasPrefix("TEST_RUNNER_") ? String(key.dropFirst("TEST_RUNNER_".count)) : key] = value }
         let args = ["swift", "test", "--skip-build", "--parallel", "--scratch-path", scratchPath.path, "--xunit-output", xunit.path]
+            + options.onlyTesting.flatMap { ["--filter", Self.swiftTestPattern(for: $0)] }
+            + options.skipTesting.flatMap { ["--skip", Self.swiftTestPattern(for: $0)] }
             + options.extraTestArguments
         let outcome = try Subprocess.run(args, cwd: options.workingDirectory, environment: variables, logPath: log.path, timeout: timeout, stop: .immediate)
         // With --parallel, SwiftPM starts each XCTest process in a process group of its own, which stopping `swift test`
@@ -143,6 +145,23 @@ struct Xcode {
             try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
         }
         return outcome
+    }
+
+    /// The `swift test --filter` / `--skip` pattern for an identifier as `-only-testing:` takes it: `Target`,
+    /// `Target/Suite` (or a Swift Testing function outside a suite) or `Target/Suite/test` (with or without `()`).
+    /// SwiftPM matches the pattern against `Target.Suite/test` (XCTest) and `Target.Suite/test(label:)` (Swift
+    /// Testing).
+    static func swiftTestPattern(for identifier: String) -> String {
+        let parts = identifier.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        func escaped(_ text: String) -> String { NSRegularExpression.escapedPattern(for: text) }
+        switch parts.count {
+        case 1: return "^" + escaped(parts[0]) + "\\."
+        case 2: return "^" + escaped(parts[0]) + "\\." + escaped(parts[1]) + "(/|\\(|$)"
+        default:
+            var test = parts[2...].joined(separator: "/")
+            if test.hasSuffix("()") { test.removeLast(2) }
+            return "^" + escaped(parts[0]) + "\\." + escaped(parts[1]) + "/" + escaped(test) + "(\\(|$)"
+        }
     }
 
     /// Bundle IDs of the test host apps (to stop them on the simulator on a timeout).

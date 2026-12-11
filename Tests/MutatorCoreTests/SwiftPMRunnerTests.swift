@@ -128,9 +128,30 @@ struct SwiftPMRunnerTests {
         }
         let noPackage = try run(["run", "--project", "App.xcodeproj", "--scheme", "App", "--runner", "swiftpm"])
         #expect(noPackage.0 == 64 && noPackage.1.contains("--runner swiftpm needs --package"))
-        let shared = try run(["run", "--package", ".", "--runner", "swiftpm", "--shared-process", "--only-testing", "A"])
-        #expect(shared.0 == 64 && shared.1.contains("does not support --shared-process, --only-testing yet"))
+        let shared = try run(["run", "--package", ".", "--runner", "swiftpm", "--shared-process", "--workers", "2"])
+        #expect(shared.0 == 64 && shared.1.contains("does not support --shared-process, --workers yet"))
         let simulator = try run(["run", "--package", ".", "--runner", "swiftpm", "--destination", "platform=iOS Simulator,name=iPhone 16"])
         #expect(simulator.0 == 64 && simulator.1.contains("runs the tests on this Mac"))
+    }
+}
+
+/// `--only-testing` / `--skip-testing` with `--runner swiftpm`: the identifiers of `-only-testing:` as SwiftPM's patterns.
+@Suite("--runner swiftpm: test filters")
+struct SwiftPMFilterTests {
+    @Test func identifiersBecomePatterns() throws {
+        #expect(Xcode.swiftTestPattern(for: "LogicKitTests") == #"^LogicKitTests\."#)
+        #expect(Xcode.swiftTestPattern(for: "LogicKitTests/SubtotalTests") == #"^LogicKitTests\.SubtotalTests(/|\(|$)"#)
+        #expect(Xcode.swiftTestPattern(for: "LogicKitTests/SubtotalTests/testTax()") == #"^LogicKitTests\.SubtotalTests/testTax(\(|$)"#)
+        // What SwiftPM matches them against: XCTest and Swift Testing specifiers
+        func matches(_ identifier: String, _ specifier: String) throws -> Bool {
+            try Regex(Xcode.swiftTestPattern(for: identifier)).firstMatch(in: specifier) != nil
+        }
+        #expect(try matches("LogicKitTests/SubtotalTests", "LogicKitTests.SubtotalTests/testTax"))
+        #expect(try !matches("LogicKitTests/SubtotalTests", "LogicKitTests.SubtotalTestsMore/testTax"))
+        #expect(try matches("LogicKitTests/SubtotalTests/testTax()", "LogicKitTests.SubtotalTests/testTax"))
+        #expect(try !matches("LogicKitTests/SubtotalTests/testTax()", "LogicKitTests.SubtotalTests/testTaxOther"))
+        #expect(try matches("LogicKitTests/DiscountTests/discountSteps(subtotal:expected:)", "LogicKitTests.DiscountTests/discountSteps(subtotal:expected:)"))
+        #expect(try matches("LogicKitTests/headOfEmpty()", "LogicKitTests.headOfEmpty()"))
+        #expect(try !matches("Other", "LogicKitTests.SubtotalTests/testTax"))
     }
 }
