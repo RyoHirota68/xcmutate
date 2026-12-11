@@ -8,6 +8,8 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Added
 
+- Experimental `test-scope` and `compare` for pull requests that change only tests: `test-scope` names the changed tests and chooses production files for a run with them (from an impact map, or every file with the reason), and `compare` matches two reports by stable key and says which mutants the tests after a change detect that the tests before it did not, only when the production sources are the same ([docs/usage.md](docs/usage.md#pull-requests-that-change-only-tests-test-scope-and-compare-experimental)).
+
 - docs/examples.md links nine pull requests in the public test repository that show what the GitHub Action gives on a pull request (warnings, the pull-request comment, gates, an accepted mutant, an iOS app, Linux, shards).
 - The README links the boundary-gap and the iOS example pull requests next to its first example. The iOS section of docs/getting-started.md shows how to find the scheme and the unit-test target, the same run as a GitHub Actions workflow, and how to go from a report to a gate that fails only for new gaps.
 

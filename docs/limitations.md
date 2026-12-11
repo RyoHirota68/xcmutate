@@ -35,6 +35,10 @@ Options of 0.15.0:
 - `--select-tests impact` was checked on a small Swift package on macOS (`scripts/verify-impact.sh`). It has not been tried on an iOS app, or with a map of a large app.
 - `--stop-when-gate-decided` was checked on Swift packages on macOS and through the action's script, not on GitHub.
 
+Experimental commands:
+
+- `test-scope` and `compare` are experimental. They were checked on small Swift packages on macOS (`scripts/verify-test-scope.sh`), not on an iOS app, and the GitHub Action does not use them. A changed test file selects all of its tests, not only the edited ones. With tests that are `@Test` functions outside a type, an impact map cannot narrow the production files ([usage.md](usage.md#pull-requests-that-change-only-tests-test-scope-and-compare-experimental)).
+
 Speed:
 
 - The speed of `--workers` was last measured with an earlier development version. Its verdicts were checked with this version ([speed.md](speed.md)).

@@ -1,0 +1,194 @@
+import Foundation
+import MutatorCore
+
+/// `compare` (experimental): the verdicts of two runs on the same production code, one with the tests before a change
+/// and one with the tests after it, matched by stable key.
+///
+/// Two claims are kept apart:
+/// - a selected test detects a mutant: the run after the change failed on that mutant in that test (its `killedBy`);
+/// - the change adds detection: the same mutant was not detected by the tests before the change and is detected
+///   after it, with identical production sources and the same test selection in both runs.
+/// The second needs both runs. When they cannot be compared, the entry says why (unavailable, skipped, unmatched)
+/// instead of counting it either way.
+public enum DetectionComparison {
+    public enum Outcome: String, Codable, Sendable, CaseIterable {
+        /// Undetected before, detected after
+        case added
+        /// Detected in both runs
+        case kept
+        /// Detected before, undetected after
+        case lost
+        /// Undetected in both runs
+        case undetected
+        /// The two verdicts cannot be compared: the production source of the file differs or could not be compared,
+        /// or the runs used different tests
+        case unavailable
+        /// At least one run has no verdict for the mutant (CompileError, NotActivated, RunnerError, Accepted, or not
+        /// run: left for --resume, or left out by a sample)
+        case skipped
+        /// The stable key is in only one of the runs
+        case unmatched
+    }
+
+    public struct Entry: Codable, Sendable, Equatable {
+        public var key: String
+        public var file: String
+        public var line: Int?
+        public var before: String?
+        public var after: String?
+        public var outcome: Outcome
+        public var reason: String?
+        /// The tests that failed on the mutant in the run after the change.
+        public var killedBy: [String]
+        /// With selected tests: whether one of them is among `killedBy`. Nil when no test was selected, the mutant
+        /// was not detected after the change, or a selected whole target cannot be matched with a failing test that
+        /// is named without its target.
+        public var bySelectedTest: Bool?
+    }
+
+    public struct Result: Codable, Sendable, Equatable {
+        public var entries: [Entry]
+        public var counts: [String: Int]
+        /// Reasons that apply to the whole comparison (the test selections differ).
+        public var problems: [String]
+        /// Notes that do not stop the comparison (different tool versions).
+        public var notes: [String]
+        public var selectedTests: [String]
+        /// Detected after the change by a selected test.
+        public var detectedBySelectedTests: Int
+        /// Detected after the change, but `killedBy` names no selected test (other tests failed first, or the
+        /// failure could not be attributed to a test: a crash or a timeout).
+        public var detectedOtherwise: Int
+        /// Detected after the change, and whether by a selected test cannot be told.
+        public var detectedUnattributed: Int
+    }
+
+    /// - Parameters:
+    ///   - sourceDifference: for a file, nil when its production source is the same in both runs, else why it is not
+    ///     known to be.
+    ///   - selectedTests: `-only-testing:` identifiers of the tests that the change adds or edits.
+    public static func compare(before: RunReport, after: RunReport, sourceDifference: (String) -> String?, selectedTests: [String]) -> Result {
+        var problems: [String] = []
+        var notes: [String] = []
+        if let a = before.testSelection, let b = after.testSelection {
+            if a.mode != b.mode || Set(a.onlyTesting) != Set(b.onlyTesting) || Set(a.skipTesting ?? []) != Set(b.skipTesting ?? []) {
+                problems.append("the runs selected tests differently (before: \(describe(a)); after: \(describe(b))): a mutant that only the after run looks at for longer is not detection that the change adds")
+            }
+        } else if (before.testSelection == nil) != (after.testSelection == nil) {
+            problems.append("only one of the reports says which tests it ran")
+        }
+        if before.tool.version != after.tool.version {
+            notes.append("the reports were written by different versions (\(before.tool.version), \(after.tool.version)); verdict rules can differ between versions")
+        }
+        let beforeByKey = Dictionary(before.results.map { ($0.mutant.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let afterByKey = Dictionary(after.results.map { ($0.mutant.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let notRunBefore = Set(before.pendingKeys + (before.sampling?.omittedKeys ?? []))
+        let notRunAfter = Set(after.pendingKeys + (after.sampling?.omittedKeys ?? []))
+        let keys = Set(beforeByKey.keys).union(afterByKey.keys).union(notRunBefore).union(notRunAfter)
+        var differences: [String: String?] = [:]
+        func difference(_ file: String) -> String? {
+            if let known = differences[file] { return known }
+            let found = sourceDifference(file)
+            differences[file] = found
+            return found
+        }
+        var entries: [Entry] = []
+        for key in keys.sorted() {
+            let b = beforeByKey[key], a = afterByKey[key]
+            let file = (a ?? b)?.mutant.file ?? String(key[..<(key.range(of: "::")?.lowerBound ?? key.endIndex)])
+            var entry = Entry(key: key, file: file, line: (a ?? b)?.mutant.start.line, before: b?.status.rawValue, after: a?.status.rawValue,
+                              outcome: .unmatched, reason: nil, killedBy: a?.killedBy ?? [], bySelectedTest: nil)
+            if let a, a.status.isDetected, !selectedTests.isEmpty {
+                entry.bySelectedTest = attribution(killedBy: a.killedBy, selectedTests: selectedTests)
+            }
+            if notRunBefore.contains(key) || notRunAfter.contains(key) {
+                entry.outcome = .skipped
+                entry.reason = "not run in the \(notRunBefore.contains(key) ? "before" : "after") run (left for --resume, or left out by a sample)"
+            } else if let b, let a {
+                if !(b.status.isDetected || b.status.isUndetected) || !(a.status.isDetected || a.status.isUndetected) {
+                    entry.outcome = .skipped
+                    entry.reason = "no verdict in one of the runs (\(b.status.rawValue), \(a.status.rawValue))"
+                } else if !problems.isEmpty {
+                    entry.outcome = .unavailable
+                    entry.reason = problems[0]
+                } else if let differs = difference(file) {
+                    entry.outcome = .unavailable
+                    entry.reason = differs
+                } else {
+                    switch (b.status.isDetected, a.status.isDetected) {
+                    case (false, true): entry.outcome = .added
+                    case (true, true): entry.outcome = .kept
+                    case (true, false): entry.outcome = .lost
+                    case (false, false): entry.outcome = .undetected
+                    }
+                }
+            } else {
+                entry.reason = b == nil
+                    ? "only in the after run: the mutant's code or its key differs, or the before run did not mutate the file"
+                    : "only in the before run: the mutant's code or its key differs, or the after run did not mutate the file"
+            }
+            entries.append(entry)
+        }
+        var counts: [String: Int] = [:]
+        for outcome in Outcome.allCases { counts[outcome.rawValue] = entries.filter { $0.outcome == outcome }.count }
+        return Result(entries: entries, counts: counts, problems: problems, notes: notes, selectedTests: selectedTests,
+                      detectedBySelectedTests: entries.filter { $0.bySelectedTest == true }.count,
+                      detectedOtherwise: entries.filter { $0.bySelectedTest == false }.count,
+                      detectedUnattributed: entries.filter { $0.after.flatMap(MutantStatus.init(rawValue:))?.isDetected == true && $0.bySelectedTest == nil }.count)
+    }
+
+    /// Whether a failing test of `killedBy` is one of the selected tests: true, false, or nil when it cannot be told.
+    /// `xcodebuild` names a failing test without its target (`Suite/test()`, or `test()` for a Swift Testing function
+    /// outside a type), `swift test` with it; a selected identifier is compared both ways. A selected whole target
+    /// cannot be compared with a name that has no target.
+    static func attribution(killedBy: [String], selectedTests: [String]) -> Bool? {
+        var unknown = false
+        for failed in killedBy {
+            for selected in selectedTests {
+                if TestScope.covers(selected, failed) { return true }
+                let parts = selected.split(separator: "/")
+                if parts.count >= 2, TestScope.covers(parts.dropFirst().joined(separator: "/"), failed) { return true }
+                if parts.count == 1, failed.split(separator: "/").count < 3, !failed.hasPrefix(selected + "/") { unknown = true }
+            }
+        }
+        return unknown ? nil : false
+    }
+
+    static func describe(_ selection: RunReport.TestSelection) -> String {
+        var parts = [selection.mode]
+        if !selection.onlyTesting.isEmpty { parts.append("only " + selection.onlyTesting.sorted().joined(separator: ", ")) }
+        if let skip = selection.skipTesting, !skip.isEmpty { parts.append("skip " + skip.sorted().joined(separator: ", ")) }
+        return parts.joined(separator: ", ")
+    }
+
+    /// The text of the comparison.
+    public static func text(_ result: Result) -> String {
+        var lines: [String] = []
+        let c = result.counts
+        lines.append("compare (experimental): \(result.entries.count) mutants")
+        lines.append("  added detection \(c["added"] ?? 0), detected in both \(c["kept"] ?? 0), lost \(c["lost"] ?? 0), undetected in both \(c["undetected"] ?? 0)")
+        lines.append("  not compared: unavailable \(c["unavailable"] ?? 0), skipped \(c["skipped"] ?? 0), unmatched \(c["unmatched"] ?? 0)")
+        if !result.selectedTests.isEmpty {
+            lines.append("  selected tests (\(result.selectedTests.joined(separator: ", "))): detected \(result.detectedBySelectedTests) after the change; \(result.detectedOtherwise) more detected by other tests or without a named test" + (result.detectedUnattributed > 0 ? "; \(result.detectedUnattributed) detected where it cannot be told (a whole target was selected and the failing test is named without its target)" : ""))
+        }
+        for problem in result.problems { lines.append("  not comparable: \(problem)") }
+        for note in result.notes { lines.append("  note: \(note)") }
+        let order: [Outcome] = [.added, .lost, .unavailable, .skipped, .unmatched]
+        for outcome in order {
+            let shown = result.entries.filter { $0.outcome == outcome }
+            guard !shown.isEmpty else { continue }
+            lines.append("")
+            lines.append("\(outcome.rawValue):")
+            for entry in shown {
+                var line = "  \(entry.file)\(entry.line.map { ":\($0)" } ?? "") \(entry.before ?? "-") -> \(entry.after ?? "-")"
+                if !entry.killedBy.isEmpty, entry.outcome == .added { line += " by \(entry.killedBy.joined(separator: ", "))" }
+                if let selected = entry.bySelectedTest { line += selected ? " (a selected test)" : " (not a selected test)" }
+                else if !result.selectedTests.isEmpty, entry.after.flatMap(MutantStatus.init(rawValue:))?.isDetected == true { line += " (whether by a selected test cannot be told)" }
+                lines.append(line)
+                lines.append("    key: \(entry.key)")
+                if let reason = entry.reason, outcome != .added, outcome != .lost { lines.append("    why: \(reason)") }
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+}

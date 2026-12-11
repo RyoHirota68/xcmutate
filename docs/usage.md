@@ -6,6 +6,7 @@ This page describes every subcommand and option. If you are new to the tool, sta
 |------------|---------|
 | [`run`](#run) | Run mutation testing: build once, then test once per mutant |
 | [`merge`](#merge) | Combine the JSON reports of the shards of a run (`run --shard`) and check the gates |
+| [`test-scope`, `compare`](#pull-requests-that-change-only-tests-test-scope-and-compare-experimental) | Experimental: for a change that adds or edits tests only, choose the production files and tests for a run, and compare the runs with the tests before and after the change |
 | [`accept`](#accept) | Record equivalent mutants in `xcmutate.accepted.json` |
 | [`clean`](#clean) | Remove work directories |
 | [`list`](#list-and-instrument) | List mutants and ignored candidates without writing files |
@@ -529,6 +530,95 @@ xcmutate merge shard-1.json shard-2.json shard-3.json shard-4.json \
 `merge` reads the JSON reports of the n shards of a run (`run --shard k/n --report json:…`), checks that they are the n shards of one split, and writes one report. The reports and the gates (`--fail-on-survived`, `--fail-under`, `--baseline-report`) are those of `run`, and so are the exit codes. Reports in a format with a default file go under `./report/`. With `--baseline-report`, git is asked in the root that the reports name (or `--root`) whether a file existed at the earlier report's commit.
 
 It refuses with exit code 2 a shard that is missing or given twice, reports of another split, commit, scope or tool version, a mutant in a shard it does not belong to, and shards that together do not hold exactly the mutants that were split. The merged report numbers its mutants again (the numeric ids repeat across shards), and its times add up those of the shards. [ci.md](ci.md#splitting-a-run-across-machines) has a workflow.
+
+## Pull requests that change only tests: test-scope and compare (experimental)
+
+A pull request can add a test that detects a defect in production code that the pull request does not touch. `run --since` keeps only the mutants on changed lines, so for such a pull request it selects nothing. Two experimental commands help with this case. Their output and options may change in a later version.
+
+- `test-scope` finds the tests that a change adds or edits and chooses the production files for a run with them.
+- `compare` compares two JSON reports of the same production code: one made with the tests before the change, one with the tests after it.
+
+Neither command decides a verdict. Every verdict comes from `run`, with its own baseline.
+
+### A run by hand
+
+This is the [free-shipping example](https://github.com/RyoHirota68/xcmutate-action-test/pull/3): `shipsFree(total:)` returns `total > 50`, and its tests check only 120 and 10, so the mutant `>` → `>=` survives. A second commit adds one test and leaves the implementation as it is:
+
+```swift
+@Test func totalAtThresholdPaysShipping() {
+    #expect(!shipsFree(total: 50))
+}
+```
+
+On that commit, `--since` with the first commit finds nothing to mutate, and naming the production file works:
+
+```bash
+xcmutate list --since <first commit> --package Shop      # 0 mutants, 0 files
+xcmutate run --package Shop --runner swiftpm Shop/Sources/Shop/Shipping.swift --report json:after.json
+git switch --detach <first commit>
+xcmutate run --package Shop --runner swiftpm Shop/Sources/Shop/Shipping.swift --report json:before.json
+```
+
+| Tests | Tests in the baseline | The mutant `>` → `>=` (same stable key in both runs) |
+|-------|-----------------------|-------------------------------------------------------|
+| Before the change | 2 | Survived |
+| After the change | 3 | Killed, by `ShopTests/totalAtThresholdPaysShipping()` |
+
+Both runs mutated the same file at commits whose `Shipping.swift` is the same. Each took 22 to 25 s on an Apple silicon Mac, 13 s of it for the first build, and 6 s with the build already in the work directory. `--only-testing 'ShopTests/totalAtThresholdPaysShipping()'` limits the run after the change to the new test and gives the same Killed.
+
+### test-scope
+
+```bash
+xcmutate test-scope --since origin/main --package Shop
+xcmutate test-scope --since origin/main --impact-map impact.json
+xcmutate test-scope --test AppTests/CartTests --impact-map impact.json
+```
+
+1. It lists the test files changed since the merge base with `--since` (committed, uncommitted and untracked), by the rules with which `run` leaves test files out. It names their tests by the identifiers of `--only-testing`: `Target/Suite` for each type that holds tests (an XCTest class or extension with `test…` methods, a `@Suite` type, a type with `@Test` functions), and `Target/function()` for each `@Test` function outside a type. The target is the directory after `Tests/` (a Swift package) or the nearest directory whose name ends in `Tests`; give `--test-target` when it is neither. A changed file selects all the tests it declares, not only the edited ones. A parameterized test is selected as one function, with all its arguments.
+2. With `--test`, the tests given are used instead, and the output says which tests of changed files were not given and which given tests no changed file declares.
+3. It chooses production files. With `--impact-map` (written by a run with `--select-tests reach --write-impact-map`, [above](#choosing-the-tests-from-an-earlier-run---select-tests-impact)), they are the files in which the selected suites evaluated a switch, plus the files that the map cannot attribute (`*`), the files that the map does not know, and the files changed since the map's commit or in the range of `--since`. The output says that the other files are left out, and why each added file was added.
+4. Otherwise it uses every file that a run of whole files would mutate (below `--package`), and says why. This fallback is taken when there is no map or the map's commit is not an ancestor of HEAD, when a test is a `@Test` function outside a type (the map records suites), a whole target or a suite that the map does not know (added after the map), when a changed file declares no tests (a helper that any test of its target may use; the whole target is then selected), and when a file's target cannot be told.
+5. It prints a `run` command with the files and `--only-testing`. Add the build options of the project. `--format json` writes the same as JSON.
+
+The `run` with `--only-testing` has its own baseline of the selected tests, which must pass. A selected suite that passes only after another suite has run fails that baseline, and the run stops with exit code 6 (checked with the `DependentSuites` package of `Fixtures/Regression`: `--only-testing DependentSuitesTests/BPriceTests` stops with exit code 6). Add the suite it depends on with `--only-testing`, or run without it.
+
+### compare
+
+```bash
+git switch --detach origin/main && xcmutate run Sources/Shop/Price.swift --report json:before.json
+git switch my-branch            && xcmutate run Sources/Shop/Price.swift --report json:after.json
+xcmutate compare before.json after.json --test ShopTests/PriceTests
+```
+
+Make both runs with the same files, options and test selection. A test that exists only after the change cannot be selected in the run before it, so select the whole suite or the target in both, or nothing. Mutants are matched by stable key, and two claims are reported separately:
+
+- **A selected test detects a mutant**: the run after the change detected it and its `killedBy` names one of the tests given with `--test`. `xcodebuild` names a failing test without its target (`PriceTests/testDiscount()`, or `totalAtThresholdPaysShipping()` for a function outside a type) and `swift test` with it; both are matched. A crash or a timeout names no test, and the output counts those apart. A selected whole target cannot be matched with a name that has no target, and the output says so.
+- **The change adds detection**: the mutant was undetected (Survived or NotReached) before and is detected after. This needs identical production sources: git compares the file at the two reports' commits in the root that the after report names (or `--root`).
+
+A mutant that cannot be compared is counted under one of three outcomes, each with its reason:
+
+| Outcome | When |
+|---------|------|
+| unavailable | The production source of the file differs between the commits, or it cannot be compared (a report of a working tree with uncommitted changes, a commit that the clone does not have), or the runs selected tests differently |
+| skipped | One run has no verdict for the mutant: CompileError, NotActivated, RunnerError, Accepted, or not run (left for `--resume`, left out by a sample) |
+| unmatched | The stable key is in one report only: the code of the mutant changed, or one run did not mutate the file |
+
+The other outcomes are added, kept (detected in both), lost (detected before, undetected after) and undetected (in both). Reports with stable keys of another scheme are refused (exit code 64). `--format json` writes every mutant with its outcome.
+
+### What was measured
+
+`scripts/verify-test-scope.sh` runs both commands on a copy of `Fixtures/Impact` (a package with three XCTest suites, on macOS with `xcodebuild`): a map of whole files, a change that adds one assertion to `PriceTests`, the runs before and after it, a change of production code between the runs, a changed helper and a new suite.
+
+| Case | Result | Time |
+|------|--------|------|
+| Run of whole files with `--select-tests reach --write-impact-map` | The map: `Price.swift` by `PriceTests` and `ReceiptTests`, `Cart.swift` by `CartTests` | 21 to 25 s |
+| `test-scope` with the map, for the change to `PriceTests` | `ShopTests/PriceTests`, and `Price.swift` only (1 of 2 files) | under 1 s |
+| Runs of `Price.swift` before and after the change | 3 mutants; the boundary mutant of `discounted(_:)` Survived, then Killed | 27 to 28 s for both |
+| `compare` | added 1, kept 2, nothing unavailable; the added detection by a selected test | under 1 s |
+| `compare` after `Price.swift` changed between the runs | added 0; the mutants of `Price.swift` unavailable or unmatched | under 1 s |
+| `test-scope` with a changed helper and a new suite | fallback to both files, with both reasons | under 1 s |
+
+On the free-shipping example, whose tests are `@Test` functions outside a type, the map does not help: its run of whole files records both files as `*`, because the tests that reach them cannot be named as suites. `test-scope` then falls back to both production files, and the run with the two changed tests gives 3 mutants: the boundary mutant Killed and the 2 mutants of `Price.swift` NotReached among the selected tests (5 s with `--runner swiftpm`, 12 s with `xcodebuild`, the build already in the work directory).
 
 ## accept
 
