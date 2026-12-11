@@ -18,7 +18,7 @@ xcmutate は、Swift / Xcode プロジェクト向けのミューテーション
 
 XCTest と Swift Testing に対応し、テストは macOS 上か iOS シミュレータ上で実行します。Swift パッケージなら、`swift test` でテストを実行することもでき、これは Linux でも動きます。UI テストには対応していません（[必要なもの](#必要なもの)）。
 
-> これは初期の版です（0.17.0。最初のリリースは 0.13.0）。オプションやレポートの形式は、1.0 までに変わることがあります。
+> これは初期の版です（0.18.0。最初のリリースは 0.13.0）。オプションやレポートの形式は、1.0 までに変わることがあります。
 
 ## コードカバレッジでは分からないこと
 
@@ -85,7 +85,7 @@ xcmutate run --profile pr
 `pr` プロファイルは、既定のブランチ（`init` が見つけた場合。たとえば `origin/main`）から変更した行を対象にします。上のパッケージを追加したブランチでは、レポートの最後は次のようになります。
 
 ```
-xcmutate 0.17.0: 2 mutants (scope: diff)
+xcmutate 0.18.0: 2 mutants (scope: diff)
   Killed 1, Survived 1
   …
 Survived / not reached:
