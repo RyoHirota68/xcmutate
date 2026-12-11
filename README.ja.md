@@ -3,7 +3,7 @@
 [![最新のリリース](https://img.shields.io/github/v/release/RyoHirota68/xcmutate)](https://github.com/RyoHirota68/xcmutate/releases)
 [![CI](https://github.com/RyoHirota68/xcmutate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/RyoHirota68/xcmutate/actions/workflows/ci.yml)
 [![Xcode 26.6 と 27.2 で確認済み](https://img.shields.io/badge/verified%20with-Xcode%2026.6%20%7C%2027.2-blue)](docs/install.md#what-you-need)
-[![テストの実行先は macOS と iOS シミュレータ](https://img.shields.io/badge/tests%20on-macOS%20%7C%20iOS%20Simulator-blue)](docs/install.md#what-you-need)
+[![テストの実行先は macOS・iOS シミュレータ・Linux（swift test）](https://img.shields.io/badge/tests%20on-macOS%20%7C%20iOS%20Simulator%20%7C%20Linux-blue)](docs/install.md#what-you-need)
 [![ライセンス: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 **テストが実行しているのに確かめていない Swift のコードを見つけます。**
@@ -16,7 +16,7 @@ xcmutate は、Swift / Xcode プロジェクト向けのミューテーション
 - ミュータントに対してテストが失敗すれば、そのミュータントは Killed（検出）です。そのコードはテストが確かめています。
 - テストが全部通れば、そのミュータントは Survived（生き残り）です。テストはそのコードを実行していますが、動作を確かめていません。
 
-XCTest と Swift Testing に対応し、テストは macOS 上か iOS シミュレータ上で実行します。UI テストには対応していません（[必要なもの](#必要なもの)）。
+XCTest と Swift Testing に対応し、テストは macOS 上か iOS シミュレータ上で実行します。Swift パッケージなら、`swift test` でテストを実行することもでき、これは Linux でも動きます。UI テストには対応していません（[必要なもの](#必要なもの)）。
 
 > これは初期の版です（0.17.0。最初のリリースは 0.13.0）。オプションやレポートの形式は、1.0 までに変わることがあります。
 
@@ -56,8 +56,9 @@ brew install RyoHirota68/tap/xcmutate
 ### 必要なもの
 
 - macOS と Xcode（アプリケーション本体）。Command Line Tools だけでは足りません。実行を確認したのは Xcode 27.2 と Xcode 26.6 で、それより古い版は試していません。
+- Swift パッケージだけなら、Swift 6.3 のツールチェーンがある Linux でも使えます。ツールはソースからビルドし（[docs/install.md](docs/install.md#on-linux)）、`--runner swiftpm` を付けて実行します。
 - 対象のプロジェクトが git のリポジトリの中にあること。
-- `xcodebuild` でテストを実行できる Xcode のプロジェクト・ワークスペース・Swift パッケージ。テストは XCTest か Swift Testing。
+- `xcodebuild` でテストを実行できる Xcode のプロジェクト・ワークスペース・Swift パッケージか、`swift test` でテストを実行できる Swift パッケージ（`--runner swiftpm`）。テストは XCTest か Swift Testing。
 - テストの実行先は macOS か iOS シミュレータ。UI テストには対応していません。実機・watchOS・tvOS・visionOS は試していません。
 
 確認済みの組み合わせは [docs/install.md](docs/install.md#what-you-need) に、対応していないことと確かめていないことの一覧は [docs/limitations.md](docs/limitations.md) にあります。
@@ -149,6 +150,10 @@ xcmutate agent-guide --install
   ```
   `--baseline-report <main ブランチのレポート>` を付けると、main ブランチに無かった抜けがあるときだけ失敗します。
 - どのテストも実行していないコードを示す、別の結果（NotReached）。
+- テストが実行しているのに、どの書き換えにも気づかない関数の一覧（pseudo-tested）。テキスト・Markdown・JSON のレポートに出ます（[docs/reports.md](docs/reports.md#declarations-with-survivors)）。
+- `xcmutate show <キー>` でミュータントを差分として表示し、`xcmutate apply <キー>` で手元のファイルに書き込みます。新しく書いたテストが、そのミュータントで本当に落ちるかを Xcode で確かめられます（[docs/usage.md](docs/usage.md#show-and-apply)）。
+- `--runner swiftpm` で、Swift パッケージのテストを `xcodebuild` ではなく `swift test` で実行します。Linux でも使えます（[docs/usage.md](docs/usage.md#running-the-tests-with-swift-test)）。
+- CI で時間のかかる実行のために、`run --shard k/n` でミュータントを複数のジョブに分け、`xcmutate merge` でそれぞれのレポートをまとめてゲートを判定します。GitHub Action は、プルリクエストに付けた 1 つのコメントを実行のたびに書き換えられます（[docs/ci.md](docs/ci.md)）。
 
 ![Xcode のエディタで、Price.swift の 2 行目に生き残ったミュータントが警告として表示されている](docs/images/xcode-warnings.png)
 
@@ -199,14 +204,14 @@ Swift のミューテーションテストツールとしては [Muter](https://
 - 「新しい抜けを増やしていないか」を判定する CI 向けのゲート（`--baseline-report`）、承認した等価なミュータントのファイル、コーディングエージェント向けのレポートがあります。
 - コンパイルできないミュータントを取り除いてビルドし直します。アプリをホストにしたテストでも、複数の iOS シミュレータでミュータントを同時に実行できます（`--workers`）。Muter 17 がミュータントを並列に実行するのは、Swift Package Manager のプロジェクトだけです。
 
-実績の長いツールを使いたい場合、UI テスト・tvOS・watchOS が必要な場合、テストを `xcodebuild` 以外で起動している場合は、Muter のほうが向いています。この比較のために Muter を実行してはいないので、速さの比較はありません。詳細と根拠は [docs/comparison.md](docs/comparison.md) にあります。
+実績の長いツールを使いたい場合、UI テスト・tvOS・watchOS が必要な場合、テストを `xcodebuild` と `swift test` 以外で起動している場合は、Muter のほうが向いています。この比較のために Muter を実行してはいないので、速さの比較はありません。詳細と根拠は [docs/comparison.md](docs/comparison.md) にあります。
 
 ## 文書
 
 | ページ | 内容 |
 |---|---|
 | [Getting started](docs/getting-started.md) | 最初の実行、レポートの読み方、抜けの埋め方 |
-| [Usage reference](docs/usage.md) | すべてのサブコマンド（`run`・`init`・`accept`・`clean`・`list`・`instrument`）とすべてのオプション、用語集、設定ファイルの項目 |
+| [Usage reference](docs/usage.md) | すべてのサブコマンド（`run`・`merge`・`init`・`accept`・`clean`・`list`・`show`・`apply`・`instrument`）とすべてのオプション、用語集、設定ファイルの項目 |
 | [Limitations](docs/limitations.md) | 対応していないこと、まだ確認できていないこと、既知の問題 |
 | [Reports](docs/reports.md) | 結果の種類、スコア、レポートの形式、警告、ゲートと終了コード |
 | [Configuration](docs/configuration.md) | 設定ファイル（`xcmutate.yml`）、どのファイルを書き換えるか、無効化コメント |
