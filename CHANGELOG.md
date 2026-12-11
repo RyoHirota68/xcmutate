@@ -6,6 +6,10 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Added
+
+- The text, Markdown and JSON reports sum up the results per declaration: the functions, initializers, accessors and properties that have Survived mutants, those whose reached mutants were none of them detected first ("pseudo-tested", as Descartes calls them: the tests run the code and check nothing that the mutants change), then those partly detected. Overloads stay apart. When not every mutant of a declaration was run (`--since`, `--only`, `--max-mutants`, an interrupted run), the reports say so; the JSON report has the new fields `declarations` and `declarationsIncomplete` and keeps `version` 2. docs/reports.md describes the list. Closes #18.
+
 ### Changed
 
 - The `github` report (the action's annotations) writes one warning per line instead of one per mutant, so that the ten that GitHub shows cover ten places. The warning says how many more undetected mutants its line has, and the notice counts the mutants and lines that were left out. The order is new in both the `github` and the `markdown` report: Survived before NotReached as before, then the operators whose survivors were less often equivalent in the measurement of docs/operators.md, then file, line and column, instead of the order in which the mutants finished. When a run has mutants that could not be run, the notice no longer says that GitHub shows 9 per step. Closes #20.

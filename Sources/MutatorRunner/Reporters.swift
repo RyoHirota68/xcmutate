@@ -8,7 +8,7 @@ public struct JSONReport: Encodable {
     public init(report: RunReport) { self.report = report }
 
     enum CodingKeys: String, CodingKey {
-        case version, keyVersion, tool, startedAt, finishedAt, commit, scope, score, reachedScore, unevaluatedCount, counts, fileScores, root, files, skippedFiles,
+        case version, keyVersion, tool, startedAt, finishedAt, commit, scope, score, reachedScore, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
              excluded, baseline, durations, testSelection, acceptance, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, sampling, pendingKeys, resumedCount, reuse,
              results, ignored, ignoredByReason, warnings
     }
@@ -28,6 +28,8 @@ public struct JSONReport: Encodable {
         try c.encode(report.unevaluatedCount, forKey: .unevaluatedCount)
         try c.encode(report.counts, forKey: .counts)
         try c.encode(report.fileScores, forKey: .fileScores)
+        try c.encode(report.declarationSummaries, forKey: .declarations)
+        try c.encode(report.declarationsIncomplete, forKey: .declarationsIncomplete)
         try c.encode(report.excluded, forKey: .excluded)
         try c.encode(report.interrupted, forKey: .interrupted)
         try c.encodeIfPresent(report.timeLimitReached, forKey: .timeLimitReached)
@@ -339,6 +341,7 @@ public enum TextReport {
             }
         }
 
+        out.append(contentsOf: DeclarationText.lines(report))
         let survivors = report.results.filter { $0.status.isUndetected }
         if !survivors.isEmpty {
             out.append("")
@@ -364,6 +367,43 @@ public enum TextReport {
             for w in report.warnings { out.append("  [\(w.kind)] \(ReportText.warning(w))") }
         }
         return out.joined(separator: "\n")
+    }
+}
+
+/// The section on declarations whose mutants the tests reach but do not detect, for the text and Markdown reports.
+enum DeclarationText {
+    static let maxListed = 20
+
+    static func caveat(_ report: RunReport) -> String {
+        "Only the mutants of this run count\(report.declarationsIncomplete ? " (not all mutants of these declarations were run: \(report.scope == "diff" ? "changed lines only" : report.scope == "only" ? "--only" : report.sampling != nil ? "a sample" : "the run was cut short"))" : ""), and only the operators that were on: another mutant could still be detected."
+    }
+
+    static func counts(_ d: RunReport.DeclarationSummary) -> String {
+        var parts = ["\(d.survived) survived"]
+        if d.detected > 0 { parts.append("\(d.detected) detected") }
+        if d.notReached > 0 { parts.append("\(d.notReached) not reached") }
+        if d.notEvaluated > 0 { parts.append("\(d.notEvaluated) not evaluated") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// For the text report: empty when no declaration has a survivor.
+    static func lines(_ report: RunReport) -> [String] {
+        let all = report.declarationSummaries
+        guard !all.isEmpty else { return [] }
+        var out: [String] = []
+        for (kind, heading) in [("pseudoTested", "Reached, none detected (pseudo-tested): the tests run these and check nothing that the mutants change"),
+                                ("partiallyTested", "Reached, partly detected")] {
+            let list = all.filter { $0.kind == kind }
+            guard !list.isEmpty else { continue }
+            out.append("")
+            out.append("\(heading):")
+            for d in list.prefix(maxListed) {
+                out.append("  \(d.file):\(d.lines.start) \(d.declaration) (\(counts(d)))")
+            }
+            if list.count > maxListed { out.append("  … \(list.count - maxListed) more (see the JSON report)") }
+        }
+        out.append("  \(caveat(report))")
+        return out
     }
 }
 
@@ -576,6 +616,21 @@ public enum MarkdownReport {
             for f in scores {
                 out.append("| `\(cell(f.file))` | \(ReportText.percent(f.score)) | \(ReportText.percent(f.reachedScore)) | \(f.detected) | \(f.survived) | \(f.notReached) |")
             }
+        }
+
+        let declarations = report.declarationSummaries
+        if !declarations.isEmpty {
+            out.append("")
+            out.append("### Per declaration")
+            out.append("")
+            out.append("Declarations with survivors. **Pseudo-tested**: the tests reach the declaration, and none of its mutants was detected. \(DeclarationText.caveat(report))")
+            out.append("")
+            out.append("| Declaration | Location | Tested | Survived | Detected | Not reached | Not evaluated |")
+            out.append("|---|---|---|---|---|---|---|")
+            for d in declarations.prefix(DeclarationText.maxListed * 2) {
+                out.append("| `\(cell(d.declaration))` | `\(cell(d.file)):\(d.lines.start)` | \(d.kind == "pseudoTested" ? "**pseudo-tested**" : "partly") | \(d.survived) | \(d.detected) | \(d.notReached) | \(d.notEvaluated) |")
+            }
+            if declarations.count > DeclarationText.maxListed * 2 { out.append("\n… \(declarations.count - DeclarationText.maxListed * 2) more (see the JSON report)") }
         }
 
         let survivors = UndetectedOrder.lines(report.results).flatMap { $0 }

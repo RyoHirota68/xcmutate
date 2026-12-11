@@ -46,20 +46,33 @@ Text is read for three other things:
 
 | Format | Default destination | Content |
 |--------|---------------------|---------|
-| `text` (default) | stdout; stderr when another format uses stdout | Counts, both scores, duration, score per file, excluded files, the list of gaps (Survived / NotReached) with location, change and stable key, warnings |
+| `text` (default) | stdout; stderr when another format uses stdout | Counts, both scores, duration, score per file, excluded files, the [declarations with survivors](#declarations-with-survivors), the list of gaps (Survived / NotReached) with location, change and stable key, warnings |
 | `json` | `<work-dir>/report/mutation.json` (`--json-output <path>` also sets it) | Every mutant and result. Report version 2. See below |
 | `agent` | stdout | JSON for AI agents, version 5. See [agent-integration.md](agent-integration.md) |
 | `xcode` | stdout | `<absolute path>:<line>:<column>: warning: mutant survived: …`, which Xcode shows as warnings when the tool is called from a Run Script build phase. Nothing is written when no mutant is undetected: a line that Xcode reads as a warning needs a file and a line |
 | `github` | stdout | Workflow commands for GitHub Actions: one `::warning file=…,line=…,col=…,title=…::…` per line with undetected mutants, which GitHub shows on the line in a pull request. At most ten, the number that GitHub shows per step; a `::notice` says how many mutants and lines were left out. A line with several undetected mutants gets one warning, which says how many more the line has. Survived comes before NotReached; then the operators whose survivors were less often equivalent in the measurement of [operators.md](operators.md#the-rule) (`try-optional-nil` and `condition-removal` last, then `boundary`, `side-effect-removal` and the others measured); then file and line. The `markdown` report lists every undetected mutant in this order, a line's mutants together. When no mutant is undetected (and the run was not cut short), one `::notice` says so and how many were detected. Paths are relative to `GITHUB_WORKSPACE`. Use `--report github:-` beside the other formats ([ci.md](ci.md)) |
-| `markdown` | `<work-dir>/report/mutation.md` | Tables of counts, scores and files, up to 100 gaps, warnings. For a GitHub job summary: `--report markdown:$GITHUB_STEP_SUMMARY` (an existing file is appended to) |
+| `markdown` | `<work-dir>/report/mutation.md` | Tables of counts, scores and files, up to 40 [declarations with survivors](#declarations-with-survivors), up to 100 gaps, warnings. For a GitHub job summary: `--report markdown:$GITHUB_STEP_SUMMARY` (an existing file is appended to) |
 | `stryker` | `<work-dir>/report/mutation-stryker.json` | The JSON schema of [mutation-testing-elements](https://github.com/stryker-mutator/mutation-testing-elements) (`schemaVersion` 2), for viewers and dashboards that read it |
 | `html` | `<work-dir>/report/mutation.html` | One HTML file that embeds the `stryker` JSON and shows it with the mutation-testing-elements web component. The component is loaded from a CDN (`https://www.unpkg.com/mutation-testing-elements` at a fixed version, checked with Subresource Integrity), so opening the file needs network access |
 
 Reports are written even when a gate fails, the run is interrupted or `--time-limit` is reached.
 
+### Declarations with survivors
+
+The `text`, `markdown` and `json` reports also sum up the results per declaration (function, initializer, accessor, subscript, property): every declaration with at least one Survived mutant, in two kinds.
+
+- **Pseudo-tested**: the tests reach the declaration, and none of its mutants was detected. The tests run this code and check nothing that the mutants change, which is often a missing assertion on a return value or a side effect. [Descartes](https://github.com/STAMP-project/pitest-descartes), an engine of PIT for Java, uses the same name.
+- **Partly detected**: some of its mutants were detected and some survived.
+
+These come first, then by the number of survivors. Each entry also counts the NotReached mutants (code of the declaration that no test runs) and those without a verdict (CompileError, RunnerError, NotActivated). Accepted mutants are left out, and Crash and Timeout count as detected, as in the scores.
+
+Only the mutants of the run count. With `--since`, `--only`, `--max-mutants` or a run that was cut short, a mutant of the declaration that was not run could be detected; the reports say so beside the list, and the JSON report has `declarationsIncomplete: true`. A run with every mutant still covers only the operators that were on.
+
+Declarations are told apart by file, name and line range, so overloads (`f(_ x: Int)` and `f(_ x: String)`, both named `f(_:)`) stay apart. Two declarations of the same name that start and end on the same lines are counted as one.
+
 ### The JSON report
 
-Top-level fields: `version`, `tool` (name and version), `startedAt` / `finishedAt`, `commit` (`sha`, and `dirty` for uncommitted changes), `root`, `scope`, `score`, `reachedScore`, `counts` per result kind, `durations`, `baseline`, `fileScores`, `files`, `results`, `ignored` (candidates that were not made into mutants) and `ignoredByReason`, `excluded` (files left out: `counts` per reason and `files`), `skippedFiles`, `testSelection`, `warnings`, and `interrupted`, `pendingKeys`, `resumedCount` for interrupted or resumed runs; `reuse` with `--reuse`; `acceptance` appears when accepted mutants are involved; `settings` when the config file gave run options or a default was used.
+Top-level fields: `version`, `tool` (name and version), `startedAt` / `finishedAt`, `commit` (`sha`, and `dirty` for uncommitted changes), `root`, `scope`, `score`, `reachedScore`, `counts` per result kind, `durations`, `baseline`, `fileScores`, `declarations` and `declarationsIncomplete` ([above](#declarations-with-survivors); each entry has `file`, `declaration`, `lines`, `kind` `pseudoTested` or `partiallyTested`, and the counts `survived`, `detected`, `notReached`, `notEvaluated`), `files`, `results`, `ignored` (candidates that were not made into mutants) and `ignoredByReason`, `excluded` (files left out: `counts` per reason and `files`), `skippedFiles`, `testSelection`, `warnings`, and `interrupted`, `pendingKeys`, `resumedCount` for interrupted or resumed runs; `reuse` with `--reuse`; `acceptance` appears when accepted mutants are involved; `settings` when the config file gave run options or a default was used.
 
 `settings` records where the run options came from ([usage.md](usage.md#run-options-in-the-config-file-run-and-profiles)):
 
