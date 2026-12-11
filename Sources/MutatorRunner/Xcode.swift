@@ -51,8 +51,20 @@ struct Xcode {
     /// two invocations must not share it.
     var testDerivedDataName = "TestDerivedData"
 
-    /// `--runner swiftpm`: SwiftPM's build directory (`--scratch-path`), inside the DerivedData of the work directory.
-    var scratchPath: URL { derivedData.appendingPathComponent("SwiftPM") }
+    /// `--runner swiftpm`: the name of SwiftPM's build directory in the DerivedData of the work directory. Every worker
+    /// has one of its own, since SwiftPM locks its build directory while `swift test` runs; the build is made in
+    /// `SwiftPM`, and the other workers test from clones of it (`cloneScratchPath(from:)`).
+    var scratchName = "SwiftPM"
+    /// `--runner swiftpm`: SwiftPM's build directory (`--scratch-path`).
+    var scratchPath: URL { derivedData.appendingPathComponent(scratchName) }
+
+    /// `--runner swiftpm`: makes this worker's build directory a copy of `source`'s, as an APFS clone (no data is copied).
+    func cloneScratchPath(from source: Xcode) throws {
+        guard scratchPath != source.scratchPath else { return }
+        try? FileManager.default.removeItem(at: scratchPath)
+        let result = try Subprocess.capture(["/bin/cp", "-cR", source.scratchPath.path, scratchPath.path], timeout: 600)
+        guard result.status == 0 else { throw RunError.stage("workers", "the build directory could not be copied for a worker: \(result.output)", log: nil) }
+    }
 
     func buildForTesting(resultBundle: URL, log: URL) throws -> ProcessOutcome {
         try? FileManager.default.removeItem(at: resultBundle)

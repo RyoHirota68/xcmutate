@@ -220,7 +220,8 @@ xcmutate run --package . --runner swiftpm
 - A test process that dies is a Crash: SwiftPM writes `error: Process '…' exited with unexpected signal code <n>`, which names the XCTest test, and for Swift Testing the test that started and never ended. A failure's message is taken from the log (`XCTAssertEqual failed: …`, `Expectation failed: …`).
 - Only the limit of the whole run applies to a mutant (`--timeout-factor`, `--timeout-constant`): the limits until the first test and for one test need the lines that `xcodebuild` writes per test. After a timeout the test processes of the run are stopped as well.
 - `--only-testing` and `--skip-testing` take the identifiers of `xcodebuild` (`Target`, `Target/Suite`, `Target/Suite/test()`) and become `swift test --filter` and `--skip` patterns (`^Target\.Suite/test(\(|$)`), for XCTest and Swift Testing alike.
-- Not yet: `--shared-process`, `--select-tests`, `--workers`, test plans, `--confirm-kills restore` and `--package-cache` (refused with exit code 64). Linux: the code that the tool embeds builds and runs there, but the tool itself runs on macOS only ([limitations.md](limitations.md)).
+- `--workers <n>` runs that many `swift test` side by side on this Mac. SwiftPM locks its build directory while it tests, so every worker but the first tests from an APFS clone of the build (`DerivedData/SwiftPM-w<n>`, which takes no space until it changes). As with several workers on one Mac under `xcodebuild`, a mutant that is detected while they run side by side is run again alone at the end.
+- Not yet: `--shared-process`, `--select-tests`, test plans, `--confirm-kills restore` and `--package-cache` (refused with exit code 64). Linux: the code that the tool embeds builds and runs there, but the tool itself runs on macOS only ([limitations.md](limitations.md)).
 
 `scripts/verify-swiftpm-runner.sh` compares the two runners on `Fixtures/LogicKit` and checks each kind of result.
 
