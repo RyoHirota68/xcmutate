@@ -17,7 +17,7 @@ struct XCMutate: ParsableCommand {
         Documentation: \(Documentation.url)/getting-started.md
         """,
         version: ToolInfo.version,
-        subcommands: [Run.self, List.self, Show.self, Apply.self, InitCommand.self, Accept.self, Clean.self, AgentGuideCommand.self, Instrument.self]
+        subcommands: [Run.self, Merge.self, List.self, Show.self, Apply.self, InitCommand.self, Accept.self, Clean.self, AgentGuideCommand.self, Instrument.self]
     )
 
     /// As the default `main`, except for an error that a command raises while it runs (a file that does not exist,
@@ -843,6 +843,9 @@ struct LimitOptions: ParsableArguments {
 
     @Flag(help: "Continue the earlier run in the same work directory: only the mutants without a result are run. Refused if the sources, the options or the tool version changed.")
     var resume = false
+
+    @Option(help: "Run only share k of n of the mutants, as k/n (1/4 … 4/4), for one job of a CI matrix. The share of a mutant depends on its stable key alone, so every machine splits the same sources the same way; the split comes after --only and --max-mutants. `\(ToolInfo.name) merge` combines the JSON reports of the shards and checks the gates; a run with --shard takes no gate.")
+    var shard: String?
 }
 
 /// `run`: the options under the heading "Work directory and other" of its help.
@@ -963,6 +966,7 @@ struct Run: ParsableCommand {
     var maxMutants: Int? { limits.maxMutants }
     var timeLimit: String? { limits.timeLimit }
     var resume: Bool { limits.resume }
+    var shard: (index: Int, count: Int)? { limits.shard.flatMap(ShardAssignment.parse) }
 
     @OptionGroup(title: "Work directory and other") var other: OtherOptions
     var workDir: String? { other.workDir }
@@ -1002,6 +1006,13 @@ struct Run: ParsableCommand {
         }
         if let failUnder, !(0...100).contains(failUnder) { throw ValidationError("--fail-under takes a percentage between 0 and 100.") }
         if let maxMutants, maxMutants < 1 { throw ValidationError("--max-mutants takes a number of 1 or more.") }
+        if let text = limits.shard {
+            guard ShardAssignment.parse(text) != nil else { throw ValidationError("--shard takes k/n with 1 <= k <= n (for example 2/4), got \(text).") }
+            // The gate of one shard says nothing about the run: it is checked over all shards by merge
+            if failOnSurvived || failUnder != nil || baselineReport != nil || reports.stopWhenGateDecided {
+                throw ValidationError("--shard takes no gate (--fail-on-survived, --fail-under, --baseline-report, --stop-when-gate-decided; also from a profile of the config file): one shard's score says nothing about the run. Give the gates to `\(ToolInfo.name) merge`, which combines the reports of all shards.")
+            }
+        }
         if let days = cleanUnusedAfter, days < 0 { throw ValidationError("--clean-unused-after takes a number of days, 0 or more (0: never remove).") }
         if let timeLimit, TimeLimit.parse(timeLimit) == nil { throw ValidationError("--time-limit takes a duration such as 90s, 45m, 2h or 1h30m (a bare number is seconds), got \(timeLimit).") }
     }
@@ -1020,6 +1031,10 @@ struct Run: ParsableCommand {
 
     /// Which format goes where. A nil path means standard output (text goes to standard error when another format uses standard output).
     func reportOutputs(workURL: URL, cwd: URL) throws -> [(format: String, path: URL?)] {
+        try Self.reportOutputs(reporter: reporter, report: report, jsonOutput: jsonOutput, workURL: workURL, cwd: cwd)
+    }
+
+    static func reportOutputs(reporter: [String], report: [String], jsonOutput: String?, workURL: URL, cwd: URL) throws -> [(format: String, path: URL?)] {
         var outputs: [(format: String, path: URL?)] = []
         for name in reporter {
             guard Self.formats.contains(name) else { throw ValidationError("Unknown reporter: \(name) (known: \(Self.formats.joined(separator: ", ")))") }
@@ -1314,6 +1329,7 @@ struct Run: ParsableCommand {
         config.recheckSurvivors = selectTests.narrowsByReach && (recheckSurvivors ?? true)
         config.filesWereGiven = !files.isEmpty
         config.maxMutants = maxMutants
+        config.shard = shard
         config.timeLimit = timeLimit.flatMap(TimeLimit.parse)
         config.timeLimitText = timeLimit
         config.additionalDestinations = Array(destination.dropFirst())
@@ -1321,27 +1337,9 @@ struct Run: ParsableCommand {
         config.initialWarnings = initialWarnings
         config.excluded = excluded
         config.fingerprintIgnoredPaths = Set(outputs.compactMap { $0.path }.flatMap { [$0.standardizedFileURL.path, Paths.canonical($0)] })
-        config.fingerprintParts = ["since=\(since ?? "")", "files=\(targetFiles.joined(separator: ","))", "maxRebuilds=\(maxRebuilds)"]
+        config.fingerprintParts = ["since=\(since ?? "")", "files=\(targetFiles.joined(separator: ","))", "maxRebuilds=\(maxRebuilds)", "shard=\(limits.shard ?? "")"]
 
-        var gate = Gate(failUnder: failUnder, failOnSurvived: failOnSurvived)
-        var earlierCommit: String?
-        if let baselineReport {
-            let url = URL(fileURLWithPath: baselineReport, relativeTo: cwd)
-            guard let data = FileManager.default.contents(atPath: url.path) else { throw ValidationError("--baseline-report: cannot read \(url.path)") }
-            do {
-                let earlier = try Gate.earlierReport(data)
-                // Mutants whose state the earlier report does not know (not run because that run was interrupted, or
-                // without a verdict) are not new gaps
-                gate.earlierUndetected = earlier.undetected.union(earlier.unknown)
-                gate.earlierFiles = earlier.files
-                earlierCommit = earlier.commit
-                if !earlier.unknown.isEmpty {
-                    warn("--baseline-report \(url.path): \(earlier.interrupted ? "that run was interrupted; " : "")the report does not know the state of \(earlier.unknown.count) mutants (not run, left out of a sample, RunnerError or NotActivated). They are not counted as new undetected mutants; a complete earlier report gives a stricter gate.")
-                }
-            } catch {
-                throw ValidationError("--baseline-report \(url.path): \(error)")
-            }
-        }
+        let (gate, earlierCommit) = try Self.gate(failUnder: failUnder, failOnSurvived: failOnSurvived, baselineReport: baselineReport, cwd: cwd)
 
         if reports.stopWhenGateDecided { config.stopWhenGateDecided = gate }
         InterruptHandler.install()
@@ -1364,6 +1362,39 @@ struct Run: ParsableCommand {
             throw ExitCode(error.isBaselineFailure ? ExitCodes.baselineFailed : ExitCodes.infrastructure)
         }
 
+        try Self.finish(runReport, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL)
+    }
+}
+
+extension Run {
+    /// The gates of `run` and `merge`, with the earlier report of `--baseline-report` read, and the commit of that report.
+    static func gate(failUnder: Double?, failOnSurvived: Bool, baselineReport: String?, cwd: URL) throws -> (Gate, String?) {
+        var gate = Gate(failUnder: failUnder, failOnSurvived: failOnSurvived)
+        var earlierCommit: String?
+        if let baselineReport {
+            let url = URL(fileURLWithPath: baselineReport, relativeTo: cwd)
+            guard let data = FileManager.default.contents(atPath: url.path) else { throw ValidationError("--baseline-report: cannot read \(url.path)") }
+            do {
+                let earlier = try Gate.earlierReport(data)
+                // Mutants whose state the earlier report does not know (not run because that run was interrupted, or
+                // without a verdict) are not new gaps
+                gate.earlierUndetected = earlier.undetected.union(earlier.unknown)
+                gate.earlierFiles = earlier.files
+                earlierCommit = earlier.commit
+                if !earlier.unknown.isEmpty {
+                    warn("--baseline-report \(url.path): \(earlier.interrupted ? "that run was interrupted; " : "")the report does not know the state of \(earlier.unknown.count) mutants (not run, left out of a sample, RunnerError or NotActivated). They are not counted as new undetected mutants; a complete earlier report gives a stricter gate.")
+                }
+            } catch {
+                throw ValidationError("--baseline-report \(url.path): \(error)")
+            }
+        }
+
+        return (gate, earlierCommit)
+    }
+
+    /// Writes the reports and ends with the exit code of the gates: the end of `run` and of `merge`.
+    static func finish(_ runReport: RunReport, outputs: [(format: String, path: URL?)], gate: Gate, earlierCommit: String?, rootURL: URL) throws {
+        var gate = gate
         // Reports (several formats can be output at once)
         let stdoutTaken = outputs.contains { $0.path == nil && $0.format != "text" }
         var written: [String] = []
@@ -1449,6 +1480,77 @@ struct Run: ParsableCommand {
             FileHandle.standardError.write(Data("\(ToolInfo.name): \(gate.isRequested ? "gate failed: " : "")\(failure.message)\n".utf8))
         }
         if let first = failures.first { throw ExitCode(first.exitCode) }
+    }
+}
+
+/// `xcmutate merge`: the JSON reports of the shards of a run (`run --shard k/n`) as one report, with the gates.
+struct Merge: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Combine the JSON reports of the shards of a run (run --shard) into one report, and check the gates over all of them.",
+        discussion: """
+        Give the JSON report of every shard. They must be the n shards of the same split: every index once, the same \
+        sources, options and tool version. A shard that is missing or given twice, or a report of other sources, is an \
+        error (exit code 2), so that missing work cannot pass a gate. Reports and exit codes are those of run.
+
+        Example (after four jobs of a matrix ran run --shard 1/4 … 4/4 --report json:shard-<k>.json):
+          \(ToolInfo.name) merge shard-1.json shard-2.json shard-3.json shard-4.json \\
+            --report markdown:mutation.md --report json:mutation.json --fail-under 80
+        """)
+
+    @Argument(help: "The JSON reports of the shards.")
+    var reports: [String]
+
+    @Option(help: "Report format (repeatable): text (the default), json, agent, markdown, html, stryker, xcode, github. agent, xcode and github print to standard output (text then goes to standard error); the others write a file under ./report/ unless --report gives a path.")
+    var reporter: [String] = ["text"]
+
+    @Option(help: "Write a report to a path, as <format>:<path> (repeatable; '-' is standard output).")
+    var report: [String] = []
+
+    @Flag(help: "Exit with status 3 if any mutant was not detected (Survived or NotReached; accepted mutants do not count).")
+    var failOnSurvived = false
+
+    @Option(help: "Exit with status 4 if the mutation score in percent is below this value.")
+    var failUnder: Double?
+
+    @Option(name: [.customLong("baseline-report"), .customLong("baseline")],
+            help: "JSON report of an earlier run. Exit with status 5 if a mutant is undetected now and was not undetected then.")
+    var baselineReport: String?
+
+    @Option(help: "The root of the run, for --baseline-report (git is asked there whether a file existed at the earlier report's commit). Default: the root that the reports name.")
+    var root: String?
+
+    func validate() throws {
+        if reports.isEmpty { throw ValidationError("Give the JSON reports of the shards.") }
+        if let failUnder, !(0...100).contains(failUnder) { throw ValidationError("--fail-under takes a percentage between 0 and 100.") }
+    }
+
+    func run() throws {
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        var inputs: [(name: String, report: RunReport)] = []
+        for path in reports {
+            let url = URL(fileURLWithPath: path, relativeTo: cwd)
+            guard let data = FileManager.default.contents(atPath: url.path) else { throw ValidationError("\(path): cannot be read") }
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if let scheme = json?["keyVersion"] as? Int, scheme != MutantKeyScheme.version {
+                throw ValidationError("\(path): written with stable keys of scheme \(scheme), and this version uses scheme \(MutantKeyScheme.version). Merge the reports with the version of \(ToolInfo.name) that wrote them.")
+            }
+            do {
+                inputs.append((path, try JSONDecoder().decode(RunReport.self, from: data)))
+            } catch {
+                throw ValidationError("\(path): not a JSON report of \(ToolInfo.name) (\(error))")
+            }
+        }
+        let merged: RunReport
+        do {
+            merged = try ShardMerge.merge(inputs)
+        } catch let error as ShardMerge.MergeError {
+            FileHandle.standardError.write(Data("\(ToolInfo.name): merge: \(error)\n".utf8))
+            throw ExitCode(ExitCodes.infrastructure)
+        }
+        let outputs = try Run.reportOutputs(reporter: reporter, report: report, jsonOutput: nil, workURL: cwd, cwd: cwd)
+        let (gate, earlierCommit) = try Run.gate(failUnder: failUnder, failOnSurvived: failOnSurvived, baselineReport: baselineReport, cwd: cwd)
+        let rootURL = root.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL } ?? URL(fileURLWithPath: merged.root)
+        try Run.finish(merged, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL)
     }
 }
 

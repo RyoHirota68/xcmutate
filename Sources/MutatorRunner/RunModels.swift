@@ -360,6 +360,23 @@ public struct RunReport: Codable, Sendable {
     }
     /// `--max-mutants`: present when fewer mutants were examined than the selection holds.
     public var sampling: Sampling?
+    /// `--shard k/n`: this run's share of the mutants. Absent in a run without it and in a merged report.
+    public var shard: Shard?
+    /// `merge`: the number of shards that this report combines. Absent otherwise.
+    public var mergedShards: Int?
+
+    /// `--shard k/n`: which share of the mutants a run examined.
+    public struct Shard: Codable, Sendable, Equatable {
+        /// k, from 1.
+        public var index: Int
+        /// n.
+        public var count: Int
+        /// The number of mutants of the selection before it was split (after `--only` and `--max-mutants`).
+        public var candidates: Int
+        /// SHA-256 of the sorted keys of those mutants, one per line: `merge` checks that the shards together hold
+        /// exactly these mutants.
+        public var candidatesDigest: String
+    }
     /// Stable keys of the mutants not run because of the interrupt or the time limit.
     public var pendingKeys: [String] = []
     /// Number of results carried over from the previous record with `--resume`.
@@ -620,6 +637,29 @@ public struct RunReport: Codable, Sendable {
         let unknownKeys = warnings.filter { $0.kind == "unknownKey" }.count
         if unknownKeys > 0 { lines.append("\(unknownKeys) keys given with --only name no mutant") }
         return lines
+    }
+}
+
+/// `--shard k/n`: which share a mutant belongs to.
+public enum ShardAssignment {
+    /// The share (0 ..< count) of a key: the first eight bytes of the SHA-256 of the key, read as a big-endian unsigned
+    /// integer, modulo `count`. It depends on the key alone, so every machine splits the same sources the same way.
+    public static func share(of key: String, count: Int) -> Int {
+        let digest = Array(SHA256.hash(data: Data(key.utf8)))
+        let value = digest.prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+        return Int(value % UInt64(max(count, 1)))
+    }
+
+    /// SHA-256 (hex) of the keys sorted and joined with line breaks.
+    public static func digest(_ keys: [String]) -> String {
+        SHA256.hash(data: Data(keys.sorted().joined(separator: "\n").utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Parses `k/n` (1 <= k <= n).
+    public static func parse(_ text: String) -> (index: Int, count: Int)? {
+        let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, let index = Int(parts[0]), let count = Int(parts[1]), count >= 1, index >= 1, index <= count else { return nil }
+        return (index, count)
     }
 }
 
