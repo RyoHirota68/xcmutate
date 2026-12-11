@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 /// The results of a `swift test` run (`--runner swiftpm`) as the `TestSummary` that the verdicts read.
 ///
@@ -59,16 +62,24 @@ enum SwiftPMResults {
     /// Tests named by SwiftPM's lines for a test process that died, and whether there was such a line.
     static func crashes(inLog log: String) -> (crashed: Bool, xctests: [String], swiftTesting: [String]) {
         var crashed = false
+        var testingCrashed = false
         var xctests: [String] = []
         for line in log.split(separator: "\n") where line.contains("error: Process '") && line.contains("signal") {
             crashed = true
-            if let range = line.range(of: "-XCTest ") {
-                let name = line[range.upperBound...].split(separator: " ").first.map(String.init) ?? ""
-                if let slash = name.firstIndex(of: "/") {
-                    let suite = name[..<slash].split(separator: ".").last.map(String.init) ?? ""
-                    let test = String(name[name.index(after: slash)...])
-                    xctests.append("\(suite)/\(test)\(test.hasSuffix(")") ? "" : "()")")
-                }
+            guard let open = line.range(of: "error: Process '"), let close = line[open.upperBound...].range(of: "' ") else { continue }
+            let command = line[open.upperBound..<close.lowerBound]
+            // Swift Testing's process: `swiftpm-testing-helper … --testing-library swift-testing` (macOS), or the test
+            // bundle with `--testing-library swift-testing` (Linux)
+            if command.contains("swift-testing") { testingCrashed = true; continue }
+            // An XCTest process names its test: `xctest -XCTest Module.Suite/test <bundle>` (macOS),
+            // `<bundle> Module.Suite/test` (Linux)
+            let words = command.split(separator: " ")
+            let name = words.firstIndex(of: "-XCTest").flatMap { $0 + 1 < words.count ? words[$0 + 1] : nil }
+                ?? words.last { $0.contains("/") && !$0.hasPrefix("/") && $0.contains(".") }
+            if let name, let slash = name.firstIndex(of: "/") {
+                let suite = name[..<slash].split(separator: ".").last.map(String.init) ?? ""
+                let test = String(name[name.index(after: slash)...])
+                xctests.append("\(suite)/\(test)\(test.hasSuffix(")") ? "" : "()")")
             }
         }
         // Swift Testing: started and never passed or failed
@@ -81,7 +92,9 @@ enum SwiftPMResults {
                 open.removeAll { $0 == ended }
             }
         }
-        return (crashed, xctests, crashed ? open : [])
+        // Only Swift Testing's own crash says that its open test crashed: when an XCTest process dies, Swift Testing
+        // may be running side by side
+        return (crashed, xctests, testingCrashed ? open : [])
     }
 
     private static func endedSwiftTestingTest(_ line: Substring) -> String? {
@@ -109,6 +122,13 @@ enum SwiftPMResults {
                     let id = "\(suite)/\(parts[1])()"
                     if xctest[id] == nil { xctest[id] = String(line[close.upperBound...]) }
                 }
+            } else if let start = line.range(of: ": error: "), let close = line[start.upperBound...].range(of: " : "),
+                      case let name = line[start.upperBound..<close.lowerBound], !name.contains(" "), let dot = name.lastIndex(of: ".") {
+                // Linux: `<file>:<line>: error: Suite.test : <message> -`
+                let id = "\(name[..<dot])/\(name[name.index(after: dot)...])()"
+                var message = String(line[close.upperBound...]).trimmingCharacters(in: .whitespaces)
+                if message.hasSuffix(" -") { message.removeLast(2) }
+                if xctest[id] == nil { xctest[id] = message }
             } else if line.hasPrefix("\u{2718} Test "), let issue = line.range(of: " recorded an issue") {
                 let name = String(line.dropFirst("\u{2718} Test ".count)[..<issue.lowerBound])
                 let rest = line[issue.upperBound...]

@@ -127,7 +127,7 @@ public enum RunProfile {
             if let list = value as? [Any], let first = list.first(where: { $0 is NSNumber }) as? NSNumber { return quoteHint(name, first, url) }
             return ""
         }
-        let text = CFGetTypeID(number) == CFBooleanGetTypeID() ? (number.boolValue ? "true" : "false") : number.stringValue
+        let text = Platform.isBoolean(number) ? (number.boolValue ? "true" : "false") : number.stringValue
         return ConfigFile.format(of: url) == .json ? "; write it in quotes: \"\(name)\": \"\(text)\"" : "; write it in quotes: \(name): \"\(text)\""
     }
 
@@ -244,13 +244,13 @@ public enum RunProfile {
                 for item in list { result.arguments += arguments(key.option, key.isPath ? resolvedPath(item, configDirectory: url.deletingLastPathComponent()) : item) }
                 result.values[name] = list.joined(separator: ", ")
             case .flag:
-                guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                guard let number = value as? NSNumber, Platform.isBoolean(number) else {
                     throw Failure(description: "\(place) must be true or false")
                 }
                 if number.boolValue { result.arguments.append(key.option) }
                 result.values[name] = String(number.boolValue)
             case .number:
-                guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { throw Failure(description: "\(place) must be a number") }
+                guard let number = value as? NSNumber, !Platform.isBoolean(number) else { throw Failure(description: "\(place) must be a number") }
                 // Beyond what a Double holds exactly, `intValue` would be some other number
                 guard number.doubleValue.isFinite, abs(number.doubleValue) <= 9_007_199_254_740_991 else { throw Failure(description: "\(place): the number \(number) is out of range") }
                 let text = number.doubleValue == number.doubleValue.rounded() ? String(number.intValue) : number.stringValue
@@ -260,7 +260,7 @@ public enum RunProfile {
                 if let text = value as? String, text == "auto" {
                     result.arguments.append("--shared-process-auto")
                     result.values[name] = "auto"
-                } else if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+                } else if let number = value as? NSNumber, Platform.isBoolean(number) {
                     if number.boolValue { result.arguments.append("--shared-process") }
                     result.values[name] = String(number.boolValue)
                 } else {

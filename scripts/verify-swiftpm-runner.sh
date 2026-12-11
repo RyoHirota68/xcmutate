@@ -14,6 +14,12 @@
 # 4. LogicKit with --workers 3: the verdicts of one worker, and a build directory of its own for each worker.
 # 5. LogicKit with --select-tests reach with both runners: the same verdicts, the same tests that reach each
 #    mutant, and the same narrowed selections.
+# 6. --shared-process: LogicKit gives the verdicts of one process per mutant, in a shared process that the tool
+#    started itself; the cases of step 2 give the same kinds of result there.
+#
+# On Linux (no xcodebuild, no Python) only the steps that need neither run, and the verdicts are compared with the
+# counts that xcodebuild gives on macOS: LogicKit, the cases of step 2, --workers 3, and the refusal of
+# --shared-process and --select-tests reach, which are macOS only.
 #
 # Reports and logs go to .build/swiftpm-runner/.
 set -uo pipefail
@@ -29,14 +35,35 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 failures=0
 check() { if "$@"; then echo "  ok: $CHECK"; else echo "  FAILED: $CHECK"; failures=$((failures + 1)); fi; }
+# The processes whose command line holds a path, other than this script's own commands
+running() { ps -eo args | grep -F -- "$1" | grep -v -e "grep -F" -e "bash -c" -e "verify-swiftpm-runner" | wc -l | tr -d ' '; }
 
 copy() {   # copy <name>: a git repository with Fixtures/LogicKit
-  rsync -a --exclude .build "$REPO/Fixtures/LogicKit/" "$OUT/$1/"
+  mkdir -p "$OUT/$1"
+  cp -R "$REPO/Fixtures/LogicKit/." "$OUT/$1/"
+  rm -rf "$OUT/$1/.build"
   git -C "$OUT/$1" init -q
   git -C "$OUT/$1" add -A
   git -C "$OUT/$1" -c user.name=check -c user.email=check@example.invalid commit -q -m fixture
 }
 
+summary_line() { grep -m1 -E '^  (Killed|Crash|Timeout|Survived)' "$1"; }
+
+if [[ "$(uname)" == Linux ]]; then
+  echo "== Linux: LogicKit"
+  copy same
+  (cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" --report "text:$OUT/swiftpm.txt" >"$OUT/swiftpm.log" 2>&1)
+  CHECK="the counts of xcodebuild on macOS: Killed 18, Survived 5"
+  check bash -c "summary_line() { grep -m1 -E '^  (Killed|Crash|Timeout|Survived)' \"\$1\"; }; [ \"\$(summary_line '$OUT/swiftpm.txt')\" = '  Killed 18, Survived 5, Ignored 1' ]"
+  (cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --workers 3 --work-dir "$OUT/work-workers" --report "text:$OUT/workers.txt" >"$OUT/workers.log" 2>&1)
+  CHECK="--workers 3: the same counts, a clone of the build for each worker"
+  check bash -c "[ -d '$OUT/work-workers/DerivedData/SwiftPM-w2' ] && grep -q '^  Killed 18, Survived 5, Ignored 1' '$OUT/workers.txt'"
+  CHECK="--shared-process and --select-tests reach are refused (exit code 64)"
+  check bash -c "cd '$OUT/same' && ! '$BIN' run --package . --runner swiftpm --shared-process >/dev/null 2>&1; [ \$? -eq 0 ] && '$BIN' run --package . --runner swiftpm --select-tests reach 2>&1 | grep -q 'reach (macOS only)'"
+  LINUX=1
+fi
+
+if [[ -z "${LINUX:-}" ]]; then
 echo "== 1. LogicKit with xcodebuild and with swift test"
 copy same
 (cd "$OUT/same" && "$BIN" run --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
@@ -49,6 +76,8 @@ import json, sys
 a, b = ({r["mutant"]["key"]: r["status"] for r in json.load(open(p))["results"]} for p in sys.argv[1:3])
 sys.exit(0 if a == b and "Killed" in a.values() and "Survived" in a.values() else 1)
 PY
+
+fi
 
 echo "== 2. Each kind of result with swift test"
 copy kinds
@@ -104,6 +133,10 @@ git -C "$OUT/kinds" -c user.name=check -c user.email=check@example.invalid commi
 (cd "$OUT/kinds" && "$BIN" run --package . --runner swiftpm --work-dir "$OUT/work-kinds" --enable-operator arithmetic \
   --enable-operator compound-assignment --timeout-constant 15 --reporter json --json-output "$OUT/kinds.json" \
   Sources/LogicKit/Edge.swift >"$OUT/kinds.log" 2>&1)
+CHECK="no test process of the run is left after the timeout"
+left="$(running "$OUT/work-kinds/DerivedData/SwiftPM/")"
+check test "$left" = 0
+if [[ -z "${LINUX:-}" ]]; then
 status() { /usr/bin/python3 -c 'import json,sys; r=[x for x in json.load(open(sys.argv[1]))["results"] if x["mutant"]["start"]["line"]==int(sys.argv[2]) and x["mutant"]["operator"]==sys.argv[3]]; print(r[0]["status"] if r else "none")' "$OUT/kinds.json" "$1" "$2"; }
 CHECK="an XCTest test that crashes: Crash (ternary-swap of firstOrZero)"
 check test "$(status 3 ternary-swap)" = Crash
@@ -111,8 +144,6 @@ CHECK="a Swift Testing test that crashes: Crash (boundary of head)"
 check test "$(status 16 boundary)" = Crash
 CHECK="a loop that never ends: Timeout (compound-assignment of countUp)"
 check test "$(status 8 compound-assignment)" = Timeout
-CHECK="no test process of the run is left after the timeout"
-check bash -c "! pgrep -f '$OUT/work-kinds/DerivedData/SwiftPM/' >/dev/null"
 CHECK="String + String turned into -: CompileError, with the compiler's message, and one rebuild"
 compile_status="$(status 13 arithmetic)"
 check bash -c "[ '$compile_status' = CompileError ] && /usr/bin/python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d[\"durations\"][\"buildCount\"] == 2 and any(\"cannot be applied to two\" in (r.get(\"detail\") or \"\") for r in d[\"results\"]) else 1)' '$OUT/kinds.json'"
@@ -120,6 +151,13 @@ CHECK="a failing XCTest assertion: Killed, with its message (boundary of countUp
 killed_status="$(status 7 boundary)"
 check bash -c "[ '$killed_status' = Killed ] && grep -q 'XCTAssertEqual failed' '$OUT/kinds.json'"
 
+fi
+if [[ -n "${LINUX:-}" ]]; then
+  CHECK="the cases with swift test: Killed 2, Crash 3, Timeout 1, CompileError 1 (as on macOS)"
+  check bash -c "grep -q '\"Crash\" : 3' '$OUT/kinds.json' && grep -q '\"Killed\" : 2' '$OUT/kinds.json' && grep -q '\"Timeout\" : 1' '$OUT/kinds.json' && grep -q '\"CompileError\" : 1' '$OUT/kinds.json'"
+fi
+
+if [[ -z "${LINUX:-}" ]]; then
 echo "== 3. --only-testing and --skip-testing"
 for option in only skip; do
   (cd "$OUT/same" && "$BIN" run --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
@@ -154,6 +192,27 @@ def facts(path):
 a, b = facts(sys.argv[1]), facts(sys.argv[2])
 sys.exit(0 if a == b and any(v[1] for v in a.values()) else 1)
 PY
+
+echo "== 6. --shared-process"
+(cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --shared-process --work-dir "$OUT/work-shared" \
+  --reporter json --json-output "$OUT/shared.json" >"$OUT/shared.log" 2>&1)
+CHECK="LogicKit in shared processes: the verdicts of one process per mutant, in a process that the tool started (no xcodebuild)"
+check /usr/bin/python3 - "$OUT/swiftpm.json" "$OUT/shared.json" <<'PY'
+import json, sys
+a, b = ({r["mutant"]["key"]: r["status"] for r in json.load(open(p))["results"]} for p in sys.argv[1:3])
+shared = json.load(open(sys.argv[2]))["durations"]["sharedProcess"]
+sys.exit(0 if a == b and shared["processes"] >= 1 and shared["directProcesses"] == shared["processes"] else 1)
+PY
+(cd "$OUT/kinds" && "$BIN" run --package . --runner swiftpm --shared-process --work-dir "$OUT/work-kinds-shared" --enable-operator arithmetic \
+  --enable-operator compound-assignment --timeout-constant 15 --reporter json --json-output "$OUT/kinds-shared.json" \
+  Sources/LogicKit/Edge.swift >"$OUT/kinds-shared.log" 2>&1)
+CHECK="the cases of step 2 in shared processes: the same verdicts (crashes, timeout, compile error, kills), no test process left"
+check bash -c "/usr/bin/python3 -c 'import json,sys; a,b=({r[\"mutant\"][\"key\"]: r[\"status\"] for r in json.load(open(p))[\"results\"]} for p in sys.argv[1:3]); sys.exit(0 if a == b else 1)' '$OUT/kinds.json' '$OUT/kinds-shared.json'"
+left="$(running "$OUT/work-kinds-shared/DerivedData/")"
+CHECK="no test process of the shared run is left"
+check test "$left" = 0
+
+fi
 
 if [[ "$failures" -gt 0 ]]; then
   echo "$failures check(s) failed (logs: $OUT)"

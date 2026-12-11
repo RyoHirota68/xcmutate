@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// A work copy that keeps the user's working tree clean (docs/how-it-works.md).
@@ -47,9 +51,7 @@ enum WorkCopy {
                     || (try? fm.destinationOfSymbolicLink(atPath: source.path)) != nil else { continue }
             let target = destination.appendingPathComponent(relative)
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if clonefile(source.path, target.path, UInt32(CLONE_NOFOLLOW)) != 0 {
-                try fm.copyItem(at: source, to: target)
-            }
+            try Platform.cloneOrCopy(source, to: target)
             copied += 1
         }
         return copied

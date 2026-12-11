@@ -1,5 +1,11 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import MutatorCore
 
@@ -1318,7 +1324,7 @@ enum SharedProcess {
         result.lastPhase = phase
         // Nothing the process would still write is needed: stop it and the test host at once.
         process.kill()
-        if let pid = result.events.processID { Darwin.kill(pid, SIGKILL) }
+        if let pid = result.events.processID { Platform.signal(pid, SIGKILL) }
         if let simulatorApp {
             if result.events.processID == nil || result.ending == .timedOut || result.stoppedInBackground {
                 _ = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "terminate", simulatorApp.udid, simulatorApp.bundleIdentifier], timeout: 30, ignoresInterrupt: true)

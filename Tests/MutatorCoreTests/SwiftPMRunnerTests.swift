@@ -128,8 +128,8 @@ struct SwiftPMRunnerTests {
         }
         let noPackage = try run(["run", "--project", "App.xcodeproj", "--scheme", "App", "--runner", "swiftpm"])
         #expect(noPackage.0 == 64 && noPackage.1.contains("--runner swiftpm needs --package"))
-        let shared = try run(["run", "--package", ".", "--runner", "swiftpm", "--shared-process", "--select-tests", "auto"])
-        #expect(shared.0 == 64 && shared.1.contains("does not support --shared-process, --select-tests auto yet"))
+        let shared = try run(["run", "--package", ".", "--runner", "swiftpm", "--select-tests", "auto", "--test-plan", "P"])
+        #expect(shared.0 == 64 && shared.1.contains("does not support --select-tests auto, --test-plan / --only-test-configuration yet"))
         let simulator = try run(["run", "--package", ".", "--runner", "swiftpm", "--destination", "platform=iOS Simulator,name=iPhone 16"])
         #expect(simulator.0 == 64 && simulator.1.contains("runs the tests on this Mac"))
     }
@@ -219,5 +219,44 @@ struct SwiftPMReachTests {
         #expect(suites.map(\.onlyTestingIdentifier) == ["LogicKitTests/SubtotalTests", "LogicKitTests/DiscountTests", "LogicKitTests/topLevel()"])
         #expect(suites.map(\.testCount) == [2, 1, 1])
         #expect(suites[0].seconds == 0.6)
+    }
+}
+
+/// What `swift test` writes on Linux (swift:6.3 image, aarch64).
+@Suite("--runner swiftpm: Linux's lines")
+struct SwiftPMLinuxLinesTests {
+    @Test func anXCTestCrashOnLinuxNamesItsTest() {
+        let log = """
+        ◇ Test discountSteps(subtotal:expected:) started.
+        error: Process '/tmp/work/DerivedData/SwiftPM/aarch64-unknown-linux-gnu/debug/LogicKitPackageTests.xctest LogicKitTests.EdgeXCTests/testFirstOrZero' exited with unexpected signal code 5
+        """
+        let crashes = SwiftPMResults.crashes(inLog: log)
+        #expect(crashes.crashed)
+        #expect(crashes.xctests == ["EdgeXCTests/testFirstOrZero()"])
+        // Swift Testing was running side by side: its open test is not taken for the one that crashed
+        #expect(crashes.swiftTesting.isEmpty)
+    }
+
+    @Test func aSwiftTestingCrashOnLinuxNamesItsOpenTest() {
+        let log = """
+        ◇ Test headOfEmptyIsMinusOne() started.
+        error: Process '/tmp/work/DerivedData/SwiftPM/aarch64-unknown-linux-gnu/debug/LogicKitPackageTests.xctest --testing-library swift-testing' exited with unexpected signal code 5
+        """
+        #expect(SwiftPMResults.crashes(inLog: log).swiftTesting == ["headOfEmptyIsMinusOne()"])
+    }
+
+    @Test func linuxFailureMessages() {
+        let log = #"/tmp/work2/src/Tests/LogicKitTests/EdgeXCTests.swift:10: error: EdgeXCTests.testCountUp : XCTAssertEqual failed: ("4") is not equal to ("3") -"#
+        #expect(SwiftPMResults.failureMessages(inLog: log).xctest == ["EdgeXCTests/testCountUp()": #"XCTAssertEqual failed: ("4") is not equal to ("3")"#])
+    }
+
+    @Test func linuxTestCaseLinesAreBoundaries() {
+        let marker = Instrumenter.testTraceMarker + " R "
+        let reach = TestReach.parse("""
+        Test Case 'SubtotalTests.testA' started at 2026-12-11 08:17:40.675
+        \(marker)3
+        Test Case 'SubtotalTests.testA' passed (0.001 seconds)
+        """)
+        #expect(reach.tests[3] == ["SubtotalTests/testA"])
     }
 }

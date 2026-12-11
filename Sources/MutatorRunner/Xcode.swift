@@ -59,11 +59,61 @@ struct Xcode {
     /// `--runner swiftpm`: SwiftPM's build directory (`--scratch-path`).
     var scratchPath: URL { derivedData.appendingPathComponent(scratchName) }
 
+    /// `--runner swiftpm`: an `.xctestrun` file for the test bundles that `swift build --build-tests` made, as
+    /// `xcodebuild build-for-testing` writes one for a package (format version 2, one configuration, the `xctest`
+    /// agent as the host of every bundle). It is written next to the bundles' directory, which `__TESTROOT__` names.
+    /// Nil when the build directory holds no test bundle.
+    static func writeSwiftPMXctestrun(scratchPath: URL) -> URL? {
+        let fm = FileManager.default
+        // The products of the build system that `swift build` uses by default (out/Products/Debug), and of the native
+        // build system (<triple>/debug)
+        var candidates = [scratchPath.appendingPathComponent("out/Products/Debug")]
+        candidates += ((try? fm.contentsOfDirectory(at: scratchPath, includingPropertiesForKeys: nil)) ?? [])
+            .map { $0.appendingPathComponent("debug") }
+        for directory in candidates {
+            let bundles = ((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0.hasSuffix(".xctest") }.sorted()
+            guard !bundles.isEmpty else { continue }
+            let root = directory.deletingLastPathComponent()
+            let configuration = directory.lastPathComponent
+            let targets: [[String: Any]] = bundles.map { bundle in
+                let name = String(bundle.dropLast(".xctest".count))
+                return [
+                    "BlueprintName": name,
+                    "ProductModuleName": name,
+                    "TestBundlePath": "__TESTROOT__/\(configuration)/\(bundle)",
+                    "TestHostPath": "__PLATFORMS__/MacOSX.platform/Developer/Library/Xcode/Agents/xctest",
+                    "IsEnabled": true,
+                    "EnvironmentVariables": [String: String](),
+                    "CommandLineArguments": [String](),
+                    "TestingEnvironmentVariables": [
+                        "DYLD_LIBRARY_PATH": "__TESTROOT__/\(configuration):__PLATFORMS__/MacOSX.platform/Developer/usr/lib",
+                        "DYLD_FRAMEWORK_PATH": "__TESTROOT__/\(configuration):__TESTROOT__/\(configuration)/PackageFrameworks:__PLATFORMS__/MacOSX.platform/Developer/Library/Frameworks",
+                    ],
+                ]
+            }
+            let plist: [String: Any] = [
+                "__xctestrun_metadata__": ["FormatVersion": 2],
+                "TestConfigurations": [["Name": "swift test", "IsEnabled": true, "TestTargets": targets]],
+            ]
+            let url = root.appendingPathComponent("xcmutate-swiftpm.xctestrun")
+            guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
+                  (try? data.write(to: url)) != nil else { return nil }
+            return url
+        }
+        return nil
+    }
+
     /// `--runner swiftpm`: makes this worker's build directory a copy of `source`'s, as an APFS clone (no data is copied).
     func cloneScratchPath(from source: Xcode) throws {
         guard scratchPath != source.scratchPath else { return }
         try? FileManager.default.removeItem(at: scratchPath)
-        let result = try Subprocess.capture(["/bin/cp", "-cR", source.scratchPath.path, scratchPath.path], timeout: 600)
+        #if os(macOS)
+        let copy = ["/bin/cp", "-cR"]
+        #else
+        // GNU cp: a reflink where the file system has them (Btrfs, XFS), else a plain copy
+        let copy = ["cp", "-R", "--reflink=auto"]
+        #endif
+        let result = try Subprocess.capture(copy + [source.scratchPath.path, scratchPath.path], timeout: 600)
         guard result.status == 0 else { throw RunError.stage("workers", "the build directory could not be copied for a worker: \(result.output)", log: nil) }
     }
 
@@ -98,8 +148,9 @@ struct Xcode {
     /// - Parameter since: when the build started. Files that were last written before it come from an earlier
     ///   build (another test plan, another SDK) and are not candidates, unless nothing newer exists.
     func xctestrun(since: Date?) -> (chosen: URL?, others: [URL]) {
-        // SwiftPM has no .xctestrun: its build directory stands for "the built tests"
-        if options.runner == .swiftpm { return (FileManager.default.fileExists(atPath: scratchPath.path) ? scratchPath : nil, []) }
+        // SwiftPM writes no .xctestrun: one is written for its test bundles (`--shared-process` reads it; the other
+        // uses only need a file that stands for "the built tests")
+        if options.runner == .swiftpm { return (Self.writeSwiftPMXctestrun(scratchPath: scratchPath), []) }
         let products = derivedData.appendingPathComponent("Build/Products")
         func modified(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
         let files = ((try? FileManager.default.contentsOfDirectory(at: products, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])

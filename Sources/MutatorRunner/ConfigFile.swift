@@ -200,7 +200,7 @@ public enum ConfigFile {
 
     static func scalar(_ value: Any) -> String {
         if let number = value as? NSNumber {
-            if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
+            if Platform.isBoolean(number) { return number.boolValue ? "true" : "false" }
             if number.doubleValue == number.doubleValue.rounded(), abs(number.doubleValue) < 1e15 { return String(number.int64Value) }
             return number.stringValue
         }
