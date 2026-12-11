@@ -93,6 +93,8 @@ Survived / not reached:
 
 The Survived mutant is a gap: with `>` changed to `>=`, every test still passed. Add a test for a price of 100, then pass the `key` to `--only` to run that mutant again. `run` works on a copy of the repository and does not modify your files.
 
+The same kind of gap can be seen on GitHub without installing anything. In the [boundary-gap pull request](https://github.com/RyoHirota68/xcmutate-action-test/pull/3), the test checks orders well above and below the free-shipping threshold but not the threshold itself; the action leaves a warning on that line and a comment on the pull request. The [iOS app pull request](https://github.com/RyoHirota68/xcmutate-action-test/pull/9) runs an app's unit tests on a simulator. [docs/examples.md](docs/examples.md) lists all nine example pull requests.
+
 ### Run without a config file
 
 All options can also be given on the command line. For a Swift package, in the package directory (`xcodebuild -list` shows the scheme name):
