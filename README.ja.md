@@ -74,7 +74,7 @@ xcrun simctl boot "iPhone 17 Pro"    # シミュレータは xcrun simctl list d
 xcmutate init --destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-`init` は、ワークスペース・プロジェクト・パッケージと、そのスキーム、ユニットテストのターゲットを見つけます。続けて少数のミュータント（既定は 10 個）を、既定の方式と速い方式の 2 通りで試し、`run` と、プロファイル `pr`・`nightly` を `xcmutate.yml` に書きます。それぞれの選択の理由はコメントとして書かれます。速い方式は、既定の方式と同じ判定を出し、ミュータント1個あたりの時間が短かったときだけプロファイルに入ります。`init` はプロジェクトを少なくとも 3 回ビルドし、試すミュータントごとにテストを実行するので、大きなアプリでは数分以上かかります。ファイルにはこの Mac のシミュレータが書かれるので、CI では実行するマシンの destination を指定します（GitHub Action の `destination`。[docs/ci.md](docs/ci.md)）。何を書くか、どんなときにファイルを上書きしないかは [docs/usage.md](docs/usage.md#init) にあります。
+`init` は、ワークスペース・プロジェクト・パッケージと、そのスキーム、ユニットテストのターゲットを見つけます。続けて少数のミュータント（既定は 10 個）を、既定の方式と速い方式の 2 通りで試し、`run` と、プロファイル `pr`・`nightly` を `xcmutate.yml` に書きます。それぞれの選択の理由はコメントとして書かれます。速い方式は、既定の方式と同じ判定を出し、ミュータント1個あたりの時間が短かったときだけプロファイルに入ります。`init` はプロジェクトを少なくとも 3 回ビルドし、試すミュータントごとにテストを実行するので、大きなアプリでは数分以上かかります。ファイルにはこの Mac のシミュレータが書かれるので、CI では実行するマシンの destination を指定します（GitHub Action の `destination`。[docs/ci.md](docs/ci.md)）。何を書くか、どんなときにファイルを上書きしないかは [docs/usage.md](docs/usage.md#init) にあります。`init` が止まったときのメッセージは、失敗したフェーズ（`[build]`、`[trial 1 (default mode): baseline]`）で始まり、読むべきログを示します。git が無視するファイルが要るプロジェクトでは `--prepare` を付けます（[メッセージごとの説明](docs/usage.md#when-init-stops)）。
 
 あとは、ブランチで次を実行します。
 

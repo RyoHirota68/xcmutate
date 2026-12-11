@@ -9,13 +9,15 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 ### Added
 
 - Experimental `test-scope` and `compare` for pull requests that change only tests: `test-scope` names the changed tests and chooses production files for a run with them (from an impact map, or every file with the reason), and `compare` matches two reports by stable key and says which mutants the tests after a change detect that the tests before it did not, only when the production sources are the same ([docs/usage.md](docs/usage.md#pull-requests-that-change-only-tests-test-scope-and-compare-experimental)).
-
+- `init --prepare <command>`: the trials run it in the copy before each build, as a run does, and `init` writes it into `run` as the new key `prepare` (files that git ignores, such as generated sources, are not in the copy).
+- `init` prints the times it measured: finding the project, the discovery build in the checkout, and per trial the copy, the builds in the copy, the baseline, the mutants and the final baseline. The estimate for a pull request is printed apart from them, marked "not measured".
 - docs/examples.md links nine pull requests in the public test repository that show what the GitHub Action gives on a pull request (warnings, the pull-request comment, gates, an accepted mutant, an iOS app, Linux, shards).
 - The README links the boundary-gap and the iOS example pull requests next to its first example. The iOS section of docs/getting-started.md shows how to find the scheme and the unit-test target, the same run as a GitHub Actions workflow, and how to go from a report to a gate that fails only for new gaps.
 - The pull-request comment repeats its first three findings with the change, the evidence of reach, the stable key and a `show` command, and gives one `run --only` command with the project arguments of the run, quoted for the shell. The JSON report records those arguments as `reproduction`. Annotations give the evidence of reach as well: the tests that `--select-tests reach` recorded, or that they were not recorded, and for unreached code the tests that ran.
 
 ### Changed
 
+- `init`'s messages when it stops start with the phase (`[discovery]`, `[build]`, `[trial 1 (default mode): baseline]`) and name the container, scheme and destination. A failed build shows its error lines and the next step for known causes (a destination that names no device, a missing file). A trial that stops shows what the run said and keeps its logs, which were removed before, and suggests `--prepare` for a file missing in the copy. A trial in the faster modes that does not complete is reported with its message and logs.
 - Wording found with the example pull requests: the action's pull-request comment says "No gate was requested." instead of "Every requested gate passed." when the run had no gate; the `github` report's notice for a run without undetected mutants counts each kind (`1 detected, 1 accepted`) instead of "1 of 2 mutants were detected", which read as if one had been missed; the Markdown report's "Per declaration" says that pseudo-tested needs at least two survivors.
 
 ## [0.18.0] - 2026-12-11

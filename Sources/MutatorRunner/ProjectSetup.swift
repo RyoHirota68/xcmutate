@@ -26,6 +26,8 @@ public enum ProjectSetup {
         public var buildArguments: [String] = []
         public var packageCache: String?
         public var workDir: String?
+        /// `--prepare`: run in the copy before each trial's build, and written into `run`.
+        public var prepare: String?
         public var dryRun = false
         public var yes = false
         public var force = false
@@ -44,9 +46,12 @@ public enum ProjectSetup {
         }
     }
 
+    /// Why init stopped. The phase comes first (`[discovery]`, `[build]`, `[trial 1 (default mode): baseline]`), as
+    /// a run names its stage.
     public struct Failure: Error, CustomStringConvertible {
         public var description: String
         init(_ text: String) { description = text }
+        init(phase: String, _ text: String) { description = "[\(phase)] \(text)" }
     }
 
     // MARK: What was found
@@ -77,13 +82,14 @@ public enum ProjectSetup {
         public var buildArguments: [String] = []
         public var packageCache: String?
         public var workDir: String?
+        public var prepare: String?
 
         public static func == (a: Facts, b: Facts) -> Bool {
             a.container.kind == b.container.kind && a.container.path == b.container.path && a.scheme == b.scheme && a.destination == b.destination
                 && a.isSimulator == b.isSimulator && a.configurations == b.configurations && a.unitTargets == b.unitTargets && a.uiTargets == b.uiTargets
                 && a.appHosted == b.appHosted && a.randomOrder == b.randomOrder && a.defaultBranch == b.defaultBranch && a.cores == b.cores && a.memoryGB == b.memoryGB
                 && a.fileDestination == b.fileDestination && a.workerPrivacyProblem == b.workerPrivacyProblem && a.impactMap == b.impactMap
-                && a.buildArguments == b.buildArguments && a.packageCache == b.packageCache && a.workDir == b.workDir
+                && a.buildArguments == b.buildArguments && a.packageCache == b.packageCache && a.workDir == b.workDir && a.prepare == b.prepare
         }
 
         public init(container: (kind: String, path: String), scheme: String, destination: String, isSimulator: Bool) {
@@ -114,6 +120,15 @@ public enum ProjectSetup {
         public var warnings: [String: String] = [:]
         public var restoredStates: Int?
         public var restoreFallbacks: Int?
+        /// Measured: the wall-clock time of the whole trial (init's own clock), and from its report the copy, the
+        /// builds in the copy, and their number.
+        public var wallSeconds: Double?
+        public var copySeconds: Double?
+        public var buildSeconds: Double?
+        public var buildCount = 0
+        /// When the trial wrote no report: what the run said when it stopped (`[stage] …`, with the paths of the logs
+        /// that init kept), nil when its output holds no such message.
+        public var stopped: String?
         public init(exitCode: Int32) { self.exitCode = exitCode }
     }
 
@@ -157,6 +172,10 @@ public enum ProjectSetup {
         if let workDir = facts.workDir {
             run["workDir"] = workDir
             note("workDir", "given to init")
+        }
+        if let prepare = facts.prepare {
+            run["prepare"] = prepare
+            note("prepare", "given to init, and run in the copy of the project before each build of the trials")
         }
         if !facts.uiTargets.isEmpty {
             run["onlyTesting"] = facts.unitTargets
@@ -505,9 +524,9 @@ public enum ProjectSetup {
         if workspaces.isEmpty, projects.count == 1 { return ("project", projects[0]) }
         if workspaces.isEmpty, projects.isEmpty, items.contains("Package.swift") { return ("package", ".") }
         let found = workspaces + projects + (items.contains("Package.swift") ? ["Package.swift"] : [])
-        throw Failure(found.isEmpty
+        throw Failure(phase: "discovery", found.isEmpty
             ? "no workspace, project or Package.swift at the top of \(options.root.path); name one with --workspace, --project or --package"
-            : "more than one of \(found.joined(separator: ", ")) at the top of the repository; name one with --workspace, --project or --package")
+            : "more than one of \(found.joined(separator: ", ")) at the top of \(options.root.path); name one with --workspace, --project or --package")
     }
 
     static func containerArguments(_ container: (kind: String, path: String)) -> [String] {
@@ -526,18 +545,21 @@ public enum ProjectSetup {
         }
         let listed = capture(["/usr/bin/xcrun", "xcodebuild", "-list", "-json"] + containerArguments(container) + ["-IDECustomDerivedDataLocation=\(derivedData.path)"],
                              cwd: cwd, timeout: 300)
+        let place = "\(container.kind) \(container.path)"
         guard listed.status == 0, let start = listed.output.firstIndex(of: "{"),
               let object = try? JSONSerialization.jsonObject(with: Data(listed.output[start...].utf8)) as? [String: Any] else {
-            throw Failure("`xcodebuild -list` did not list the schemes; name one with --scheme")
+            let errors = RunSession.buildErrorLines(inLog: listed.output).suffix(3).map { "\n    " + String($0.prefix(400)) }.joined()
+            let said = listed.status == -1 ? " (it did not end within 5 minutes)" : errors.isEmpty ? " (exit code \(listed.status))" : ":\(errors)"
+            throw Failure(phase: "discovery", "`xcodebuild -list` did not list the schemes of the \(place)\(said)\n  Name the scheme with --scheme; `xcodebuild -list -json \(containerArguments(container).joined(separator: " "))` in \(cwd) shows the error again")
         }
         let body = (object["workspace"] ?? object["project"]) as? [String: Any]
         let schemes = body?["schemes"] as? [String] ?? []
-        guard !schemes.isEmpty else { throw Failure("`xcodebuild -list` lists no scheme; name one with --scheme") }
+        guard !schemes.isEmpty else { throw Failure(phase: "discovery", "`xcodebuild -list` lists no scheme for the \(place); name one with --scheme (a scheme that is not shared may be missing from a fresh checkout: share it in Xcode's Manage Schemes)") }
         if schemes.count == 1 { return schemes[0] }
         let name = URL(fileURLWithPath: container.path == "." ? options.root.lastPathComponent : container.path).deletingPathExtension().lastPathComponent
         let preferred = schemes.first { $0 == name } ?? schemes.first { $0 == "\(name)-Package" }
         if let preferred, options.yes { return preferred }
-        throw Failure("the schemes are \(schemes.joined(separator: ", ")); name one with --scheme\(preferred.map { " (with --yes, \($0) is taken)" } ?? "")")
+        throw Failure(phase: "discovery", "the \(place) has the schemes \(schemes.joined(separator: ", ")); name one with --scheme\(preferred.map { " (with --yes, \($0) is taken)" } ?? "")")
     }
 
     /// A booted iPhone simulator, or nil (then a message says how to boot one).
@@ -569,21 +591,26 @@ public enum ProjectSetup {
             let target = derivedData.appendingPathComponent("SourcePackages")
             try FileManager.default.createDirectory(at: derivedData, withIntermediateDirectories: true)
             let copy = try Subprocess.run(["/bin/cp", "-cR", resolved(cache, options).path, target.path], logPath: log.path)
-            guard copy.status == 0 else { throw Failure("the package cache \(cache) could not be copied (log: \(log.path))") }
+            guard copy.status == 0 else { throw Failure(phase: "build", "the package cache \(cache) could not be copied (log: \(log.path))") }
         }
         var arguments = ["/usr/bin/xcrun", "xcodebuild", "build-for-testing"] + containerArguments(facts.container)
         arguments += ["-scheme", facts.scheme, "-destination", facts.destination, "-derivedDataPath", derivedData.path, "COMPILER_INDEX_STORE_ENABLE=NO"]
         arguments += options.buildArguments
         let outcome = try Subprocess.run(arguments, cwd: cwd, logPath: log.path, timeout: 3600)
-        guard outcome.status == 0 else { throw Failure("the project does not build for testing with scheme \(facts.scheme) (log: \(log.path))") }
+        guard outcome.status == 0 else {
+            let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            throw Failure(phase: "build", buildFailure(log: text, logPath: log.path, facts: facts, timedOut: outcome.timedOut))
+        }
         let products = derivedData.appendingPathComponent("Build/Products")
         guard let xctestrun = ((try? FileManager.default.contentsOfDirectory(at: products, includingPropertiesForKeys: nil)) ?? []).first(where: { $0.pathExtension == "xctestrun" }) else {
-            throw Failure("the build wrote no .xctestrun file; does the scheme have a test action?")
+            throw Failure(phase: "build", "the build of scheme \(facts.scheme) wrote no .xctestrun file; does the scheme have a test action with test targets? (log: \(log.path))")
         }
         let targets = TestSelector.testTargets(xctestrun: xctestrun)
         facts.unitTargets = targets.filter { !$0.isUITest }.map(\.name)
         facts.uiTargets = targets.filter(\.isUITest).map(\.name)
-        guard !facts.unitTargets.isEmpty else { throw Failure("the scheme has no unit-test target (UI tests are not supported)") }
+        guard !facts.unitTargets.isEmpty else {
+            throw Failure(phase: "build", "the scheme \(facts.scheme) has no unit-test target\(facts.uiTargets.isEmpty ? "" : " (only UI test targets: \(facts.uiTargets.joined(separator: ", ")))"); UI tests are not supported. Name a scheme whose test action has unit tests with --scheme")
+        }
         facts.configurations = Xcode.testConfigurationNames(xctestrun: xctestrun)
         if let data = try? Data(contentsOf: xctestrun), let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
             var entries: [[String: Any]] = []
@@ -593,6 +620,27 @@ public enum ProjectSetup {
             facts.appHosted = units.contains { $0["IsAppHostedTestBundle"] as? Bool == true || ($0["TestHostPath"] as? String)?.hasSuffix(".app") == true }
             facts.randomOrder = units.contains { ($0["TestExecutionOrdering"] as? String)?.lowercased() == "random" }
         }
+    }
+
+    /// The message for a discovery build that failed: where it ran and with what, the error lines of the log, and what
+    /// to do when the cause is a known one. The log stays where the message says.
+    static func buildFailure(log: String, logPath: String, facts: Facts, timedOut: Bool = false) -> String {
+        let what = "build-for-testing of the \(facts.container.kind) \(facts.container.path), scheme \(facts.scheme), destination \(facts.destination)"
+        let errors = RunSession.buildErrorLines(inLog: log)
+        var text = "\(what) failed\(timedOut ? " (it did not end within an hour)" : ""). This build runs in the checkout itself, before any trial"
+        if errors.isEmpty {
+            let tail = log.split(separator: "\n").suffix(8).map { "\n    " + String($0.prefix(400)) }.joined()
+            text += "; the log names no error (a script phase, linking or signing may have failed)\(tail.isEmpty ? "" : ". Its last lines:" + tail)"
+        } else {
+            text += ":" + errors.suffix(5).map { "\n    " + String($0.prefix(400)) }.joined()
+        }
+        if let missing = RunSession.missingFileLine(inLog: log) {
+            text += "\n  A file was not found: \(missing)"
+            text += "\n  The file is missing in the checkout too. Create it as the project's own setup does (run its generator, copy its local configuration), then run init again. The trials and later runs build a copy that leaves out what git ignores: if the file is ignored, give init --prepare '<command>' as well, which creates it in the copy and is written into `run`"
+        } else if let cause = RunSession.knownBuildCause(errors: errors, destination: facts.destination, destinationSource: "the command line", githubActions: false) {
+            text += "\n  " + cause
+        }
+        return text + "\n  log: \(logPath)"
     }
 
     /// A path given to init (relative to the current directory when init was started, which `options.root` is not
@@ -632,14 +680,14 @@ public enum ProjectSetup {
         }
         if !options.files.isEmpty {
             let files = try options.files.map { file -> String in
-                guard let path = relative(resolved(file, options)), !path.isEmpty else { throw Failure("\(file) is not inside the repository \(root)") }
+                guard let path = relative(resolved(file, options)), !path.isEmpty else { throw Failure(phase: "discovery", "\(file) is not inside the repository \(root)") }
                 return path
             }
             return (files, "the files given (\(files.count))")
         }
         let directory: String
         if let path = options.path {
-            guard let found = relative(resolved(path, options)) else { throw Failure("--path \(path) is not inside the repository \(root)") }
+            guard let found = relative(resolved(path, options)) else { throw Failure(phase: "discovery", "--path \(path) is not inside the repository \(root)") }
             directory = found
         } else if let found = relative(options.cwd), !found.isEmpty {
             directory = found
@@ -651,7 +699,7 @@ public enum ProjectSetup {
         let paths = listed.output.split(separator: "\0").map(String.init).filter { $0.hasSuffix(".swift") }
         let selection = FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }
         guard !selection.included.isEmpty else {
-            throw Failure("\(directory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out); give files or another --path")
+            throw Failure(phase: "discovery", "\(directory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out); give files or another --path")
         }
         return (selection.included, "the \(selection.included.count) Swift files below \(directory)")
     }
@@ -667,15 +715,99 @@ public enum ProjectSetup {
         if facts.configurations.count > 1 { arguments += ["--only-test-configuration", facts.configurations[0]] }
         for argument in options.buildArguments { arguments.append("--build-arg=\(argument)") }
         if let cache = options.packageCache { arguments += ["--package-cache", resolved(cache, options).path] }
+        if let prepare = options.prepare { arguments += ["--prepare", prepare] }
         arguments += extra
         arguments += files
         let log = work.appendingPathComponent("\(label).log")
+        let started = Date()
         let outcome = (try? Subprocess.run(arguments, cwd: options.root.path, logPath: log.path, timeout: 6 * 3600))
-        // The trial's work directory holds a build and a copy of the project: not kept once its report is read
-        try? FileManager.default.removeItem(at: work.appendingPathComponent("work-\(label)"))
         var trial = Trial(exitCode: outcome?.status ?? -1)
-        guard let data = try? Data(contentsOf: report), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return trial }
+        trial.wallSeconds = Date().timeIntervalSince(started)
+        let trialWork = work.appendingPathComponent("work-\(label)")
+        defer {
+            // The trial's work directory holds a build and a copy of the project: not kept once its report is read
+            try? FileManager.default.removeItem(at: trialWork)
+        }
+        guard let data = try? Data(contentsOf: report), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            // No report: the run stopped. Its logs (the build's, the baseline's) are kept beside init's own, and the
+            // paths in its message name them there
+            let kept = work.appendingPathComponent("\(label)-logs")
+            let moved = (try? FileManager.default.moveItem(at: trialWork.appendingPathComponent("logs"), to: kept)) != nil
+            let output = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            trial.stopped = stoppedMessage(inOutput: output).map { message in
+                guard moved else { return message }
+                return [trialWork.path, CanonicalPath.of(trialWork)].reduce(message) { $0.replacingOccurrences(of: $1 + "/logs", with: kept.path) }
+            }
+            return trial
+        }
         return read(report: object, into: trial)
+    }
+
+    /// What a run said when it stopped (`xcmutate: stopped: [stage] …` and the indented lines after it), from its output.
+    static func stoppedMessage(inOutput output: String) -> String? {
+        let lines = output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let prefix = "\(ToolInfo.name): stopped: "
+        guard let start = lines.lastIndex(where: { $0.hasPrefix(prefix) }) else { return nil }
+        // The message ends where the next line of the tool begins (the size of its work directory, which init removes)
+        let rest = lines[(start + 1)...].prefix { !$0.hasPrefix("\(ToolInfo.name): ") }.prefix(40)
+        let message = [String(lines[start].dropFirst(prefix.count))] + rest
+        return message.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The stage that a run's message names (`build` for `[build] …`).
+    static func stage(ofStopped message: String) -> String? {
+        guard message.hasPrefix("["), let end = message.firstIndex(of: "]") else { return nil }
+        return String(message[message.index(after: message.startIndex)..<end])
+    }
+
+    /// The message for a trial that did not complete: the phase, what the trial ran on, what the run said (or the end
+    /// of its output), and the next step where the cause is known. `simulator`: the simulator that the trial's own one
+    /// was made like.
+    static func trialFailure(_ trial: Trial, name: String, facts: Facts, trialDestination: String, simulator: String?, output: String, outputPath: String) -> Failure {
+        let stage = trial.stopped.flatMap(stage(ofStopped:)) ?? (trial.exitCode == ExitCodes.baselineFailed ? "baseline" : nil)
+        let on = simulator.map { "a new simulator like \($0) (\(trialDestination)), made by init" } ?? "destination \(trialDestination)"
+        var text = "the trial run (scheme \(facts.scheme), \(on)) stopped with exit code \(trial.exitCode)"
+        if let stopped = trial.stopped {
+            text += ". The run said:\n    " + stopped.replacingOccurrences(of: "\n", with: "\n    ")
+        } else {
+            let tail = output.split(separator: "\n").suffix(8).map { "\n    " + String($0.prefix(400)) }.joined()
+            text += tail.isEmpty ? "" : ". The last lines of its output:" + tail
+        }
+        switch stage {
+        case "build" where trial.stopped?.contains("A file was not found") == true:
+            text += "\n  The discovery build passed in the checkout, so the file is there but not in the copy: git ignores it, or it is outside the repository. Run init again with --prepare '<command that creates it>' (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator). init runs it in the copy before each trial's build and writes it into `run` as `prepare`, so later runs use it too"
+        case "build":
+            text += "\n  The discovery build passed in the checkout. The trial builds a copy that holds what git tracks and the untracked files that git does not ignore, with the mutants embedded; the log above has the errors"
+        case "baseline":
+            text += "\n  The tests must pass without mutants before mutants can be judged. Fix or leave out the failing tests and run init again"
+            if let simulator {
+                text += ". A test that passes on \(simulator) but fails here may depend on the state of that simulator (a login, stored data, a permission that simctl cannot give): the trials run on a new one"
+            }
+        case "prepare":
+            text += "\n  The --prepare command runs in the copy of the project, with the original directory in \(RunSession.originalRootEnvironmentVariable); its log is named above"
+        default:
+            break
+        }
+        return Failure(phase: "\(name)\(stage.map { ": \($0)" } ?? "")", text + "\n  output of the trial: \(outputPath)")
+    }
+
+    /// The measured times so far, one line each: what was measured on this Mac, apart from the estimate.
+    static func timingLines(discovery: Double?, build: Double?, trials: [(name: String, trial: Trial)]) -> [String] {
+        func seconds(_ value: Double) -> String { value < 10 ? String(format: "%.1f s", value) : String(format: "%.0f s", value) }
+        var lines: [String] = []
+        if let discovery { lines.append("finding the project, the scheme and the destination: \(seconds(discovery))") }
+        if let build { lines.append("discovery build (build-for-testing in the checkout): \(seconds(build))") }
+        for (name, trial) in trials {
+            guard let wall = trial.wallSeconds else { continue }
+            var parts: [String] = []
+            if let copy = trial.copySeconds { parts.append("copy \(seconds(copy))") }
+            if let build = trial.buildSeconds, trial.buildCount > 0 { parts.append("build in the copy \(seconds(build))\(trial.buildCount > 1 ? " (\(trial.buildCount) builds)" : "")") }
+            if trial.testCount > 0 { parts.append("baseline \(seconds(trial.baselineSeconds))") }
+            if let phase = trial.phaseSeconds { parts.append("mutants \(seconds(phase)) (\(trial.executed) of \(trial.mutants) run)") }
+            if trial.finalBaselineSeconds > 0 { parts.append("final baseline \(seconds(trial.finalBaselineSeconds))") }
+            lines.append("\(name): \(seconds(wall))\(parts.isEmpty ? (trial.stopped != nil || trial.exitCode != 0 ? ", until it stopped" : "") : ": " + parts.joined(separator: ", "))")
+        }
+        return lines
     }
 
     /// The trial's numbers from its JSON report.
@@ -701,6 +833,9 @@ public enum ProjectSetup {
             trial.executed = count
             trial.startupSeconds = startup
             trial.finalBaselineSeconds = durations["finalBaselineSeconds"] as? Double ?? 0
+            trial.copySeconds = durations["copySeconds"] as? Double
+            trial.buildSeconds = durations["buildSeconds"] as? Double
+            trial.buildCount = durations["buildCount"] as? Int ?? 0
             if let phase, count > 0 { trial.secondsPerMutant = max(phase - startup, 0) / Double(count) }
             if let confirmation = durations["confirmation"] as? [String: Any] {
                 trial.restoredStates = confirmation["restoredStates"] as? Int
@@ -729,14 +864,15 @@ public enum ProjectSetup {
     }
 
     /// Empties init's work directory: all of it after a success; after a failure, all but the logs that the messages
-    /// name (the build and the copies of the project took 16 GB on a large app).
+    /// name (the outputs `*.log` and the logs of trials that stopped, `*-logs`; the build and the copies of the project
+    /// took 16 GB on a large app).
     static func cleanUp(_ work: URL, keepLogs: Bool) {
         PackageLockFiles.remove(derivedData: work.appendingPathComponent("DerivedData"))
         guard keepLogs else {
             try? FileManager.default.removeItem(at: work)
             return
         }
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? [] where !name.hasSuffix(".log") {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? [] where !name.hasSuffix(".log") && !name.hasSuffix("-logs") {
             try? FileManager.default.removeItem(at: work.appendingPathComponent(name))
         }
     }
@@ -744,12 +880,13 @@ public enum ProjectSetup {
     /// Runs `init`. Returns the exit code: 0 written (or shown with --dry-run), 1 the file exists and differs (shown;
     /// --force writes), 2 the project could not be tried.
     public static func perform(_ options: Options, say: (String) -> Void) throws -> Int32 {
+        let started = Date()
         let container = try container(options)
         let scheme = try scheme(options, container: container)
         if let workDir = options.workDir,
            let refusal = WorkDirectoryGuard.refusal(directory: resolved(workDir, options), root: options.root, copyRoot: nil,
                                                     ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: options.root) }) {
-            throw Failure(refusal.description)
+            throw Failure(phase: "setup", refusal.description)
         }
         var destination = options.destination
         var isSimulator = destination.map { !$0.contains("platform=macOS") } ?? false
@@ -761,12 +898,13 @@ public enum ProjectSetup {
                 isSimulator = true
                 say("simulator: \(booted.name) (\(booted.udid)), booted")
             } else {
-                throw Failure("no booted iOS simulator. Boot one (`xcrun simctl boot <UDID>`; `xcrun simctl list devices available` lists them) or give --destination")
+                throw Failure(phase: "discovery", "no booted iOS simulator for the \(container.kind) \(container.path), scheme \(scheme). Boot one (`xcrun simctl boot <UDID>`; `xcrun simctl list devices available` lists them) or give --destination")
             }
         }
         var facts = Facts(container: container, scheme: scheme, destination: destination ?? "platform=macOS", isSimulator: isSimulator)
         facts.defaultBranch = defaultBranch(root: options.root)
         facts.buildArguments = options.buildArguments
+        facts.prepare = options.prepare
         facts.packageCache = options.packageCache.map { forFile($0, options) }
         facts.workDir = options.workDir.map { forFile($0, options) }
         facts.impactMap = impactMapPath(root: options.root) { WorkDirectoryGuard.gitIgnores($0, in: options.root) }
@@ -780,7 +918,7 @@ public enum ProjectSetup {
         do {
             mutationSettings = try settings(target: options.configFile, legacy: options.legacyConfig)
         } catch {
-            throw Failure("\(error)")
+            throw Failure(phase: "discovery", "\(error)")
         }
         mutationSettings["run"] = nil
         mutationSettings["profiles"] = nil
@@ -796,7 +934,7 @@ public enum ProjectSetup {
             do {
                 workLock = try WorkDirectoryLock.acquire(base, purpose: "init")
             } catch let busy as WorkDirectoryLock.Busy {
-                throw Failure(busy.description)
+                throw Failure(phase: "setup", busy.description)
             }
             WorkDirectoryInfo.write(to: base, root: options.root)
         }
@@ -807,13 +945,28 @@ public enum ProjectSetup {
         let work = base.appendingPathComponent("\(workPrefix)\(getpid())")
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         var succeeded = false
+        var keepTrialLogs = false
         // After a failure only the logs that the messages name are kept; the next init removes them
-        defer { cleanUp(work, keepLogs: !succeeded) }
+        defer { cleanUp(work, keepLogs: !succeeded || keepTrialLogs) }
         var created: String?
         defer { if let created { SimulatorWorkers.delete(created) } }
+        // What was measured, printed at the end (or when init stops) apart from the estimate
+        let discoverySeconds = Date().timeIntervalSince(started)
+        var buildSeconds: Double?
+        var trials: [(name: String, trial: Trial)] = []
+        func sayTimings() {
+            let lines = timingLines(discovery: discoverySeconds, build: buildSeconds, trials: trials)
+            guard !lines.isEmpty else { return }
+            say("time measured on this Mac:")
+            for line in lines { say("  " + line) }
+        }
         do {
-            say("building for testing (\(container.kind) \(container.path), scheme \(scheme))...")
-            try inspectBuild(options, facts: &facts, derivedData: work.appendingPathComponent("DerivedData"), log: work.appendingPathComponent("build.log"))
+            say("building for testing (\(container.kind) \(container.path), scheme \(scheme), destination \(facts.destination))...")
+            let buildStarted = Date()
+            do {
+                defer { buildSeconds = Date().timeIntervalSince(buildStarted) }
+                try inspectBuild(options, facts: &facts, derivedData: work.appendingPathComponent("DerivedData"), log: work.appendingPathComponent("build.log"))
+            }
             say("unit-test targets: \(facts.unitTargets.joined(separator: ", "))\(facts.uiTargets.isEmpty ? "" : "; UI test targets left out: \(facts.uiTargets.joined(separator: ", "))")\(facts.configurations.count > 1 ? "; test-plan configurations: \(facts.configurations.joined(separator: ", "))" : "")")
 
             // The trials run on a simulator of their own (putting the keychain back must not touch the user's), with
@@ -834,9 +987,11 @@ public enum ProjectSetup {
             say("the sample of the trials: \(options.sample) mutants of \(sample.scope)")
             say("trial 1: \(options.sample) mutants in the default mode (one process per mutant)...")
             let plain = trial(options, facts: trialFacts, files: sample.files, extra: [], work: work, label: "plain")
+            trials.append(("trial 1 (default mode)", plain))
             guard plain.exitCode == 0 || plain.exitCode == 3, plain.testCount > 0 else {
-                let tail = ((try? String(contentsOf: work.appendingPathComponent("plain.log"), encoding: .utf8)) ?? "").split(separator: "\n").suffix(5).joined(separator: "\n  ")
-                throw Failure("the trial run did not complete (exit code \(plain.exitCode)); the tests must pass without mutants first (log: \(work.appendingPathComponent("plain.log").path)):\n  \(tail)")
+                let path = work.appendingPathComponent("plain.log").path
+                throw trialFailure(plain, name: "trial 1 (default mode)", facts: facts, trialDestination: trialFacts.destination,
+                                   simulator: created == nil ? nil : simulator?.name, output: (try? String(contentsOfFile: path, encoding: .utf8)) ?? "", outputPath: path)
             }
             say(String(format: "  %d tests in %.0f s; %d mutants judged, %d run%@", plain.testCount, plain.baselineSeconds, plain.statuses.count, plain.executed,
                        plain.secondsPerMutant.map { String(format: ", %.1f s each", $0) } ?? ""))
@@ -844,17 +999,26 @@ public enum ProjectSetup {
             if facts.isSimulator && facts.appHosted { fastOptions += ["--confirm-kills", "restore"] }
             say("trial 2: the same mutants with \(fastOptions.joined(separator: " "))...")
             let fast = trial(options, facts: trialFacts, files: sample.files, extra: fastOptions, work: work, label: "fast")
-            say(fast.secondsPerMutant.map { String(format: "  %.1f s per mutant (without the runs without mutants at the start of shared processes, %.0f s)", $0, fast.startupSeconds) } ?? "  no time per mutant")
+            trials.append(("trial 2 (\(fastOptions.joined(separator: " ")))", fast))
+            if fast.exitCode != 0 && fast.exitCode != 3 {
+                // Not a reason to stop (the default mode is written), but what the run said is shown and its logs kept
+                let path = work.appendingPathComponent("fast.log").path
+                keepTrialLogs = true
+                say("  trial 2 did not complete (exit code \(fast.exitCode)), so the faster modes are not used. \(fast.stopped.map { "The run said:\n    " + $0.replacingOccurrences(of: "\n", with: "\n    ") + "\n  " } ?? "")Its output: \(path) (kept until the next init)")
+            } else {
+                say(fast.secondsPerMutant.map { String(format: "  %.1f s per mutant (without the runs without mutants at the start of shared processes, %.0f s)", $0, fast.startupSeconds) } ?? "  no time per mutant")
+            }
 
             let recommendation = recommend(facts: facts, plain: plain, fast: fast, fastOptions: fastOptions)
             for reason in recommendation.reasons { say("  " + reason) }
-            say(recommendation.estimate)
+            sayTimings()
+            say("estimate, not measured: \(recommendation.estimate)")
             let existing = try? ConfigFile.object(at: options.configFile)
             let output: Output
             do {
                 output = try Self.output(recommendation, target: options.configFile, legacy: options.legacyConfig)
             } catch {
-                throw Failure("\(error)")
+                throw Failure(phase: "write", "\(error)")
             }
             succeeded = true
             let documentation = "The keys: \(ConfigFile.runOptionsDocumentation)"
@@ -888,13 +1052,14 @@ public enum ProjectSetup {
             say("written: \(output.file.path). Run: \(ToolInfo.name) run --profile pr (or --profile nightly). \(documentation)")
             return 0
         } catch {
+            sayTimings()
             // A full disk shows as a build that fails, a trial that does not complete or a file that cannot be written
             // The build's log is xcodebuild's; of the trials' logs only the lines that report errors are read
             let build = (try? String(contentsOf: work.appendingPathComponent("build.log"), encoding: .utf8)) ?? ""
             let trials = ["plain.log", "fast.log"].compactMap { try? String(contentsOf: work.appendingPathComponent($0), encoding: .utf8) }
             if saysDiskFull("\(error)") || saysDiskFull(build, errorLinesOnly: true) || trials.contains(where: { saysDiskFull($0, errorLinesOnly: true) }) {
                 let used = WorkDirectoryInfo.formatSize(WorkDirectoryInfo.size(of: work, timeout: 60))
-                throw Failure("the disk is full (No space left on device; \(freeSpace(at: work).map { "\($0) free" } ?? "free space unknown") on the volume of \(base.path)). init needs room for a build and two work copies of the project (\(used) when it stopped; removed now). Free some space, or give --work-dir on a volume with more room. What failed: \(error)")
+                throw Failure(phase: "disk", "the disk is full (No space left on device; \(freeSpace(at: work).map { "\($0) free" } ?? "free space unknown") on the volume of \(base.path)). init needs room for a build and two work copies of the project (\(used) when it stopped; removed now). Free some space, or give --work-dir on a volume with more room. What failed: \(error)")
             }
             throw error
         }
