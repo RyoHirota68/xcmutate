@@ -42,19 +42,80 @@ struct LimitsAndReportingTests {
         #expect(!line.dropFirst(2).contains("\n"))
     }
 
+    /// A report whose mutants are at the given places, with the given statuses and operators.
+    static func report(_ entries: [(MutantStatus, String, Int, MutationOperator)]) -> RunReport {
+        var report = ConfigJournalAndReportTests.report(entries.map { ($0.0, $0.1) })
+        for (index, entry) in entries.enumerated() {
+            report.results[index].mutant = ConfigJournalAndReportTests.mutant(index, file: entry.1, op: entry.3, line: entry.2)
+        }
+        return report
+    }
+
+    static func warnings(_ report: RunReport) -> [String] {
+        GitHubReport.render(report, workspace: nil).split(separator: "\n").map(String.init).filter { $0.hasPrefix("::warning ") }
+    }
+
     /// GitHub shows ten warnings per step: no more are written, and a notice says how many are missing.
     @Test func theNumberOfAnnotationsIsLimited() {
-        let report = ConfigJournalAndReportTests.report(Array(repeating: (MutantStatus.survived, "App/Cart.swift"), count: 14))
+        let report = Self.report((1...14).map { (.survived, "App/Cart.swift", $0, .boundary) })
         let lines = GitHubReport.render(report, workspace: nil).split(separator: "\n").map(String.init)
         #expect(lines.filter { $0.hasPrefix("::warning ") }.count == GitHubReport.maxAnnotations)
-        #expect(lines.last == "::notice title=\(ToolInfo.name)::4 more undetected mutants are not shown as annotations (GitHub shows 10 per step). The Markdown and JSON reports list all 14.")
+        #expect(lines.last == "::notice title=\(ToolInfo.name)::4 more undetected mutants on 4 other lines are not shown as annotations (GitHub shows 10 per step; one per line). The Markdown and JSON reports list all 14.")
         // Nothing undetected: one notice that says so (an empty output would not tell this from a step that wrote nothing)
         #expect(GitHubReport.render(ConfigJournalAndReportTests.report([(.killed, "A.swift")]), workspace: nil) == "::notice title=\(ToolInfo.name)::No undetected mutants: 1 of 1 mutants were detected.")
-        // Exactly as many as GitHub shows: all of them, and no notice
-        let ten = ConfigJournalAndReportTests.report(Array(repeating: (MutantStatus.survived, "App/Cart.swift"), count: GitHubReport.maxAnnotations))
+        // Exactly as many lines as GitHub shows: all of them, and no notice
+        let ten = Self.report((1...GitHubReport.maxAnnotations).map { (.survived, "App/Cart.swift", $0, .boundary) })
         let all = GitHubReport.render(ten, workspace: nil).split(separator: "\n")
         #expect(all.count == GitHubReport.maxAnnotations)
         #expect(all.allSatisfy { $0.hasPrefix("::warning ") })
+    }
+
+    /// Many mutants on one line take one annotation, which says how many more the line has; the ten cover ten places.
+    @Test func oneAnnotationPerLine() {
+        let report = Self.report(Array(repeating: (.survived, "App/Cart.swift", 3, .boundary), count: 14))
+        let lines = GitHubReport.render(report, workspace: nil).split(separator: "\n").map(String.init)
+        #expect(lines == ["::warning file=App/Cart.swift,line=3,col=14,title=Mutant survived%3A boundary::`>` -> `>=`: no test fails with this change. 13 more undetected mutants on this line. Key: App/Cart.swift::Cart.total()::boundary::0"])
+        let two = Self.report([(.survived, "App/Cart.swift", 3, .boundary), (.survived, "App/Cart.swift", 3, .boundary)])
+        #expect(Self.warnings(two)[0].contains("no test fails with this change. 1 more undetected mutant on this line. Key:"))
+        // The same line number in another file is another place
+        let files = Self.report([(.survived, "App/A.swift", 3, .boundary), (.survived, "App/B.swift", 3, .boundary)])
+        #expect(Self.warnings(files).map { $0.split(separator: ",")[0] } == ["::warning file=App/A.swift", "::warning file=App/B.swift"])
+        // Lines beyond the ten: the notice counts the lines and the mutants left out
+        let many = Self.report((1...12).flatMap { line in [(MutantStatus.survived, "App/Cart.swift", line, MutationOperator.boundary), (.survived, "App/Cart.swift", line, .boundary)] })
+        #expect(GitHubReport.render(many, workspace: nil).hasSuffix("::notice title=\(ToolInfo.name)::4 more undetected mutants on 2 other lines are not shown as annotations (GitHub shows 10 per step; one per line). The Markdown and JSON reports list all 24."))
+    }
+
+    /// Survived before NotReached, also within a line; then the operators whose survivors were less often equivalent.
+    @Test func theOrderPutsTheMostUsefulFirst() {
+        let report = Self.report([(.notReached, "App/A.swift", 1, .equalityFlip), (.survived, "App/A.swift", 2, .tryOptionalNil),
+                                  (.notReached, "App/A.swift", 2, .equalityFlip), (.survived, "App/B.swift", 9, .boundary),
+                                  (.survived, "App/B.swift", 5, .equalityFlip), (.survived, "App/B.swift", 5, .boundary)])
+        // B:5 (equality-flip, no measured equivalence) before B:9 (boundary, 9.6%) before A:2 (try-optional-nil, 31%),
+        // then the line that only has a NotReached mutant
+        let order = Self.warnings(report).map { $0.split(separator: ",").prefix(2).joined(separator: ",") }
+        #expect(order == ["::warning file=App/B.swift,line=5", "::warning file=App/B.swift,line=9", "::warning file=App/A.swift,line=2",
+                          "::warning file=App/A.swift,line=1"])
+        // A:2 is shown with its Survived mutant, and counts the NotReached one
+        #expect(Self.warnings(report)[2].contains("title=Mutant survived%3A try-optional-nil::"))
+        #expect(Self.warnings(report)[2].contains("1 more undetected mutant on this line."))
+        // The order does not depend on the order in which the mutants finished
+        var reversed = report
+        reversed.results.reverse()
+        #expect(Self.warnings(reversed) == Self.warnings(report))
+        // The Markdown report lists every mutant in the same order, a line's mutants together
+        let markdown = MarkdownReport.render(report)
+        let rows = markdown.split(separator: "\n").filter { $0.hasPrefix("| `App/") && $0.contains("Cart.total()") }.map { String($0.split(separator: "`")[1]) }
+        #expect(rows == ["App/B.swift:5:14", "App/B.swift:5:14", "App/B.swift:9:14", "App/A.swift:2:14", "App/A.swift:2:14", "App/A.swift:1:14"])
+    }
+
+    /// A run with mutants that could not be run spends one of the ten on saying so; nine lines remain.
+    @Test func anIncompleteRunLeavesNineAnnotations() {
+        var entries: [(MutantStatus, String, Int, MutationOperator)] = (1...12).map { (.survived, "App/Cart.swift", $0, .boundary) }
+        entries.append((.runnerError, "App/Cart.swift", 20, .boundary))
+        let lines = GitHubReport.render(Self.report(entries), workspace: nil).split(separator: "\n").map(String.init)
+        #expect(lines[0].hasPrefix("::warning title=xcmutate%3A incomplete::"))
+        #expect(lines.filter { $0.hasPrefix("::warning file=") }.count == 9)
+        #expect(lines.last == "::notice title=\(ToolInfo.name)::3 more undetected mutants on 3 other lines are not shown as annotations (GitHub shows 10 per step; one per line). The Markdown and JSON reports list all 12.")
     }
 
     @Test func aSurvivorThatWasNotRunAgainstAllTestsSaysSoInItsAnnotation() {

@@ -124,7 +124,7 @@ Outputs: `exit-code`, `score` (0 to 1), `undetected` (the number of Survived and
 - If the download fails, the result depends on where the version came from. A version named in `version` fails the step, because the job would otherwise run another version than the one it asked for. A version taken from the action's tag is built from the sources of that tag instead, with a notice.
 - The executable is cached with `actions/cache`, keyed by the version, or by a hash of the sources and the Swift version. A cached executable whose `--version` is not the one asked for is not used.
 
-**Annotations.** GitHub shows at most ten warnings per step, so the action writes ten (survivors before unreached code) and a notice with the number that was left out. The job summary and the artifact have all of them.
+**Annotations.** GitHub shows at most ten warnings per step, so the action writes ten, one per line (survivors before unreached code, and kinds of mutants that are rarely equivalent first), and a notice with the number that was left out. A warning says how many more mutants its line has. The job summary and the artifact have all of them; [reports.md](reports.md#report-formats) gives the order.
 
 Ready-made workflows are in [`examples/workflows/`](../examples/workflows):
 
