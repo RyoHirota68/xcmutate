@@ -105,10 +105,12 @@ udid = sys.argv[1]
 for runtime, devices in json.load(sys.stdin)["devices"].items():
     for d in devices:
         if d["udid"] == udid:
-            print("simulator: %s, %s, %s" % (d["name"], runtime.split(".")[-1], d["state"]))' "$UDID"
+            model = d.get("deviceTypeIdentifier", "").split(".")[-1]
+            print("simulator: %s, %s, %s, %s" % (d["name"], model, runtime.split(".")[-1], d["state"]))' "$UDID"
+  [[ -f "$TOOLS/install-times.txt" ]] && sed 's/^/setup, not in the run times: /' "$TOOLS/install-times.txt"
 } >"$OUT/environment.txt"
 cat "$OUT/environment.txt"
-if ! grep -q 'Booted$' "$OUT/environment.txt"; then
+if ! grep -q '^simulator: .*Booted$' "$OUT/environment.txt"; then
   echo "boot the simulator first: xcrun simctl boot $UDID" >&2
   exit 64
 fi
