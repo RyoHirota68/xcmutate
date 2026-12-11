@@ -62,10 +62,10 @@ Reports are written even when a gate fails, the run is interrupted or `--time-li
 
 The `text`, `markdown` and `json` reports also sum up the results per declaration (function, initializer, accessor, subscript, property): every declaration with at least one Survived mutant, in two kinds.
 
-- **Pseudo-tested**: the tests reach the declaration, and none of its mutants was detected. The tests run this code and check nothing that the mutants change, which is often a missing assertion on a return value or a side effect. [Descartes](https://github.com/STAMP-project/pitest-descartes), an engine of PIT for Java, uses the same name.
+- **Pseudo-tested**: the tests reach the declaration, at least two of its mutants survived, and none was detected. The tests run this code and check nothing that the mutants change, which is often a missing assertion on a return value or a side effect. [Descartes](https://github.com/STAMP-project/pitest-descartes), an engine of PIT for Java, uses the same name.
 - **Partly detected**: some of its mutants were detected and some survived.
 
-These come first, then by the number of survivors. Each entry also counts the NotReached mutants (code of the declaration that no test runs) and those without a verdict (CompileError, RunnerError, NotActivated). Accepted mutants are left out, and Crash and Timeout count as detected, as in the scores.
+These come first, then by the number of survivors. A declaration with a single Survived mutant and nothing detected is not listed: one gap says little about the rest of its code, and the mutant is in the list of gaps anyway. Each entry also counts the NotReached mutants (code of the declaration that no test runs) and those without a verdict (CompileError, RunnerError, NotActivated). Accepted mutants are left out, and Crash and Timeout count as detected, as in the scores.
 
 Only the mutants of the run count. With `--since`, `--only`, `--max-mutants` or a run that was cut short, a mutant of the declaration that was not run could be detected; the reports say so beside the list, and the JSON report has `declarationsIncomplete: true`. A run with every mutant still covers only the operators that were on.
 

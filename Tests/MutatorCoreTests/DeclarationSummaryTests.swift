@@ -42,15 +42,15 @@ struct DeclarationSummaryTests {
     }
 
     @Test func notEvaluatedMutantsAreCountedApart() {
-        let report = Self.report([(.survived, "Cart.total()", 2, 5), (.runnerError, "Cart.total()", 2, 5), (.compileError, "Cart.total()", 2, 5)])
+        let report = Self.report([(.survived, "Cart.total()", 2, 5), (.survived, "Cart.total()", 2, 5), (.runnerError, "Cart.total()", 2, 5), (.compileError, "Cart.total()", 2, 5)])
         #expect(report.declarationSummaries[0].notEvaluated == 2)
         #expect(report.declarationSummaries[0].kind == "pseudoTested")
-        #expect(TextReport.render(report).contains("App/Cart.swift:2 Cart.total() (1 survived, 2 not evaluated)"))
+        #expect(TextReport.render(report).contains("App/Cart.swift:2 Cart.total() (2 survived, 2 not evaluated)"))
     }
 
     /// A diff or a sample does not run every mutant of a declaration: the reports say so beside the list.
     @Test func theReportsSayWhenNotAllMutantsWereRun() {
-        var report = Self.report([(.survived, "Cart.total()", 2, 5)])
+        var report = Self.report([(.survived, "Cart.total()", 2, 5), (.survived, "Cart.total()", 2, 5)])
         #expect(!report.declarationsIncomplete)
         #expect(MarkdownReport.render(report).contains("Only the mutants of this run count, and only the operators that were on"))
         report.scope = "diff"
@@ -62,12 +62,12 @@ struct DeclarationSummaryTests {
     }
 
     @Test func theReportsListTheDeclarations() throws {
-        let report = Self.report([(.survived, "Cart.total()", 2, 5), (.killed, "Cart.add(_:)", 7, 9), (.survived, "Cart.add(_:)", 7, 9)])
+        let report = Self.report([(.survived, "Cart.total()", 2, 5), (.survived, "Cart.total()", 2, 5), (.killed, "Cart.add(_:)", 7, 9), (.survived, "Cart.add(_:)", 7, 9)])
         let text = TextReport.render(report)
-        #expect(text.contains("Reached, none detected (pseudo-tested): the tests run these and check nothing that the mutants change:\n  App/Cart.swift:2 Cart.total() (1 survived)"))
+        #expect(text.contains("Reached, none detected (pseudo-tested): the tests run these and check nothing that the mutants change:\n  App/Cart.swift:2 Cart.total() (2 survived)"))
         #expect(text.contains("Reached, partly detected:\n  App/Cart.swift:7 Cart.add(_:) (1 survived, 1 detected)"))
         let markdown = MarkdownReport.render(report)
-        #expect(markdown.contains("| `Cart.total()` | `App/Cart.swift:2` | **pseudo-tested** | 1 | 0 | 0 | 0 |"))
+        #expect(markdown.contains("| `Cart.total()` | `App/Cart.swift:2` | **pseudo-tested** | 2 | 0 | 0 | 0 |"))
         #expect(markdown.contains("| `Cart.add(_:)` | `App/Cart.swift:7` | partly | 1 | 1 | 0 | 0 |"))
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: report))) as? [String: Any]
         let declarations = json?["declarations"] as? [[String: Any]]
@@ -77,5 +77,15 @@ struct DeclarationSummaryTests {
         let clean = Self.report([(.killed, "Cart.total()", 2, 5)])
         #expect(!TextReport.render(clean).contains("pseudo-tested"))
         #expect(!MarkdownReport.render(clean).contains("### Per declaration"))
+    }
+
+    /// One surviving mutant with nothing detected is one gap, not a declaration whose tests check nothing.
+    @Test func oneSurvivorAloneIsNotPseudoTested() {
+        let report = Self.report([(.survived, "isExpensive(_:)", 1, 3), (.killed, "label(for:)", 5, 7)])
+        #expect(report.declarationSummaries.isEmpty)
+        #expect(!TextReport.render(report).contains("pseudo-tested"))
+        // With a detected mutant beside it, it is partly detected
+        let partly = Self.report([(.survived, "isExpensive(_:)", 1, 3), (.killed, "isExpensive(_:)", 1, 3)])
+        #expect(partly.declarationSummaries.map(\.kind) == ["partiallyTested"])
     }
 }
