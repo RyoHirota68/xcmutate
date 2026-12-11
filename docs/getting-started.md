@@ -333,6 +333,12 @@ The loop is the same. Three things are different.
 
 First, mutate only your change. `--since origin/main` keeps the mutants on lines changed since the merge base with `origin/main`. Uncommitted changes count as changed.
 
+To find the names for these options, list the schemes and targets of the workspace (or of the project with `-project App.xcodeproj`). The unit-test target is the one that `--only-testing` names, often `<App>Tests`:
+
+```bash
+xcodebuild -list -workspace App.xcworkspace
+```
+
 Second, name a booted simulator. The tool does not choose or boot a simulator for you. Name it by its device name (add `,OS=<version>` when several runtimes have a device of that name):
 
 ```bash
@@ -357,6 +363,46 @@ Two more things can stop a first run on an app:
 
 - Files that git ignores (generated sources, local `.xcconfig` files) are not in the work copy. Create them with `--prepare` ([usage.md](usage.md#when-the-build-cannot-find-a-file)).
 - A permission dialog on a new simulator blocks the tests. Grant the permissions first ([usage.md](usage.md#run)).
+
+### The same run on GitHub Actions
+
+The action boots the simulator that `destination` names and runs the same command on the lines that the pull request changes. Start without a gate: the job reports the undetected mutants as warnings on their lines and in the job summary, and passes.
+
+```yaml
+name: Mutation testing
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0             # the diff against the base branch needs its history
+      - uses: RyoHirota68/xcmutate@v0.18.0
+        with:
+          workspace: App.xcworkspace
+          scheme: App
+          destination: platform=iOS Simulator,name=iPhone 16   # a simulator that the runner has
+          args: |
+            --only-testing
+            AppTests
+```
+
+A runner's simulators differ from those of your Mac; `xcrun simctl list devices available`, as a step of the job, lists them. The [iOS app pull request](https://github.com/RyoHirota68/xcmutate-action-test/pull/9) runs this setup on GitHub: its workflow picks an iPhone of the newest iOS runtime of the runner and grants a permission with `simulator-permissions`. A run there took about 10 minutes. [ci.md](ci.md#github-actions-the-action) lists all inputs of the action.
+
+### From a report to a gate
+
+Once the team reads the warnings, the job can start to fail. Two steps:
+
+1. Report only, as above. Optionally add `pull-request-comment: true` (and `pull-requests: write` in `permissions`) for one comment with the score and the undetected mutants.
+2. Fail only for new gaps. A nightly run over whole files on the main branch keeps its JSON report, and the pull-request job passes it as `baseline-report`: the job then fails only for an undetected mutant that main did not already have. [`nightly.yml`](../examples/workflows/nightly.yml) and [`pull-request.yml`](../examples/workflows/pull-request.yml) are the two workflows, and [ci.md](ci.md#no-new-gaps-a-baseline-report) says what counts as new. These two workflows have not been run on GitHub as written.
+
+`fail-on-survived: true` is the stricter gate: it fails for every undetected mutant on the changed lines, including gaps that were already there. The [gate example](https://github.com/RyoHirota68/xcmutate-action-test/pull/7) shows such a failure.
 
 ## Where to go next
 

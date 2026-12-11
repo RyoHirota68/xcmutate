@@ -95,6 +95,8 @@ Survived / not reached:
 
 Survived のミュータントが抜けです。`>` を `>=` に変えても、テストは全部通りました。価格 100 のテストを足したら、`key` を `--only` に渡して、そのミュータントだけを実行し直します。`run` はリポジトリの複製に対して動くので、手元のファイルを書き換えません。
 
+同じ種類の抜けは何もインストールせずに GitHub 上で見られます。[境界値の抜けの PR](https://github.com/RyoHirota68/xcmutate-action-test/pull/3) では、テストが送料無料の境目から離れた金額だけを確かめていて、境目そのものを確かめていません。action はその行に警告を出し、PR にコメントを書きます。[iOS アプリの PR](https://github.com/RyoHirota68/xcmutate-action-test/pull/9) では、アプリのユニットテストをシミュレータで実行しています。9 本のサンプルの PR の一覧が [docs/examples.md](docs/examples.md) にあります。
+
 ### 設定ファイルを使わずに実行する
 
 オプションはすべてコマンドラインでも指定できます。Swift パッケージでは、パッケージのディレクトリで次を実行します（スキーム名は `xcodebuild -list` で分かります）。
