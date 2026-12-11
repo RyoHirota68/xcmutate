@@ -521,8 +521,8 @@ public struct RunReport: Codable, Sendable {
 
     /// A declaration (function, initializer, accessor, property, subscript) with undetected mutants that the tests reach.
     ///
-    /// `pseudoTested`: none of its mutants that were evaluated was detected, although the tests reach some of them; the
-    /// tests run this code and check nothing that these mutants change. `partiallyTested`: some were detected, some survived.
+    /// `pseudoTested`: none of its mutants that were evaluated was detected, although the tests reach at least two of
+    /// them; the tests run this code and check nothing that these mutants change. `partiallyTested`: some were detected, some survived.
     /// Both cover only the mutants of this run: with `--since`, `--only`, `--max-mutants` or an interrupted run, a mutant
     /// that was not run could be detected (`RunReport.declarationsIncomplete`).
     public struct DeclarationSummary: Codable, Sendable, Equatable {
@@ -539,7 +539,11 @@ public struct RunReport: Codable, Sendable {
         public var notEvaluated: Int
     }
 
-    /// Declarations with Survived mutants: those with none detected first, then by the number of survivors.
+    /// The Survived mutants that a declaration needs, with none detected, to be called pseudo-tested.
+    static let minimumPseudoTestedSurvivors = 2
+
+    /// Declarations with Survived mutants: those with none detected first, then by the number of survivors. A
+    /// declaration with one Survived mutant and none detected is not listed (`minimumPseudoTestedSurvivors`).
     /// Accepted mutants are left out. Grouped by file, name and line range, so that overloads stay apart.
     public var declarationSummaries: [DeclarationSummary] {
         var order: [String] = []
@@ -555,6 +559,9 @@ public struct RunReport: Codable, Sendable {
             let survived = rs.filter { $0.status == .survived }.count
             guard survived > 0, let m = rs.first?.mutant else { return nil }
             let detected = rs.filter { $0.status.isDetected }.count
+            // One surviving mutant and nothing detected is one gap, not evidence that the tests check nothing in the
+            // declaration: such a declaration is left to the list of mutants
+            if detected == 0, survived < Self.minimumPseudoTestedSurvivors { return nil }
             return DeclarationSummary(file: m.file, declaration: m.scope.id, lines: m.scope.lines,
                                       kind: detected == 0 ? "pseudoTested" : "partiallyTested", detected: detected, survived: survived,
                                       notReached: rs.filter { $0.status == .notReached }.count,
