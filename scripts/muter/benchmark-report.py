@@ -80,27 +80,41 @@ def key(m):
     return (m["file"], m["line"], m["column"], m["original"].strip(), m["replacement"].strip())
 
 
-def muter_times(run_dir, total):
-    """Muter's phases from the times that scripts/muter/xcodebuild recorded."""
-    rows = []
+def muter_times(run_dir, total, run_end):
+    """Muter's phases from the lines that scripts/muter/xcodebuild wrote. An invocation without an "end" line was
+    stopped by Muter at its time limit; it is taken to end where the next one starts (or the run ends)."""
+    starts, ends = [], {}
     try:
         with open(os.path.join(run_dir, "xcodebuild-times.tsv")) as f:
             for line in f:
-                action, start, end, status = line.rstrip("\n").split("\t")
-                rows.append((action, float(start), float(end), int(status)))
+                fields = line.rstrip("\n").split("\t")
+                if fields[0] == "start":
+                    starts.append((fields[1], fields[2], float(fields[3])))
+                elif fields[0] == "end":
+                    ends[fields[1]] = (float(fields[3]), int(fields[4]))
     except OSError:
         return {}
+    starts.sort(key=lambda s: s[2])
+    calls = []
+    for i, (pid, action, t0) in enumerate(starts):
+        if pid in ends:
+            calls.append((action, t0, ends[pid][0], False))
+        else:
+            t1 = starts[i + 1][2] if i + 1 < len(starts) else run_end
+            calls.append((action, t0, t1, True))
     sums = defaultdict(float)
-    for action, start, end, _ in rows:
-        sums[action] += end - start
-    mutants = [r for r in rows if r[0] == "test-without-building"]
+    for action, t0, t1, _ in calls:
+        sums[action] += t1 - t0
+    mutants = [c for c in calls if c[0] == "test-without-building"]
     phases = {
         "coverage run": sums.get("coverage", 0.0),
         "build": sums.get("build-for-testing", 0.0),
-        "mutants": (max(r[2] for r in mutants) - min(r[1] for r in mutants)) if mutants else 0.0,
+        "baseline": sums.get("test", 0.0),
+        "mutants": (max(c[2] for c in mutants) - min(c[1] for c in mutants)) if mutants else 0.0,
         "mutant runs": len(mutants),
+        "mutant runs stopped at the time limit": sum(1 for c in mutants if c[3]),
     }
-    phases["other"] = total - phases["coverage run"] - phases["build"] - phases["mutants"]
+    phases["other"] = total - phases["coverage run"] - phases["build"] - phases["baseline"] - phases["mutants"]
     return phases
 
 
@@ -157,7 +171,7 @@ for name in sorted(os.listdir(RUNS)) if os.path.isdir(RUNS) else []:
     if meta["config"] == "muter":
         report = load_json(os.path.join(run_dir, "muter.json"))
         run["mutants"] = muter_mutants(report) if report else None
-        run["phases"] = muter_times(run_dir, total)
+        run["phases"] = muter_times(run_dir, total, meta["end"])
     else:
         report = load_json(os.path.join(run_dir, "xcmutate.json"))
         run["mutants"] = xcmutate_mutants(report) if report else None
@@ -193,13 +207,16 @@ for part in ("smoke", "matched", "pr"):
     for config in configs:
         rs = sorted((r for r in part_runs if r["config"] == config), key=lambda r: r["round"])
         times = [r["seconds"] for r in rs]
-        phase_names = [k for k in rs[0]["phases"] if k != "mutant runs"]
+        phase_names = [k for k in rs[0]["phases"] if not k.startswith("mutant runs")]
         phase_text = ", ".join(f"{k} {fmt(statistics.median(r['phases'].get(k, 0) for r in rs))}" for k in phase_names)
         first = rs[0]["mutants"] or []
         verdicts = Counter(m["status"] for m in first)
         same = all(sorted((key(m), m["status"]) for m in (r["mutants"] or [])) ==
                    sorted((key(m), m["status"]) for m in first) for r in rs)
         verdict_text = ", ".join(f"{k} {v}" for k, v in sorted(verdicts.items()))
+        stopped = [r["phases"].get("mutant runs stopped at the time limit") for r in rs]
+        if any(stopped):
+            verdict_text += f"; runs stopped at Muter's time limit: {', '.join(str(n) for n in stopped)}"
         if len(rs) > 1:
             verdict_text += "; the same in every run" if same else "; **differs between runs**"
         md.append(f"| {config} | {', '.join(fmt(t) for t in times)} | {fmt(statistics.median(times))} | {phase_text} | "

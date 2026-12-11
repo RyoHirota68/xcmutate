@@ -98,7 +98,7 @@ fi
   echo "macos: $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m)"
   echo "cpu: $(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) logical cores, $(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || echo '?') performance cores"
   echo "memory: $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
-  echo "runner: ${BENCH_RUNNER:-$(hostname -s)}"
+  echo "runner: ${BENCH_RUNNER:-a local Mac}"
   xcrun simctl list devices -j | python3 -c '
 import json, sys
 udid = sys.argv[1]
