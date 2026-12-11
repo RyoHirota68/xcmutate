@@ -826,7 +826,8 @@ public final class RunSession {
                                                                (try? String(contentsOf: baselineTrace, encoding: .utf8)).flatMap(TimeoutPolicy.longestTest),
                                                                baselineOutcome.longestQuiet]
                                               .compactMap { $0 }.max().flatMap { blind ? nil : $0 })
-        if let notInUse = timeouts.limitsNotInUse {
+        // swift test (--runner swiftpm) runs without the log watch: only the limit of the whole run applies, by design
+        if config.xcode.runner == .xcodebuild, let notInUse = timeouts.limitsNotInUse {
             progress("warning: \(notInUse)")
             warnings.append(RunWarning(kind: "limitsNotInUse", message: notInUse))
         } else if let inUse = timeouts.limitsInUse {

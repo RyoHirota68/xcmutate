@@ -148,7 +148,8 @@ Target and build:
 | `--root <dir>` | Directory to copy and mutate. Default: the git top-level directory of the current directory |
 | `--project <path>` / `--workspace <path>` | Xcode project or workspace, relative to the current directory |
 | `--package <dir>` | SwiftPM package directory. `xcodebuild` runs there without `-project` / `-workspace`. When it is a subdirectory of the repository and neither `--root` nor file arguments are given, only the Swift files below it are mutated (also with `--since`); the root, and with it the paths, the keys, the accepted file and the config file, stays the top of the repository. If the directory also contains an `.xcodeproj`, `xcodebuild` prefers it; move it away in the copy with `--prepare 'mv X.xcodeproj X.xcodeproj.disabled'` |
-| `--scheme <name>` | Scheme to build and test (required). `xcodebuild -list` shows the schemes. For a Swift package it is usually the product's name when the package declares exactly one product, and `<package name>-Package` when it declares none or several |
+| `--runner swiftpm` | Build with `swift build` and run the tests with `swift test` instead of `xcodebuild`, for a Swift package on this Mac ([below](#running-the-tests-with-swift-test)). No `--scheme` and no `--destination` |
+| `--scheme <name>` | Scheme to build and test (required, except with `--runner swiftpm`). `xcodebuild -list` shows the schemes. For a Swift package it is usually the product's name when the package declares exactly one product, and `<package name>-Package` when it declares none or several |
 | `--destination <value>` | `xcodebuild -destination` value: `'id=<UDID>'`, `'platform=macOS'`. Repeatable: one worker per destination; the build and the baseline use the first |
 | `--test-plan <name>` | Test plan |
 | `--prepare <command>` | Shell command run in the work copy before building. It receives the original `--root` in `XCMUTATE_ORIGINAL_ROOT` |
@@ -204,6 +205,23 @@ Execution:
 | `--no-caffeinate` | Do not keep the Mac awake |
 
 Output and gates are described in [reports.md](reports.md): `--reporter <format>`, `--report <format>:<path>`, `--json-output <path>`, `--progress-file <path>` (the progress of the run, line by line, for a program or a coding agent), `--fail-under <percent>`, `--fail-on-survived` and `--baseline-report <path>`.
+
+### Running the tests with swift test
+
+`--runner swiftpm` builds and tests a Swift package with SwiftPM instead of `xcodebuild`:
+
+```bash
+xcmutate run --package . --runner swiftpm
+```
+
+- The build is `swift build --build-tests` in the package directory of the work copy, with its build directory in the work directory (`DerivedData/SwiftPM`). Every run of the tests is `swift test --skip-build --parallel --xunit-output …` with the switch of one mutant set in the environment. `--build-arg` and `--test-arg` go to these two commands.
+- The tests run on this Mac: no `--scheme`, no `--destination` (`platform=macOS` is the only one accepted).
+- The verdicts rest on the same evidence as with `xcodebuild`: the run without mutants passes, a Killed needs a test that fails in SwiftPM's result files while the switch was evaluated as active, a Survived needs the same number of tests as that run, all passing. `--parallel` is used because SwiftPM writes the result file of XCTest only with it; it starts one process per XCTest test, and Swift Testing runs its tests in one process.
+- A test process that dies is a Crash: SwiftPM writes `error: Process '…' exited with unexpected signal code <n>`, which names the XCTest test, and for Swift Testing the test that started and never ended. A failure's message is taken from the log (`XCTAssertEqual failed: …`, `Expectation failed: …`).
+- Only the limit of the whole run applies to a mutant (`--timeout-factor`, `--timeout-constant`): the limits until the first test and for one test need the lines that `xcodebuild` writes per test. After a timeout the test processes of the run are stopped as well.
+- Not yet: `--shared-process`, `--select-tests`, `--workers`, `--only-testing` / `--skip-testing`, test plans, `--confirm-kills restore` and `--package-cache` (refused with exit code 64). Linux: the code that the tool embeds builds and runs there, but the tool itself runs on macOS only ([limitations.md](limitations.md)).
+
+`scripts/verify-swiftpm-runner.sh` compares the two runners on `Fixtures/LogicKit` and checks each kind of result.
 
 ### Selecting tests
 

@@ -748,6 +748,9 @@ struct ProjectOptions: ParsableArguments {
 
     @Option(help: "A SourcePackages directory to copy into the work directory before the first build, so that packages are not fetched again.")
     var packageCache: String?
+
+    @Option(help: "What builds and runs the tests: xcodebuild (the default), or swiftpm for a Swift package: `swift build --build-tests` once, then `swift test --skip-build --parallel` per mutant, on this Mac (no --scheme, no --destination). With swiftpm, --build-arg and --test-arg go to swift build and swift test. Not yet with --shared-process, --select-tests, --workers, --only-testing, --skip-testing, test plans, --confirm-kills restore or --package-cache.")
+    var runner: TestRunner = .xcodebuild
 }
 
 /// `run`: the options under the heading "Making it faster" of its help.
@@ -927,7 +930,11 @@ struct Run: ParsableCommand {
     var project: String? { projectOptions.project }
     var workspace: String? { projectOptions.workspace }
     var scheme: String? { projectOptions.scheme }
-    var destination: [String] { projectOptions.destination }
+    /// With `--runner swiftpm` the tests run on this Mac: platform=macOS when no destination is given.
+    var destination: [String] {
+        projectOptions.destination.isEmpty && projectOptions.runner == .swiftpm ? ["platform=macOS"] : projectOptions.destination
+    }
+    var runner: TestRunner { projectOptions.runner }
     var onlyTesting: [String] { projectOptions.onlyTesting }
     var skipTesting: [String] { projectOptions.skipTesting }
     var testPlan: String? { projectOptions.testPlan }
@@ -986,7 +993,23 @@ struct Run: ParsableCommand {
         if [project, workspace, package].compactMap({ $0 }).count != 1 {
             throw ValidationError("Say what to build with exactly one of --package, --project or --workspace. For a Swift package in the current directory: \(ToolInfo.name) run --package . --scheme <scheme> --destination 'platform=macOS'")
         }
-        if package != nil, scheme == nil { throw ValidationError("--package needs --scheme (the name of the package's one product, or <name>-Package when the package declares no product or several; `xcodebuild -list` in the package directory shows the schemes).") }
+        if runner == .swiftpm {
+            guard package != nil else { throw ValidationError("--runner swiftpm needs --package <directory of the Swift package>.") }
+            guard destination.allSatisfy({ SimulatorCheck.platform(forDestination: $0)?.os == "macOS" && SimulatorCheck.platform(forDestination: $0)?.isMacCatalyst == false }), destination.count == 1 else {
+                throw ValidationError("--runner swiftpm runs the tests on this Mac: leave out --destination, or give 'platform=macOS'.")
+            }
+            var unsupported: [String] = []
+            if sharedProcess { unsupported.append("--shared-process") }
+            if selectTests != .none { unsupported.append("--select-tests") }
+            if let workers, workers > 1 { unsupported.append("--workers") }
+            if !onlyTesting.isEmpty { unsupported.append("--only-testing") }
+            if !skipTesting.isEmpty { unsupported.append("--skip-testing") }
+            if testPlan != nil || !onlyTestConfiguration.isEmpty { unsupported.append("--test-plan / --only-test-configuration") }
+            if confirmKills == .restore { unsupported.append("--confirm-kills restore") }
+            if packageCache != nil { unsupported.append("--package-cache") }
+            if !unsupported.isEmpty { throw ValidationError("--runner swiftpm does not support \(unsupported.joined(separator: ", ")) yet.") }
+        }
+        if package != nil, scheme == nil, runner == .xcodebuild { throw ValidationError("--package needs --scheme (the name of the package's one product, or <name>-Package when the package declares no product or several; `xcodebuild -list` in the package directory shows the schemes).") }
         if package == nil, scheme == nil { throw ValidationError("--project and --workspace need --scheme (`xcodebuild -list -project <project>` shows the schemes).") }
         if destination.isEmpty { throw ValidationError("Say where the tests run with --destination: 'platform=macOS', or a booted simulator as 'id=<UDID>' (xcrun simctl list devices shows them).") }
         if let workers, workers < 1 { throw ValidationError("--workers takes a number of 1 or more.") }
@@ -1288,13 +1311,14 @@ struct Run: ParsableCommand {
             workingDirectory = relative.isEmpty ? layout.rootInCopy.path : layout.rootInCopy.appendingPathComponent(relative).path
         }
 
-        let xcode = XcodeOptions(
+        var xcode = XcodeOptions(
             container: container, scheme: scheme, destination: destination[0], testPlan: testPlan,
             extraBuildArguments: buildArg,
             extraTestArguments: testArg + onlyTestConfiguration.flatMap { ["-only-test-configuration", $0] },
             onlyTesting: onlyTesting, skipTesting: skipTesting,
             buildSettings: keepWarningsAsErrors ? [] : ["SWIFT_TREAT_WARNINGS_AS_ERRORS=NO", "GCC_TREAT_WARNINGS_AS_ERRORS=NO"],
             workingDirectory: workingDirectory)
+        xcode.runner = runner
         var config = RunConfiguration(
             root: rootURL, files: targetFiles, changedLines: changed, onlyKeys: only, xcode: xcode,
             prepareCommand: prepare, workDirectory: workURL,
@@ -1578,6 +1602,8 @@ enum WorkCopyFiles {
 }
 
 extension KillConfirmation: ExpressibleByArgument {}
+
+extension TestRunner: ExpressibleByArgument {}
 
 enum TestSelectionMode: String, ExpressibleByArgument {
     case auto, reach, impact, none
