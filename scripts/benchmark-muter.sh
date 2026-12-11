@@ -44,8 +44,8 @@ MUTER_COMMIT=9e46bd62c69ab0c89651dc59d3bca4687ad88a77  # tag 17 (2026-11-25)
 XCMUTATE_VERSION=0.18.0
 WORKLOAD_REPO="${WORKLOAD_REPO:-https://github.com/RyoHirota68/xcmutate-action-test.git}"
 SMOKE_SHA=6e04adb734c744ed273ebc987d3ba9e508462453   # sample pull request 9, branch sample7-ios-simulator
-BENCH_BASE=8a5533b92b90029b87071da09788337fd0364fb2  # branch benchmark: Bench/ before the change
-BENCH_HEAD=7cf263069c75d1991bba0ec1eaea95e99d835daa  # branch benchmark: Bench/ with the change
+BENCH_BASE=abcad5c796f3b351a7204d8e36c40f6fac963316  # branch benchmark: Bench/ before the change
+BENCH_HEAD=264968fefec54cf137dda337dc478d2a68bd9b09  # branch benchmark: Bench/ with the change
 
 now() { python3 -c 'import time; print(f"{time.time():.3f}")'; }
 log() { echo "[$(date '+%H:%M:%S')] $*"; }
@@ -105,7 +105,7 @@ udid = sys.argv[1]
 for runtime, devices in json.load(sys.stdin)["devices"].items():
     for d in devices:
         if d["udid"] == udid:
-            print(f"simulator: {d[\"name\"]}, {runtime.split(\".\")[-1]}, {d[\"state\"]}")' "$UDID"
+            print("simulator: %s, %s, %s" % (d["name"], runtime.split(".")[-1], d["state"]))' "$UDID"
 } >"$OUT/environment.txt"
 cat "$OUT/environment.txt"
 if ! grep -q 'Booted$' "$OUT/environment.txt"; then
