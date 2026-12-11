@@ -360,6 +360,9 @@ public struct RunReport: Codable, Sendable {
             self.defaults = defaults
         }
     }
+    /// What `show` and `run --only` need to find this run's mutants again and to build and test as it did. Absent in
+    /// reports of earlier versions, and in a merged report whose shards were started with different arguments.
+    public var reproduction: Reproduction?
     /// `--max-mutants`: present when fewer mutants were examined than the selection holds.
     public var sampling: Sampling?
     /// `--shard k/n`: this run's share of the mutants. Absent in a run without it and in a merged report.

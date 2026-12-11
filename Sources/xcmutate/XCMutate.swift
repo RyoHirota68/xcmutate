@@ -1345,6 +1345,7 @@ struct Run: ParsableCommand {
         config.resume = resume
         config.giveUpUnfinished = workChoice?.ownUnfinishedElsewhere ?? []
         config.settings = RunProfile.settings(of: profileExpansion)
+        config.reproduction = reproduction(cwd: cwd, rootURL: rootURL)
         config.sharedProcess = speed.sharedProcess && !speed.sharedProcessAuto
         config.sharedProcessAuto = speed.sharedProcessAuto
         config.trustSharedSurvivors = trustSharedSurvivors
@@ -1394,6 +1395,35 @@ struct Run: ParsableCommand {
 }
 
 extension Run {
+    /// The arguments of this run that `show` and `run --only` need to find its mutants again and to build and test as
+    /// it did, for the reports. Values from the `run` object of the config file are left out (the file gives them
+    /// again); those from a profile are written out, so that the command does not take the profile's gates and limits.
+    func reproduction(cwd: URL, rootURL: URL) -> RunReport.Reproduction {
+        typealias Option = RunReport.Reproduction.Option
+        func option(_ key: String?, _ name: String, _ value: String?) -> Option? { value.map { Option(key: key, option: name, values: [$0]) } }
+        func options(_ key: String?, _ name: String, _ values: [String]) -> Option? { values.isEmpty ? nil : Option(key: key, option: name, values: values) }
+        let project: [Option?] = [
+            option("workspace", "--workspace", workspace), option("project", "--project", project), option("package", "--package", package),
+            runner == .xcodebuild ? nil : option(nil, "--runner", runner.rawValue),
+            option("scheme", "--scheme", scheme),
+            // With --runner swiftpm the destination is implied
+            options("destination", "--destination", projectOptions.destination),
+            option("testPlan", "--test-plan", testPlan), options("onlyTestConfiguration", "--only-test-configuration", onlyTestConfiguration),
+            options("onlyTesting", "--only-testing", onlyTesting), options("skipTesting", "--skip-testing", skipTesting),
+            options("buildArg", "--build-arg", buildArg), options(nil, "--test-arg", testArg), option(nil, "--prepare", prepare),
+            keepWarningsAsErrors ? .flag("--keep-warnings-as-errors") : nil,
+        ]
+        let mutant: [Option?] = [
+            option(nil, "--root", root), option(nil, "--config", config),
+            options(nil, "--enable-operator", enableOperator), options(nil, "--disable-operator", disableOperator),
+            options(nil, "--arid", arid), option(nil, "--max-switches-per-expression", maxSwitchesPerExpression.map(String.init)),
+        ]
+        let sources = RunProfile.settings(of: profileExpansion)?.fromFile.mapValues(\.source) ?? [:]
+        let top = Paths.canonical(rootURL), here = Paths.canonical(cwd)
+        let directory: String? = here == top ? "" : here.hasPrefix(top + "/") ? String(here.dropFirst(top.count + 1)) : nil
+        return .make(project: project.compactMap { $0 }, mutant: mutant.compactMap { $0 }, sources: sources, directory: directory)
+    }
+
     /// The gates of `run` and `merge`, with the earlier report of `--baseline-report` read, and the commit of that report.
     static func gate(failUnder: Double?, failOnSurvived: Bool, baselineReport: String?, cwd: URL) throws -> (Gate, String?) {
         var gate = Gate(failUnder: failUnder, failOnSurvived: failOnSurvived)

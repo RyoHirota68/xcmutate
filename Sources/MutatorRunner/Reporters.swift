@@ -9,7 +9,7 @@ public struct JSONReport: Encodable {
 
     enum CodingKeys: String, CodingKey {
         case version, keyVersion, tool, startedAt, finishedAt, commit, scope, score, reachedScore, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
-             excluded, baseline, durations, testSelection, acceptance, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
+             excluded, baseline, durations, testSelection, acceptance, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, reproduction, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
              results, ignored, ignoredByReason, warnings
     }
 
@@ -36,6 +36,7 @@ public struct JSONReport: Encodable {
         try c.encodeIfPresent(report.gateDecidedEarly, forKey: .gateDecidedEarly)
         try c.encodeIfPresent(report.gateDecision, forKey: .gateDecision)
         try c.encodeIfPresent(report.settings, forKey: .settings)
+        try c.encodeIfPresent(report.reproduction, forKey: .reproduction)
         try c.encodeIfPresent(report.sampling, forKey: .sampling)
         try c.encodeIfPresent(report.shard, forKey: .shard)
         try c.encodeIfPresent(report.mergedShards, forKey: .mergedShards)
@@ -500,15 +501,16 @@ public enum GitHubReport {
             let m = r.mutant
             let what: String
             switch (r.status, r.narrowedOnly == true) {
-            case (.notReached, _): what = "no test executes this code"
-            case (_, true): what = "no test that reaches this code fails with this change (not run against all tests: --no-recheck-survivors)"
-            default: what = "no test fails with this change"
+            case (.notReached, _): what = ""
+            case (_, true): what = ": no test that reaches this code fails with this change (not run against all tests: --no-recheck-survivors)."
+            default: what = ": no test fails with this change."
             }
             let title = "Mutant \(r.status == .notReached ? "not reached" : "survived"): \(m.operator.rawValue)"
             let others = line.count - 1
             let more = others == 0 ? "" : " \(others) more undetected \(others == 1 ? "mutant" : "mutants") on this line."
+            let change = ReportText.change(m) + (what.isEmpty ? "." : what)
             lines.append("::warning file=\(property(path(m.file))),line=\(m.start.line),col=\(m.start.column),title=\(property(title))::"
-                + data("\(ReportText.change(m)): \(what).\(more) Key: \(m.key)"))
+                + data("\(change) \(ReproductionText.reach(r, report, markdown: false))\(more) Key: \(m.key)"))
         }
         if undetectedLines.count > maxAnnotations {
             let left = undetectedLines.dropFirst(maxAnnotations)
@@ -710,6 +712,8 @@ public enum CommentReport {
     public static let marker = "<!-- xcmutate: pull request comment -->"
     static let maxDeclarations = 5
     static let maxLines = 10
+    /// Rows shown again with their evidence and commands.
+    static let maxDetailed = 3
 
     public static func render(_ report: RunReport) -> String {
         func cell(_ text: String) -> String { text.replacingOccurrences(of: "|", with: "\\|") }
@@ -744,11 +748,34 @@ public enum CommentReport {
             }
             let shown = lines.prefix(maxLines).reduce(0) { $0 + $1.count }
             if undetected > shown { out.append(""); out.append("\(undetected - shown) more undetected mutants on \(lines.count - min(lines.count, maxLines)) other lines: see the job summary.") }
+            out += details(lines.prefix(maxDetailed).map { $0[0] }, report)
         } else if !report.results.isEmpty {
             out.append("")
             out.append("No undetected mutants.")
         }
         return out.joined(separator: "\n") + "\n"
+    }
+
+    /// The first rows again with their evidence, a `show` command each, and one `run --only` for all of them.
+    static func details(_ results: [MutantResult], _ report: RunReport) -> [String] {
+        guard !results.isEmpty else { return [] }
+        var out = ["", "**The first \(results.count == 1 ? "one" : "\(results.count)") in detail.** \(ReproductionText.checkout(report))"]
+        for r in results {
+            let m = r.mutant
+            out.append("")
+            out.append("`\(m.file):\(m.start.line)` \(r.status == .survived ? "survived" : "not reached"), \(m.operator.rawValue): \(ReportText.change(m)). \(ReproductionText.reach(r, report, markdown: true)) Key: \(ReproductionText.inlineCode(m.key))")
+            out += ReproductionText.codeBlock(ReproductionText.show(m.key, report.reproduction))
+        }
+        out.append("")
+        let them = results.count == 1 ? "it" : "them"
+        if let reproduction = report.reproduction {
+            out.append("To run \(them) again with the project arguments of this run:")
+            out += ReproductionText.codeBlock(ReproductionText.run(results.map(\.mutant.key), reproduction))
+            for line in reproduction.replaced ?? [] { out.append("- " + line) }
+        } else {
+            out.append("To run \(them) again, give `\(ToolInfo.name) run` an `--only` for each key and the arguments that say what to build and test (`--project`, `--workspace` or `--package`, `--scheme`, `--destination`): this report does not hold those of the run.")
+        }
+        return out
     }
 }
 

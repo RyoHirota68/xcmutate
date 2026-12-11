@@ -15,8 +15,8 @@ struct LimitsAndReportingTests {
         // First that mutants could not be run; then Survived, then NotReached; nothing for Killed
         #expect(lines == [
             "::warning title=xcmutate%3A incomplete::1 of 4 mutants could not be run and are not in the score (RunnerError 1). The score covers only the mutants that were judged.",
-            "::warning file=App/Cart.swift,line=3,col=14,title=Mutant survived%3A boundary::`>` -> `>=`: no test fails with this change. Key: App/Cart.swift::Cart.total()::boundary::2",
-            "::warning file=App/Other.swift,line=3,col=14,title=Mutant not reached%3A boundary::`>` -> `>=`: no test executes this code. Key: App/Other.swift::Cart.total()::boundary::1",
+            "::warning file=App/Cart.swift,line=3,col=14,title=Mutant survived%3A boundary::`>` -> `>=`: no test fails with this change. Which tests execute this code was not recorded in this run (--select-tests reach records it). Key: App/Cart.swift::Cart.total()::boundary::2",
+            "::warning file=App/Other.swift,line=3,col=14,title=Mutant not reached%3A boundary::`>` -> `>=`. Not reached: the run without mutants ran the selected tests, and none of them executed this code. Key: App/Other.swift::Cart.total()::boundary::1",
         ])
     }
 
@@ -77,9 +77,9 @@ struct LimitsAndReportingTests {
     @Test func oneAnnotationPerLine() {
         let report = Self.report(Array(repeating: (.survived, "App/Cart.swift", 3, .boundary), count: 14))
         let lines = GitHubReport.render(report, workspace: nil).split(separator: "\n").map(String.init)
-        #expect(lines == ["::warning file=App/Cart.swift,line=3,col=14,title=Mutant survived%3A boundary::`>` -> `>=`: no test fails with this change. 13 more undetected mutants on this line. Key: App/Cart.swift::Cart.total()::boundary::0"])
+        #expect(lines == ["::warning file=App/Cart.swift,line=3,col=14,title=Mutant survived%3A boundary::`>` -> `>=`: no test fails with this change. Which tests execute this code was not recorded in this run (--select-tests reach records it). 13 more undetected mutants on this line. Key: App/Cart.swift::Cart.total()::boundary::0"])
         let two = Self.report([(.survived, "App/Cart.swift", 3, .boundary), (.survived, "App/Cart.swift", 3, .boundary)])
-        #expect(Self.warnings(two)[0].contains("no test fails with this change. 1 more undetected mutant on this line. Key:"))
+        #expect(Self.warnings(two)[0].contains("(--select-tests reach records it). 1 more undetected mutant on this line. Key:"))
         // The same line number in another file is another place
         let files = Self.report([(.survived, "App/A.swift", 3, .boundary), (.survived, "App/B.swift", 3, .boundary)])
         #expect(Self.warnings(files).map { $0.split(separator: ",")[0] } == ["::warning file=App/A.swift", "::warning file=App/B.swift"])
