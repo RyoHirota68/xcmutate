@@ -217,6 +217,7 @@ Swift のミューテーションテストツールとしては [Muter](https://
 | [Configuration](docs/configuration.md) | 設定ファイル（`xcmutate.yml`）、どのファイルを書き換えるか、無効化コメント |
 | [Operators](docs/operators.md) | 27 個のミューテーション演算子（既定で有効なのは 19 個）と、既定を決める基準 |
 | [Speed](docs/speed.md) | 計測値と、実行を速くする方法 |
+| [Examples](docs/examples.md) | GitHub Action の結果の見え方を示す GitHub 上の 9 本のプルリクエスト（注記、プルリクエストのコメント、ゲート、iOS アプリ、Linux、分割実行） |
 | [CI](docs/ci.md) | GitHub Action、ワークフローの例、シェルスクリプト、時間の予算 |
 | [How it works](docs/how-it-works.md) | 設計の目標、埋め込みの仕組み、自己検査 |
 | [Verification](docs/verification.md) | 各判定に必要な条件と、判定を何と突き合わせて確かめているか |

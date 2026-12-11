@@ -4,6 +4,12 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 <!-- Releasing: replace "Unreleased" in the heading of the version being released with the date of the tag (YYYY-MM-DD). New work goes into a "## [Unreleased]" section above the latest version. -->
 
+## [Unreleased]
+
+### Added
+
+- docs/examples.md links nine pull requests in the public test repository that show what the GitHub Action gives on a pull request (warnings, the pull-request comment, gates, an accepted mutant, an iOS app, Linux, shards).
+
 ## [0.18.0] - 2026-12-11
 
 ### Added

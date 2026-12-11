@@ -211,6 +211,7 @@ Muter is the better choice if you want a tool with a longer history, need UI tes
 | [Configuration](docs/configuration.md) | The config file (`xcmutate.yml`), which files are mutated, disable comments |
 | [Operators](docs/operators.md) | The 27 mutation operators (19 on by default) and the rule behind the defaults |
 | [Speed](docs/speed.md) | Measurements, and what makes a run faster |
+| [Examples](docs/examples.md) | Nine pull requests on GitHub that show what the action gives: warnings, the pull-request comment, gates, an iOS app, Linux, shards |
 | [CI](docs/ci.md) | The GitHub Action, example workflows, a shell script, time budgets |
 | [How it works](docs/how-it-works.md) | Design goals, the instrumentation, the self-checks |
 | [Verification](docs/verification.md) | What each verdict needs, and what the verdicts are checked against |

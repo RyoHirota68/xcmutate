@@ -67,6 +67,8 @@ Treat the workflows as a starting point and read the log of the first run. This 
 
 ### GitHub Actions: the action
 
+[examples.md](examples.md) links nine pull requests on GitHub that show the action's warnings, comment, gates and job summary.
+
 The repository is an action. It installs the tool, boots the simulator, runs the tool, writes the Markdown report to the job summary, turns undetected mutants into warnings on their source lines, uploads the reports as an artifact, and then fails the job with the tool's exit code.
 
 ```yaml
