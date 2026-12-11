@@ -17,7 +17,7 @@ struct XCMutate: ParsableCommand {
         Documentation: \(Documentation.url)/getting-started.md
         """,
         version: ToolInfo.version,
-        subcommands: [Run.self, Merge.self, List.self, Show.self, Apply.self, InitCommand.self, Accept.self, Clean.self, AgentGuideCommand.self, Instrument.self]
+        subcommands: [Run.self, Merge.self, List.self, Show.self, Apply.self, InitCommand.self, Accept.self, Clean.self, AgentGuideCommand.self, Instrument.self, TestScopeCommand.self, Compare.self]
     )
 
     /// As the default `main`, except for an error that a command raises while it runs (a file that does not exist,

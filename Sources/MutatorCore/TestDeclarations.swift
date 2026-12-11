@@ -34,11 +34,16 @@ public struct TestDeclarations: Sendable, Equatable {
     public var topLevelTests: Set<String> = []
     /// Whether the file declares tests: a `@Test` function, a `@Suite` type, or a method named `test…` in a class.
     public var declaresTests = false
+    /// Types that hold tests in this file: marked `@Suite`, or holding a `@Test` function or a method named `test…`
+    /// in a class or an extension.
+    public var testTypes: Set<String> = []
 
     public static func scan(source: String) -> TestDeclarations {
         final class Visitor: SyntaxVisitor {
             var result = TestDeclarations()
             var classDepth = 0
+            /// The types around the current declaration, innermost last.
+            var typeStack: [String] = []
 
             func attributeNames(_ attributes: AttributeListSyntax) -> [String] {
                 attributes.compactMap { element -> String? in
@@ -50,7 +55,11 @@ public struct TestDeclarations: Sendable, Equatable {
             func add(_ name: String, _ inheritance: InheritanceClauseSyntax?, _ attributes: AttributeListSyntax) {
                 let inherited = Set((inheritance?.inheritedTypes ?? []).map { $0.type.trimmedDescription.split(separator: ".").last.map(String.init) ?? "" })
                 result.types[name, default: []].formUnion(inherited)
-                if attributeNames(attributes).contains(where: { $0 == "Suite" || $0 == "Testing.Suite" }) { result.declaresTests = true }
+                if attributeNames(attributes).contains(where: { $0 == "Suite" || $0 == "Testing.Suite" }) {
+                    result.declaresTests = true
+                    result.testTypes.insert(name)
+                }
+                typeStack.append(name)
             }
 
             override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
@@ -58,10 +67,13 @@ public struct TestDeclarations: Sendable, Equatable {
                 classDepth += 1
                 return .visitChildren
             }
-            override func visitPost(_ node: ClassDeclSyntax) { classDepth -= 1 }
+            override func visitPost(_ node: ClassDeclSyntax) { classDepth -= 1; typeStack.removeLast() }
             override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind { add(node.name.text, node.inheritanceClause, node.attributes); return .visitChildren }
+            override func visitPost(_ node: StructDeclSyntax) { typeStack.removeLast() }
             override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind { add(node.name.text, node.inheritanceClause, node.attributes); return .visitChildren }
+            override func visitPost(_ node: EnumDeclSyntax) { typeStack.removeLast() }
             override func visit(_ node: ActorDeclSyntax) -> SyntaxVisitorContinueKind { add(node.name.text, node.inheritanceClause, node.attributes); return .visitChildren }
+            override func visitPost(_ node: ActorDeclSyntax) { typeStack.removeLast() }
             override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
                 // `extension Outer.Inner` extends `Inner`; an extension of a class may hold test methods too
                 let name = node.extendedType.trimmedDescription.split(separator: ".").last.map(String.init) ?? ""
@@ -69,7 +81,7 @@ public struct TestDeclarations: Sendable, Equatable {
                 classDepth += 1
                 return .visitChildren
             }
-            override func visitPost(_ node: ExtensionDeclSyntax) { classDepth -= 1 }
+            override func visitPost(_ node: ExtensionDeclSyntax) { classDepth -= 1; typeStack.removeLast() }
 
             override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
                 let isTest = attributeNames(node.attributes).contains { $0 == "Test" || $0 == "Testing.Test" }
@@ -78,6 +90,7 @@ public struct TestDeclarations: Sendable, Equatable {
                     if node.parent?.parent?.parent?.is(SourceFileSyntax.self) == true { result.topLevelTests.insert(node.name.text) }
                 }
                 if classDepth > 0, node.name.text.hasPrefix("test") { result.declaresTests = true }
+                if isTest || (classDepth > 0 && node.name.text.hasPrefix("test")), let type = typeStack.last { result.testTypes.insert(type) }
                 return .visitChildren
             }
         }
