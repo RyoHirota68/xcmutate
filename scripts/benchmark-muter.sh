@@ -213,7 +213,14 @@ run_one() {
     "$part" "$config" "$round" "$start" "$end" "$status" >"$dir/run.json"
   log "  exit status $status after $(python3 -c "print(round($end - $start))") s"
   # Keep the reports and logs, not the clone and the builds.
-  [[ -d "$repo/${project}_muter_logs" ]] && mv "$repo/${project}_muter_logs" "$dir/muter-logs"
+  if [[ -d "$repo/${project}_muter_logs" ]]; then
+    mv "$repo/${project}_muter_logs" "$dir/muter-logs"
+    # Muter names its log folder after the date and each log after the
+    # mutant, with colons in both; artifact uploads refuse those names.
+    find "$dir/muter-logs" -depth -name '*:*' | while IFS= read -r p; do
+      mv "$p" "$(dirname "$p")/$(basename "$p" | tr ':' '-')"
+    done
+  fi
   rm -rf "$repo" "$dir/work" "$dir/muter-derived-data" "$cwd"_mutated
   return 0
 }
