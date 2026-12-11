@@ -130,7 +130,7 @@ The gaps are in `scopes[]`, one entry per function:
 
 ## 5. Close the gaps
 
-Work function by function. Read the function, its comments and its existing tests.
+Work function by function. Read the function, its comments and its existing tests. To see a mutant as code, run `xcmutate show '<key>'`: it prints the mutated line as a diff of the file and changes nothing. Do not run `xcmutate apply`, which writes the mutant into the user's file; step 6 checks your test against the mutant.
 
 **Before you write a test, decide which is right: the code as it is, or the mutant.** A surviving mutant is sometimes the correct version. If a comment, the documentation, the name of the function or its callers say what the mutant does (the comment says "100 or more" and the code tests `> 100`), the code may have a bug. Do not write a test that fixes the current behavior in place. Report the disagreement and ask.
 

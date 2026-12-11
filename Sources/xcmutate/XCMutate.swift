@@ -17,7 +17,7 @@ struct XCMutate: ParsableCommand {
         Documentation: \(Documentation.url)/getting-started.md
         """,
         version: ToolInfo.version,
-        subcommands: [Run.self, List.self, InitCommand.self, Accept.self, Clean.self, AgentGuideCommand.self, Instrument.self]
+        subcommands: [Run.self, List.self, Show.self, Apply.self, InitCommand.self, Accept.self, Clean.self, AgentGuideCommand.self, Instrument.self]
     )
 
     /// As the default `main`, except for an error that a command raises while it runs (a file that does not exist,
@@ -301,6 +301,113 @@ struct List: ParsableCommand {
             let ignored = results.reduce(0) { $0 + $1.ignored.count }
             print("\(total) mutants, \(ignored) ignored, \(results.count) files" + (ignored > 0 && !showIgnored ? " (--show-ignored lists the ignored candidates and why)" : ""))
         }
+    }
+}
+
+/// The mutant that a stable key names in the current source of its file, made with the options of `list` and `run`.
+struct MutantLookup {
+    var mutant: Mutant
+    var file: URL
+    var source: String
+    var mutated: String
+
+    static func find(_ key: String, common: CommonOptions) throws -> MutantLookup {
+        guard common.since == nil, common.files.isEmpty else {
+            throw ValidationError("Give one stable key and no files or --since: the key names its file.")
+        }
+        guard let separator = key.range(of: "::"), !key[..<separator.lowerBound].isEmpty else {
+            throw ValidationError("\(key) is not a stable key (`<file>::<declaration>::<operator>::<hash>`). Take the key from a report or from `\(ToolInfo.name) list --keys <file>`.")
+        }
+        let relative = String(key[..<separator.lowerBound])
+        let file = common.rootURL.appendingPathComponent(relative)
+        let source: String
+        do {
+            source = try SourceText.read(file)
+        } catch let error as SourceText.NotUTF8 {
+            throw ValidationError(error.description)
+        } catch {
+            throw ValidationError("\(file.path) cannot be read (\(error.localizedDescription)). The file of a key is relative to the root (--root, default: the top level of the git repository).")
+        }
+        var options = try common.generatorOptions()
+        OperatorDeclarationSources.apply(to: &options, root: common.rootURL, extraFiles: [file.path])
+        let result = FileProcessor(options: options).process(source: source, file: relative, firstID: 0)
+        guard let mutant = result.mutants.first(where: { $0.key == key }) else {
+            throw ValidationError("No mutant of the current \(relative) has the key \(key). Either the code that the key names changed since the report (a key changes with the code of its declaration), or the options differ from those of the run (operators turned on or off on the command line). Run again, or look the key up with `\(ToolInfo.name) list --keys \(relative)`.")
+        }
+        guard let mutated = SingleMutation.apply(mutant, to: source) else {
+            throw ValidationError("The mutant \(key) cannot be written into \(relative): its range does not hold the code it was made from. Please report this as a bug.")
+        }
+        return MutantLookup(mutant: mutant, file: file, source: source, mutated: mutated)
+    }
+
+    var diff: String { SingleMutation.unifiedDiff(original: source, mutated: mutated, path: mutant.file) }
+}
+
+struct Show: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Print a mutant as a diff of its file.",
+        discussion: """
+        The diff shows the mutant as plain code, as `apply` would write it, not the switch that a run embeds. \
+        The key is looked up in the current source with the options of the config file, as `list` does; give the \
+        same --enable-operator and --disable-operator as the run that reported it.
+
+        Example:
+          \(ToolInfo.name) show '<key from the report>'
+        """)
+
+    @Argument(help: "Stable key of the mutant (from a report or `list --keys`).")
+    var key: String
+
+    @OptionGroup var common: CommonOptions
+
+    func run() throws {
+        let found = try MutantLookup.find(key, common: common)
+        print(found.diff, terminator: "")
+    }
+}
+
+struct Apply: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Write a mutant into its file, to try a test against it.",
+        discussion: """
+        Writes the mutant as plain code into the file of the working tree, so that a new test can be run against it \
+        in Xcode: it should fail with the mutant and pass after `git restore`. The file must have no uncommitted \
+        changes (staged or not), so that git can undo the mutant; the command prints how. The mutated code is on \
+        one line, as in a run: a mutant whose code spans several lines makes the file shorter.
+
+        Example:
+          \(ToolInfo.name) apply '<key from the report>'
+          # run the new test in Xcode: it fails
+          git restore -- <file>
+          # run it again: it passes
+        """)
+
+    @Argument(help: "Stable key of the mutant (from a report or `list --keys`).")
+    var key: String
+
+    @OptionGroup var common: CommonOptions
+
+    func run() throws {
+        let found = try MutantLookup.find(key, common: common)
+        let directory = found.file.deletingLastPathComponent().path
+        let status: String
+        do {
+            // A file that git does not track (also an ignored one) could not be restored
+            _ = try GitDiff.git(["ls-files", "--error-unmatch", "--", found.file.path], cwd: directory)
+            status = try GitDiff.git(["status", "--porcelain", "--", found.file.path], cwd: directory)
+        } catch {
+            throw ValidationError("git does not track \(found.mutant.file), so it could not undo the change; nothing was written. `\(ToolInfo.name) show` prints the change instead.")
+        }
+        if !status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw ValidationError("\(found.mutant.file) has uncommitted changes (staged or not); nothing was written. Commit or stash them first, so that `git restore` undoes only the mutant.")
+        }
+        // The file could have been saved while the mutants were made
+        guard (try? SourceText.read(found.file)) == found.source else {
+            throw ValidationError("\(found.mutant.file) changed while the mutant was looked up; nothing was written. Try again.")
+        }
+        try SourceText.write(found.mutated, to: found.file)
+        print(found.diff, terminator: "")
+        print("Wrote the mutant into \(found.mutant.file). To undo it: git restore -- \(found.mutant.file)")
     }
 }
 

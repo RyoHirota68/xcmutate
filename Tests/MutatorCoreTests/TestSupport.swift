@@ -42,12 +42,13 @@ func pointText(_ source: String, _ range: ByteRange) -> String {
 }
 
 /// 1件のミュータントだけを適用したソース（スイッチを使わない、素朴な書き換え）。
+/// The rewrite of `xcmutate show` and `apply`; the oracle tests compare it with the embedded switch.
 func applySingle(_ source: String, _ mutant: Mutant) -> String {
-    var bytes = Array(source.utf8)
-    let replacement = mutant.operator.replacesStatement || mutant.operator.guardsCase ? mutant.mutatedExpression
-        : mutant.isStatement ? "" : "(\(mutant.mutatedExpression))"
-    bytes.replaceSubrange(mutant.region.start..<mutant.region.end, with: Array(replacement.utf8))
-    return String(decoding: bytes, as: UTF8.self)
+    guard let applied = SingleMutation.apply(mutant, to: source) else {
+        Issue.record("the region of mutant \(mutant.id) (\(mutant.operator.rawValue)) does not hold its original expression")
+        return source
+    }
+    return applied
 }
 
 func ignoredReasons(_ result: GenerationResult) -> [IgnoreReason] {
