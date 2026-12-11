@@ -57,3 +57,19 @@ jobs:
       # programs with `xcrun swiftc`.
       - name: Test
         run: swift test
+
+  linux:
+    # The tool built and run on Linux with --runner swiftpm (no xcodebuild there). The unit tests are macOS only:
+    # many of them run xcrun, xcodebuild or the simulator
+    if: github.event_name != 'push' || github.repository == 'RyoHirota68/xcmutate'
+    runs-on: ubuntu-latest
+    container: swift:6.3
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: swift build
+
+      - name: --runner swiftpm on Linux
+        run: scripts/verify-swiftpm-runner.sh

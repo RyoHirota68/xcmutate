@@ -302,8 +302,13 @@ public enum ProjectSetup {
     static func freeSpace(at url: URL) -> String? {
         var existing = url
         while !FileManager.default.fileExists(atPath: existing.path), existing.path != "/" { existing.deleteLastPathComponent() }
+        #if os(macOS)
         guard let values = try? existing.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
               let bytes = values.volumeAvailableCapacityForImportantUsage else { return nil }
+        #else
+        guard let values = try? existing.resourceValues(forKeys: [.volumeAvailableCapacityKey]),
+              let bytes = values.volumeAvailableCapacity else { return nil }
+        #endif
         return String(format: "%.1f GB", Double(bytes) / 1_000_000_000)
     }
 

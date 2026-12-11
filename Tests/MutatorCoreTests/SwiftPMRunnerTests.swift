@@ -221,3 +221,42 @@ struct SwiftPMReachTests {
         #expect(suites[0].seconds == 0.6)
     }
 }
+
+/// What `swift test` writes on Linux (swift:6.3 image, aarch64).
+@Suite("--runner swiftpm: Linux's lines")
+struct SwiftPMLinuxLinesTests {
+    @Test func anXCTestCrashOnLinuxNamesItsTest() {
+        let log = """
+        ◇ Test discountSteps(subtotal:expected:) started.
+        error: Process '/tmp/work/DerivedData/SwiftPM/aarch64-unknown-linux-gnu/debug/LogicKitPackageTests.xctest LogicKitTests.EdgeXCTests/testFirstOrZero' exited with unexpected signal code 5
+        """
+        let crashes = SwiftPMResults.crashes(inLog: log)
+        #expect(crashes.crashed)
+        #expect(crashes.xctests == ["EdgeXCTests/testFirstOrZero()"])
+        // Swift Testing was running side by side: its open test is not taken for the one that crashed
+        #expect(crashes.swiftTesting.isEmpty)
+    }
+
+    @Test func aSwiftTestingCrashOnLinuxNamesItsOpenTest() {
+        let log = """
+        ◇ Test headOfEmptyIsMinusOne() started.
+        error: Process '/tmp/work/DerivedData/SwiftPM/aarch64-unknown-linux-gnu/debug/LogicKitPackageTests.xctest --testing-library swift-testing' exited with unexpected signal code 5
+        """
+        #expect(SwiftPMResults.crashes(inLog: log).swiftTesting == ["headOfEmptyIsMinusOne()"])
+    }
+
+    @Test func linuxFailureMessages() {
+        let log = #"/tmp/work2/src/Tests/LogicKitTests/EdgeXCTests.swift:10: error: EdgeXCTests.testCountUp : XCTAssertEqual failed: ("4") is not equal to ("3") -"#
+        #expect(SwiftPMResults.failureMessages(inLog: log).xctest == ["EdgeXCTests/testCountUp()": #"XCTAssertEqual failed: ("4") is not equal to ("3")"#])
+    }
+
+    @Test func linuxTestCaseLinesAreBoundaries() {
+        let marker = Instrumenter.testTraceMarker + " R "
+        let reach = TestReach.parse("""
+        Test Case 'SubtotalTests.testA' started at 2026-12-11 08:17:40.675
+        \(marker)3
+        Test Case 'SubtotalTests.testA' passed (0.001 seconds)
+        """)
+        #expect(reach.tests[3] == ["SubtotalTests/testA"])
+    }
+}

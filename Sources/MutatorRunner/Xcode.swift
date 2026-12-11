@@ -107,7 +107,13 @@ struct Xcode {
     func cloneScratchPath(from source: Xcode) throws {
         guard scratchPath != source.scratchPath else { return }
         try? FileManager.default.removeItem(at: scratchPath)
-        let result = try Subprocess.capture(["/bin/cp", "-cR", source.scratchPath.path, scratchPath.path], timeout: 600)
+        #if os(macOS)
+        let copy = ["/bin/cp", "-cR"]
+        #else
+        // GNU cp: a reflink where the file system has them (Btrfs, XFS), else a plain copy
+        let copy = ["cp", "-R", "--reflink=auto"]
+        #endif
+        let result = try Subprocess.capture(copy + [source.scratchPath.path, scratchPath.path], timeout: 600)
         guard result.status == 0 else { throw RunError.stage("workers", "the build directory could not be copied for a worker: \(result.output)", log: nil) }
     }
 

@@ -999,6 +999,13 @@ struct Run: ParsableCommand {
                 throw ValidationError("--runner swiftpm runs the tests on this Mac: leave out --destination, or give 'platform=macOS'.")
             }
             var unsupported: [String] = []
+            #if !os(macOS)
+            // The shared processes run in the xctest agent of Xcode
+            if sharedProcess { unsupported.append("--shared-process (macOS only)") }
+            // XCTest on Linux writes the lines that start and end a test to standard output, which the record of the
+            // tests that reach a switch does not hold: the switches would be attributed to the wrong tests
+            if selectTests == .reach { unsupported.append("--select-tests reach (macOS only)") }
+            #endif
             if selectTests != .none, selectTests != .reach { unsupported.append("--select-tests \(selectTests.rawValue)") }
             if testPlan != nil || !onlyTestConfiguration.isEmpty { unsupported.append("--test-plan / --only-test-configuration") }
             if confirmKills == .restore { unsupported.append("--confirm-kills restore") }

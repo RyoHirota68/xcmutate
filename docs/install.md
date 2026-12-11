@@ -46,6 +46,10 @@ mkdir -p ~/.local/bin && cp .build/release/xcmutate ~/.local/bin/
 
 To update, `git pull`, build again and copy the file again.
 
+### On Linux
+
+The same commands build the tool with a Swift toolchain of 6.3 or later (checked with the `swift:6.3` Docker image, Ubuntu 24.04). There it runs a Swift package's tests with `swift test`: `xcmutate run --package . --runner swiftpm` ([usage.md](usage.md#running-the-tests-with-swift-test)). `--shared-process` and `--select-tests reach` are macOS only.
+
 ## The release archive
 
 This too needs a tagged release. Each release carries `xcmutate-<version>-macos-universal.tar.gz` and a `.sha256` file:

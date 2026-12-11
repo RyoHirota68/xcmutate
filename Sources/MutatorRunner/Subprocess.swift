@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// How a child process ended.
@@ -236,8 +240,8 @@ enum Subprocess {
     /// The attributes every child is started with: a process group of its own, no blocked signals, and the default
     /// action for the signals that this tool ignores or handles itself. Without the second, a child inherits "ignore SIGTERM"
     /// from the tool (`InterruptHandler`) and can only be stopped with SIGKILL, ten seconds later.
-    private static func withSpawnAttributes<T>(_ body: (inout posix_spawnattr_t?) throws -> T) rethrows -> T {
-        var attributes: posix_spawnattr_t?
+    private static func withSpawnAttributes<T>(_ body: (inout SpawnAttributes) throws -> T) rethrows -> T {
+        var attributes = newSpawnAttributes()
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
@@ -255,7 +259,7 @@ enum Subprocess {
     }
 
     private static func start(_ arguments: [String], cwd: String?, environment: [String: String], logPath: String) throws -> pid_t {
-        var fileActions: posix_spawn_file_actions_t?
+        var fileActions = newSpawnFileActions()
         posix_spawn_file_actions_init(&fileActions)
         defer { posix_spawn_file_actions_destroy(&fileActions) }
         posix_spawn_file_actions_addopen(&fileActions, 0, "/dev/null", O_RDONLY, 0)
@@ -449,7 +453,7 @@ final class RunningProcess {
     /// write is needed.
     func kill() {
         guard poll() == nil else { return }
-        Darwin.kill(-pid, SIGKILL)
+        Platform.signal(-pid, SIGKILL)
         for _ in 0..<200 {
             if poll() != nil { return }
             usleep(10_000)
@@ -597,7 +601,7 @@ public enum SleepPrevention {
         let arguments = ["/usr/bin/caffeinate", "-i", "-w", String(getpid())]
         let argv = arguments.map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
-        var fileActions: posix_spawn_file_actions_t?
+        var fileActions = newSpawnFileActions()
         posix_spawn_file_actions_init(&fileActions)
         defer { posix_spawn_file_actions_destroy(&fileActions) }
         for fd in [Int32(0), 1, 2] { posix_spawn_file_actions_addopen(&fileActions, fd, "/dev/null", O_RDWR, 0) }

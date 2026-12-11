@@ -71,6 +71,16 @@ public struct TestReach: Sendable, Equatable {
                 continue
             }
             // XCTest: Test Case '-[Module.Class method]' started. / passed (0.001 seconds). / failed (…).
+            // On Linux: Test Case 'Class.method' started at … / passed (…).
+            var linuxCase: Substring?
+            if line.range(of: "Test Case '-[") == nil, let start = line.range(of: "Test Case '"),
+               let end = line.range(of: "' ", range: start.upperBound..<line.endIndex), !line[start.upperBound..<end.lowerBound].contains(" ") {
+                let name = line[start.upperBound..<end.lowerBound]
+                if let dot = name.lastIndex(of: ".") {
+                    linuxCase = "Test Case '-[\(name[..<dot]) \(name[name.index(after: dot)...])]' " + line[end.upperBound...]
+                }
+            }
+            if let converted = linuxCase { line = converted }
             if let start = line.range(of: "Test Case '-["), let end = line.range(of: "]' ", range: start.upperBound..<line.endIndex) {
                 let parts = line[start.upperBound..<end.lowerBound].split(separator: " ", maxSplits: 1)
                 let state = line[end.upperBound...]
