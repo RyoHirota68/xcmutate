@@ -70,6 +70,8 @@ public struct RunConfiguration: Sendable {
     public var stopWhenGateDecided: Gate?
     /// The run options that came from the config file (for the report).
     public var settings: RunReport.Settings?
+    /// The arguments that find the mutants again and build and test as this run did (for the report).
+    public var reproduction: RunReport.Reproduction?
     /// `--trust-shared-survivors`: do not run again, alone, the mutants whose tests passed in a shared process.
     public var trustSharedSurvivors = false
     /// `--workers`: number of test destinations that run mutants at the same time.
@@ -410,6 +412,7 @@ public final class RunSession {
             report.resumedCount = resumedCount
             report.reuse = reuseSummary
             report.settings = config.settings
+            report.reproduction = config.reproduction
             report.excluded = config.excluded
             return report
         }

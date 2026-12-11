@@ -92,6 +92,8 @@ public enum ShardMerge {
         merged.warnings = warnings
         merged.shard = nil
         merged.mergedShards = count
+        // Shards started with different arguments (one simulator each) have no one command that stands for all of them
+        merged.reproduction = ordered.allSatisfy { $0.reproduction == first.report.reproduction } ? first.report.reproduction : nil
         merged.startedAt = ordered.map(\.startedAt).min() ?? first.report.startedAt
         merged.finishedAt = ordered.map(\.finishedAt).max() ?? first.report.finishedAt
         if ordered.contains(where: { $0.commit?.dirty == true }) { merged.commit?.dirty = true }
