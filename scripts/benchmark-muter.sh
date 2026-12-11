@@ -175,10 +175,11 @@ run_one() {
         smoke) cmd+=(--files-to-mutate App/Cart.swift) ;;
         matched) cmd+=(--operators RelationalOperatorReplacement ChangeLogicalConnector) ;;
         pr)
-          local changed
-          changed=$(git -C "$repo" diff --name-only --diff-filter=AM "$BENCH_BASE" "$BENCH_HEAD" -- 'Bench/Bench/*.swift' | sed 's|^Bench/||')
-          # shellcheck disable=SC2206
-          cmd+=(--files-to-mutate $changed)
+          # Muter takes one file per --files-to-mutate, relative to the directory it runs in.
+          local file
+          while IFS= read -r file; do
+            cmd+=(--files-to-mutate "${file#Bench/}")
+          done < <(git -C "$repo" diff --name-only --diff-filter=AM "$BENCH_BASE" "$BENCH_HEAD" -- 'Bench/Bench/*.swift')
           ;;
       esac
       ;;
