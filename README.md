@@ -3,7 +3,7 @@
 [![Latest release](https://img.shields.io/github/v/release/RyoHirota68/xcmutate)](https://github.com/RyoHirota68/xcmutate/releases)
 [![CI](https://github.com/RyoHirota68/xcmutate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/RyoHirota68/xcmutate/actions/workflows/ci.yml)
 [![Verified with Xcode 26.6 and 27.2](https://img.shields.io/badge/verified%20with-Xcode%2026.6%20%7C%2027.2-blue)](docs/install.md#what-you-need)
-[![Runs tests on macOS and on iOS simulators](https://img.shields.io/badge/tests%20on-macOS%20%7C%20iOS%20Simulator-blue)](docs/install.md#what-you-need)
+[![Runs tests on macOS, on iOS simulators and with swift test on Linux](https://img.shields.io/badge/tests%20on-macOS%20%7C%20iOS%20Simulator%20%7C%20Linux-blue)](docs/install.md#what-you-need)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 **Find the Swift code that your tests run but do not check.**
@@ -16,7 +16,7 @@ xcmutate is a mutation testing tool for Swift and Xcode projects. It changes you
 - A mutant is *Killed* when a test fails on it. Your tests check that code.
 - A mutant has *Survived* when every test still passes. Your tests run that code but do not check what it does.
 
-It works with XCTest and Swift Testing, on macOS and iOS simulators. UI tests are not supported ([What you need](#what-you-need)).
+It works with XCTest and Swift Testing, on macOS and iOS simulators, and runs a Swift package's tests with `swift test` on macOS and Linux. UI tests are not supported ([What you need](#what-you-need)).
 
 > This is an early version (0.17.0; the first release was 0.13.0). Options and report formats may still change before 1.0.
 
@@ -54,8 +54,9 @@ brew install RyoHirota68/tap/xcmutate
 ### What you need
 
 - macOS with Xcode, the full application. The Command Line Tools alone are not enough. Runs were verified with Xcode 27.2 and Xcode 26.6; older versions have not been tried.
+- Or, for a Swift package only: Linux with a Swift 6.3 toolchain. Build the tool from source there ([docs/install.md](docs/install.md#on-linux)) and run with `--runner swiftpm`.
 - The project in a git repository.
-- An Xcode project, workspace or Swift package whose tests `xcodebuild` can run, with XCTest or Swift Testing.
+- An Xcode project, workspace or Swift package whose tests `xcodebuild` can run, or a Swift package whose tests `swift test` can run (`--runner swiftpm`), with XCTest or Swift Testing.
 - Tests on macOS or on an iOS simulator. UI tests are not supported. Physical devices, watchOS, tvOS and visionOS have not been tried.
 
 [docs/install.md](docs/install.md#what-you-need) has the tested combinations, and [docs/limitations.md](docs/limitations.md) lists everything that is not supported or not verified.
@@ -143,6 +144,10 @@ In a trial on a small package, an agent given only this prompt closed 4 of the 6
   ```
   With `--baseline-report <report of the main branch>` it fails only for gaps that the main branch did not have.
 - A separate result, *NotReached*, for code that no test runs at all.
+- A list of the functions that the tests run without detecting any change in them ("pseudo-tested"), in the text, Markdown and JSON reports ([docs/reports.md](docs/reports.md#declarations-with-survivors)).
+- `xcmutate show <key>` prints a mutant as a diff, and `xcmutate apply <key>` writes it into your file, so that you can try a new test against it in Xcode ([docs/usage.md](docs/usage.md#show-and-apply)).
+- `--runner swiftpm` runs a Swift package's tests with `swift test` instead of `xcodebuild`, also on Linux ([docs/usage.md](docs/usage.md#running-the-tests-with-swift-test)).
+- For long runs in CI: `run --shard k/n` splits the mutants across the jobs of a matrix, and `xcmutate merge` combines their reports and checks the gates. The GitHub Action can keep one comment on the pull request up to date ([docs/ci.md](docs/ci.md)).
 
 ![A survived mutant shown as a warning on line 2 of Price.swift in the Xcode editor](docs/images/xcode-warnings.png)
 
@@ -193,14 +198,14 @@ For an app whose tests take many minutes, the steps that run all tests dominate.
 - has a CI gate for "no new gaps" (`--baseline-report`), a file of accepted equivalent mutants and a report for coding agents.
 - removes mutants that do not compile and builds again, and runs mutants of app-hosted tests on several iOS simulators at the same time (`--workers`). Muter 17 runs mutants in parallel for Swift Package Manager projects only.
 
-Muter is the better choice if you want a tool with a longer history, need UI tests, tvOS or watchOS, or start your tests with something other than `xcodebuild`. Muter was not run for this comparison, so there is no speed comparison. [docs/comparison.md](docs/comparison.md) has the details and their sources.
+Muter is the better choice if you want a tool with a longer history, need UI tests, tvOS or watchOS, or start your tests with something other than `xcodebuild` or `swift test`. Muter was not run for this comparison, so there is no speed comparison. [docs/comparison.md](docs/comparison.md) has the details and their sources.
 
 ## Documentation
 
 | Page | Content |
 |---|---|
 | [Getting started](docs/getting-started.md) | A first run, reading the report, closing a gap |
-| [Usage reference](docs/usage.md) | Every subcommand (`run`, `init`, `accept`, `clean`, `list`, `instrument`) and all options, with a glossary; the keys of the config file |
+| [Usage reference](docs/usage.md) | Every subcommand (`run`, `merge`, `init`, `accept`, `clean`, `list`, `show`, `apply`, `instrument`) and all options, with a glossary; the keys of the config file |
 | [Limitations](docs/limitations.md) | What is not supported, what has not been verified yet, and known issues |
 | [Reports](docs/reports.md) | Result kinds, scores, report formats, warnings, gates and exit codes |
 | [Configuration](docs/configuration.md) | The config file (`xcmutate.yml`), which files are mutated, disable comments |

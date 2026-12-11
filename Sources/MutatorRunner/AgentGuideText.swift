@@ -28,6 +28,7 @@ Keep these throughout. When a rule and a step seem to conflict, the rule wins.
 Look for instructions first (`CLAUDE.md`, `AGENTS.md`, the README, a CI workflow that calls `xcodebuild` or `xcmutate`) and use what they say. Otherwise find out:
 
 1. What kind of project it is. A `Package.swift` at the root: `--package .`. An `.xcworkspace`: `--workspace <path>`. Only an `.xcodeproj`: `--project <path>`. Exactly one of the three is required.
+   - A Swift package can also be run with `swift test` instead of `xcodebuild`: `--package . --runner swiftpm`, with no `--scheme` and no `--destination` (the tests run on this machine). Use it on Linux, where there is no `xcodebuild`, or when `xcodebuild` cannot test the package. On macOS, keep `xcodebuild` (the default) when it works.
 2. The scheme. Run `xcodebuild -list` (in the package directory, or with `-workspace` / `-project`). For a package it is usually the product's name when the package declares exactly one product, and `<package name>-Package` otherwise. A line `IDERunDestination: Supported platforms for the buildables in the current scheme is empty.` in its output is harmless.
 3. The destination.
    - Code that does not need iOS (a package, a framework without UIKit): `--destination 'platform=macOS'`.

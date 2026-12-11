@@ -86,7 +86,8 @@ xcmutate 0.17.0: 2 mutants (scope: all)
   Killed 1, Survived 1
   mutation score: 50.0% (detected / (detected + survived + not reached))
   among reached:  50.0% (detected / (detected + survived))
-  time: total 9s, build 2s (1 build), baseline 1.6s, 2.0s per mutant (2 run)
+  time: total 12s, build 4s (1 build), baseline 2.0s, 2.0s per mutant (2 run)
+  time of the mutant phase and the final baseline 4s: mutants run alone against all tests 3s (2); runs without mutants between mutants 1s
   tests run: all tests
   files not mutated: package-manifest 1, test-code 1
     Package.swift (package-manifest)
@@ -230,10 +231,16 @@ xcmutate 0.17.0: 11 mutants (scope: all)
   Killed 4, Survived 3, NotReached 4
   mutation score: 36.4% (detected / (detected + survived + not reached))
   among reached:  57.1% (detected / (detected + survived))
-  time: total 25s, build 2s (1 build), baseline 1.5s, 2.7s per mutant (7 run)
+  time: total 29s, build 6s (1 build), baseline 1.9s, 2.7s per mutant (7 run)
+  time of the mutant phase and the final baseline 19s: mutants run alone against all tests 13s (7); runs without mutants between mutants 6s
   tests run: all tests
   files not mutated: package-manifest 1, test-code 1
     Package.swift (package-manifest)
+
+Reached, partly detected:
+  Sources/PriceKit/Cart.swift:7 Cart.add(_:) (2 survived, 1 detected)
+  Sources/PriceKit/Cart.swift:13 Cart.total() (1 survived, 3 detected)
+  Only the mutants of this run count, and only the operators that were on: another mutant could still be detected.
 
 Survived / not reached:
   Sources/PriceKit/Cart.swift:8:15 [Survived] guard-removal `price > 0` -> `true`  (Cart.add(_:))
@@ -268,6 +275,8 @@ On line 15, `sum >= 1000` was turned into `sum > 1000`, and both tests still pas
 
 As in section 1, the line below each gap is its *stable key*. It names the mutant without line numbers, so it stays valid when you edit other parts of the file. You pass it to `--only` and to `accept`.
 
+Above the list, the report sums up the gaps per function. Here the tests reach `add(_:)` and `total()`, and detect some of their mutants but not all ("partly detected"). A function whose mutants the tests reach and none of them detect would come first, under "Reached, none detected (pseudo-tested)": the tests run it and check nothing that the mutants change, which is usually a missing assertion. `checkout()` is not listed there: no test runs it at all ([reports.md](reports.md#declarations-with-survivors)).
+
 The report has two scores. The *mutation score* counts unreached code as undetected. The score *among reached* leaves it out, so it says how well the assertions work on the code that the tests do run.
 
 When the report has warnings, read them before the score. They say when a result is less complete than it looks ([reports.md](reports.md#warnings)).
@@ -297,6 +306,8 @@ xcmutate 0.17.0: 1 mutant (scope: only)
 ```
 
 The gap is closed.
+
+To see a mutant as code before you write the test, `xcmutate show '<key>'` prints it as a diff of the file. `xcmutate apply '<key>'` writes it into your file, so that you can run the new test against it in Xcode and see it fail; `git restore -- <file>` takes it out again ([usage.md](usage.md#show-and-apply)).
 
 A few rules keep these tests useful:
 
