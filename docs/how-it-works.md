@@ -90,6 +90,8 @@ Each mutant is one `xcodebuild test-without-building` with `-parallel-testing-en
 | Starting `xcodebuild`, writing the result bundle | 1.1 s |
 | Installing and launching the host app, attaching the test runner | 3.9 s |
 
+With `--runner swiftpm` the build is `swift build --build-tests`, and each mutant is one `swift test --skip-build --parallel` with its own result files; on a small package on macOS that took 1.3 to 2.1 s per mutant ([usage.md](usage.md#running-the-tests-with-swift-test)).
+
 So the time per mutant is dominated by a fixed cost per test process. That is why the tool is built around running few mutants (the lines of a diff) rather than all of them. Two options attack the fixed cost: `--shared-process` incurs it once for many mutants (and starts the test host without `xcodebuild`), and `--workers` spreads it over several destinations ([speed.md](speed.md)). `--reuse` avoids running at all the mutants whose Killed from an earlier run still holds ([usage.md](usage.md#reusing-results)).
 
 ## Several mutants in one process (`--shared-process`)
