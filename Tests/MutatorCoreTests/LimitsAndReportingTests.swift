@@ -62,7 +62,10 @@ struct LimitsAndReportingTests {
         #expect(lines.filter { $0.hasPrefix("::warning ") }.count == GitHubReport.maxAnnotations)
         #expect(lines.last == "::notice title=\(ToolInfo.name)::4 more undetected mutants on 4 other lines are not shown as annotations (GitHub shows 10 per step; one per line). The Markdown and JSON reports list all 14.")
         // Nothing undetected: one notice that says so (an empty output would not tell this from a step that wrote nothing)
-        #expect(GitHubReport.render(ConfigJournalAndReportTests.report([(.killed, "A.swift")]), workspace: nil) == "::notice title=\(ToolInfo.name)::No undetected mutants: 1 of 1 mutants were detected.")
+        #expect(GitHubReport.render(ConfigJournalAndReportTests.report([(.killed, "A.swift")]), workspace: nil) == "::notice title=\(ToolInfo.name)::No undetected mutants: 1 detected.")
+        // Each kind with its count, not "1 of 2 were detected", which reads as if one had been missed
+        #expect(GitHubReport.render(ConfigJournalAndReportTests.report([(.killed, "A.swift"), (.accepted, "A.swift")]), workspace: nil) == "::notice title=\(ToolInfo.name)::No undetected mutants: 1 detected, 1 accepted.")
+        #expect(GitHubReport.render(ConfigJournalAndReportTests.report([(.killed, "A.swift"), (.compileError, "A.swift"), (.runnerError, "A.swift")]), workspace: nil).contains("No undetected mutants: 1 detected, 1 did not compile, 1 without a verdict (see the text or JSON report)."))
         // Exactly as many lines as GitHub shows: all of them, and no notice
         let ten = Self.report((1...GitHubReport.maxAnnotations).map { (.survived, "App/Cart.swift", $0, .boundary) })
         let all = GitHubReport.render(ten, workspace: nil).split(separator: "\n")

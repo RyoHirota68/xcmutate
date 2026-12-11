@@ -227,6 +227,7 @@ runs:
       env:
         COMMENT_FILE: ${{ inputs.report-directory }}/comment.md
         EXIT_CODE: ${{ steps.run.outputs.exit-code }}
+        GATES_REQUESTED: ${{ inputs.fail-under }}${{ inputs.fail-on-survived == 'true' && 'fail-on-survived' || '' }}${{ inputs.baseline-report }}${{ inputs.profile }}
         GH_TOKEN: ${{ inputs.token }}
       run: '"${{ github.action_path }}/action/comment.sh"'
 

@@ -4,7 +4,8 @@
 # line), so that a pull request has one comment that follows its pushes. Adds the result of the gates and a link to
 # the run. A token that may not write (a pull request from a fork) gives a warning, not a failed job.
 #
-# Environment: COMMENT_FILE (the comment report), EXIT_CODE (of the tool), GH_TOKEN, and GitHub's GITHUB_EVENT_NAME,
+# Environment: COMMENT_FILE (the comment report), EXIT_CODE (of the tool), GATES_REQUESTED (not empty when the run had a
+# gate: an input fail-under, fail-on-survived or baseline-report, or a profile, whose gates the action does not see), GH_TOKEN, and GitHub's GITHUB_EVENT_NAME,
 # GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_RUN_ID.
 set -uo pipefail
 MARKER='<!-- xcmutate: pull request comment -->'
@@ -24,7 +25,7 @@ if [[ ! -s "${COMMENT_FILE:-}" ]]; then
 fi
 
 case "${EXIT_CODE:-2}" in
-  0) gate="Every requested gate passed." ;;
+  0) if [[ -n "${GATES_REQUESTED:-}" ]]; then gate="Every requested gate passed."; else gate="No gate was requested."; fi ;;
   3) gate="**Gate failed**: mutants were not detected (fail-on-survived)." ;;
   4) gate="**Gate failed**: the score is below the threshold (fail-under)." ;;
   5) gate="**Gate failed**: there are undetected mutants that the baseline report does not have (baseline-report)." ;;
