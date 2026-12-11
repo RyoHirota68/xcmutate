@@ -1257,43 +1257,58 @@ public final class RunSession {
     /// the error line that is in the log sends the reader the wrong way.)
     static func buildFailureWithoutCompilerErrors(log: String, destination: String = "", destinationSource: String = "the command line",
                                                   githubActions: Bool = false) -> String {
-        let lines = log.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        var errors: [String] = []
-        for line in lines where line.hasPrefix("xcodebuild: error:") || line.hasPrefix("error:") || line.contains(": error: ") {
-            if !errors.contains(line) { errors.append(line) }
-        }
+        let errors = buildErrorLines(inLog: log)
         let shown = errors.suffix(5).map { "\n    " + String($0.prefix(400)) }.joined()
-        var hint = ""
-        let all = errors.joined(separator: "\n")
-        if all.contains("missing DEVELOPER_DIR") || all.contains("requires Xcode") || all.contains("unable to find utility \"xcodebuild\"") || all.contains("no developer tools were found") {
-            hint = "\n  Xcode was not found. \(ToolInfo.name) runs xcodebuild, so it needs the Xcode application (the Command Line Tools alone are not enough), selected with `sudo xcode-select -s /Applications/Xcode.app` or named in DEVELOPER_DIR. `xcode-select -p` shows what is selected."
-        } else if all.contains("does not contain a scheme named") || all.contains("Scheme") && all.contains("is not currently configured") {
-            hint = "\n  Check --scheme. `xcodebuild -list` (in the package directory, or with -project / -workspace) shows the schemes; for a Swift package the scheme is the name of its one product, or <name>-Package when the package declares no product or several."
-        } else if all.contains("Could not resolve package dependencies") || all.contains("Authentication failed") || all.contains("could not read Username") {
-            hint = "\n  The Swift packages could not be fetched in the work copy. --package-cache <an existing SourcePackages directory> avoids fetching them again."
-        } else if all.contains("requires a development team") || all.contains("No profiles for") || all.contains("Signing for") || all.contains("Code Signing Error") {
-            hint = "\n  Code signing failed. For simulator and macOS test runs, --build-arg=CODE_SIGNING_ALLOWED=NO usually avoids it."
-        } else if all.contains("Unable to find a destination matching") || all.contains("Unable to find a device matching") {
-            let given = destination.isEmpty ? "The destination" : "The destination \(destination)"
-            hint = "\n  \(given) names no device that xcodebuild finds on this machine. " + DestinationAdvice.howToChange(source: destinationSource, githubActions: githubActions)
-        }
+        let hint = knownBuildCause(errors: errors, destination: destination, destinationSource: destinationSource, githubActions: githubActions).map { "\n  " + $0 } ?? ""
         if errors.isEmpty {
             return "build-for-testing failed and the log names no error (a script phase, linking or signing may have failed); see the end of the log"
         }
         return "build-for-testing failed (no compiler error; nothing points to a mutant):\(shown)\(hint)"
     }
 
-    /// If the build log has "file not found" errors, returns guidance about the files missing from the work copy.
-    func missingFileHint(inLog log: String) -> String {
+    /// The lines of a build log that report an error (`xcodebuild: error:`, `error:`, `<file>: error: `), each once.
+    static func buildErrorLines(inLog log: String) -> [String] {
+        var errors: [String] = []
+        for line in log.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) })
+        where line.hasPrefix("xcodebuild: error:") || line.hasPrefix("error:") || line.contains(": error: ") {
+            if !errors.contains(line) { errors.append(line) }
+        }
+        return errors
+    }
+
+    /// What to do about a failed build whose error lines show a known cause (Xcode missing, an unknown scheme, packages
+    /// that could not be fetched, signing, a destination that names no device); nil when none is known.
+    static func knownBuildCause(errors: [String], destination: String, destinationSource: String, githubActions: Bool) -> String? {
+        let all = errors.joined(separator: "\n")
+        if all.contains("missing DEVELOPER_DIR") || all.contains("requires Xcode") || all.contains("unable to find utility \"xcodebuild\"") || all.contains("no developer tools were found") {
+            return "Xcode was not found. \(ToolInfo.name) runs xcodebuild, so it needs the Xcode application (the Command Line Tools alone are not enough), selected with `sudo xcode-select -s /Applications/Xcode.app` or named in DEVELOPER_DIR. `xcode-select -p` shows what is selected."
+        } else if all.contains("does not contain a scheme named") || all.contains("Scheme") && all.contains("is not currently configured") {
+            return "Check --scheme. `xcodebuild -list` (in the package directory, or with -project / -workspace) shows the schemes; for a Swift package the scheme is the name of its one product, or <name>-Package when the package declares no product or several."
+        } else if all.contains("Could not resolve package dependencies") || all.contains("Authentication failed") || all.contains("could not read Username") {
+            return "The Swift packages could not be fetched in the work copy. --package-cache <an existing SourcePackages directory> avoids fetching them again."
+        } else if all.contains("requires a development team") || all.contains("No profiles for") || all.contains("Signing for") || all.contains("Code Signing Error") {
+            return "Code signing failed. For simulator and macOS test runs, --build-arg=CODE_SIGNING_ALLOWED=NO usually avoids it."
+        } else if all.contains("Unable to find a destination matching") || all.contains("Unable to find a device matching") {
+            let given = destination.isEmpty ? "The destination" : "The destination \(destination)"
+            return "\(given) names no device that xcodebuild finds on this machine. " + DestinationAdvice.howToChange(source: destinationSource, githubActions: githubActions)
+        }
+        return nil
+    }
+
+    /// The first error line of a build log that says a file was not found; nil when there is none.
+    static func missingFileLine(inLog log: String) -> String? {
         let markers = ["No such file or directory", "could not find included file", "unable to open", "does not exist",
                        "doesn’t exist", "doesn't exist", "couldn’t be opened", "couldn't be opened", "cannot be found", "not found"]
-        let lines = log.split(separator: "\n").filter { line in
-            line.contains("error") && markers.contains { line.contains($0) }
-        }
-        guard let first = lines.first else { return "" }
+        return log.split(separator: "\n").first { line in line.contains("error") && markers.contains { line.contains($0) } }
+            .map { String($0.trimmingCharacters(in: .whitespaces).prefix(300)) }
+    }
+
+    /// If the build log has "file not found" errors, returns guidance about the files missing from the work copy.
+    func missingFileHint(inLog log: String) -> String {
+        guard let first = Self.missingFileLine(inLog: log) else { return "" }
         return """
 
-              A file was not found: \(first.trimmingCharacters(in: .whitespaces).prefix(300))
+              A file was not found: \(first)
               The build runs in a copy of \(layout.copyRoot.path) that holds only git-tracked files and untracked files that are not ignored.
               Files ignored by git (generated sources, local xcconfig / plist files, Pods) and files outside that directory are not in the copy.
               Create them with --prepare, which runs in the copy of --root with \(RunSession.originalRootEnvironmentVariable) set to the original directory, e.g.

@@ -234,8 +234,9 @@ struct InitAndTimingTests {
             try fm.createDirectory(at: work.appendingPathComponent("DerivedData/Build"), withIntermediateDirectories: true)
             try "log".write(to: work.appendingPathComponent("build.log"), atomically: true, encoding: .utf8)
             try "{}".write(to: work.appendingPathComponent("plain.json"), atomically: true, encoding: .utf8)
+            try fm.createDirectory(at: work.appendingPathComponent("plain-logs"), withIntermediateDirectories: true)
             ProjectSetup.cleanUp(work, keepLogs: true)
-            #expect(try fm.contentsOfDirectory(atPath: work.path) == ["build.log"])
+            #expect(try fm.contentsOfDirectory(atPath: work.path).sorted() == ["build.log", "plain-logs"])
             ProjectSetup.cleanUp(work, keepLogs: false)
             #expect(!fm.fileExists(atPath: work.path))
         }
@@ -246,6 +247,87 @@ struct InitAndTimingTests {
         // Below the location that `xcodebuild -list` is given (IDECustomDerivedDataLocation)
         let listed = ["_work_l_App-abc_SourcePackages_workspace-state.json.lock", "_work_l2_App-abc_SourcePackages_workspace-state.json.lock", "_work_l_App-abc_other.lock"]
         #expect(PackageLockFiles.names(under: URL(fileURLWithPath: "/work/l"), among: listed) == [listed[0]])
+    }
+
+    /// A discovery build that fails names the phase, the container, scheme and destination, shows the error lines of
+    /// the log, and says what to do when the cause is known (a destination that names no device, a missing file).
+    @Test func aFailedDiscoveryBuildNamesWhatWasBuiltAndTheNextStep() {
+        var facts = Self.facts()
+        facts.destination = "platform=iOS Simulator,name=iPhone Nope"
+        let destination = ProjectSetup.buildFailure(log: "xcodebuild: error: Unable to find a destination matching the provided destination specifier:\n\t\t{ platform:iOS Simulator, name:iPhone Nope }\n",
+                                                   logPath: "/w/build.log", facts: facts)
+        #expect("\(ProjectSetup.Failure(phase: "build", destination))".hasPrefix("[build] build-for-testing of the project App.xcodeproj, scheme App, destination platform=iOS Simulator,name=iPhone Nope failed"))
+        #expect(destination.contains("names no device that xcodebuild finds") && destination.contains("xcrun simctl list devices available") && destination.hasSuffix("log: /w/build.log"))
+        let missing = ProjectSetup.buildFailure(log: "/r/App/Generated.swift: error: Build input file cannot be found: '/r/App/Generated.swift'\n", logPath: "/w/build.log", facts: Self.facts())
+        #expect(missing.contains("A file was not found: /r/App/Generated.swift") && missing.contains("missing in the checkout too") && missing.contains("--prepare"))
+        let silent = ProjectSetup.buildFailure(log: "PhaseScriptExecution Lint\n** TEST BUILD FAILED **\n", logPath: "/w/build.log", facts: Self.facts())
+        #expect(silent.contains("the log names no error") && silent.contains("** TEST BUILD FAILED **"))
+    }
+
+    /// A trial that stops names its phase and the stage of the run, shows what the run said with the logs that init
+    /// kept, and gives the next step: --prepare for a file missing in the copy, the state of the simulator for a
+    /// baseline that fails only on the trial's simulator.
+    @Test func aTrialThatStopsNamesItsStageAndTheNextStep() {
+        let work = "/w/xcmutate-init-1"
+        let output = """
+            xcmutate: building for testing...
+            xcmutate: stopped: [build] build-for-testing fails without any of the suspected mutants: the project (product code or tests) does not build as it is:
+                /src/App/Stamp.swift: error: Build input file cannot be found: '/src/App/Stamp.swift'
+                  A file was not found: /src/App/Stamp.swift: error: Build input file cannot be found
+                  Create them with --prepare, which runs in the copy of --root
+              log: \(work)/work-plain/logs/build-base.log
+            xcmutate: work directory \(work)/work-plain: 90.6 MB, kept for the next run
+            """
+        var trial = ProjectSetup.Trial(exitCode: 2)
+        trial.stopped = ProjectSetup.stoppedMessage(inOutput: output)
+        #expect(trial.stopped?.hasPrefix("[build] build-for-testing fails") == true && trial.stopped?.hasSuffix("log: \(work)/work-plain/logs/build-base.log") == true)
+        let build = "\(ProjectSetup.trialFailure(trial, name: "trial 1 (default mode)", facts: Self.facts(), trialDestination: "id=TRIAL", simulator: "iPhone 17", output: output, outputPath: "\(work)/plain.log"))"
+        #expect(build.hasPrefix("[trial 1 (default mode): build] the trial run (scheme App, a new simulator like iPhone 17 (id=TRIAL), made by init) stopped with exit code 2"))
+        #expect(build.contains("Run init again with --prepare") && build.contains("writes it into `run` as `prepare`") && build.hasSuffix("output of the trial: \(work)/plain.log"))
+        var baseline = ProjectSetup.Trial(exitCode: 6)
+        baseline.stopped = "[baseline] tests fail with all mutants off (status 65)\n    AppTests.CartTests/testTotal\n  log: \(work)/plain-logs/baseline.log"
+        let failed = "\(ProjectSetup.trialFailure(baseline, name: "trial 1 (default mode)", facts: Self.facts(), trialDestination: "id=TRIAL", simulator: "iPhone 17", output: "", outputPath: "p.log"))"
+        #expect(failed.hasPrefix("[trial 1 (default mode): baseline]") && failed.contains("AppTests.CartTests/testTotal") && failed.contains("may depend on the state of that simulator"))
+        // No message from the run: the end of its output
+        let other = "\(ProjectSetup.trialFailure(ProjectSetup.Trial(exitCode: 64), name: "trial 1 (default mode)", facts: Self.facts(simulator: false), trialDestination: "platform=macOS", simulator: nil, output: "Error: Unknown option '--nope'\n", outputPath: "p.log"))"
+        #expect(other.hasPrefix("[trial 1 (default mode)] the trial run (scheme App, destination platform=macOS) stopped with exit code 64. The last lines of its output:\n    Error: Unknown option '--nope'"))
+        #expect("\(ProjectSetup.Failure(phase: "discovery", "x"))" == "[discovery] x")
+    }
+
+    /// The times printed are those measured: the discovery build apart from the builds of the trials in their copies,
+    /// and each part of a trial from its report; the estimate for a pull request is printed apart from them.
+    @Test func theMeasuredTimesSeparateTheDiscoveryBuildFromTheTrials() {
+        let report: [String: Any] = [
+            "results": [["mutant": ["key": "a"], "status": "Killed"]],
+            "baseline": ["testCount": 12, "durationSeconds": 30.0] as [String: Any],
+            "durations": ["copySeconds": 2.5, "buildSeconds": 80.0, "buildCount": 2, "mutantPhaseSeconds": 40.0, "executedMutants": 1, "finalBaselineSeconds": 31.0] as [String: Any],
+        ]
+        var plain = ProjectSetup.read(report: report, into: ProjectSetup.Trial(exitCode: 0))
+        plain.wallSeconds = 190
+        #expect(plain.copySeconds == 2.5 && plain.buildSeconds == 80 && plain.buildCount == 2)
+        var stopped = ProjectSetup.Trial(exitCode: 2)
+        stopped.wallSeconds = 12
+        stopped.stopped = "[build] x"
+        let lines = ProjectSetup.timingLines(discovery: 3.2, build: 95, trials: [("trial 1 (default mode)", plain), ("trial 2 (--shared-process)", stopped), ("not run", ProjectSetup.Trial(exitCode: -1))])
+        #expect(lines == [
+            "finding the project, the scheme and the destination: 3.2 s",
+            "discovery build (build-for-testing in the checkout): 95 s",
+            "trial 1 (default mode): 190 s: copy 2.5 s, build in the copy 80 s (2 builds), baseline 30 s, mutants 40 s (1 of 1 run), final baseline 31 s",
+            "trial 2 (--shared-process): 12 s, until it stopped",
+        ])
+    }
+
+    /// --prepare given to init is written into `run`, and the config file hands it to run as --prepare.
+    @Test func thePrepareCommandIsWrittenAndRead() throws {
+        var facts = Self.facts()
+        facts.prepare = "xcodegen generate"
+        let recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
+        #expect(recommendation.run["prepare"] as? String == "xcodegen generate" && recommendation.reasons.contains { $0.hasPrefix("prepare: given to init") })
+        try withTemporaryDirectory { directory in
+            let file = directory.appendingPathComponent("config.json")
+            try #"{"run": {"prepare": "cp \"$XCMUTATE_ORIGINAL_ROOT/Local.xcconfig\" ."}}"#.write(to: file, atomically: true, encoding: .utf8)
+            #expect(try RunProfile.expand(configAt: file, profile: nil, given: ["run"]).arguments == ["--prepare", #"cp "$XCMUTATE_ORIGINAL_ROOT/Local.xcconfig" ."#])
+        }
     }
 
     /// What an init that was killed left is removed by the next one; that of an init still running is not.

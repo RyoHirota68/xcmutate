@@ -133,7 +133,7 @@ Two runs cannot use one work directory at the same time. With a `--work-dir`, th
 | `XCMUTATE_ACTIVE` | `run`, as `TEST_RUNNER_XCMUTATE_ACTIVE_<token>` in the environment of `xcodebuild`, which strips the prefix | The embedded helper: the id of the mutant to switch on |
 | `XCMUTATE_TRACE` | `run` | The helper: the file to append reach and activation records to |
 | `XCMUTATE_TRACE_TESTS` | `run`, during the baseline of `--select-tests reach` | The helper: record reach per test |
-| `XCMUTATE_ORIGINAL_ROOT` | `run` | Your `--prepare` command: the original `--root` |
+| `XCMUTATE_ORIGINAL_ROOT` | `run` (also the trials of `init`) | Your `--prepare` command: the original `--root` |
 | `XCODEGEN` | you | The repository's own `scripts/*.sh` only: path of the `xcodegen` executable |
 
 You normally set none of the first three yourself; they matter when you drive an instrumented build by hand ([how-it-works.md](how-it-works.md)).

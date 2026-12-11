@@ -45,6 +45,7 @@ public enum RunProfile {
         Key(name: "onlyTestConfiguration", option: "--only-test-configuration", kind: .strings),
         Key(name: "buildArg", option: "--build-arg", kind: .strings),
         Key(name: "packageCache", option: "--package-cache", kind: .string, isPath: true),
+        Key(name: "prepare", option: "--prepare", kind: .string),
         Key(name: "since", option: "--since", kind: .string),
         Key(name: "selectTests", option: "--select-tests", kind: .string),
         Key(name: "impactMap", option: "--impact-map", kind: .string, isPath: true),

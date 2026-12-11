@@ -1655,6 +1655,8 @@ struct InitCommand: ParsableCommand {
     var packageCache: String?
     @Option(help: "Work directory for the trials, written into `run` for later runs. Default: the trials work in the temporary directory, and runs in their default work directory.")
     var workDir: String?
+    @Option(help: "Shell command run in the copy of the project before each trial's build, as with run (for files that git ignores, such as generated sources). Written into `run`.")
+    var prepare: String?
     @Option(help: "Mutants in each trial.")
     var sample: Int = 10
     @Flag(help: "Print the file instead of writing it.")
@@ -1690,6 +1692,7 @@ struct InitCommand: ParsableCommand {
         options.buildArguments = buildArg
         options.packageCache = packageCache
         options.workDir = workDir
+        options.prepare = prepare
         options.workspace = workspace
         options.project = project
         options.package = package
