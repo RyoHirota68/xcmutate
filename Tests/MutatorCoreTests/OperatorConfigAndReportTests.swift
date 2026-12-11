@@ -644,7 +644,7 @@ struct ConfigJournalAndReportTests {
         let allKilled = Self.report([(.killed, "App/Cart.swift"), (.killed, "App/Cart.swift")])
         #expect(AgentReport(report: allKilled).fixes.isEmpty)
         // The annotations for GitHub say that nothing was left undetected, instead of writing nothing
-        #expect(GitHubReport.render(allKilled, workspace: nil) == "::notice title=xcmutate::No undetected mutants: 2 of 2 mutants were detected.")
+        #expect(GitHubReport.render(allKilled, workspace: nil) == "::notice title=xcmutate::No undetected mutants: 2 detected.")
         #expect(XcodeReport.render(allKilled).isEmpty)
 
         let stryker = String(decoding: try JSONEncoder().encode(StrykerReport(report: report)), as: UTF8.self)

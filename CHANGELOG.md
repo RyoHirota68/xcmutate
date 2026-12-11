@@ -10,6 +10,10 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 - docs/examples.md links nine pull requests in the public test repository that show what the GitHub Action gives on a pull request (warnings, the pull-request comment, gates, an accepted mutant, an iOS app, Linux, shards).
 
+### Changed
+
+- Wording found with the example pull requests: the action's pull-request comment says "No gate was requested." instead of "Every requested gate passed." when the run had no gate; the `github` report's notice for a run without undetected mutants counts each kind (`1 detected, 1 accepted`) instead of "1 of 2 mutants were detected", which read as if one had been missed; the Markdown report's "Per declaration" says that pseudo-tested needs at least two survivors.
+
 ## [0.18.0] - 2026-12-11
 
 ### Added

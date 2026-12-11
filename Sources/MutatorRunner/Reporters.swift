@@ -517,10 +517,18 @@ public enum GitHubReport {
         }
         if undetectedCount == 0, !report.interrupted {
             // Without it the output is empty, which does not tell a run that found nothing from one that did not write
-            let detected = report.results.filter { $0.status.isDetected }.count
+            // Each kind with its count: "1 of 2 were detected" read as if one had been missed
+            let counts: [(String, Int)] = [
+                ("detected", report.results.filter { $0.status.isDetected }.count),
+                ("accepted", report.results.filter { $0.status == .accepted }.count),
+                ("did not compile", report.results.filter { $0.status == .compileError }.count),
+                ("without a verdict", report.results.filter { $0.status == .runnerError || $0.status == .notActivated }.count),
+            ]
+            let parts = counts.filter { $0.1 > 0 }.map { "\($0.1) \($0.0)" }.joined(separator: ", ")
+            let unjudged = counts[3].1 > 0 ? " (see the text or JSON report)" : ""
             lines.append("::notice title=\(property(ToolInfo.name))::" + data(report.results.isEmpty
                 ? "No mutants were run."
-                : "No undetected mutants: \(detected) of \(report.results.count) mutants were detected" + (detected < report.results.count ? "; the others have no verdict or were accepted (see the text or JSON report)." : ".")))
+                : "No undetected mutants: \(parts)\(unjudged)."))
         }
         if report.interrupted {
             lines.append("::notice title=\(property(ToolInfo.name))::" + data("\(report.gateDecidedEarly == true ? "The gate's result was decided (\(report.gateDecision ?? ""))" : report.timeLimitReached == true ? "The time limit was reached" : "The run was interrupted"): \(report.pendingKeys.count) mutants were not run."))
@@ -639,7 +647,7 @@ public enum MarkdownReport {
             out.append("")
             out.append("### Per declaration")
             out.append("")
-            out.append("Declarations with survivors. **Pseudo-tested**: the tests reach the declaration, and none of its mutants was detected. \(DeclarationText.caveat(report))")
+            out.append("Declarations with survivors. **Pseudo-tested**: the tests reach the declaration, at least two of its mutants survived, and none was detected. \(DeclarationText.caveat(report))")
             out.append("")
             out.append("| Declaration | Location | Tested | Survived | Detected | Not reached | Not evaluated |")
             out.append("|---|---|---|---|---|---|---|")

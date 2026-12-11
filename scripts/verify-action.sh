@@ -196,6 +196,12 @@ check bash -c "grep -q '^api -X PATCH repos/owner/repo/issues/comments/1234 ' '$
 comment fork FAKE_COMMENTS="$OUT/no-comments.txt" FAKE_GH_FAIL=1
 CHECK="a token that cannot write (a fork): a warning, and the step succeeds"
 check bash -c "[ $? -eq 0 ] && grep -q '::warning::xcmutate: pull-request-comment: the comment could not be written' '$OUT/comment-fork.out'"
+comment nogate FAKE_COMMENTS="$OUT/no-comments.txt" EXIT_CODE=0
+CHECK="exit code 0 without a gate: the comment says that no gate was requested"
+check bash -c "grep -q 'No gate was requested.' '$OUT/gh-nogate.log' && ! grep -q 'Every requested gate passed' '$OUT/gh-nogate.log'"
+comment gate FAKE_COMMENTS="$OUT/no-comments.txt" EXIT_CODE=0 GATES_REQUESTED=fail-on-survived
+CHECK="exit code 0 with a gate: every requested gate passed"
+check grep -q 'Every requested gate passed.' "$OUT/gh-gate.log"
 comment push FAKE_COMMENTS="$OUT/no-comments.txt" GITHUB_EVENT_NAME=push
 CHECK="not a pull request: no call to GitHub"
 check bash -c "[ ! -s '$OUT/gh-push.log' ] && grep -q 'not a pull request' '$OUT/comment-push.out'"

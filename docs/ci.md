@@ -133,7 +133,7 @@ Outputs: `exit-code`, `score` (0 to 1), `undetected` (the number of Survived and
 
 #### A comment on the pull request
 
-With `pull-request-comment: true`, the action posts one comment on the pull request and edits it on every later run, so that the result is where reviewers look without opening the run. The comment holds the score and the counts, up to five declarations that the tests reach without detecting any mutant, up to ten lines with undetected mutants (one per line, in the order of the annotations), the result of the gates and a link to the run. The tool writes its text (`--report comment:<path>`, [reports.md](reports.md#report-formats)); the action finds its earlier comment by the hidden first line `<!-- xcmutate: pull request comment -->`.
+With `pull-request-comment: true`, the action posts one comment on the pull request and edits it on every later run, so that the result is where reviewers look without opening the run. The comment holds the score and the counts, up to five declarations that the tests reach without detecting any mutant, up to ten lines with undetected mutants (one per line, in the order of the annotations), the result of the gates ("No gate was requested." when the inputs name none; with a `profile` the action cannot see its gates and says that every requested gate passed) and a link to the run. The tool writes its text (`--report comment:<path>`, [reports.md](reports.md#report-formats)); the action finds its earlier comment by the hidden first line `<!-- xcmutate: pull request comment -->`.
 
 ```yaml
 permissions:
