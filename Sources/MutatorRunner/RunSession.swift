@@ -927,6 +927,9 @@ public final class RunSession {
                                                                destinations: 1 + config.additionalDestinations.count, runner: config.xcode.runner) {
                     throw SharedProcess.Unavailable(reason)
                 }
+                guard !sharedDestination, workers.allSatisfy({ $0.xcode.simulatorUDID != nil }) else {
+                    throw SharedProcess.Unavailable("each worker needs a separate simulator named by id")
+                }
                 let setup = try prepareSetup(targets: targets)
                 guard setup.directLaunch else { throw SharedProcess.Unavailable("the developer directory (xcode-select -p) is not known") }
                 sharedSetup = setup
@@ -1266,11 +1269,11 @@ public final class RunSession {
     }
 
     /// Why `--launch-directly` cannot be used for these targets and destinations; nil if it can. The prototype covers
-    /// one worker running one app-hosted unit-test target, in a fixed order, on an iOS simulator under `xcodebuild`.
+    /// separate worker simulators running one app-hosted unit-test target, in a fixed order, on an iOS simulator under `xcodebuild`.
     static func launchDirectlyUnsupported(targets: [SharedProcess.Target], simulatorUDID: String?, workers: Int, destinations: Int,
                                           runner: TestRunner) -> String? {
         guard runner == .xcodebuild else { return "it needs xcodebuild as the runner" }
-        guard workers <= 1, destinations <= 1 else { return "it is used with one worker only" }
+        guard destinations == 1 else { return "give one simulator and use --workers for additional simulators" }
         guard simulatorUDID != nil else { return "the destination is not an iOS simulator named by id" }
         guard targets.count == 1, let target = targets.first else {
             return "the selection runs \(targets.count) test targets or test-plan configurations; it is used with one"

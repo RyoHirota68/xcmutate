@@ -780,7 +780,7 @@ struct SpeedOptions: ParsableArguments {
     @Flag(name: .customLong("no-direct-launch"), help: "With --shared-process: let xcodebuild start every test process. By default the tool starts the test host itself where that is safe (faster), and falls back to xcodebuild with a warning when the tests do not pass in a host it started.")
     var noDirectLaunch = false
 
-    @Flag(help: "Experimental, without --shared-process: run each mutant that runs all selected tests in a new test process that the tool starts itself, with the mutant on from the start, and stop the run at its first failing test. Before the first such run, the tests must pass without mutants in a process started by the tool, as many as in the baseline. A run that does not end with every test passed or a failing test, with the mutant recorded as active, is made again under xcodebuild. For one worker and one app-hosted unit-test target on an iOS simulator; otherwise a warning says why it was not used.")
+    @Flag(help: "Experimental, without --shared-process: run each mutant that runs all selected tests in a new test process that the tool starts itself, with the mutant on from the start, and stop the run at its first failing test. Before the first such run, the tests must pass without mutants in a process started by the tool, as many as in the baseline. A run that does not end with every test passed or a failing test, with the mutant recorded as active, is made again under xcodebuild. For one simulator destination (optionally with --workers) and one app-hosted unit-test target on an iOS simulator; otherwise a warning says why it was not used.")
     var launchDirectly = false
 }
 

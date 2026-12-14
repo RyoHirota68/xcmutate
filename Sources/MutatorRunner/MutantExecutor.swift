@@ -108,7 +108,19 @@ final class MutantExecutor: @unchecked Sendable {
     /// `--launch-directly`: how the runs in processes started by the tool went (nil without the option).
     private(set) var launchDirectly: RunDurations.LaunchDirectlyStatistics?
     /// `--launch-directly`: runs in a row in processes started by the tool that ended without a result.
-    private var directLostInARow = 0
+    struct LaunchLosses {
+        private var consecutive: [Int: Int] = [:]
+
+        mutating func shouldDisable(worker: Int, fallback: String?) -> Bool {
+            if fallback == "no result" || fallback == "timeout" {
+                consecutive[worker, default: 0] += 1
+            } else {
+                consecutive[worker] = 0
+            }
+            return consecutive[worker, default: 0] >= 3
+        }
+    }
+    private var launchLosses = LaunchLosses()
     /// With `--launch-directly`, mutants run one per process: the driver is there, shared processes are not.
     private var directOnly: Bool { inputs.shared != nil && !inputs.sharedSessions }
     /// Workers that passed the run without mutants (index 0 always).
@@ -317,11 +329,10 @@ final class MutantExecutor: @unchecked Sendable {
         var lostProcesses = 0
     }
     /// Whether a run of `mutant` alone goes to the driver and stops at its first failing test: with shared processes
-    /// (the driver works on this project), against all selected tests, in one unit, not in random order, not while
-    /// workers run side by side, and not for the rechecks (a survivor's run against all tests has its own path).
+    /// (the driver works on this project), against all selected tests, in one unit, not in random order, only on separate simulators with --launch-directly during parallel runs, and not for the rechecks (a survivor's run against all tests has its own path).
     private func stopsAtFirstFailure(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?), mutant: Mutant, provisional: Bool) -> Bool {
         guard inputs.runner == nil, inputs.config.stopAtFirstFailure, let setup = inputs.shared, setup.units.count == 1,
-              planned.selected == nil, !provisional else { return false }
+              planned.selected == nil, !provisional || (directOnly && !inputs.sharedDestination) else { return false }
         return locked {
             guard sharedUnusable == nil, !rechecking.contains(mutant.id), !confirmingAgainstAll.contains(mutant.id) else { return false }
             // --launch-directly: only in a process started by the tool, while that works on this run's destination
@@ -357,13 +368,14 @@ final class MutantExecutor: @unchecked Sendable {
         let seconds = Date().timeIntervalSince(started)
         if InterruptState.isInterrupted { return nil }
         let activated = Trace.read(trace).activated.contains(mutant.id)
-        if launcher == .direct { giveUpAfterBackground(outcome, directory: directory, name: "direct-launch-first-failure-\(mutant.id)") }
+        if launcher == .direct { giveUpAfterBackground(outcome, worker: worker, directory: directory, name: "direct-launch-first-failure-\(mutant.id)") }
         let expected = planned.evidence.testCount
         // --launch-directly: what the run showed, and why a run that gives no verdict is made again under xcodebuild
         if directOnly {
             let fallback = Self.directFallback(outcome, activated: activated, expectedTests: expected)
             locked {
                 launchDirectly?.runs += 1
+                launchDirectly?.runsByWorker[String(worker.index + 1), default: 0] += 1
                 launchDirectly?.runSeconds += seconds
                 if let fallback {
                     launchDirectly?.fallbacks[fallback, default: 0] += 1
@@ -375,9 +387,8 @@ final class MutantExecutor: @unchecked Sendable {
                 }
                 // Processes that end without a result again and again: the destination does not take hosts started
                 // by the tool, and every mutant would pay for a run there before its run under xcodebuild
-                directLostInARow = fallback == "no result" || fallback == "timeout" ? directLostInARow + 1 : 0
-                if directLostInARow >= 3 {
-                    giveUpDirectLaunch("three processes in a row that the tool started ended without a result (last: \(SharedProcess.exitDescription(outcome.exitCode)); log: \(outcome.log))")
+                if launchLosses.shouldDisable(worker: worker.index, fallback: fallback) {
+                    disableDirectLaunch(worker, reason: "three processes in a row that the tool started ended without a result (last: \(SharedProcess.exitDescription(outcome.exitCode)); log: \(outcome.log))")
                 }
             }
             if fallback != nil {
@@ -1016,10 +1027,22 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Gives up starting hosts after `outcome` when `backgroundGiveUpReason` says so. The evidence is kept under
     /// `name`, which is the run's own: several workers can get here at once, and only the first gives up.
-    private func giveUpAfterBackground(_ outcome: SharedProcess.SessionResult, directory: URL, name: String) {
+    private func giveUpAfterBackground(_ outcome: SharedProcess.SessionResult, worker: Worker? = nil, directory: URL, name: String) {
         guard let reason = Self.backgroundGiveUpReason(outcome), locked({ directUnusable == nil }) else { return }
         let text = Self.reasonWithEvidence(reason, of: outcome, directory: directory, logs: inputs.session.logsDirectory, name: name)
-        locked { giveUpDirectLaunch(text) }
+        locked {
+            if let worker { disableDirectLaunch(worker, reason: text) }
+            else { giveUpDirectLaunch(text) }
+        }
+    }
+
+    /// Call with the lock held. A failed control on one simulator says nothing about the others.
+    private func disableDirectLaunch(_ worker: Worker, reason: String) {
+        guard directOnly, workers.count > 1 else { giveUpDirectLaunch(reason); return }
+        directGate[worker.index] = false
+        let message = "--launch-directly: worker \(worker.index + 1) will use xcodebuild. \(reason)"
+        warnings.append(RunWarning(kind: "directLaunchUnavailable", message: message))
+        progress(message)
     }
 
     /// Call with the lock held. The tool stops starting test hosts itself; `xcodebuild` starts them from here on.
@@ -1672,7 +1695,10 @@ final class MutantExecutor: @unchecked Sendable {
         let validationStart = Date()
         defer {
             let seconds = Date().timeIntervalSince(validationStart)
-            locked { if launchDirectly != nil, launchDirectly?.validationSeconds == nil { launchDirectly?.validationSeconds = seconds } }
+            locked {
+                let total = (launchDirectly?.validationSeconds ?? 0) + seconds
+                launchDirectly?.validationSeconds = total
+            }
         }
         var counts: [Int: Int] = [:]
         var problem: String?
@@ -1698,7 +1724,7 @@ final class MutantExecutor: @unchecked Sendable {
         }
         locked {
             directGate[worker.index] = problem == nil
-            if let problem { giveUpDirectLaunch(problem) }
+            if let problem { disableDirectLaunch(worker, reason: problem) }
         }
         return problem == nil
     }

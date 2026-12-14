@@ -1,0 +1,45 @@
+#!/bin/bash
+# Pass a checkout of the sample repository at the benchmark commit. Only temporary copies are edited.
+set -euo pipefail
+bin="${XCMUTATE_BIN:-$PWD/.build/debug/xcmutate}"
+source_dir="$(cd "$1" && pwd)"
+out="$(mktemp -d)"
+device="$(xcrun simctl list devices available -j | python3 -c '
+import json,sys
+devices=json.load(sys.stdin)["devices"]
+for key in sorted((k for k in devices if ".iOS-" in k),key=lambda k:tuple(map(int,k.split(".iOS-")[1].split("-"))),reverse=True):
+    for d in devices[key]:
+        if d["name"].startswith("iPhone") and "deviceTypeIdentifier" in d:
+            print(d["deviceTypeIdentifier"], key)
+            sys.exit()
+sys.exit("no iPhone runtime")')"
+udid="$(xcrun simctl create "xcmutate-verify-direct-workers-$$" "${device% *}" "${device#* }")"
+trap 'xcrun simctl delete "$udid" || true; rm -rf "$out"' EXIT
+xcrun simctl bootstatus "$udid" -b
+git_local() { git -c user.name=fixture -c user.email=fixture@example.invalid "$@"; }
+cd "$source_dir"
+for mode in ordinary direct; do
+  set -- --workers 2
+  if [[ "$mode" == direct ]]; then set -- "$@" --launch-directly; fi
+  start=$SECONDS
+  "$bin" run --project Bench/Bench.xcodeproj --scheme Bench --destination "id=$udid" \
+    --work-dir "$out/$mode" --no-caffeinate --report "json:$out/$mode.json" "$@" \
+    Bench/Bench/Shipping.swift Bench/Bench/Account.swift
+  echo "$mode took $((SECONDS-start)) seconds" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+done
+python3 - "$out" <<'PY'
+import json,sys,pathlib
+def report(mode):
+    r=json.loads((pathlib.Path(sys.argv[1])/(mode+".json")).read_bytes())
+    assert r["durations"]["workers"]==2
+    if mode=="direct":
+        stats=r["durations"]["launchDirectly"]
+        print(stats)
+        assert len(stats["runsByWorker"])==2 and stats["killed"]+stats["survived"]>0
+    results=sorted((x["mutant"]["key"],x["status"]) for x in r["results"])
+    assert results and all(s in ("Killed","Survived","NotReached") for _,s in results)
+    return results
+a,b=report("ordinary"),report("direct")
+assert a==b,(a,b)
+print(len(a),"identical verdicts")
+PY

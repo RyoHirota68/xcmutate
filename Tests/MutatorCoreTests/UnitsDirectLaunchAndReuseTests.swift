@@ -263,14 +263,23 @@ struct UnitsAndDirectLaunchTests {
         }
         #expect(reason([hosted]) == nil)
         #expect(reason([hosted], udid: nil)?.contains("not an iOS simulator") == true)
-        #expect(reason([hosted], workers: 2)?.contains("one worker") == true)
-        #expect(reason([hosted], destinations: 2)?.contains("one worker") == true)
+        #expect(reason([hosted], workers: 2) == nil)
+        #expect(reason([hosted], destinations: 2)?.contains("one simulator") == true)
         #expect(reason([hosted], runner: .swiftpm)?.contains("xcodebuild") == true)
         #expect(reason([hosted, Self.target("BTests", configuration: nil)])?.contains("runs 2 test targets") == true)
         #expect(reason([Self.target("ATests", configuration: nil)])?.contains("not hosted by an app") == true)
         var random = hosted
         random.randomOrder = true
         #expect(reason([random])?.contains("random order") == true)
+    }
+
+    @Test func consecutiveLaunchLossesBelongToOneWorker() {
+        var losses = MutantExecutor.LaunchLosses()
+        let decisions = [0, 0, 1, 1, 0].map { losses.shouldDisable(worker: $0, fallback: "timeout") }
+        #expect(decisions == [false, false, false, false, true])
+        let reset = losses.shouldDisable(worker: 1, fallback: nil)
+        let next = losses.shouldDisable(worker: 1, fallback: "no result")
+        #expect(!reset && !next)
     }
 
     @Test func theStatisticsOfLaunchingDirectlyAddUp() {
