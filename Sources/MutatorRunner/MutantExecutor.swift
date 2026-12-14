@@ -382,7 +382,9 @@ final class MutantExecutor: @unchecked Sendable {
             }
             if fallback != nil {
                 if outcome.unusable != nil || outcome.events.single == nil {
-                    let kept = keepUnfinished(directory, name: "direct-first-failure-\(mutant.id)", what: "the run of mutant #\(mutant.id) in a process started by the tool")
+                    // A crash or a hang of the mutant's own run: the run under xcodebuild that follows says whether it is the mutant's
+                    let kept = keepUnfinished(directory, name: "direct-first-failure-\(mutant.id)", what: "the run of mutant #\(mutant.id) in a process started by the tool",
+                                              byClass: false)
                     locked { warnPossibleStateLeft(worker, what: "the run of mutant #\(mutant.id) in a process started by the tool", log: kept) }
                 }
                 return nil
@@ -926,10 +928,13 @@ final class MutantExecutor: @unchecked Sendable {
     /// A process started by the tool ended without a result (the verdict then comes from another run, so nothing in
     /// the report says that it happened): the same files as for a process that makes the tool stop starting hosts
     /// are kept under `logs/<name>`, and the progress output says where.
+    /// - Parameter byClass: false when the mutant may well be what ended the process (`--launch-directly`, where the
+    ///   process ran this mutant only): such ends are not counted towards `hostEndsInTests`.
     @discardableResult
-    private func keepUnfinished(_ directory: URL, name: String, what: String) -> String {
+    private func keepUnfinished(_ directory: URL, name: String, what: String, byClass: Bool = true) -> String {
         let kept = SharedProcess.keepEvidence(sessionDirectory: directory, logs: inputs.session.logsDirectory, name: name)
         progress("note: \(what) ended without a result in a process started by the tool; the verdict comes from the run that follows. \(kept.note)")
+        guard byClass else { return kept.directory.path }
         // The class of the test that had started last. When processes end in the same class again and again, it is
         // most likely that class's tests that end the process (a crash in the tests' own code, or data on disk
         // that they read), and the warning says so instead of leaving a row of notes
