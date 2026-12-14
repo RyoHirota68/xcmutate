@@ -74,7 +74,15 @@ def main():
             subprocess.run([RUN], cwd=before, env=previous, check=True)
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", str(before)], check=True)
-        subprocess.run([RUN], env=env, check=True)
+        # The CLI opens its progress stream before recording git status. An untracked
+        # stream inside the checkout makes compare correctly refuse the dirty report.
+        progress = tmp / "progress.jsonl"
+        env["XCMUTATE_COMPARISON_PROGRESS"] = str(progress)
+        try:
+            subprocess.run([RUN], env=env, check=True)
+        finally:
+            if progress.is_file():
+                (reports / "progress.jsonl").write_bytes(progress.read_bytes())
         old, new = tmp / "reports/mutation.json", reports / "mutation.json"
         if not new.is_file():
             return  # run.sh recorded the failure for result.sh
@@ -83,7 +91,11 @@ def main():
         (reports / "before.json").write_bytes(old.read_bytes())
         data = output("xcmutate", "compare", str(old), str(new), "--root", os.getcwd(), "--format", "json")
         (reports / "comparison.json").write_text(data)
-        text = summary(json.loads(data))
+        result = json.loads(data)
+        text = summary(result)
+        print("Comparison counts:", result["counts"])
+        for reason in sorted({e.get("reason") for e in result["entries"] if e.get("reason")}):
+            print("Comparison note:", " ".join(reason.split())[:300])
         for file in (reports / "comment.md", reports / "mutation.md", env.get("GITHUB_STEP_SUMMARY")):
             if file and Path(file).is_file():
                 with open(file, "a") as stream:

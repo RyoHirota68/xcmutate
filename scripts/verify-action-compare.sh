@@ -18,9 +18,13 @@ GITHUB_EVENT_NAME=pull_request INPUT_TEST_ONLY_PULL_REQUESTS=compare INPUT_SINCE
   INPUT_PULL_REQUEST_COMMENT=true INPUT_WORK_DIR="$tmp/work" GITHUB_OUTPUT="$tmp/output" \
   "$root/action/run.sh"
 grep -qx exit-code=0 "$tmp/output"
+test -s mutation-report/progress.jsonl
 grep -F 'Newly detected (1)' mutation-report/comment.md
 python3 - <<'PY'
 import json
+for name in ("before", "mutation"):
+    commit=json.load(open("mutation-report/"+name+".json"))["commit"]
+    assert not commit["dirty"],commit
 r=json.load(open("mutation-report/comparison.json"))
 assert [e["after"] for e in r["entries"] if e["outcome"]=="added" and "::boundary::" in e["key"]]==["Killed"]
 PY
