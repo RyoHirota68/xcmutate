@@ -22,6 +22,9 @@ case "${2:-all}" in
   *) echo "Expected Shipping or Account" >&2; exit 64 ;;
 esac
 cd "$source_dir"
+# Hold both modes at the same starting line after installing the second host.
+# This debug-only barrier affects scheduling, so wall times include the wait.
+export XCMUTATE_TEST_WAIT_FOR_WORKERS=1
 for mode in ordinary direct; do
   set -- --workers 2
   if [[ "$mode" == direct ]]; then set -- "$@" --launch-directly; fi
@@ -39,11 +42,13 @@ def report(mode):
     if mode=="direct":
         stats=r["durations"]["launchDirectly"]
         print(stats)
-        assert len(stats["runsByWorker"])==2 and stats["killed"]+stats["survived"]>0
+        assert stats["killed"]+stats["survived"]>0
     results=sorted((x["mutant"]["key"],x["status"]) for x in r["results"])
     assert results and all(s in ("Killed","Survived","NotReached") for _,s in results)
     return results
 a,b=report("ordinary"),report("direct")
 assert a==b,(a,b)
 print(len(a),"identical verdicts")
+direct=json.loads((pathlib.Path(sys.argv[1])/"direct.json").read_bytes())
+assert len(direct["durations"]["launchDirectly"]["runsByWorker"])==2, "both workers must launch mutants"
 PY

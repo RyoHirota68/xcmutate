@@ -71,6 +71,12 @@ final class MutantExecutor: @unchecked Sendable {
     }
 
     private let inputs: Inputs
+    #if DEBUG
+    // The simulator comparison must exercise both workers even when installing the
+    // second host takes longer than processing the entire queue on the first.
+    private let comparisonStart = ProcessInfo.processInfo.environment["XCMUTATE_TEST_WAIT_FOR_WORKERS"] == "1"
+        ? DispatchGroup() : nil
+    #endif
     private let workers: [Worker]
     /// The number of workers (destinations) that the mutant phase started with.
     var workerCount: Int { workers.count }
@@ -738,6 +744,9 @@ final class MutantExecutor: @unchecked Sendable {
         locked { checkGate() }
         if inputs.shared != nil, inputs.sharedSessions { sharedQueue = toRun } else { aloneQueue = toRun.map { ($0, nil) } }
 
+        #if DEBUG
+        for worker in workers where worker.index > 0 { comparisonStart?.enter() }
+        #endif
         let group = DispatchGroup()
         for worker in workers {
             group.enter()
@@ -801,8 +810,14 @@ final class MutantExecutor: @unchecked Sendable {
                     ledgers[worker.index] = ControlLedger()
                 }
             }
+            #if DEBUG
+            comparisonStart?.leave()
+            #endif
             guard ok else { return }
         }
+        #if DEBUG
+        comparisonStart?.wait()
+        #endif
         while true {
             if InterruptState.isInterrupted || locked({ failure != nil || droppedWorkers.contains(worker.index) }) { return }
             if let chunk = takeShared() {
