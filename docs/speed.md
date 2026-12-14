@@ -360,3 +360,7 @@ Measured and found to make no difference, so that you do not have to try:
 | Fewer switches, to compile faster | The fixture with all 330 switches embedded builds in the same time as without (8 s and 9 s) |
 | Keeping file modification times so that an unchanged instrumented file is not recompiled | It is recompiled all the same; on a large app a build with nothing changed still took about half a minute |
 | `--select-tests reach` without `--shared-process`, for mutants that one test reaches | Not narrowed: one baseline cannot tell them from code that runs once per process. On the load fixture, where one test reaches every mutant, each mutant then costs a run of all tests and a run of all tests without mutants |
+
+### Checking impact selection on iOS
+
+Run the [iOS impact workflow](../.github/workflows/verify-ios-impact.yml) to compare the same changed lines with all tests and with an impact map. App adds an unrelated test suite and avoids evaluating the cart at launch. Bench uses the benchmark checkout. Each run has a fresh work directory on the same simulator. The summary shows baseline test counts, wall time, map size and median warm read and JSON decode time in Python (25 reads). The last number excludes Swift selection logic. A single pair of runs in fixed order is a smoke test, not a speed estimate for other apps.
