@@ -187,7 +187,7 @@ With `--confirm-kills restore`, 9 of the 12 runs without mutants after a detecti
 
 A run is slow when the selected tests are long, or when many mutants survive, crash or hang. Mutating a whole large app in one go is not practical; use `--since`, a nightly run, or a sample with `--max-mutants`. [docs/speed.md](docs/speed.md) has the measurements and says when each option helps.
 
-`--shared-process` runs many mutants in one test process instead of launching the tests for each. It is off by default because it needs tests that pass twice in a row in one process. `--shared-process auto` uses it only when the baseline's times say that it saves time for the number of mutants.
+`--shared-process` runs many mutants in one test process instead of launching the tests for each. It is off by default because it needs tests that pass twice in a row in one process. `--shared-process auto` uses it only when the baseline's times say that it saves time for the number of mutants. For tests that cannot share a process, `--launch-directly` (experimental) keeps one process per mutant but starts it without `xcodebuild`, for one app-hosted test target on an iOS simulator. It pays off from a few mutants on; with one or two mutants it can be slower than the default.
 
 For an app whose tests take many minutes, the steps that run all tests dominate. `--select-tests impact` chooses the tests of a pull request from a map that a nightly run wrote (the results then hold among those tests), `--stop-when-gate-decided` ends a CI run as soon as its gate's result is known, and `--confirm-kills restore` puts the simulator back instead of running the tests after a detection. [docs/speed.md](docs/speed.md) says what each costs and assumes.
 

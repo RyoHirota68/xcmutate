@@ -193,6 +193,7 @@ Execution:
 | `--shared-process` | Run several mutants in one test process ([Running faster](#running-faster)). Off by default. `--shared-process auto`: only when the baseline's times say that it saves time for the number of mutants |
 | `--trust-shared-survivors` | With `--shared-process`: report a mutant whose tests passed in a shared process as Survived without the run in a new process. Can report survivors that a clean process kills |
 | `--no-direct-launch` | With `--shared-process`: let `xcodebuild` start every test process |
+| `--launch-directly` | Experimental. Without `--shared-process`: the tool starts each mutant's test process itself instead of `xcodebuild` ([`--launch-directly`](#--launch-directly-experimental)) |
 | `--select-tests impact`, `--impact-map <file>`, `--write-impact-map <file>` | Choose the tests from an impact map that an earlier run wrote ([Choosing the tests from an earlier run](#choosing-the-tests-from-an-earlier-run---select-tests-impact)) |
 | `--no-stop-at-first-failure` | With `--shared-process`: run a mutant that runs by itself against all selected tests to the end under `xcodebuild`, not in the driver stopped at its first failing test ([Running faster](#running-faster)) |
 | `--no-narrow-gate` | With `--shared-process` and `--select-tests reach`: run all selected tests in both runs without mutants at the start of a shared process, not only the mutants' suites in the second |
@@ -351,6 +352,24 @@ mutants × launch  ≥  units × (2 × tests of one run without mutants + launch
 ```
 
 The launch is the time the baseline needed until its first test started. The tests of a run are those of the whole selection in the baseline, or, for the second run with `--select-tests reach`, those of the suites that reach the mutants. A run that is continued with `--resume` keeps the choice of the run it continues. [speed.md](speed.md#letting-the-tool-decide---shared-process-auto) says where the rule comes from. When shared processes are chosen, everything above applies, including the warnings.
+
+#### `--launch-directly` (experimental)
+
+Without `--shared-process`, each mutant runs in a test process of its own, which `xcodebuild` starts. With `--launch-directly`, the tool starts that process itself with its driver, as it does for shared processes. The mutant is on from the start, the driver runs all selected tests in the order of the `.xctestrun` file, and the run stops at the first failing test. No process runs more than one mutant, so the option also works for tests that do not pass twice in one process.
+
+It is used with one worker and one app-hosted unit-test target (one test-plan configuration) on an iOS simulator, with the tests in a fixed order, and only for mutants that run all selected tests. With `--select-tests reach`, a mutant whose tests are narrowed runs under `xcodebuild`. In any other setup the warning `launchDirectlyUnavailable` says why, and the run goes on as without the option. It cannot be combined with `--shared-process`, and `--shared-process auto` does not choose it.
+
+| What the process started by the tool showed | Result |
+|---|---|
+| Every test passed, as many as in the baseline, and the switch was recorded as evaluated while active | Survived |
+| A test failed, the driver named it, and the switch was recorded as evaluated while active | Killed, with `stoppedAtFirstFailure: true` |
+| Another number of tests, no record of the switch, a failure that names no test, a crash, a hang, or a launch that failed | The run is made again under `xcodebuild`, and that run decides |
+
+Before the first such run, the tests must pass once without mutants in a process that the tool started, as many as in the baseline. Otherwise `xcodebuild` runs every mutant, with the warning `directLaunchUnavailable`. The runs without mutants after a detection ([Failures caused by state left behind](#failures-caused-by-state-left-behind)) also go to processes started by the tool once that check has passed. After three processes in a row that ended without a result, the tool stops starting them and leaves the rest of the run to `xcodebuild`. A process started by the tool writes no `.xcresult` bundle; the failing tests come from the driver's report. A mutant that crashes or hangs costs two runs: one in the tool's process, then the run under `xcodebuild` that gives the verdict. Interrupting and `--resume` work as without the option.
+
+What it costs is compiling the driver once and one run of the tests without mutants that checks the tool's process. On GitHub-hosted runners the compile took 5 to 13 s, but 16 to 180 s for the first compile on a new runner, which is what a CI job pays; on a Mac it took under 3 s. What it saves is the launch by `xcodebuild` of each mutant's run and of each run without mutants after a detection. With one or two mutants the two can cancel out, so **a run with few mutants, such as the run of a small pull request, can be slower than the default**. With many mutants it was faster in every measured run, and `--shared-process` was faster still where it could be used. [speed.md](speed.md#one-process-per-mutant-started-by-the-tool---launch-directly) has the numbers.
+
+The progress line of such a mutant says `started by the tool`. The JSON report has `directLaunch: true` on its result and `durations.launchDirectly` for the run ([reports.md](reports.md#the-json-report)).
 
 #### `--workers <n>`
 

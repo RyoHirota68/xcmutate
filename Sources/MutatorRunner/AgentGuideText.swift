@@ -88,7 +88,7 @@ xcmutate run --since <base> \
 To make a long run shorter, in this order:
 
 1. Name fewer tests: `--only-testing <Target>/<Class>`.
-2. Add `--shared-process`: many mutants run in one test process. If it cannot be used, a warning says why and the run goes on without it.
+2. Add `--shared-process`: many mutants run in one test process. If it cannot be used, a warning says why and the run goes on without it. When the reason is that the tests do not pass twice in one process, and they are one app-hosted test target on an iOS simulator, use `--launch-directly` instead (experimental): one process per mutant, started without `xcodebuild`. With one or two mutants it is not faster.
 3. If one run of all tests takes more than a few seconds, add `--select-tests reach --shared-process`: each mutant runs only the suites that execute it.
 
 When a run takes minutes, add `--reuse` to it and to the later runs: mutants that were already killed are not run again. Make the last run before your report without it.
