@@ -16,7 +16,11 @@ sys.exit("no iPhone runtime")')"
 udid="$(xcrun simctl create "xcmutate-verify-direct-workers-$$" "${device% *}" "${device#* }")"
 trap 'xcrun simctl delete "$udid" || true; rm -rf "$out"' EXIT
 xcrun simctl bootstatus "$udid" -b
-git_local() { git -c user.name=fixture -c user.email=fixture@example.invalid "$@"; }
+case "${2:-all}" in
+  Shipping|Account) files=("Bench/Bench/$2.swift") ;;
+  all) files=(Bench/Bench/Shipping.swift Bench/Bench/Account.swift) ;;
+  *) echo "Expected Shipping or Account" >&2; exit 64 ;;
+esac
 cd "$source_dir"
 for mode in ordinary direct; do
   set -- --workers 2
@@ -24,7 +28,7 @@ for mode in ordinary direct; do
   start=$SECONDS
   "$bin" run --project Bench/Bench.xcodeproj --scheme Bench --destination "id=$udid" \
     --work-dir "$out/$mode" --no-caffeinate --report "json:$out/$mode.json" "$@" \
-    Bench/Bench/Shipping.swift Bench/Bench/Account.swift
+    "${files[@]}"
   echo "$mode took $((SECONDS-start)) seconds" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 done
 python3 - "$out" <<'PY'

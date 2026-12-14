@@ -11,7 +11,13 @@ permissions:
 jobs:
   simulator:
     runs-on: ${{ vars.CI_RUNNER || 'macos-latest' }}
-    timeout-minutes: 55
+    # Compare both modes on the same runner for each file. A single job timed
+    # out during the ordinary run on a busy simulator before it reached direct launch.
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [Shipping, Account]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -25,4 +31,4 @@ jobs:
           path: .build/workload
           persist-credentials: false
       - name: Compare direct simulator workers
-        run: scripts/verify-direct-workers.sh .build/workload
+        run: scripts/verify-direct-workers.sh .build/workload "${{ matrix.source }}"
