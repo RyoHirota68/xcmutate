@@ -7,6 +7,16 @@
 # GITHUB_EVENT_NAME, GITHUB_BASE_REF.
 set -uo pipefail
 
+if [[ -n "${INPUT_TEST_ONLY_PULL_REQUESTS:-}" ]]; then
+  if [[ "$INPUT_TEST_ONLY_PULL_REQUESTS" != compare ]]; then
+    echo "::error::test-only-pull-requests must be empty or compare"
+    exit 64
+  fi
+  if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
+    exec python3 "$(dirname "$0")/compare-tests.py"
+  fi
+fi
+
 REPORTS="${INPUT_REPORT_DIRECTORY:-mutation-report}"
 # The default work directory is under the runner's temporary directory, as the environment names it (inside a container, too)
 if [[ -z "${INPUT_WORK_DIR:-}" && -n "${RUNNER_TEMP:-}" ]]; then INPUT_WORK_DIR="$RUNNER_TEMP/xcmutate-work"; fi

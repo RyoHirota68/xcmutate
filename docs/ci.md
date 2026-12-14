@@ -424,3 +424,17 @@ Read the "Show toolchain" step of a run. If a later image has a Swift older than
 - several expectations depend on timing (timeouts, crashes), which is likely to behave differently on a loaded shared runner, and an unverified workflow that fails for such reasons would teach people to ignore it.
 
 They are run by hand before changes to `Sources/`, `scripts/`, `action/` or `Fixtures/` are merged; [CONTRIBUTING.md](../CONTRIBUTING.md) says when. Turning the macOS-only ones into a workflow is reasonable once someone has run them on a hosted runner and seen stable results.
+
+### Test-only pull requests
+
+Set `test-only-pull-requests: compare` and `pull-request-comment: true` on the action with
+`actions/checkout` and `fetch-depth: 0`. Requires Python 3.9 or newer. For a pull_request event
+where every changed path is a Swift test file in scope, this runs twice. The base tests run
+in a temporary detached worktree. Both runs use the same production files and the usual test
+selection, without the changed-line filter. Set `files` to bound the cost. Without it the
+fallback can include every production file. Use repository-relative paths in inputs.
+
+The after run supplies the action outputs and gates. The comparison lists newly detected,
+lost and still undetected keys. Unavailable, skipped or unmatched keys carry no conclusion.
+See before.json and comparison.json in the artifact. Mixed changes, other events and
+`since: none` keep the ordinary single run.

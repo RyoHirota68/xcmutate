@@ -1,0 +1,17 @@
+name: Test-only comparison
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['action/compare-tests.py', 'action/run.sh', 'scripts/verify-action-compare.sh', '.github/workflows/test-only.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swift build --product xcmutate
+      - run: scripts/verify-action-compare.sh

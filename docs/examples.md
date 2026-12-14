@@ -17,3 +17,9 @@ Nine pull requests in the public repository [xcmutate-action-test](https://githu
 Every macOS job on GitHub-hosted runners also shows a notice from GitHub about waiting times for macOS arm64 runners; it is not from the tool.
 
 [ci.md](ci.md) describes the action's inputs and the workflows in detail.
+
+### Comparing tests on a pull request
+
+[The Action fixture](../scripts/verify-action-compare.sh) adds an assertion at exactly 100 to
+PriceTests and checks that the comment reports the newly detected boundary mutant.
+[Run it in Actions](../.github/workflows/test-only.yml) or use the [opt-in inputs](ci.md#test-only-pull-requests).
