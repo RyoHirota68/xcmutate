@@ -364,3 +364,14 @@ Measured and found to make no difference, so that you do not have to try:
 ### Checking impact selection on iOS
 
 Run the [iOS impact workflow](../.github/workflows/verify-ios-impact.yml) to compare the same changed lines with all tests and with an impact map. App adds an unrelated test suite and avoids evaluating the cart at launch. Bench uses the benchmark checkout. Each run has a fresh work directory on the same simulator. The summary shows baseline test counts, wall time, map size and median warm read and JSON decode time in Python (25 reads). The last number excludes Swift selection logic. A single pair of runs in fixed order is a smoke test, not a speed estimate for other apps.
+
+[One run on GitHub](https://github.com/RyoHirota68/xcmutate/actions/runs/49324374588) with the
+same simulator for all three phases per project (map, all tests, impact) gave these results.
+
+| App | Baseline tests, all → impact | Wall time, all → impact | Matching verdicts | Map bytes | Warm read and decode |
+|---|---|---|---|---:|---:|
+| App | 3 → 2 | 113 → 161 s | 2 of 2 | 269 | 0.014 ms |
+| Bench | 30 → 5 | 202 → 168 s | 8 of 8 | 739 | 0.019 ms |
+
+Bench saved 34 seconds. App took 48 seconds longer despite running one fewer test.
+The timings exclude building the nightly map. Neither workload measures a large app.
