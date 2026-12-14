@@ -10,6 +10,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 - Releases carry a Linux archive, `xcmutate-<version>-linux-x86_64.tar.gz` with its `.sha256`, built in the `swift:6.3` Docker image and checked on example 8 before the release is published. It starts with the Swift runtime of that image ([docs/install.md](docs/install.md#on-linux)).
 - The GitHub Action runs on Linux runners: with `package` and without `scheme` and `destination`, it runs `swift test` (`--runner swiftpm`) and downloads the Linux archive, or builds the tool from source where the archive does not start ([docs/ci.md](docs/ci.md#on-linux)). The input `scheme` is no longer marked as required; on macOS the action stops with an error when it is empty.
+- Suggest a test for each displayed gap in the PR comment, GitHub and Xcode warnings, and text report.
 
 ## [0.19.0] - 2026-12-14
 
