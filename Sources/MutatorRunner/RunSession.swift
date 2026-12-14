@@ -879,8 +879,11 @@ public final class RunSession {
                 SharedProcess.Unit(target: target, driver: try SharedProcess.buildDriver(for: target, in: sessionsDirectory,
                                                                                          log: logsDirectory.appendingPathComponent("shared-process-driver.log")))
             }
-            let developer = (try? Subprocess.capture(["/usr/bin/xcode-select", "-p"], timeout: 60))
-                .flatMap { $0.status == 0 ? $0.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil } ?? ""
+            // In separate statements: with the mutants of the tool's own runs in it, one expression took too long to type-check
+            var developer = ""
+            if let selected = try? Subprocess.capture(["/usr/bin/xcode-select", "-p"], timeout: 60), selected.status == 0 {
+                developer = selected.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             return SharedProcess.Setup(units: units, originalXctestrun: xctestrun, switchCount: nextID,
                                        expectedTests: evidence.testCount, launchTimeout: max(workerTimeout, 180),
                                        timeoutFactor: config.timeoutFactor, timeoutConstant: config.timeoutConstant,
