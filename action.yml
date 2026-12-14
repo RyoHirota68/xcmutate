@@ -30,8 +30,8 @@ inputs:
     description: "SwiftPM package directory (for example \".\"). A subdirectory limits the files to mutate to that directory."
     default: ""
   scheme:
-    description: "Scheme to build and test."
-    required: true
+    description: "Scheme to build and test on macOS. Omit on Linux for SwiftPM."
+    default: ""
   destination:
     description: >-
       xcodebuild destination. For an iOS simulator give "platform=iOS Simulator,name=<device name>" or "id=<UDID>":
@@ -176,6 +176,7 @@ runs:
       run: '"$ACTION_PATH/action/install.sh" install'
 
     - name: Prepare the destination
+      if: runner.os != 'Linux'
       id: destination
       shell: bash
       env:

@@ -13,6 +13,14 @@
 # destination-mode.
 set -euo pipefail
 
+if [[ "$(uname -s)" == Linux ]]; then
+  if [[ -n "${INPUT_DESTINATION:-}${INPUT_SIMULATOR_PERMISSIONS:-}" ]]; then
+    echo "::error::Linux SwiftPM runs do not use simulator permissions or a destination."
+    exit 1
+  fi
+  echo "destination-mode=swiftpm" >>"$GITHUB_OUTPUT"
+  exit 0
+fi
 profile="${INPUT_PROFILE:-}"
 in_args=false
 previous=""

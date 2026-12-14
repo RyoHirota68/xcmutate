@@ -21,14 +21,23 @@ if [[ -z "$VERSION" ]]; then
   if [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then VERSION="${REF#v}"; else VERSION="source"; fi
 fi
 
+platform=macos-universal
+swift_command=(xcrun swift)
+checksum=(shasum -a 256)
+if [[ "$(uname -s)" == Linux ]]; then
+  platform="linux-$(uname -m)"
+  swift_command=(swift)
+  checksum=(sha256sum)
+fi
+
 # What the sources of the action's checkout are (it is an unpacked archive, not a git clone)
 source_hash() {
-  (cd "$ACTION_PATH" && find Package.swift Package.resolved Sources -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-16)
+  (cd "$ACTION_PATH" && find Package.swift Package.resolved Sources -type f -print0 | sort -z | xargs -0 "${checksum[@]}" | "${checksum[@]}" | cut -c1-16)
 }
 
 if [[ "$MODE" == "key" ]]; then
   if [[ "$VERSION" == "source" ]]; then
-    key="source-$(source_hash)-$(xcrun swift --version 2>/dev/null | shasum -a 256 | cut -c1-8)"
+    key="source-$(source_hash)-$("${swift_command[@]}" --version 2>/dev/null | "${checksum[@]}" | cut -c1-8)"
   else
     key="release-$VERSION"
   fi
@@ -44,10 +53,18 @@ mkdir -p "$BIN"
 # error of the package manager names the tools version and not what to do about it.
 require_swift() {
   local version major minor
-  version="$(xcrun swift --version 2>/dev/null | sed -n 's/.*Swift version \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)"
+  version="$("${swift_command[@]}" --version 2>/dev/null | sed -n 's/.*Swift version \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)"
+  if [[ "$platform" == linux-* && -z "$version" ]]; then
+    echo "::error::Install a Swift 6.3 or later toolchain on the Linux runner."
+    exit 2
+  fi
   major="${version%%.*}"; minor="${version#*.}"
   if [[ -z "$version" ]]; then
     echo "::error::xcmutate: no Swift toolchain was found on this runner (xcrun swift --version). Building the tool from its sources needs Swift 6.3 or newer (checked with Xcode 26.6 and 27.2); name a release with the input \"version\" to download the binary instead."
+    exit 2
+  fi
+  if [[ "$platform" == linux-* ]] && (( major < 6 || (major == 6 && minor < 3) )); then
+    echo "::error::Building xcmutate on Linux needs Swift 6.3 or later (found $version)."
     exit 2
   fi
   if (( major < 6 || (major == 6 && minor < 3) )); then
@@ -64,7 +81,7 @@ build_from_source() {
 }
 
 download_release() {
-  local name="xcmutate-$VERSION-macos-universal.tar.gz"
+  local name="xcmutate-$VERSION-$platform.tar.gz"
   local base="https://github.com/$ACTION_REPOSITORY/releases/download/v$VERSION"
   local temp
   temp="$(mktemp -d)"
@@ -74,9 +91,9 @@ download_release() {
   echo "xcmutate: downloading $base/$name"
   curl -fsSL --retry 3 ${auth[@]+"${auth[@]}"} -o "$temp/$name" "$base/$name" || return 1
   curl -fsSL --retry 3 ${auth[@]+"${auth[@]}"} -o "$temp/$name.sha256" "$base/$name.sha256" || return 1
-  (cd "$temp" && shasum -a 256 -c "$name.sha256") || { echo "xcmutate: the checksum of $name does not match" >&2; return 1; }
-  tar -xzf "$temp/$name" -C "$temp"
-  cp "$temp/xcmutate-$VERSION-macos-universal/xcmutate" "$BIN/xcmutate"
+  (cd "$temp" && "${checksum[@]}" -c "$name.sha256") || { echo "xcmutate: the checksum of $name does not match" >&2; return 1; }
+  tar -xzf "$temp/$name" -C "$temp" || return 1
+  cp "$temp/xcmutate-$VERSION-$platform/xcmutate" "$BIN/xcmutate" || return 1
   rm -rf "$temp"
 }
 

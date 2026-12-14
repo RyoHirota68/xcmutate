@@ -48,7 +48,23 @@ To update, `git pull`, build again and copy the file again.
 
 ### On Linux
 
-The same commands build the tool with a Swift toolchain of 6.3 or later (checked with the `swift:6.3` Docker image, Ubuntu 24.04). There it runs a Swift package's tests with `swift test`: `xcmutate run --package . --runner swiftpm` ([usage.md](usage.md#running-the-tests-with-swift-test)). `--shared-process` and `--select-tests reach` are macOS only.
+For a release that includes Linux assets, set `VERSION` to its number without the leading v.
+The x86_64 build uses the dynamic Swift runtime in `swift:6.3` (Ubuntu 24.04).
+Use a matching toolchain for the runtime and for `swift test`. Other distributions and architectures
+have no binary compatibility guarantee. For older releases such as 0.19.0 build from source.
+
+```bash
+name="xcmutate-${VERSION:?set VERSION}-linux-x86_64"
+base="https://github.com/RyoHirota68/xcmutate/releases/download/v$VERSION"
+curl -fsSLO "$base/$name.tar.gz"
+curl -fsSLO "$base/$name.tar.gz.sha256"
+sha256sum -c "$name.tar.gz.sha256" && tar -xzf "$name.tar.gz" && "$name/xcmutate" --version
+```
+
+On a Linux x86_64 runner with Swift 6.3, use the action at the release tag with `package: .`.
+Omit scheme and destination. The action selects SwiftPM and checks the archive checksum.
+
+The source commands above build the tool with a Swift toolchain of 6.3 or later (checked with the `swift:6.3` Docker image, Ubuntu 24.04). There it runs a Swift package's tests with `swift test`: `xcmutate run --package . --runner swiftpm` ([usage.md](usage.md#running-the-tests-with-swift-test)). `--shared-process` and `--select-tests reach` are macOS only.
 
 ## The release archive
 

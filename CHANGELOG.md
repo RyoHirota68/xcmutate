@@ -4,6 +4,12 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 <!-- Releasing: replace "Unreleased" in the heading of the version being released with the date of the tag (YYYY-MM-DD). New work goes into a "## [Unreleased]" section above the latest version. -->
 
+## [Unreleased]
+
+### Added
+
+- Build a Linux x86_64 archive and checksum for Swift 6.3 and use it for Swift packages in the GitHub Action.
+
 ## [0.19.0] - 2026-12-14
 
 ### Added
