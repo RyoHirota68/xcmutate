@@ -231,6 +231,43 @@ public struct RunDurations: Codable, Sendable {
     /// `--shared-process auto`: whether shared processes were used, and the numbers the choice rests on.
     public var sharedProcessChoice: SharedProcessChoice?
 
+    /// `--launch-directly`: what preparing the tool's driver cost, and how the runs in processes started by the tool went.
+    public var launchDirectly: LaunchDirectlyStatistics?
+
+    public struct LaunchDirectlyStatistics: Codable, Sendable, Equatable {
+        /// Compiling the driver once for the run.
+        public var driverSeconds: Double = 0
+        /// The run of the tests without mutants in a process started by the tool, compared with the baseline before
+        /// any verdict is taken from such a process (once per run; nil when it was not reached).
+        public var validationSeconds: Double?
+        /// Runs of a mutant in a process started by the tool, and their total time (the ones that fell back included).
+        public var runs: Int = 0
+        public var runSeconds: Double = 0
+        /// Of those, the ones that gave the verdict: every test passed (Survived), or a test failed (Killed).
+        public var survived: Int = 0
+        public var killed: Int = 0
+        /// Runs that gave no clear answer and were made again under `xcodebuild`, by reason.
+        public var fallbacks: [String: Int] = [:]
+        /// Runs without mutants between mutants that ran in a process started by the tool.
+        public var directControls: Int = 0
+        /// Why the tool stopped starting test processes itself, or why it never started (nil while it did).
+        public var unavailable: String?
+
+        public init() {}
+
+        /// Adds what the mutant phase counted (`driverSeconds` and `unavailable` stay those of `self` unless `other` has one).
+        public mutating func merge(_ other: LaunchDirectlyStatistics) {
+            validationSeconds = validationSeconds ?? other.validationSeconds
+            runs += other.runs
+            runSeconds += other.runSeconds
+            survived += other.survived
+            killed += other.killed
+            fallbacks.merge(other.fallbacks, uniquingKeysWith: +)
+            directControls += other.directControls
+            unavailable = unavailable ?? other.unavailable
+        }
+    }
+
     /// What `--confirm-kills` cost: the runs added to tell a mutant's doing from state left by earlier runs.
     public var confirmation: ConfirmationStatistics?
 

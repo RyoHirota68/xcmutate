@@ -779,6 +779,9 @@ struct SpeedOptions: ParsableArguments {
 
     @Flag(name: .customLong("no-direct-launch"), help: "With --shared-process: let xcodebuild start every test process. By default the tool starts the test host itself where that is safe (faster), and falls back to xcodebuild with a warning when the tests do not pass in a host it started.")
     var noDirectLaunch = false
+
+    @Flag(help: "Experimental, without --shared-process: run each mutant that runs all selected tests in a new test process that the tool starts itself, with the mutant on from the start, and stop the run at its first failing test. Before the first such run, the tests must pass without mutants in a process started by the tool, as many as in the baseline. A run that does not end with every test passed or a failing test, with the mutant recorded as active, is made again under xcodebuild. For one worker and one app-hosted unit-test target on an iOS simulator; otherwise a warning says why it was not used.")
+    var launchDirectly = false
 }
 
 /// `run`: the options under the heading "How verdicts are checked" of its help.
@@ -1019,6 +1022,8 @@ struct Run: ParsableCommand {
         if let workers, workers < destination.count { throw ValidationError("--workers (\(workers)) is smaller than the number of --destination options (\(destination.count)).") }
         if trustSharedSurvivors, !sharedProcess { throw ValidationError("--trust-shared-survivors needs --shared-process.") }
         if noDirectLaunch, !sharedProcess { throw ValidationError("--no-direct-launch needs --shared-process.") }
+        if speed.launchDirectly, sharedProcess { throw ValidationError("--launch-directly is for runs without --shared-process (shared processes start the test host themselves already).") }
+        if speed.launchDirectly, runner != .xcodebuild { throw ValidationError("--launch-directly needs xcodebuild as the runner.") }
         if speed.noStopAtFirstFailure, !sharedProcess { throw ValidationError("--no-stop-at-first-failure needs --shared-process.") }
         if speed.noNarrowGate, !sharedProcess || !selectTests.narrowsByReach { throw ValidationError("--no-narrow-gate needs --shared-process and --select-tests reach.") }
         if let recheckSurvivors, !selectTests.narrowsByReach { throw ValidationError("--\(recheckSurvivors ? "" : "no-")recheck-survivors needs --select-tests reach.") }
@@ -1352,6 +1357,7 @@ struct Run: ParsableCommand {
         config.directLaunch = !noDirectLaunch
         config.narrowGate = !speed.noNarrowGate
         config.stopAtFirstFailure = !speed.noStopAtFirstFailure
+        config.launchDirectly = speed.launchDirectly
         config.reuse = reuse
         config.confirmKills = confirmKills
         config.recheckSurvivors = selectTests.narrowsByReach && (recheckSurvivors ?? true)
