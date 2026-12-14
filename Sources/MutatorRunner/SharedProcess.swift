@@ -783,6 +783,7 @@ enum SharedProcess {
         var names = Instrumenter.EnvironmentNames()
         /// Which failing runs the driver repeats (`--confirm-kills`).
         var confirmation = KillConfirmation.auto
+        var cleanup: CrashReportCleanup? = nil
 
         /// Indices of the units of each configuration.
         var configurations: [[Int]] {
@@ -1262,6 +1263,7 @@ enum SharedProcess {
         if launcher == .direct {
             try? launchDescription(arguments: arguments, environment: processEnvironment, unit: unit.target).write(to: launchRecord, atomically: true, encoding: .utf8)
         }
+        let launchStarted = Date()
         let process = try Subprocess.spawn(arguments, environment: processEnvironment, logPath: log.path)
         let start = Date()
         var offset: UInt64 = 0
@@ -1364,6 +1366,10 @@ enum SharedProcess {
         }
         result.duration = Date().timeIntervalSince(start)
         try? fm.removeItem(at: directory.appendingPathComponent("session.xcresult"))
+        if launcher == .direct, let app = simulatorApp, let pid = result.events.processID, pid > 0 {
+            setup.cleanup?.record(.init(pid: pid, device: app.udid, bundle: app.bundleIdentifier,
+                                        start: launchStarted, end: Date()))
+        }
         if launcher == .direct, let handle = FileHandle(forWritingAtPath: launchRecord.path) {
             handle.seekToEndOfFile()
             handle.write(Data(endDescription(result, unit: unit.target, since: start).utf8))

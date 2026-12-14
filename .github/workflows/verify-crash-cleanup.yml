@@ -1,0 +1,29 @@
+name: Check crash report cleanup
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/verify-crash-cleanup.yml'
+      - 'scripts/verify-crash-cleanup.sh'
+      - 'Sources/MutatorRunner/CrashReportCleanup.swift'
+
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: ${{ vars.CI_RUNNER || 'macos-latest' }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        run: swift build --product xcmutate
+      - uses: actions/checkout@v7
+        with:
+          repository: RyoHirota68/xcmutate-action-test
+          ref: 264968fefec54cf137dda337dc478d2a68bd9b09
+          path: .build/workload
+          persist-credentials: false
+      - name: Check crash report cleanup
+        run: scripts/verify-crash-cleanup.sh .build/workload

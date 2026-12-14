@@ -856,6 +856,9 @@ struct LimitOptions: ParsableArguments {
 
 /// `run`: the options under the heading "Work directory and other" of its help.
 struct OtherOptions: ParsableArguments {
+    @Flag(help: "After evaluation, move verified crash reports of simulator apps launched directly by the driver to the run logs. Leave uncertain matches in place.")
+    var removeCrashReports = false
+
     @Option(help: "Work directory: the copy of the sources, the build, logs and reports (default: ~/Library/Caches/\(ToolNaming.cacheDirectoryName)/<hash>.noindex, one per repository, shared by its worktrees). `\(ToolInfo.name) clean` removes it.")
     var workDir: String?
 
@@ -1359,6 +1362,7 @@ struct Run: ParsableCommand {
         config.directLaunch = !noDirectLaunch
         config.narrowGate = !speed.noNarrowGate
         config.stopAtFirstFailure = !speed.noStopAtFirstFailure
+        config.removeCrashReports = other.removeCrashReports
         config.launchDirectly = speed.launchDirectly
         config.reuse = reuse
         config.confirmKills = confirmKills
