@@ -8,6 +8,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Added
 
+- docs/results.md says what each result means and what to do about it: for a Survived mutant, which input or assertion usually catches each kind of change; for NotReached, accepted, not counted and unjudged mutants; and what score to aim for. The README links it.
 - Experimental `--launch-directly`: without `--shared-process`, each mutant that runs all selected tests runs in a new process that the tool starts itself, stopped at its first failing test, and anything without a clear result is run again under `xcodebuild` ([docs/usage.md](docs/usage.md#--launch-directly-experimental)). For one worker and one app-hosted unit-test target on an iOS simulator. On a GitHub-hosted runner, 49 mutants took 151 s instead of 553 s with the same verdicts; with one or two mutants it can be slower than the default ([docs/speed.md](docs/speed.md#one-process-per-mutant-started-by-the-tool---launch-directly)).
 - docs/comparison.md has measurements of xcmutate and Muter 17 on the same iOS app: the same 49 mutants, one pull request, and sample pull request 7, with every run's time and verdicts and links to the raw reports. `scripts/benchmark-muter.sh` runs them again, and the README links the results.
 - Experimental `test-scope` and `compare` for pull requests that change only tests: `test-scope` names the changed tests and chooses production files for a run with them (from an impact map, or every file with the reason), and `compare` matches two reports by stable key and says which mutants the tests after a change detect that the tests before it did not, only when the production sources are the same ([docs/usage.md](docs/usage.md#pull-requests-that-change-only-tests-test-scope-and-compare-experimental)).
@@ -19,6 +20,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Changed
 
+- The README is shorter: the speed section gives the main numbers and links docs/speed.md instead of two tables, and the `init` and agent sections say less and link the pages that have the details.
 - `init`'s messages when it stops start with the phase (`[discovery]`, `[build]`, `[trial 1 (default mode): baseline]`) and name the container, scheme and destination. A failed build shows its error lines and the next step for known causes (a destination that names no device, a missing file). A trial that stops shows what the run said and keeps its logs, which were removed before, and suggests `--prepare` for a file missing in the copy. A trial in the faster modes that does not complete is reported with its message and logs.
 - Wording found with the example pull requests: the action's pull-request comment says "No gate was requested." instead of "Every requested gate passed." when the run had no gate; the `github` report's notice for a run without undetected mutants counts each kind (`1 detected, 1 accepted`) instead of "1 of 2 mutants were detected", which read as if one had been missed; the Markdown report's "Per declaration" says that pseudo-tested needs at least two survivors.
 

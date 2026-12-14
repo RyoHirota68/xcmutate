@@ -16,6 +16,8 @@ xcmutate is a mutation testing tool for Swift and Xcode projects. It changes you
 - A mutant is *Killed* when a test fails on it. Your tests check that code.
 - A mutant has *Survived* when every test still passes. Your tests run that code but do not check what it does.
 
+[What the results mean and what to do about each](docs/results.md) explains every result of a run and how to close a gap.
+
 It works with XCTest and Swift Testing, on macOS and iOS simulators, and runs a Swift package's tests with `swift test` on macOS and Linux. UI tests are not supported ([What you need](#what-you-need)).
 
 > This is an early version (0.18.0; the first release was 0.13.0). Options and report formats may still change before 1.0.
@@ -72,7 +74,7 @@ xcrun simctl boot "iPhone 17 Pro"    # a simulator from xcrun simctl list device
 xcmutate init --destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-`init` finds the workspace, project or package, its scheme and its unit-test targets. It then runs a sample of mutants (10 by default) twice, in the default mode and in the faster modes, and writes `xcmutate.yml` with a `run` object and the profiles `pr` and `nightly`, each choice with its reason as a comment. A faster mode goes into a profile only when it gave the same verdicts as the default mode and took less time per mutant. `init` builds the project at least three times and runs the tests for each mutant of the sample, so on a large app it takes several minutes or more. The file names the simulator of this Mac; on CI, give the destination of the runner there (`destination` of the GitHub Action, [docs/ci.md](docs/ci.md)). [docs/usage.md](docs/usage.md#init) describes what it writes and when it refuses to overwrite a file. When `init` stops, its message starts with the phase that failed (`[build]`, `[trial 1 (default mode): baseline]`) and names the log; files that git ignores need `--prepare` ([what each message adds](docs/usage.md#when-init-stops)).
+`init` finds the workspace, project or package, its scheme and its unit-test targets. It runs a sample of mutants (10 by default) in the default mode and in the faster modes, and writes `xcmutate.yml` with a `run` object and the profiles `pr` and `nightly`. A faster mode goes into a profile only when it gave the same verdicts as the default mode and took less time per mutant. On a large app this takes several minutes or more. [docs/usage.md](docs/usage.md#init) says what it writes, what to change for CI, and what its messages mean when it stops.
 
 Then, on a branch:
 
@@ -91,7 +93,7 @@ Survived / not reached:
     key: Sources/Shop/Price.swift::isExpensive(_:)::boundary::3cdaf5b521d8a78f
 ```
 
-The Survived mutant is a gap: with `>` changed to `>=`, every test still passed. Add a test for a price of 100, then pass the `key` to `--only` to run that mutant again. `run` works on a copy of the repository and does not modify your files.
+The Survived mutant is a gap: with `>` changed to `>=`, every test still passed. Add a test for a price of 100, then pass the `key` to `--only` to run that mutant again. [docs/results.md](docs/results.md) says what to do for each result and each kind of change. `run` works on a copy of the repository and does not modify your files.
 
 The same kind of gap can be seen on GitHub without installing anything. In the [boundary-gap pull request](https://github.com/RyoHirota68/xcmutate-action-test/pull/3), the test checks orders well above and below the free-shipping threshold but not the threshold itself; the action leaves a warning on that line and a comment on the pull request. The [iOS app pull request](https://github.com/RyoHirota68/xcmutate-action-test/pull/9) runs an app's unit tests on a simulator. [docs/examples.md](docs/examples.md) lists all nine example pull requests.
 
@@ -131,11 +133,9 @@ If you do not want to paste it every time, run this once in the repository:
 xcmutate agent-guide --install
 ```
 
-If the project has a `.claude/` folder, the command writes a Claude Code skill, and for an `.agents/` folder a Codex skill. If it has an `AGENTS.md`, the file that Codex, Cursor and GitHub Copilot read, the command adds a short section to it. If it has none of these, the command creates `AGENTS.md`. After that, asking the agent to check the tests with mutation testing is enough. [docs/agent-integration.md](docs/agent-integration.md) has the other places it can write to and the report format.
+It writes a Claude Code skill into `.claude/`, a Codex skill into `.agents/` and a short section into `AGENTS.md`, for whichever of them the project has; with none of them, it creates `AGENTS.md`. After that, asking the agent to check the tests with mutation testing is enough ([docs/agent-integration.md](docs/agent-integration.md)).
 
-The guide tells the agent not to change production code, not to delete, skip or weaken tests, and not to commit, push or open a pull request unless you asked. It tells the agent to ask before it accepts a mutant or starts a run over 15 minutes. These are instructions to the agent; the tool does not enforce them.
-
-In a trial on a small package, an agent given only this prompt closed 4 of the 6 gaps of the first run with new tests. It reported the other two, a function whose comment contradicted its code and a candidate equivalent mutant, and asked before it changed code or accepted the mutant ([the trial](docs/agent-integration.md#4-an-example-from-a-trial)).
+The guide tells the agent not to change production code, not to delete, skip or weaken tests, and to ask before it accepts a mutant or starts a run over 15 minutes. These are instructions to the agent; the tool does not enforce them. In a trial on a small package, an agent given only the prompt closed 4 of the 6 gaps of the first run with new tests, reported the other two and asked before it changed code ([the trial](docs/agent-integration.md#4-an-example-from-a-trial)).
 
 ## What else it does
 
@@ -145,7 +145,6 @@ In a trial on a small package, an agent given only this prompt closed 4 of the 6
   xcmutate run --since origin/main --package . --scheme Shop --destination 'platform=macOS' --fail-under 80
   ```
   With `--baseline-report <report of the main branch>` it fails only for gaps that the main branch did not have.
-- A separate result, *NotReached*, for code that no test runs at all.
 - A list of the functions that the tests run without detecting any change in them ("pseudo-tested"), in the text, Markdown and JSON reports ([docs/reports.md](docs/reports.md#declarations-with-survivors)).
 - `xcmutate show <key>` prints a mutant as a diff, and `xcmutate apply <key>` writes it into your file, so that you can try a new test against it in Xcode ([docs/usage.md](docs/usage.md#show-and-apply)).
 - `--runner swiftpm` runs a Swift package's tests with `swift test` instead of `xcodebuild`, also on Linux ([docs/usage.md](docs/usage.md#running-the-tests-with-swift-test)).
@@ -165,31 +164,7 @@ xcmutate therefore gives a verdict only with evidence. For a Survived it needs a
 
 ## How fast it is
 
-The time per mutant is mostly the time of one run of the tests that can detect it, plus the launch of the test process. So a small package and a large app differ by an order of magnitude, and the numbers below must be read with their conditions. The table was measured with version 0.13.0 on one Mac that was running other builds, mostly in single runs.
-
-| Project | Tests run per mutant | Options | Time per mutant |
-|---|---|---|---|
-| The package above (`isExpensive`), on macOS | 1 test, under a second | default | 2.0 s |
-| | | `--shared-process` | 0.3 s |
-| A small iOS app, unit tests hosted by the app on a simulator | 105 tests, 0.2 s | default | 11.0 s |
-| | | `--shared-process` | 1.4 s |
-| A large production iOS app, on a simulator | about 1,200 tests, about 45 s | `--select-tests reach --shared-process` | 22 to 24 s |
-
-The same large app was measured again with 0.15.0, on 33 mutants, one run of each setting at a time when the Mac had little else to do. The times are for the whole run.
-
-| Version | Options | Whole run |
-|---|---|---:|
-| 0.13.0 | `--select-tests reach --shared-process` | 1,162 s |
-| 0.15.0 | `--select-tests reach --shared-process` | 1,147 s |
-| 0.15.0 | `--select-tests reach --shared-process --confirm-kills restore` | 984 s |
-
-With `--confirm-kills restore`, 9 of the 12 runs without mutants after a detection were replaced by putting the simulator back. The four runs of this comparison gave the same verdicts: 28 Killed and 5 Crash.
-
-A run is slow when the selected tests are long, or when many mutants survive, crash or hang. Mutating a whole large app in one go is not practical; use `--since`, a nightly run, or a sample with `--max-mutants`. [docs/speed.md](docs/speed.md) has the measurements and says when each option helps.
-
-`--shared-process` runs many mutants in one test process instead of launching the tests for each. It is off by default because it needs tests that pass twice in a row in one process. `--shared-process auto` uses it only when the baseline's times say that it saves time for the number of mutants. For tests that cannot share a process, `--launch-directly` (experimental) keeps one process per mutant but starts it without `xcodebuild`, for one app-hosted test target on an iOS simulator. It pays off from a few mutants on; with one or two mutants it can be slower than the default.
-
-For an app whose tests take many minutes, the steps that run all tests dominate. `--select-tests impact` chooses the tests of a pull request from a map that a nightly run wrote (the results then hold among those tests), `--stop-when-gate-decided` ends a CI run as soon as its gate's result is known, and `--confirm-kills restore` puts the simulator back instead of running the tests after a detection. [docs/speed.md](docs/speed.md) says what each costs and assumes.
+The time per mutant is mostly one run of the tests that can detect it, plus the launch of the test process. With version 0.13.0 that was 2.0 s for the package above, 11.0 s for a small iOS app on a simulator, and 22 to 24 s for a large app with about 1,200 tests. `--shared-process` runs many mutants in one test process and brought the first two down to 0.3 s and 1.4 s; it needs tests that pass twice in a row in one process. Mutating a whole large app in one go is not practical: use `--since` on pull requests, a nightly run, or a sample with `--max-mutants`. [docs/speed.md](docs/speed.md) has the measurements and every option that makes a run faster, with what each costs.
 
 ## How it differs from Muter
 
@@ -207,6 +182,7 @@ Muter is the better choice if you want a tool with a longer history, need UI tes
 | Page | Content |
 |---|---|
 | [Getting started](docs/getting-started.md) | A first run, reading the report, closing a gap |
+| [Results](docs/results.md) | What each result means and what to do about it |
 | [Usage reference](docs/usage.md) | Every subcommand (`run`, `merge`, `init`, `accept`, `clean`, `list`, `show`, `apply`, `instrument`, and the experimental `test-scope` and `compare`) and all options, with a glossary; the keys of the config file |
 | [Limitations](docs/limitations.md) | What is not supported, what has not been verified yet, and known issues |
 | [Reports](docs/reports.md) | Result kinds, scores, report formats, warnings, gates and exit codes |

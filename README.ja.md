@@ -16,6 +16,8 @@ xcmutate は、Swift / Xcode プロジェクト向けのミューテーション
 - ミュータントに対してテストが失敗すれば、そのミュータントは Killed（検出）です。そのコードはテストが確かめています。
 - テストが全部通れば、そのミュータントは Survived（生き残り）です。テストはそのコードを実行していますが、動作を確かめていません。
 
+実行の結果のそれぞれが何を意味し、抜けをどう埋めるかは、[結果の意味と、それぞれにすること](docs/results.md)（英語）にあります。
+
 XCTest と Swift Testing に対応し、テストは macOS 上か iOS シミュレータ上で実行します。Swift パッケージなら、`swift test` でテストを実行することもでき、これは Linux でも動きます。UI テストには対応していません（[必要なもの](#必要なもの)）。
 
 > これは初期の版です（0.18.0。最初のリリースは 0.13.0）。オプションやレポートの形式は、1.0 までに変わることがあります。
@@ -74,7 +76,7 @@ xcrun simctl boot "iPhone 17 Pro"    # シミュレータは xcrun simctl list d
 xcmutate init --destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-`init` は、ワークスペース・プロジェクト・パッケージと、そのスキーム、ユニットテストのターゲットを見つけます。続けて少数のミュータント（既定は 10 個）を、既定の方式と速い方式の 2 通りで試し、`run` と、プロファイル `pr`・`nightly` を `xcmutate.yml` に書きます。それぞれの選択の理由はコメントとして書かれます。速い方式は、既定の方式と同じ判定を出し、ミュータント1個あたりの時間が短かったときだけプロファイルに入ります。`init` はプロジェクトを少なくとも 3 回ビルドし、試すミュータントごとにテストを実行するので、大きなアプリでは数分以上かかります。ファイルにはこの Mac のシミュレータが書かれるので、CI では実行するマシンの destination を指定します（GitHub Action の `destination`。[docs/ci.md](docs/ci.md)）。何を書くか、どんなときにファイルを上書きしないかは [docs/usage.md](docs/usage.md#init) にあります。`init` が止まったときのメッセージは、失敗したフェーズ（`[build]`、`[trial 1 (default mode): baseline]`）で始まり、読むべきログを示します。git が無視するファイルが要るプロジェクトでは `--prepare` を付けます（[メッセージごとの説明](docs/usage.md#when-init-stops)）。
+`init` は、ワークスペース・プロジェクト・パッケージと、そのスキーム、ユニットテストのターゲットを見つけます。続けて少数のミュータント（既定は 10 個）を、既定の方式と速い方式で試し、`run` と、プロファイル `pr`・`nightly` を `xcmutate.yml` に書きます。速い方式は既定の方式と同じ判定を出し、ミュータント1個あたりの時間が短かったときだけプロファイルに入ります。大きなアプリでは数分以上かかります。何を書くか、CI では何を変えるか、止まったときのメッセージの意味は [docs/usage.md](docs/usage.md#init) にあります。
 
 あとは、ブランチで次を実行します。
 
@@ -93,7 +95,7 @@ Survived / not reached:
     key: Sources/Shop/Price.swift::isExpensive(_:)::boundary::3cdaf5b521d8a78f
 ```
 
-Survived のミュータントが抜けです。`>` を `>=` に変えても、テストは全部通りました。価格 100 のテストを足したら、`key` を `--only` に渡して、そのミュータントだけを実行し直します。`run` はリポジトリの複製に対して動くので、手元のファイルを書き換えません。
+Survived のミュータントが抜けです。`>` を `>=` に変えても、テストは全部通りました。価格 100 のテストを足したら、`key` を `--only` に渡して、そのミュータントだけを実行し直します。結果ごと、書き換えの種類ごとに何をすればよいかは [docs/results.md](docs/results.md) にあります。`run` はリポジトリの複製に対して動くので、手元のファイルを書き換えません。
 
 同じ種類の抜けは何もインストールせずに GitHub 上で見られます。[境界値の抜けの PR](https://github.com/RyoHirota68/xcmutate-action-test/pull/3) では、テストが送料無料の境目から離れた金額だけを確かめていて、境目そのものを確かめていません。action はその行に警告を出し、PR にコメントを書きます。[iOS アプリの PR](https://github.com/RyoHirota68/xcmutate-action-test/pull/9) では、アプリのユニットテストをシミュレータで実行しています。9 本のサンプルの PR の一覧が [docs/examples.md](docs/examples.md) にあります。
 
@@ -133,15 +135,9 @@ a mutant as equivalent, or start a run that takes more than 15 minutes.
 xcmutate agent-guide --install
 ```
 
-プロジェクトに `.claude/` フォルダがあれば Claude Code のスキルを、`.agents/` フォルダがあれば Codex のスキルを書き出します。`AGENTS.md` があれば、そこに短い節を書き足します。`AGENTS.md` は Codex・Cursor・GitHub Copilot が読むファイルです。どれも無ければ `AGENTS.md` を作ります。その後は、エージェントに「ミューテーションテストでテストを確かめて」と頼むだけで足ります。ほかの書き出し先とレポートの形式は [docs/agent-integration.md](docs/agent-integration.md) にあります。
+プロジェクトにあるものに合わせて、`.claude/` には Claude Code のスキルを、`.agents/` には Codex のスキルを書き出し、`AGENTS.md` には短い節を書き足します。どれも無ければ `AGENTS.md` を作ります。その後はエージェントに「ミューテーションテストでテストを確かめて」と頼むだけで足ります（[docs/agent-integration.md](docs/agent-integration.md)）。
 
-手引きは、エージェントに次のことを指示しています。これらはエージェントへの指示で、ツールが守らせるわけではありません。
-
-- 製品コードを変えない。既存のテストを消さない・スキップしない・弱めない。
-- ミュータントを承認する前と、15 分を超える実行を始める前に尋ねる。
-- 頼まれない限り、コミット・push・プルリクエストの作成をしない。
-
-小さなパッケージでの試行では、このプロンプトだけを渡したエージェントが、最初の実行の抜け 6 個のうち 4 個をテストを足して埋めました。残りの 2 個は、コメントと実装が食い違う関数と、等価なミュータントの候補でした。エージェントはこの 2 個を報告し、コードを直す前と承認する前に尋ねました（[試行の経過](docs/agent-integration.md#4-an-example-from-a-trial)）。
+手引きは製品コードを変えないこと、テストを消したりスキップしたり弱めたりしないこと、ミュータントを承認する前と 15 分を超える実行の前に尋ねることを、エージェントに指示しています。これはエージェントへの指示で、ツールが守らせるわけではありません。小さなパッケージでの試行では、このプロンプトだけを渡したエージェントが、最初の実行の抜け 6 個のうち 4 個をテストを足して埋め、残りの 2 個を報告し、コードを直す前に尋ねました（[試行の経過](docs/agent-integration.md#4-an-example-from-a-trial)）。
 
 ## ほかにできること
 
@@ -151,7 +147,6 @@ xcmutate agent-guide --install
   xcmutate run --since origin/main --package . --scheme Shop --destination 'platform=macOS' --fail-under 80
   ```
   `--baseline-report <main ブランチのレポート>` を付けると、main ブランチに無かった抜けがあるときだけ失敗します。
-- どのテストも実行していないコードを示す、別の結果（NotReached）。
 - テストが実行しているのに、どの書き換えにも気づかない関数の一覧（pseudo-tested）。テキスト・Markdown・JSON のレポートに出ます（[docs/reports.md](docs/reports.md#declarations-with-survivors)）。
 - `xcmutate show <キー>` でミュータントを差分として表示し、`xcmutate apply <キー>` で手元のファイルに書き込みます。新しく書いたテストが、そのミュータントで本当に落ちるかを Xcode で確かめられます（[docs/usage.md](docs/usage.md#show-and-apply)）。
 - `--runner swiftpm` で、Swift パッケージのテストを `xcodebuild` ではなく `swift test` で実行します。Linux でも使えます（[docs/usage.md](docs/usage.md#running-the-tests-with-swift-test)）。
@@ -171,31 +166,7 @@ Run Script のビルドフェーズから `--reporter xcode` を呼ぶと、生�
 
 ## どのくらい速いか
 
-ミュータント1個あたりの時間は、それを検出しうるテストを1回実行する時間と、テストのプロセスの起動でほぼ決まります。このため、小さなパッケージと大きなアプリでは桁が1つ違います。下の数値は、条件と一緒に読んでください。表は版 0.13.0 を、ほかのビルドも動いていた1台の Mac で測ったもので、ほとんどは1回だけの計測です。
-
-| プロジェクト | ミュータント1個ごとに実行するテスト | オプション | ミュータント1個あたりの時間 |
-|---|---|---|---|
-| 上のパッケージ（`isExpensive`、macOS） | 1 件、1 秒未満 | 既定 | 2.0 秒 |
-| | | `--shared-process` | 0.3 秒 |
-| 小さな iOS アプリ（シミュレータ上でアプリをホストにしたユニットテスト） | 105 件、0.2 秒 | 既定 | 11.0 秒 |
-| | | `--shared-process` | 1.4 秒 |
-| 大きな製品 iOS アプリ（シミュレータ） | 約 1,200 件、約 45 秒 | `--select-tests reach --shared-process` | 22〜24 秒 |
-
-同じ大きなアプリを 0.15.0 でも測りました。対象は 33 個のミュータントで、Mac の負荷が低い時間に、設定ごとに1回ずつ実行しました。時間は実行全体のものです。
-
-| 版 | オプション | 実行全体 |
-|---|---|---:|
-| 0.13.0 | `--select-tests reach --shared-process` | 1,162 秒 |
-| 0.15.0 | `--select-tests reach --shared-process` | 1,147 秒 |
-| 0.15.0 | `--select-tests reach --shared-process --confirm-kills restore` | 984 秒 |
-
-`--confirm-kills restore` では、検出のあとのミュータントなしの実行 12 回のうち 9 回が、シミュレータを元に戻す処理に置き換わりました。この比較の 4 回の実行で、判定は同じでした（Killed 28、Crash 5）。
-
-選択したテストが長いときと、生き残るミュータント・クラッシュさせるミュータント・終わらないミュータントが多いときは遅くなります。大きなアプリ全体を一度に対象にするのは現実的ではありません。`--since`、夜間の実行、`--max-mutants` による抽出を使ってください。計測値と、それぞれのオプションがどういうときに速くなるかは [docs/speed.md](docs/speed.md) にあります。
-
-`--shared-process` は、ミュータントごとにテストを起動し直さず、1つのテストプロセスの中で多くのミュータントを実行します。既定で無効なのは、テストが同じプロセスの中で2回続けて通る必要があるためです。`--shared-process auto` は、ベースラインの時間から見てミュータントの数に対して速くなるときだけ使います。同じプロセスを共有できないテストには、`--launch-directly`（試験的）があります。ミュータントごとに 1 つのプロセスを使うのは同じですが、そのプロセスを `xcodebuild` を通さずに起動します。iOS シミュレータ上の、アプリにホストされたテストターゲット 1 つが対象です。ミュータントがいくつかあれば速くなりますが、1 つか 2 つのときは既定より遅くなることがあります。
-
-テストに何分もかかるアプリでは、全テストを流す段階が時間の大半を占めます。`--select-tests impact` は、夜間の実行が書いた対応表から PR で流すテストを選びます（結果は選んだテストの中での判定になります）。`--stop-when-gate-decided` は、ゲートの結果が決まった時点で CI の実行を止めます。`--confirm-kills restore` は、検出のあとにテストを流す代わりにシミュレータを元の状態に戻します。それぞれの代償と前提は [docs/speed.md](docs/speed.md) にあります。
+ミュータント1個あたりの時間は、それを検出しうるテストを1回実行する時間と、テストのプロセスの起動でほぼ決まります。版 0.13.0 では上のパッケージで 2.0 秒、シミュレータ上の小さな iOS アプリで 11.0 秒、約 1,200 件のテストを持つ大きなアプリで 22〜24 秒でした。`--shared-process` は1つのテストプロセスの中で多くのミュータントを実行し、前の2つを 0.3 秒と 1.4 秒にしました。ただし、テストが同じプロセスの中で2回続けて通る必要があります。大きなアプリ全体を一度に対象にするのは現実的ではありません。PR では `--since`、ほかに夜間の実行や `--max-mutants` による抽出を使ってください。計測値と、実行を速くするすべてのオプションとその代償は [docs/speed.md](docs/speed.md) にあります。
 
 ## Muter との違い
 
@@ -213,6 +184,7 @@ Swift のミューテーションテストツールとしては [Muter](https://
 | ページ | 内容 |
 |---|---|
 | [Getting started](docs/getting-started.md) | 最初の実行、レポートの読み方、抜けの埋め方 |
+| [Results](docs/results.md) | 結果それぞれの意味と、それぞれにすること |
 | [Usage reference](docs/usage.md) | すべてのサブコマンド（`run`・`merge`・`init`・`accept`・`clean`・`list`・`show`・`apply`・`instrument`、試験的な `test-scope`・`compare`）とすべてのオプション、用語集、設定ファイルの項目 |
 | [Limitations](docs/limitations.md) | 対応していないこと、まだ確認できていないこと、既知の問題 |
 | [Reports](docs/reports.md) | 結果の種類、スコア、レポートの形式、警告、ゲートと終了コード |
