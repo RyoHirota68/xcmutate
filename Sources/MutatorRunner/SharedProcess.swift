@@ -1065,19 +1065,36 @@ enum SharedProcess {
         // `simctl launch` does not say how the app ended. The simulator's system log does: SpringBoard and
         // runningboardd write a line when a process exits, with the signal if there was one. Asked only here, for a
         // process that failed.
-        var exit = ""
-        if let pid = launch.split(separator: "\n").first(where: { $0.contains("driver: started in process ") })?.split(separator: " ").last.flatMap({ Int($0) }),
-           let udid = launch.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }).first(where: { UUID(uuidString: $0) != nil }),
-           let started = (try? fm.attributesOfItem(atPath: sessionDirectory.appendingPathComponent("launch.txt").path))?[.creationDate] as? Date,
-           let lines = exitLines(simulator: udid, processID: pid, lastSeconds: Int(Date().timeIntervalSince(started)) + 15), !lines.isEmpty {
-            if let handle = FileHandle(forWritingAtPath: record.path) {
-                handle.seekToEndOfFile()
-                handle.write(Data(("  the simulator's system log about the end of process \(pid):\n" + lines.map { "    " + $0 }.joined(separator: "\n") + "\n").utf8))
-                try? handle.close()
-            }
-            exit = " How the process ended, from the simulator's log: \(exitReason(in: lines) ?? lines[lines.count - 1])."
+        let startedAt = (try? fm.attributesOfItem(atPath: sessionDirectory.appendingPathComponent("launch.txt").path))?[.creationDate] as? Date
+        let diagnostic = exitDiagnostic(launch: launch, started: startedAt) { device, pid, seconds in
+            exitLines(simulator: device, processID: pid, lastSeconds: seconds)
         }
+        if let handle = FileHandle(forWritingAtPath: record.path) {
+            handle.seekToEndOfFile()
+            handle.write(Data(diagnostic.record.utf8))
+            try? handle.close()
+        }
+        let exit = diagnostic.note
         return (kept, "\(tail)\(cause)\(lastTest)\(exit)\(crash) To see more: the first lines of \(kept.appendingPathComponent("host.log").path) (what the host wrote), and launch.txt beside it (the command, the environment, how the process ended, crash reports); events.log has what the driver reported, tests.log the tests that started.")
+    }
+
+    /// The launcher status alone cannot explain why a simulator app exited. Never use these
+    /// diagnostics as evidence for a verdict, even when the log names a signal.
+    static func exitDiagnostic(launch: String, started: Date?, lookup: (String, Int, Int) -> [String]?)
+        -> (record: String, note: String) {
+        let lines = launch.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let command = lines.firstIndex(of: "command:"),
+              let device = lines.dropFirst(command + 1).prefix(while: { !$0.isEmpty }).first(where: { UUID(uuidString: $0) != nil })
+        else { return ("  simulator exit lookup skipped: no simulator ID in command\n", "") }
+        guard let line = lines.last(where: { $0.hasPrefix("driver: started in process ") }),
+              let pid = line.split(separator: " ").last.flatMap({ Int($0) }), pid > 0
+        else { return ("  simulator exit lookup skipped: no driver PID\n", " No driver PID was recorded.") }
+        guard let started else { return ("  simulator exit lookup skipped: missing launch timestamp\n", "") }
+        guard let matches = lookup(device, pid, max(20, Int(Date().timeIntervalSince(started)) + 15))
+        else { return ("  simulator exit lookup failed for process \(pid)\n", "") }
+        guard let last = matches.last else { return ("  simulator exit lookup found no matching lines for process \(pid)\n", "") }
+        return ("  the simulator's system log about the end of process \(pid):\n" + matches.map { "    " + $0 + "\n" }.joined(),
+                " How the process ended, from the simulator's log: \(exitReason(in: matches) ?? last).")
     }
 
     /// The lines that SpringBoard and runningboardd wrote about a process that exited, from the system log of a
