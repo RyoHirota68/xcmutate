@@ -80,6 +80,11 @@ public struct RunConfiguration: Sendable {
     /// the tool starts the test host itself for shared processes and for the confirmation of survivors, which is
     /// faster; `xcodebuild` still starts every run that decides Killed alone, Crash or Timeout.
     public var directLaunch = true
+    /// `--launch-directly` (experimental): without shared processes, each mutant that runs against all selected tests
+    /// runs in a new test process that the tool starts itself, with the mutant on from the start, and stops at its
+    /// first failing test. Only for one worker and one app-hosted unit-test target on an iOS simulator; a run that
+    /// gives no clear answer there is made again under `xcodebuild`.
+    public var launchDirectly = false
     /// `--reuse`: take over the Killed of an earlier run for mutants whose result cannot have changed (`Reuse`).
     public var reuse = false
     /// Destinations after the first (`--destination` given more than once). Workers beyond these are simulators
@@ -868,28 +873,37 @@ public final class RunSession {
             sharedChosen = choice.used
             progress("--shared-process auto: \(choice.reason)")
         }
+        // The tool's driver: for shared processes, or for `--launch-directly` (one process per mutant, started by the tool)
+        func prepareSetup(targets: [SharedProcess.Target]) throws -> SharedProcess.Setup {
+            let units = try targets.map { target in
+                SharedProcess.Unit(target: target, driver: try SharedProcess.buildDriver(for: target, in: sessionsDirectory,
+                                                                                         log: logsDirectory.appendingPathComponent("shared-process-driver.log")))
+            }
+            // In separate statements: with the mutants of the tool's own runs in it, one expression took too long to type-check
+            var developer = ""
+            if let selected = try? Subprocess.capture(["/usr/bin/xcode-select", "-p"], timeout: 60), selected.status == 0 {
+                developer = selected.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return SharedProcess.Setup(units: units, originalXctestrun: xctestrun, switchCount: nextID,
+                                       expectedTests: evidence.testCount, launchTimeout: max(workerTimeout, 180),
+                                       timeoutFactor: config.timeoutFactor, timeoutConstant: config.timeoutConstant,
+                                       placeholders: .init(developerDirectory: developer, productsDirectory: xctestrun.deletingLastPathComponent().path,
+                                                           derivedData: derivedData.path,
+                                                           simulatorRuntimeRoots: xcode.simulatorUDID == nil ? [:] : SharedProcess.Placeholders.simulatorRuntimeRoots()),
+                                       directLaunch: config.directLaunch && !developer.isEmpty, names: names,
+                                       confirmation: config.confirmKills)
+        }
+        var launchDirectly: RunDurations.LaunchDirectlyStatistics?
         if sharedChosen {
             switch SharedProcess.units(xctestrun: xctestrun, options: runXcode.options) {
             case let .failure(reason):
                 sharedUnavailable = reason.description
             case let .success(targets):
                 do {
-                    let units = try targets.map { target in
-                        SharedProcess.Unit(target: target, driver: try SharedProcess.buildDriver(for: target, in: sessionsDirectory,
-                                                                                                 log: logsDirectory.appendingPathComponent("shared-process-driver.log")))
-                    }
-                    let developer = (try? Subprocess.capture(["/usr/bin/xcode-select", "-p"], timeout: 60))
-                        .flatMap { $0.status == 0 ? $0.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil } ?? ""
-                    sharedSetup = SharedProcess.Setup(units: units, originalXctestrun: xctestrun, switchCount: nextID,
-                                                      expectedTests: evidence.testCount, launchTimeout: max(workerTimeout, 180),
-                                                      timeoutFactor: config.timeoutFactor, timeoutConstant: config.timeoutConstant,
-                                                      placeholders: .init(developerDirectory: developer, productsDirectory: xctestrun.deletingLastPathComponent().path,
-                                                                          derivedData: derivedData.path,
-                                                                          simulatorRuntimeRoots: xcode.simulatorUDID == nil ? [:] : SharedProcess.Placeholders.simulatorRuntimeRoots()),
-                                                      directLaunch: config.directLaunch && !developer.isEmpty, names: names,
-                                                      confirmation: config.confirmKills)
-                    if units.count > 1 {
-                        progress("shared processes: \(units.count) units per round (\(units.map(\.target.label).joined(separator: ", ")))")
+                    let setup = try prepareSetup(targets: targets)
+                    sharedSetup = setup
+                    if setup.units.count > 1 {
+                        progress("shared processes: \(setup.units.count) units per round (\(setup.units.map(\.target.label).joined(separator: ", ")))")
                     }
                 } catch let reason as SharedProcess.Unavailable {
                     sharedUnavailable = reason.description
@@ -899,13 +913,43 @@ public final class RunSession {
                 progress("--shared-process cannot be used (\(sharedUnavailable)); running every mutant in a process of its own")
                 warnings.append(RunWarning(kind: "sharedProcessUnavailable", message: "--shared-process was not used: \(sharedUnavailable). Every mutant was run in a process of its own."))
             }
+            if config.launchDirectly {
+                let message = "--launch-directly was not used: shared processes run the mutants, and they start the test host themselves already."
+                progress(message)
+                warnings.append(RunWarning(kind: "launchDirectlyUnavailable", message: message))
+            }
+        } else if config.launchDirectly {
+            var statistics = RunDurations.LaunchDirectlyStatistics()
+            let start = Date()
+            do {
+                let targets = try SharedProcess.units(xctestrun: xctestrun, options: runXcode.options).get()
+                if let reason = Self.launchDirectlyUnsupported(targets: targets, simulatorUDID: xcode.simulatorUDID, workers: config.workers,
+                                                               destinations: 1 + config.additionalDestinations.count, runner: config.xcode.runner) {
+                    throw SharedProcess.Unavailable(reason)
+                }
+                let setup = try prepareSetup(targets: targets)
+                guard setup.directLaunch else { throw SharedProcess.Unavailable("the developer directory (xcode-select -p) is not known") }
+                sharedSetup = setup
+            } catch let reason as SharedProcess.Unavailable {
+                statistics.unavailable = reason.description
+            }
+            statistics.driverSeconds = Date().timeIntervalSince(start)
+            if let reason = statistics.unavailable {
+                let message = "--launch-directly was not used: \(reason). Every mutant was run under xcodebuild."
+                progress(message)
+                warnings.append(RunWarning(kind: "launchDirectlyUnavailable", message: message))
+            } else {
+                progress(String(format: "--launch-directly: the driver is ready (%.1fs); each mutant that runs all selected tests runs in a process started by the tool", statistics.driverSeconds))
+            }
+            launchDirectly = statistics
         }
 
         let executor = MutantExecutor(
             inputs: .init(session: self, config: config, journal: journal, xctestrun: xctestrun, xcode: runXcode, evidence: evidence,
                           selector: selector, timeout: workerTimeout, timeouts: timeouts, baselineTimeout: config.baselineTimeout, shared: sharedSetup, switchCount: nextID,
                           confirmation: config.confirmKills, restore: restore, sharedDestination: sharedDestination,
-                          recheckSurvivors: config.recheckSurvivors && selector != nil),
+                          recheckSurvivors: config.recheckSurvivors && selector != nil,
+                          sharedSessions: launchDirectly == nil),
             workers: workers)
         let mutantPhaseStart = Date()
         RunProgress.begin("mutants", hint: { executor.progressHint() })
@@ -932,7 +976,18 @@ public final class RunSession {
         durations.executedMutants = executor.executedCount
         durations.mutantPhaseSeconds = Date().timeIntervalSince(mutantPhaseStart)
         durations.workers = executor.liveWorkers.count
-        if sharedSetup != nil {
+        if var statistics = launchDirectly {
+            if statistics.unavailable == nil { executor.launchDirectly.map { statistics.merge($0) } }
+            durations.launchDirectly = statistics
+            if statistics.unavailable == nil || statistics.runs > 0 {
+                progress(String(format: "--launch-directly: driver %.1fs, check against the baseline %@, %d runs in processes started by the tool (%.0fs; %d Killed, %d Survived, %d made again under xcodebuild%@), %d runs without mutants there",
+                                statistics.driverSeconds, statistics.validationSeconds.map { String(format: "%.1fs", $0) } ?? "not made",
+                                statistics.runs, statistics.runSeconds, statistics.killed, statistics.survived, statistics.fallbacks.values.reduce(0, +),
+                                statistics.fallbacks.isEmpty ? "" : ": " + statistics.fallbacks.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", "),
+                                statistics.directControls))
+            }
+        }
+        if sharedSetup != nil, launchDirectly == nil {
             durations.sharedProcess = .init(processes: executor.sharedProcesses, seconds: executor.sharedSeconds, killed: executor.sharedKilled,
                                             passed: executor.sharedSurvived, alone: executor.aloneCount, trustedSurvivors: config.trustSharedSurvivors,
                                             units: sharedSetup?.units.count, directProcesses: executor.directSessions,
@@ -1129,7 +1184,7 @@ public final class RunSession {
         if config.selectTestsByReach { parts.append("recheckSurvivors=\(config.recheckSurvivors)") }
         // How mutants are run decides what an observation in the journal means (a pass in a shared process is a verdict
         // only with --trust-shared-survivors; timeouts and confirmations depend on the workers)
-        parts.append("sharedProcess=\(config.sharedProcessAuto ? "auto" : String(config.sharedProcess))|trust=\(config.trustSharedSurvivors)|directLaunch=\(config.directLaunch)|narrowGate=\(config.narrowGate)|stopAtFirstFailure=\(config.stopAtFirstFailure)")
+        parts.append("sharedProcess=\(config.sharedProcessAuto ? "auto" : String(config.sharedProcess))|trust=\(config.trustSharedSurvivors)|directLaunch=\(config.directLaunch)|narrowGate=\(config.narrowGate)|stopAtFirstFailure=\(config.stopAtFirstFailure)|launchDirectly=\(config.launchDirectly)")
         parts.append("workers=\(config.workers)|\(config.additionalDestinations)")
         parts.append("copyRoot=\(config.copyRoot?.path ?? "")")
         if config.reuse { parts.append("reuse") }
@@ -1208,6 +1263,21 @@ public final class RunSession {
             return .failure(.init("\(error)"))
         }
         return .success(made)
+    }
+
+    /// Why `--launch-directly` cannot be used for these targets and destinations; nil if it can. The prototype covers
+    /// one worker running one app-hosted unit-test target, in a fixed order, on an iOS simulator under `xcodebuild`.
+    static func launchDirectlyUnsupported(targets: [SharedProcess.Target], simulatorUDID: String?, workers: Int, destinations: Int,
+                                          runner: TestRunner) -> String? {
+        guard runner == .xcodebuild else { return "it needs xcodebuild as the runner" }
+        guard workers <= 1, destinations <= 1 else { return "it is used with one worker only" }
+        guard simulatorUDID != nil else { return "the destination is not an iOS simulator named by id" }
+        guard targets.count == 1, let target = targets.first else {
+            return "the selection runs \(targets.count) test targets or test-plan configurations; it is used with one"
+        }
+        guard target.isAppHosted else { return "\(target.label) is not hosted by an app" }
+        guard !target.randomOrder else { return "the tests of \(target.label) run in random order" }
+        return nil
     }
 
     /// The choice of `--shared-process auto`. A run that is continued (`--resume`) keeps the choice of the run it

@@ -218,6 +218,80 @@ struct UnitsAndDirectLaunchTests {
         let old = #"{"key":"k","id":1,"attempt":1,"exitStatus":0,"timedOut":false,"activated":true,"durationSeconds":1,"timeoutSeconds":30}"#
         #expect((try? JSONDecoder().decode(MutantObservation.self, from: Data(old.utf8)))?.directLaunch == nil)
     }
+
+    // MARK: --launch-directly
+
+    static func single(_ text: String, ending: SharedProcess.Ending = .done) -> SharedProcess.SessionResult {
+        var result = SharedProcess.SessionResult()
+        result.events = SharedProcessTests.events(text)
+        result.ending = ending
+        return result
+    }
+
+    @Test func aRunStartedByTheToolGivesAVerdictOnlyWithAllItsEvidence() {
+        func fallback(_ result: SharedProcess.SessionResult, activated: Bool = true) -> String? {
+            MutantExecutor.directFallback(result, activated: activated, expectedTests: 29)
+        }
+        // Every test passed, as many as the baseline, with the switch recorded as active: Survived
+        #expect(fallback(Self.single("HELLO 1 1\nSINGLE pass 29 0.4\nDONE\n")) == nil)
+        // A failing test named by the driver, with the switch recorded as active: Killed
+        #expect(fallback(Self.single("HELLO 1 1\nSINGLE fail 3 0.1\tATests/testA()\nDONE\n")) == nil)
+        // Without the record of the switch, neither counts
+        #expect(fallback(Self.single("HELLO 1 1\nSINGLE pass 29 0.4\nDONE\n"), activated: false) == "not activated")
+        #expect(fallback(Self.single("HELLO 1 1\nSINGLE fail 3 0.1\tATests/testA()\nDONE\n"), activated: false) == "not activated")
+        // Fewer tests than the baseline ran
+        #expect(fallback(Self.single("HELLO 1 1\nSINGLE pass 28 0.4\nDONE\n")) == "test count")
+        // A failure that names no test
+        #expect(fallback(Self.single("HELLO 1 1\nSINGLE fail 3 0.1\nDONE\n")) == "unclear failure")
+        #expect(fallback(Self.single("HELLO 1 1\nSINGLE incomplete 3 0.1\nDONE\n")) == "unclear failure")
+        // A host that crashed or hung, or a launch that failed, before the driver reported the run
+        #expect(fallback(Self.single("HELLO 1 1\n", ending: .exited)) == "no result")
+        #expect(fallback(Self.single("HELLO 1 1\n", ending: .timedOut)) == "timeout")
+        var unusable = Self.single("HELLO 1 1\nSINGLE pass 29 0.4\nDONE\n")
+        unusable.unusable = "the host app could not be installed"
+        #expect(fallback(unusable) == "no result")
+        // A report followed by a process that did not end by itself
+        #expect(fallback(Self.single("HELLO 1 1\nSINGLE pass 29 0.4\n", ending: .timedOut)) == "timeout")
+    }
+
+    @Test func launchingDirectlyIsForOneAppHostedTargetOnASimulator() {
+        var hosted = Self.target("ATests", configuration: nil)
+        hosted.isAppHosted = true
+        func reason(_ targets: [SharedProcess.Target], udid: String? = "U", workers: Int = 1, destinations: Int = 1,
+                    runner: TestRunner = .xcodebuild) -> String? {
+            RunSession.launchDirectlyUnsupported(targets: targets, simulatorUDID: udid, workers: workers, destinations: destinations, runner: runner)
+        }
+        #expect(reason([hosted]) == nil)
+        #expect(reason([hosted], udid: nil)?.contains("not an iOS simulator") == true)
+        #expect(reason([hosted], workers: 2)?.contains("one worker") == true)
+        #expect(reason([hosted], destinations: 2)?.contains("one worker") == true)
+        #expect(reason([hosted], runner: .swiftpm)?.contains("xcodebuild") == true)
+        #expect(reason([hosted, Self.target("BTests", configuration: nil)])?.contains("runs 2 test targets") == true)
+        #expect(reason([Self.target("ATests", configuration: nil)])?.contains("not hosted by an app") == true)
+        var random = hosted
+        random.randomOrder = true
+        #expect(reason([random])?.contains("random order") == true)
+    }
+
+    @Test func theStatisticsOfLaunchingDirectlyAddUp() {
+        var run = RunDurations.LaunchDirectlyStatistics()
+        run.driverSeconds = 2.5
+        var phase = RunDurations.LaunchDirectlyStatistics()
+        phase.validationSeconds = 1.5
+        phase.runs = 3
+        phase.runSeconds = 4
+        phase.killed = 1
+        phase.survived = 1
+        phase.fallbacks = ["timeout": 1]
+        phase.directControls = 2
+        run.merge(phase)
+        run.merge(phase)
+        #expect(run.driverSeconds == 2.5)
+        #expect(run.validationSeconds == 1.5)
+        #expect(run.runs == 6 && run.runSeconds == 8 && run.killed == 2 && run.survived == 2 && run.directControls == 4)
+        #expect(run.fallbacks == ["timeout": 2])
+        #expect(run.unavailable == nil)
+    }
 }
 
 @Suite("Operators: return-case, implicit-return-value, closure-statement-removal")

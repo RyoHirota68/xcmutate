@@ -123,7 +123,7 @@ What remains a risk is a mutant that is killed only because of state that an ear
 
 ### Hosts started by the tool
 
-A host that the tool starts has no test session of Xcode, and some of XCTest asks for one:
+The tool starts the test host itself for shared processes, for the new process that confirms a survivor, and, with `--launch-directly` (experimental, [usage.md](usage.md#--launch-directly-experimental)), for each mutant's own run. A host that the tool starts has no test session of Xcode, and some of XCTest asks for one:
 
 | In your tests | In a host started by the tool |
 |---|---|

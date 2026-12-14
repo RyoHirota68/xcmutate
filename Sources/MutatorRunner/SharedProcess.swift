@@ -1152,6 +1152,9 @@ enum SharedProcess {
 
     /// How a process that the tool started ended, for a message.
     /// - Parameter viaSimctl: the process is `simctl launch`, which ends when the app does and does not hand on how.
+    /// The exit status of `simctl launch` when the simulator still holds the previous process of the app (EEXIST).
+    static let launchFileExists: Int32 = 17
+
     static func exitDescription(_ code: Int32?, viaSimctl: Bool = false) -> String {
         guard let code else { return "the process was still running" }
         if code > 128, code < 128 + 64 { return "the process was ended by signal \(code - 128)" }
@@ -1170,7 +1173,7 @@ enum SharedProcess {
     /// - Parameter onProgress: called whenever the driver has reported something new, with everything reported so far.
     static func runSession(_ mode: Mode, setup: Setup, unit unitIndex: Int, launcher: Launcher, expectedTests: Int?, xcode: Xcode, directory: URL,
                            singleTimeout: Double = 0, gate: Gate = .full, limits: [Int: Double] = [:],
-                           narrowedGate: (only: [String], tests: Int)? = nil,
+                           narrowedGate: (only: [String], tests: Int)? = nil, launchAttempt: Int = 1,
                            onProgress: (Events) throws -> Void = { _ in }) throws -> SessionResult {
         let unit = setup.units[unitIndex]
         let fm = FileManager.default
@@ -1324,7 +1327,15 @@ enum SharedProcess {
         result.lastPhase = phase
         // Nothing the process would still write is needed: stop it and the test host at once.
         process.kill()
-        if let pid = result.events.processID { Platform.signal(pid, SIGKILL) }
+        if let pid = result.events.processID {
+            Platform.signal(pid, SIGKILL)
+            // The next `simctl launch` of the same app fails with "File exists" (status 17) while this host is still
+            // there, so wait until it is gone
+            if simulatorApp != nil {
+                let deadline = Date().addingTimeInterval(5)
+                while Platform.signal(pid, 0) == 0, Date() < deadline { usleep(10_000) }
+            }
+        }
         if let simulatorApp {
             if result.events.processID == nil || result.ending == .timedOut || result.stoppedInBackground {
                 _ = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "terminate", simulatorApp.udid, simulatorApp.bundleIdentifier], timeout: 30, ignoresInterrupt: true)
@@ -1342,6 +1353,15 @@ enum SharedProcess {
         if let failure { throw failure }
 
         let events = result.events
+        if result.ending != .interrupted, events.processID == nil, simulatorApp != nil, result.ending != .timedOut,
+           result.exitCode == Self.launchFileExists, launchAttempt < 4 {
+            // `simctl launch` refuses with "File exists" while the simulator has not let go of the previous host yet,
+            // even when its process is gone. Nothing ran: start it again a little later.
+            usleep(useconds_t(launchAttempt) * 500_000)
+            return try runSession(mode, setup: setup, unit: unitIndex, launcher: launcher, expectedTests: expectedTests, xcode: xcode,
+                                  directory: directory, singleTimeout: singleTimeout, gate: gate, limits: limits,
+                                  narrowedGate: narrowedGate, launchAttempt: launchAttempt + 1, onProgress: onProgress)
+        }
         if result.ending != .interrupted {
             if events.processID == nil {
                 let how = result.ending == .timedOut ? "within \(Int(setup.launchTimeout))s"

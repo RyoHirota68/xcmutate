@@ -208,6 +208,10 @@ import Testing
             let wideGate = try run(runArguments(directory, ["--shared-process", "--no-narrow-gate", "Sources/A.swift"]), in: directory)
             #expect(wideGate.status == 64, "\(wideGate.output)")
             #expect(wideGate.output.contains("--no-narrow-gate needs --shared-process and --select-tests reach"))
+            // Shared processes start the test host themselves: --launch-directly is for runs without them
+            let both = try run(runArguments(directory, ["--shared-process", "--launch-directly", "Sources/A.swift"]), in: directory)
+            #expect(both.status == 64, "\(both.output)")
+            #expect(both.output.contains("--launch-directly is for runs without --shared-process"))
         }
     }
 

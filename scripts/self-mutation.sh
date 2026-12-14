@@ -38,7 +38,10 @@ DEFAULT_FILES=(
 )
 if [ $# -eq 0 ]; then set -- "${DEFAULT_FILES[@]}"; fi
 
-SLOW=(ExecutionOracleTests CompilableShapesTests EmbeddingTokenTests CommandLineTests FixtureExpectationTests)
+# The tests that run the built executable fail in the baseline when Sources/xcmutate is mutated: the executable
+# inherits the variable that sends a test process's standard error to the record file, so its messages are not seen.
+SLOW=(ExecutionOracleTests CompilableShapesTests EmbeddingTokenTests CommandLineTests FixtureExpectationTests
+      "SwiftPMRunnerTests/unsupportedOptionsAreRefused()")
 SKIP=()
 for suite in "${SLOW[@]}"; do SKIP+=(--skip-testing "MutatorCoreTests/$suite"); done
 
