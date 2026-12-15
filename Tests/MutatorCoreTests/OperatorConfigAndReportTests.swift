@@ -691,6 +691,16 @@ struct ConfigJournalAndReportTests {
         #expect(HTMLReport.elementsIntegrity.hasPrefix("sha384-") && HTMLReport.elementsIntegrity.count == 71)
         #expect(html.contains("<mutation-test-report-app"))
         #expect(html.contains("document.querySelector('mutation-test-report-app').report = {"))
+        // The bar with the key of the selected mutant: read from the drawer of the component, hidden for ids that are not keys
+        #expect(html.contains("<div id=\"xcmutate-key\" hidden>"))
+        #expect(html.contains("<button type=\"button\" id=\"xcmutate-key-copy\">Copy key</button>"))
+        #expect(html.contains("querySelector('mte-drawer-mutant')"))
+        #expect(html.contains("mutant.id.indexOf('::') >= 0"))
+        #expect(html.contains("user-select: all"))
+        // The sticky toolbars of the component stay below the bar
+        #expect(html.contains("app.style.setProperty('--top-offset', bar.offsetHeight + 'px')"))
+        // Without the clipboard, the key is selected for the user to copy
+        #expect(html.contains("The key is selected: press Command-C or Ctrl+C."))
         // `<` inside the embedded JSON (here in the detail "simulator <down>") cannot end the script element.
         #expect(html.contains("simulator \\u003cdown>"))
         #expect(!html.contains("simulator <down>"))

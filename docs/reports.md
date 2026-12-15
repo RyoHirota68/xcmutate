@@ -54,7 +54,7 @@ Text is read for three other things:
 | `markdown` | `<work-dir>/report/mutation.md` | Tables of counts, scores and files, up to 40 [declarations with survivors](#declarations-with-survivors), up to 100 gaps, warnings. For a GitHub job summary: `--report markdown:$GITHUB_STEP_SUMMARY` (an existing file is appended to) |
 | `stryker` | `<work-dir>/report/mutation-stryker.json` | The JSON schema of [mutation-testing-elements](https://github.com/stryker-mutator/mutation-testing-elements) (`schemaVersion` 2), for viewers and dashboards that read it |
 | `comment` | `<work-dir>/report/mutation-comment.md` | A short Markdown summary for one comment on a pull request: a hidden marker line, the score and counts, up to five pseudo-tested declarations, up to ten lines with undetected mutants with a [next step](#the-next-step-for-a-gap) each, a link to [results.md](results.md), and the first three of those again with their evidence, key and commands ([below](#the-first-findings-in-the-comment)). The GitHub Action posts it with `pull-request-comment` ([ci.md](ci.md#a-comment-on-the-pull-request)) |
-| `html` | `<work-dir>/report/mutation.html` | One HTML file that embeds the `stryker` JSON and shows it with the mutation-testing-elements web component. The component is loaded from a CDN (`https://www.unpkg.com/mutation-testing-elements` at a fixed version, checked with Subresource Integrity), so opening the file needs network access |
+| `html` | `<work-dir>/report/mutation.html` | One HTML file that embeds the `stryker` JSON and shows it with the mutation-testing-elements web component. Selecting a mutant shows its stable key with a **Copy key** button ([below](#finding-the-stable-key-of-a-mutant)). The component is loaded from a CDN (`https://www.unpkg.com/mutation-testing-elements` at a fixed version, checked with Subresource Integrity), so opening the file needs network access |
 
 Reports are written even when a gate fails, the run is interrupted or `--time-limit` is reached.
 
@@ -84,6 +84,16 @@ These come first, then by the number of survivors. A declaration with a single S
 Only the mutants of the run count. With `--since`, `--only`, `--max-mutants` or a run that was cut short, a mutant of the declaration that was not run could be detected; the reports say so beside the list, and the JSON report has `declarationsIncomplete: true`. A run with every mutant still covers only the operators that were on.
 
 Declarations are told apart by file, name and line range, so overloads (`f(_ x: Int)` and `f(_ x: String)`, both named `f(_:)`) stay apart. Two declarations of the same name that start and end on the same lines are counted as one.
+
+### Finding the stable key of a mutant
+
+`accept`, `show`, `apply` and `run --only` take the stable key of a mutant. Each report gives it:
+
+- `html`: select a mutant (its dot beside the line, or its code) and the bar at the top of the page shows its key with a **Copy key** button. When the browser does not let a file opened from disk write to the clipboard, the button selects the whole key, and the page says to copy it with Command-C or Ctrl+C. One click on the key also selects all of it. Two mutants on the same line each have their own key. A candidate that was not generated (`Ignored`, "not generated: …") has no key, and the bar stays hidden.
+- `text`: the `key:` line under each gap. The text report goes to stdout (stderr when another format uses stdout), so it is gone once the terminal is closed unless it was written to a file with `--report text:<path>`.
+- `json`: `results[].mutant.key` of every mutant. The `markdown`, `xcode`, `github` and `comment` reports give the key with the gaps they list.
+
+For an HTML report written by an earlier version, or when the terminal output is gone, `xcmutate list --keys <file>` prints every mutant of the file with its key, without building or running tests. Give it the run's `--root`, `--config` and operator options (`--enable-operator`, `--disable-operator`, `--arid`, `--max-switches-per-expression`), and find the mutant by its line, operator and change: columns in the HTML report count UTF-16 code units and those of `list` UTF-8 bytes, so they differ on lines with other than ASCII characters. The key is the same only while the code of the file is the same as in the run.
 
 ### The JSON report
 

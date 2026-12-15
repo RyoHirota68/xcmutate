@@ -956,6 +956,85 @@ public enum HTMLReport {
     /// When the version is raised: `curl -sL <elementsURL> | openssl dgst -sha384 -binary | openssl base64 -A`.
     public static let elementsIntegrity = "sha384-/dXYuoYRvO6rJ0FNtdKR+Hmq5iGrkkSDpc/TGgbSoReog26ZqhLhpSt4l+0Wwew2"
 
+    /// The bar above the report that shows the stable key of the selected mutant. Hidden until a mutant with a key is selected.
+    /// It sits above the progress bar that the component fixes at the top when the page is scrolled (z-index 20).
+    static let keyBar = """
+    <div id="xcmutate-key" hidden>
+    <span>Key of the selected mutant:</span>
+    <code id="xcmutate-key-text"></code>
+    <button type="button" id="xcmutate-key-copy">Copy key</button>
+    <span id="xcmutate-key-status" role="status"></span>
+    </div>
+    """
+
+    /// Fills the bar from the mutant that the display component shows in its drawer. The component does not tell the page
+    /// which mutant is selected (its event stays inside its shadow DOM), so after every click and key press the script reads
+    /// the `mutant` and `mode` of the drawer element. These are part of the fixed version that `elementsVersion` names.
+    /// Ignored candidates have no key (their ids start with `ignored-`). When the browser refuses the clipboard, as it can
+    /// for a file opened from disk, the key is left selected for the user to copy.
+    static let keyScript = """
+    (function () {
+      var bar = document.getElementById('xcmutate-key');
+      var text = document.getElementById('xcmutate-key-text');
+      var status = document.getElementById('xcmutate-key-status');
+      var drawer = null;
+      function find(root) {
+        var found = root.querySelector('mte-drawer-mutant');
+        if (found) return found;
+        var all = root.querySelectorAll('*');
+        for (var i = 0; i < all.length; i++) {
+          if (all[i].shadowRoot && (found = find(all[i].shadowRoot))) return found;
+        }
+        return null;
+      }
+      var app = document.querySelector('mutation-test-report-app');
+      function offset() {
+        // The component keeps its toolbars at the top with `top: var(--top-offset)`: keep them below the bar
+        if (bar.hidden) app.style.removeProperty('--top-offset');
+        else app.style.setProperty('--top-offset', bar.offsetHeight + 'px');
+      }
+      function update() {
+        if (!drawer || !drawer.isConnected) drawer = find(document);
+        var mutant = drawer && drawer.mode !== 'closed' ? drawer.mutant : null;
+        var key = mutant && typeof mutant.id === 'string' && mutant.id.indexOf('::') >= 0 ? mutant.id : null;
+        if (key === null) {
+          bar.hidden = true;
+        } else {
+          if (text.textContent !== key) { text.textContent = key; status.textContent = ''; }
+          bar.hidden = false;
+        }
+        offset();
+      }
+      function later() { setTimeout(update, 0); }
+      document.addEventListener('click', later, true);
+      document.addEventListener('keyup', later, true);
+      window.addEventListener('hashchange', later);
+      window.addEventListener('resize', offset);
+      function selectKey() {
+        var range = document.createRange();
+        range.selectNodeContents(text);
+        var selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      function copyBySelection() {
+        selectKey();
+        var copied = false;
+        try { copied = document.execCommand('copy'); } catch (e) {}
+        status.textContent = copied ? 'Copied.' : 'The browser did not allow copying. The key is selected: press Command-C or Ctrl+C.';
+        offset();
+      }
+      document.getElementById('xcmutate-key-copy').addEventListener('click', function () {
+        var key = text.textContent;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(key).then(function () { status.textContent = 'Copied.'; offset(); }, copyBySelection);
+        } else {
+          copyBySelection();
+        }
+      });
+    })();
+    """
+
     public static func render(_ report: RunReport) throws -> String {
         // Escape `<` so that a `</script>` or the start of an HTML comment appearing inside the JSON does not break the page
         let json = String(decoding: try StrykerReport(report: report).json(pretty: false), as: UTF8.self)
@@ -971,13 +1050,22 @@ public enum HTMLReport {
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>\(title)</title>
         <script src="\(elementsURL)" integrity="\(elementsIntegrity)" crossorigin="anonymous"></script>
+        <style>
+        #xcmutate-key { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5em;
+          padding: 0.5em 1em; font: 14px system-ui, sans-serif; color-scheme: light dark; background: Canvas; color: CanvasText;
+          border-bottom: 1px solid GrayText; }
+        #xcmutate-key[hidden] { display: none; }
+        #xcmutate-key-text { user-select: all; -webkit-user-select: all; word-break: break-all; font: 13px ui-monospace, monospace; }
+        </style>
         </head>
         <body>
+        \(keyBar)
         <mutation-test-report-app title-postfix="\(title)">
         This report needs JavaScript and network access to \(elementsURL).
         </mutation-test-report-app>
         <script>
         document.querySelector('mutation-test-report-app').report = \(json);
+        \(keyScript)
         </script>
         </body>
         </html>

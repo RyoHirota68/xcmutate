@@ -666,7 +666,7 @@ xcmutate accept '<stable key>' --reason "equivalent: when a == b either branch r
   --report <JSON report of the run>
 ```
 
-This writes the key, the reason, the location (with `--report`) and the date into `<root>/xcmutate.accepted.json`. Commit the file and review it like code.
+Every report gives the key; in the HTML report, select the mutant and use **Copy key** ([reports.md](reports.md#finding-the-stable-key-of-a-mutant)). This writes the key, the reason, the location (with `--report`) and the date into `<root>/xcmutate.accepted.json`. Commit the file and review it like code.
 
 - In later runs such a mutant is Accepted when it is not detected. It counts neither in the score nor as a gap.
 - An accepted mutant that is detected again raises `acceptedButKilled`, and an entry whose mutant no longer exists raises `staleAccepted`. Remove those entries.
