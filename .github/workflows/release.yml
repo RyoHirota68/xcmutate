@@ -1,5 +1,5 @@
-# Builds the release archive (a universal executable for arm64 and x86_64), attaches it to the GitHub release of
-# the tag, and writes the Homebrew formula for it.
+# Build and verify the Linux and universal macOS archives before publishing the release
+# and updating the Homebrew formula.
 #
 # Starts on a tag v<version>, or by hand for an existing tag. NOT VERIFIED: this workflow has not completed on a
 # GitHub runner yet. scripts/make-release.sh makes and checks the same archive on a Mac without GitHub.
@@ -31,7 +31,37 @@ permissions:
   contents: write            # to create the release and attach the archive
 
 jobs:
+  linux-archive:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    container: swift:6.3
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - name: Check out Linux example 8
+        uses: actions/checkout@v7
+        with:
+          repository: RyoHirota68/xcmutate-action-test
+          ref: 13bbf12dd8849aac98daab7494a3b5e8b0ecca6f
+          path: linux-example
+          persist-credentials: false
+      - name: Build and test the Linux archive
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: bash scripts/make-linux-release.sh linux-example
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-release
+          path: .build/linux-release/*
+          include-hidden-files: true
+          if-no-files-found: error
+
   release:
+    needs: linux-archive
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'macos-latest' }}
     timeout-minutes: 60
     env:
@@ -64,6 +94,11 @@ jobs:
       - name: Build and check the archive
         run: scripts/make-release.sh
 
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux-release
+          path: .build/release-artifacts
+
       - name: Create the release and attach the archive
         env:
           GH_TOKEN: ${{ github.token }}
@@ -73,7 +108,7 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "xcmutate $VERSION" --notes "${notes:-See CHANGELOG.md.}" --verify-tag
           fi
-          gh release upload "$TAG" "xcmutate-$VERSION-macos-universal.tar.gz" "xcmutate-$VERSION-macos-universal.tar.gz.sha256" xcmutate.rb --clobber
+          gh release upload "$TAG" "xcmutate-$VERSION-macos-universal.tar.gz" "xcmutate-$VERSION-macos-universal.tar.gz.sha256" "xcmutate-$VERSION-linux-x86_64.tar.gz" "xcmutate-$VERSION-linux-x86_64.tar.gz.sha256" xcmutate.rb --clobber
 
       - name: Update the Homebrew tap
         if: env.HOMEBREW_TAP != '' && env.HOMEBREW_TAP_TOKEN != ''

@@ -13,6 +13,15 @@
 # destination-mode.
 set -euo pipefail
 
+# On Linux the tool runs a Swift package with swift test: there is no destination and no simulator
+if [[ "$(uname -s)" == Linux ]]; then
+  if [[ -n "${INPUT_DESTINATION:-}${INPUT_SIMULATOR_PERMISSIONS:-}" ]]; then
+    echo "::error::on Linux the action runs a Swift package with swift test: leave the inputs destination and simulator-permissions empty."
+    exit 1
+  fi
+  echo "destination-mode=swiftpm" >>"$GITHUB_OUTPUT"
+  exit 0
+fi
 profile="${INPUT_PROFILE:-}"
 in_args=false
 previous=""

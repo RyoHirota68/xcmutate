@@ -5,7 +5,7 @@ This page collects in one place what the tool does not do, what has not been tri
 ## Limitations
 
 - UI tests are not supported. Leave UI test targets out with `--only-testing` or `--skip-testing`.
-- On Linux the tool runs only with `--runner swiftpm` (a Swift package, `swift test`), without `--shared-process` and `--select-tests reach`. It is built from source there; there is no release binary for Linux. Checked in the `swift:6.3` Docker image (Ubuntu 24.04, aarch64) and in CI.
+- On Linux the tool runs only with `--runner swiftpm` (a Swift package, `swift test`), without `--shared-process` and `--select-tests reach`. The release archive for Linux (after 0.19.0) is for x86_64 and starts only with the Swift runtime of the `swift:6.3` Docker images ([install.md](install.md#on-linux)); elsewhere the tool is built from source. Checked in the `swift:6.3` Docker image (Ubuntu 24.04, aarch64 and x86_64) and in CI.
 - Tests are started through `xcodebuild`, or for a Swift package through `swift test` (`--runner swiftpm`, [usage.md](usage.md#running-the-tests-with-swift-test)), which does not support every option yet. A project built by another build system has to offer a scheme that `xcodebuild` can test.
 - By default every mutant costs one launch of the test host: about 5 to 8 s on an iOS simulator with an app-hosted test target. `--shared-process` reduces this, with conditions ([speed.md](speed.md)).
 - Mutation is syntactic: the tool does not know types. Some mutants do not compile; they are found and removed, at the cost of a rebuild. Some are equivalent; record them with `accept`.

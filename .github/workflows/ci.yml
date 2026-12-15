@@ -30,6 +30,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  linux-archive:
+    # The Linux release archive, built and run with the action's run step on example 8, as release.yml does before
+    # it publishes a release
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    container: swift:6.3
+    timeout-minutes: 45
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check out Linux example 8
+        uses: actions/checkout@v7
+        with:
+          repository: RyoHirota68/xcmutate-action-test
+          ref: 13bbf12dd8849aac98daab7494a3b5e8b0ecca6f
+          path: linux-example
+          persist-credentials: false
+      - name: Build and test the Linux archive
+        run: bash scripts/make-linux-release.sh linux-example
+
   unit-tests:
     # Pushes run the tests only in RyoHirota68/xcmutate, not in copies of it; a run started by hand runs anywhere
     if: github.event_name != 'push' || github.repository == 'RyoHirota68/xcmutate'
