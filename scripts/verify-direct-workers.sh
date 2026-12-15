@@ -4,13 +4,14 @@ set -euo pipefail
 bin="${XCMUTATE_BIN:-$PWD/.build/debug/xcmutate}"
 source_dir="$(cd "$1" && pwd)"
 out="$(mktemp -d)"
-device="$(xcrun simctl list devices available -j | python3 -c '
-import json,sys
-devices=json.load(sys.stdin)["devices"]
-for key in sorted((k for k in devices if ".iOS-" in k),key=lambda k:tuple(map(int,k.split(".iOS-")[1].split("-"))),reverse=True):
-    for d in devices[key]:
-        if d["name"].startswith("iPhone") and "deviceTypeIdentifier" in d:
-            print(d["deviceTypeIdentifier"], key)
+device="$(xcrun simctl list runtimes available -j | /usr/bin/python3 -c '
+import json,re,sys
+# The newest iOS runtime that is not one for a single device model (named like iOS-27-2-iPhone19-4), and its first iPhone
+runtimes=[r for r in json.load(sys.stdin)["runtimes"] if r.get("platform")=="iOS" and re.fullmatch(r".*\.iOS-[0-9]+(-[0-9]+)*",r["identifier"])]
+for runtime in sorted(runtimes,key=lambda r:tuple(map(int,r["version"].split("."))),reverse=True):
+    for d in runtime.get("supportedDeviceTypes",[]):
+        if d.get("productFamily")=="iPhone":
+            print(d["identifier"], runtime["identifier"])
             sys.exit()
 sys.exit("no iPhone runtime")')"
 udid="$(xcrun simctl create "xcmutate-verify-direct-workers-$$" "${device% *}" "${device#* }")"
