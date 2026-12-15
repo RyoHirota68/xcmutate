@@ -430,11 +430,15 @@ enum ReportText {
                 ? "Check the test selection or add a test that reaches this code."
                 : "Add a test that reaches this code."
         }
+        if result.narrowedOnly == true {
+            return "Run again without --no-recheck-survivors before writing a test."
+        }
         switch result.mutant.operator {
         case .boundary: return "Test the exact boundary and assert on the result."
+        case .equalityFlip: return "Test equal and unequal values and check what depends on the comparison."
         case .logicalConnector: return "Make just one operand true and check the result."
         case .operandRemoval: return "Make the removed operand decide the result."
-        case .negationRemoval, .conditionNegation, .returnNegation, .equalityFlip, .booleanLiteral:
+        case .negationRemoval, .conditionNegation, .returnNegation, .booleanLiteral:
             return "Check the outcome that depends on this boolean."
         case .ternarySwap: return "Check the value from each branch."
         case .sideEffectRemoval, .closureStatementRemoval, .emptyBody:
@@ -782,10 +786,10 @@ public enum CommentReport {
                 let more = line.count > 1 ? " (+\(line.count - 1) on this line)" : ""
                 out.append("| `\(cell(m.file)):\(m.start.line)` | \(r.status == .survived ? "Survived" : "Not reached") | \(m.operator.rawValue): \(cell(ReportText.change(m)))\(more) | \(cell(ReportText.nextStep(r, report))) |")
             }
-            out.append("")
-            out.append("[Reading the results](https://github.com/RyoHirota68/xcmutate/blob/main/docs/results.md) · Use `accept` for equivalent mutants. Aim for no new gaps with `--baseline-report` rather than a 100% score.")
             let shown = lines.prefix(maxLines).reduce(0) { $0 + $1.count }
             if undetected > shown { out.append(""); out.append("\(undetected - shown) more undetected mutants on \(lines.count - min(lines.count, maxLines)) other lines: see the job summary.") }
+            out.append("")
+            out.append("[What the results mean](https://github.com/RyoHirota68/xcmutate/blob/main/docs/results.md). Use `accept` for a mutant that no test can tell apart from the original. Aim for no new gaps (`--baseline-report`) rather than a 100% score.")
             out += details(lines.prefix(maxDetailed).map { $0[0] }, report)
         } else if !report.results.isEmpty {
             out.append("")

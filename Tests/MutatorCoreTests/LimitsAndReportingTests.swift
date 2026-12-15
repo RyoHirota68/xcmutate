@@ -140,6 +140,11 @@ struct LimitsAndReportingTests {
         var report = ConfigJournalAndReportTests.report([(.survived, "App/Cart.swift")])
         report.results[0].narrowedOnly = true
         #expect(GitHubReport.render(report, workspace: nil).contains("no test that reaches this code fails with this change (not run against all tests: --no-recheck-survivors)"))
+        // The next step is to run against all tests, not to write a test for the operator
+        for text in [TextReport.render(report), CommentReport.render(report), XcodeReport.render(report),
+                     GitHubReport.render(report, workspace: nil)] {
+            #expect(text.contains("Run again without --no-recheck-survivors before writing a test."))
+        }
     }
 
     /// The marks of a survivor that was not run against all tests appear only for such a survivor.
