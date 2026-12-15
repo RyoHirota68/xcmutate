@@ -140,7 +140,7 @@ When the tool could not start your host, the warning says whether the process en
 | File | Content |
 |---|---|
 | `host.log` | Standard output and standard error of the host |
-| `launch.txt` | The command, the environment (names of all variables; values only of those of the tool, of XCTest and of the dynamic loader), how the process ended, when the app went to the background or back to the front, the simulator's log lines about the process (its visibility, and runningboardd's reason for ending it), and the crash reports written for the host |
+| `launch.txt` | The command, the environment (names of all variables; values only of those of the tool, of XCTest and of the dynamic loader), how the process ended, when the app went to the background or back to the front, the simulator's log lines about the process (its visibility, and runningboardd's reason for ending it) or why there are none, and the crash reports written for the host |
 | `events.log` | What the driver reported (`HELLO`: it started; `CONTROL 1`: the first run without mutants ended; `NOTE background` / `NOTE foreground`: the app went out of the front or back, with the time and the test that had started last) |
 | `tests.log` | The tests that started during the runs without mutants, in order. The last line is the test that was running when the process ended or stopped |
 

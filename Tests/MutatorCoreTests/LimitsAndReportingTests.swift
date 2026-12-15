@@ -370,6 +370,39 @@ struct LimitsAndReportingTests {
     }
 
     /// `simctl launch` does not say how an app ended; the simulator's log does.
+    @Test func simulatorExitLookupExplainsMissingEvidence() {
+        let device = UUID().uuidString
+        let command = "command:\n  simctl\n  launch\n  \(device)\n\n"
+        let launch = command + "  driver: started in process 42\n"
+        let now = Date()
+        func skipped(_ text: String, _ start: Date?) -> String {
+            SharedProcess.exitDiagnostic(launch: text, started: start) { _, _, _ in
+                Issue.record("unexpected log lookup")
+                return nil
+            }.record
+        }
+        #expect(skipped(command, now).contains("no driver PID"))
+        #expect(skipped("command:\n  /usr/bin/xcrun\n  simctl\n  launch\n\n" + device, now).contains("no simulator ID"))
+        // A host on the Mac: nothing to look up and nothing to say
+        let mac = SharedProcess.exitDiagnostic(launch: "command:\n  /tmp/Host\n\n  driver: started in process 42\n", started: now) { _, _, _ in
+            Issue.record("unexpected log lookup")
+            return nil
+        }
+        #expect(mac.record.isEmpty && mac.note.isEmpty)
+        #expect(skipped(launch, nil).contains("missing launch timestamp"))
+        let failed = SharedProcess.exitDiagnostic(launch: launch, started: now) { _, _, _ in nil }
+        #expect(failed.record.contains("failed for process 42"))
+        let empty = SharedProcess.exitDiagnostic(launch: launch, started: now) { _, _, _ in [] }
+        #expect(empty.record.contains("no matching lines"))
+        let found = SharedProcess.exitDiagnostic(launch: launch, started: now) { id, pid, seconds in
+            #expect(id == device)
+            #expect(pid == 42)
+            #expect(seconds >= 20)
+            return ["exit detail"]
+        }
+        #expect(found.note.contains("exit detail"))
+    }
+
     @Test func theEndOfAProcessIsReadFromTheSimulatorsLog() {
         let log = """
         2026-11-24 01:02:03.456 Df SpringBoard[501:1a2b] [com.apple.runningboard:process] [app<dev.example.App(AAAA)>:4711] termination reported by launchd (2, 11, 11)
