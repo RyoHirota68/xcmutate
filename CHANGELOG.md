@@ -14,6 +14,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 - `--launch-directly` works with `--workers`: each worker checks the tool's process against the baseline on its own simulator, and a worker whose simulator does not take hosts started by the tool goes on under `xcodebuild` without stopping the others ([docs/usage.md](docs/usage.md#--launch-directly-experimental)). The JSON report counts the runs by worker in `durations.launchDirectly.runsByWorker`.
 - `scripts/verify-ios-impact.sh` checks `--select-tests impact` on three iOS apps against runs of all tests; docs/speed.md has the results ([speed.md](docs/speed.md#--select-tests-impact-on-ios-apps)), and docs/limitations.md says what is still not verified.
 - Add test-only-pull-requests: compare to the GitHub Action for before/after detection on tests-only changes.
+- Experimental input `test-only-pull-requests: compare` of the GitHub Action: in a pull request that changes only Swift tests, the action runs the production files that `test-scope` chooses with the tests before and after the change and adds what `compare` finds (detected now and not before, detected before and not now, undetected in both) to the report, the job summary and the pull-request comment. Two runs instead of one ([docs/ci.md](docs/ci.md#pull-requests-that-change-only-tests)).
 
 ## [0.19.0] - 2026-12-14
 

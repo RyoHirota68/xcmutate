@@ -7,14 +7,21 @@
 # GITHUB_EVENT_NAME, GITHUB_BASE_REF.
 set -uo pipefail
 
+# test-only-pull-requests: compare. In a pull request, compare-tests.py decides whether the pull request changes only
+# tests; then it runs this script twice (tests before and after) and compares, otherwise once, as usual
 if [[ -n "${INPUT_TEST_ONLY_PULL_REQUESTS:-}" ]]; then
   if [[ "$INPUT_TEST_ONLY_PULL_REQUESTS" != compare ]]; then
-    echo "::error::test-only-pull-requests must be empty or compare"
-    exit 64
+    echo "::error::the input test-only-pull-requests is empty or compare, not \"$INPUT_TEST_ONLY_PULL_REQUESTS\"."
+    echo "exit-code=64" >>"$GITHUB_OUTPUT"
+    exit 0
   fi
   if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
-    exec python3 "$(dirname "$0")/compare-tests.py"
+    if command -v python3 >/dev/null; then
+      exec python3 "$(dirname "$0")/compare-tests.py"
+    fi
+    echo "::warning::xcmutate: test-only-pull-requests: there is no python3 on this runner, which the comparison needs; one run as usual."
   fi
+  unset INPUT_TEST_ONLY_PULL_REQUESTS
 fi
 
 REPORTS="${INPUT_REPORT_DIRECTORY:-mutation-report}"
@@ -94,7 +101,8 @@ if [[ -n "${INPUT_TIME_LIMIT:-}" ]]; then arguments+=(--time-limit "$INPUT_TIME_
 if [[ -n "${INPUT_WORK_DIR:-}" ]]; then arguments+=(--work-dir "$INPUT_WORK_DIR"); fi
 if [[ -n "${INPUT_PACKAGE_CACHE:-}" && -d "${INPUT_PACKAGE_CACHE}" ]]; then arguments+=(--package-cache "$INPUT_PACKAGE_CACHE"); fi
 
-# The progress file is uploaded with the reports: for a job that was cancelled or timed out, it shows how far the run got
+# The progress file is uploaded with the reports: for a job that was cancelled or timed out, it shows how far the run got.
+# compare-tests.py has it written outside the checkout (XCMUTATE_COMPARISON_PROGRESS) and copies it here afterwards
 arguments+=(--no-caffeinate --progress-file "${XCMUTATE_COMPARISON_PROGRESS:-$REPORTS/progress.jsonl}" --reporter text --report "json:$REPORTS/mutation.json" --report "markdown:$REPORTS/mutation.md" --report "html:$REPORTS/mutation.html")
 if [[ "${INPUT_ANNOTATIONS:-true}" == "true" ]]; then arguments+=(--report "github:-"); fi
 if [[ "${INPUT_PULL_REQUEST_COMMENT:-false}" == "true" ]]; then arguments+=(--report "comment:$REPORTS/comment.md"); fi

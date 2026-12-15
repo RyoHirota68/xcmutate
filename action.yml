@@ -49,7 +49,11 @@ inputs:
       that was just created the system asks with a dialog over the app, and tests wait behind it whatever the mutant.
     default: ""
   test-only-pull-requests:
-    description: "Experimental: compare runs before and after a tests-only PR. Requires full history and Python 3. Empty disables it."
+    description: >-
+      Experimental. "compare": in a pull request that changes only Swift tests, run the production files that
+      xcmutate test-scope chooses (or the input files) with the tests before and after the change, and add what
+      xcmutate compare finds to the report and the comment. Two runs instead of one; needs python3 and
+      actions/checkout with fetch-depth: 0. Empty: the usual run.
     default: ""
   since:
     description: >-
