@@ -12,13 +12,15 @@ permissions:
 jobs:
   simulator:
     runs-on: ${{ vars.CI_RUNNER || 'macos-latest' }}
-    timeout-minutes: 55
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Build
         run: swift build --product xcmutate
+      - name: Install XcodeGen (for Fixtures/SampleApp)
+        run: brew install xcodegen
       - uses: actions/checkout@v7
         with:
           repository: RyoHirota68/xcmutate-action-test
