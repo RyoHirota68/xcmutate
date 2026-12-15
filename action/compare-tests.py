@@ -6,8 +6,9 @@ production files that test-scope chooses (or the input files) are run twice with
 merge base, in a detached worktree, and with the tests of the checkout. Both runs mutate every line of those files
 (--since none), because the pull request changes no production line. `xcmutate compare` then says which mutants
 the changed tests detect that the tests before did not, and the reverse. The run of the checkout is the run of the
-action: its reports, outputs and gates are the usual ones, and the comparison is added to its Markdown report, the
-job summary and the pull-request comment.
+action: its reports and outputs are the usual ones, and the comparison is added to its Markdown report, the job
+summary and the pull-request comment. Neither run applies the gates of the inputs: the pull request has no mutated
+line of its own, and a gate on whole files would fail a pull request for gaps that it did not touch.
 
 In any other case, or when the comparison cannot be prepared, run.sh runs once as usual. A comparison that fails
 gives a warning and leaves the result of the run alone: it informs, it does not judge.
@@ -94,32 +95,79 @@ def plan_comparison(env):
     return base, plan, None
 
 
+def ignore_progress_files(reports):
+    """Keeps the progress files of the report directory out of `git status`, through .git/info/exclude.
+
+    The tool records whether the checkout has uncommitted changes after it opens its progress file, and compare
+    refuses a report of a checkout with uncommitted changes. The progress files stay in the report directory, so
+    that the artifact of a job that is cancelled or times out shows how far each run got.
+    """
+    try:
+        top = Path(output("git", "rev-parse", "--show-toplevel").strip()).resolve()
+        relative = reports.relative_to(top).as_posix()
+    except (subprocess.CalledProcessError, OSError, ValueError):
+        return   # the report directory is outside the checkout
+    exclude = Path(output("git", "rev-parse", "--git-path", "info/exclude").strip())
+    pattern = f"/{relative}/progress*.jsonl"
+    if pattern not in (exclude.read_text().splitlines() if exclude.is_file() else []):
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        with open(exclude, "a") as stream:
+            stream.write(f"\n# xcmutate action: the progress files of test-only-pull-requests\n{pattern}\n")
+
+
+def compare_and_report(old, new, reports, env):
+    """compare of the two reports, added to the Markdown report, the comment and the job summary."""
+    (reports / "before.json").write_bytes(old.read_bytes())
+    data = output("xcmutate", "compare", str(old), str(new), "--root", os.getcwd(), "--format", "json")
+    result = json.loads(data)
+    (reports / "comparison.json").write_text(data)
+    print(f"{PREFIX} compare: {result['counts']}")
+    for reason in sorted({entry.get("reason") for entry in result["entries"] if entry.get("reason")}):
+        print(f"{PREFIX} no conclusion: {' '.join(reason.split())[:300]}")
+    text = summary(result)
+    for file in (reports / "comment.md", reports / "mutation.md", env.get("GITHUB_STEP_SUMMARY")):
+        if file and Path(file).is_file():
+            with open(file, "a") as stream:
+                stream.write(text)
+
+
 def main():
     env = dict(os.environ)
     env.pop("INPUT_TEST_ONLY_PULL_REQUESTS", None)
-    base, plan, why = plan_comparison(env)
+    reports = Path(env.get("INPUT_REPORT_DIRECTORY") or "mutation-report").resolve()
+    # The progress of a run before from an earlier comparison (run.sh removes the other reports of earlier runs)
+    (reports / "progress-before.jsonl").unlink(missing_ok=True)
+    try:
+        base, plan, why = plan_comparison(env)
+    except Exception as error:   # anything unexpected: the usual run, which records its exit code
+        base, plan, why = None, None, f"the comparison could not be prepared ({error!r})"
     if why:
         plain_run(env, why)
 
-    reports = Path(env.get("INPUT_REPORT_DIRECTORY") or "mutation-report").resolve()
     reports.mkdir(parents=True, exist_ok=True)
-    for name in ("comparison.json", "before.json"):
-        (reports / name).unlink(missing_ok=True)
-    env["INPUT_SINCE"] = "none"
+    try:
+        ignore_progress_files(reports)
+    except Exception as error:
+        print(f"::warning::{PREFIX} the progress files could not be kept out of git status ({error!r}); compare "
+              "may find the report of the pull request to be one of uncommitted changes.")
+    # Both runs mutate every line of the files: the pull request changes none of them. The gates are not applied,
+    # since the pull request has no mutated line of its own and the second run would judge the files as a whole
+    env.update(INPUT_SINCE="none", INPUT_FAIL_UNDER="", INPUT_FAIL_ON_SURVIVED="false", INPUT_BASELINE_REPORT="",
+               INPUT_STOP_WHEN_GATE_DECIDED="false")
     if not env.get("INPUT_FILES"):
         env["INPUT_FILES"] = "\n".join(plan["files"]) + "\n"   # one per line, so that a path may hold spaces
     print(f"{PREFIX} the pull request changes only tests; the production files are run twice, with the tests "
-          "before and after it.", flush=True)
+          "before and after it, without the gates.", flush=True)
 
     with tempfile.TemporaryDirectory() as temp:
         tmp = Path(temp)
-        # The tests before the change: the merge base in a worktree of its own, without gates, annotations, comment
-        # or summary. Its report goes to tmp, outside both checkouts.
+        # The tests before the change: the merge base in a worktree of its own, without annotations, comment or
+        # summary. Its report goes to tmp, outside both checkouts; its progress file to the report directory.
         before = tmp / "base"
         previous = dict(env, INPUT_REPORT_DIRECTORY=str(tmp / "reports"), INPUT_WORK_DIR=str(tmp / "work"),
                         GITHUB_OUTPUT=str(tmp / "outputs"), GITHUB_STEP_SUMMARY="", INPUT_ANNOTATIONS="false",
-                        INPUT_PULL_REQUEST_COMMENT="false", INPUT_FAIL_UNDER="", INPUT_FAIL_ON_SURVIVED="false",
-                        INPUT_BASELINE_REPORT="", INPUT_STOP_WHEN_GATE_DECIDED="false", INPUT_PACKAGE_CACHE="")
+                        INPUT_PULL_REQUEST_COMMENT="false", INPUT_PACKAGE_CACHE="",
+                        XCMUTATE_COMPARISON_PROGRESS=str(reports / "progress-before.jsonl"))
         try:
             subprocess.run(["git", "worktree", "add", "--quiet", "--detach", str(before), base], check=True)
             try:
@@ -127,17 +175,12 @@ def main():
                 subprocess.run([str(RUN)], cwd=before, env=previous)
             finally:
                 subprocess.run(["git", "worktree", "remove", "--force", str(before)])
-        except subprocess.CalledProcessError as error:
-            print(f"::warning::{PREFIX} the worktree of the merge base could not be made ({error}); no comparison.")
+        except (subprocess.CalledProcessError, OSError) as error:
+            print(f"::warning::{PREFIX} the run with the tests before the change failed ({error}); no comparison.")
 
-        # The tests of the checkout: the run of the action. The tool records whether the checkout has changes
-        # after it opens its progress file, so that file is written outside the checkout and copied afterwards:
-        # an untracked file in the checkout would make compare refuse the report as one of uncommitted changes.
-        progress = tmp / "progress.jsonl"
+        # The tests of the checkout: the run of the action, whose outputs and reports are the step's
         print(f"{PREFIX} the run with the tests of the pull request", flush=True)
-        status = subprocess.run([str(RUN)], env=dict(env, XCMUTATE_COMPARISON_PROGRESS=str(progress))).returncode
-        if progress.is_file():
-            (reports / "progress.jsonl").write_bytes(progress.read_bytes())
+        status = subprocess.run([str(RUN)], env=env).returncode
 
         old, new = tmp / "reports" / "mutation.json", reports / "mutation.json"
         if not new.is_file():
@@ -145,22 +188,10 @@ def main():
         if not old.is_file():
             print(f"::warning::{PREFIX} the run with the tests before the change wrote no report; no comparison.")
             return status
-        (reports / "before.json").write_bytes(old.read_bytes())
         try:
-            data = output("xcmutate", "compare", str(old), str(new), "--root", os.getcwd(), "--format", "json")
-            result = json.loads(data)
-        except (subprocess.CalledProcessError, ValueError) as error:
-            print(f"::warning::{PREFIX} xcmutate compare failed ({error}); no comparison.")
-            return status
-        (reports / "comparison.json").write_text(data)
-        print(f"{PREFIX} compare: {result['counts']}")
-        for reason in sorted({entry.get("reason") for entry in result["entries"] if entry.get("reason")}):
-            print(f"{PREFIX} no conclusion: {' '.join(reason.split())[:300]}")
-        text = summary(result)
-        for file in (reports / "comment.md", reports / "mutation.md", env.get("GITHUB_STEP_SUMMARY")):
-            if file and Path(file).is_file():
-                with open(file, "a") as stream:
-                    stream.write(text)
+            compare_and_report(old, new, reports, env)
+        except Exception as error:   # the comparison informs; it never changes the result of the run
+            print(f"::warning::{PREFIX} the comparison failed ({error!r}); the result of the run stands.")
     return status
 
 
