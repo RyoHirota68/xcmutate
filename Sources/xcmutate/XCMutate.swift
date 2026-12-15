@@ -856,7 +856,7 @@ struct LimitOptions: ParsableArguments {
 
 /// `run`: the options under the heading "Work directory and other" of its help.
 struct OtherOptions: ParsableArguments {
-    @Flag(help: "At the end of the run, move the crash reports that its own test hosts wrote from ~/Library/Logs/DiagnosticReports to the run's logs. Only hosts that the tool started on a simulator (--shared-process, --launch-directly) can be matched; every other report stays.")
+    @Flag(help: "At the end of the run, move the crash reports that its own test hosts wrote from ~/Library/Logs/DiagnosticReports to the run's logs (deleted with them two runs later). Only hosts that the tool started on a simulator (--shared-process, --launch-directly) can be matched; every other report stays.")
     var removeCrashReports = false
 
     @Option(help: "Work directory: the copy of the sources, the build, logs and reports (default: ~/Library/Caches/\(ToolNaming.cacheDirectoryName)/<hash>.noindex, one per repository, shared by its worktrees). `\(ToolInfo.name) clean` removes it.")

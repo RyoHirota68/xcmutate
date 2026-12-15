@@ -28,6 +28,20 @@ import Testing
     }
 }
 
+/// `--destination id=` may name the simulator in lower case; the path in the report has it in upper case.
+@Test func theSimulatorIDMatchesWithoutCase() throws {
+    try withTemporaryDirectory { directory in
+        let cleanup = CrashReportCleanup()
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        cleanup.record(.init(pid: 42, device: "abcd-1234", bundle: "example.app", start: date, end: date.addingTimeInterval(5)))
+        let body: [String: Any] = ["pid": 42, "procPath": "/CoreSimulator/Devices/ABCD-1234/data/App.app/App",
+            "procLaunch": "2023-11-14 22:13:21.0000 +0000", "captureTime": "2023-11-14 22:13:23.0000 +0000"]
+        try (Data("{\"bundleID\":\"example.app\"}\n".utf8) + JSONSerialization.data(withJSONObject: body))
+            .write(to: directory.appendingPathComponent("ours.ips"))
+        #expect(cleanup.finish(directory: directory, logs: directory.appendingPathComponent("logs")).hasPrefix("crash reports: 1 moved"))
+    }
+}
+
 /// Without a host started by the tool nothing can be matched, and the summary says so instead of "0 moved".
 @Test func noReportMovesWithoutHostsStartedByTheTool() throws {
     try withTemporaryDirectory { directory in

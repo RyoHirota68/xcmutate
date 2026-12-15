@@ -6,6 +6,9 @@ import Foundation
 /// that host's bundle and simulator, and a launch and capture time inside that host's lifetime, and only one recorded
 /// host fits. A host started by `xcodebuild` reports no process ID to the tool, so its reports always stay, as does
 /// every report that cannot be matched this way. Called after the final baseline, when no verdict reads reports any more.
+/// The moved reports go with the run's logs, so they are deleted with them: the second run after this one in the same
+/// work directory, or `clean`, removes them. The simulator ID is compared without case: `--destination id=` may give it
+/// in lower case, while the report's path has it in upper case.
 final class CrashReportCleanup: @unchecked Sendable {
     struct Launch {
         let pid: Int32
@@ -24,7 +27,7 @@ final class CrashReportCleanup: @unchecked Sendable {
         launches[launch.pid, default: []].append(launch)
     }
 
-    /// Called after all workers and controls have finished. Keep the evidence with the run.
+    /// Called after all workers and controls have finished.
     func finish(directory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports"),
                 logs: URL) -> String {
         lock.lock()
@@ -53,7 +56,7 @@ final class CrashReportCleanup: @unchecked Sendable {
                       let timestamp = body["procLaunch"] as? String, let launched = formatter.date(from: timestamp),
                       let crash = body["captureTime"] as? String, let captured = formatter.date(from: crash),
                       let matches = launches[pid]?.filter({ host in
-                          host.bundle == bundle && path.contains("/CoreSimulator/Devices/\(host.device)/data/") &&
+                          host.bundle == bundle && path.range(of: "/CoreSimulator/Devices/\(host.device)/data/", options: .caseInsensitive) != nil &&
                           host.start <= launched && launched <= captured && captured <= host.end
                       }), matches.count == 1 else { continue }
                 do {
