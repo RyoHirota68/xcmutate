@@ -113,7 +113,7 @@ xcmutate run --since origin/main --workspace App.xcworkspace --scheme App \
   --destination 'platform=iOS Simulator,name=iPhone 17 Pro' --only-testing AppTests
 ```
 
-The copy leaves out files that git ignores. If the build needs some of them, such as `Pods`, a local `.xcconfig` or a generated Xcode project, create them in the copy with `--prepare`, for example `--prepare 'xcodegen generate'` ([docs/usage.md](docs/usage.md#when-the-build-cannot-find-a-file)).
+[docs/recipes.md](docs/recipes.md) names the options for other tasks, such as a build that needs files git ignores, a faster run or a gate in CI.
 
 [docs/getting-started.md](docs/getting-started.md) goes through the package example step by step, then a larger package and an app on a simulator.
 
@@ -139,16 +139,10 @@ The guide tells the agent not to change production code, not to delete, skip or 
 
 ## What else it does
 
-- Reports as text, Markdown, HTML and JSON, and as warnings on source lines in Xcode and GitHub Actions ([docs/reports.md](docs/reports.md)).
-- Gates with exit codes for CI, and a GitHub Action ([docs/ci.md](docs/ci.md)). This run fails with exit code 4 when the mutants on the changed lines score below 80%:
-  ```bash
-  xcmutate run --since origin/main --package . --scheme Shop --destination 'platform=macOS' --fail-under 80
-  ```
-  With `--baseline-report <report of the main branch>` it fails only for gaps that the main branch did not have.
-- A list of the functions that the tests run without detecting any change in them ("pseudo-tested"), in the text, Markdown and JSON reports ([docs/reports.md](docs/reports.md#declarations-with-survivors)).
-- `xcmutate show <key>` prints a mutant as a diff, and `xcmutate apply <key>` writes it into your file, so that you can try a new test against it in Xcode ([docs/usage.md](docs/usage.md#show-and-apply)).
-- `--runner swiftpm` runs a Swift package's tests with `swift test` instead of `xcodebuild`, also on Linux ([docs/usage.md](docs/usage.md#running-the-tests-with-swift-test)).
-- For long runs in CI: `run --shard k/n` splits the mutants across the jobs of a matrix, and `xcmutate merge` combines their reports and checks the gates. The GitHub Action can keep one comment on the pull request up to date ([docs/ci.md](docs/ci.md)).
+- Reports: text, Markdown, HTML and JSON, warnings on source lines in Xcode and GitHub Actions, and the functions that the tests run without detecting any change in them ([recipes](docs/recipes.md#reading-and-acting-on-the-results), [docs/reports.md](docs/reports.md)).
+- CI gates: exit codes for a score below a threshold or for new gaps only, a GitHub Action, and long runs split across jobs ([recipes](docs/recipes.md#ci), [docs/ci.md](docs/ci.md)).
+- The agent loop: a guide for coding agents and a report they can parse ([above](#let-a-coding-agent-close-the-gaps), [recipes](docs/recipes.md#coding-agents)).
+- Swift packages and Linux: the tests of a package run with `swift test` instead of `xcodebuild`, also on Linux ([recipes](docs/recipes.md#swift-packages-and-linux)).
 
 ![A survived mutant shown as a warning on line 2 of Price.swift in the Xcode editor](docs/images/xcode-warnings.png)
 
@@ -183,6 +177,7 @@ Muter is the better choice if you want a tool with a longer history, need UI tes
 |---|---|
 | [Getting started](docs/getting-started.md) | A first run, reading the report, closing a gap |
 | [Results](docs/results.md) | What each result means and what to do about it |
+| [Recipes](docs/recipes.md) | Which options to use for which task |
 | [Usage reference](docs/usage.md) | Every subcommand (`run`, `merge`, `init`, `accept`, `clean`, `list`, `show`, `apply`, `instrument`, and the experimental `test-scope` and `compare`) and all options, with a glossary; the keys of the config file |
 | [Limitations](docs/limitations.md) | What is not supported, what has not been verified yet, and known issues |
 | [Reports](docs/reports.md) | Result kinds, scores, report formats, warnings, gates and exit codes |

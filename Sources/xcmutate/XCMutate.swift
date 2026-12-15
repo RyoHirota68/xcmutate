@@ -919,6 +919,8 @@ struct Run: ParsableCommand {
             --destination 'id=<UDID>' --only-testing AppTests --shared-process
 
         Every option is described in \(Documentation.url)/usage.md
+
+        Which options to use for which task: \(Documentation.url)/recipes.md
         """)
 
     @OptionGroup(title: "What to mutate") var target: TargetOptions
