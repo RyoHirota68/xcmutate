@@ -52,6 +52,8 @@ Later on 2026-12-02 the app got a second file whose tests check little (17 mutan
 
 The baselines differ because the runners differ; the mutant phase is the part that the change affects.
 
+On 2026-12-15 the action ran on Linux from the branch of its pull request, in the same repository, in a job with `container: swift:6.3` on `ubuntu-latest`: it built the tool from the sources (no release had a Linux archive yet) and ran the package Shop with `swift test`, Killed 1, Survived 1, outputs `score=0.5000` and `undetected=1`. The same commit on `macos-latest` gave the same verdicts. A first attempt in the container failed in the first step (`check-inputs.sh: No such file or directory`): in a job with a container, the expressions `github.action_path` and `runner.temp` give paths outside the container, and the action now takes them from the environment. Without a container, on `ubuntu-latest` with its own Swift 6.4.3, the tool was built but `--runner swiftpm` stopped after the build (`no .xctestrun was found`); that runner is not supported yet. Downloading the Linux archive was checked in Docker only, with a stand-in for `curl`.
+
 Not tried on GitHub: `baseline-report` (and the nightly workflow that makes the baseline), `package-cache`, `select-tests: impact` on a simulator, and the example workflows as they are written. How the job summary and the warnings look in the browser was not looked at. For the rest, this is what was checked on a Mac:
 
 | | Checked | Not checked |
@@ -153,7 +155,7 @@ Ready-made workflows are in [`examples/workflows/`](../examples/workflows):
 
 #### On Linux
 
-On a Linux runner the action runs a Swift package's tests with `swift test` (`--runner swiftpm`, [usage.md](usage.md#running-the-tests-with-swift-test)). Give `package` and leave `scheme`, `destination` and `simulator-permissions` empty; the action stops with an error otherwise. The release's Linux executable starts only with the Swift runtime of the `swift:6.3` images ([install.md](install.md#on-linux)), so run the job in that container. The image has no `curl`, which the download needs:
+On a Linux runner the action runs a Swift package's tests with `swift test` (`--runner swiftpm`, [usage.md](usage.md#running-the-tests-with-swift-test)). Give `package` and leave `scheme`, `destination` and `simulator-permissions` empty; the action stops with an error otherwise. The release's Linux executable starts only with the Swift runtime of the `swift:6.3` images ([install.md](install.md#on-linux)), so run the job in that container (on `ubuntu-latest` without a container, with its Swift 6.4.3, `--runner swiftpm` stops after the build; [What has been verified](#what-has-been-verified)). The image has no `curl`, which the download needs:
 
 ```yaml
 jobs:
