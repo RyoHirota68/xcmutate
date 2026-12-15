@@ -5,10 +5,13 @@
 #   install.sh install  uses the cached executable, or downloads the release binary, or builds from the sources
 #
 # Environment: INPUT_VERSION ("" | "source" | <version>), ACTION_REF (the ref the action was called with),
-# ACTION_PATH (the checkout of the action), ACTION_REPOSITORY (<owner>/<name>), TOOL_DIR, GH_TOKEN (optional).
+# ACTION_PATH (the checkout of the action; default $GITHUB_ACTION_PATH), ACTION_REPOSITORY (<owner>/<name>), TOOL_DIR
+# (default $RUNNER_TEMP/xcmutate-tool), GH_TOKEN (optional).
 set -euo pipefail
 
 MODE="${1:-install}"
+ACTION_PATH="${ACTION_PATH:-${GITHUB_ACTION_PATH:?}}"
+TOOL_DIR="${TOOL_DIR:-${RUNNER_TEMP:?}/xcmutate-tool}"
 VERSION="${INPUT_VERSION:-}"
 VERSION="${VERSION#v}"                 # "v0.13.0" and "0.13.0" are the same version
 REF="${ACTION_REF:-}"
@@ -44,6 +47,7 @@ if [[ "$MODE" == "key" ]]; then
     key="release-$VERSION"
   fi
   echo "key=$key" >>"$GITHUB_OUTPUT"
+  echo "bin=$TOOL_DIR/bin" >>"$GITHUB_OUTPUT"   # the directory that the cache step keeps
   echo "xcmutate: $VERSION (cache key $key)"
   exit 0
 fi

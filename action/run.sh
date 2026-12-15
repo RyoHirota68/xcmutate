@@ -8,6 +8,8 @@
 set -uo pipefail
 
 REPORTS="${INPUT_REPORT_DIRECTORY:-mutation-report}"
+# The default work directory is under the runner's temporary directory, as the environment names it (inside a container, too)
+if [[ -z "${INPUT_WORK_DIR:-}" && -n "${RUNNER_TEMP:-}" ]]; then INPUT_WORK_DIR="$RUNNER_TEMP/xcmutate-work"; fi
 mkdir -p "$REPORTS"
 # Reports of an earlier run in the same directory (a self-hosted runner, a restored cache) must not be taken for
 # the reports of this one when this one fails before it writes any

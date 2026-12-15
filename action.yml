@@ -138,6 +138,8 @@ outputs:
 
 runs:
   using: composite
+  # Paths come from the environment ($GITHUB_ACTION_PATH, $RUNNER_TEMP), not from the expressions github.action_path
+  # and runner.temp: in a job with a container, the expressions give the runner's paths outside the container
   steps:
     - name: Check the inputs
       id: inputs
@@ -147,7 +149,7 @@ runs:
         INPUT_ARGS: ${{ inputs.args }}
         INPUT_DESTINATION: ${{ inputs.destination }}
         INPUT_SIMULATOR_PERMISSIONS: ${{ inputs.simulator-permissions }}
-      run: '"${{ github.action_path }}/action/check-inputs.sh"'
+      run: '"$GITHUB_ACTION_PATH/action/check-inputs.sh"'
 
     - name: Decide the version of xcmutate
       id: tool
@@ -155,14 +157,12 @@ runs:
       env:
         INPUT_VERSION: ${{ inputs.version }}
         ACTION_REF: ${{ github.action_ref }}
-        ACTION_PATH: ${{ github.action_path }}
-        TOOL_DIR: ${{ runner.temp }}/xcmutate-tool
-      run: '"$ACTION_PATH/action/install.sh" key'
+      run: '"$GITHUB_ACTION_PATH/action/install.sh" key'
 
     - name: Cache the tool
       uses: actions/cache@v6
       with:
-        path: ${{ runner.temp }}/xcmutate-tool/bin
+        path: ${{ steps.tool.outputs.bin }}
         key: xcmutate-tool-${{ runner.os }}-${{ runner.arch }}-${{ steps.tool.outputs.key }}
 
     - name: Install xcmutate
@@ -170,11 +170,9 @@ runs:
       env:
         INPUT_VERSION: ${{ inputs.version }}
         ACTION_REF: ${{ github.action_ref }}
-        ACTION_PATH: ${{ github.action_path }}
         ACTION_REPOSITORY: ${{ github.action_repository }}
-        TOOL_DIR: ${{ runner.temp }}/xcmutate-tool
         GH_TOKEN: ${{ inputs.token }}
-      run: '"$ACTION_PATH/action/install.sh" install'
+      run: '"$GITHUB_ACTION_PATH/action/install.sh" install'
 
     - name: Prepare the destination
       if: runner.os != 'Linux'
@@ -184,7 +182,7 @@ runs:
         INPUT_DESTINATION: ${{ inputs.destination }}
         DESTINATION_MODE: ${{ steps.inputs.outputs.destination-mode }}
         INPUT_SIMULATOR_PERMISSIONS: ${{ inputs.simulator-permissions }}
-      run: '"${{ github.action_path }}/action/destination.sh"'
+      run: '"$GITHUB_ACTION_PATH/action/destination.sh"'
 
     - name: Run xcmutate
       id: run
@@ -208,12 +206,12 @@ runs:
         INPUT_MAX_MUTANTS: ${{ inputs.max-mutants }}
         INPUT_TIME_LIMIT: ${{ inputs.time-limit }}
         INPUT_ARGS: ${{ inputs.args }}
-        INPUT_WORK_DIR: ${{ inputs.work-dir || format('{0}/xcmutate-work', runner.temp) }}
+        INPUT_WORK_DIR: ${{ inputs.work-dir }}
         INPUT_PACKAGE_CACHE: ${{ inputs.package-cache }}
         INPUT_REPORT_DIRECTORY: ${{ inputs.report-directory }}
         INPUT_ANNOTATIONS: ${{ inputs.annotations }}
         INPUT_PULL_REQUEST_COMMENT: ${{ inputs.pull-request-comment }}
-      run: '"${{ github.action_path }}/action/run.sh"'
+      run: '"$GITHUB_ACTION_PATH/action/run.sh"'
 
     - name: Upload the reports
       if: always() && inputs.artifact-name != ''
@@ -231,10 +229,10 @@ runs:
         EXIT_CODE: ${{ steps.run.outputs.exit-code }}
         GATES_REQUESTED: ${{ inputs.fail-under }}${{ inputs.fail-on-survived == 'true' && 'fail-on-survived' || '' }}${{ inputs.baseline-report }}${{ inputs.profile }}
         GH_TOKEN: ${{ inputs.token }}
-      run: '"${{ github.action_path }}/action/comment.sh"'
+      run: '"$GITHUB_ACTION_PATH/action/comment.sh"'
 
     - name: Result
       shell: bash
       env:
         EXIT_CODE: ${{ steps.run.outputs.exit-code }}
-      run: '"${{ github.action_path }}/action/result.sh"'
+      run: '"$GITHUB_ACTION_PATH/action/result.sh"'
