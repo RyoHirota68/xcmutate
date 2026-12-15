@@ -17,3 +17,7 @@ Nine pull requests in the public repository [xcmutate-action-test](https://githu
 Every macOS job on GitHub-hosted runners also shows a notice from GitHub about waiting times for macOS arm64 runners; it is not from the tool.
 
 [ci.md](ci.md) describes the action's inputs and the workflows in detail.
+
+### A pull request that changes only tests
+
+[Sample 11](https://github.com/RyoHirota68/xcmutate-action-test/pull/18) adds one test, `#expect(!isExpensive(100))`, and changes no production code. With [`test-only-pull-requests: compare`](ci.md#pull-requests-that-change-only-tests) the action runs `Shop/Sources/Shop/Price.swift` with the tests before and after the pull request: the boundary mutant of `isExpensive(_:)` (`>` → `>=`) is Survived before and Killed after, and the comment says "Detected now, not before: 1". The pull request targets the branch `sample11-base`, which adds only its workflow, so that the pull request changes nothing but the test. No release has the input yet, so its workflow uses the action from a commit of `main`.

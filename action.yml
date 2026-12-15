@@ -48,6 +48,13 @@ inputs:
       of "xcrun simctl privacy": camera, microphone, photos, location, contacts, calendar, …). On a simulator
       that was just created the system asks with a dialog over the app, and tests wait behind it whatever the mutant.
     default: ""
+  test-only-pull-requests:
+    description: >-
+      Experimental. "compare": in a pull request that changes only Swift tests, run the production files that
+      xcmutate test-scope chooses (or the input files) with the tests before and after the change, and add what
+      xcmutate compare finds to the report and the comment. Two runs instead of one; needs python3 and
+      actions/checkout with fetch-depth: 0. Empty: the usual run.
+    default: ""
   since:
     description: >-
       Only mutants on lines changed since this git ref. Empty: the base branch of the pull request (origin/<base>)
@@ -195,6 +202,7 @@ runs:
         INPUT_SCHEME: ${{ inputs.scheme }}
         INPUT_DESTINATION: ${{ steps.destination.outputs.destination }}
         DESTINATION_MODE: ${{ steps.inputs.outputs.destination-mode }}
+        INPUT_TEST_ONLY_PULL_REQUESTS: ${{ inputs.test-only-pull-requests }}
         INPUT_SINCE: ${{ inputs.since }}
         INPUT_FILES: ${{ inputs.files }}
         INPUT_SELECT_TESTS: ${{ inputs.select-tests }}

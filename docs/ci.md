@@ -101,6 +101,7 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `project` / `workspace` / `package` | Exactly one of them, relative to the repository root | none |
 | `scheme` | Scheme to build and test. Leave it empty on Linux ([below](#on-linux)) | required on macOS |
 | `destination` | `xcodebuild` destination. A simulator given as `platform=iOS Simulator,name=<device>` (optionally `,OS=<version>`) or `id=<UDID>` is looked up, booted and passed on as `id=<UDID>`. Empty: `platform=macOS`, or with `profile` the destination of the config file if it has one ([below](#profiles-and-the-destination)) | empty |
+| `test-only-pull-requests` | Experimental. `compare`: in a pull request that changes only Swift tests, run the production files with the tests before and after it and add the comparison to the report ([below](#pull-requests-that-change-only-tests)) | empty |
 | `since` | Git ref for the diff; `none` for whole files | the base branch in a pull request, otherwise nothing |
 | `files` | Swift files to mutate. On one line, separated by spaces; or one per line, and then a path may hold spaces. Shell patterns are expanded | all tracked Swift files outside test directories |
 | `select-tests` | `none`, `auto` or `reach` | `none` |
@@ -175,6 +176,29 @@ jobs:
 ```
 
 Without `curl`, or on a runner where the executable does not start (another Swift version or directory), the action builds the tool from the sources of its tag instead, which takes several minutes; with the input `version` set, the step fails. `select-tests: reach` and `shared-process` are macOS only. The `swift:6.3` image has no Python; the action then reads the outputs `score` and `undetected` with `swift`. It has no GitHub CLI either, so `pull-request-comment` gives a warning and posts nothing unless the job installs `gh`.
+
+#### Pull requests that change only tests
+
+A pull request that only adds or changes tests changes no production line, so the run of the action, which mutates the lines that the pull request changes, has nothing to mutate. With `test-only-pull-requests: compare` (experimental) the action uses [`test-scope` and `compare`](usage.md#pull-requests-that-change-only-tests-test-scope-and-compare-experimental) instead:
+
+```yaml
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: RyoHirota68/xcmutate@v<version>   # a release after 0.19.0
+        with:
+          package: Shop
+          scheme: Shop
+          destination: platform=macOS
+          test-only-pull-requests: compare
+          pull-request-comment: true
+```
+
+1. In a `pull_request` event it takes the files that the pull request changes since the merge base with the base branch. If every one of them is a Swift test file that `test-scope` recognizes, `test-scope` chooses the production files: the input `files` if given, else what it chooses (without an impact map, every file that a run of whole files would mutate below `package`; give `files` to keep the cost down).
+2. It runs those files twice, on every line (`since` is not applied): with the tests of the merge base, in a detached `git worktree` in the runner's temporary directory and without annotations or comment, and then with the tests of the pull request, as the usual run of the action, which gives the outputs, the annotations and the comment. Neither run applies the gates of the inputs (`fail-on-survived`, `fail-under`, `baseline-report`, `stop-when-gate-decided`): the pull request has no mutated line of its own, and a gate on whole files would fail it for gaps that it did not touch. Gates in a `profile` still apply. The progress files are `progress-before.jsonl` and `progress.jsonl` of the report directory; the action adds them to `.git/info/exclude` of the checkout, so that the reports are not taken for runs of uncommitted changes.
+3. `xcmutate compare` matches the two reports by stable key. The comment, the job summary and `mutation.md` get a section with the mutants detected now and not before, those detected before and not now, and those undetected in both (ten of each). Mutants without a conclusion (`skipped`, `unmatched`, `unavailable`, for example when the production sources differ) are counted, with their reasons in the log and in `comparison.json`. The artifact also holds `before.json`, the report of the first run.
+
+It costs two runs instead of one. Any other pull request (one that changes production code or files that are not Swift, or none), any other event, and `since: none` give the usual single run, with a line in the log that says why. So does a runner without `python3` (with a warning), which the step needs: the macOS runners and `ubuntu-latest` have it, the `swift` Docker images do not. When the first run or `compare` fails, a warning says so and the result of the second run stands. The comparison itself never changes the exit code. [examples.md](examples.md) links a pull request that shows it.
 
 ### Profiles and the destination
 
@@ -402,7 +426,7 @@ What the measurements in [speed.md](speed.md) say for an app whose unit tests ta
 
 ## This repository's CI
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds the tool and runs its unit tests (`swift build`, `swift test`) on a macOS runner. The unit tests need no simulator. [`.github/workflows/release.yml`](../.github/workflows/release.yml) builds the release archives for a tag ([install.md](install.md)); its job `linux-archive` builds the Linux archive with `scripts/make-linux-release.sh` in the `swift:6.3` container and runs the action's run step with it on [example 8](examples.md) (Killed 1, Survived 1 expected) before the release is published. `ci.yml` runs the same job on pull requests, without publishing anything. [`.github/workflows/smoke.yml`](../.github/workflows/smoke.yml), also started by hand, runs the action once on the smallest fixture package and compares the verdicts with the expected ones. Its purpose is to show whether a run works with the Xcode of the runner image. It has been run once and passed (above).
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds the tool and runs its unit tests (`swift build`, `swift test`) on a macOS runner. The unit tests need no simulator. [`.github/workflows/release.yml`](../.github/workflows/release.yml) builds the release archives for a tag ([install.md](install.md)); its job `linux-archive` builds the Linux archive with `scripts/make-linux-release.sh` in the `swift:6.3` container and runs the action's run step with it on [example 8](examples.md) (Killed 1, Survived 1 expected) before the release is published. `ci.yml` runs the same job on pull requests, without publishing anything. [`.github/workflows/test-only.yml`](../.github/workflows/test-only.yml) runs `scripts/verify-action-compare.sh` on a macOS runner for pull requests that change `action/run.sh` or `action/compare-tests.py` ([the input `test-only-pull-requests`](#pull-requests-that-change-only-tests)). [`.github/workflows/smoke.yml`](../.github/workflows/smoke.yml), also started by hand, runs the action once on the smallest fixture package and compares the verdicts with the expected ones. Its purpose is to show whether a run works with the Xcode of the runner image. It has been run once and passed (above).
 
 `ci.yml` runs on pushes to `main`, on pull requests, and when started by hand (`workflow_dispatch`): the "Run workflow" button on the Actions tab, or `gh workflow run ci.yml`. Pushes run it only in `RyoHirota68/xcmutate`, not in forks. `release.yml` starts when a tag `v<version>` is pushed. For `v0.13.0` it ran on 2026-11-24 on the standard image (Xcode 26.6): the unit tests, the universal archive and its checks, and the release, in 19 minutes. For `v0.14.0` on 2026-11-26 the same, in 19 minutes.
 

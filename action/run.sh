@@ -7,13 +7,30 @@
 # GITHUB_EVENT_NAME, GITHUB_BASE_REF.
 set -uo pipefail
 
+# test-only-pull-requests: compare. In a pull request, compare-tests.py decides whether the pull request changes only
+# tests; then it runs this script twice (tests before and after) and compares, otherwise once, as usual
+if [[ -n "${INPUT_TEST_ONLY_PULL_REQUESTS:-}" ]]; then
+  if [[ "$INPUT_TEST_ONLY_PULL_REQUESTS" != compare ]]; then
+    echo "::error::the input test-only-pull-requests is empty or compare, not \"$INPUT_TEST_ONLY_PULL_REQUESTS\"."
+    echo "exit-code=64" >>"$GITHUB_OUTPUT"
+    exit 0
+  fi
+  if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
+    if command -v python3 >/dev/null; then
+      exec python3 "$(dirname "$0")/compare-tests.py"
+    fi
+    echo "::warning::xcmutate: test-only-pull-requests: there is no python3 on this runner, which the comparison needs; one run as usual."
+  fi
+  unset INPUT_TEST_ONLY_PULL_REQUESTS
+fi
+
 REPORTS="${INPUT_REPORT_DIRECTORY:-mutation-report}"
 # The default work directory is under the runner's temporary directory, as the environment names it (inside a container, too)
 if [[ -z "${INPUT_WORK_DIR:-}" && -n "${RUNNER_TEMP:-}" ]]; then INPUT_WORK_DIR="$RUNNER_TEMP/xcmutate-work"; fi
 mkdir -p "$REPORTS"
 # Reports of an earlier run in the same directory (a self-hosted runner, a restored cache) must not be taken for
 # the reports of this one when this one fails before it writes any
-for old in mutation.json mutation.md mutation.html progress.jsonl comment.md; do
+for old in mutation.json mutation.md mutation.html progress.jsonl comment.md comparison.json before.json; do
   if [[ -e "$REPORTS/$old" ]]; then rm -f "${REPORTS:?}/$old"; fi
 done
 arguments=(run)
@@ -84,8 +101,9 @@ if [[ -n "${INPUT_TIME_LIMIT:-}" ]]; then arguments+=(--time-limit "$INPUT_TIME_
 if [[ -n "${INPUT_WORK_DIR:-}" ]]; then arguments+=(--work-dir "$INPUT_WORK_DIR"); fi
 if [[ -n "${INPUT_PACKAGE_CACHE:-}" && -d "${INPUT_PACKAGE_CACHE}" ]]; then arguments+=(--package-cache "$INPUT_PACKAGE_CACHE"); fi
 
-# The progress file is uploaded with the reports: for a job that was cancelled or timed out, it shows how far the run got
-arguments+=(--no-caffeinate --progress-file "$REPORTS/progress.jsonl" --reporter text --report "json:$REPORTS/mutation.json" --report "markdown:$REPORTS/mutation.md" --report "html:$REPORTS/mutation.html")
+# The progress file is uploaded with the reports: for a job that was cancelled or timed out, it shows how far the run got.
+# compare-tests.py names another file for the run with the tests before a change (XCMUTATE_COMPARISON_PROGRESS)
+arguments+=(--no-caffeinate --progress-file "${XCMUTATE_COMPARISON_PROGRESS:-$REPORTS/progress.jsonl}" --reporter text --report "json:$REPORTS/mutation.json" --report "markdown:$REPORTS/mutation.md" --report "html:$REPORTS/mutation.html")
 if [[ "${INPUT_ANNOTATIONS:-true}" == "true" ]]; then arguments+=(--report "github:-"); fi
 if [[ "${INPUT_PULL_REQUEST_COMMENT:-false}" == "true" ]]; then arguments+=(--report "comment:$REPORTS/comment.md"); fi
 

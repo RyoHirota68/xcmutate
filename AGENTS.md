@@ -75,6 +75,7 @@ swift test --filter StableKeyTests           # one suite
 ```bash
 scripts/verify-regressions.sh                 # 15 to 25 minutes, macOS
 scripts/verify-action.sh                      # 2 to 5 minutes, macOS: the GitHub Action's steps outside GitHub
+scripts/verify-action-compare.sh              # 2 to 4 minutes, macOS: the action's test-only-pull-requests: compare
 scripts/verify-init.sh                        # about 4 minutes: xcmutate init
 scripts/verify-time-limit.sh                  # 15 to 20 minutes
 scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process   # 5 to 10 minutes; Fixtures/SampleApp, 464 expectations
