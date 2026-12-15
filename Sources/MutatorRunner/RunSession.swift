@@ -85,6 +85,9 @@ public struct RunConfiguration: Sendable {
     /// first failing test. Only for one worker and one app-hosted unit-test target on an iOS simulator; a run that
     /// gives no clear answer there is made again under `xcodebuild`.
     public var launchDirectly = false
+    /// `--remove-crash-reports`: after the final baseline, move the crash reports that test hosts started by the tool
+    /// on a simulator wrote from `~/Library/Logs/DiagnosticReports` into the run's logs (`CrashReportCleanup`).
+    public var removeCrashReports = false
     /// `--reuse`: take over the Killed of an earlier run for mutants whose result cannot have changed (`Reuse`).
     public var reuse = false
     /// Destinations after the first (`--destination` given more than once). Workers beyond these are simulators
@@ -874,6 +877,7 @@ public final class RunSession {
             progress("--shared-process auto: \(choice.reason)")
         }
         // The tool's driver: for shared processes, or for `--launch-directly` (one process per mutant, started by the tool)
+        let cleanup = config.removeCrashReports ? CrashReportCleanup() : nil
         func prepareSetup(targets: [SharedProcess.Target]) throws -> SharedProcess.Setup {
             let units = try targets.map { target in
                 SharedProcess.Unit(target: target, driver: try SharedProcess.buildDriver(for: target, in: sessionsDirectory,
@@ -891,7 +895,7 @@ public final class RunSession {
                                                            derivedData: derivedData.path,
                                                            simulatorRuntimeRoots: xcode.simulatorUDID == nil ? [:] : SharedProcess.Placeholders.simulatorRuntimeRoots()),
                                        directLaunch: config.directLaunch && !developer.isEmpty, names: names,
-                                       confirmation: config.confirmKills)
+                                       confirmation: config.confirmKills, cleanup: cleanup)
         }
         var launchDirectly: RunDurations.LaunchDirectlyStatistics?
         if sharedChosen {
@@ -1098,6 +1102,12 @@ public final class RunSession {
                let hint = Self.controlShareHint(controlSeconds: executor.controlSeconds, mutantPhaseSeconds: durations.mutantPhaseSeconds ?? 0, sharedProcess: sharedSetup != nil) {
                 progress(hint)
             }
+        }
+
+        if let cleanup {
+            let summary = cleanup.finish(logs: logsDirectory)
+            durations.crashReportCleanup = summary
+            progress(summary)
         }
 
         // Where the time went: the parts that are as long as runs of the tests, and the rest

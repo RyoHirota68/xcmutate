@@ -289,6 +289,7 @@ public enum TextReport {
         // One line per thing (they were all on the line of the times)
         if let choice = d.sharedProcessChoice { out.append("  --shared-process auto: \(choice.reason)") }
         if let breakdown = d.breakdown { out.append("  " + breakdown.line) }
+        if let summary = d.crashReportCleanup { out.append("  " + summary) }
         let stopped = report.results.filter { $0.stoppedAtFirstFailure == true }.count
         if stopped > 0 { out.append("  stopped at the first failing test: \(stopped) Killed from runs of all selected tests that did not go on after that test") }
         if let shared = d.sharedProcess {

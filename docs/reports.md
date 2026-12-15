@@ -117,6 +117,8 @@ With `--shared-process`, an entry has these fields:
 
 With `--launch-directly` (experimental), `directLaunch: true` marks a result that came from the mutant's run in a process started by the tool; a result without it came from a run under `xcodebuild`. `durations.launchDirectly` has `driverSeconds` (compiling the driver), `validationSeconds` (the run without mutants that checked the tool's process against the baseline; with `--workers`, the sum of each worker's check), `runs` and `runSeconds` (the mutants' runs in such processes), `runsByWorker` (with `--workers`: those runs by worker number), `killed` and `survived` (those that gave the verdict), `fallbacks` (runs made again under `xcodebuild`, by reason: `no result`, `timeout`, `not activated`, `test count`, `unclear failure`), `directControls` (runs without mutants between mutants in such processes) and `unavailable` (why the option was not used, or why the tool stopped starting processes). The same numbers are printed in one line at the end of the mutant phase.
 
+With `--remove-crash-reports`, `durations.crashReportCleanup` is the sentence that the text report prints about the crash reports that were moved and left.
+
 `durations` has `mutantPhaseSeconds` (wall-clock time of the mutant phase), `workers`, and `sharedProcess` with these counters:
 
 | Field | Meaning |

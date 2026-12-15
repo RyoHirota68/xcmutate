@@ -16,6 +16,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 - `scripts/verify-ios-impact.sh` checks `--select-tests impact` on three iOS apps against runs of all tests; docs/speed.md has the results ([speed.md](docs/speed.md#--select-tests-impact-on-ios-apps)), and docs/limitations.md says what is still not verified.
 - Experimental input `test-only-pull-requests: compare` of the GitHub Action: in a pull request that changes only Swift tests, the action runs the production files that `test-scope` chooses with the tests before and after the change and adds what `compare` finds (detected now and not before, detected before and not now, undetected in both) to the report, the job summary and the pull-request comment. Two runs instead of one, without the gates of the inputs ([docs/ci.md](docs/ci.md#pull-requests-that-change-only-tests)).
 - When a test host started by the tool on a simulator ends without a result, `launch.txt` says why the simulator's log gave no line about its end: no process ID from the driver, a log that could not be read, or no matching line.
+- `run --remove-crash-reports` (off by default) moves the crash reports that the run's own test hosts wrote on a simulator from `~/Library/Logs/DiagnosticReports` into the run's logs, once every verdict is settled. Only hosts that the tool started itself (`--shared-process`, `--launch-directly`) are matched; reports of hosts that `xcodebuild` started stay ([usage.md](docs/usage.md)).
 
 ## [0.19.0] - 2026-12-14
 
