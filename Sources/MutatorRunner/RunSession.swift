@@ -84,8 +84,10 @@ public struct RunConfiguration: Sendable {
     /// runs in a new test process that the tool starts itself, with the mutant on from the start, and stops at its
     /// first failing test. Only for one worker and one app-hosted unit-test target on an iOS simulator; a run that
     /// gives no clear answer there is made again under `xcodebuild`.
-    public var removeCrashReports = false
     public var launchDirectly = false
+    /// `--remove-crash-reports`: after the final baseline, move the crash reports that test hosts started by the tool
+    /// on a simulator wrote from `~/Library/Logs/DiagnosticReports` into the run's logs (`CrashReportCleanup`).
+    public var removeCrashReports = false
     /// `--reuse`: take over the Killed of an earlier run for mutants whose result cannot have changed (`Reuse`).
     public var reuse = false
     /// Destinations after the first (`--destination` given more than once). Workers beyond these are simulators

@@ -232,8 +232,10 @@ public struct RunDurations: Codable, Sendable {
     public var sharedProcessChoice: SharedProcessChoice?
 
     /// `--launch-directly`: what preparing the tool's driver cost, and how the runs in processes started by the tool went.
-    public var crashReportCleanup: String?
     public var launchDirectly: LaunchDirectlyStatistics?
+
+    /// `--remove-crash-reports`: how many crash reports of the run's own test hosts were moved, and how many were left.
+    public var crashReportCleanup: String?
 
     public struct LaunchDirectlyStatistics: Codable, Sendable, Equatable {
         /// Compiling the driver once for the run.

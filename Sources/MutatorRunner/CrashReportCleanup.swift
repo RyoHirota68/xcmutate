@@ -1,6 +1,11 @@
 import Foundation
 
-/// Only driver launches provide a host PID. A launcher PID or a filename alone is insufficient.
+/// `--remove-crash-reports`: moves the crash reports that the run's own test hosts wrote out of the system's folder.
+///
+/// A report is moved only when it names the process ID that the tool's driver reported for a host the tool started,
+/// that host's bundle and simulator, and a launch and capture time inside that host's lifetime, and only one recorded
+/// host fits. A host started by `xcodebuild` reports no process ID to the tool, so its reports always stay, as does
+/// every report that cannot be matched this way. Called after the final baseline, when no verdict reads reports any more.
 final class CrashReportCleanup: @unchecked Sendable {
     struct Launch {
         let pid: Int32
@@ -34,7 +39,7 @@ final class CrashReportCleanup: @unchecked Sendable {
         if let start = hosts.map(\.start).min() {
             let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
             guard let files = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) else {
-                return "Crash reports: 0 removed, kept count unknown (directory unavailable)."
+                return "crash reports: \(directory.path) could not be read; none were moved (--remove-crash-reports)."
             }
             for file in files where file.pathExtension == "ips" {
                 guard let info = try? file.resourceValues(forKeys: keys), info.isRegularFile == true,
@@ -61,6 +66,10 @@ final class CrashReportCleanup: @unchecked Sendable {
                 } catch { continue }
             }
         }
-        return "Crash reports: \(removed) removed from DiagnosticReports, \(kept) matching bundle reports kept there. Removed reports are in logs/crash-reports."
+        guard !hosts.isEmpty else {
+            return "crash reports: no test host was started by the tool on a simulator, so none could be matched or moved (--remove-crash-reports)."
+        }
+        let left = kept == 0 ? "" : "; \(kept) of the same apps left there (not matched with certainty to a process of this run)"
+        return "crash reports: \(removed) moved from \(directory.path) to \(archive.path)\(left)."
     }
 }

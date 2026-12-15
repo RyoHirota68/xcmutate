@@ -21,8 +21,20 @@ import Testing
         try write("other-device.ips", pid: 42, device: "B")
         try write("old.ips", pid: 42, second: 19)
         let summary = cleanup.finish(directory: directory, logs: logs)
-        #expect(summary.contains("1 removed from DiagnosticReports, 4 matching"))
+        #expect(summary.hasPrefix("crash reports: 1 moved from "))
+        #expect(summary.hasSuffix("; 4 of the same apps left there (not matched with certainty to a process of this run)."))
         #expect(FileManager.default.fileExists(atPath: logs.appendingPathComponent("crash-reports/ours.ips").path))
         #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("ours.ips").path))
+    }
+}
+
+/// Without a host started by the tool nothing can be matched, and the summary says so instead of "0 moved".
+@Test func noReportMovesWithoutHostsStartedByTheTool() throws {
+    try withTemporaryDirectory { directory in
+        let header = Data("{\"bundleID\":\"example.app\"}\n{}".utf8)
+        try header.write(to: directory.appendingPathComponent("any.ips"))
+        let summary = CrashReportCleanup().finish(directory: directory, logs: directory.appendingPathComponent("logs"))
+        #expect(summary.contains("no test host was started by the tool"))
+        #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("any.ips").path))
     }
 }
