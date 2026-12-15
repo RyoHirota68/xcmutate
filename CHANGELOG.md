@@ -12,6 +12,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 - The GitHub Action runs on Linux runners: with `package` and without `scheme` and `destination`, it runs `swift test` (`--runner swiftpm`) and downloads the Linux archive, or builds the tool from source where the archive does not start ([docs/ci.md](docs/ci.md#on-linux)). The input `scheme` is no longer marked as required; on macOS the action stops with an error when it is empty.
 - The `text`, `xcode`, `github` and `comment` reports give a short next step for each Survived or NotReached mutant, and the pull-request comment links to the page that explains the results ([reports.md](docs/reports.md#the-next-step-for-a-gap)).
 - `--launch-directly` works with `--workers`: each worker checks the tool's process against the baseline on its own simulator, and a worker whose simulator does not take hosts started by the tool goes on under `xcodebuild` without stopping the others ([docs/usage.md](docs/usage.md#--launch-directly-experimental)). The JSON report counts the runs by worker in `durations.launchDirectly.runsByWorker`.
+- `scripts/verify-ios-impact.sh` checks `--select-tests impact` on three iOS apps against runs of all tests; docs/speed.md has the results ([speed.md](docs/speed.md#--select-tests-impact-on-ios-apps)), and docs/limitations.md says what is still not verified.
 
 ## [0.19.0] - 2026-12-14
 

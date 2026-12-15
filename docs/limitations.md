@@ -32,7 +32,7 @@ Distribution and CI:
 Options of 0.15.0:
 
 - `--confirm-kills restore` was checked on the fixture app on an iOS 27.2 simulator (464 of 464 expectations; 14 runs without mutants replaced, none fell back) and on one file of it with one process per mutant. On a large production app it was tried once, on 33 mutants: 9 of 12 runs without mutants replaced, the same verdicts as without it ([speed.md](speed.md#a-large-production-app)). It has not been tried with tests that use the keychain, App Groups or notifications heavily.
-- `--select-tests impact` was checked on a small Swift package on macOS (`scripts/verify-impact.sh`). It has not been tried on an iOS app, or with a map of a large app.
+- `--select-tests impact` was checked on a small Swift package on macOS (`scripts/verify-impact.sh`) and on three iOS apps on a simulator, the fixture app among them (`scripts/verify-ios-impact.sh`): the same verdicts as a run of all tests, with fewer tests in the baseline ([speed.md](speed.md#--select-tests-impact-on-ios-apps)). It has not been tried with the map of a large app.
 - `--stop-when-gate-decided` was checked on Swift packages on macOS and through the action's script, not on GitHub.
 
 Experimental commands:
