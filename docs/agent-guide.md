@@ -108,7 +108,7 @@ Then read `warnings`, `unevaluatedCount`, `interrupted` and `pendingCount` in `a
 | `workerDropped`, `runnerError` | Mutants could not be run. Report what the message says (often a system dialog on the simulator) |
 | `stateLeak`, `dependentTests` | A test leaves state behind, or needs another suite to run first. Results are valid; name the test in your report |
 | `testSelectionFallback`, `reachSelectionUnavailable`, `sharedProcessUnavailable`, `directLaunchUnavailable` | A faster mode was not used. The run was slower; the results are valid |
-| `sampled`, `timeLimit` | The report covers part of the mutants. Say how many were left out |
+| `sampled`, `timeLimit` | The report covers part of the mutants. Say how many were left out. After `timeLimit`, `--resume` can run the rest ("Other situations" below) |
 | `unknownKey` | A key given to `--only` no longer exists, because the code it names changed (step 6) |
 | `noReach` | No test runs any of the changed code (or the test process could not write its record). Every gap is `notReached`. Check that the tests you selected are the ones for this code |
 | `excludedChangedFile`, `skippedFile` | A changed product file was not mutated. Report it; do not treat the file as covered |
@@ -191,3 +191,14 @@ Report, in this order:
 7. What the score covers. It counts only the mutants that the tool makes. Some kinds of change are off by default, among them arithmetic operators (`+`, `-`, `*`, `/`), so a changed line without a mutant has not been shown to be tested. Name such lines if the change has them.
 
 Tell the user that `xcmutate clean` removes the tool's work directory. Do not run it yourself.
+
+## Other situations
+
+The steps above are the loop on a branch. For these, do as follows.
+
+- The run stopped before every mutant had a result: `--time-limit` was reached (a `timeLimit` warning, `pendingCount` above 0) or the run was interrupted (exit code 130). Run the same command again with `--resume`: only the mutants without a result run, and the report then covers all of them. A different `--time-limit`, or none, is allowed. The tool refuses to resume (exit code 2) when the sources or an option that decides results changed; then make a new run. Ask first if the rest will take more than 15 minutes.
+- The user asks for the whole repository, or for some files instead of a diff. Count first with `xcmutate list <files>`, naming only product files: `list` also makes mutants in test files that it is given. A run without `--since` and without file arguments mutates every Swift file that git knows, minus the tests; a run with file arguments mutates those files. Estimate the time as in step 2, tell the user the count and the estimate, and propose a run bounded by `--max-mutants <n>` (a sample chosen by the stable keys, the same in every run) or by `--time-limit <duration>`. Do not start it before the user agrees.
+- A Swift package on Linux, or one that `xcodebuild` cannot test: `--runner swiftpm`, as in step 1.
+- The user wants to read the results in a browser: add `--report html:"$OUT/mutation.html"` and give the user the path. The page loads its viewer from a CDN, so opening it needs network access.
+
+For other tasks, such as gates in CI, a GitHub Action or a run split across machines, point the user to https://github.com/RyoHirota68/xcmutate/blob/main/docs/recipes.md, which lists the options for each task. The rules above still apply to any option you take from it.

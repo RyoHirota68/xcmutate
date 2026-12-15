@@ -410,4 +410,5 @@ Once the team reads the warnings, the job can start to fail. Two steps:
 
 - If the run is slow: by default every mutant costs one launch of the tests (2.7 s per mutant in the run of section 2, about 5 to 8 s on a simulator). Adding `--shared-process` runs many mutants in one test process; the run of section 2 then takes about 6 s instead of about 24 s, with the same result. [speed.md](speed.md) says which options help for short and for long test suites.
 - For CI, [ci.md](ci.md) covers gates, exit codes, a GitHub Action and a plain shell script.
+- To find the options for a task: [recipes.md](recipes.md).
 - Everything else: [usage.md](usage.md) (all options), [reports.md](reports.md) (formats, warnings, exit codes), [configuration.md](configuration.md) (what is mutated), [operators.md](operators.md) (the changes the tool makes).

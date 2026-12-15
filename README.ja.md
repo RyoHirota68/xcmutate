@@ -115,7 +115,7 @@ xcmutate run --since origin/main --workspace App.xcworkspace --scheme App \
   --destination 'platform=iOS Simulator,name=iPhone 17 Pro' --only-testing AppTests
 ```
 
-複製には、git が無視するファイルは入りません。git が無視するファイル（`Pods`・手元の `.xcconfig`・生成した Xcode プロジェクトなど）がビルドに要る場合は、`--prepare` で複製の中に作ります。たとえば `--prepare 'xcodegen generate'` です（[docs/usage.md](docs/usage.md#when-the-build-cannot-find-a-file)）。
+git が無視するファイルがビルドに要る場合、実行を速くしたい場合、CI でゲートを使う場合など、ほかの用途に使うオプションは [docs/recipes.md](docs/recipes.md) にあります。
 
 [docs/getting-started.md](docs/getting-started.md) では、パッケージの例を1つずつ追い、続けてもう少し大きなパッケージとシミュレータ上のアプリを扱います。
 
@@ -141,16 +141,10 @@ xcmutate agent-guide --install
 
 ## ほかにできること
 
-- テキスト・Markdown・HTML・JSON のレポートと、Xcode と GitHub Actions でのソースの該当行への警告（[docs/reports.md](docs/reports.md)）。
-- 終了コードで判定する CI 向けのゲートと、GitHub Action（[docs/ci.md](docs/ci.md)）。次の実行は、変更した行のミュータントのスコアが 80% を下回ると、終了コード 4 で失敗します。
-  ```bash
-  xcmutate run --since origin/main --package . --scheme Shop --destination 'platform=macOS' --fail-under 80
-  ```
-  `--baseline-report <main ブランチのレポート>` を付けると、main ブランチに無かった抜けがあるときだけ失敗します。
-- テストが実行しているのに、どの書き換えにも気づかない関数の一覧（pseudo-tested）。テキスト・Markdown・JSON のレポートに出ます（[docs/reports.md](docs/reports.md#declarations-with-survivors)）。
-- `xcmutate show <キー>` でミュータントを差分として表示し、`xcmutate apply <キー>` で手元のファイルに書き込みます。新しく書いたテストが、そのミュータントで本当に落ちるかを Xcode で確かめられます（[docs/usage.md](docs/usage.md#show-and-apply)）。
-- `--runner swiftpm` で、Swift パッケージのテストを `xcodebuild` ではなく `swift test` で実行します。Linux でも使えます（[docs/usage.md](docs/usage.md#running-the-tests-with-swift-test)）。
-- CI で時間のかかる実行のために、`run --shard k/n` でミュータントを複数のジョブに分け、`xcmutate merge` でそれぞれのレポートをまとめてゲートを判定します。GitHub Action は、プルリクエストに付けた 1 つのコメントを実行のたびに書き換えられます（[docs/ci.md](docs/ci.md)）。
+- レポート: テキスト・Markdown・HTML・JSON のレポート、Xcode と GitHub Actions でのソースの該当行への警告、テストが実行しているのにどの書き換えにも気づかない関数の一覧（[recipes](docs/recipes.md#reading-and-acting-on-the-results)、[docs/reports.md](docs/reports.md)）。
+- CI のゲート: スコアがしきい値を下回ったとき、または新しい抜けがあるときだけ失敗する終了コード、GitHub Action、長い実行の複数のジョブへの分割（[recipes](docs/recipes.md#ci)、[docs/ci.md](docs/ci.md)）。
+- エージェントとの流れ: コーディングエージェント向けの手順と、エージェントが読むためのレポート（[上の節](#コーディングエージェントに抜けを埋めさせる)、[recipes](docs/recipes.md#coding-agents)）。
+- Swift パッケージと Linux: パッケージのテストを `xcodebuild` ではなく `swift test` で実行します。Linux でも使えます（[recipes](docs/recipes.md#swift-packages-and-linux)）。
 
 ![Xcode のエディタで、Price.swift の 2 行目に生き残ったミュータントが警告として表示されている](docs/images/xcode-warnings.png)
 
@@ -185,6 +179,7 @@ Swift のミューテーションテストツールとしては [Muter](https://
 |---|---|
 | [Getting started](docs/getting-started.md) | 最初の実行、レポートの読み方、抜けの埋め方 |
 | [Results](docs/results.md) | 結果それぞれの意味と、それぞれにすること |
+| [Recipes](docs/recipes.md) | やりたいことごとに使うオプション |
 | [Usage reference](docs/usage.md) | すべてのサブコマンド（`run`・`merge`・`init`・`accept`・`clean`・`list`・`show`・`apply`・`instrument`、試験的な `test-scope`・`compare`）とすべてのオプション、用語集、設定ファイルの項目 |
 | [Limitations](docs/limitations.md) | 対応していないこと、まだ確認できていないこと、既知の問題 |
 | [Reports](docs/reports.md) | 結果の種類、スコア、レポートの形式、警告、ゲートと終了コード |
