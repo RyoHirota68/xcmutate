@@ -1083,8 +1083,10 @@ enum SharedProcess {
     static func exitDiagnostic(launch: String, started: Date?, lookup: (String, Int, Int) -> [String]?)
         -> (record: String, note: String) {
         let lines = launch.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let command = lines.firstIndex(of: "command:"),
-              let device = lines.dropFirst(command + 1).prefix(while: { !$0.isEmpty }).first(where: { UUID(uuidString: $0) != nil })
+        let command = lines.firstIndex(of: "command:").map { Array(lines.dropFirst($0 + 1).prefix(while: { !$0.isEmpty })) } ?? []
+        // A host started on the Mac itself has no simulator log to ask
+        guard command.contains("simctl") else { return ("", "") }
+        guard let device = command.first(where: { UUID(uuidString: $0) != nil })
         else { return ("  simulator exit lookup skipped: no simulator ID in command\n", "") }
         guard let line = lines.last(where: { $0.hasPrefix("driver: started in process ") }),
               let pid = line.split(separator: " ").last.flatMap({ Int($0) }), pid > 0

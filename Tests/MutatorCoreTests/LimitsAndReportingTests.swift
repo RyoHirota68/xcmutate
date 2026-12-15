@@ -382,7 +382,13 @@ struct LimitsAndReportingTests {
             }.record
         }
         #expect(skipped(command, now).contains("no driver PID"))
-        #expect(skipped("command:\n  host\n\n" + device, now).contains("no simulator ID"))
+        #expect(skipped("command:\n  /usr/bin/xcrun\n  simctl\n  launch\n\n" + device, now).contains("no simulator ID"))
+        // A host on the Mac: nothing to look up and nothing to say
+        let mac = SharedProcess.exitDiagnostic(launch: "command:\n  /tmp/Host\n\n  driver: started in process 42\n", started: now) { _, _, _ in
+            Issue.record("unexpected log lookup")
+            return nil
+        }
+        #expect(mac.record.isEmpty && mac.note.isEmpty)
         #expect(skipped(launch, nil).contains("missing launch timestamp"))
         let failed = SharedProcess.exitDiagnostic(launch: launch, started: now) { _, _, _ in nil }
         #expect(failed.record.contains("failed for process 42"))
