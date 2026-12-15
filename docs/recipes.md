@@ -53,6 +53,7 @@ Without `--report`, the files go to `<work-dir>/report/`; the run prints the wor
 | examine a sample when there are too many mutants | `--max-mutants 200` | [ci.md](ci.md#keeping-a-run-inside-a-time-budget) |
 | continue a run that stopped | `--resume` | [usage.md](usage.md#interrupting-and-resuming) |
 | remove the work directory of a repository | `xcmutate clean` | [usage.md](usage.md#clean) |
+| keep the crash reports of mutants that crash the app out of `~/Library/Logs/DiagnosticReports` | `--shared-process --remove-crash-reports` (only processes that the tool started) | [usage.md](usage.md#options) |
 
 ## CI
 
