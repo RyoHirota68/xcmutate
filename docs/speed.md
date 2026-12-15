@@ -361,17 +361,16 @@ Measured and found to make no difference, so that you do not have to try:
 | Keeping file modification times so that an unchanged instrumented file is not recompiled | It is recompiled all the same; on a large app a build with nothing changed still took about half a minute |
 | `--select-tests reach` without `--shared-process`, for mutants that one test reaches | Not narrowed: one baseline cannot tell them from code that runs once per process. On the load fixture, where one test reaches every mutant, each mutant then costs a run of all tests and a run of all tests without mutants |
 
-### Checking impact selection on iOS
+## `--select-tests impact` on iOS apps
 
-Run the [iOS impact workflow](../.github/workflows/verify-ios-impact.yml) to compare the same changed lines with all tests and with an impact map. App adds an unrelated test suite and avoids evaluating the cart at launch. Bench uses the benchmark checkout. Each run has a fresh work directory on the same simulator. The summary shows baseline test counts, wall time, map size and median warm read and JSON decode time in Python (25 reads). The last number excludes Swift selection logic. A single pair of runs in fixed order is a smoke test, not a speed estimate for other apps.
+`scripts/verify-ios-impact.sh` (run on GitHub by `.github/workflows/verify-ios-impact.yml`) checks `--select-tests impact` on three iOS apps: the fixture app (`Fixtures/SampleApp`, without its UI tests) and two apps of the test repository (App and Bench, the app of the Muter benchmark). For each app it writes a map with a nightly-style run (`--select-tests reach --shared-process`), commits a change that keeps the behavior (an integer boundary written another way), and runs the changed lines twice: against all tests, and with `--select-tests impact`. It fails when impact falls back to the whole selection, does not narrow the tests of the baseline, chooses other suites than the map has for the changed file, or gives a verdict that differs from the run of all tests for any stable key. In App, the script takes the cart out of the code that runs at launch and adds a suite that does not run it; otherwise every suite runs the file and there is nothing to narrow.
 
-[One run on GitHub](https://github.com/RyoHirota68/xcmutate/actions/runs/49324374588) with the
-same simulator for all three phases per project (map, all tests, impact) gave these results.
+[One run on GitHub](https://github.com/RyoHirota68/xcmutate/actions/runs/49436898789) (`macos-26` arm64 runner, one simulator for all runs, each run with a new work directory):
 
-| App | Baseline tests, all → impact | Wall time, all → impact | Matching verdicts | Map bytes | Warm read and decode |
-|---|---|---|---|---:|---:|
-| App | 3 → 2 | 113 → 161 s | 2 of 2 | 269 | 0.014 ms |
-| Bench | 30 → 5 | 202 → 168 s | 8 of 8 | 739 | 0.019 ms |
+| App | Mutants (same verdict with impact) | Tests in the baseline, all → impact | Time of the run, all → impact | Map |
+|---|---|---|---|---|
+| Fixture app | 1 of 1 | 109 → 7 | 150 s → 120 s | 1,162 bytes, 2 files, 20 suites |
+| App | 2 of 2 | 3 → 2 | 84 s → 95 s | 265 bytes, 1 file, 2 suites |
+| Bench | 8 of 8 | 30 → 5 | 171 s → 164 s | 703 bytes, 6 files, 5 suites |
 
-Bench saved 34 seconds. App took 48 seconds longer despite running one fewer test.
-The timings exclude building the nightly map. Neither workload measures a large app.
+The times are of one pair of runs per app, made in a fixed order, and include the build, which took most of each run. An earlier run of the same check (App and Bench only) gave 113 s → 161 s for App and 202 s → 168 s for Bench, so differences of this size are within what two runs of the same mode vary. On these apps, the shorter baseline did not shorten the run by a measurable amount. The saving grows with the time of the tests that impact leaves out, which these apps do not have. The maps are small, and reading one is not a measurable part of the run; how large the map of a large app is, and how long it takes to read, has not been measured. In the fixture app, `FeatureA/Validator.swift` and its namesake in SampleKit (`FeatureB/Validator.swift`) have separate entries under their own paths.
