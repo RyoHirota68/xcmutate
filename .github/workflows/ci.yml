@@ -31,6 +31,8 @@ concurrency:
 
 jobs:
   linux-archive:
+    # The Linux release archive, built and run with the action's run step on example 8, as release.yml does before
+    # it publishes a release
     permissions:
       contents: read
     runs-on: ubuntu-latest

@@ -6,11 +6,13 @@ How a version of xcmutate is published. The maintainer does this; contributors o
 A release is a version tag `v<x.y.z>` on `main`. The tag starts the `Release` workflow
 (`.github/workflows/release.yml`), which checks that the tag is the version of the sources, runs the unit tests, builds
 the universal archive with `scripts/make-release.sh`, and attaches five files to a GitHub release:
-`xcmutate-<version>-macos-universal.tar.gz`, `xcmutate-<version>-linux-x86_64.tar.gz`, their `.sha256` files and the Homebrew formula `xcmutate.rb`.
+`xcmutate-<version>-macos-universal.tar.gz`, `xcmutate-<version>-linux-x86_64.tar.gz`, their `.sha256` files and
+the Homebrew formula `xcmutate.rb`. It takes about 15 to 20 minutes.
 
-The Linux job runs `scripts/make-linux-release.sh linux-example` in `swift:6.3` with the pinned checkout of
-[example 8](../examples.md) in linux-example. It checks the unpacked binary against Shop (one Killed, one Survived).
-The publishing job requires this check. The PR job exercises the same script without uploading release assets.
+Before that, the job `linux-archive` builds the Linux archive with `scripts/make-linux-release.sh` in the `swift:6.3`
+container, unpacks it and runs the action's run step with it on the package Shop of [example 8](../examples.md) (a
+checkout pinned by commit): Killed 1 and Survived 1, or the release is not published. `ci.yml` runs the same job on
+every pull request, without uploading anything. The script runs only on Linux x86_64.
 
 ## Steps
 
@@ -35,7 +37,8 @@ The publishing job requires this check. The PR job exercises the same script wit
    A tag that exists is never moved: the action and Homebrew download the archive of a tag, and a moved tag breaks
    them. If something is wrong after the tag, make the next patch version.
 4. **The workflow.** `gh run list --limit 3`, `gh run watch <id>`. Then `gh release view v<version>`: the five files.
-   Download them and compare: `shasum -a 256 -c xcmutate-<version>-macos-universal.tar.gz.sha256 xcmutate-<version>-linux-x86_64.tar.gz.sha256`. If the workflow
+   Download them and compare: `shasum -a 256 -c xcmutate-<version>-macos-universal.tar.gz.sha256` and the same for
+   `xcmutate-<version>-linux-x86_64.tar.gz.sha256`. If the workflow
    fails, stop and find out why; do not move the tag.
 5. **The tap** (`RyoHirota68/homebrew-tap`). With the repository variable `HOMEBREW_TAP` and the secret
    `HOMEBREW_TAP_TOKEN` set, the workflow commits the formula itself. Otherwise put the `xcmutate.rb` of the release

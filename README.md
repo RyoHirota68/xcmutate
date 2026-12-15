@@ -56,7 +56,7 @@ brew install RyoHirota68/tap/xcmutate
 ### What you need
 
 - macOS with Xcode, the full application. The Command Line Tools alone are not enough. Runs were verified with Xcode 27.2 and Xcode 26.6; older versions have not been tried.
-- Or, for a Swift package only: Linux with a Swift 6.3 toolchain. Build the tool from source there ([docs/install.md](docs/install.md#on-linux)) and run with `--runner swiftpm`.
+- Or, for a Swift package only: Linux with a Swift 6.3 toolchain. Build the tool from source there, or in the `swift:6.3` Docker image on x86_64 take the release archive ([docs/install.md](docs/install.md#on-linux)), and run with `--runner swiftpm`.
 - The project in a git repository.
 - An Xcode project, workspace or Swift package whose tests `xcodebuild` can run, or a Swift package whose tests `swift test` can run (`--runner swiftpm`), with XCTest or Swift Testing.
 - Tests on macOS or on an iOS simulator. UI tests are not supported. Physical devices, watchOS, tvOS and visionOS have not been tried.

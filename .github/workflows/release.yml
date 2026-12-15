@@ -53,7 +53,7 @@ jobs:
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: bash scripts/make-linux-release.sh linux-example
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-release
           path: .build/linux-release/*
@@ -94,7 +94,7 @@ jobs:
       - name: Build and check the archive
         run: scripts/make-release.sh
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: linux-release
           path: .build/release-artifacts

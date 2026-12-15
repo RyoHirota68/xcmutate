@@ -6,7 +6,7 @@
 #
 # Environment: COMMENT_FILE (the comment report), EXIT_CODE (of the tool), GATES_REQUESTED (not empty when the run had a
 # gate: an input fail-under, fail-on-survived or baseline-report, or a profile, whose gates the action does not see), GH_TOKEN, and GitHub's GITHUB_EVENT_NAME,
-# GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_RUN_ID.
+# GITHUB_REF, GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_RUN_ID.
 set -uo pipefail
 MARKER='<!-- xcmutate: pull request comment -->'
 
@@ -14,7 +14,16 @@ if [[ "${GITHUB_EVENT_NAME:-}" != pull_request* ]]; then
   echo "xcmutate: pull-request-comment: the event is ${GITHUB_EVENT_NAME:-unknown}, not a pull request; no comment."
   exit 0
 fi
-number=$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pull_request"]["number"])' "${GITHUB_EVENT_PATH:-}" 2>/dev/null)
+if ! command -v gh >/dev/null; then
+  echo "::warning::xcmutate: pull-request-comment: the GitHub CLI (gh) is not installed on this runner; no comment."
+  exit 0
+fi
+# The ref of a pull_request event is refs/pull/<number>/merge; the event file says it too
+number=""
+if [[ "${GITHUB_REF:-}" =~ ^refs/pull/([0-9]+)/ ]]; then number="${BASH_REMATCH[1]}"; fi
+if [[ -z "$number" && -x /usr/bin/python3 ]]; then
+  number=$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pull_request"]["number"])' "${GITHUB_EVENT_PATH:-}" 2>/dev/null)
+fi
 if [[ -z "$number" ]]; then
   echo "::warning::xcmutate: pull-request-comment: the number of the pull request is not in the event; no comment."
   exit 0

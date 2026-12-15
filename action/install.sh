@@ -21,6 +21,7 @@ if [[ -z "$VERSION" ]]; then
   if [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then VERSION="${REF#v}"; else VERSION="source"; fi
 fi
 
+# The release archive of this platform, and the commands that differ on Linux
 platform=macos-universal
 swift_command=(xcrun swift)
 checksum=(shasum -a 256)
@@ -37,7 +38,8 @@ source_hash() {
 
 if [[ "$MODE" == "key" ]]; then
   if [[ "$VERSION" == "source" ]]; then
-    key="source-$(source_hash)-$("${swift_command[@]}" --version 2>/dev/null | "${checksum[@]}" | cut -c1-8)"
+    # No Swift on the runner is said by the install step (require_swift), not here
+    key="source-$(source_hash)-$({ "${swift_command[@]}" --version 2>/dev/null || true; } | "${checksum[@]}" | cut -c1-8)"
   else
     key="release-$VERSION"
   fi
@@ -53,18 +55,17 @@ mkdir -p "$BIN"
 # error of the package manager names the tools version and not what to do about it.
 require_swift() {
   local version major minor
-  version="$("${swift_command[@]}" --version 2>/dev/null | sed -n 's/.*Swift version \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)"
-  if [[ "$platform" == linux-* && -z "$version" ]]; then
-    echo "::error::Install a Swift 6.3 or later toolchain on the Linux runner."
-    exit 2
-  fi
+  version="$({ "${swift_command[@]}" --version 2>/dev/null || true; } | sed -n 's/.*Swift version \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)"
   major="${version%%.*}"; minor="${version#*.}"
+  if [[ "$platform" == linux-* ]]; then
+    if [[ -z "$version" ]] || (( major < 6 || (major == 6 && minor < 3) )); then
+      echo "::error::xcmutate: building the tool from its sources needs Swift 6.3 or newer (swift --version: ${version:-no Swift toolchain}). Run the job in a container such as swift:6.3, or install a Swift toolchain before this step."
+      exit 2
+    fi
+    return
+  fi
   if [[ -z "$version" ]]; then
     echo "::error::xcmutate: no Swift toolchain was found on this runner (xcrun swift --version). Building the tool from its sources needs Swift 6.3 or newer (checked with Xcode 26.6 and 27.2); name a release with the input \"version\" to download the binary instead."
-    exit 2
-  fi
-  if [[ "$platform" == linux-* ]] && (( major < 6 || (major == 6 && minor < 3) )); then
-    echo "::error::Building xcmutate on Linux needs Swift 6.3 or later (found $version)."
     exit 2
   fi
   if (( major < 6 || (major == 6 && minor < 3) )); then
@@ -88,11 +89,21 @@ download_release() {
   local auth=()
   # A private repository serves release assets only to an authenticated request
   if [[ -n "${GH_TOKEN:-}" ]]; then auth=(-H "Authorization: Bearer $GH_TOKEN"); fi
+  if ! command -v curl >/dev/null; then
+    echo "xcmutate: curl is not installed on this runner, so the release cannot be downloaded (the swift Docker images have no curl)" >&2
+    return 1
+  fi
   echo "xcmutate: downloading $base/$name"
   curl -fsSL --retry 3 ${auth[@]+"${auth[@]}"} -o "$temp/$name" "$base/$name" || return 1
   curl -fsSL --retry 3 ${auth[@]+"${auth[@]}"} -o "$temp/$name.sha256" "$base/$name.sha256" || return 1
   (cd "$temp" && "${checksum[@]}" -c "$name.sha256") || { echo "xcmutate: the checksum of $name does not match" >&2; return 1; }
   tar -xzf "$temp/$name" -C "$temp" || return 1
+  # The Linux executable is linked to the Swift runtime of the swift:6.3 images (/usr/lib/swift/linux); on a runner
+  # without it the executable does not start, and the sources are built instead
+  if ! "$temp/xcmutate-$VERSION-$platform/xcmutate" --version >/dev/null; then
+    echo "xcmutate: the executable of $name does not start on this runner" >&2
+    return 1
+  fi
   cp "$temp/xcmutate-$VERSION-$platform/xcmutate" "$BIN/xcmutate" || return 1
   rm -rf "$temp"
 }
@@ -111,10 +122,10 @@ elif [[ "$VERSION" == "source" ]]; then
   build_from_source
 elif ! download_release; then
   if [[ "$NAMED" == 1 ]]; then
-    echo "::error::xcmutate $VERSION could not be downloaded from the releases of $ACTION_REPOSITORY. The input \"version\" names a release (with or without a leading v); leave it empty to use the version of the action's own ref, or set it to \"source\" to build the action's sources."
+    echo "::error::xcmutate $VERSION could not be downloaded from the releases of $ACTION_REPOSITORY, or it does not start on this runner (the messages above say which). The input \"version\" names a release (with or without a leading v); leave it empty to use the version of the action's own ref, or set it to \"source\" to build the action's sources."
     exit 1
   fi
-  echo "::notice::xcmutate $VERSION could not be downloaded as a release binary; building from the sources of the action's ref ($REF) instead."
+  echo "::notice::xcmutate $VERSION could not be downloaded as a release binary, or it does not start on this runner; building from the sources of the action's ref ($REF) instead."
   build_from_source
 fi
 

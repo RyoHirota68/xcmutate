@@ -27,12 +27,17 @@ if [[ "$containers" != 1 ]]; then
 fi
 if [[ "$(uname -s)" == Linux ]]; then
   if [[ -z "${INPUT_PACKAGE:-}" || -n "${INPUT_SCHEME:-}${INPUT_DESTINATION:-}" ]]; then
-    echo "::error::On Linux give a package without a scheme or destination."
+    echo "::error::on Linux the action runs a Swift package with swift test: give the input package, and no scheme or destination."
     echo "exit-code=64" >>"$GITHUB_OUTPUT"
     exit 0
   fi
   arguments+=(--runner swiftpm)
 else
+  if [[ -z "${INPUT_SCHEME:-}" ]]; then
+    echo "::error::give the input scheme: on macOS the tests are built and run by xcodebuild."
+    echo "exit-code=64" >>"$GITHUB_OUTPUT"
+    exit 0
+  fi
   arguments+=(--scheme "$INPUT_SCHEME")
   # Where the destination comes from (check-inputs.sh): the input; --destination in args (nothing to add); the config
   # file, with platform=macOS as a default that the tool uses only when the file has none; or platform=macOS
@@ -124,17 +129,18 @@ if [[ -f "$REPORTS/mutation.md" && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then cat "$
   if [[ -f "$REPORTS/mutation.json" ]]; then
     echo "report=$REPORTS/mutation.json"
     if [[ ! -x /usr/bin/python3 && "$(uname -s)" == Linux ]]; then
-      swift - "$REPORTS/mutation.json" <<'SWIFT' || exit 1
+      # The swift images have no Python
+      swift - "$REPORTS/mutation.json" <<'SWIFT' || true
 import Foundation
 struct Report: Decodable {
     struct Result: Decodable { let status: String }
     let score: Double?
-    let results: [Result]
+    let results: [Result]?
 }
 let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments.last!))
 let report = try JSONDecoder().decode(Report.self, from: data)
 print("score=" + (report.score.map { String(format: "%.4f", $0) } ?? ""))
-print("undetected=" + String(report.results.filter { ["Survived", "NotReached"].contains($0.status) }.count))
+print("undetected=" + String((report.results ?? []).filter { ["Survived", "NotReached"].contains($0.status) }.count))
 SWIFT
     else
       /usr/bin/python3 - "$REPORTS/mutation.json" <<'PY' || true
