@@ -8,6 +8,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Added
 
+- The HTML report shows the stable key of the selected mutant with a **Copy key** button, for `accept`, `show` and `--only`. When the browser does not allow the clipboard for a file opened from disk, the button selects the whole key to copy by hand ([docs/reports.md](docs/reports.md#finding-the-stable-key-of-a-mutant)).
 - docs/recipes.md lists the options for each task: a first run, reading the results, speed, long runs, CI, large apps, Swift packages and Linux, coding agents. The README, getting-started and `run --help` link it, and the README's "What else it does" is now a short list of links. `xcmutate agent-guide` adds what to do after a run stopped at its time limit, when the user asks for the whole repository, and for an HTML report ([docs/recipes.md](docs/recipes.md)).
 - Releases carry a Linux archive, `xcmutate-<version>-linux-x86_64.tar.gz` with its `.sha256`, built in the `swift:6.3` Docker image and checked on example 8 before the release is published. It starts with the Swift runtime of that image ([docs/install.md](docs/install.md#on-linux)).
 - The GitHub Action runs on Linux runners: with `package` and without `scheme` and `destination`, it runs `swift test` (`--runner swiftpm`) and downloads the Linux archive, or builds the tool from source where the archive does not start ([docs/ci.md](docs/ci.md#on-linux)). The input `scheme` is no longer marked as required; on macOS the action stops with an error when it is empty.
