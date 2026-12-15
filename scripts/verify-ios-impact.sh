@@ -123,10 +123,9 @@ counts = [r["baseline"]["testCount"] for r in (full, impact)]
 assert 0 < counts[1] < counts[0], counts
 m = json.loads(path("map.json").read_bytes())
 assert changed in m["files"], (changed, sorted(m["files"]))
-# SampleApp: the namesake in SampleKit has an entry of its own under its own path
+# SampleApp: the namesake in SampleKit has an entry of its own under its own path (the same suite tests both)
 if app == "SampleApp":
-    namesake = "Packages/SampleKit/Sources/SampleKit/FeatureB/Validator.swift"
-    assert namesake in m["files"] and m["files"][namesake] != m["files"][changed], sorted(m["files"].items())
+    assert "Packages/SampleKit/Sources/SampleKit/FeatureB/Validator.swift" in m["files"], sorted(m["files"])
 assert sorted(m["files"][changed]) == sorted(selection["onlyTesting"]), (m["files"][changed], selection["onlyTesting"])
 times = [int(path(label + ".seconds").read_text()) for label in ("all", "impact")]
 killed = sum(1 for _, s in a if s == "Killed")
