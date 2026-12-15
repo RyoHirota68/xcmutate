@@ -25,7 +25,9 @@ apps=("$@")
 [[ ${#apps[@]} -gt 0 ]] || apps=(SampleApp App Bench)
 xcodegen="${XCODEGEN:-$(command -v xcodegen || true)}"
 out="$(mktemp -d)"
-device="$(xcrun simctl list runtimes available -j | /usr/bin/python3 -c '
+# Read the list first: python stops reading at the first match, which would end simctl with SIGPIPE under pipefail
+runtimes_json="$(xcrun simctl list runtimes available -j)"
+device="$(/usr/bin/python3 -c '
 import json,re,sys
 # The newest iOS runtime that is not one for a single device model (named like iOS-27-2-iPhone19-4), and its first iPhone
 runtimes=[r for r in json.load(sys.stdin)["runtimes"] if r.get("platform")=="iOS" and re.fullmatch(r".*\.iOS-[0-9]+(-[0-9]+)*",r["identifier"])]
@@ -34,7 +36,7 @@ for runtime in sorted(runtimes,key=lambda r:tuple(map(int,r["version"].split("."
         if d.get("productFamily")=="iPhone":
             print(d["identifier"], runtime["identifier"])
             sys.exit()
-sys.exit("no iPhone runtime")')"
+sys.exit("no iPhone runtime")' <<<"$runtimes_json")"
 udid="$(xcrun simctl create "xcmutate-verify-ios-impact-$$" "${device% *}" "${device#* }")"
 trap 'xcrun simctl delete "$udid" || true; rm -rf "$out"' EXIT
 xcrun simctl boot "$udid"
