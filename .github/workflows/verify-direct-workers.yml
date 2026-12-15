@@ -1,0 +1,34 @@
+name: Compare direct simulator workers
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/verify-direct-workers.yml'
+      - 'scripts/verify-direct-workers.sh'
+
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: ${{ vars.CI_RUNNER || 'macos-latest' }}
+    # Compare both modes on the same runner for each file. A single job timed
+    # out during the ordinary run on a busy simulator before it reached direct launch.
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [Shipping, Account]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        run: swift build --product xcmutate
+      - uses: actions/checkout@v7
+        with:
+          repository: RyoHirota68/xcmutate-action-test
+          ref: 264968fefec54cf137dda337dc478d2a68bd9b09
+          path: .build/workload
+          persist-credentials: false
+      - name: Compare direct simulator workers
+        run: scripts/verify-direct-workers.sh .build/workload "${{ matrix.source }}"

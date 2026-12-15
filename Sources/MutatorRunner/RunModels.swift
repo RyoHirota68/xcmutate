@@ -238,8 +238,11 @@ public struct RunDurations: Codable, Sendable {
         /// Compiling the driver once for the run.
         public var driverSeconds: Double = 0
         /// The run of the tests without mutants in a process started by the tool, compared with the baseline before
-        /// any verdict is taken from such a process (once per run; nil when it was not reached).
+        /// any verdict is taken from such a process (summed across workers, nil when it was not reached).
         public var validationSeconds: Double?
+        /// With several workers: runs of a mutant in a process started by the tool, by worker number ("1", "2", …).
+        /// nil with one worker, and in reports written before workers could use the option.
+        public var runsByWorker: [String: Int]?
         /// Runs of a mutant in a process started by the tool, and their total time (the ones that fell back included).
         public var runs: Int = 0
         public var runSeconds: Double = 0
@@ -255,9 +258,15 @@ public struct RunDurations: Codable, Sendable {
 
         public init() {}
 
+        /// Counts one run of a mutant on `worker` (its index; reported from 1).
+        public mutating func countRun(worker: Int) {
+            runsByWorker = (runsByWorker ?? [:]).merging([String(worker + 1): 1], uniquingKeysWith: +)
+        }
+
         /// Adds what the mutant phase counted (`driverSeconds` and `unavailable` stay those of `self` unless `other` has one).
         public mutating func merge(_ other: LaunchDirectlyStatistics) {
             validationSeconds = validationSeconds ?? other.validationSeconds
+            if let others = other.runsByWorker { runsByWorker = (runsByWorker ?? [:]).merging(others, uniquingKeysWith: +) }
             runs += other.runs
             runSeconds += other.runSeconds
             survived += other.survived

@@ -263,14 +263,32 @@ struct UnitsAndDirectLaunchTests {
         }
         #expect(reason([hosted]) == nil)
         #expect(reason([hosted], udid: nil)?.contains("not an iOS simulator") == true)
-        #expect(reason([hosted], workers: 2)?.contains("one worker") == true)
-        #expect(reason([hosted], destinations: 2)?.contains("one worker") == true)
+        #expect(reason([hosted], workers: 2) == nil)
+        #expect(reason([hosted], destinations: 2)?.contains("one simulator") == true)
         #expect(reason([hosted], runner: .swiftpm)?.contains("xcodebuild") == true)
         #expect(reason([hosted, Self.target("BTests", configuration: nil)])?.contains("runs 2 test targets") == true)
         #expect(reason([Self.target("ATests", configuration: nil)])?.contains("not hosted by an app") == true)
         var random = hosted
         random.randomOrder = true
         #expect(reason([random])?.contains("random order") == true)
+    }
+
+    @Test func consecutiveLaunchLossesBelongToOneWorker() {
+        var losses = MutantExecutor.LaunchLosses()
+        let decisions = [0, 0, 1, 1, 0].map { losses.shouldDisable(worker: $0, fallback: "timeout") }
+        #expect(decisions == [false, false, false, false, true])
+        let reset = losses.shouldDisable(worker: 1, fallback: nil)
+        let next = losses.shouldDisable(worker: 1, fallback: "no result")
+        #expect(!reset && !next)
+    }
+
+    /// A process started by the tool that ended without a result counts against the destination only when the run
+    /// under xcodebuild that follows neither crashes nor hangs: a mutant that hangs everywhere says nothing about it.
+    @Test func aLostLaunchCountsOnlyWhenXcodebuildDoesNotCrashOrHangToo() {
+        #expect(MutantExecutor.LaunchLosses.isLoss("no result") && MutantExecutor.LaunchLosses.isLoss("timeout"))
+        #expect(!MutantExecutor.LaunchLosses.isLoss("test count") && !MutantExecutor.LaunchLosses.isLoss(nil))
+        #expect(!MutantExecutor.LaunchLosses.counts(after: .timeout) && !MutantExecutor.LaunchLosses.counts(after: .crash))
+        #expect(MutantExecutor.LaunchLosses.counts(after: .killed) && MutantExecutor.LaunchLosses.counts(after: .survived))
     }
 
     @Test func theStatisticsOfLaunchingDirectlyAddUp() {
@@ -291,6 +309,20 @@ struct UnitsAndDirectLaunchTests {
         #expect(run.runs == 6 && run.runSeconds == 8 && run.killed == 2 && run.survived == 2 && run.directControls == 4)
         #expect(run.fallbacks == ["timeout": 2])
         #expect(run.unavailable == nil)
+        #expect(run.runsByWorker == nil)
+        var second = RunDurations.LaunchDirectlyStatistics()
+        second.countRun(worker: 0)
+        second.countRun(worker: 1)
+        second.countRun(worker: 1)
+        run.merge(second)
+        #expect(run.runsByWorker == ["1": 1, "2": 2])
+    }
+
+    /// Reports written before workers could use the option have no `runsByWorker`, and `merge` must still read them.
+    @Test func statisticsWithoutRunsByWorkerAreRead() throws {
+        let json = #"{"driverSeconds": 2, "runs": 3, "runSeconds": 4, "survived": 1, "killed": 2, "fallbacks": {}, "directControls": 1}"#
+        let decoded = try JSONDecoder().decode(RunDurations.LaunchDirectlyStatistics.self, from: Data(json.utf8))
+        #expect(decoded.runs == 3 && decoded.runsByWorker == nil)
     }
 }
 
