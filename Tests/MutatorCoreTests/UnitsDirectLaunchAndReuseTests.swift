@@ -282,6 +282,15 @@ struct UnitsAndDirectLaunchTests {
         #expect(!reset && !next)
     }
 
+    /// A process started by the tool that ended without a result counts against the destination only when the run
+    /// under xcodebuild that follows neither crashes nor hangs: a mutant that hangs everywhere says nothing about it.
+    @Test func aLostLaunchCountsOnlyWhenXcodebuildDoesNotCrashOrHangToo() {
+        #expect(MutantExecutor.LaunchLosses.isLoss("no result") && MutantExecutor.LaunchLosses.isLoss("timeout"))
+        #expect(!MutantExecutor.LaunchLosses.isLoss("test count") && !MutantExecutor.LaunchLosses.isLoss(nil))
+        #expect(!MutantExecutor.LaunchLosses.counts(after: .timeout) && !MutantExecutor.LaunchLosses.counts(after: .crash))
+        #expect(MutantExecutor.LaunchLosses.counts(after: .killed) && MutantExecutor.LaunchLosses.counts(after: .survived))
+    }
+
     @Test func theStatisticsOfLaunchingDirectlyAddUp() {
         var run = RunDurations.LaunchDirectlyStatistics()
         run.driverSeconds = 2.5
