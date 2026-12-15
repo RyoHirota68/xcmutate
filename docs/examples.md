@@ -18,8 +18,6 @@ Every macOS job on GitHub-hosted runners also shows a notice from GitHub about w
 
 [ci.md](ci.md) describes the action's inputs and the workflows in detail.
 
-### Comparing tests on a pull request
+### A pull request that changes only tests
 
-[The Action fixture](../scripts/verify-action-compare.sh) adds an assertion at exactly 100 to
-PriceTests and checks that the comment reports the newly detected boundary mutant.
-[Run it in Actions](../.github/workflows/test-only.yml) or use the [opt-in inputs](ci.md#test-only-pull-requests).
+[Sample 11](https://github.com/RyoHirota68/xcmutate-action-test/pull/18) adds one test, `#expect(!isExpensive(100))`, and changes no production code. With [`test-only-pull-requests: compare`](ci.md#pull-requests-that-change-only-tests) the action runs `Shop/Sources/Shop/Price.swift` with the tests before and after the pull request: the boundary mutant of `isExpensive(_:)` (`>` → `>=`) is Survived before and Killed after, and the comment says "Detected now, not before: 1". The pull request targets the branch `sample11-base`, which adds only its workflow, so that the pull request changes nothing but the test. No release has the input yet, so its workflow uses the action from a commit of `main`.
