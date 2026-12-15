@@ -354,11 +354,12 @@ public enum TextReport {
         let survivors = report.results.filter { $0.status.isUndetected }
         if !survivors.isEmpty {
             out.append("")
-            let selected = report.testSelection.map { !$0.onlyTesting.isEmpty || !($0.skipTesting ?? []).isEmpty } ?? false
+            let selected = ReportText.restricted(report)
             out.append(selected ? "Survived / not reached (among the selected tests only):" : "Survived / not reached:")
             for r in survivors {
                 let m = r.mutant
                 out.append("  \(m.file):\(m.start.line):\(m.start.column) [\(r.status.rawValue)\(r.narrowedOnly == true ? ", not run against all tests" : "")] \(m.operator.rawValue) \(ReportText.change(m))  (\(m.enclosingDecl))")
+                out.append("    \(ReportText.nextStep(r, report))")
                 out.append("    key: \(m.key)")
             }
         }
@@ -417,6 +418,45 @@ enum DeclarationText {
 }
 
 enum ReportText {
+    static func restricted(_ report: RunReport) -> Bool {
+        report.testSelection.map { !$0.onlyTesting.isEmpty || !($0.skipTesting ?? []).isEmpty } ?? false
+    }
+
+    /// Short versions of the operator obligations for the gaps displayed by human-readable reports.
+    static func nextStep(_ result: MutantResult, _ report: RunReport) -> String {
+        guard result.status.isUndetected else { return "" }
+        if result.status == .notReached {
+            return restricted(report)
+                ? "Check the test selection or add a test that reaches this code."
+                : "Add a test that reaches this code."
+        }
+        if result.narrowedOnly == true {
+            return "Run again without --no-recheck-survivors before writing a test."
+        }
+        switch result.mutant.operator {
+        case .boundary: return "Test the exact boundary and assert on the result."
+        case .equalityFlip: return "Test equal and unequal values and check what depends on the comparison."
+        case .logicalConnector: return "Make just one operand true and check the result."
+        case .operandRemoval: return "Make the removed operand decide the result."
+        case .negationRemoval, .conditionNegation, .returnNegation, .booleanLiteral:
+            return "Check the outcome that depends on this boolean."
+        case .ternarySwap: return "Check the value from each branch."
+        case .sideEffectRemoval, .closureStatementRemoval, .emptyBody:
+            return "Check the state change or callback this code produces."
+        case .returnCase, .implicitReturnValue, .returnValue: return "Assert the exact return value."
+        case .earlyReturn, .loopControl: return "Add a later element that changes the result."
+        case .conditionRemoval: return "Make only this condition false and check the outcome."
+        case .normalizationRemoval: return "Try mixed case or extra whitespace and check the result."
+        case .arithmetic, .compoundAssignment: return "Choose operands that distinguish the operations and check the value."
+        case .nilCoalescingDefault: return "Pass nil and check the fallback value."
+        case .minMax: return "Pass unequal values and check which one is returned."
+        case .switchCaseRemoval: return "Exercise this case and check how it differs from the default."
+        case .tryOptionalNil: return "Make the call succeed and check its effect."
+        case .conditionConstant: return "Make the condition true and check the effect of the branch."
+        case .guardRemoval: return "Make the guard fail and check the early exit."
+        }
+    }
+
     /// What a Survived that rests on narrowed tests alone means, for the reports that explain.
     static let narrowedOnlyHint = "This mutant passed the tests that reach it and was not run against the other tests (--no-recheck-survivors). A test that does not run this code but reads state that such a test leaves behind may already detect it: before writing a test, run again without --no-recheck-survivors (or run all tests with the change applied by hand)."
 
@@ -456,9 +496,9 @@ public enum XcodeReport {
         let root = URL(fileURLWithPath: report.root)
         for r in report.results where r.status.isUndetected {
             let m = r.mutant
-            let what = r.status == .notReached ? "no test executes this code"
-                : (r.narrowedOnly == true ? "no test that reaches this code fails (not run against all tests: --no-recheck-survivors)" : "no test fails")
-            lines.append("\(root.appendingPathComponent(m.file).path):\(m.start.line):\(m.start.column): warning: mutant \(r.status == .notReached ? "not reached" : "survived"): \(m.operator.rawValue) \(ReportText.change(m)) — \(what) [\(m.key)]")
+            let what = r.status == .notReached ? (ReportText.restricted(report) ? "no selected test executes this code" : "no test executes this code")
+                : (r.narrowedOnly == true ? "no test that reaches this code fails (not run against all tests: --no-recheck-survivors)" : (ReportText.restricted(report) ? "no selected test fails" : "no test fails"))
+            lines.append("\(root.appendingPathComponent(m.file).path):\(m.start.line):\(m.start.column): warning: mutant \(r.status == .notReached ? "not reached" : "survived"): \(m.operator.rawValue) \(ReportText.change(m)) — \(what) [\(m.key)]. \(ReportText.nextStep(r, report))")
         }
         for r in report.results where r.status == .runnerError || r.status == .notActivated {
             let m = r.mutant
@@ -503,14 +543,14 @@ public enum GitHubReport {
             switch (r.status, r.narrowedOnly == true) {
             case (.notReached, _): what = ""
             case (_, true): what = ": no test that reaches this code fails with this change (not run against all tests: --no-recheck-survivors)."
-            default: what = ": no test fails with this change."
+            default: what = ReportText.restricted(report) ? ": no selected test fails with this change." : ": no test fails with this change."
             }
             let title = "Mutant \(r.status == .notReached ? "not reached" : "survived"): \(m.operator.rawValue)"
             let others = line.count - 1
             let more = others == 0 ? "" : " \(others) more undetected \(others == 1 ? "mutant" : "mutants") on this line."
             let change = ReportText.change(m) + (what.isEmpty ? "." : what)
             lines.append("::warning file=\(property(path(m.file))),line=\(m.start.line),col=\(m.start.column),title=\(property(title))::"
-                + data("\(change) \(ReproductionText.reach(r, report, markdown: false))\(more) Key: \(m.key)"))
+                + data("\(change) \(ReportText.nextStep(r, report)) \(ReproductionText.reach(r, report, markdown: false))\(more) Key: \(m.key)"))
         }
         if undetectedLines.count > maxAnnotations {
             let left = undetectedLines.dropFirst(maxAnnotations)
@@ -739,15 +779,17 @@ public enum CommentReport {
         let lines = UndetectedOrder.lines(report.results)
         if !lines.isEmpty {
             out.append("")
-            out.append("| Location | Result | Change |")
-            out.append("|---|---|---|")
+            out.append("| Location | Result | Change | Next step |")
+            out.append("|---|---|---|---|")
             for line in lines.prefix(maxLines) {
                 let r = line[0], m = r.mutant
                 let more = line.count > 1 ? " (+\(line.count - 1) on this line)" : ""
-                out.append("| `\(cell(m.file)):\(m.start.line)` | \(r.status == .survived ? "Survived" : "Not reached") | \(m.operator.rawValue): \(cell(ReportText.change(m)))\(more) |")
+                out.append("| `\(cell(m.file)):\(m.start.line)` | \(r.status == .survived ? "Survived" : "Not reached") | \(m.operator.rawValue): \(cell(ReportText.change(m)))\(more) | \(cell(ReportText.nextStep(r, report))) |")
             }
             let shown = lines.prefix(maxLines).reduce(0) { $0 + $1.count }
             if undetected > shown { out.append(""); out.append("\(undetected - shown) more undetected mutants on \(lines.count - min(lines.count, maxLines)) other lines: see the job summary.") }
+            out.append("")
+            out.append("[What the results mean](https://github.com/RyoHirota68/xcmutate/blob/main/docs/results.md). Use `accept` for a mutant that no test can tell apart from the original. Aim for no new gaps (`--baseline-report`) rather than a 100% score.")
             out += details(lines.prefix(maxDetailed).map { $0[0] }, report)
         } else if !report.results.isEmpty {
             out.append("")

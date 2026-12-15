@@ -6,6 +6,21 @@ import Testing
 /// What a run in CI needs. Annotations for GitHub, a limit on the number of mutants, a limit on the time.
 @Suite("Annotations, --max-mutants, --time-limit, limits inside a run, reports")
 struct LimitsAndReportingTests {
+    @Test func gapHintsRespectSkippedTests() {
+        var report = Self.report([(.survived, "A.swift", 1, .logicalConnector), (.notReached, "A.swift", 2, .boundary),
+                                  (.killed, "A.swift", 3, .minMax)])
+        report.testSelection = RunReport.TestSelection(mode: "reach", narrowedMutants: 0, unnarrowedMutants: 1,
+            recheckSurvivors: true, survivedNarrowedOnly: 0, fallback: false, onlyTesting: [], matches: [])
+        report.testSelection?.skipTesting = ["AppTests/OtherTests"]
+        for text in [TextReport.render(report), CommentReport.render(report), XcodeReport.render(report),
+                     GitHubReport.render(report, workspace: nil)] {
+            #expect(text.contains("Make just one operand true"))
+            #expect(text.contains("Check the test selection"))
+            #expect(!text.contains("Pass unequal values"))
+        }
+        #expect(CommentReport.render(report).contains("docs/results.md"))
+    }
+
     // MARK: Annotations for GitHub Actions
 
     @Test func undetectedMutantsBecomeWarningsOnTheirLines() {
@@ -15,8 +30,8 @@ struct LimitsAndReportingTests {
         // First that mutants could not be run; then Survived, then NotReached; nothing for Killed
         #expect(lines == [
             "::warning title=xcmutate%3A incomplete::1 of 4 mutants could not be run and are not in the score (RunnerError 1). The score covers only the mutants that were judged.",
-            "::warning file=App/Cart.swift,line=3,col=14,title=Mutant survived%3A boundary::`>` -> `>=`: no test fails with this change. Which tests execute this code was not recorded in this run (--select-tests reach records it). Key: App/Cart.swift::Cart.total()::boundary::2",
-            "::warning file=App/Other.swift,line=3,col=14,title=Mutant not reached%3A boundary::`>` -> `>=`. Not reached: the run without mutants ran the selected tests, and none of them executed this code. Key: App/Other.swift::Cart.total()::boundary::1",
+            "::warning file=App/Cart.swift,line=3,col=14,title=Mutant survived%3A boundary::`>` -> `>=`: no test fails with this change. Test the exact boundary and assert on the result. Which tests execute this code was not recorded in this run (--select-tests reach records it). Key: App/Cart.swift::Cart.total()::boundary::2",
+            "::warning file=App/Other.swift,line=3,col=14,title=Mutant not reached%3A boundary::`>` -> `>=`. Add a test that reaches this code. Not reached: the run without mutants ran the selected tests, and none of them executed this code. Key: App/Other.swift::Cart.total()::boundary::1",
         ])
     }
 
@@ -77,7 +92,7 @@ struct LimitsAndReportingTests {
     @Test func oneAnnotationPerLine() {
         let report = Self.report(Array(repeating: (.survived, "App/Cart.swift", 3, .boundary), count: 14))
         let lines = GitHubReport.render(report, workspace: nil).split(separator: "\n").map(String.init)
-        #expect(lines == ["::warning file=App/Cart.swift,line=3,col=14,title=Mutant survived%3A boundary::`>` -> `>=`: no test fails with this change. Which tests execute this code was not recorded in this run (--select-tests reach records it). 13 more undetected mutants on this line. Key: App/Cart.swift::Cart.total()::boundary::0"])
+        #expect(lines == ["::warning file=App/Cart.swift,line=3,col=14,title=Mutant survived%3A boundary::`>` -> `>=`: no test fails with this change. Test the exact boundary and assert on the result. Which tests execute this code was not recorded in this run (--select-tests reach records it). 13 more undetected mutants on this line. Key: App/Cart.swift::Cart.total()::boundary::0"])
         let two = Self.report([(.survived, "App/Cart.swift", 3, .boundary), (.survived, "App/Cart.swift", 3, .boundary)])
         #expect(Self.warnings(two)[0].contains("(--select-tests reach records it). 1 more undetected mutant on this line. Key:"))
         // The same line number in another file is another place
@@ -125,6 +140,11 @@ struct LimitsAndReportingTests {
         var report = ConfigJournalAndReportTests.report([(.survived, "App/Cart.swift")])
         report.results[0].narrowedOnly = true
         #expect(GitHubReport.render(report, workspace: nil).contains("no test that reaches this code fails with this change (not run against all tests: --no-recheck-survivors)"))
+        // The next step is to run against all tests, not to write a test for the operator
+        for text in [TextReport.render(report), CommentReport.render(report), XcodeReport.render(report),
+                     GitHubReport.render(report, workspace: nil)] {
+            #expect(text.contains("Run again without --no-recheck-survivors before writing a test."))
+        }
     }
 
     /// The marks of a survivor that was not run against all tests appear only for such a survivor.

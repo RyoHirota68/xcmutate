@@ -14,7 +14,7 @@ struct CommentReportTests {
         #expect(lines[0] == CommentReport.marker)
         #expect(text.contains("**25.0%** of 4 mutants detected (scope: files): 1 detected, 2 survived, 1 not reached."))
         // One row per line, in the order of the annotations, with the count of the others on the line
-        #expect(text.contains("| `App/A.swift:3` | Survived | equality-flip: `>` -> `>=` (+1 on this line) |\n| `App/B.swift:2` | Not reached |"))
+        #expect(text.contains("| `App/A.swift:3` | Survived | equality-flip: `>` -> `>=` (+1 on this line) | Test equal and unequal values and check what depends on the comparison. |\n| `App/B.swift:2` | Not reached |"))
     }
 
     @Test func longListsAreCut() {
