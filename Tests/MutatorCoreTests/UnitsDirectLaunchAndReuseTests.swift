@@ -300,6 +300,20 @@ struct UnitsAndDirectLaunchTests {
         #expect(run.runs == 6 && run.runSeconds == 8 && run.killed == 2 && run.survived == 2 && run.directControls == 4)
         #expect(run.fallbacks == ["timeout": 2])
         #expect(run.unavailable == nil)
+        #expect(run.runsByWorker == nil)
+        var second = RunDurations.LaunchDirectlyStatistics()
+        second.countRun(worker: 0)
+        second.countRun(worker: 1)
+        second.countRun(worker: 1)
+        run.merge(second)
+        #expect(run.runsByWorker == ["1": 1, "2": 2])
+    }
+
+    /// Reports written before workers could use the option have no `runsByWorker`, and `merge` must still read them.
+    @Test func statisticsWithoutRunsByWorkerAreRead() throws {
+        let json = #"{"driverSeconds": 2, "runs": 3, "runSeconds": 4, "survived": 1, "killed": 2, "fallbacks": {}, "directControls": 1}"#
+        let decoded = try JSONDecoder().decode(RunDurations.LaunchDirectlyStatistics.self, from: Data(json.utf8))
+        #expect(decoded.runs == 3 && decoded.runsByWorker == nil)
     }
 }
 

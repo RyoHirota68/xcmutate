@@ -113,10 +113,12 @@ final class MutantExecutor: @unchecked Sendable {
     private(set) var directUnusable: String?
     /// `--launch-directly`: how the runs in processes started by the tool went (nil without the option).
     private(set) var launchDirectly: RunDurations.LaunchDirectlyStatistics?
-    /// `--launch-directly`: runs in a row in processes started by the tool that ended without a result.
+    /// `--launch-directly`: runs in a row in processes started by the tool that ended without a result, per worker
+    /// (another worker's runs between them say nothing about this worker's simulator).
     struct LaunchLosses {
         private var consecutive: [Int: Int] = [:]
 
+        /// Counts the run of `worker` that ended with `fallback`; true at the third run in a row without a result.
         mutating func shouldDisable(worker: Int, fallback: String?) -> Bool {
             if fallback == "no result" || fallback == "timeout" {
                 consecutive[worker, default: 0] += 1
@@ -335,7 +337,9 @@ final class MutantExecutor: @unchecked Sendable {
         var lostProcesses = 0
     }
     /// Whether a run of `mutant` alone goes to the driver and stops at its first failing test: with shared processes
-    /// (the driver works on this project), against all selected tests, in one unit, not in random order, only on separate simulators with --launch-directly during parallel runs, and not for the rechecks (a survivor's run against all tests has its own path).
+    /// (the driver works on this project), against all selected tests, in one unit, not in random order, not while
+    /// workers run side by side unless each has a simulator of its own (`--launch-directly`), and not for the rechecks
+    /// (a survivor's run against all tests has its own path).
     private func stopsAtFirstFailure(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?), mutant: Mutant, provisional: Bool) -> Bool {
         guard inputs.runner == nil, inputs.config.stopAtFirstFailure, let setup = inputs.shared, setup.units.count == 1,
               planned.selected == nil, !provisional || (directOnly && !inputs.sharedDestination) else { return false }
@@ -381,7 +385,7 @@ final class MutantExecutor: @unchecked Sendable {
             let fallback = Self.directFallback(outcome, activated: activated, expectedTests: expected)
             locked {
                 launchDirectly?.runs += 1
-                launchDirectly?.runsByWorker[String(worker.index + 1), default: 0] += 1
+                if workers.count > 1 { launchDirectly?.countRun(worker: worker.index) }
                 launchDirectly?.runSeconds += seconds
                 if let fallback {
                     launchDirectly?.fallbacks[fallback, default: 0] += 1
