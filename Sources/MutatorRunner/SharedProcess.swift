@@ -293,6 +293,9 @@ enum SharedProcess {
         /// (`__SIMRUNTIMEROOT__/usr/lib/libMainThreadChecker.dylib`) when it builds for one simulator; Xcode 27 writes
         /// the path itself.
         var simulatorRuntimeRoots: [String: String] = [:]
+        /// Why a simulator of the run has no entry in `simulatorRuntimeRoots`, by its UDID in upper case: said when
+        /// `__SIMRUNTIMEROOT__` stays in what a host would be started with.
+        var unresolvedSimulatorRuntimeRoots: [String: String] = [:]
 
         /// - Parameter simulatorUDID: the simulator the host runs on; nil on macOS, where `__SIMRUNTIMEROOT__` stays.
         func expand(_ text: String, host: String, simulatorUDID: String? = nil) -> String {
@@ -326,13 +329,81 @@ enum SharedProcess {
             return result
         }
 
-        /// `simulatorRuntimeRoots(devicesJSON:runtimesJSON:)` from `simctl`; empty when it cannot be read.
-        static func simulatorRuntimeRoots() -> [String: String] {
-            func list(_ kind: String) -> Data? {
-                (try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "list", kind, "-j"], timeout: 60)).flatMap { $0.status == 0 ? Data($0.output.utf8) : nil }
+        /// The runtime root of each simulator that a worker of the run uses, and why the others have none.
+        ///
+        /// First from the lists of `simctl` (`simulatorRuntimeRoots(devicesJSON:runtimesJSON:)`). A simulator that the
+        /// lists do not give a root for (they could not be read, or its runtime has no root in them) is asked itself:
+        /// `simctl getenv <udid> SIMULATOR_ROOT`, which a booted simulator answers with the root it runs from. A root
+        /// is taken only if it is an absolute path to a directory that exists.
+        /// - Parameters:
+        ///   - udids: the simulators of the workers.
+        ///   - lists: the roots from the lists, or why the lists could not be read.
+        ///   - ask: the root that one simulator gives, or why it gave none.
+        ///   - isDirectory: whether a path is a directory that exists.
+        static func resolveSimulatorRuntimeRoots(udids: [String], lists: () -> Result<[String: String], Unavailable>,
+                                                 ask: (String) -> Result<String, Unavailable>,
+                                                 isDirectory: (String) -> Bool) -> (roots: [String: String], unresolved: [String: String]) {
+            var roots: [String: String] = [:]
+            var unresolved: [String: String] = [:]
+            let wanted = udids.map { $0.uppercased() }
+            guard !wanted.isEmpty else { return ([:], [:]) }
+            var listed: [String: String] = [:]
+            var listProblem: String?
+            switch lists() {
+            case let .success(found): listed = found
+            case let .failure(reason): listProblem = reason.description
             }
-            guard let devices = list("devices"), let runtimes = list("runtimes") else { return [:] }
-            return simulatorRuntimeRoots(devicesJSON: devices, runtimesJSON: runtimes)
+            for udid in wanted where roots[udid] == nil && unresolved[udid] == nil {
+                if let root = listed[udid], root.hasPrefix("/"), isDirectory(root) {
+                    roots[udid] = root
+                    continue
+                }
+                let fromLists = listProblem ?? (listed[udid].map { "the lists of simctl give \($0) as its runtime root, which is not a directory" }
+                    ?? "the lists of simctl give no runtime root for it")
+                switch ask(udid) {
+                case let .success(root) where root.hasPrefix("/") && isDirectory(root):
+                    roots[udid] = root
+                case let .success(root):
+                    unresolved[udid] = "\(fromLists), and `simctl getenv \(udid) SIMULATOR_ROOT` gave \(root.isEmpty ? "nothing" : root), which is not a directory"
+                case let .failure(reason):
+                    unresolved[udid] = "\(fromLists), and the simulator gave none: \(reason.description)"
+                }
+            }
+            return (roots, unresolved)
+        }
+
+        /// `resolveSimulatorRuntimeRoots(udids:lists:ask:isDirectory:)` with `simctl`.
+        static func resolveSimulatorRuntimeRoots(udids: [String]) -> (roots: [String: String], unresolved: [String: String]) {
+            /// Standard output alone: `capture` mixes standard error into what it returns, and a warning there would
+            /// spoil the JSON or the path. Standard error is kept for the reason of a failure.
+            func run(_ arguments: [String]) -> Result<String, Unavailable> {
+                let command = "`simctl " + arguments.joined(separator: " ") + "`"
+                let output = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-simctl-\(UUID().uuidString).out").path
+                defer { try? FileManager.default.removeItem(atPath: output) }
+                guard let result = try? Subprocess.capture(["/bin/sh", "-c", "out=$1; shift; exec \"$@\" > \"$out\"", "sh", output,
+                                                            "/usr/bin/xcrun", "simctl"] + arguments, timeout: 120) else {
+                    return .failure(Unavailable("\(command) could not be started"))
+                }
+                guard result.status == 0, let text = try? String(contentsOfFile: output, encoding: .utf8) else {
+                    let first = result.output.split(separator: "\n").first.map(String.init) ?? ""
+                    return .failure(Unavailable("\(command) ended with status \(result.status)\(first.isEmpty ? "" : ": \(first)")"))
+                }
+                return .success(text)
+            }
+            return resolveSimulatorRuntimeRoots(udids: udids, lists: {
+                func json(_ kind: String) -> Result<Data, Unavailable> { run(["list", kind, "-j"]).map { Data($0.utf8) } }
+                return json("devices").flatMap { devices in
+                    json("runtimes").flatMap { runtimes in
+                        let roots = simulatorRuntimeRoots(devicesJSON: devices, runtimesJSON: runtimes)
+                        return roots.isEmpty ? .failure(Unavailable("the lists of simctl could not be read")) : .success(roots)
+                    }
+                }
+            }, ask: { udid in
+                run(["getenv", udid, "SIMULATOR_ROOT"]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            }, isDirectory: { path in
+                var directory: ObjCBool = false
+                return FileManager.default.fileExists(atPath: path, isDirectory: &directory) && directory.boolValue
+            })
         }
 
         /// True if a placeholder that is not known is left in the text (then nothing is launched directly).
@@ -343,14 +414,31 @@ enum SharedProcess {
 
     /// The command that starts the test host of `unit` with the driver, or the reason why the tool cannot start it.
     /// - Parameter session: environment of the driver and the helper (session directory, shared region, active mutant).
+    /// - Parameter fileExists: whether a file exists; asked for the libraries that `__SIMRUNTIMEROOT__` names.
     static func directLaunch(unit: Target, driver: Driver, simulatorUDID: String?, placeholders: Placeholders,
-                             session: [String: String]) -> Result<DirectLaunch, Unavailable> {
+                             session: [String: String],
+                             fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Result<DirectLaunch, Unavailable> {
+        if !driver.isMacOS, simulatorUDID == nil {
+            return .failure(Unavailable("the destination does not name a simulator by id"))
+        }
         var environment: [String: String] = [:]
         let simulator = driver.isMacOS ? nil : simulatorUDID
         for (key, value) in unit.environment {
             let expanded = placeholders.expand(value, host: unit.hostPath, simulatorUDID: simulator)
             guard !Placeholders.hasUnknown(expanded) else {
-                return .failure(Unavailable("the environment of \(unit.blueprintName) in the .xctestrun file has a placeholder that is not known (\(key)=\(value))"))
+                var why = ""
+                if expanded.contains("__SIMRUNTIMEROOT__"), let simulator {
+                    why = "; the runtime root of the simulator \(simulator) is not known: "
+                        + (placeholders.unresolvedSimulatorRuntimeRoots[simulator.uppercased()] ?? "it is not a simulator of a worker")
+                }
+                return .failure(Unavailable("the environment of \(unit.blueprintName) in the .xctestrun file has a placeholder that is not known (\(key)=\(value))\(why)"))
+            }
+            // A library in the simulator's runtime that is not there would stop the host before it reports anything
+            if key == "DYLD_INSERT_LIBRARIES", value.contains("__SIMRUNTIMEROOT__") {
+                for (original, path) in zip(value.split(separator: ":"), expanded.split(separator: ":"))
+                where original.contains("__SIMRUNTIMEROOT__") && !fileExists(String(path)) {
+                    return .failure(Unavailable("the library \(path) that the environment of \(unit.blueprintName) inserts (\(original)) is not in the runtime of the simulator \(simulator ?? "")"))
+                }
             }
             environment[key] = expanded
         }
@@ -359,9 +447,6 @@ enum SharedProcess {
             return .failure(Unavailable("the test host of \(unit.blueprintName) is not known (\(unit.hostPath))"))
         }
         let arguments = unit.commandLineArguments.map { placeholders.expand($0, host: host, simulatorUDID: simulator) }
-        if !driver.isMacOS, simulatorUDID == nil {
-            return .failure(Unavailable("the destination does not name a simulator by id"))
-        }
         // XCTest's own library for injecting a bundle into an app is replaced by the driver library
         var inserted = (environment["DYLD_INSERT_LIBRARIES"] ?? "").split(separator: ":").map(String.init)
             .filter { !$0.contains("libXCTestBundleInject") && !$0.isEmpty }

@@ -108,7 +108,8 @@ struct UnitsAndDirectLaunchTests {
         unit.hostBundleIdentifier = "dev.example.App"
         unit.isAppHosted = true
         unit.environment = ["DYLD_INSERT_LIBRARIES": "__TESTHOST__/Frameworks/libXCTestBundleInject.dylib:__SIMRUNTIMEROOT__/usr/lib/libMainThreadChecker.dylib:/usr/lib/libRPAC.dylib"]
-        let launch = try SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: "AAAA-1111", placeholders: p, session: [:]).get()
+        let launch = try SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: "AAAA-1111", placeholders: p, session: [:],
+                                                    fileExists: { _ in true }).get()
         #expect(launch.environment["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES"]
                 == "/w/libDriver.dylib:/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot/usr/lib/libMainThreadChecker.dylib:/usr/lib/libRPAC.dylib")
         let unknown = SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: "DDDD", placeholders: p, session: [:])
@@ -120,6 +121,84 @@ struct UnitsAndDirectLaunchTests {
             Issue.record("expanded the runtime root of a simulator for macOS"); return
         }
         #expect(onMac.description.contains("__SIMRUNTIMEROOT__"))
+    }
+
+    /// Two workers: the simulator of the run and one created for `--workers`, here on two runtimes.
+    @Test func eachWorkerSimulatorGetsTheRuntimeRootOfItsOwnRuntime() throws {
+        let root26 = "/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot"
+        let root18 = "/Runtimes/iOS 18.6.simruntime/Contents/Resources/RuntimeRoot"
+        var asked: [String] = []
+        // The lists give the first simulator; the second (created after them, say) answers itself
+        let resolved = SharedProcess.Placeholders.resolveSimulatorRuntimeRoots(
+            udids: ["aaaa-1111", "BBBB-2222"], lists: { .success(["AAAA-1111": root26]) },
+            ask: { udid in asked.append(udid); return udid == "BBBB-2222" ? .success(root18) : .failure(.init("no")) },
+            isDirectory: { [root26, root18].contains($0) })
+        #expect(resolved.roots == ["AAAA-1111": root26, "BBBB-2222": root18])
+        #expect(resolved.unresolved.isEmpty)
+        #expect(asked == ["BBBB-2222"])
+
+        var p = Self.placeholders
+        p.simulatorRuntimeRoots = resolved.roots
+        var unit = Self.target("AppTests", configuration: nil)
+        unit.hostPath = "/p/Debug-iphonesimulator/App.app"
+        unit.hostBundleIdentifier = "dev.example.App"
+        unit.isAppHosted = true
+        // As Xcode 26 writes it: XCTest's injection library, the Main Thread Checker in the runtime, and one more library
+        unit.environment = ["DYLD_INSERT_LIBRARIES": "__TESTHOST__/Frameworks/libXCTestBundleInject.dylib:__SIMRUNTIMEROOT__/usr/lib/libMainThreadChecker.dylib:/usr/lib/libRPAC.dylib"]
+        let present = [root26 + "/usr/lib/libMainThreadChecker.dylib", root18 + "/usr/lib/libMainThreadChecker.dylib"]
+        for (udid, root) in [("AAAA-1111", root26), ("BBBB-2222", root18)] {
+            let launch = try SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: udid, placeholders: p, session: [:],
+                                                        fileExists: { present.contains($0) }).get()
+            // The driver in place of XCTest's library; the other libraries kept, in their order
+            #expect(launch.environment["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES"] == "/w/libDriver.dylib:\(root)/usr/lib/libMainThreadChecker.dylib:/usr/lib/libRPAC.dylib")
+            #expect(launch.arguments.contains(udid))
+        }
+
+        // A runtime without the library: nothing is started directly, and the reason names the library
+        guard case let .failure(missing) = SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: "BBBB-2222", placeholders: p,
+                                                                      session: [:], fileExists: { $0 == present[0] }) else {
+            Issue.record("started a host whose inserted library is missing"); return
+        }
+        #expect(missing.description.contains(root18 + "/usr/lib/libMainThreadChecker.dylib"))
+        #expect(missing.description.contains("BBBB-2222"))
+    }
+
+    @Test func aSimulatorWithoutAKnownRuntimeRootIsSaidWithTheReason() throws {
+        // The lists could not be read, and the second simulator is not booted
+        let resolved = SharedProcess.Placeholders.resolveSimulatorRuntimeRoots(
+            udids: ["AAAA-1111", "BBBB-2222"], lists: { .failure(.init("`simctl list devices -j` ended with status 1")) },
+            ask: { $0 == "AAAA-1111" ? .success("/Runtimes/A/RuntimeRoot\n") : .failure(.init("`simctl getenv BBBB-2222 SIMULATOR_ROOT` ended with status 149")) },
+            isDirectory: { $0 == "/Runtimes/A/RuntimeRoot\n" })
+        #expect(resolved.roots == ["AAAA-1111": "/Runtimes/A/RuntimeRoot\n"])
+        let reason = try #require(resolved.unresolved["BBBB-2222"])
+        #expect(reason.contains("ended with status 1") && reason.contains("status 149"))
+        // A root that is not a directory is not taken
+        let notThere = SharedProcess.Placeholders.resolveSimulatorRuntimeRoots(
+            udids: ["CCCC"], lists: { .success(["CCCC": "/gone"]) }, ask: { _ in .success("relative/path") }, isDirectory: { _ in false })
+        #expect(notThere.roots.isEmpty)
+        #expect(notThere.unresolved["CCCC"]?.contains("/gone") == true)
+        #expect(SharedProcess.Placeholders.resolveSimulatorRuntimeRoots(udids: [], lists: { Issue.record("read the lists"); return .success([:]) },
+                                                                         ask: { _ in .failure(.init("")) }, isDirectory: { _ in true }) == ([:], [:]))
+
+        var p = Self.placeholders
+        p.simulatorRuntimeRoots = resolved.roots
+        p.unresolvedSimulatorRuntimeRoots = resolved.unresolved
+        var unit = Self.target("AppTests", configuration: nil)
+        unit.hostPath = "/p/Debug-iphonesimulator/App.app"
+        unit.hostBundleIdentifier = "dev.example.App"
+        unit.isAppHosted = true
+        unit.environment = ["DYLD_INSERT_LIBRARIES": "__SIMRUNTIMEROOT__/usr/lib/libMainThreadChecker.dylib:/usr/lib/libRPAC.dylib"]
+        guard case let .failure(unknown) = SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: "bbbb-2222", placeholders: p,
+                                                                      session: [:], fileExists: { _ in true }) else {
+            Issue.record("started a host with __SIMRUNTIMEROOT__ left in its environment"); return
+        }
+        #expect(unknown.description.contains("__SIMRUNTIMEROOT__"))
+        #expect(unknown.description.contains("the runtime root of the simulator bbbb-2222 is not known: " + reason))
+        // A destination that names no simulator by id says so first
+        guard case let .failure(noID) = SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: nil, placeholders: p, session: [:]) else {
+            Issue.record("started a host without a simulator"); return
+        }
+        #expect(noID.description == "the destination does not name a simulator by id")
     }
 
     @Test func anAppOnASimulatorIsLaunchedWithTheDriverLibraryInserted() throws {
