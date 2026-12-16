@@ -875,6 +875,14 @@ struct LimitsAndReportingTests {
         #expect(MutantExecutor.afterSendingBack([0: back, 1: passed], sentBackBy: [0], units: 3) == .wait)
     }
 
+    /// The detail of such a Killed names the units that did not run the mutant, and why.
+    @Test func theDetailOfAKillElsewhereNamesTheUnitsThatSentItBack() {
+        #expect(MutantExecutor.sentBackNote([("AFareTests", "uneven")])
+            == "AFareTests did not run it (its switch was evaluated there unequally often in two runs without mutants); detected by the tests of another target, so it was not run alone against all tests")
+        #expect(MutantExecutor.sentBackNote([("A", "launch"), ("B", "uneven")])
+            == "A did not run it (its switch is evaluated there before the tests start); B did not run it (its switch was evaluated there unequally often in two runs without mutants); detected by the tests of another target, so it was not run alone against all tests")
+    }
+
     /// A host that the tool starts gets the language and region of its test-plan configuration.
     /// Xcode 27 writes them into the `.xctestrun` file as arguments, which are handed on as they are; where only
     /// `TestLanguage` / `TestRegion` are there, the arguments are made from them.
