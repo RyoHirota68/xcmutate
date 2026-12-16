@@ -888,12 +888,14 @@ public final class RunSession {
             if let selected = try? Subprocess.capture(["/usr/bin/xcode-select", "-p"], timeout: 60), selected.status == 0 {
                 developer = selected.output.trimmingCharacters(in: .whitespacesAndNewlines)
             }
+            // The runtime root of each worker's simulator: `__SIMRUNTIMEROOT__` differs between simulators of different runtimes
+            let runtimeRoots = SharedProcess.Placeholders.resolveSimulatorRuntimeRoots(udids: workers.compactMap(\.xcode.simulatorUDID))
             return SharedProcess.Setup(units: units, originalXctestrun: xctestrun, switchCount: nextID,
                                        expectedTests: evidence.testCount, launchTimeout: max(workerTimeout, 180),
                                        timeoutFactor: config.timeoutFactor, timeoutConstant: config.timeoutConstant,
                                        placeholders: .init(developerDirectory: developer, productsDirectory: xctestrun.deletingLastPathComponent().path,
                                                            derivedData: derivedData.path,
-                                                           simulatorRuntimeRoots: xcode.simulatorUDID == nil ? [:] : SharedProcess.Placeholders.simulatorRuntimeRoots()),
+                                                           simulatorRuntimeRoots: runtimeRoots.roots, unresolvedSimulatorRuntimeRoots: runtimeRoots.unresolved),
                                        directLaunch: config.directLaunch && !developer.isEmpty, names: names,
                                        confirmation: config.confirmKills, cleanup: cleanup)
         }
