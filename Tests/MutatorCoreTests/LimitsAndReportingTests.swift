@@ -851,6 +851,38 @@ struct LimitsAndReportingTests {
         #expect(!MutantExecutor.isKnownEven(5, classes: [0: first, 1: second], units: 2))
     }
 
+    /// A mutant that one unit sent back (its switch evaluated there before the tests or unequally often) waits for
+    /// the other units; a detection there is the verdict, anything else sends it to run alone against all tests.
+    @Test func aMutantSentBackByOneUnitIsDecidedByADetectionInAnother() {
+        let back = SharedProcess.Verdict.alone("its switch was not evaluated equally often")
+        let killed = SharedProcess.Verdict.killed(failed: ["BTests/testFare()"], tests: 2, seconds: 0.1)
+        let passed = SharedProcess.Verdict.survived(tests: 2, seconds: 0.1)
+        #expect(MutantExecutor.afterSendingBack([0: killed], sentBackBy: [], units: 2) == .notSentBack)
+        // Either order of the units
+        #expect(MutantExecutor.afterSendingBack([0: back], sentBackBy: [0], units: 2) == .wait)
+        #expect(MutantExecutor.afterSendingBack([0: back, 1: killed], sentBackBy: [0], units: 2) == .detected)
+        #expect(MutantExecutor.afterSendingBack([0: killed], sentBackBy: [], units: 2) == .notSentBack)
+        #expect(MutantExecutor.afterSendingBack([0: killed, 1: back], sentBackBy: [1], units: 2) == .detected)
+        // No detection, or units that do not reach it: run alone
+        #expect(MutantExecutor.afterSendingBack([0: back, 1: passed], sentBackBy: [0], units: 2) == .alone)
+        #expect(MutantExecutor.afterSendingBack([0: back, 1: .unreached], sentBackBy: [0], units: 2) == .alone)
+        #expect(MutantExecutor.afterSendingBack([0: back, 1: back], sentBackBy: [0, 1], units: 2) == .alone)
+        #expect(MutantExecutor.afterSendingBack([0: back], sentBackBy: [0], units: 1) == .alone)
+        // Another unit that could not judge it keeps the run alone, whatever a third one says
+        #expect(MutantExecutor.afterSendingBack([0: back, 1: .alone("the shared process ended while this mutant was on")], sentBackBy: [0], units: 3) == .alone)
+        #expect(MutantExecutor.afterSendingBack([0: back, 1: .timedOut(seconds: 9, limit: 8), 2: killed], sentBackBy: [0], units: 3) == .alone)
+        #expect(MutantExecutor.afterSendingBack([0: back, 1: passed, 2: killed], sentBackBy: [0], units: 3) == .detected)
+        #expect(MutantExecutor.afterSendingBack([0: back, 1: passed], sentBackBy: [0], units: 3) == .wait)
+    }
+
+    /// The detail of such a Killed names the units that did not run the mutant, and why.
+    @Test func theDetailOfAKillElsewhereNamesTheUnitsThatSentItBack() {
+        #expect(MutantExecutor.sentBackNote([("AFareTests", "uneven")])
+            == "AFareTests did not run it (its switch was evaluated there unequally often in two runs without mutants); detected by the tests of another target, so it was not run alone against all tests")
+        #expect(MutantExecutor.sentBackNote([("A", "launch"), ("B", "uneven")])
+            == "A did not run it (its switch is evaluated there before the tests start); B did not run it (its switch was evaluated there unequally often in two runs without mutants); detected by the tests of another target, so it was not run alone against all tests")
+    }
+
     /// A host that the tool starts gets the language and region of its test-plan configuration.
     /// Xcode 27 writes them into the `.xctestrun` file as arguments, which are handed on as they are; where only
     /// `TestLanguage` / `TestRegion` are there, the arguments are made from them.

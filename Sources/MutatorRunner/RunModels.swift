@@ -353,6 +353,10 @@ public struct RunDurations: Codable, Sendable {
         /// Mutants whose tests did not end in time in a shared process, directly after the same tests had passed
         /// there without mutants (Timeout, final).
         public var timedOut: Int?
+        /// Of `killed`: mutants that one unit could not run in its shared process (their switch is evaluated there
+        /// before the tests start, or unequally often in two runs without mutants) and that another unit detected.
+        /// Without that detection they would have been run alone against all tests.
+        public var killedInsteadOfAlone: Int?
     }
 
     public var averageMutantSeconds: Double? {

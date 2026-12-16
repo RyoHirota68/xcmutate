@@ -125,7 +125,21 @@ run OnceOutsideGate reach-shared-xcodebuild OnceOutsideGate --select-tests reach
 run OnceOutsideGate reach-shared-wide-gate OnceOutsideGate --select-tests reach --shared-process --no-narrow-gate
 EXPECTED=expected.json
 
-for fixture in StateLeak SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate; do
+# Two test targets, each of which evaluates one function unequally often (a value kept for the life of the process)
+# and checks the other in every run. A mutant that one target sends back and the other detects in its shared process
+# is Killed there, in either order of the targets; the others are run alone against all tests.
+run UnevenInOneTarget one-process-per-mutant UnevenInOneTarget
+run UnevenInOneTarget reach UnevenInOneTarget --select-tests reach
+run UnevenInOneTarget shared-process UnevenInOneTarget --shared-process
+run UnevenInOneTarget reach-shared UnevenInOneTarget --select-tests reach --shared-process
+run UnevenInOneTarget reach-shared-xcodebuild UnevenInOneTarget --select-tests reach --shared-process --no-direct-launch
+run UnevenInOneTarget reach-shared-trusted UnevenInOneTarget --select-tests reach --shared-process --trust-shared-survivors
+# Workers that share the Mac: detections are run once more alone at the end (for a mutant sent back, against all tests)
+EXPECTED=expected-workers.json
+run UnevenInOneTarget reach-shared-workers UnevenInOneTarget --select-tests reach --shared-process --workers 2
+EXPECTED=expected.json
+
+for fixture in StateLeak SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget; do
   if [ -z "$ONLY" ] || [ "$ONLY" = "$fixture" ]; then "$BIN" clean --work-dir "$OUT/work-$fixture" >/dev/null 2>&1 || true; fi
 done
 if [ "$failures" -gt 0 ]; then

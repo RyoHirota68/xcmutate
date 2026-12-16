@@ -141,6 +141,7 @@ With `--remove-crash-reports`, `durations.crashReportCleanup` is the sentence th
 | `directProcesses` | Shared processes started by the tool |
 | `confirmedDirectly` | Survivors confirmed in a new process started by the tool; not counted in `alone` |
 | `pausedAlone` | Mutants run alone while shared processes were paused |
+| `killedInsteadOfAlone` | With several units: of `killed`, the mutants that one unit could not run (switch evaluated before the tests or unequally often there) and that another unit detected. Without that detection they would have been run alone against all tests |
 
 With `--reuse` an entry that was not run has `reused: true` (always Killed; `killedBy` names the unchanged tests that killed it earlier, `detail` the run it comes from), and the report has `reuse`: `reusedCount`, `storedCount` (Killed results kept for later runs) and `refusal` (why nothing was taken over, when nothing was).
 

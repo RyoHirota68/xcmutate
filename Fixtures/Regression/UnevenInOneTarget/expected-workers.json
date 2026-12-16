@@ -1,0 +1,28 @@
+{
+  "comment": "With --workers 2 on one Mac, a detection in a shared process is decided by one more run alone at the end. A mutant that one target sent back is that run against all selected tests, since what reaches it is not known for certain; only the return-value mutant that just BFareTests reaches is run against its narrowed tests. The verdicts are those of one process per mutant.",
+  "statuses": {
+    "fare(_:)::boundary": "Survived",
+    "fare(_:)::condition-constant": "Killed",
+    "fare(_:)::return-value": [
+      "Killed",
+      "Killed"
+    ],
+    "discount(_:)::boundary": "Survived",
+    "discount(_:)::ternary-swap": "Killed"
+  },
+  "notInSharedProcess": [
+    "fare(_:)::boundary",
+    "fare(_:)::condition-constant",
+    "fare(_:)::return-value",
+    "discount(_:)::boundary",
+    "discount(_:)::ternary-swap"
+  ],
+  "narrowedDetections": [
+    "fare(_:)::return-value"
+  ],
+  "noWarnings": [
+    "dependentTests",
+    "stateLeak",
+    "runnerError"
+  ]
+}

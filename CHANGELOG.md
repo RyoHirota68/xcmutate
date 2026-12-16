@@ -4,6 +4,12 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 <!-- Releasing: replace "Unreleased" in the heading of the version being released with the date of the tag (YYYY-MM-DD). New work goes into a "## [Unreleased]" section above the latest version. -->
 
+## [Unreleased]
+
+### Changed
+
+- With `--shared-process` and several unit-test targets or test-plan configurations, a mutant that one unit cannot run (its switch is evaluated there before the tests or unequally often) is run by the other units first, and a confirmed detection there is its verdict. Until now it went straight to a run by itself against all selected tests. Survivors, and mutants that another unit cannot judge, still get that run. The detail names the units that did not run it, and `durations.sharedProcess.killedInsteadOfAlone` counts these mutants ([how-it-works.md](docs/how-it-works.md#several-mutants-in-one-process---shared-process)).
+
 ## [0.20.0] - 2026-12-16
 
 ### Added
