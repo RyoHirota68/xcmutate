@@ -152,6 +152,9 @@ final class MutantExecutor: @unchecked Sendable {
     /// Workers that passed the run without mutants (index 0 always).
     private(set) var liveWorkers: [Int] = [0]
     private var sharedQueue: [Mutant] = []
+    /// Mutants that a unit sent back and that went back to `sharedQueue` before the other units had run them (shared
+    /// processes were paused): what reaches them is not known for certain, so a run alone is against all tests.
+    private var sentBackBeforePause: Set<Int> = []
     private var confirmQueue: [Mutant] = []
     private var aloneQueue: [(mutant: Mutant, note: String?)] = []
     private var sessionLauncher = SharedProcess.Launcher.xcodebuild
@@ -936,6 +939,7 @@ final class MutantExecutor: @unchecked Sendable {
             busy += 1
             pausedCount += 1
             let mutant = sharedQueue.removeFirst()
+            if sentBackBeforePause.contains(mutant.id) { markUnnarrowed(mutant.id) }
             // What the two runs without mutants of an earlier process showed holds for a run alone too: a switch that
             // is evaluated equally often in every run of the tests is narrowed to the tests that reach it, also when
             // that is one test (otherwise the run alone would be a run of every test, with the limit of one)
@@ -1782,24 +1786,29 @@ final class MutantExecutor: @unchecked Sendable {
         }
         locked {
             var rest = chunk.filter { !settled.contains($0.id) }
-            // Sent back by a unit, waiting for the others that were not run: against all tests, as without the wait
-            for mutant in rest {
-                guard let first = sentBackBy[mutant.id]?.sorted(by: { $0.key < $1.key }).first, case let .alone(reason)? = verdicts[mutant.id]?[first.key] else { continue }
-                markUnnarrowed(mutant.id)
-                remaining.throughShared += 1
-                remaining.sharedThenAlone += 1
-                aloneQueue.append((mutant, reason))
-            }
-            rest.removeAll { sentBackBy[$0.id] != nil }
             if let reason = sharedUnusable {
+                // Sent back by a unit, waiting for the others that were not run: against all tests, as without the wait
+                for mutant in rest {
+                    guard let first = sentBackBy[mutant.id]?.sorted(by: { $0.key < $1.key }).first, case let .alone(reason)? = verdicts[mutant.id]?[first.key] else { continue }
+                    markUnnarrowed(mutant.id)
+                    remaining.throughShared += 1
+                    remaining.sharedThenAlone += 1
+                    aloneQueue.append((mutant, reason))
+                }
+                rest.removeAll { sentBackBy[$0.id] != nil }
                 if !rest.isEmpty || !sharedQueue.isEmpty {
                     progress("--shared-process cannot be used (\(reason)); running every mutant in a process of its own")
                 }
+                for mutant in sharedQueue where sentBackBeforePause.contains(mutant.id) { markUnnarrowed(mutant.id) }
                 aloneQueue += (rest + sharedQueue).map { ($0, nil) }
                 sharedQueue = []
             } else {
-                // Interrupted (reported as pending), or paused (taken one by one)
-                sharedQueue = rest + sharedQueue
+                // Interrupted (reported as pending), or paused (taken one by one). A mutant that a unit sent back
+                // goes last: by then shared processes may run again, and another unit may detect it there
+                let sentBackHere = rest.filter { sentBackBy[$0.id] != nil }
+                sentBackBeforePause.formUnion(sentBackHere.map(\.id))
+                rest.removeAll { sentBackBy[$0.id] != nil }
+                sharedQueue = rest + sharedQueue + sentBackHere
             }
         }
     }
