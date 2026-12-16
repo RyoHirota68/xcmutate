@@ -725,6 +725,11 @@ enum SharedProcess {
         var uneven: Set<Int> = []
         /// Evaluated equally often in both runs, at least once.
         var even: Set<Int> = []
+        /// Among `uneven`: not evaluated before the tests, and evaluated more often in the first run than in the second,
+        /// where it was evaluated at least once. An app's first rendering of its screen does this, when the screen calls
+        /// the code and the app draws it once the tests let the main run loop turn; so does a value computed once per
+        /// process from code that the tests also call. (From the `counts` line: `<id>:<launch>/<first>/<second>`.)
+        var moreInFirstRun: Set<Int> = []
 
         static func parse(_ text: String) -> Classes {
             var result = Classes()
@@ -735,6 +740,14 @@ enum SharedProcess {
                 case "launch": result.launch = ids
                 case "uneven": result.uneven = ids
                 case "even": result.even = ids
+                case "counts":
+                    for word in words.dropFirst() {
+                        let parts = word.split(separator: ":")
+                        guard parts.count == 2, let id = Int(parts[0]) else { continue }
+                        let numbers = parts[1].split(separator: "/").compactMap { Int($0) }
+                        guard numbers.count == 3 else { continue }
+                        if numbers[0] == 0, numbers[2] > 0, numbers[1] > numbers[2] { result.moreInFirstRun.insert(id) }
+                    }
                 default: break
                 }
             }
@@ -746,6 +759,7 @@ enum SharedProcess {
         mutating func merge(_ other: Classes) {
             launch.formUnion(other.launch)
             uneven.formUnion(other.uneven)
+            moreInFirstRun.formUnion(other.moreInFirstRun)
             even = even.union(other.even).subtracting(launch).subtracting(uneven)
         }
 

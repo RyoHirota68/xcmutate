@@ -382,9 +382,13 @@ enum SharedProcessDriverSource {
             var atLaunch: [String] = []
             var uneven: [String] = []
             var even: [String] = []
+            // How often each switch that is not evaluated equally often was evaluated: before the tests, in the first
+            // run, in the second (for the record only; nothing reads it)
+            var counts: [String] = []
             for id in 0..<counters {
                 let inFirst = afterFirst[id] - launch[id]
                 let inSecond = afterSecond[id] - afterFirst[id]
+                if launch[id] != 0 || inFirst != inSecond { counts.append("\(id):\(launch[id])/\(inFirst)/\(inSecond)") }
                 if launch[id] != 0 {
                     atLaunch.append(String(id))
                 } else if inFirst != inSecond {
@@ -393,7 +397,7 @@ enum SharedProcessDriverSource {
                     even.append(String(id))
                 }
             }
-            let text = "launch " + atLaunch.joined(separator: " ") + "\nuneven " + uneven.joined(separator: " ") + "\neven " + even.joined(separator: " ") + "\n"
+            let text = "launch " + atLaunch.joined(separator: " ") + "\nuneven " + uneven.joined(separator: " ") + "\neven " + even.joined(separator: " ") + "\ncounts " + counts.joined(separator: " ") + "\n"
             if FileManager.default.createFile(atPath: directory + "/classes.txt", contents: Data(text.utf8)) { emit("CLASSES") }
         }
 

@@ -344,6 +344,26 @@ It also keeps the selection short: a package's own tests instead of all the test
 
 A mutant in a `static let` initializer, in a lazily built cache, or in app start-up code is evaluated once per process. It always needs a separate process and every test (21 of 377 mutants on the fixture). There is nothing to fix in such code. It is the reason why a few mutants stay slow, and with a long test run they make up the end of a run.
 
+### A host app that draws its screen
+
+An app-hosted test target runs inside the app. The app draws its first screen the first time the main run loop turns after launch, and in a shared process that happens during the first run of the tests: the tool's driver turns the run loop while Swift Testing tests run (an XCTest test that waits for an expectation may turn it as well; that was not measured). If the screen calls the code under test (a SwiftUI view that shows a price computed by the mutated function), the first run without mutants at the start of a shared process evaluates those switches once more than the second run does. The tool cannot tell that from a value that is computed once per process and then stored, so it runs those mutants alone against all selected tests, as in [code that runs once per process](#code-that-runs-once-per-process). A run that has such mutants ends with a `moreInFirstRun` warning that names them ([reports.md](reports.md#warnings)).
+
+Unit tests rarely need the screen. A root view that shows nothing while tests run removes the first rendering from the tests:
+
+```swift
+@main struct ShopApp: App {
+    var body: some Scene {
+        WindowGroup {
+            if NSClassFromString("XCTestCase") != nil { EmptyView() } else { ContentView() }
+        }
+    }
+}
+```
+
+`XCTestCase` is loaded into the app when `xcodebuild` runs the tests and when the tool starts the app itself. Keep the screen for tests that inspect it.
+
+On a small SwiftUI app with five mutants, three in functions that the root view calls and two in a `static let`, the counts of the two runs without mutants were 3 and 2 for each of the first three switches (2 by the tests, 1 by the first rendering), and 4 and 0 for the two in the `static let`. With the root view, all five mutants were run alone; with the root view above, the three were judged in the shared process and only the two in the `static let` were run alone. The verdicts were the same (3 Killed, 2 Survived). On an app from another benchmark with 34 tests and three mutants on GitHub's runners (a single run each, on different machines), the mutant phase took 164 s with its root view and 73 s with `EmptyView`, with the same verdicts.
+
 ### Code that exists for the tests
 
 Helpers that only the tests call (`resetForTesting()`) produce mutants that cost time and say nothing. `excludeDeclarations` in `xcmutate.yml` leaves them out by name ([configuration.md](configuration.md#xcmutateyml)).

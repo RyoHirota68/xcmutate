@@ -10,6 +10,10 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 - With `--shared-process` and several unit-test targets or test-plan configurations, a mutant that one unit cannot run (its switch is evaluated there before the tests or unequally often) is run by the other units first, and a confirmed detection there is its verdict. Until now it went straight to a run by itself against all selected tests. Survivors, and mutants that another unit cannot judge, still get that run. The detail names the units that did not run it, and `durations.sharedProcess.killedInsteadOfAlone` counts these mutants ([how-it-works.md](docs/how-it-works.md#several-mutants-in-one-process---shared-process)).
 
+### Added
+
+- A `moreInFirstRun` warning names the mutants that were run alone because the first run without mutants at the start of a shared process evaluated their switches more often than the second. In an app-hosted test target the app's first rendering of its screen does this; docs/speed.md shows a root view that keeps the screen out of the tests ([speed.md](docs/speed.md#a-host-app-that-draws-its-screen)). `classes.txt` of a shared process records the counts of such switches.
+
 ## [0.20.0] - 2026-12-16
 
 ### Added

@@ -827,6 +827,48 @@ struct LimitsAndReportingTests {
         #expect(RunSession.exceededLimit(ProcessOutcome(status: 137, timedOut: true, duration: 90.7, watchLimit: "startup"), timeout: 165) == 90)
     }
 
+    /// The counts that the driver writes for the switches that were not evaluated equally often: a switch that was not
+    /// evaluated before the tests, and more often in the first run than in the second (an app's first rendering of a
+    /// screen that calls the code), is told apart from one that only the first run evaluated (a value computed once
+    /// per process) and from one evaluated before the tests. Only the mutants that went alone for uneven counts are
+    /// named in the warning.
+    @Test func switchesEvaluatedMoreOftenInTheFirstRunAreNamedInAWarning() {
+        let classes = SharedProcess.Classes.parse("launch 5\nuneven 0 1 3 4\neven 2\ncounts 0:0/3/2 1:0/3/2 3:0/4/0 4:0/1/2 5:1/2/2 bad 6:1/2\n")
+        #expect(classes.uneven == [0, 1, 3, 4] && classes.launch == [5] && classes.even == [2])
+        #expect(classes.moreInFirstRun == [0, 1])
+        var other = SharedProcess.Classes()
+        other.moreInFirstRun = [7]
+        var merged = classes
+        merged.merge(other)
+        #expect(merged.moreInFirstRun == [0, 1, 7])
+        // A file of an earlier version, without counts
+        #expect(SharedProcess.Classes.parse("launch \nuneven 0\neven \n").moreInFirstRun.isEmpty)
+
+        let mutants = (0..<6).map { ConfigJournalAndReportTests.mutant($0, line: 10 + $0) }
+        let sentBack = [0: "uneven", 1: "uneven", 3: "uneven", 4: "uneven", 5: "launch"]
+        let warning = MutantExecutor.moreInFirstRunWarning(sentBack: sentBack, classes: [0: classes], mutants: mutants)
+        #expect(warning?.kind == "moreInFirstRun")
+        #expect(warning?.message.hasPrefix("2 mutants were run alone against all selected tests") == true)
+        #expect(warning?.message.contains("(App/Cart.swift:10, App/Cart.swift:11)") == true)
+        #expect(warning?.message.contains("docs/speed.md") == true)
+        // Killed in a shared process (not sent back), or sent back for another reason: nothing to say
+        #expect(MutantExecutor.moreInFirstRunWarning(sentBack: [5: "launch", 3: "uneven"], classes: [0: classes], mutants: mutants) == nil)
+        #expect(MutantExecutor.moreInFirstRunWarning(sentBack: [0: "uneven"], classes: [:], mutants: mutants) == nil)
+        // Places are named once, up to three
+        var many = SharedProcess.Classes()
+        many.moreInFirstRun = Set(0..<6)
+        let sameLine = (0..<6).map { ConfigJournalAndReportTests.mutant($0, line: 10 + $0 / 2) }
+        let all = Dictionary(uniqueKeysWithValues: (0..<6).map { ($0, "uneven") })
+        #expect(MutantExecutor.moreInFirstRunWarning(sentBack: all, classes: [0: many], mutants: Array(sameLine.prefix(4)))?.message
+            .contains("(App/Cart.swift:10, App/Cart.swift:11).") == true)
+        #expect(MutantExecutor.moreInFirstRunWarning(sentBack: all, classes: [0: many], mutants: sameLine)?.message
+            .contains("(App/Cart.swift:10, App/Cart.swift:11, App/Cart.swift:12)") == true)
+        #expect(MutantExecutor.moreInFirstRunWarning(sentBack: all, classes: [0: many], mutants: mutants)?.message
+            .contains("App/Cart.swift:12, …)") == true)
+        let one = MutantExecutor.moreInFirstRunWarning(sentBack: [0: "uneven"], classes: [0: classes], mutants: mutants)
+        #expect(one?.message.hasPrefix("1 mutant was run alone") == true)
+    }
+
     /// A mutant that is run alone while shared processes are paused is narrowed only when every unit has shown its
     /// switch to be evaluated evenly.
     @Test func whatEarlierSharedProcessesShowedDecidesWhetherARunAloneIsNarrowed() {

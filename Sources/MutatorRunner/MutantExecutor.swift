@@ -792,6 +792,9 @@ final class MutantExecutor: @unchecked Sendable {
         }
         group.wait()
         if let failure { throw failure }
+        locked {
+            if let warning = Self.moreInFirstRunWarning(sentBack: sentBack, classes: classes, mutants: toRun) { warnings.append(warning) }
+        }
 
         // Results seen while several workers were running that need one more run: alone, on the first destination that is left
         parallelPhase = false
@@ -984,6 +987,22 @@ final class MutantExecutor: @unchecked Sendable {
             return "\(unit.name) did not run it (\(why))"
         }
         return parts.joined(separator: "; ") + "; detected by the tests of another target, so it was not run alone against all tests"
+    }
+
+    /// The mutants that went to a process of their own because their switch was evaluated more often in the first run
+    /// without mutants than in the second (`Classes.moreInFirstRun`), with what may cause it and what the project can
+    /// do. Nothing about the verdicts: those mutants were run alone, as every mutant with uneven counts is.
+    static func moreInFirstRunWarning(sentBack: [Int: String], classes: [Int: SharedProcess.Classes], mutants: [Mutant]) -> RunWarning? {
+        let marked = classes.values.reduce(into: Set<Int>()) { $0.formUnion($1.moreInFirstRun) }
+        let found = mutants.filter { sentBack[$0.id] == "uneven" && marked.contains($0.id) }
+        guard !found.isEmpty else { return nil }
+        var places: [String] = []
+        for mutant in found {
+            let place = "\(mutant.file):\(mutant.start.line)"
+            if !places.contains(place) { places.append(place) }
+        }
+        let count = found.count == 1 ? "1 mutant was" : "\(found.count) mutants were"
+        return RunWarning(kind: "moreInFirstRun", message: "\(count) run alone against all selected tests because the first run without mutants evaluated their switches more often than the second did (\(places.prefix(3).joined(separator: ", "))\(places.count > 3 ? ", …" : "")). In an app-hosted test target, the app's first rendering of its screen does this when the screen calls this code: the app draws it the first time the tests let its main run loop turn, which is in the first run. If the unit tests do not need the screen, a root view that shows nothing while tests run lets these mutants run in shared processes (docs/speed.md, section \"A host app that draws its screen\"). A value computed once per process from code that the tests also call looks the same; that needs the run alone.")
     }
 
     /// Whether the runs without mutants of earlier shared processes showed the switch to be evaluated equally often
