@@ -295,7 +295,26 @@ What the table says about choosing a number:
 - The default is 1 and the tool never raises it. Use 2 for a long run. Use 3 only when well over a hundred mutants need a separate process, and not more than about a quarter of the physical cores.
 - More than 3 workers were not measured. Memory per simulator was not measured either.
 - On a shared machine, pass simulators that you reserved with repeated `--destination` rather than letting the tool create some.
+- Count one simulator per four cores and eight GB of memory. With more workers than that, `run` gives the warning `workersAboveMachine`; the verdicts are the same, but the workers' runs slow each other down, and the run can take longer than with fewer. See [two workers on a small machine](#two-workers-on-a-small-machine) below.
 - A Timeout seen while several workers run is run again alone at the end, because a busy machine makes slow mutants look like hangs. Mutants that really loop forever therefore cost two timeouts.
+
+#### Two workers on a small machine
+
+On 2026-12-17, 0.20.0 with the fix for `__SIMRUNTIMEROOT__` ran the Transit benchmark app of [litmus](https://github.com/g-cqd/litmus/tree/a1c06941cbf8302f83bf788aaf3ddc828f1ee947/bench/Transit) (135 mutants, 34 tests in four unit-test targets) with `--select-tests reach --shared-process --time-limit 36m`, with one and two workers, on an iPhone 17 simulator with iOS 26.5 and Xcode 26.6:
+
+| | GitHub `macos-26` runner (3 cores, 7 GB), 1 worker | the same, 2 workers | Mac with 12 cores and 48 GB, 1 worker | the same, 2 workers |
+|---|---:|---:|---:|---:|
+| Baseline | 49.5 s | 42.5 s | 4.5 s | 4.5 s |
+| Creating and booting the second simulator | n/a | about 5.5 min | n/a | a few seconds |
+| The second worker's run without mutants | n/a | 276 s | n/a | 10.7 s |
+| A mutant run alone under `xcodebuild` (worker-seconds) | 22.8 s | 71.9 s | 6.0 s | 8.5 s |
+| Mutants with a verdict | 114 of 134 (time limit) | 73 of 134 (time limit) | 134 | 134 |
+| Whole run | 37 min | 37 min | 424 s | 365 s |
+
+- On the Mac, two workers finished sooner, and all 135 verdicts were the same as with one.
+- On the runner, each of two simulators ran about three times slower than one simulator alone, so two workers finished fewer mutants in the same time. Where both runs gave a verdict (74 mutants), it was the same.
+- Both machines lost five shared processes, with one worker and with two, to the same four mutants: one that crashes the host and three that loop forever. They are Crash and Timeout in every run.
+- On a standard GitHub macOS runner, use one worker. To run more mutants at once there, split the run into jobs with `--shard` ([ci.md](ci.md)).
 
 ### 7. Reuse the work directory
 

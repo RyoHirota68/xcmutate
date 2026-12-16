@@ -13,9 +13,11 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 ### Added
 
 - A `moreInFirstRun` warning names the mutants that were run alone because the first run without mutants at the start of a shared process evaluated their switches more often than the second. In an app-hosted test target the app's first rendering of its screen does this; docs/speed.md shows a root view that keeps the screen out of the tests ([speed.md](docs/speed.md#a-host-app-that-draws-its-screen)). `classes.txt` of a shared process records the counts of such switches.
+- A `workersAboveMachine` warning when `--workers` asks for more simulators than the Mac carries at once (one per four cores and eight GB, the rule that `init` uses). On a GitHub macOS runner with three cores, two workers finished fewer mutants in the same time than one; the verdicts are not affected ([speed.md](docs/speed.md#two-workers-on-a-small-machine)).
 
 ### Fixed
 
+- While `--workers` creates and boots its simulators, the progress says `workers: still running` (phase `workers` in `progress.jsonl`) instead of `baseline: still running`.
 - With `--shared-process` or `--launch-directly`, the tool finds `__SIMRUNTIMEROOT__` for the simulator of each worker: from `simctl list runtimes`, read from its standard output alone, or else from the booted simulator. Before, the root came from one reading of the lists of `simctl`, and a run with `--workers` on Xcode 26 could fall back to `xcodebuild` with `directLaunchUnavailable` ("placeholder that is not known"). When the root still cannot be found, or a library in `DYLD_INSERT_LIBRARIES` is not under it, `directLaunchUnavailable` says why ([docs/how-it-works.md](docs/how-it-works.md)).
 
 ## [0.20.0] - 2026-12-16
