@@ -30,7 +30,11 @@
     "warningKinds": [
       "disableComment"
     ],
-    "warningNote": "DC2: 無効化コメントの知らない演算子名は警告になる"
+    "warningNote": "DC2: 無効化コメントの知らない演算子名は警告になる",
+    "sharedProcessWarningKinds": [
+      "moreInFirstRun"
+    ],
+    "sharedProcessWarningNote": "--shared-process: the app draws ContentView during the first run without mutants, so the switches that its views call (SwiftUICases.swift, S4 and S8) are evaluated more often in that run and their mutants run alone"
   },
   "cases": [
     {

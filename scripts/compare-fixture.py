@@ -92,11 +92,15 @@ if "excludedFiles" in g:
     got = {f["file"]: f["reason"] for f in report.get("excluded", {}).get("files", [])}
     if got != g["excludedFiles"]:
         mismatches.append(f'excluded files: expected {g["excludedFiles"]}, got {got}')
-for kind in g.get("warningKinds", []):
+# `sharedProcessWarningKinds` are expected in addition when the run used shared processes (--shared-process)
+warning_kinds = list(g.get("warningKinds", []))
+if "sharedProcess" in report.get("durations", {}):
+    warning_kinds += g.get("sharedProcessWarningKinds", [])
+for kind in warning_kinds:
     if not any(w["kind"] == kind for w in report.get("warnings", [])):
         mismatches.append(f"expected a warning of kind {kind}; got {[w['kind'] for w in report.get('warnings', [])]}")
 for w in report.get("warnings", []):
-    if w["kind"] not in g.get("warningKinds", []):
+    if w["kind"] not in warning_kinds:
         mismatches.append(f'unexpected warning [{w["kind"]}] {w["message"][:200]}')
 
 for it in unmatched:
