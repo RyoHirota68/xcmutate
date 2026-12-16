@@ -366,7 +366,7 @@ enum SharedProcess {
                 case let .success(root):
                     unresolved[udid] = "\(fromLists), and `simctl getenv \(udid) SIMULATOR_ROOT` gave \(root.isEmpty ? "nothing" : root), which is not a directory"
                 case let .failure(reason):
-                    unresolved[udid] = "\(fromLists), and `simctl getenv \(udid) SIMULATOR_ROOT` gave none (\(reason.description))"
+                    unresolved[udid] = "\(fromLists), and the simulator gave none: \(reason.description)"
                 }
             }
             return (roots, unresolved)
@@ -374,25 +374,24 @@ enum SharedProcess {
 
         /// `resolveSimulatorRuntimeRoots(udids:lists:ask:isDirectory:)` with `simctl`.
         static func resolveSimulatorRuntimeRoots(udids: [String]) -> (roots: [String: String], unresolved: [String: String]) {
+            /// Standard output alone: `capture` mixes standard error into what it returns, and a warning there would
+            /// spoil the JSON or the path. Standard error is kept for the reason of a failure.
             func run(_ arguments: [String]) -> Result<String, Unavailable> {
                 let command = "`simctl " + arguments.joined(separator: " ") + "`"
-                guard let result = try? Subprocess.capture(["/usr/bin/xcrun", "simctl"] + arguments, timeout: 120) else {
+                let output = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-simctl-\(UUID().uuidString).out").path
+                defer { try? FileManager.default.removeItem(atPath: output) }
+                guard let result = try? Subprocess.capture(["/bin/sh", "-c", "out=$1; shift; exec \"$@\" > \"$out\"", "sh", output,
+                                                            "/usr/bin/xcrun", "simctl"] + arguments, timeout: 120) else {
                     return .failure(Unavailable("\(command) could not be started"))
                 }
-                guard result.status == 0 else {
+                guard result.status == 0, let text = try? String(contentsOfFile: output, encoding: .utf8) else {
                     let first = result.output.split(separator: "\n").first.map(String.init) ?? ""
                     return .failure(Unavailable("\(command) ended with status \(result.status)\(first.isEmpty ? "" : ": \(first)")"))
                 }
-                return .success(result.output)
+                return .success(text)
             }
             return resolveSimulatorRuntimeRoots(udids: udids, lists: {
-                // The output of `capture` holds standard error as well: read the JSON from its first brace
-                func json(_ kind: String) -> Result<Data, Unavailable> {
-                    run(["list", kind, "-j"]).flatMap { text in
-                        guard let start = text.firstIndex(of: "{") else { return .failure(Unavailable("`simctl list \(kind) -j` printed no JSON")) }
-                        return .success(Data(text[start...].utf8))
-                    }
-                }
+                func json(_ kind: String) -> Result<Data, Unavailable> { run(["list", kind, "-j"]).map { Data($0.utf8) } }
                 return json("devices").flatMap { devices in
                     json("runtimes").flatMap { runtimes in
                         let roots = simulatorRuntimeRoots(devicesJSON: devices, runtimesJSON: runtimes)
