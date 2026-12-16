@@ -20,6 +20,7 @@ expected.json:
                run of all tests that stopped at its first failing test
   "notInSharedProcess": [...]  with --shared-process: no mutant of these may have its verdict from a shared process
                (they must have been sent to a process of their own)
+  "inSharedProcess": [...]  with --shared-process: every mutant of these must have its verdict from a shared process
   "exitStatus" is checked by the calling script.
 """
 import json
@@ -85,6 +86,10 @@ def main() -> int:
             for result in found.get(name, []):
                 if result.get("sharedProcess"):
                     problems.append(f"{result['mutant']['key']}: judged in a shared process, expected a process of its own")
+        for name in expected.get("inSharedProcess", []):
+            for result in found.get(name, []):
+                if not result.get("sharedProcess"):
+                    problems.append(f"{result['mutant']['key']}: judged in a process of its own, expected a shared process ({result.get('detail') or 'no detail'})")
     for name, limit in expected.get("maxSeconds", {}).items():
         for result in found.get(name, []):
             if result.get("durationSeconds", 0) > limit:

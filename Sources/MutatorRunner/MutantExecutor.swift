@@ -98,6 +98,9 @@ final class MutantExecutor: @unchecked Sendable {
     private(set) var executedCount = 0
     private(set) var mutantSeconds = 0.0
     private(set) var sharedKilled = 0
+    /// Of `sharedKilled`: mutants that a unit could not run in its shared process (switch evaluated before the tests or
+    /// unequally often) and that another unit detected; without that detection they would have run alone against all tests.
+    private(set) var killedInsteadOfAlone = 0
     private(set) var sharedSurvived = 0
     private(set) var sharedProcesses = 0
     private(set) var sharedSeconds = 0.0
@@ -941,6 +944,44 @@ final class MutantExecutor: @unchecked Sendable {
         }
     }
 
+    enum AfterSendingBack: Equatable {
+        /// No unit sent the mutant back.
+        case notSentBack
+        /// Units that have not run it yet may still detect it.
+        case wait
+        /// Another unit detected it, as confirmed as any detection in a shared process: that is the verdict.
+        case detected
+        /// Run alone against all tests: no other unit detected it, or one of them could not judge it (a crash, a
+        /// hang, an unclear result).
+        case alone
+    }
+
+    /// What happens to a mutant that the units `sentBackBy` did not run in their shared processes because its switch is
+    /// evaluated there before the tests start or unequally often in two runs without mutants. Those units say nothing
+    /// for or against a detection elsewhere. `verdicts`: what each unit that has been run said (unit → verdict).
+    static func afterSendingBack(_ verdicts: [Int: SharedProcess.Verdict], sentBackBy: Set<Int>, units: Int) -> AfterSendingBack {
+        guard !sentBackBy.isEmpty else { return .notSentBack }
+        let othersClear = verdicts.allSatisfy { unit, verdict in
+            if sentBackBy.contains(unit) { return true }
+            switch verdict {
+            case .killed, .survived, .unreached: return true
+            case .timedOut, .alone, .notRun: return false
+            }
+        }
+        guard othersClear else { return .alone }
+        if verdicts.count < units { return .wait }
+        return verdicts.values.contains { if case .killed = $0 { return true } else { return false } } ? .detected : .alone
+    }
+
+    /// What a detection by one unit says about the units that could not run the mutant: their names and why.
+    static func sentBackNote(_ units: [(name: String, reason: String)]) -> String {
+        let parts = units.map { unit -> String in
+            let why = unit.reason == "launch" ? "its switch is evaluated there before the tests start" : "its switch was evaluated there unequally often in two runs without mutants"
+            return "\(unit.name) did not run it (\(why))"
+        }
+        return parts.joined(separator: "; ") + "; detected by the tests of another target, so it was not run alone against all tests"
+    }
+
     /// Whether the runs without mutants of earlier shared processes showed the switch to be evaluated equally often
     /// in every run of the tests: every unit has been looked at, none saw it evaluated before the tests or unevenly,
     /// and at least one saw it evaluated at all.
@@ -1387,6 +1428,10 @@ final class MutantExecutor: @unchecked Sendable {
         var verdicts: [Int: [Int: SharedProcess.Verdict]] = [:]
         // Recorded, or handed to another queue
         var settled: Set<Int> = []
+        /// Mutant → the units that did not run it because its switch is evaluated there before the tests start or
+        /// unequally often in two runs without mutants ("launch", "uneven"). With several units the others still run
+        /// it: a detection there that is confirmed as any other stands; otherwise it is run alone against all tests.
+        var sentBackBy: [Int: [Int: String]] = [:]
 
         /// Call with the lock held. Takes over what a process says about the mutants of `todo` in unit `unit`.
         func absorb(_ events: SharedProcess.Events, ending: SharedProcess.Ending?, unit: Int, todo: [Mutant], hang: SharedProcess.Hang? = nil) {
@@ -1394,7 +1439,8 @@ final class MutantExecutor: @unchecked Sendable {
             for mutant in todo where verdicts[mutant.id]?[unit] == nil {
                 let verdict = SharedProcess.verdict(for: mutant.id, events: events, ending: ending ?? .exited, confirmation: setup.confirmation, hang: hang)
                 if let reason = events.skipped[mutant.id], reason == "launch" || reason == "uneven" {
-                    markUnnarrowed(mutant.id)
+                    // With several units it is run against all tests only if no other unit detects it (`settle`)
+                    if units.count == 1 { markUnnarrowed(mutant.id) } else { sentBackBy[mutant.id, default: [:]][unit] = reason }
                     sentBack[mutant.id] = reason
                 }
                 switch verdict {
@@ -1437,7 +1483,17 @@ final class MutantExecutor: @unchecked Sendable {
                     if case let .alone(reason) = item.value { return reason }
                     return nil
                 }.first
-                if let alone {
+                // Units that could not run it (its switch is evaluated there before the tests or unequally often)
+                // say nothing against a detection by another unit: the other units are run first
+                let sentBackHere = sentBackBy[mutant.id] ?? [:]
+                var detectedElsewhere = false
+                switch Self.afterSendingBack(own, sentBackBy: Set(sentBackHere.keys), units: units.count) {
+                case .notSentBack: break
+                case .wait: continue
+                case .detected: detectedElsewhere = true
+                case .alone: markUnnarrowed(mutant.id)
+                }
+                if let alone, !detectedElsewhere {
                     settled.insert(mutant.id)
                     remaining.throughShared += 1
                     remaining.sharedThenAlone += 1
@@ -1523,9 +1579,21 @@ final class MutantExecutor: @unchecked Sendable {
                     stamp(&observation, planned)
                     try inputs.journal.record(observation)
                     let judged = Judgement.classify(observation, baseline: planned.evidence)
-                    store(mutant, judged.status, killedBy: judged.killedBy, duration: seconds, attempts: 1, detail: judged.detail,
+                    var detail = judged.detail
+                    var how = "shared process \(index)"
+                    if !sentBackHere.isEmpty {
+                        // Without this detection it would have been run alone against all tests
+                        killedInsteadOfAlone += 1
+                        sentBack[mutant.id] = nil
+                        // The configuration only where the units have more than one
+                        let named = Set(units.map(\.target.configurationName)).count > 1
+                        let note = Self.sentBackNote(sentBackHere.sorted { $0.key < $1.key }.map { (named ? units[$0.key].target.label : units[$0.key].target.blueprintName, $0.value) })
+                        detail = (detail.map { $0 + "; " } ?? "") + note
+                        how += "; " + note
+                    }
+                    store(mutant, judged.status, killedBy: judged.killedBy, duration: seconds, attempts: 1, detail: detail,
                           selected: planned.selected, sharedProcess: true)
-                    report(mutant, judged.status, seconds: seconds, how: "shared process \(index)")
+                    report(mutant, judged.status, seconds: seconds, how: how)
                     continue
                 }
                 sharedSurvived += 1
@@ -1711,7 +1779,16 @@ final class MutantExecutor: @unchecked Sendable {
             if unit == units.count - 1 { try locked { try settle(session: sharedProcesses) } }
         }
         locked {
-            let rest = chunk.filter { !settled.contains($0.id) }
+            var rest = chunk.filter { !settled.contains($0.id) }
+            // Sent back by a unit, waiting for the others that were not run: against all tests, as without the wait
+            for mutant in rest {
+                guard let first = sentBackBy[mutant.id]?.sorted(by: { $0.key < $1.key }).first, case let .alone(reason)? = verdicts[mutant.id]?[first.key] else { continue }
+                markUnnarrowed(mutant.id)
+                remaining.throughShared += 1
+                remaining.sharedThenAlone += 1
+                aloneQueue.append((mutant, reason))
+            }
+            rest.removeAll { sentBackBy[$0.id] != nil }
             if let reason = sharedUnusable {
                 if !rest.isEmpty || !sharedQueue.isEmpty {
                     progress("--shared-process cannot be used (\(reason)); running every mutant in a process of its own")

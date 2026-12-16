@@ -1,0 +1,13 @@
+{
+  "comment": "Two test targets. AFareTests keeps fare(5) for the life of the process and checks discount(_:) in every run; BFareTests checks fare(_:) in every run and keeps discount(200). In the two runs without mutants at the start of a shared process, each target evaluates the function that it keeps unequally often and sends its mutants back. A detection by the other target, confirmed as any other, is the verdict: the condition-constant mutant of fare(_:) (detected by BFareTests, which runs first) and the ternary-swap mutant of discount(_:) (detected by AFareTests, which runs second). The boundary mutants pass every test and the return-value mutant of the short-trip fare is detected only by the kept value: these are run alone against all tests, in a new process. The verdicts are those of one process per mutant.",
+  "statuses": {
+    "fare(_:)::boundary": "Survived",
+    "fare(_:)::condition-constant": "Killed",
+    "fare(_:)::return-value": ["Killed", "Killed"],
+    "discount(_:)::boundary": "Survived",
+    "discount(_:)::ternary-swap": "Killed"
+  },
+  "inSharedProcess": ["fare(_:)::condition-constant", "discount(_:)::ternary-swap"],
+  "notInSharedProcess": ["fare(_:)::boundary", "discount(_:)::boundary"],
+  "noWarnings": ["dependentTests", "stateLeak", "runnerError"]
+}
