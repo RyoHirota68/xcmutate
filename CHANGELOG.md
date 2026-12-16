@@ -17,7 +17,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Fixed
 
-- While `--workers` creates and boots its simulators, the progress says `workers: still running` (phase `workers` in `progress.jsonl`) instead of `baseline: still running`.
+- While `--workers` creates and boots its simulators (more than five minutes on a GitHub macOS runner), the progress says `workers: still running` (phase `workers` in `progress.jsonl`, until the mutants begin) instead of `baseline: still running`.
 - With `--shared-process` or `--launch-directly`, the tool finds `__SIMRUNTIMEROOT__` for the simulator of each worker: from `simctl list runtimes`, read from its standard output alone, or else from the booted simulator. Before, the root came from one reading of the lists of `simctl`, and a run with `--workers` on Xcode 26 could fall back to `xcodebuild` with `directLaunchUnavailable` ("placeholder that is not known"). When the root still cannot be found, or a library in `DYLD_INSERT_LIBRARIES` is not under it, `directLaunchUnavailable` says why ([docs/how-it-works.md](docs/how-it-works.md)).
 
 ## [0.20.0] - 2026-12-16
