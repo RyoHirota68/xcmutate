@@ -1560,7 +1560,9 @@ final class MutantExecutor: @unchecked Sendable {
                 let planned = plan(mutant)
                 let tests = planned.evidence.testCount
                 if killed, confirmsSerially {
-                    // Workers share the destination, or every detection is to be confirmed alone: not final here
+                    // Workers share the destination, or every detection is to be confirmed alone: not final here.
+                    // A unit sent it back, so what reaches it is not known for certain: that run is against all tests
+                    if !sentBackHere.isEmpty { markUnnarrowed(mutant.id) }
                     serialConfirmations += 1
                     provisional.append((mutant, "failed in a shared process while \(workers.count) workers were running"))
                     continue

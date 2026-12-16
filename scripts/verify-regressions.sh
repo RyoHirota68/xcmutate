@@ -134,6 +134,10 @@ run UnevenInOneTarget shared-process UnevenInOneTarget --shared-process
 run UnevenInOneTarget reach-shared UnevenInOneTarget --select-tests reach --shared-process
 run UnevenInOneTarget reach-shared-xcodebuild UnevenInOneTarget --select-tests reach --shared-process --no-direct-launch
 run UnevenInOneTarget reach-shared-trusted UnevenInOneTarget --select-tests reach --shared-process --trust-shared-survivors
+# Workers that share the Mac: detections are run once more alone at the end (for a mutant sent back, against all tests)
+EXPECTED=expected-workers.json
+run UnevenInOneTarget reach-shared-workers UnevenInOneTarget --select-tests reach --shared-process --workers 2
+EXPECTED=expected.json
 
 for fixture in StateLeak SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget; do
   if [ -z "$ONLY" ] || [ "$ONLY" = "$fixture" ]; then "$BIN" clean --work-dir "$OUT/work-$fixture" >/dev/null 2>&1 || true; fi
