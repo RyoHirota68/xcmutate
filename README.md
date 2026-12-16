@@ -20,7 +20,7 @@ xcmutate is a mutation testing tool for Swift and Xcode projects. It changes you
 
 It works with XCTest and Swift Testing, on macOS and iOS simulators, and runs a Swift package's tests with `swift test` on macOS and Linux. UI tests are not supported ([What you need](#what-you-need)).
 
-> This is an early version (0.19.0; the first release was 0.13.0). Options and report formats may still change before 1.0.
+> This is an early version (0.20.0; the first release was 0.13.0). Options and report formats may still change before 1.0.
 
 ## What code coverage does not show
 
@@ -85,7 +85,7 @@ xcmutate run --profile pr
 The `pr` profile mutates the lines changed since the default branch (`origin/main`, for example, when `init` found one). On a branch that added the package above, the report ends like this:
 
 ```
-xcmutate 0.19.0: 2 mutants (scope: diff)
+xcmutate 0.20.0: 2 mutants (scope: diff)
   Killed 1, Survived 1
   …
 Survived / not reached:

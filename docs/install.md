@@ -50,7 +50,7 @@ To update, `git pull`, build again and copy the file again.
 
 The commands of [From source](#from-source) build the tool with a Swift toolchain of 6.3 or later (checked with the `swift:6.3` Docker image, Ubuntu 24.04). There it runs a Swift package's tests with `swift test`: `xcmutate run --package . --runner swiftpm` ([usage.md](usage.md#running-the-tests-with-swift-test)). `--shared-process` and `--select-tests reach` are macOS only.
 
-Releases after 0.19.0 carry `xcmutate-<version>-linux-x86_64.tar.gz` and a `.sha256` file. The executable is built in the `swift:6.3` Docker image (Ubuntu 24.04, x86_64) and loads the Swift runtime from `/usr/lib/swift/linux`, where the `swift:6.3` images have it. It was checked in that image only. Elsewhere, for example with the Swift of a GitHub-hosted Ubuntu runner (another version, installed in another directory), it does not start; build from source there. Build from source also on aarch64 and for 0.19.0 and earlier. (`--static-swift-stdlib` would remove the dependency, but with it `--runner swiftpm` stops after the build: the statically linked Foundation does not write the property list that the tool writes for the test bundles.) With `VERSION` set to the release, without the leading v:
+Releases from 0.20.0 on carry `xcmutate-<version>-linux-x86_64.tar.gz` and a `.sha256` file. The executable is built in the `swift:6.3` Docker image (Ubuntu 24.04, x86_64) and loads the Swift runtime from `/usr/lib/swift/linux`, where the `swift:6.3` images have it. It was checked in that image only. Elsewhere, for example with the Swift of a GitHub-hosted Ubuntu runner (another version, installed in another directory), it does not start; build from source there. Build from source also on aarch64 and for 0.20.0 and earlier. (`--static-swift-stdlib` would remove the dependency, but with it `--runner swiftpm` stops after the build: the statically linked Foundation does not write the property list that the tool writes for the test bundles.) With `VERSION` set to the release, without the leading v:
 
 ```bash
 name="xcmutate-${VERSION:?}-linux-x86_64"
@@ -67,7 +67,7 @@ The GitHub Action downloads this archive on a Linux runner ([ci.md](ci.md#on-lin
 This too needs a tagged release. Each release carries `xcmutate-<version>-macos-universal.tar.gz` and a `.sha256` file:
 
 ```bash
-VERSION=0.19.0
+VERSION=0.20.0
 curl -fsSLO "https://github.com/RyoHirota68/xcmutate/releases/download/v$VERSION/xcmutate-$VERSION-macos-universal.tar.gz"
 curl -fsSLO "https://github.com/RyoHirota68/xcmutate/releases/download/v$VERSION/xcmutate-$VERSION-macos-universal.tar.gz.sha256"
 shasum -a 256 -c "xcmutate-$VERSION-macos-universal.tar.gz.sha256"
