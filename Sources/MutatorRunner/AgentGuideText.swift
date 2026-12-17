@@ -107,7 +107,7 @@ Check the exit code first.
 | 64 | The options are wrong | Read the message and fix the command |
 | 130 | Interrupted | The report covers what finished. `--resume` with the same options continues |
 
-Then read `complete`, `warnings`, `unevaluatedCount`, `interrupted` and `pendingCount` in `agent.json` before the gaps. When `complete` is false, the report covers only part of the selection, and `incompleteReasons` says why: `interrupted`, `timeLimit`, `gateDecided`, `sampled`, `shard` or `unevaluated`. Then no gaps does not mean that the selection has none; say so in your report.
+Then read `complete`, `warnings`, `unevaluatedCount`, `interrupted` and `pendingCount` in `agent.json` before the gaps. When `complete` is false, the report covers only part of the selection, and `incompleteReasons` says why: `interrupted`, `timeLimit`, `gateDecided`, `sampled`, `shard`, `unevaluated`, `collateral`, `skippedFiles` or `unknownKeys`; the `warnings` name the files and mutants. Then no gaps does not mean that the selection has none; say so in your report.
 
 | Warning | What it means for you |
 |---|---|

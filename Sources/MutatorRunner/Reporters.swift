@@ -104,11 +104,12 @@ public struct AgentReport: Encodable {
     public var interrupted: Bool
     public var pendingCount: Int
     /// true when every mutant of the selection has a verdict: the run was not cut short (interrupt, time limit,
-    /// --stop-when-gate-decided), it was not a sample (--max-mutants) or a share (--shard), and every mutant could be
-    /// evaluated. When false, a gap list without gaps does not mean that the selection has none.
+    /// --stop-when-gate-decided), it was not a sample (--max-mutants) or a share (--shard), every mutant could be
+    /// evaluated, no declaration was left out because it did not compile, every file could be mutated, and every key of
+    /// --only named a mutant. When false, a gap list without gaps does not mean that the selection has none.
     public var complete: Bool
-    /// When `complete` is false: why, from `interrupted`, `timeLimit`, `gateDecided`, `sampled`, `shard` and
-    /// `unevaluated`. Absent when complete.
+    /// When `complete` is false: why, from `interrupted`, `timeLimit`, `gateDecided`, `sampled`, `shard`,
+    /// `unevaluated`, `collateral`, `skippedFiles` and `unknownKeys`. Absent when complete.
     public var incompleteReasons: [String]?
     /// `--max-mutants`: present when fewer mutants were examined than the selection holds.
     public var sampling: Sampling?
@@ -201,7 +202,11 @@ public struct AgentReport: Encodable {
         }
         if sampling != nil { reasons.append("sampled") }
         if shard != nil { reasons.append("shard") }
+        // The same conditions as `RunReport.unexamined`, which makes a gate end with exit code 7
         if report.unevaluatedCount > 0 { reasons.append("unevaluated") }
+        if report.collateralCount > 0 { reasons.append("collateral") }
+        if !report.skippedFiles.isEmpty { reasons.append("skippedFiles") }
+        if report.warnings.contains(where: { $0.kind == "unknownKey" }) { reasons.append("unknownKeys") }
         complete = reasons.isEmpty
         incompleteReasons = reasons.isEmpty ? nil : reasons
         testSelection = report.testSelection

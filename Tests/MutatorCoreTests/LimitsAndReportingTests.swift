@@ -679,6 +679,19 @@ struct LimitsAndReportingTests {
         report.pendingKeys = []
         report.results[0].status = .runnerError
         #expect(AgentReport(report: report).incompleteReasons == ["unevaluated"])
+        // The other conditions under which a gate ends with exit code 7 (`RunReport.unexamined`)
+        report.results[0].status = .compileError
+        report.results[0].collateral = true
+        #expect(AgentReport(report: report).incompleteReasons == ["collateral"])
+        report.results[0].status = .killed
+        report.results[0].collateral = nil
+        report.skippedFiles = ["App/Broken.swift": "does not parse"]
+        #expect(AgentReport(report: report).incompleteReasons == ["skippedFiles"])
+        report.skippedFiles = [:]
+        report.warnings = [RunWarning(kind: "unknownKey", message: "x")]
+        #expect(AgentReport(report: report).incompleteReasons == ["unknownKeys"])
+        report.warnings = []
+        #expect(AgentReport(report: report).complete)
     }
 
     @Test func theReportForAgentsNamesEveryMutantByKey() throws {
