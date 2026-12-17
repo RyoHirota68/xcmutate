@@ -513,8 +513,8 @@ public final class RunSession {
         // interrupt or a failure). One that is booted is left as it is.
         let destinationBoot = DestinationBoot()
         defer { destinationBoot.restore() }
-        if config.xcode.runner == .xcodebuild, let json = SimulatorWorkers.listJSON() {
-            destinationBoot.start(DestinationBoot.shutDown(destinations: [config.xcode.destination] + config.additionalDestinations, simctlJSON: json))
+        if config.xcode.runner == .xcodebuild {
+            destinationBoot.start(destinations: [config.xcode.destination] + config.additionalDestinations)
         }
         var xctestrun: URL?
         var otherXctestruns: [URL] = []

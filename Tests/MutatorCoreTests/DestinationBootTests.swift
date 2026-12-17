@@ -13,6 +13,7 @@ struct DestinationBootTests {
         private var recorded: [[String]] = []
         var states: [String: String]
         var failing: Set<String>
+        var failureOutput = "An error was encountered processing the command\nmore"
         init(states: [String: String], failing: Set<String> = []) {
             self.states = states
             self.failing = failing
@@ -22,10 +23,10 @@ struct DestinationBootTests {
             { arguments, _, _ in
                 self.lock.withLock {
                     self.recorded.append(arguments)
-                    if self.failing.contains(arguments[0]) { return (1, "An error was encountered processing the command\nmore") }
+                    if self.failing.contains(arguments[0]) { return (1, self.failureOutput) }
                     switch arguments[0] {
                     case "list":
-                        let devices = self.states.sorted { $0.key < $1.key }.map { #"{"udid": "\#($0.key)", "name": "Phone", "state": "\#($0.value)", "isAvailable": true}"# }
+                        let devices = self.states.sorted { $0.key < $1.key }.map { #"{"udid": "\#($0.key)", "name": "Phone A", "state": "\#($0.value)", "isAvailable": true}"# }
                         return (0, #"{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-18-0": [\#(devices.joined(separator: ","))]}}"#)
                     case "boot": self.states[arguments[1]] = "Booted"
                     case "shutdown": self.states[arguments[1]] = "Shutdown"
@@ -44,62 +45,109 @@ struct DestinationBootTests {
         var all: [String] { lock.withLock { stored } }
     }
 
-    @Test func picksOnlyShutDownSimulatorsEachOnce() {
+    static let destination = "id=\(shutDown.udid)"
+
+    /// Users of simulators in a directory of its own, as the run with process `pid`; `alive`: the processes that exist.
+    static func users(_ directory: URL, pid: Int32, alive: Set<Int32> = [1, 2, 3]) -> SimulatorUsers {
+        SimulatorUsers(directory: directory, processID: pid, isAlive: { alive.contains($0) })
+    }
+
+    static func temporaryDirectory() -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("destination-boot-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    @Test func namesEachSimulatorOnce() {
         let json = SimulatorCheckTests.json
-        let found = DestinationBoot.shutDown(destinations: [
-            "id=AAAAAAAA-0000-0000-0000-000000000001",               // shut down
+        let found = DestinationBoot.simulators(destinations: [
+            "id=AAAAAAAA-0000-0000-0000-000000000001",
             "platform=iOS Simulator,id=aaaaaaaa-0000-0000-0000-000000000001", // the same one again
-            "id=AAAAAAAA-0000-0000-0000-000000000002",               // booted
             "platform=iOS Simulator,name=Phone A",                   // two runtimes: not one simulator
-            "platform=iOS Simulator,name=Phone A,OS=17.5",           // booted
+            "platform=iOS Simulator,name=Phone A,OS=17.5",
             "platform=macOS", "id=AAAAAAAA-0000-0000-0000-000000000003", // not a simulator; not available
         ], simctlJSON: json)
-        #expect(found.map(\.udid) == ["AAAAAAAA-0000-0000-0000-000000000001"])
-        let byName = DestinationBoot.shutDown(destinations: ["platform=iOS Simulator,name=Phone A,OS=18.0"], simctlJSON: json)
-        #expect(byName.map(\.udid) == ["AAAAAAAA-0000-0000-0000-000000000001"])
-        let otherState = Data(#"{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-18-0": [{"udid": "B", "name": "P", "state": "Booting", "isAvailable": true}]}}"#.utf8)
-        #expect(DestinationBoot.shutDown(destinations: ["id=B"], simctlJSON: otherState).isEmpty)
+        #expect(found.map(\.udid) == ["AAAAAAAA-0000-0000-0000-000000000001", "AAAAAAAA-0000-0000-0000-000000000004"])
     }
 
     @Test func bootsOnceAndShutsDownAgainAtTheEnd() {
         let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"])
         let lines = Lines()
-        let boot = DestinationBoot(simctl: fake.simctl, say: lines.say)
-        boot.start([Self.shutDown])
+        let directory = Self.temporaryDirectory()
+        let boot = DestinationBoot(simctl: fake.simctl, say: lines.say, users: Self.users(directory, pid: 1))
+        boot.start(destinations: [Self.destination, Self.destination])
         #expect(boot.wait().isEmpty)
         #expect(boot.wait().isEmpty)
-        #expect(fake.calls == [["boot", Self.shutDown.udid], ["bootstatus", Self.shutDown.udid, "-b"]])
+        #expect(fake.calls.filter { $0[0] != "list" } == [["boot", Self.shutDown.udid], ["bootstatus", Self.shutDown.udid, "-b"]])
+        #expect(Self.users(directory, pid: 2).isMarked(Self.shutDown.udid))
         boot.restore()
-        #expect(fake.calls.suffix(2) == [["list", "devices", "-j"], ["shutdown", Self.shutDown.udid]])
+        #expect(fake.calls.last == ["shutdown", Self.shutDown.udid])
         #expect(fake.states[Self.shutDown.udid] == "Shutdown")
+        #expect(!Self.users(directory, pid: 2).isMarked(Self.shutDown.udid))
         // Once only
+        let count = fake.calls.count
         boot.restore()
-        #expect(fake.calls.count == 4)
+        #expect(fake.calls.count == count)
         #expect(lines.all.count == 3)
         #expect(lines.all[0].contains("is shut down; booting it once for this run"))
         #expect(lines.all[1] == "the simulator Phone A (\(Self.shutDown.udid)) is booted for this run")
         #expect(lines.all[2] == "shut down the simulator Phone A (\(Self.shutDown.udid)) again, as it was before the run")
     }
 
+    @Test func aBootedSimulatorIsLeftAsItIs() {
+        let fake = FakeSimctl(states: [Self.shutDown.udid: "Booted"])
+        let boot = DestinationBoot(simctl: fake.simctl, say: { _ in Issue.record("nothing to say") }, users: Self.users(Self.temporaryDirectory(), pid: 1))
+        boot.start(destinations: [Self.destination])
+        #expect(boot.wait().isEmpty)
+        boot.restore()
+        #expect(fake.calls.allSatisfy { $0[0] == "list" })
+    }
+
     @Test func aBootThatFailsIsAWarningAndNothingIsShutDown() throws {
         let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"], failing: ["boot"])
         let lines = Lines()
-        let boot = DestinationBoot(simctl: fake.simctl, say: lines.say)
-        boot.start([Self.shutDown])
+        let boot = DestinationBoot(simctl: fake.simctl, say: lines.say, users: Self.users(Self.temporaryDirectory(), pid: 1))
+        boot.start(destinations: [Self.destination])
         let warnings = boot.wait(source: "--profile pr in xcmutate.yml", githubActions: true)
         let warning = try #require(warnings.first)
         #expect(warnings.count == 1)
         #expect(warning.hasPrefix("warning: the simulator Phone A (\(Self.shutDown.udid)) is not booted (state: Shutdown), and the run could not boot it (`xcrun simctl boot` ended with status 1: An error was encountered processing the command). xcodebuild boots"))
         #expect(warning.contains("The destination came from --profile pr in xcmutate.yml. On GitHub Actions"))
         boot.restore()
-        #expect(fake.calls == [["boot", Self.shutDown.udid]])
+        #expect(!fake.calls.contains { $0[0] == "shutdown" })
         #expect(lines.all.count == 1)
+    }
+
+    @Test func aBootThatFailsButLeavesTheSimulatorBootingIsShutDownAgain() {
+        // The client of the boot ended badly, but CoreSimulator went on booting the simulator
+        let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"], failing: ["boot"])
+        let boot = DestinationBoot(simctl: { arguments, timeout, interrupt in
+            if arguments[0] == "boot" { fake.states[Self.shutDown.udid] = "Booting" }
+            return fake.simctl(arguments, timeout, interrupt)
+        }, say: { _ in }, users: Self.users(Self.temporaryDirectory(), pid: 1))
+        boot.start(destinations: [Self.destination])
+        #expect(boot.wait().count == 1)
+        boot.restore()
+        #expect(fake.calls.last == ["shutdown", Self.shutDown.udid])
+    }
+
+    @Test func aSimulatorBootedByOthersMeanwhileIsNotShutDown() {
+        let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"], failing: ["boot"])
+        fake.failureOutput = "An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\nUnable to boot device in current state: Booted"
+        let boot = DestinationBoot(simctl: { arguments, timeout, interrupt in
+            if arguments[0] == "boot" { fake.states[Self.shutDown.udid] = "Booted" }
+            return fake.simctl(arguments, timeout, interrupt)
+        }, say: { _ in }, users: Self.users(Self.temporaryDirectory(), pid: 1))
+        boot.start(destinations: [Self.destination])
+        _ = boot.wait()
+        boot.restore()
+        #expect(!fake.calls.contains { $0[0] == "shutdown" })
     }
 
     @Test func aBootThatDoesNotFinishIsShutDownAgain() {
         let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"], failing: ["bootstatus"])
-        let boot = DestinationBoot(simctl: fake.simctl, say: { _ in })
-        boot.start([Self.shutDown])
+        let boot = DestinationBoot(simctl: fake.simctl, say: { _ in }, users: Self.users(Self.temporaryDirectory(), pid: 1))
+        boot.start(destinations: [Self.destination])
         #expect(boot.wait().first?.contains("could not boot it (`xcrun simctl bootstatus -b` did not report the boot as finished)") == true)
         boot.restore()
         #expect(fake.calls.last == ["shutdown", Self.shutDown.udid])
@@ -108,30 +156,77 @@ struct DestinationBootTests {
     @Test func aSimulatorThatIsShutDownAlreadyAtTheEndIsLeftAlone() {
         let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"])
         let lines = Lines()
-        let boot = DestinationBoot(simctl: fake.simctl, say: lines.say)
-        boot.start([Self.shutDown])
+        let boot = DestinationBoot(simctl: fake.simctl, say: lines.say, users: Self.users(Self.temporaryDirectory(), pid: 1))
+        boot.start(destinations: [Self.destination])
         _ = boot.wait()
         fake.states[Self.shutDown.udid] = "Shutdown"
         boot.restore()
-        #expect(fake.calls.last == ["list", "devices", "-j"])
+        #expect(!fake.calls.contains { $0[0] == "shutdown" })
         #expect(!lines.all.contains { $0.hasPrefix("shut down") })
     }
 
     @Test func aFailedShutdownIsSaidWithTheCommand() {
         let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"], failing: ["shutdown"])
         let lines = Lines()
-        let boot = DestinationBoot(simctl: fake.simctl, say: lines.say)
-        boot.start([Self.shutDown])
+        let boot = DestinationBoot(simctl: fake.simctl, say: lines.say, users: Self.users(Self.temporaryDirectory(), pid: 1))
+        boot.start(destinations: [Self.destination])
         boot.restore()   // without wait: an interrupt before the baseline
         #expect(lines.all.last == "warning: the simulator Phone A (\(Self.shutDown.udid)), which this run booted, could not be shut down again (status 1: An error was encountered processing the command); `xcrun simctl shutdown \(Self.shutDown.udid)` does it")
     }
 
+    @Test func theLastRunThatUsesTheSimulatorShutsItDown() {
+        let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"])
+        let directory = Self.temporaryDirectory()
+        let linesA = Lines(), linesB = Lines()
+        // Run 1 boots it; run 2 starts while it is booted, and so boots nothing
+        let first = DestinationBoot(simctl: fake.simctl, say: linesA.say, users: Self.users(directory, pid: 1))
+        first.start(destinations: [Self.destination])
+        _ = first.wait()
+        let second = DestinationBoot(simctl: fake.simctl, say: linesB.say, users: Self.users(directory, pid: 2))
+        second.start(destinations: [Self.destination])
+        #expect(fake.calls.filter { $0[0] == "boot" }.count == 1)
+        // Run 1 ends first: the simulator stays booted for run 2
+        first.restore()
+        #expect(!fake.calls.contains { $0[0] == "shutdown" })
+        #expect(linesA.all.last == "the simulator Phone A (\(Self.shutDown.udid)) stays booted: another run of xcmutate uses it (process 2), and shuts it down at its end")
+        // Run 2 ends: it shuts the simulator down, as it was before run 1
+        second.restore()
+        #expect(fake.calls.last == ["shutdown", Self.shutDown.udid])
+        #expect(linesB.all == ["shut down the simulator Phone A (\(Self.shutDown.udid)), which another run of xcmutate booted for itself, as it was before that run"])
+    }
+
+    @Test func aRunThatEndsFirstWithoutBootingLeavesTheSimulatorToTheOneThatBootedIt() {
+        let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"])
+        let directory = Self.temporaryDirectory()
+        let first = DestinationBoot(simctl: fake.simctl, say: { _ in }, users: Self.users(directory, pid: 1))
+        first.start(destinations: [Self.destination])
+        _ = first.wait()
+        let second = DestinationBoot(simctl: fake.simctl, say: { _ in Issue.record("nothing to say") }, users: Self.users(directory, pid: 2))
+        second.start(destinations: [Self.destination])
+        second.restore()
+        #expect(!fake.calls.contains { $0[0] == "shutdown" })
+        first.restore()
+        #expect(fake.calls.last == ["shutdown", Self.shutDown.udid])
+    }
+
+    @Test func aMarkLeftByARunThatNoLongerExistsIsDropped() {
+        let fake = FakeSimctl(states: [Self.shutDown.udid: "Booted"])
+        let directory = Self.temporaryDirectory()
+        // Process 9 booted it and ended without shutting it down (a second interrupt exits at once)
+        let gone = Self.users(directory, pid: 9, alive: [1, 9])
+        gone.withLock(Self.shutDown.udid) { gone.join(Self.shutDown.udid); gone.mark(Self.shutDown.udid) }
+        let boot = DestinationBoot(simctl: fake.simctl, say: { _ in }, users: Self.users(directory, pid: 1))
+        boot.start(destinations: [Self.destination])
+        boot.restore()
+        #expect(!fake.calls.contains { $0[0] == "shutdown" })
+    }
+
     @Test func nothingToBootDoesNothing() {
         let fake = FakeSimctl(states: [:])
-        let boot = DestinationBoot(simctl: fake.simctl, say: { _ in Issue.record("nothing to say") })
-        boot.start([])
+        let boot = DestinationBoot(simctl: fake.simctl, say: { _ in Issue.record("nothing to say") }, users: Self.users(Self.temporaryDirectory(), pid: 1))
+        boot.start(destinations: ["platform=macOS"])
         #expect(boot.wait().isEmpty)
         boot.restore()
-        #expect(fake.calls.isEmpty)
+        #expect(fake.calls == [["list", "devices", "-j"]])
     }
 }
