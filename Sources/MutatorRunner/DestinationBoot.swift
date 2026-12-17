@@ -77,8 +77,10 @@ final class DestinationBoot: @unchecked Sendable {
             let boot = users.withLock(found.udid) { () -> SimulatorCheck.Device? in
                 users.join(found.udid)
                 // Shut down but marked by another run that uses it: that run is about to boot it
-                guard state(of: found.udid) == "Shutdown", users.markedBy(found.udid).map({ $0 == users.processID || $0 <= 0 || !users.isAlive($0) }) ?? true else { return nil }
+                guard state(of: found.udid) == "Shutdown", !users.isMarkedByAnotherRun(found.udid) else { return nil }
+                // Booted only when the record says that this run booted it: else nothing would shut it down
                 users.mark(found.udid)
+                guard users.isMarkedByThisRun(found.udid) else { return nil }
                 return SimulatorCheck.Device(udid: found.udid, name: found.name, state: "Shutdown")
             }
             lock.withLock { joined.append(found) }
@@ -114,7 +116,7 @@ final class DestinationBoot: @unchecked Sendable {
             let now = state(of: device.udid)
             if bootedElsewhere || now == nil || now == "Shutdown" {
                 // Only this run's mark: another run that booted it in the meantime keeps its own
-                users.withLock(device.udid) { if users.markedBy(device.udid) == users.processID { users.unmark(device.udid) } }
+                users.withLock(device.udid) { if users.isMarkedByThisRun(device.udid) { users.unmark(device.udid) } }
                 return reason
             }
             lock.withLock { booted.append(device) }
@@ -132,19 +134,30 @@ final class DestinationBoot: @unchecked Sendable {
     func wait(source: String = "the command line", githubActions: Bool = false) -> [String] {
         let first = lock.withLock { () -> Bool in
             defer { waited = true }
-            return !waited && !booting.isEmpty
+            return !waited
         }
         guard first else { return [] }
         group.wait()
-        let (done, failed) = lock.withLock { (booted, failures) }
+        let (all, tried, done, failed) = lock.withLock { (joined, booting, booted, failures) }
         for device in done where !failed.contains(where: { $0.device.udid == device.udid }) {
             say("the simulator \(device.name) (\(device.udid)) is booted for this run")
         }
-        return failed.map { failure in
+        var warnings = failed.map { failure in
             var device = failure.device
             device.state = "Shutdown"
             return SimulatorCheck.warning(for: device, source: source, githubActions: githubActions, bootFailure: failure.reason) ?? ""
         }
+        // The others: booted when the run started, or left to another run that boots them. One that is not booted
+        // now (shut down meanwhile, or in another state) gets the warning that it is booted for every test run.
+        let others = all.filter { device in !tried.contains { $0.udid == device.udid } }
+        if !others.isEmpty, let json = listJSON() {
+            for device in others {
+                guard let now = SimulatorCheck.device(forDestination: "id=\(device.udid)", simctlJSON: json), now.state != "Booting",
+                      let warning = SimulatorCheck.warning(for: now, source: source, githubActions: githubActions) else { continue }
+                warnings.append(warning)
+            }
+        }
+        return warnings
     }
 
     /// Ends this run's use of its simulator destinations. A simulator that a run of this tool booted is shut down
@@ -190,17 +203,39 @@ final class DestinationBoot: @unchecked Sendable {
 /// The runs of this tool that use a simulator, and whether one of them booted it, so that the last of them shuts it
 /// down: a directory per simulator under `~/Library/Caches/xcmutate/simulator-users` (not under the temporary
 /// directory, which differs between sessions and between tools that start runs), with a file per run (`users/<process id>`) and the
-/// file `booted` while a run's boot stands. A file of a process that no longer exists does not count.
+/// file `booted` while a run's boot stands. Each file holds the time at which its process started, so that a file of
+/// a process that no longer exists does not count, also when another process has its number now.
 struct SimulatorUsers: Sendable {
     var directory: URL
     var processID: Int32
-    var isAlive: @Sendable (Int32) -> Bool
+    /// What tells a process apart from a later one with the same number (its start time); nil when it does not exist.
+    var identity: @Sendable (Int32) -> String?
 
     static var live: SimulatorUsers {
         SimulatorUsers(directory: FileManager.default.homeDirectoryForCurrentUser
                         .appendingPathComponent("Library/Caches/\(ToolInfo.name)/simulator-users"),
-                       processID: getpid(), isAlive: { kill($0, 0) == 0 || errno == EPERM })
+                       processID: getpid(), identity: startTime)
     }
+
+    /// The start time of process `pid`, or nil when there is no such process.
+    @Sendable static func startTime(_ pid: Int32) -> String? {
+        #if canImport(Darwin)
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size { return "\(info.pbi_start_tvsec).\(info.pbi_start_tvusec)" }
+        #endif
+        return kill(pid, 0) == 0 || errno == EPERM ? "" : nil
+    }
+
+    /// Whether the file `contents` (`<pid> <start time>`) names a process that still runs.
+    private func isLive(_ contents: String?) -> (pid: Int32, live: Bool)? {
+        guard let parts = contents?.split(separator: " ", maxSplits: 1), let pid = parts.first.flatMap({ Int32($0) }) else { return nil }
+        let recorded = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let now = identity(pid)
+        return (pid, now != nil && !(now ?? "").isEmpty && now == recorded)
+    }
+
+    private var record: Data { Data("\(processID) \(identity(processID) ?? "")".utf8) }
 
     private func folder(_ udid: String) -> URL { directory.appendingPathComponent(udid.uppercased()) }
     private func usersFolder(_ udid: String) -> URL { folder(udid).appendingPathComponent("users") }
@@ -221,7 +256,8 @@ struct SimulatorUsers: Sendable {
         var result: [Int32] = []
         for name in names {
             guard let pid = Int32(name), pid != processID else { continue }
-            if isAlive(pid) {
+            let file = usersFolder(udid).appendingPathComponent(name)
+            if isLive(try? String(contentsOf: file, encoding: .utf8))?.live == true {
                 result.append(pid)
             } else {
                 try? FileManager.default.removeItem(at: usersFolder(udid).appendingPathComponent(name))
@@ -234,7 +270,7 @@ struct SimulatorUsers: Sendable {
     /// longer exists is dropped: what state the simulator is in now is not known to be that run's doing.
     func join(_ udid: String) {
         if others(udid).isEmpty { unmark(udid) }
-        FileManager.default.createFile(atPath: usersFolder(udid).appendingPathComponent(String(processID)).path, contents: nil)
+        FileManager.default.createFile(atPath: usersFolder(udid).appendingPathComponent(String(processID)).path, contents: record)
     }
 
     /// Removes this run as a user: whether a run booted the simulator, and the other runs that use it.
@@ -243,12 +279,22 @@ struct SimulatorUsers: Sendable {
         return (isMarked(udid), others(udid))
     }
 
-    func mark(_ udid: String) { FileManager.default.createFile(atPath: marker(udid).path, contents: Data(String(processID).utf8)) }
+    func mark(_ udid: String) { FileManager.default.createFile(atPath: marker(udid).path, contents: record) }
     func unmark(_ udid: String) { try? FileManager.default.removeItem(at: marker(udid)) }
     func isMarked(_ udid: String) -> Bool { FileManager.default.fileExists(atPath: marker(udid).path) }
     /// The process of the run that marked the simulator as booted by it; nil when it is not marked.
     func markedBy(_ udid: String) -> Int32? {
         guard isMarked(udid) else { return nil }
-        return (try? String(contentsOf: marker(udid), encoding: .utf8)).flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? -1
+        return isLive(try? String(contentsOf: marker(udid), encoding: .utf8))?.pid ?? -1
+    }
+
+    func isMarkedByThisRun(_ udid: String) -> Bool {
+        (try? Data(contentsOf: marker(udid))) == record
+    }
+
+    /// Marked by a run that still runs, other than this one.
+    func isMarkedByAnotherRun(_ udid: String) -> Bool {
+        guard isMarked(udid), !isMarkedByThisRun(udid) else { return false }
+        return isLive(try? String(contentsOf: marker(udid), encoding: .utf8))?.live == true
     }
 }

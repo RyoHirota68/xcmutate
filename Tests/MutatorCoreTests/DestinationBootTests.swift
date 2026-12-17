@@ -49,7 +49,7 @@ struct DestinationBootTests {
 
     /// Users of simulators in a directory of its own, as the run with process `pid`; `alive`: the processes that exist.
     static func users(_ directory: URL, pid: Int32, alive: Set<Int32> = [1, 2, 3]) -> SimulatorUsers {
-        SimulatorUsers(directory: directory, processID: pid, isAlive: { alive.contains($0) })
+        SimulatorUsers(directory: directory, processID: pid, identity: { alive.contains($0) ? "start-\($0)" : nil })
     }
 
     static func temporaryDirectory() -> URL {
@@ -229,7 +229,8 @@ struct DestinationBootTests {
         other.withLock(Self.shutDown.udid) { other.join(Self.shutDown.udid); other.mark(Self.shutDown.udid) }
         let boot = DestinationBoot(simctl: fake.simctl, say: { _ in Issue.record("nothing to say") }, users: Self.users(directory, pid: 2))
         boot.start(destinations: [Self.destination])
-        #expect(boot.wait().isEmpty)
+        // Still shut down when this run's tests start: the warning of before
+        #expect(boot.wait().first?.hasPrefix("warning: the simulator Phone A (\(Self.shutDown.udid)) is not booted (state: Shutdown). xcodebuild boots") == true)
         #expect(!fake.calls.contains { $0[0] == "boot" })
         boot.restore()
         #expect(other.markedBy(Self.shutDown.udid) == 1)
@@ -253,6 +254,49 @@ struct DestinationBootTests {
         boot.restore()
         #expect(other.markedBy(Self.shutDown.udid) == 2)
         #expect(!fake.calls.contains { $0[0] == "shutdown" })
+    }
+
+    @Test func aRecordOfAProcessWhoseNumberIsReusedDoesNotCount() {
+        let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"])
+        let directory = Self.temporaryDirectory()
+        // Process 2 marked the simulator and ended; another process with the number 2 runs now
+        let before = SimulatorUsers(directory: directory, processID: 2, identity: { _ in "an earlier start" })
+        before.withLock(Self.shutDown.udid) { before.join(Self.shutDown.udid); before.mark(Self.shutDown.udid) }
+        let boot = DestinationBoot(simctl: fake.simctl, say: { _ in }, users: Self.users(directory, pid: 1))
+        boot.start(destinations: [Self.destination])
+        #expect(boot.wait().isEmpty)
+        boot.restore()
+        #expect(fake.calls.filter { ["boot", "shutdown"].contains($0[0]) } == [["boot", Self.shutDown.udid], ["shutdown", Self.shutDown.udid]])
+    }
+
+    @Test func withoutARecordNothingIsBooted() throws {
+        // The folder of the records cannot be made (a file is in its place): booting would leave nothing to shut it down
+        let file = Self.temporaryDirectory().appendingPathComponent("a-file")
+        FileManager.default.createFile(atPath: file.path, contents: nil)
+        let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"])
+        let boot = DestinationBoot(simctl: fake.simctl, say: { _ in }, users: Self.users(file, pid: 1))
+        boot.start(destinations: [Self.destination])
+        #expect(boot.wait().first?.contains("is not booted (state: Shutdown). xcodebuild boots") == true)
+        boot.restore()
+        #expect(!fake.calls.contains { ["boot", "shutdown"].contains($0[0]) })
+    }
+
+    @Test func aSimulatorShutDownDuringTheBuildIsWarnedAbout() {
+        let fake = FakeSimctl(states: [Self.shutDown.udid: "Booted"])
+        let boot = DestinationBoot(simctl: fake.simctl, say: { _ in }, users: Self.users(Self.temporaryDirectory(), pid: 1))
+        boot.start(destinations: [Self.destination])
+        fake.states[Self.shutDown.udid] = "Shutdown"
+        #expect(boot.wait().count == 1)
+        boot.restore()
+        #expect(!fake.calls.contains { ["boot", "shutdown"].contains($0[0]) })
+    }
+
+    @Test func theStartTimeOfAProcess() {
+        #if canImport(Darwin)
+        #expect(SimulatorUsers.startTime(getpid())?.isEmpty == false)
+        #endif
+        #expect(SimulatorUsers.startTime(getpid()) == SimulatorUsers.startTime(getpid()))
+        #expect(SimulatorUsers.startTime(99_999_999) == nil)
     }
 
     @Test func nothingToBootDoesNothing() {
