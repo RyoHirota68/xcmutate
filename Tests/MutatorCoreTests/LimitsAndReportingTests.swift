@@ -639,13 +639,68 @@ struct LimitsAndReportingTests {
     /// What an agent that followed the guide asked for: the result of every key in the report for agents (a run
     /// with --only gave counts only), the candidates that were left out with the reason, the scope as it is, and no
     /// line about files that were not mutated when those are only tests.
+    /// A report of part of the selection says so (#91): an empty gap list of a shard, a sample or a run that was cut
+    /// short must not be read as a clean run.
+    @Test func theReportForAgentsSaysWhenItCoversOnlyPartOfTheSelection() throws {
+        var report = ConfigJournalAndReportTests.report([(.killed, "App/Cart.swift")])
+        var agent = AgentReport(report: report)
+        #expect(agent.complete && agent.incompleteReasons == nil && agent.sampling == nil && agent.shard == nil)
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(agent)) as? [String: Any])
+        #expect(json["complete"] as? Bool == true)
+        #expect(json["incompleteReasons"] == nil && json["sampling"] == nil && json["shard"] == nil)
+
+        report.shard = RunReport.Shard(index: 2, count: 3, candidates: 9, candidatesDigest: "x")
+        agent = AgentReport(report: report)
+        #expect(!agent.complete && agent.incompleteReasons == ["shard"])
+        #expect(agent.shard?.index == 2 && agent.shard?.count == 3 && agent.shard?.candidates == 9)
+        json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(agent)) as? [String: Any])
+        #expect(json["complete"] as? Bool == false)
+        #expect((json["shard"] as? [String: Any])?["candidates"] as? Int == 9)
+        #expect(json["shard"].flatMap { ($0 as? [String: Any])?["candidatesDigest"] } == nil)
+
+        report.shard = nil
+        report.sampling = RunReport.Sampling(limit: 1, candidates: 4, omittedKeys: ["a", "b", "c"])
+        agent = AgentReport(report: report)
+        #expect(agent.incompleteReasons == ["sampled"])
+        #expect(agent.sampling?.limit == 1 && agent.sampling?.candidates == 4 && agent.sampling?.omittedCount == 3)
+
+        report.sampling = nil
+        report.interrupted = true
+        report.pendingKeys = ["a"]
+        #expect(AgentReport(report: report).incompleteReasons == ["interrupted"])
+        report.timeLimitReached = true
+        #expect(AgentReport(report: report).incompleteReasons == ["timeLimit"])
+        report.timeLimitReached = nil
+        report.gateDecidedEarly = true
+        #expect(AgentReport(report: report).incompleteReasons == ["gateDecided"])
+
+        report.interrupted = false
+        report.gateDecidedEarly = nil
+        report.pendingKeys = []
+        report.results[0].status = .runnerError
+        #expect(AgentReport(report: report).incompleteReasons == ["unevaluated"])
+        // The other conditions under which a gate ends with exit code 7 (`RunReport.unexamined`)
+        report.results[0].status = .compileError
+        report.results[0].collateral = true
+        #expect(AgentReport(report: report).incompleteReasons == ["collateral"])
+        report.results[0].status = .killed
+        report.results[0].collateral = nil
+        report.skippedFiles = ["App/Broken.swift": "does not parse"]
+        #expect(AgentReport(report: report).incompleteReasons == ["skippedFiles"])
+        report.skippedFiles = [:]
+        report.warnings = [RunWarning(kind: "unknownKey", message: "x")]
+        #expect(AgentReport(report: report).incompleteReasons == ["unknownKeys"])
+        report.warnings = []
+        #expect(AgentReport(report: report).complete)
+    }
+
     @Test func theReportForAgentsNamesEveryMutantByKey() throws {
         var report = ConfigJournalAndReportTests.report([(.killed, "App/Cart.swift"), (.survived, "App/Cart.swift")])
         report.scope = "only"
         report.ignored = [IgnoredMutant(operator: .boundary, file: "App/Cart.swift", enclosingDecl: "f()", point: ByteRange(start: 0, end: 1),
                                         start: SourcePosition(line: 2, column: 5), original: "<", replacement: "<=", reason: .pattern)]
         let agent = AgentReport(report: report)
-        #expect(agent.version == 5)
+        #expect(agent.version == 6)
         #expect(agent.scope == "only")
         #expect(agent.results.map(\.status) == ["Killed", "Survived"])
         #expect(agent.results.map(\.key) == report.results.map(\.mutant.key))

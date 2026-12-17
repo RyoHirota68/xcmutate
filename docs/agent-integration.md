@@ -90,7 +90,7 @@ xcmutate run --since origin/main --workspace App.xcworkspace --scheme App \
   --reporter text --reporter agent > gaps.json
 ```
 
-stdout carries only the JSON, without indentation. Progress and the text summary go to stderr. The format (version 5) is built to cost few tokens and to tell the agent what a good test has to do:
+stdout carries only the JSON, without indentation. Progress and the text summary go to stderr. The format (version 6) is built to cost few tokens and to tell the agent what a good test has to do:
 
 | Field | Content |
 |-------|---------|
@@ -102,11 +102,23 @@ stdout carries only the JSON, without indentation. Progress and the text summary
 | `obligations` | For each operator that occurs: what a test must tell apart to detect such a mutant. For `boundary`: the result changes only when both sides are exactly equal, so the boundary value itself must be an input |
 | `fixes` | What to do for each kind of gap, for the kinds that the report holds (empty when every mutant was detected). `fixes.narrowedOnly` is present when a gap has `narrowedOnly: true`: that mutant passed the tests that reach it and was not run against the other tests (`--no-recheck-survivors`), so a test that already exists may detect it; run without the option before writing a test for it |
 | `score`, `reachedScore`, `counts` | Ratios (0.75), and counts per result kind |
+| `complete`, `incompleteReasons` | `complete` is true when every mutant of the selection has a verdict. When it is false, `incompleteReasons` says why: `interrupted` (Ctrl-C), `timeLimit` (`--time-limit`), `gateDecided` (`--stop-when-gate-decided`), `sampled` (`--max-mutants`), `shard` (`--shard`), `unevaluated` (RunnerError, NotActivated), `collateral` (mutants removed with a declaration that did not compile instrumented), `skippedFiles` (files that could not be mutated) or `unknownKeys` (keys of `--only` that name no mutant). A report without gaps is then not a clean run |
+| `sampling`, `shard` | With `--max-mutants`, when it left mutants out: `limit`, `candidates` and `omittedCount`. With `--shard k/n`: `index`, `count` and `candidates` (the mutants of the whole selection). A report of `merge` has no `shard` |
 | `testSelection`, `acceptance`, `warnings`, `interrupted`, `pendingCount` | What the result is valid for, and anything that makes it less trustworthy |
 
 When tests were narrowed (`--select-tests`, `--only-testing`), the wording is "among the selected tests": a `notReached` gap may be reached by a test that was not run.
 
 Nothing in the report is specific to one agent. A tool of your own can read it the same way: take the keys from `scopes[].gaps[]`, and pass them to `run --only` after changing the tests.
+
+### A run in CI
+
+The GitHub Action writes `agent.json` next to the other reports and uploads it with them ([ci.md](ci.md#reviewing-a-run-with-a-coding-agent)). To review the gaps of a CI run with an agent, without running the mutants again:
+
+1. Download the artifact: `gh run download <run id> -n mutation-report -D mutation-report`.
+2. Give the agent the prompt of section 1 and the path of `mutation-report/agent.json`, and say that the report comes from CI, so the first run of the guide is already done. Check `complete` first: the report of a run that was cut short, a sample or one shard lists only the gaps of what was run.
+3. After a test is written, the agent runs the gap again locally: `xcmutate run --only '<key>'` with the project arguments of the CI run. `reproduction` in `mutation.json` of the same artifact holds them, and the pull-request comment shows the whole command ([reports.md](reports.md#the-first-findings-in-the-comment)). `results[]` of that run's `agent.json` says whether the gap is closed.
+
+A key names the code of its declaration. Run in a checkout of the commit that CI tested, or of a later one in which that declaration is unchanged; otherwise `--only` reports the key as unknown.
 
 ### While the run is going
 

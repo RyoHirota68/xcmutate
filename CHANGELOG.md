@@ -13,6 +13,8 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Added
 
+- The GitHub Action writes `agent.json`, the report for coding agents, into the report directory, and uploads it with the other reports. A reviewer can give it to an agent to work on the gaps of a CI run ([ci.md](docs/ci.md#reviewing-a-run-with-a-coding-agent)).
+- The report for agents (version 6) says whether it covers the whole selection: `complete`, and when it does not, `incompleteReasons` (`interrupted`, `timeLimit`, `gateDecided`, `sampled`, `shard`, `unevaluated`, `collateral`, `skippedFiles`, `unknownKeys`), `sampling` (`--max-mutants`) and `shard` (`--shard`). Until now the report of one shard looked like that of a whole run ([agent-integration.md](docs/agent-integration.md#3-the-agent-report)).
 - A `moreInFirstRun` warning names the mutants that were run alone because the first run without mutants at the start of a shared process evaluated their switches more often than the second. In an app-hosted test target the app's first rendering of its screen does this; docs/speed.md shows a root view that keeps the screen out of the tests ([speed.md](docs/speed.md#a-host-app-that-draws-its-screen)). `classes.txt` of a shared process records the counts of such switches.
 - A `workersAboveMachine` warning when `--workers` asks for more simulators than the Mac carries at once (one per four cores and eight GB, the rule that `init` uses). On a GitHub macOS runner with three cores, two workers finished fewer mutants in the same time than one; the verdicts are not affected ([speed.md](docs/speed.md#two-workers-on-a-small-machine)).
 

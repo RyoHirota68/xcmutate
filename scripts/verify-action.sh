@@ -137,6 +137,13 @@ run_action() {   # run_action <label> [VAR=value...]: one run of run.sh in the p
       "$REPO/action/run.sh") >"$OUT/run-$label.out" 2>"$OUT/run-$label.err"
 }
 
+echo "== run.sh: reports of an earlier run in the report directory"
+mkdir -p "$OUT/reports-stale"
+for old in mutation.json agent.json; do echo '{"stale": true}' >"$OUT/reports-stale/$old"; done
+run_action stale INPUT_WORKSPACE=Other.xcworkspace
+CHECK="a run that stops before it writes reports (two containers given, exit code 64) leaves no report of the earlier run, agent.json included"
+check bash -c "[ '$(output exit-code)' = 64 ] && [ ! -e '$OUT/reports-stale/mutation.json' ] && [ ! -e '$OUT/reports-stale/agent.json' ]"
+
 echo "== run.sh: a pull request, gate on undetected mutants"
 run_action gate INPUT_FAIL_ON_SURVIVED=true
 CHECK="run.sh itself succeeds (the reports are uploaded before the job fails)"
@@ -151,8 +158,10 @@ CHECK="the undetected mutant is an annotation on its line, with a path relative 
 check grep -q "^::warning file=Sources/Sample/Age.swift,line=1,col=[0-9]*,title=.*::" "$OUT/run-gate.out"
 CHECK="the outputs score, undetected and report are set"
 check bash -c "[ -n '$(output score)' ] && [ '$(output undetected)' -ge 1 ] && [ -f '$(output report)' ]"
-CHECK="the JSON, Markdown and HTML reports are in the report directory"
-check test -s "$OUT/reports-gate/mutation.json" -a -s "$OUT/reports-gate/mutation.md" -a -s "$OUT/reports-gate/mutation.html"
+CHECK="the JSON, Markdown, HTML and agent reports are in the report directory"
+check test -s "$OUT/reports-gate/mutation.json" -a -s "$OUT/reports-gate/mutation.md" -a -s "$OUT/reports-gate/mutation.html" -a -s "$OUT/reports-gate/agent.json"
+CHECK="agent.json (version 6) is complete and names the undetected mutant of the JSON report by its key"
+check /usr/bin/python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); r=json.load(open(sys.argv[2])); gaps=[g["key"] for s in a["scopes"] for g in s["gaps"]]; survived=[x["mutant"]["key"] for x in r["results"] if x["status"] == "Survived"]; sys.exit(0 if a["version"] == 6 and a["complete"] is True and "incompleteReasons" not in a and survived and set(survived) <= set(gaps) else 1)' "$OUT/reports-gate/agent.json" "$OUT/reports-gate/mutation.json"
 CHECK="the progress file is in the report directory and ends with the exit code of the run (3)"
 check bash -c "tail -n 1 '$OUT/reports-gate/progress.jsonl' | /usr/bin/python3 -c 'import json,sys; e=json.loads(sys.stdin.read()); sys.exit(0 if e[\"event\"] == \"runEnd\" and e[\"exitCode\"] == 3 and e[\"version\"] == 1 else 1)' && grep -q '\"event\":\"mutant\"' '$OUT/reports-gate/progress.jsonl'"
 EXIT_CODE="$(output exit-code)" "$REPO/action/result.sh" >"$OUT/result.out" 2>&1
@@ -235,6 +244,8 @@ CHECK="exit code 0 without a gate"
 check bash -c "[ '$(output exit-code)' = 0 ]"
 CHECK="files given one per line: a path with a space and a pattern; one mutant of the three was examined (the report names the sample)"
 check bash -c "[ \"\$(/usr/bin/python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(len(r[\"results\"]), r[\"sampling\"][\"candidates\"])' '$OUT/reports-full/mutation.json')\" = '1 3' ]"
+CHECK="agent.json of the sample says that it is incomplete: sampled, 2 of the 3 mutants left out"
+check /usr/bin/python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); sys.exit(0 if a["complete"] is False and a["incompleteReasons"] == ["sampled"] and a["sampling"]["omittedCount"] == 2 else 1)' "$OUT/reports-full/agent.json"
 CHECK="no annotations when they are turned off"
 check bash -c "! grep -q '^::warning' '$OUT/run-full.out'"
 EXIT_CODE=0 "$REPO/action/result.sh" >/dev/null

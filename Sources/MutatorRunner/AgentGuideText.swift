@@ -80,7 +80,7 @@ xcmutate run --since <base> \
 ```
 
 - `--since <base>` limits the run to the lines changed since the merge base with `<base>`. Uncommitted changes and untracked files count.
-- `--max-mutants 50` and `--time-limit 20m` bound the first run. With more than 50 mutants the tool examines a sample; the report says how many were left out. When the time is up the tool stops and reports what it has; `pendingCount` says how many were not run.
+- `--max-mutants 50` and `--time-limit 20m` bound the first run. With more than 50 mutants the tool examines a sample; `sampling` in the report says how many were left out. When the time is up the tool stops and reports what it has; `pendingCount` says how many were not run.
 - `agent.json` is the report you read: the gaps, and the result of every mutant by key (`results[]`). `report.json` is the full report; `accept` reads it in step 7. Progress goes to standard error.
 - The tool works on a copy of the repository and does not modify the working tree.
 - `progress.jsonl` says how far the run is, one JSON object per line. If you expect the run to take more than a few minutes and can run it in the background, do so, and read the last lines of the file every few minutes. Tell the user the phase (`phaseStart`: build, baseline, mutants), how many mutants have a result (`index` and `total` of the last `mutant` line) and the time left (`remainingSeconds`). A `heartbeat` line comes when nothing else has happened for a minute; its `hint` says how far a long build or baseline is. The run is over when a `runEnd` line with `exitCode` is there; then read `agent.json`.
@@ -107,7 +107,7 @@ Check the exit code first.
 | 64 | The options are wrong | Read the message and fix the command |
 | 130 | Interrupted | The report covers what finished. `--resume` with the same options continues |
 
-Then read `warnings`, `unevaluatedCount`, `interrupted` and `pendingCount` in `agent.json` before the gaps. A report with mutants that were not judged is incomplete; say so in your report.
+Then read `complete`, `warnings`, `unevaluatedCount`, `interrupted` and `pendingCount` in `agent.json` before the gaps. When `complete` is false, the report covers only part of the selection, and `incompleteReasons` says why: `interrupted`, `timeLimit`, `gateDecided`, `sampled`, `shard`, `unevaluated`, `collateral`, `skippedFiles` or `unknownKeys`; the `warnings` name the files and mutants. Then no gaps does not mean that the selection has none; say so in your report.
 
 | Warning | What it means for you |
 |---|---|
