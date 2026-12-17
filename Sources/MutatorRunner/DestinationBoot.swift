@@ -76,7 +76,8 @@ final class DestinationBoot: @unchecked Sendable {
             // The state is read again under the lock: another run may be booting or shutting down the simulator
             let boot = users.withLock(found.udid) { () -> SimulatorCheck.Device? in
                 users.join(found.udid)
-                guard state(of: found.udid) == "Shutdown" else { return nil }
+                // Shut down but marked by another run that uses it: that run is about to boot it
+                guard state(of: found.udid) == "Shutdown", users.markedBy(found.udid).map({ $0 == users.processID || $0 <= 0 || !users.isAlive($0) }) ?? true else { return nil }
                 users.mark(found.udid)
                 return SimulatorCheck.Device(udid: found.udid, name: found.name, state: "Shutdown")
             }
@@ -112,7 +113,8 @@ final class DestinationBoot: @unchecked Sendable {
             let bootedElsewhere = result?.output.contains("current state: Booted") == true
             let now = state(of: device.udid)
             if bootedElsewhere || now == nil || now == "Shutdown" {
-                users.withLock(device.udid) { users.unmark(device.udid) }
+                // Only this run's mark: another run that booted it in the meantime keeps its own
+                users.withLock(device.udid) { if users.markedBy(device.udid) == users.processID { users.unmark(device.udid) } }
                 return reason
             }
             lock.withLock { booted.append(device) }
@@ -186,7 +188,8 @@ final class DestinationBoot: @unchecked Sendable {
 }
 
 /// The runs of this tool that use a simulator, and whether one of them booted it, so that the last of them shuts it
-/// down: a directory per simulator under the temporary directory, with a file per run (`users/<process id>`) and the
+/// down: a directory per simulator under `~/Library/Caches/xcmutate/simulator-users` (not under the temporary
+/// directory, which differs between sessions and between tools that start runs), with a file per run (`users/<process id>`) and the
 /// file `booted` while a run's boot stands. A file of a process that no longer exists does not count.
 struct SimulatorUsers: Sendable {
     var directory: URL
@@ -194,7 +197,8 @@ struct SimulatorUsers: Sendable {
     var isAlive: @Sendable (Int32) -> Bool
 
     static var live: SimulatorUsers {
-        SimulatorUsers(directory: FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-simulator-users"),
+        SimulatorUsers(directory: FileManager.default.homeDirectoryForCurrentUser
+                        .appendingPathComponent("Library/Caches/\(ToolInfo.name)/simulator-users"),
                        processID: getpid(), isAlive: { kill($0, 0) == 0 || errno == EPERM })
     }
 
@@ -242,4 +246,9 @@ struct SimulatorUsers: Sendable {
     func mark(_ udid: String) { FileManager.default.createFile(atPath: marker(udid).path, contents: Data(String(processID).utf8)) }
     func unmark(_ udid: String) { try? FileManager.default.removeItem(at: marker(udid)) }
     func isMarked(_ udid: String) -> Bool { FileManager.default.fileExists(atPath: marker(udid).path) }
+    /// The process of the run that marked the simulator as booted by it; nil when it is not marked.
+    func markedBy(_ udid: String) -> Int32? {
+        guard isMarked(udid) else { return nil }
+        return (try? String(contentsOf: marker(udid), encoding: .utf8)).flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? -1
+    }
 }

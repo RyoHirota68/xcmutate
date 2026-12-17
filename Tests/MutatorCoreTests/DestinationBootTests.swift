@@ -221,6 +221,40 @@ struct DestinationBootTests {
         #expect(!fake.calls.contains { $0[0] == "shutdown" })
     }
 
+    @Test func aSimulatorThatAnotherRunIsAboutToBootIsNotBootedAgain() {
+        let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"])
+        let directory = Self.temporaryDirectory()
+        // Run 1 has marked it and not yet booted it
+        let other = Self.users(directory, pid: 1)
+        other.withLock(Self.shutDown.udid) { other.join(Self.shutDown.udid); other.mark(Self.shutDown.udid) }
+        let boot = DestinationBoot(simctl: fake.simctl, say: { _ in Issue.record("nothing to say") }, users: Self.users(directory, pid: 2))
+        boot.start(destinations: [Self.destination])
+        #expect(boot.wait().isEmpty)
+        #expect(!fake.calls.contains { $0[0] == "boot" })
+        boot.restore()
+        #expect(other.markedBy(Self.shutDown.udid) == 1)
+    }
+
+    @Test func aBootThatLosesToAnotherRunKeepsThatRunsMark() {
+        let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"], failing: ["boot"])
+        fake.failureOutput = "Unable to boot device in current state: Booted"
+        let directory = Self.temporaryDirectory()
+        let other = Self.users(directory, pid: 2)
+        // Between this run's mark and its boot, run 2 marked the simulator and booted it
+        let boot = DestinationBoot(simctl: { arguments, timeout, interrupt in
+            if arguments[0] == "boot" {
+                fake.states[Self.shutDown.udid] = "Booted"
+                other.withLock(Self.shutDown.udid) { other.join(Self.shutDown.udid); other.mark(Self.shutDown.udid) }
+            }
+            return fake.simctl(arguments, timeout, interrupt)
+        }, say: { _ in }, users: Self.users(directory, pid: 1))
+        boot.start(destinations: [Self.destination])
+        _ = boot.wait()
+        boot.restore()
+        #expect(other.markedBy(Self.shutDown.udid) == 2)
+        #expect(!fake.calls.contains { $0[0] == "shutdown" })
+    }
+
     @Test func nothingToBootDoesNothing() {
         let fake = FakeSimctl(states: [:])
         let boot = DestinationBoot(simctl: fake.simctl, say: { _ in Issue.record("nothing to say") }, users: Self.users(Self.temporaryDirectory(), pid: 1))
