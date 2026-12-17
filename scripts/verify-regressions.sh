@@ -8,6 +8,9 @@
 #
 # Work directories and reports go to .build/regression (removed with `xcmutate clean --work-dir` at the end).
 set -uo pipefail
+# A run without a --shared-process option decides by itself whether to use shared processes (auto, the default). This
+# check expects one test process per mutant unless its arguments ask for shared processes or --launch-directly.
+one_process_unless_asked() { local a; for a in "$@"; do case "$a" in --shared-process*|--launch-directly) return 0 ;; esac; done; printf '%s\n' --shared-process off; }
 cd "$(dirname "$0")/.."
 REPO="$PWD"
 BIN="${XCMUTATE_BIN:-}"
@@ -30,7 +33,7 @@ run() {
   if [ -n "$ONLY" ] && [ "$ONLY" != "$fixture" ]; then return; fi
   local work="$OUT/work-$fixture" report="$OUT/$fixture-$label.json" log="$OUT/$fixture-$label.log"
   (cd "$REPO/Fixtures/Regression/$fixture" && "$BIN" run --root . --package . --scheme "$scheme" --destination 'platform=macOS' \
-      --no-caffeinate --work-dir "$work" --reporter json --json-output "$report" "$@") >"$log" 2>&1
+      --no-caffeinate --work-dir "$work" --reporter json --json-output "$report" $(one_process_unless_asked "$@") "$@") >"$log" 2>&1
   local status=$?
   local expected="$REPO/Fixtures/Regression/$fixture/$EXPECTED"
   local wanted

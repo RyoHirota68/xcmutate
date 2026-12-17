@@ -105,7 +105,7 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `since` | Git ref for the diff; `none` for whole files | the base branch in a pull request, otherwise nothing |
 | `files` | Swift files to mutate. On one line, separated by spaces; or one per line, and then a path may hold spaces. Shell patterns are expanded | all tracked Swift files outside test directories |
 | `select-tests` | `none`, `auto` or `reach` | `none` |
-| `shared-process` | `true` for `--shared-process`, `auto` for `--shared-process auto` | `false` |
+| `shared-process` | `auto` for `--shared-process auto` (the tool's default), `true` for `--shared-process`, `false` for `--shared-process off` | `auto` |
 | `baseline-report` | JSON report of an earlier run: fail only for mutants that are undetected now and were not then | none |
 | `fail-under` | Fail when the score in percent is below this | none |
 | `fail-on-survived` | `true`: fail when a mutant is not detected | `false` |

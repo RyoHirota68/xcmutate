@@ -10,6 +10,9 @@
 #
 #   scripts/verify-impact.sh
 set -uo pipefail
+# A run without a --shared-process option decides by itself whether to use shared processes (auto, the default). This
+# check expects one test process per mutant unless its arguments ask for shared processes or --launch-directly.
+one_process_unless_asked() { local a; for a in "$@"; do case "$a" in --shared-process*|--launch-directly) return 0 ;; esac; done; printf '%s\n' --shared-process off; }
 cd "$(dirname "$0")/.."
 REPO="$PWD"
 BIN="${XCMUTATE_BIN:-}"
@@ -35,7 +38,7 @@ run() {   # run <label> [options...]
   local label="$1"
   shift
   (cd "$PROJECT" && "$BIN" run --package . --scheme Shop --destination 'platform=macOS' --no-caffeinate --work-dir "$OUT/work" \
-      --reporter json --json-output "$OUT/$label.json" "$@") >"$OUT/$label.log" 2>&1
+      --reporter json --json-output "$OUT/$label.json" $(one_process_unless_asked "$@") "$@") >"$OUT/$label.log" 2>&1
 }
 json() { /usr/bin/python3 -c "import json,sys; r=json.load(open(sys.argv[1])); print($2)" "$OUT/$1.json"; }
 

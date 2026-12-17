@@ -829,7 +829,7 @@ final class MutantExecutor: @unchecked Sendable {
             recheckQueue = []
         }
         if let reason = sharedUnusable {
-            warnings.append(RunWarning(kind: "sharedProcessUnavailable", message: "--shared-process was not used: \(reason). Every mutant was run in a process of its own."))
+            warnings.append(RunWarning(kind: "sharedProcessUnavailable", message: RunSession.sharedProcessUnavailableMessage(reason, byDefault: inputs.config.sharedProcessByDefault)))
         }
     }
 
@@ -1816,7 +1816,7 @@ final class MutantExecutor: @unchecked Sendable {
                 }
                 rest.removeAll { sentBackBy[$0.id] != nil }
                 if !rest.isEmpty || !sharedQueue.isEmpty {
-                    progress("--shared-process cannot be used (\(reason)); running every mutant in a process of its own")
+                    progress("shared processes cannot be used (\(reason)); running every mutant in a process of its own")
                 }
                 for mutant in sharedQueue where sentBackBeforePause.contains(mutant.id) { markUnnarrowed(mutant.id) }
                 aloneQueue += (rest + sharedQueue).map { ($0, nil) }

@@ -17,6 +17,9 @@
 # App and Bench come from the checkout of the test repository, at the commit that the benchmark workflow uses.
 # Set XCMUTATE_BIN to use an executable that is already built; otherwise .build/debug/xcmutate is used.
 set -euo pipefail
+# A run without a --shared-process option decides by itself whether to use shared processes (auto, the default). This
+# check expects one test process per mutant unless its arguments ask for shared processes or --launch-directly.
+one_process_unless_asked() { local a; for a in "$@"; do case "$a" in --shared-process*|--launch-directly) return 0 ;; esac; done; printf '%s\n' --shared-process off; }
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 bin="${XCMUTATE_BIN:-$repo/.build/debug/xcmutate}"
 source_dir="$(cd "$1" && pwd)"
@@ -94,7 +97,7 @@ for app in "${apps[@]}"; do
     shift
     local start=$SECONDS
     "$bin" run "${project[@]}" --destination "id=$udid" \
-      --work-dir "$out/$app-$label" --no-caffeinate --report "json:$out/$app-$label.json" "$@"
+      --work-dir "$out/$app-$label" --no-caffeinate --report "json:$out/$app-$label.json" $(one_process_unless_asked "$@") "$@"
     echo "$((SECONDS-start))" > "$out/$app-$label.seconds"
   }
   map="$out/$app-map.json"

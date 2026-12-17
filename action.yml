@@ -70,8 +70,8 @@ inputs:
     description: "none, auto or reach (the tool's --select-tests)."
     default: none
   shared-process:
-    description: "true: run several mutants per test process (--shared-process). auto: only when the baseline's times say that it saves time (--shared-process auto)."
-    default: "false"
+    description: "auto (the default): run several mutants per test process when the baseline's times say that it saves time (--shared-process auto). true: always (--shared-process). false: one test process per mutant (--shared-process off)."
+    default: "auto"
   baseline-report:
     description: "JSON report of an earlier run; the job fails (exit code 5) for mutants that are undetected now and were not then."
     default: ""

@@ -49,17 +49,17 @@ Whether tests passed or failed is taken from the exit code of `xcodebuild`, the 
 
 The check passes in each of these modes (464 of 464):
 
-- one process per mutant (the default);
+- one process per mutant (`--shared-process off`);
 - `--shared-process`;
 - `--select-tests reach`;
 - `--select-tests reach --shared-process`;
 - `--shared-process --workers 2`.
 
-A second fixture covers two unit-test targets in a test plan with two configurations (15 expectations, in the default mode and with `--shared-process`).
+A second fixture covers two unit-test targets in a test plan with two configurations (15 expectations, with one process per mutant and with `--shared-process`).
 
-## The faster modes are compared with the default, mutant by mutant
+## The faster modes are compared with one process per mutant, mutant by mutant
 
-The default mode gives every mutant a clean process. It is the reference. `scripts/compare-reports.py` compares the report of each faster mode with it, one mutant at a time. For the fixture, all 403 mutants have the same verdict in all four comparisons.
+One process per mutant (`--shared-process off`, the default up to 0.20.0) gives every mutant a clean process. It is the reference. `scripts/compare-reports.py` compares the report of each faster mode with it, one mutant at a time. For the fixture, all 403 mutants have the same verdict in all four comparisons.
 
 The same comparison was made on the sample projects that ship with [Muter](https://github.com/muter-mutation-testing/muter) and on a large production iOS app (below).
 

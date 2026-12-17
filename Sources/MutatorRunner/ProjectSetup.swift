@@ -6,7 +6,7 @@ import MutatorCore
 ///
 /// It never chooses an option that makes verdicts weaker (`--no-recheck-survivors`, `--trust-shared-survivors`,
 /// `--confirm-kills none`), and it chooses no gate: those are decisions of the project. A faster mode is chosen only
-/// when it gave the same verdicts as the default mode on the sample.
+/// when it gave the same verdicts as one process per mutant on the sample.
 public enum ProjectSetup {
     public struct Options: Sendable {
         public var root: URL
@@ -46,7 +46,7 @@ public enum ProjectSetup {
         }
     }
 
-    /// Why init stopped. The phase comes first (`[discovery]`, `[build]`, `[trial 1 (default mode): baseline]`), as
+    /// Why init stopped. The phase comes first (`[discovery]`, `[build]`, `[trial 1 (one process per mutant): baseline]`), as
     /// a run names its stage.
     public struct Failure: Error, CustomStringConvertible {
         public var description: String
@@ -203,7 +203,7 @@ public enum ProjectSetup {
             if fast.exitCode != 0 && fast.exitCode != 3 {
                 fastReason = "the trial with \(fastOptions.joined(separator: " ")) did not complete (exit code \(fast.exitCode))"
             } else if !differing.isEmpty {
-                fastReason = "the trial with \(fastOptions.joined(separator: " ")) gave other verdicts than the default mode for \(differing.count) of \(common.count) mutants, so it is not used"
+                fastReason = "the trial with \(fastOptions.joined(separator: " ")) gave other verdicts than one process per mutant for \(differing.count) of \(common.count) mutants, so it is not used"
             } else if fast.warnings["sharedProcessUnavailable"] != nil {
                 fastReason = "shared processes cannot be used here: \(fast.warnings["sharedProcessUnavailable"] ?? "")"
             } else if let slower = slowerReason(plain: plain, fast: fast, fastOptions: fastOptions) {
@@ -211,7 +211,7 @@ public enum ProjectSetup {
             } else {
                 shared = fastOptions.contains("--shared-process")
                 restore = fastOptions.contains("restore") && fast.warnings["restoreUnavailable"] == nil && (fast.restoreFallbacks ?? 0) == 0
-                fastReason = String(format: "the same verdicts as the default mode for all %d mutants of the sample, and %.1f s per mutant against %.1f s", common.count, fast.secondsPerMutant ?? 0, plain.secondsPerMutant ?? 0)
+                fastReason = String(format: "the same verdicts as one process per mutant for all %d mutants of the sample, and %.1f s per mutant against %.1f s", common.count, fast.secondsPerMutant ?? 0, plain.secondsPerMutant ?? 0)
             }
         }
         var pr: [String: Any] = ["selectTests": "reach"]
@@ -232,6 +232,9 @@ public enum ProjectSetup {
             nightly["sharedProcess"] = true
             nightlyWhy["sharedProcess"] = "many mutants run in one test process (\(fastReason))"
         } else {
+            // Written out: without the key a run decides by itself (`--shared-process auto`, the default)
+            run["sharedProcess"] = false
+            note("sharedProcess", "one process per mutant (--shared-process off): \(fastReason)")
             prWhy["sharedProcess"] = "not used: \(fastReason)"
             nightlyWhy["sharedProcess"] = "not used: \(fastReason)"
         }
@@ -281,7 +284,7 @@ public enum ProjectSetup {
             return "the trials ran no mutant, so \(fastOptions.joined(separator: " ")) was not shown to be faster"
         }
         guard fastEach < plainEach else {
-            return String(format: "the trial with %@ was not faster: %.1f s per mutant against %.1f s in the default mode (the whole mutant phase took %.0f s against %.0f s)",
+            return String(format: "the trial with %@ was not faster: %.1f s per mutant against %.1f s with one process per mutant (the whole mutant phase took %.0f s against %.0f s)",
                           fastOptions.joined(separator: " "), fastEach, plainEach, fast.phaseSeconds ?? 0, plain.phaseSeconds ?? 0)
         }
         return nil
@@ -993,12 +996,13 @@ public enum ProjectSetup {
             }
             try Data(json(mutationSettings).utf8).write(to: work.appendingPathComponent("config.json"))
             say("the sample of the trials: \(options.sample) mutants of \(sample.scope)")
-            say("trial 1: \(options.sample) mutants in the default mode (one process per mutant)...")
-            let plain = trial(options, facts: trialFacts, files: sample.files, extra: [], work: work, label: "plain")
-            trials.append(("trial 1 (default mode)", plain))
+            say("trial 1: \(options.sample) mutants with one process per mutant (--shared-process off)...")
+            // Explicitly: without an option the run would choose shared processes itself (`--shared-process auto`)
+            let plain = trial(options, facts: trialFacts, files: sample.files, extra: ["--shared-process", "off"], work: work, label: "plain")
+            trials.append(("trial 1 (one process per mutant)", plain))
             guard plain.exitCode == 0 || plain.exitCode == 3, plain.testCount > 0 else {
                 let path = work.appendingPathComponent("plain.log").path
-                throw trialFailure(plain, name: "trial 1 (default mode)", facts: facts, trialDestination: trialFacts.destination,
+                throw trialFailure(plain, name: "trial 1 (one process per mutant)", facts: facts, trialDestination: trialFacts.destination,
                                    simulator: created == nil ? nil : simulator?.name, output: (try? String(contentsOfFile: path, encoding: .utf8)) ?? "", outputPath: path)
             }
             say(String(format: "  %d tests in %.0f s; %d mutants judged, %d run%@", plain.testCount, plain.baselineSeconds, plain.statuses.count, plain.executed,
@@ -1009,7 +1013,7 @@ public enum ProjectSetup {
             let fast = trial(options, facts: trialFacts, files: sample.files, extra: fastOptions, work: work, label: "fast")
             trials.append(("trial 2 (\(fastOptions.joined(separator: " ")))", fast))
             if fast.exitCode != 0 && fast.exitCode != 3 {
-                // Not a reason to stop (the default mode is written), but what the run said is shown and its logs kept
+                // Not a reason to stop (one process per mutant is written), but what the run said is shown and its logs kept
                 let path = work.appendingPathComponent("fast.log").path
                 keepTrialLogs = true
                 say("  trial 2 did not complete (exit code \(fast.exitCode)), so the faster modes are not used. \(fast.stopped.map { "The run said:\n    " + $0.replacingOccurrences(of: "\n", with: "\n    ") + "\n  " } ?? "")Its output: \(path) (kept until the next init)")

@@ -74,13 +74,14 @@ An iOS app project made of small cases, each written to produce a known result.
 ### The full check
 
 ```bash
-scripts/verify-fixture.sh <SIMULATOR-UDID>                         # about 70 minutes
+scripts/verify-fixture.sh <SIMULATOR-UDID>                         # one process per mutant (the script adds --shared-process off); about 70 minutes
 scripts/verify-fixture.sh <SIMULATOR-UDID> --shared-process        # about 9 minutes; the verdicts must be the same
+scripts/verify-fixture.sh <SIMULATOR-UDID> --shared-process auto   # the tool's default
 scripts/verify-fixture.sh <SIMULATOR-UDID> --select-tests reach    # the same with test selection by reach
 scripts/verify-fixture-units.sh <SIMULATOR-UDID> [--shared-process]  # two test-plan configurations, two unit-test targets
 ```
 
-It runs every mutant with `xcmutate run` and compares each result with `expected.json`, together with the number of builds, the excluded files and the kinds of warnings. Every expectation must match, and no result may lack an expectation (the units script checks the `unitsExpected` fields). After a run with `--shared-process`, compare its report with the default mode's using `scripts/compare-reports.py`: every verdict must be the same. You provide the simulator and boot it first (`xcrun simctl boot <UDID>`); otherwise `xcodebuild` boots and shuts it down for every mutant and the run takes several times longer. Everything it produces stays under `.build/`.
+It runs every mutant with `xcmutate run` and compares each result with `expected.json`, together with the number of builds, the excluded files and the kinds of warnings. Every expectation must match, and no result may lack an expectation (the units script checks the `unitsExpected` fields). The scripts pass `--shared-process off` unless their arguments name a `--shared-process` option (or `--launch-directly`), so that their expectations stay those of one process per mutant. After a run with `--shared-process`, compare its report with that of one process per mutant using `scripts/compare-reports.py`: every verdict must be the same. You provide the simulator and boot it first (`xcrun simctl boot <UDID>`); otherwise `xcodebuild` boots and shuts it down for every mutant and the run takes several times longer. Everything it produces stays under `.build/`.
 
 Smaller steps, useful while working:
 
@@ -186,7 +187,7 @@ It fetches public packages at fixed commits into `.build/campaign` (nothing of t
 | Operators, embedding (what is mutated and how it is written) | Also `scripts/verify-generated-programs.sh` and `scripts/verify-public-corpus.sh` |
 | Verdicts, the journal, the stable key, gates | Also `scripts/self-mutation.sh` on the files you changed |
 | Operators, embedding, verdicts, test selection | Also `scripts/verify-muter-fixtures.sh`, and say in the pull request what changed in its summary |
-| Shared processes, starting test hosts, workers | The full fixture check in the default mode and with `--shared-process`, `scripts/verify-fixture-units.sh` both ways, `scripts/verify-muter-fixtures.sh` both ways (`MUTER_RUN_ARGS=--shared-process`), and `scripts/compare-reports.py` on each pair |
+| Shared processes, starting test hosts, workers | The full fixture check with one process per mutant and with `--shared-process`, `scripts/verify-fixture-units.sh` both ways, `scripts/verify-muter-fixtures.sh` both ways (`MUTER_RUN_ARGS=--shared-process`), and `scripts/compare-reports.py` on each pair |
 | The order of runs, the runs without mutants, timeouts (anything whose cost grows with the length of the tests) | Also `scripts/measure-load.sh` before and after, with and without `--shared-process`, and `scripts/compare-reports.py` on each pair |
 | `--reuse` | `scripts/verify-reuse.sh <SIMULATOR-UDID>` |
 | `--remove-crash-reports`, `Sources/MutatorRunner/CrashReportCleanup.swift` | `scripts/verify-crash-cleanup.sh <checkout of xcmutate-action-test>` (the workflow `verify-crash-cleanup.yml` runs it on GitHub), and the full fixture check with `--shared-process --remove-crash-reports` |

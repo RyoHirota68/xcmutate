@@ -23,7 +23,7 @@ The projects that appear below:
 
 ## Where the time goes
 
-By default every mutant gets one `xcodebuild test-without-building`, which launches the test host from scratch:
+With one process per mutant (`--shared-process off`, or the default `--shared-process auto` when it decides against shared processes), every mutant gets one `xcodebuild test-without-building`, which launches the test host from scratch:
 
 | One mutant, one process | Fixture (app-hosted) | The app, about 25 tests selected | LogicKit on a simulator (no host app) | LogicKit on macOS |
 |---|---:|---:|---:|---:|
@@ -73,7 +73,7 @@ Whether one configuration is enough is your decision. It is enough when the code
 
 ### 5. Several mutants per process: `--shared-process`
 
-The test host is launched once, and a driver inside it runs the mutants one after another.
+This is on by default where it is expected to save time ([`--shared-process auto`](#letting-the-tool-decide---shared-process-auto)); `--shared-process` makes it always on, and `--shared-process off` turns it off. The test host is launched once, and a driver inside it runs the mutants one after another.
 
 - A mutant whose tests fail there, and pass again without it, is Killed.
 - A mutant whose tests pass there is run once more in a new process, with the mutant on from the start.
@@ -112,7 +112,7 @@ What the option saves depends on what your mutants do:
 
 `--no-direct-launch` lets `xcodebuild` start every process. The tool does this by itself, with a warning, when your tests do not pass in a host that it started.
 
-The option is off by default. It needs tests that pass twice in a row in one process and no UI test target in the selection. When it cannot be used, the run says why and proceeds as without it.
+By default (`auto`) the tool decides whether to use shared processes. They need tests that pass twice in a row in one process and no UI test target in the selection. When they cannot be used, the run says why and runs every mutant in a process of its own, with the same verdicts.
 
 ### When `--shared-process` helps, and when it does not
 
@@ -141,7 +141,7 @@ It helps little, or costs time, when
 
 ### Letting the tool decide: `--shared-process auto`
 
-With `--shared-process auto` the tool weighs, after the baseline, what shared processes save against what they cost ([usage.md](usage.md#--shared-process-auto)):
+This is the default. With `--shared-process auto` the tool weighs, after the baseline, what shared processes save against what they cost ([usage.md](usage.md#--shared-process-auto)):
 
 ```
 mutants × launch  ≥  units × (2 × tests of one run without mutants + launch)
@@ -159,11 +159,22 @@ What the rule gives for the projects on this page:
 | The app, all tests selected, without narrowed tests | about 9 s | about 87 s | 21 mutants |
 | The app, `--select-tests reach`, one file whose mutants about 45 tests reach | about 9 s | about 87 s, then under 1 s | 11 mutants |
 
-The rule does not see crashes and hangs in advance, or the share of mutants that survive. It errs towards one process per mutant only for small numbers of mutants, where the difference is a minute or two. Whether `auto` becomes the default is left open until it has been compared on more projects.
+The rule does not see crashes and hangs in advance, or the share of mutants that survive. It errs towards one process per mutant only for small numbers of mutants, where the difference is a minute or two.
+
+`auto` became the default after one more project was compared: a small SwiftUI app with an app-hosted test target and three local Swift packages, with XCTest and Swift Testing (`bench/Transit` of another Swift mutation tool). Measurements were taken with a development version after 0.20.0 on an Apple M4 Pro Mac that was running other builds at the same time (load average 140 to 970), so the times carry a wide margin. In every row, every mutant got the same verdict as with one process per mutant.
+
+| Run | One process per mutant | `--shared-process auto` | `--shared-process` | What `auto` chose |
+|---|---:|---:|---:|---|
+| One of the packages on macOS, 37 mutants | 171 s | 19 s | 21 s | shared processes (37 × 2.1 s ≥ 1 × (2 × 0.4 s + 2.1 s)) |
+| The app on an iOS simulator, 30 mutants (`--max-mutants 30`) | 542 s | 127 s | 161 s | shared processes (30 × 2.3 s ≥ 4 × (2 × 3.6 s + 2.3 s)) |
+
+All 135 mutants of the app took 658 s with `--shared-process --select-tests reach`, against 1,799 s with one process per mutant earlier the same day, with the same verdict for every mutant.
+
+Up to 0.20.0 the default was `off`. `--shared-process off` (in a config file `sharedProcess: false`) gives one process per mutant as before; it is the reference that the faster modes are compared with ([verification.md](verification.md)).
 
 ### One process per mutant, started by the tool: `--launch-directly`
 
-`--launch-directly` (experimental, [usage.md](usage.md#--launch-directly-experimental)) keeps one process per mutant, but the tool starts it instead of `xcodebuild`, and a failing run stops at its first failing test. It was measured against the default mode and `--shared-process` on GitHub-hosted runners (`macos-26`, Apple M1 (Virtual) with 3 cores, Xcode 26.6, an iPhone 17 simulator with iOS 26.5). Each workload ran in its own job, every mode three times with the order of the modes alternated, each run with a new build in a new work directory. The times are of the whole run, build and baseline included; building the tool, booting the simulator and one warm-up run of the tests were not counted. Every mutant had the same verdict in every run, and no run with `--launch-directly` fell back to `xcodebuild`. The [workflow and the raw reports](https://github.com/RyoHirota68/xcmutate-action-test/actions/runs/49190518641) are in the test repository.
+`--launch-directly` (experimental, [usage.md](usage.md#--launch-directly-experimental)) keeps one process per mutant, but the tool starts it instead of `xcodebuild`, and a failing run stops at its first failing test. It was measured against one process per mutant under `xcodebuild` (then the default) and `--shared-process` on GitHub-hosted runners (`macos-26`, Apple M1 (Virtual) with 3 cores, Xcode 26.6, an iPhone 17 simulator with iOS 26.5). Each workload ran in its own job, every mode three times with the order of the modes alternated, each run with a new build in a new work directory. The times are of the whole run, build and baseline included; building the tool, booting the simulator and one warm-up run of the tests were not counted. Every mutant had the same verdict in every run, and no run with `--launch-directly` fell back to `xcodebuild`. The [workflow and the raw reports](https://github.com/RyoHirota68/xcmutate-action-test/actions/runs/49190518641) are in the test repository.
 
 | Workload | Default | `--launch-directly` | `--shared-process` |
 |---|---|---|---|
@@ -174,9 +185,9 @@ The rule does not see crashes and hangs in advance, or the share of mutants that
 
 Medians, with the three runs in the order they were made. With 49 mutants, the mutant phase went from 516 s to 119 s: each mutant's run and each run without mutants after a detection lost the launch by `xcodebuild` (the runs without mutants took 243 s and 58 s). With one mutant, what is saved (8.5 s for the surviving mutant) is about what the option costs: compiling the driver (9 s on that runner, and 16 to 180 s for the first compile on a new runner) and one run of the tests to check the tool's process. The one-survivor run with `--launch-directly` was 20 s slower in the median; 18 s of that was in the build and the baseline, which are the same `xcodebuild` steps in both modes and varied more than that between runs of one mode. With a 30 s test in every run, the tests dominate and the launch does not matter.
 
-On a Mac (Apple M4 Pro, Xcode 27.2, iOS 27.2, other builds running), the full fixture check took 2,048 s in the default mode and 1,052 s with `--launch-directly`, with 464 of 464 expectations met both times. 8 of its 377 mutants were run again under `xcodebuild`: 4 whose process ended without a result (crashes) and 4 that hung. The app with 49 mutants took 272 s and 105 s.
+On a Mac (Apple M4 Pro, Xcode 27.2, iOS 27.2, other builds running), the full fixture check took 2,048 s with one process per mutant under `xcodebuild` and 1,052 s with `--launch-directly`, with 464 of 464 expectations met both times. 8 of its 377 mutants were run again under `xcodebuild`: 4 whose process ended without a result (crashes) and 4 that hung. The app with 49 mutants took 272 s and 105 s.
 
-So the option pays for itself from a few mutants on, and it is meant for projects where `--shared-process` cannot be used, such as tests that do not pass twice in one process. Where shared processes can be used, they were faster. For a pull request with one or two mutants, the default mode is as fast or faster.
+So the option pays for itself from a few mutants on, and it is meant for projects where `--shared-process` cannot be used, such as tests that do not pass twice in one process. Where shared processes can be used, they were faster. For a pull request with one or two mutants, one process per mutant under `xcodebuild` is as fast or faster.
 
 ### Where the time of your run went
 
