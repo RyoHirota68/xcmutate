@@ -186,6 +186,30 @@ struct InitAndTimingTests {
         #expect(ProjectSetup.relativePath(from: "/a/b", to: "/a/b") == "." && ProjectSetup.relativePath(from: "/a/b", to: "/a/c/d") == "../c/d")
     }
 
+    /// More workers than the Mac carries (one per four cores and eight GB) are said with `workersAboveMachine`: on a
+    /// GitHub macOS runner with three cores and seven GB, two workers finished fewer mutants than one.
+    @Test func workersAboveWhatTheMacCarriesAreSaid() throws {
+        #expect(ProjectSetup.workersForMachine(cores: 3, memoryGB: 7) == 1)
+        #expect(ProjectSetup.workersForMachine(cores: 12, memoryGB: 48) == 3)
+        #expect(ProjectSetup.workersForMachine(cores: 16, memoryGB: 8) == 1)
+        #expect(ProjectSetup.workersForMachine(cores: 64, memoryGB: 256) == 16)
+        let runner = try #require(RunSession.workersAboveMachine(workers: 2, cores: 3, memoryGB: 7))
+        #expect(runner.hasPrefix("2 workers on a Mac with 3 cores and 7 GB of memory, which carries 1"))
+        #expect(runner.contains("longer than with one worker") && runner.contains("The verdicts are not affected."))
+        #expect(RunSession.workersAboveMachine(workers: 1, cores: 3, memoryGB: 7) == nil)
+        #expect(RunSession.workersAboveMachine(workers: 2, cores: 12, memoryGB: 48) == nil)
+        #expect(RunSession.workersAboveMachine(workers: 3, cores: 12, memoryGB: 48) == nil)
+        #expect(RunSession.workersAboveMachine(workers: 4, cores: 12, memoryGB: 48)?.contains("longer than with 3 workers") == true)
+        // Memory counts as much as cores
+        #expect(RunSession.workersAboveMachine(workers: 2, cores: 16, memoryGB: 8) != nil)
+        // init keeps its limit of four
+        var facts = Self.facts()
+        facts.cores = 64
+        facts.memoryGB = 256
+        let plain = Self.trial(seconds: 10)
+        #expect(ProjectSetup.recommend(facts: facts, plain: plain, fast: nil, fastOptions: []).profiles["nightly"]?["workers"] as? Int == 4)
+    }
+
     /// --workers with a simulator destination by name that does not name one simulator on this Mac stops the run
     /// before the build; it used to be taken for a Mac, and the workers shared one simulator.
     @Test func workersRefuseASimulatorNameThatIsNotOneSimulator() {

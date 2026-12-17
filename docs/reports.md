@@ -184,7 +184,7 @@ Every line has `version` (currently 1), `event` and `time` (ISO 8601, UTC). With
 
 | `event` | When | Other fields |
 |---|---|---|
-| `phaseStart` | A phase begins: `work copy`, `build` (again for a rebuild without mutants that do not compile), `baseline`, `mutants`, `final baseline` | `phase` |
+| `phaseStart` | A phase begins: `work copy`, `build` (again for a rebuild without mutants that do not compile), `baseline`, `workers` (creating the simulators of `--workers`, and preparing the runs of mutants after them), `mutants`, `final baseline` | `phase` |
 | `phaseEnd` | A phase ends (when the next begins, or at the end of the run) | `phase`, `seconds` |
 | `heartbeat` | Nothing has been printed for a minute; the same line goes to standard error (`build: still running after 3m00s (812 source files compiled so far)`) | `phase`, `seconds` (since the phase began), `hint` when something can be seen of its progress: the source files compiled so far, the tests that ended so far, the mutants that have a result, or how far a shared process is in its runs without mutants at the start |
 | `mutant` | A mutant has its result | `index` and `total` (as in `[3/33]`), `id`, `key`, `file`, `line`, `operator`, `status` (as in the JSON report), `seconds`, `how` (where the verdict came from, as in the line on standard error: `shared process 1`, `alone: …`, or empty), `remainingSeconds` and `remainingReliable` (the estimate of the time left; false when it is still partly a guess, printed as "roughly") |
@@ -210,6 +210,7 @@ Warnings appear on stderr, in the text report and in `warnings` of the JSON repo
 | `dependentTests` | With `--select-tests reach`: the named suites do not pass when they are run by themselves without mutants, although they pass in a run of all tests (they need what other tests leave in the process). Their mutants were run against all selected tests, and no failure of these suites alone was counted as a detection. The results are valid; the run was slower for those mutants |
 | `unconfirmedKill` | `--confirm-kills all`: a mutant failed once and passed when run again right after the tests had passed without mutants. It is reported as Survived |
 | `sharedDestination` | Several workers run on one destination (macOS); what they detect side by side is run again alone at the end |
+| `workersAboveMachine` | `--workers` asks for more simulators than the Mac carries at once (one per four cores and eight GB); the verdicts are not affected, but the run can take longer than with fewer workers |
 | `workerPrivacy` | `--workers` created simulators, and the privacy settings of the first simulator for the app under test could not all be given to them (what `simctl privacy` cannot set, or a database that could not be read). A permission dialog there can stop shared processes and fail tests; a worker whose tests do not pass without mutants is not used |
 | `testPlanChoice` | The scheme has several test plans and `--test-plan` was not given: which `.xctestrun` file was used, and which were not |
 | `launchDirectlyUnavailable` | `--launch-directly` was not used, with the reason (more than one destination, workers sharing one simulator, not an iOS simulator, not one app-hosted unit-test target, tests in random order, or shared processes in use). Results are valid; every mutant ran under `xcodebuild` |

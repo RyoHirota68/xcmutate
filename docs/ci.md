@@ -209,7 +209,7 @@ A profile of `xcmutate.yml` holds run options. `xcmutate init` writes the destin
 - `--destination` in `args` counts as a destination given: no warning, and the action boots nothing.
 - Without `profile` and `destination`, the destination is `platform=macOS`, as before.
 - `xcrun simctl list devices available`, as a step of the job, lists the simulators of the runner.
-- The other options of the profile apply as written. `workers` in a nightly profile is the value for the Mac where `init` ran; set it for the runner.
+- The other options of the profile apply as written. `workers` in a nightly profile is the value for the Mac where `init` ran; set it for the runner. A standard GitHub macOS runner (three cores, seven GB) carries one simulator: two workers there finished fewer mutants in the same time than one ([speed.md](speed.md#two-workers-on-a-small-machine)).
 
 ```yaml
 - uses: RyoHirota68/xcmutate@v0.20.0

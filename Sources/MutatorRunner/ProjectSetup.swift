@@ -57,6 +57,14 @@ public enum ProjectSetup {
     // MARK: What was found
 
     /// The facts the recommendation rests on.
+    /// Simulators that a Mac carries at once without slowing each other down: one per four cores and eight GB of memory.
+    /// (A GitHub macOS runner with three cores and seven GB ran a selection about three times slower per worker with
+    /// two simulators than with one, and so finished fewer mutants in the same time; a Mac with twelve cores and 48 GB
+    /// ran it about 1.4 times slower per worker, and finished sooner.)
+    public static func workersForMachine(cores: Int, memoryGB: Int) -> Int {
+        max(1, min(cores / 4, memoryGB / 8))
+    }
+
     public struct Facts: Equatable {
         public var container: (kind: String, path: String)
         public var scheme: String
@@ -239,7 +247,7 @@ public enum ProjectSetup {
             prWhy["order"] = "the tests run in random order: mutants run alone against all tests are run to the end"
         }
         if facts.isSimulator {
-            let workers = max(1, min(4, facts.cores / 4, facts.memoryGB / 8))
+            let workers = min(4, Self.workersForMachine(cores: facts.cores, memoryGB: facts.memoryGB))
             if workers > 1, let problem = facts.workerPrivacyProblem {
                 nightlyWhy["workers"] = "one simulator: the privacy settings of the simulator could not be given to the worker simulators that more workers would create (\(problem)), and a permission dialog there stops shared processes and fails tests"
             } else if workers > 1 {

@@ -786,8 +786,17 @@ public final class RunSession {
         var destinations = [config.xcode.destination] + config.additionalDestinations
         var createdSimulators: [SimulatorWorkers.Device] = []
         defer { createdSimulators.forEach { SimulatorWorkers.delete($0.udid) } }
+        // The rule is for simulators (`swift test` and macOS run no simulator per worker)
+        let workerCount = max(config.workers, destinations.count)
+        if workerCount > 1, config.xcode.runner == .xcodebuild, SimulatorCheck.simulator(forDestination: config.xcode.destination) != nil,
+           let message = Self.workersAboveMachine(workers: workerCount, cores: ProcessInfo.processInfo.activeProcessorCount,
+                                                  memoryGB: Int(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)) {
+            progress("warning: \(message)")
+            warnings.append(RunWarning(kind: "workersAboveMachine", message: message))
+        }
         if config.workers > destinations.count {
             let missing = config.workers - destinations.count
+            RunProgress.begin("workers")
             if let udid = SimulatorCheck.simulator(forDestination: config.xcode.destination)?.udid {
                 let removed = SimulatorWorkers.removeOrphans()
                 if !removed.isEmpty { progress("removed \(removed.count) worker simulators left by earlier runs: \(removed.joined(separator: ", "))") }
@@ -1300,6 +1309,16 @@ public final class RunSession {
 
     /// The choice of `--shared-process auto`. A run that is continued (`--resume`) keeps the choice of the run it
     /// continues, which is kept in the work directory: the observations in the journal were made in that mode.
+    /// The warning `workersAboveMachine`: more workers than this Mac carries at once (`ProjectSetup.workersForMachine`).
+    /// The verdicts stay the same; only the time suffers, since the workers' runs slow each other down.
+    static func workersAboveMachine(workers: Int, cores: Int, memoryGB: Int) -> String? {
+        let carried = ProjectSetup.workersForMachine(cores: cores, memoryGB: memoryGB)
+        guard workers > 1, workers > carried else { return nil }
+        return "\(workers) workers on a Mac with \(cores) cores and \(memoryGB) GB of memory, which carries \(carried) (one per four cores and eight GB). "
+            + "Their runs slow each other down, and the run can take longer than with \(carried == 1 ? "one worker" : "\(carried) workers"): "
+            + "on a GitHub macOS runner with three cores and seven GB, two workers finished fewer mutants in the same time than one. The verdicts are not affected."
+    }
+
     func sharedProcessChoice(units: Int, mutants: Int, timeouts: TimeoutPolicy, baselineSeconds: Double, secondRun: Double?) -> RunDurations.SharedProcessChoice {
         let file = config.workDirectory.appendingPathComponent("shared-process-choice.json")
         if config.resume, let data = try? Data(contentsOf: file),
