@@ -8,6 +8,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Changed
 
+- `--shared-process auto` is the default: a run uses shared processes when the baseline's times say that they save time for the number of mutants, and says which it chose and why. `--shared-process off` (in the config file `sharedProcess: false`, in the GitHub Action `shared-process: false`) gives one test process per mutant, the default until now. `--launch-directly` implies `off`, and so does Linux. `init` runs its first trial with `--shared-process off` and writes `sharedProcess: false` into `run` when it does not choose shared processes. The action's input `shared-process` now defaults to `auto` ([speed.md](docs/speed.md#letting-the-tool-decide---shared-process-auto)).
 - With `--shared-process` and several unit-test targets or test-plan configurations, a mutant that one unit cannot run (its switch is evaluated there before the tests or unequally often) is run by the other units first, and a confirmed detection there is its verdict. Until now it went straight to a run by itself against all selected tests. Survivors, and mutants that another unit cannot judge, still get that run. The detail names the units that did not run it, and `durations.sharedProcess.killedInsteadOfAlone` counts these mutants ([how-it-works.md](docs/how-it-works.md#several-mutants-in-one-process---shared-process)).
 
 ### Added

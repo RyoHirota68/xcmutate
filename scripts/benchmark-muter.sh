@@ -195,6 +195,8 @@ run_one() {
         matched) cmd+=(--config Bench/matched.xcmutate.yml) ;;
         pr) cmd+=(--since "$BENCH_BASE") ;;
       esac
+      # Without an option the tool would decide itself (auto, the default): "xcmutate" is one process per mutant
+      [[ "$config" == xcmutate ]] && cmd+=(--shared-process off)
       [[ "$config" == xcmutate-shared ]] && cmd+=(--shared-process)
       [[ "$config" == xcmutate-pr ]] && cmd+=(--select-tests reach --shared-process)
       ;;

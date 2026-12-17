@@ -59,6 +59,9 @@ public struct RunConfiguration: Sendable {
     /// `--shared-process auto`: decide after the baseline whether shared processes are expected to save time
     /// (`SharedProcessChoice`); `sharedProcess` is false then.
     public var sharedProcessAuto = false
+    /// True when none of `--shared-process`, `--shared-process auto` and `--shared-process off` was given, so that the
+    /// mode is the default (`auto`): the messages say so and how to leave shared processes out.
+    public var sharedProcessByDefault = false
     /// False (`--no-narrow-gate`): both runs without mutants at the start of a shared process run the whole selection.
     /// True: with narrowed tests, the second runs only the suites of the process's mutants.
     public var narrowGate = true
@@ -883,7 +886,7 @@ public final class RunSession {
                                              mutants: toRun.count, timeouts: timeouts, baselineSeconds: baselineOutcome.duration, secondRun: secondRun)
             durations.sharedProcessChoice = choice
             sharedChosen = choice.used
-            progress("--shared-process auto: \(choice.reason)")
+            progress("--shared-process auto\(config.sharedProcessByDefault ? " (the default; --shared-process off: one process per mutant)" : ""): \(choice.reason)")
         }
         // The tool's driver: for shared processes, or for `--launch-directly` (one process per mutant, started by the tool)
         let cleanup = config.removeCrashReports ? CrashReportCleanup() : nil
@@ -925,8 +928,8 @@ public final class RunSession {
                 }
             }
             if let sharedUnavailable {
-                progress("--shared-process cannot be used (\(sharedUnavailable)); running every mutant in a process of its own")
-                warnings.append(RunWarning(kind: "sharedProcessUnavailable", message: "--shared-process was not used: \(sharedUnavailable). Every mutant was run in a process of its own."))
+                progress("shared processes cannot be used (\(sharedUnavailable)); running every mutant in a process of its own")
+                warnings.append(RunWarning(kind: "sharedProcessUnavailable", message: Self.sharedProcessUnavailableMessage(sharedUnavailable, byDefault: config.sharedProcessByDefault)))
             }
             if config.launchDirectly {
                 let message = "--launch-directly was not used: shared processes run the mutants, and they start the test host themselves already."
@@ -1334,6 +1337,13 @@ public final class RunSession {
                                                 secondRunSeconds: units == 1 ? secondRun : nil, units: units)
         if let data = try? JSONEncoder().encode(choice) { try? data.write(to: file) }
         return choice
+    }
+
+    /// The warning `sharedProcessUnavailable`. When shared processes were not asked for (the default mode, `auto`), it
+    /// says so and how to leave them out, which gives the same verdicts without the attempt.
+    static func sharedProcessUnavailableMessage(_ reason: String, byDefault: Bool) -> String {
+        "Shared processes\(byDefault ? " (the default, --shared-process auto)" : "") were not used: \(reason). Every mutant was run in a process of its own."
+            + (byDefault ? " The verdicts are not affected; --shared-process off leaves shared processes out from the start." : "")
     }
 
     /// With one process per mutant, each detection is followed by a launch of the test host without mutants. When

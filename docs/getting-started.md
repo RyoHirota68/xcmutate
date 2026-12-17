@@ -364,7 +364,7 @@ Two more things can stop a first run on an app:
 - Files that git ignores (generated sources, local `.xcconfig` files) are not in the work copy. Create them with `--prepare` ([usage.md](usage.md#when-the-build-cannot-find-a-file)).
 - A permission dialog on a new simulator blocks the tests. Grant the permissions first ([usage.md](usage.md#run)).
 
-`init` meets the same two. Its build in the checkout can pass while its trials, which build a copy, do not find a file that git ignores: give `init` the same `--prepare`, which it writes into `xcmutate.yml` for later runs. Its trials run on a new simulator made like the booted one, with that simulator's permissions for the app. When `init` stops, the message starts with the phase in brackets (`[build]`, `[trial 1 (default mode): baseline]`) and names the log to read ([usage.md](usage.md#when-init-stops)).
+`init` meets the same two. Its build in the checkout can pass while its trials, which build a copy, do not find a file that git ignores: give `init` the same `--prepare`, which it writes into `xcmutate.yml` for later runs. Its trials run on a new simulator made like the booted one, with that simulator's permissions for the app. When `init` stops, the message starts with the phase in brackets (`[build]`, `[trial 1 (one process per mutant): baseline]`) and names the log to read ([usage.md](usage.md#when-init-stops)).
 
 ### The same run on GitHub Actions
 
@@ -408,7 +408,7 @@ Once the team reads the warnings, the job can start to fail. Two steps:
 
 ## Where to go next
 
-- If the run is slow: by default every mutant costs one launch of the tests (2.7 s per mutant in the run of section 2, about 5 to 8 s on a simulator). Adding `--shared-process` runs many mutants in one test process; the run of section 2 then takes about 6 s instead of about 24 s, with the same result. [speed.md](speed.md) says which options help for short and for long test suites.
+- If the run is slow: with one process per mutant every mutant costs one launch of the tests (2.7 s per mutant in the run of section 2, about 5 to 8 s on a simulator). Shared processes run many mutants in one test process; a run uses them by default when the baseline's times say that they save time, and says which it chose. `--shared-process` uses them always. With them the run of section 2 takes about 6 s instead of about 24 s, with the same result. [speed.md](speed.md) says which options help for short and for long test suites.
 - For CI, [ci.md](ci.md) covers gates, exit codes, a GitHub Action and a plain shell script.
 - To find the options for a task: [recipes.md](recipes.md).
 - Everything else: [usage.md](usage.md) (all options), [reports.md](reports.md) (formats, warnings, exit codes), [configuration.md](configuration.md) (what is mutated), [operators.md](operators.md) (the changes the tool makes).

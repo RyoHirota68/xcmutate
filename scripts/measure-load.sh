@@ -9,6 +9,9 @@
 # Set XCMUTATE_BIN to measure another build of the tool (an earlier version, for a comparison), and
 # LOAD_FILES to mutate other files of the fixture.
 set -uo pipefail
+# A run without a --shared-process option decides by itself whether to use shared processes (auto, the default). This
+# check expects one test process per mutant unless its arguments ask for shared processes or --launch-directly.
+one_process_unless_asked() { local a; for a in "$@"; do case "$a" in --shared-process*|--launch-directly) return 0 ;; esac; done; printf '%s\n' --shared-process off; }
 
 if [[ $# -lt 3 ]]; then
   sed -n '2,10p' "$0" >&2
@@ -39,7 +42,7 @@ if [[ -n "${LOAD_FILES:-}" ]]; then read -r -a FILES <<<"$LOAD_FILES"; fi
 START=$(date +%s)
 (cd "$FIXTURE" && "$BIN" run --root . --project SampleApp.xcodeproj --scheme SampleApp --destination "id=$UDID" \
     --only-testing SampleAppTests --prepare "'$XCODEGEN' generate --quiet" --work-dir "$OUT/work" --no-caffeinate \
-    --reporter text --reporter json --json-output "$OUT/$LABEL.json" "$@" "${FILES[@]}") >"$OUT/$LABEL.log" 2>&1
+    --reporter text --reporter json --json-output "$OUT/$LABEL.json" $(one_process_unless_asked "$@") "$@" "${FILES[@]}") >"$OUT/$LABEL.log" 2>&1
 STATUS=$?
 echo "$LABEL: exit status $STATUS after $(( $(date +%s) - START ))s (log: $OUT/$LABEL.log)"
 [[ -f "$OUT/$LABEL.json" ]] || exit "$STATUS"

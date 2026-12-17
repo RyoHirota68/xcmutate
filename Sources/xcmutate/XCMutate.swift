@@ -79,8 +79,9 @@ extension XCMutate {
         return ["run"] + profileExpansion.arguments + arguments.dropFirst()
     }
 
-    /// `--shared-process auto` and `--shared-process=auto` become `--shared-process-auto`: a flag cannot take a value,
-    /// and `--shared-process` alone keeps its meaning.
+    /// `--shared-process auto` and `--shared-process=auto` become `--shared-process-auto`, and `--shared-process off`
+    /// and `--shared-process=off` become `--shared-process-off`: a flag cannot take a value, and `--shared-process`
+    /// alone keeps its meaning.
     static func rewrittenArguments(_ arguments: [String]) -> [String] {
         var result: [String] = []
         var index = 0
@@ -92,8 +93,10 @@ extension XCMutate {
             }
             if argument == "--shared-process=auto" {
                 result.append("--shared-process-auto")
-            } else if argument == "--shared-process", index + 1 < arguments.count, arguments[index + 1] == "auto" {
-                result.append("--shared-process-auto")
+            } else if argument == "--shared-process=off" {
+                result.append("--shared-process-off")
+            } else if argument == "--shared-process", index + 1 < arguments.count, ["auto", "off"].contains(arguments[index + 1]) {
+                result.append("--shared-process-\(arguments[index + 1])")
                 index += 1
             } else {
                 result.append(argument)
@@ -755,12 +758,16 @@ struct ProjectOptions: ParsableArguments {
 
 /// `run`: the options under the heading "Making it faster" of its help.
 struct SpeedOptions: ParsableArguments {
-    @Flag(help: "Run many mutants in one test process instead of starting the tests once per mutant. Usually several times faster with the same verdicts: a mutant is judged there only when its tests fail and then pass again without it, and the others are run again in a process of their own. Not used for UI test targets (a warning says so). `--shared-process auto` uses shared processes only when the baseline's times say that they save time for the number of mutants (the run says which it chose, and why).")
+    @Flag(help: "Run many mutants in one test process instead of starting the tests once per mutant. Usually several times faster with the same verdicts: a mutant is judged there only when its tests fail and then pass again without it, and the others are run again in a process of their own. Not used for UI test targets (a warning says so). By default (`--shared-process auto`) shared processes are used when the baseline's times say that they save time for the number of mutants (the run says which it chose, and why); `--shared-process` uses them always, `--shared-process off` never (one test process per mutant).")
     var sharedProcess = false
 
     /// `--shared-process auto`, rewritten to this by `XCMutate.rewrittenArguments` (ArgumentParser has no flag with an optional value).
     @Flag(name: .customLong("shared-process-auto"), help: .hidden)
     var sharedProcessAuto = false
+
+    /// `--shared-process off`, rewritten to this by `XCMutate.rewrittenArguments`.
+    @Flag(name: .customLong("shared-process-off"), help: .hidden)
+    var sharedProcessOff = false
 
     @Option(help: "Which tests each mutant runs: none (all of them, the default), reach (only the suites that execute the mutated code, found in the baseline) auto (tests named after the mutated file, Foo.swift -> FooTests) or impact (the suites that an impact map of an earlier run says ran the files changed since, then as reach; needs --impact-map). Use reach when one run of all tests takes more than a few seconds.")
     var selectTests: TestSelectionMode = .none
@@ -954,8 +961,25 @@ struct Run: ParsableCommand {
     var packageCache: String? { projectOptions.packageCache }
 
     @OptionGroup(title: "Making it faster") var speed: SpeedOptions
-    /// `--shared-process`, or `--shared-process auto` (which decides later whether they are used).
-    var sharedProcess: Bool { speed.sharedProcess || speed.sharedProcessAuto }
+    /// Whether `--shared-process`, `--shared-process auto` or `--shared-process off` was given (on the command line or
+    /// by the config file).
+    var sharedProcessGiven: Bool { speed.sharedProcess || speed.sharedProcessAuto || speed.sharedProcessOff }
+    /// The mode of the run. Without one of the options it is `auto`, except where shared processes cannot run at all:
+    /// with `--launch-directly` (one process per mutant, started by the tool), and on Linux (they need Xcode's
+    /// `xctest` agent).
+    var sharedProcessMode: SharedProcessMode {
+        if speed.sharedProcessOff { return .off }
+        if speed.sharedProcessAuto { return .auto }
+        if speed.sharedProcess { return .on }
+        if speed.launchDirectly { return .off }
+        #if !os(macOS)
+        return .off
+        #else
+        return .auto
+        #endif
+    }
+    /// Shared processes may be used: `--shared-process`, or `auto` (which decides later whether they are used).
+    var sharedProcess: Bool { sharedProcessMode != .off }
     var selectTests: TestSelectionMode { speed.selectTests }
     var workers: Int? { speed.workers }
     var reuse: Bool { speed.reuse }
@@ -1009,7 +1033,7 @@ struct Run: ParsableCommand {
             var unsupported: [String] = []
             #if !os(macOS)
             // The shared processes run in the xctest agent of Xcode
-            if sharedProcess { unsupported.append("--shared-process (macOS only)") }
+            if sharedProcessGiven, sharedProcess { unsupported.append("--shared-process (macOS only)") }
             // XCTest on Linux writes the lines that start and end a test to standard output, which the record of the
             // tests that reach a switch does not hold: the switches would be attributed to the wrong tests
             if selectTests == .reach { unsupported.append("--select-tests reach (macOS only)") }
@@ -1025,12 +1049,16 @@ struct Run: ParsableCommand {
         if destination.isEmpty { throw ValidationError("Say where the tests run with --destination: 'platform=macOS', or a booted simulator as 'id=<UDID>' (xcrun simctl list devices shows them).") }
         if let workers, workers < 1 { throw ValidationError("--workers takes a number of 1 or more.") }
         if let workers, workers < destination.count { throw ValidationError("--workers (\(workers)) is smaller than the number of --destination options (\(destination.count)).") }
-        if trustSharedSurvivors, !sharedProcess { throw ValidationError("--trust-shared-survivors needs --shared-process.") }
-        if noDirectLaunch, !sharedProcess { throw ValidationError("--no-direct-launch needs --shared-process.") }
-        if speed.launchDirectly, sharedProcess { throw ValidationError("--launch-directly is for runs without --shared-process (shared processes start the test host themselves already).") }
+        if speed.sharedProcessOff, speed.sharedProcess || speed.sharedProcessAuto {
+            throw ValidationError("Give one of --shared-process, --shared-process auto and --shared-process off.")
+        }
+        let notOff = speed.launchDirectly && !sharedProcessGiven ? "shared processes, which --launch-directly leaves out" : "shared processes (not --shared-process off)"
+        if trustSharedSurvivors, !sharedProcess { throw ValidationError("--trust-shared-survivors needs \(notOff).") }
+        if noDirectLaunch, !sharedProcess { throw ValidationError("--no-direct-launch needs \(notOff).") }
+        if speed.launchDirectly, sharedProcess { throw ValidationError("--launch-directly is for runs without shared processes (shared processes start the test host themselves already): leave out --shared-process, or give --shared-process off.") }
         if speed.launchDirectly, runner != .xcodebuild { throw ValidationError("--launch-directly needs xcodebuild as the runner.") }
-        if speed.noStopAtFirstFailure, !sharedProcess { throw ValidationError("--no-stop-at-first-failure needs --shared-process.") }
-        if speed.noNarrowGate, !sharedProcess || !selectTests.narrowsByReach { throw ValidationError("--no-narrow-gate needs --shared-process and --select-tests reach.") }
+        if speed.noStopAtFirstFailure, !sharedProcess { throw ValidationError("--no-stop-at-first-failure needs \(notOff).") }
+        if speed.noNarrowGate, !sharedProcess || !selectTests.narrowsByReach { throw ValidationError("--no-narrow-gate needs \(notOff) and --select-tests reach.") }
         if let recheckSurvivors, !selectTests.narrowsByReach { throw ValidationError("--\(recheckSurvivors ? "" : "no-")recheck-survivors needs --select-tests reach.") }
         _ = try reportOutputs(workURL: URL(fileURLWithPath: "/"), cwd: URL(fileURLWithPath: "/"))
         if selectTests == .impact, reports.impactMap == nil { throw ValidationError("--select-tests impact needs --impact-map <file> (written by an earlier run with --write-impact-map).") }
@@ -1356,8 +1384,9 @@ struct Run: ParsableCommand {
         config.giveUpUnfinished = workChoice?.ownUnfinishedElsewhere ?? []
         config.settings = RunProfile.settings(of: profileExpansion)
         config.reproduction = reproduction(cwd: cwd, rootURL: rootURL)
-        config.sharedProcess = speed.sharedProcess && !speed.sharedProcessAuto
-        config.sharedProcessAuto = speed.sharedProcessAuto
+        config.sharedProcess = sharedProcessMode == .on
+        config.sharedProcessAuto = sharedProcessMode == .auto
+        config.sharedProcessByDefault = !sharedProcessGiven
         config.trustSharedSurvivors = trustSharedSurvivors
         config.directLaunch = !noDirectLaunch
         config.narrowGate = !speed.noNarrowGate
@@ -1650,6 +1679,11 @@ extension KillConfirmation: ExpressibleByArgument {}
 
 extension TestRunner: ExpressibleByArgument {}
 
+/// `--shared-process`: always, `auto` (the default) or `off`.
+enum SharedProcessMode {
+    case on, auto, off
+}
+
 enum TestSelectionMode: String, ExpressibleByArgument {
     case auto, reach, impact, none
 
@@ -1664,9 +1698,10 @@ struct InitCommand: ParsableCommand {
         abstract: "Try the project and write the run options of \(MutatorConfig.defaultName): a `run` object and the profiles pr and nightly.",
         discussion: """
         Finds the workspace, project or package and its scheme, builds for testing, leaves out UI test targets and extra \
-        test-plan configurations, and runs a sample of mutants twice: in the default mode and with the faster modes \
+        test-plan configurations, and runs a sample of mutants twice: with one process per mutant and with the faster modes \
         (--select-tests reach --shared-process, and --confirm-kills restore for app-hosted tests on a simulator). A faster \
-        mode is chosen only when it gave the same verdicts and was faster per mutant. Options that make verdicts weaker \
+        mode is chosen only when it gave the same verdicts and was faster per mutant; otherwise the file says \
+        sharedProcess: false. Options that make verdicts weaker \
         and gates are never chosen. The reasons are printed and kept in the file as comments. The sample is taken from the \
         files given, --path, or the current directory below the root. Trials on a simulator use a simulator of their \
         own, created like the booted one with its privacy settings for the app, and deleted at the end.

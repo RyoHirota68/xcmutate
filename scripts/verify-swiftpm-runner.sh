@@ -52,10 +52,10 @@ summary_line() { grep -m1 -E '^  (Killed|Crash|Timeout|Survived)' "$1"; }
 if [[ "$(uname)" == Linux ]]; then
   echo "== Linux: LogicKit"
   copy same
-  (cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" --report "text:$OUT/swiftpm.txt" >"$OUT/swiftpm.log" 2>&1)
+  (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" --report "text:$OUT/swiftpm.txt" >"$OUT/swiftpm.log" 2>&1)
   CHECK="the counts of xcodebuild on macOS: Killed 18, Survived 5"
   check bash -c "summary_line() { grep -m1 -E '^  (Killed|Crash|Timeout|Survived)' \"\$1\"; }; [ \"\$(summary_line '$OUT/swiftpm.txt')\" = '  Killed 18, Survived 5, Ignored 1' ]"
-  (cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --workers 3 --work-dir "$OUT/work-workers" --report "text:$OUT/workers.txt" >"$OUT/workers.log" 2>&1)
+  (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --workers 3 --work-dir "$OUT/work-workers" --report "text:$OUT/workers.txt" >"$OUT/workers.log" 2>&1)
   CHECK="--workers 3: the same counts, a clone of the build for each worker"
   check bash -c "[ -d '$OUT/work-workers/DerivedData/SwiftPM-w2' ] && grep -q '^  Killed 18, Survived 5, Ignored 1' '$OUT/workers.txt'"
   CHECK="--shared-process and --select-tests reach are refused (exit code 64)"
@@ -66,9 +66,9 @@ fi
 if [[ -z "${LINUX:-}" ]]; then
 echo "== 1. LogicKit with xcodebuild and with swift test"
 copy same
-(cd "$OUT/same" && "$BIN" run --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
+(cd "$OUT/same" && "$BIN" run --shared-process off --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
   --reporter json --json-output "$OUT/xcodebuild.json" >"$OUT/xcodebuild.log" 2>&1)
-(cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
+(cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
   --reporter json --json-output "$OUT/swiftpm.json" >"$OUT/swiftpm.log" 2>&1)
 CHECK="the same mutants and the same verdicts (and at least one Killed and one Survived)"
 check /usr/bin/python3 - "$OUT/xcodebuild.json" "$OUT/swiftpm.json" <<'PY'
@@ -130,7 +130,7 @@ import Testing
 SWIFT
 git -C "$OUT/kinds" add -A
 git -C "$OUT/kinds" -c user.name=check -c user.email=check@example.invalid commit -q -m edge
-(cd "$OUT/kinds" && "$BIN" run --package . --runner swiftpm --work-dir "$OUT/work-kinds" --enable-operator arithmetic \
+(cd "$OUT/kinds" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-kinds" --enable-operator arithmetic \
   --enable-operator compound-assignment --timeout-constant 15 --reporter json --json-output "$OUT/kinds.json" \
   Sources/LogicKit/Edge.swift >"$OUT/kinds.log" 2>&1)
 CHECK="no test process of the run is left after the timeout"
@@ -160,9 +160,9 @@ fi
 if [[ -z "${LINUX:-}" ]]; then
 echo "== 3. --only-testing and --skip-testing"
 for option in only skip; do
-  (cd "$OUT/same" && "$BIN" run --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
+  (cd "$OUT/same" && "$BIN" run --shared-process off --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
     --$option-testing LogicKitTests/SubtotalTests --reporter json --json-output "$OUT/xcodebuild-$option.json" >"$OUT/xcodebuild-$option.log" 2>&1)
-  (cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
+  (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
     --$option-testing LogicKitTests/SubtotalTests --reporter json --json-output "$OUT/swiftpm-$option.json" >"$OUT/swiftpm-$option.log" 2>&1)
   CHECK="--$option-testing LogicKitTests/SubtotalTests: the same verdicts with both runners, and the baseline ran the same number of tests"
   check /usr/bin/python3 - "$OUT/xcodebuild-$option.json" "$OUT/swiftpm-$option.json" "$OUT/xcodebuild-$option.log" "$OUT/swiftpm-$option.log" <<'PY'
@@ -174,15 +174,15 @@ PY
 done
 
 echo "== 4. --workers 3"
-(cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --workers 3 --work-dir "$OUT/work-workers" \
+(cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --workers 3 --work-dir "$OUT/work-workers" \
   --reporter json --json-output "$OUT/workers.json" >"$OUT/workers.log" 2>&1)
 CHECK="three workers give the verdicts of one, each with a clone of the build directory"
 check bash -c "[ -d '$OUT/work-workers/DerivedData/SwiftPM-w1' ] && [ -d '$OUT/work-workers/DerivedData/SwiftPM-w2' ] && /usr/bin/python3 -c 'import json,sys; a,b=({r[\"mutant\"][\"key\"]: r[\"status\"] for r in json.load(open(p))[\"results\"]} for p in sys.argv[1:3]); sys.exit(0 if a == b else 1)' '$OUT/swiftpm.json' '$OUT/workers.json'"
 
 echo "== 5. --select-tests reach"
-(cd "$OUT/same" && "$BIN" run --package . --scheme LogicKit --destination platform=macOS --select-tests reach --work-dir "$OUT/work-xcodebuild" \
+(cd "$OUT/same" && "$BIN" run --shared-process off --package . --scheme LogicKit --destination platform=macOS --select-tests reach --work-dir "$OUT/work-xcodebuild" \
   --reporter json --json-output "$OUT/reach-xcodebuild.json" >"$OUT/reach-xcodebuild.log" 2>&1)
-(cd "$OUT/same" && "$BIN" run --package . --runner swiftpm --select-tests reach --work-dir "$OUT/work-swiftpm" \
+(cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --select-tests reach --work-dir "$OUT/work-swiftpm" \
   --reporter json --json-output "$OUT/reach-swiftpm.json" >"$OUT/reach-swiftpm.log" 2>&1)
 CHECK="the same verdicts, the same tests reaching each mutant and the same narrowed selections, some of them narrowed"
 check /usr/bin/python3 - "$OUT/reach-xcodebuild.json" "$OUT/reach-swiftpm.json" <<'PY'

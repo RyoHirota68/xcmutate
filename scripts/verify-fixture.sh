@@ -10,6 +10,9 @@
 # Set XCMUTATE_BIN to use an executable that is already built (a copy, so that a build during a long run
 # does not replace the running one); otherwise the script builds and uses .build/debug/xcmutate.
 set -euo pipefail
+# A run without a --shared-process option decides by itself whether to use shared processes (auto, the default). This
+# check expects one test process per mutant unless its arguments ask for shared processes or --launch-directly.
+one_process_unless_asked() { local a; for a in "$@"; do case "$a" in --shared-process*|--launch-directly) return 0 ;; esac; done; printf '%s\n' --shared-process off; }
 
 if [[ $# -lt 1 ]]; then
   echo "usage: $0 <SIMULATOR-UDID> [run options...]" >&2
@@ -41,7 +44,7 @@ set +e
   --prepare "'$XCODEGEN' generate --quiet" \
   --work-dir "$WORK" \
   --reporter text --reporter json --json-output "$REPORT" \
-  "$@"
+  $(one_process_unless_asked "$@") "$@"
 STATUS=$?
 set -e
 echo "run finished with status $STATUS in $(( $(date +%s) - START ))s"

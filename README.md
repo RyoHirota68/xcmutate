@@ -74,7 +74,7 @@ xcrun simctl boot "iPhone 17 Pro"    # a simulator from xcrun simctl list device
 xcmutate init --destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-`init` finds the workspace, project or package, its scheme and its unit-test targets. It runs a sample of mutants (10 by default) in the default mode and in the faster modes, and writes `xcmutate.yml` with a `run` object and the profiles `pr` and `nightly`. A faster mode goes into a profile only when it gave the same verdicts as the default mode and took less time per mutant. On a large app this takes several minutes or more. [docs/usage.md](docs/usage.md#init) says what it writes, what to change for CI, and what its messages mean when it stops.
+`init` finds the workspace, project or package, its scheme and its unit-test targets. It runs a sample of mutants (10 by default) with one test process per mutant and in the faster modes, and writes `xcmutate.yml` with a `run` object and the profiles `pr` and `nightly`. A faster mode goes into a profile only when it gave the same verdicts as one process per mutant and took less time per mutant; otherwise the file turns shared processes off (`sharedProcess: false`). On a large app this takes several minutes or more. [docs/usage.md](docs/usage.md#init) says what it writes, what to change for CI, and what its messages mean when it stops.
 
 Then, on a branch:
 
@@ -158,7 +158,7 @@ xcmutate therefore gives a verdict only with evidence. For a Survived it needs a
 
 ## How fast it is
 
-The time per mutant is mostly one run of the tests that can detect it, plus the launch of the test process. With version 0.13.0 that was 2.0 s for the package above, 11.0 s for a small iOS app on a simulator, and 22 to 24 s for a large app with about 1,200 tests. `--shared-process` runs many mutants in one test process and brought the first two down to 0.3 s and 1.4 s; it needs tests that pass twice in a row in one process. Mutating a whole large app in one go is not practical: use `--since` on pull requests, a nightly run, or a sample with `--max-mutants`. [docs/speed.md](docs/speed.md) has the measurements and every option that makes a run faster, with what each costs.
+The time per mutant is mostly one run of the tests that can detect it, plus the launch of the test process. With version 0.13.0 that was 2.0 s for the package above, 11.0 s for a small iOS app on a simulator, and 22 to 24 s for a large app with about 1,200 tests. Shared processes run many mutants in one test process and brought the first two down to 0.3 s and 1.4 s; they need tests that pass twice in a row in one process. A run uses them by default when the baseline's times say that they save time (`--shared-process auto`); `--shared-process off` gives one process per mutant. Mutating a whole large app in one go is not practical: use `--since` on pull requests, a nightly run, or a sample with `--max-mutants`. [docs/speed.md](docs/speed.md) has the measurements and every option that makes a run faster, with what each costs.
 
 ## How it differs from Muter
 

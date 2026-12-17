@@ -39,7 +39,8 @@ Without `--report`, the files go to `<work-dir>/report/`; the run prints the wor
 |---|---|---|
 | keep a run on a simulator from booting it for every mutant | `xcrun simctl boot <UDID>` before the run | [speed.md](speed.md#2-boot-the-simulator-first) |
 | make a run with many tests faster | `--select-tests reach --shared-process` | [speed.md](speed.md#3-run-only-the-tests-that-matter) |
-| run many mutants in one test process | `--shared-process`, or `--shared-process auto` to let the tool decide | [speed.md](speed.md#5-several-mutants-per-process---shared-process) |
+| run many mutants in one test process | nothing: the tool decides by default (`--shared-process auto`); `--shared-process` to use them always | [speed.md](speed.md#5-several-mutants-per-process---shared-process) |
+| give every mutant a test process of its own (the default up to 0.20.0) | `--shared-process off` | [usage.md](usage.md#--shared-process) |
 | speed up an app whose tests do not pass twice in one process | `--launch-directly` (experimental) | [speed.md](speed.md#one-process-per-mutant-started-by-the-tool---launch-directly) |
 | run one configuration of a test plan | `--only-test-configuration <name>` | [speed.md](speed.md#4-one-test-plan-configuration---only-test-configuration) |
 | run mutants on several simulators at once | `--workers 2` | [speed.md](speed.md#6-several-destinations-at-once---workers) |

@@ -38,13 +38,16 @@ struct InitAndTimingTests {
         let plain = Self.trial(seconds: 140)
         let slower = ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: Self.trial(seconds: 215.9), fastOptions: Self.fastOptions)
         #expect(slower.profiles["pr"]?["sharedProcess"] == nil && slower.profiles["nightly"]?["sharedProcess"] == nil)
+        // Written out as false: without the key a run would use shared processes where it expects them to save time
+        #expect(slower.run["sharedProcess"] as? Bool == false && slower.reasons.contains { $0.hasPrefix("sharedProcess: one process per mutant (--shared-process off): the trial with") })
         #expect(slower.reasons.contains { $0.contains("was not faster: 21.6 s per mutant against 14.0 s") })
         // 215.9 s of which 120 s are the two runs at the start of the process: 9.6 s per mutant
         let faster = ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: Self.trial(seconds: 215.9, startup: 120), fastOptions: Self.fastOptions)
         #expect(faster.profiles["pr"]?["sharedProcess"] as? String == "auto" && faster.profiles["nightly"]?["sharedProcess"] as? Bool == true)
+        #expect(faster.run["sharedProcess"] == nil)
         // No mutant run: nothing shows it to be faster
         let none = ProjectSetup.recommend(facts: Self.facts(), plain: Self.trial(seconds: 0, executed: 0), fast: Self.trial(seconds: 0, executed: 0), fastOptions: Self.fastOptions)
-        #expect(none.profiles["nightly"]?["sharedProcess"] == nil)
+        #expect(none.profiles["nightly"]?["sharedProcess"] == nil && none.run["sharedProcess"] as? Bool == false)
     }
 
     /// The estimate counts what does not grow with the number of mutants once, and the time per mutant only for the
@@ -305,16 +308,16 @@ struct InitAndTimingTests {
         var trial = ProjectSetup.Trial(exitCode: 2)
         trial.stopped = ProjectSetup.stoppedMessage(inOutput: output)
         #expect(trial.stopped?.hasPrefix("[build] build-for-testing fails") == true && trial.stopped?.hasSuffix("log: \(work)/work-plain/logs/build-base.log") == true)
-        let build = "\(ProjectSetup.trialFailure(trial, name: "trial 1 (default mode)", facts: Self.facts(), trialDestination: "id=TRIAL", simulator: "iPhone 17", output: output, outputPath: "\(work)/plain.log"))"
-        #expect(build.hasPrefix("[trial 1 (default mode): build] the trial run (scheme App, a new simulator like iPhone 17 (id=TRIAL), made by init) stopped with exit code 2"))
+        let build = "\(ProjectSetup.trialFailure(trial, name: "trial 1 (one process per mutant)", facts: Self.facts(), trialDestination: "id=TRIAL", simulator: "iPhone 17", output: output, outputPath: "\(work)/plain.log"))"
+        #expect(build.hasPrefix("[trial 1 (one process per mutant): build] the trial run (scheme App, a new simulator like iPhone 17 (id=TRIAL), made by init) stopped with exit code 2"))
         #expect(build.contains("Run init again with --prepare") && build.contains("writes it into `run` as `prepare`") && build.hasSuffix("output of the trial: \(work)/plain.log"))
         var baseline = ProjectSetup.Trial(exitCode: 6)
         baseline.stopped = "[baseline] tests fail with all mutants off (status 65)\n    AppTests.CartTests/testTotal\n  log: \(work)/plain-logs/baseline.log"
-        let failed = "\(ProjectSetup.trialFailure(baseline, name: "trial 1 (default mode)", facts: Self.facts(), trialDestination: "id=TRIAL", simulator: "iPhone 17", output: "", outputPath: "p.log"))"
-        #expect(failed.hasPrefix("[trial 1 (default mode): baseline]") && failed.contains("AppTests.CartTests/testTotal") && failed.contains("may depend on the state of that simulator"))
+        let failed = "\(ProjectSetup.trialFailure(baseline, name: "trial 1 (one process per mutant)", facts: Self.facts(), trialDestination: "id=TRIAL", simulator: "iPhone 17", output: "", outputPath: "p.log"))"
+        #expect(failed.hasPrefix("[trial 1 (one process per mutant): baseline]") && failed.contains("AppTests.CartTests/testTotal") && failed.contains("may depend on the state of that simulator"))
         // No message from the run: the end of its output
-        let other = "\(ProjectSetup.trialFailure(ProjectSetup.Trial(exitCode: 64), name: "trial 1 (default mode)", facts: Self.facts(simulator: false), trialDestination: "platform=macOS", simulator: nil, output: "Error: Unknown option '--nope'\n", outputPath: "p.log"))"
-        #expect(other.hasPrefix("[trial 1 (default mode)] the trial run (scheme App, destination platform=macOS) stopped with exit code 64. The last lines of its output:\n    Error: Unknown option '--nope'"))
+        let other = "\(ProjectSetup.trialFailure(ProjectSetup.Trial(exitCode: 64), name: "trial 1 (one process per mutant)", facts: Self.facts(simulator: false), trialDestination: "platform=macOS", simulator: nil, output: "Error: Unknown option '--nope'\n", outputPath: "p.log"))"
+        #expect(other.hasPrefix("[trial 1 (one process per mutant)] the trial run (scheme App, destination platform=macOS) stopped with exit code 64. The last lines of its output:\n    Error: Unknown option '--nope'"))
         #expect("\(ProjectSetup.Failure(phase: "discovery", "x"))" == "[discovery] x")
     }
 
@@ -332,11 +335,11 @@ struct InitAndTimingTests {
         var stopped = ProjectSetup.Trial(exitCode: 2)
         stopped.wallSeconds = 12
         stopped.stopped = "[build] x"
-        let lines = ProjectSetup.timingLines(discovery: 3.2, build: 95, trials: [("trial 1 (default mode)", plain), ("trial 2 (--shared-process)", stopped), ("not run", ProjectSetup.Trial(exitCode: -1))])
+        let lines = ProjectSetup.timingLines(discovery: 3.2, build: 95, trials: [("trial 1 (one process per mutant)", plain), ("trial 2 (--shared-process)", stopped), ("not run", ProjectSetup.Trial(exitCode: -1))])
         #expect(lines == [
             "finding the project, the scheme and the destination: 3.2 s",
             "discovery build (build-for-testing in the checkout): 95 s",
-            "trial 1 (default mode): 190 s: copy 2.5 s, build in the copy 80 s (2 builds), baseline 30 s, mutants 40 s (1 of 1 run), final baseline 31 s",
+            "trial 1 (one process per mutant): 190 s: copy 2.5 s, build in the copy 80 s (2 builds), baseline 30 s, mutants 40 s (1 of 1 run), final baseline 31 s",
             "trial 2 (--shared-process): 12 s, until it stopped",
         ])
     }

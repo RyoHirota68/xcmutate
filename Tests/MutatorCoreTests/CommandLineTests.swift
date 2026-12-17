@@ -207,11 +207,23 @@ import Testing
             // The second run at the start of a shared process is narrowed only with both options
             let wideGate = try run(runArguments(directory, ["--shared-process", "--no-narrow-gate", "Sources/A.swift"]), in: directory)
             #expect(wideGate.status == 64, "\(wideGate.output)")
-            #expect(wideGate.output.contains("--no-narrow-gate needs --shared-process and --select-tests reach"))
+            #expect(wideGate.output.contains("--no-narrow-gate needs shared processes (not --shared-process off) and --select-tests reach"))
             // Shared processes start the test host themselves: --launch-directly is for runs without them
-            let both = try run(runArguments(directory, ["--shared-process", "--launch-directly", "Sources/A.swift"]), in: directory)
-            #expect(both.status == 64, "\(both.output)")
-            #expect(both.output.contains("--launch-directly is for runs without --shared-process"))
+            for given in [["--shared-process"], ["--shared-process", "auto"], ["--shared-process=auto"]] {
+                let both = try run(runArguments(directory, given + ["--launch-directly", "Sources/A.swift"]), in: directory)
+                #expect(both.status == 64, "\(both.output)")
+                #expect(both.output.contains("--launch-directly is for runs without shared processes"))
+            }
+            // Shared processes are the default (auto): the options that change them need no --shared-process, but they
+            // are refused with --shared-process off, and with --launch-directly, which leaves shared processes out
+            for (given, why) in [(["--shared-process", "off"], "shared processes (not --shared-process off)"), (["--shared-process=off"], "shared processes (not --shared-process off)"),
+                                 (["--launch-directly"], "shared processes, which --launch-directly leaves out")] {
+                let result = try run(runArguments(directory, given + ["--trust-shared-survivors", "Sources/A.swift"]), in: directory)
+                #expect(result.status == 64, "\(result.output)")
+                #expect(result.output.contains("--trust-shared-survivors needs \(why)"), "\(result.output)")
+            }
+            let offAndOn = try run(runArguments(directory, ["--shared-process", "off", "--shared-process", "Sources/A.swift"]), in: directory)
+            #expect(offAndOn.status == 64 && offAndOn.output.contains("Give one of --shared-process, --shared-process auto and --shared-process off"), "\(offAndOn.output)")
         }
     }
 
@@ -293,6 +305,14 @@ extension CommandLineTests {
             #expect(profile.arguments == ["--fail-under", "80", "--scheme", "PR", "--select-tests", "reach", "--shared-process-auto"])
             #expect(profile.sources["scheme"] == "profile pr" && profile.overridden == ["destination", "since"])
             #expect(profile.warnings.count == 1 && profile.warnings[0].contains("unknown run option `typo`"))
+            // false is `off`: without an option the run would decide as with "auto" (the default)
+            let off = directory.appendingPathComponent("off.json")
+            try #"{"run": {"scheme": "App", "sharedProcess": false}}"#.write(to: off, atomically: true, encoding: .utf8)
+            #expect(try RunProfile.expand(configAt: off, profile: nil, given: ["run"]).arguments == ["--scheme", "App", "--shared-process-off"])
+            for given in [["run", "--shared-process", "off"], ["run", "--shared-process=off"], ["run", "--shared-process"]] {
+                let expanded = try RunProfile.expand(configAt: off, profile: nil, given: given)
+                #expect(expanded.arguments == ["--scheme", "App"] && expanded.overridden == ["sharedProcess"], "\(given)")
+            }
             #expect(throws: RunProfile.Failure.self) { try RunProfile.expand(configAt: file, profile: "nightly", given: ["run"]) }
             try #"{"run": {"workers": "two"}}"#.write(to: file, atomically: true, encoding: .utf8)
             #expect(throws: RunProfile.Failure.self) { try RunProfile.expand(configAt: file, profile: nil, given: ["run"]) }

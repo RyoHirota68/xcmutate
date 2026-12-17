@@ -33,7 +33,7 @@ Look for instructions first (`CLAUDE.md`, `AGENTS.md`, the README, a CI workflow
 
 If you cannot decide one of these, ask the user. Do not guess a simulator or a scheme.
 
-If the repository has no config file (`xcmutate.yml`, or `xcmutate.config.json` of an earlier version) with a `run` object or `profiles` yet, and the user agrees to a few minutes of trial runs, run `xcmutate init --yes` once before the first run (with `--destination 'platform=iOS Simulator,name=<device name>'` for an app on a simulator, and `--scheme` if there are several). It builds, tries a sample of mutants in the default and the faster modes, and writes the options it found to be safe and fastest, with the reasons as comments. Then use `--profile pr` in the commands below, and leave out the options that the profile holds. It never writes a gate or an option that makes verdicts weaker. If the file already has run options, or is `xcmutate.config.json` (which `--force` would replace with `xcmutate.yml`), `init` writes nothing and shows what it would write; do not pass `--force` without asking. When `init` stops, its message starts with the phase (`[build]`, `[trial 1 (default mode): baseline]`); read the log it names, and for a file missing in the copy run it again with the `--prepare` command that creates the file.
+If the repository has no config file (`xcmutate.yml`, or `xcmutate.config.json` of an earlier version) with a `run` object or `profiles` yet, and the user agrees to a few minutes of trial runs, run `xcmutate init --yes` once before the first run (with `--destination 'platform=iOS Simulator,name=<device name>'` for an app on a simulator, and `--scheme` if there are several). It builds, tries a sample of mutants in the default and the faster modes, and writes the options it found to be safe and fastest, with the reasons as comments. Then use `--profile pr` in the commands below, and leave out the options that the profile holds. It never writes a gate or an option that makes verdicts weaker. If the file already has run options, or is `xcmutate.config.json` (which `--force` would replace with `xcmutate.yml`), `init` writes nothing and shows what it would write; do not pass `--force` without asking. When `init` stops, its message starts with the phase (`[build]`, `[trial 1 (one process per mutant): baseline]`); read the log it names, and for a file missing in the copy run it again with the `--prepare` command that creates the file.
 
 ## 2. Estimate before you run
 
@@ -49,13 +49,13 @@ Without file arguments, `list --since` looks at the files that `run --since` wou
 
 Estimate the time as mutants × time per mutant, plus the build and two runs of all tests:
 
-| Tests | Time per mutant, default mode |
+| Tests | Time per mutant, one process per mutant |
 |---|---|
 | A package on macOS, tests under a second | about 2 to 4 s |
 | Unit tests hosted by an app on a simulator, tests under a second | about 5 to 11 s |
 | A test run that takes longer | at least the time of one run of the tests |
 
-The times include the extra run that follows each detected mutant.
+The times include the extra run that follows each detected mutant. By default (`--shared-process auto`) a run with more than a few mutants usually runs them in shared test processes, and then takes a fraction of these times; use the table as an upper bound.
 
 If the estimate is 15 minutes or less, go on without asking, and put the count and the estimate in your final report. If it is more, tell the user the count and the estimate, offer the options of step 3, and wait for an answer.
 
@@ -82,7 +82,7 @@ xcmutate run --since <base> \
 To make a long run shorter, in this order:
 
 1. Name fewer tests: `--only-testing <Target>/<Class>`.
-2. Add `--shared-process`: many mutants run in one test process. If it cannot be used, a warning says why and the run goes on without it. When the reason is that the tests do not pass twice in one process, and they are one app-hosted test target on an iOS simulator, use `--launch-directly` instead (experimental): one process per mutant, started without `xcodebuild`. With one or two mutants it is not faster.
+2. Add `--shared-process`: many mutants run in one test process, also where the default (`--shared-process auto`) would decide against it. If it cannot be used, a warning says why and the run goes on without it. When the reason is that the tests do not pass twice in one process, and they are one app-hosted test target on an iOS simulator, use `--launch-directly` instead (experimental): one process per mutant, started without `xcodebuild`. With one or two mutants it is not faster.
 3. If one run of all tests takes more than a few seconds, add `--select-tests reach --shared-process`: each mutant runs only the suites that execute it.
 
 When a run takes minutes, add `--reuse` to it and to the later runs: mutants that were already killed are not run again. Make the last run before your report without it.

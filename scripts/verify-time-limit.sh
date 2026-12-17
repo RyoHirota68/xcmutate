@@ -21,6 +21,9 @@
 #
 # Reports and logs go to .build/time-limit/.
 set -uo pipefail
+# A run without a --shared-process option decides by itself whether to use shared processes (auto, the default). This
+# check expects one test process per mutant unless its arguments ask for shared processes or --launch-directly.
+one_process_unless_asked() { local a; for a in "$@"; do case "$a" in --shared-process*|--launch-directly) return 0 ;; esac; done; printf '%s\n' --shared-process off; }
 cd "$(dirname "$0")/.."
 REPO="$PWD"
 BIN="${XCMUTATE_BIN:-}"
@@ -42,7 +45,7 @@ run() {
   started=$(date +%s)
   first=""
   (cd "$REPO/Fixtures/Regression/${FIXTURE:-Shapes}" && "$BIN" run --root . --package . --scheme "${FIXTURE:-Shapes}" --destination 'platform=macOS' \
-      --no-caffeinate --work-dir "$OUT/work" --reporter json --json-output "$OUT/$label.json" "$@" 2>&1; echo "exit=$?") >"$OUT/$label.log" &
+      --no-caffeinate --work-dir "$OUT/work" --reporter json --json-output "$OUT/$label.json" $(one_process_unless_asked "$@") "$@" 2>&1; echo "exit=$?") >"$OUT/$label.log" &
   local pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if [ -z "$first" ] && grep -q '\[1/' "$OUT/$label.log" 2>/dev/null; then first=$(( $(date +%s) - started )); fi

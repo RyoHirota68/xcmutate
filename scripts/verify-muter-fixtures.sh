@@ -17,6 +17,9 @@
 # hangs waiting for an OS confirmation (the XCTest step that looks up the location of a failed test hangs in open, and a mutant that should be
 # Killed becomes Timeout). This does not happen with xcmutate's default work directory (under ~/Library/Caches)
 set -uo pipefail
+# A run without a --shared-process option decides by itself whether to use shared processes (auto, the default). This
+# check expects one test process per mutant unless its arguments ask for shared processes or --launch-directly.
+one_process_unless_asked() { local a; for a in "$@"; do case "$a" in --shared-process*|--launch-directly) return 0 ;; esac; done; printf '%s\n' --shared-process off; }
 
 MUTER_COMMIT=9e46bd62c69ab0c89651dc59d3bca4687ad88a77  # tag 17 (2026-11-25)
 UDID="${1:-}"
@@ -61,7 +64,7 @@ run_project() {
   shift 2
   local start=$(date +%s)
   (cd "$MUTER/Repositories/$name" && "$BIN" run --root . --work-dir "$WORK/$name" \
-    --reporter text --reporter json --json-output "$REPORTS/$name.json" ${EXTRA_RUN_ARGS[@]+"${EXTRA_RUN_ARGS[@]}"} "$@") > "$REPORTS/$name.log" 2>&1
+    --reporter text --reporter json --json-output "$REPORTS/$name.json" $(one_process_unless_asked ${EXTRA_RUN_ARGS[@]+"${EXTRA_RUN_ARGS[@]}"}) ${EXTRA_RUN_ARGS[@]+"${EXTRA_RUN_ARGS[@]}"} "$@") > "$REPORTS/$name.log" 2>&1
   local status=$?
   local result="ok"
   [[ $status -ne $expected ]] && result="UNEXPECTED (expected exit $expected)"
@@ -79,7 +82,7 @@ run_project ProjectWithTimeout 0 --package . --scheme ProjectWithTimeout --desti
 # As in Muter's acceptance tests, the timeout is set to 1 second. The tests wait 2 seconds before calling the target function, so
 # the run stops before the mutant is evaluated as active. xcmutate does not count this as detected (Timeout) but as RunnerError
 (cd "$MUTER/Repositories/ProjectWithTimeout" && "$BIN" run --root . --package . --scheme ProjectWithTimeout --destination "$MAC" \
-  --timeout-factor 0 --timeout-constant 1 --work-dir "$WORK/ProjectWithTimeout" --reporter json --json-output "$REPORTS/ProjectWithTimeout-1s.json") > "$REPORTS/ProjectWithTimeout-1s.log" 2>&1
+  --timeout-factor 0 --timeout-constant 1 --work-dir "$WORK/ProjectWithTimeout" --reporter json --json-output "$REPORTS/ProjectWithTimeout-1s.json" --shared-process off) > "$REPORTS/ProjectWithTimeout-1s.log" 2>&1
 note "ProjectWithTimeout (timeout 1s): $(python3 -c "import json;print(json.load(open('$REPORTS/ProjectWithTimeout-1s.json'))['counts'])")"
 run_project FFCParserCombinator 0 --project FFCParserCombinator.xcodeproj --scheme FFCParserCombinator-Package --destination "$MAC" \
   --build-arg=SWIFT_VERSION=5.0 --build-arg=MACOSX_DEPLOYMENT_TARGET=13.0

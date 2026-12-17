@@ -89,8 +89,8 @@ if [[ -n "$SINCE" && "$SINCE" != "none" ]]; then
 fi
 
 if [[ -n "${INPUT_SELECT_TESTS:-}" && "$INPUT_SELECT_TESTS" != "none" ]]; then arguments+=(--select-tests "$INPUT_SELECT_TESTS"); fi
-if [[ "${INPUT_SHARED_PROCESS:-false}" == "true" ]]; then arguments+=(--shared-process); fi
-if [[ "${INPUT_SHARED_PROCESS:-false}" == "auto" ]]; then arguments+=(--shared-process auto); fi
+if [[ "${INPUT_SHARED_PROCESS:-auto}" == "true" ]]; then arguments+=(--shared-process); fi
+if [[ "${INPUT_SHARED_PROCESS:-auto}" == "false" ]]; then arguments+=(--shared-process off); fi
 if [[ -n "${INPUT_BASELINE_REPORT:-}" ]]; then arguments+=(--baseline-report "$INPUT_BASELINE_REPORT"); fi
 if [[ -n "${INPUT_FAIL_UNDER:-}" ]]; then arguments+=(--fail-under "$INPUT_FAIL_UNDER"); fi
 if [[ "${INPUT_FAIL_ON_SURVIVED:-false}" == "true" ]]; then arguments+=(--fail-on-survived); fi

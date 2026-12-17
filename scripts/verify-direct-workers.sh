@@ -1,6 +1,9 @@
 #!/bin/bash
 # Pass a checkout of the sample repository at the benchmark commit. Only temporary copies are edited.
 set -euo pipefail
+# A run without a --shared-process option decides by itself whether to use shared processes (auto, the default). This
+# check expects one test process per mutant unless its arguments ask for shared processes or --launch-directly.
+one_process_unless_asked() { local a; for a in "$@"; do case "$a" in --shared-process*|--launch-directly) return 0 ;; esac; done; printf '%s\n' --shared-process off; }
 bin="${XCMUTATE_BIN:-$PWD/.build/debug/xcmutate}"
 source_dir="$(cd "$1" && pwd)"
 out="$(mktemp -d)"
@@ -33,7 +36,7 @@ for mode in ordinary direct; do
   if [[ "$mode" == direct ]]; then set -- "$@" --launch-directly; fi
   start=$SECONDS
   "$bin" run --project Bench/Bench.xcodeproj --scheme Bench --destination "id=$udid" \
-    --work-dir "$out/$mode" --no-caffeinate --report "json:$out/$mode.json" "$@" \
+    --work-dir "$out/$mode" --no-caffeinate --report "json:$out/$mode.json" $(one_process_unless_asked "$@") "$@" \
     "${files[@]}"
   echo "$mode took $((SECONDS-start)) seconds" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 done

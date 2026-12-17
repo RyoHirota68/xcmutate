@@ -19,7 +19,7 @@ public enum RunProfile {
         case flag
         /// `"key": 12` → `--option 12`
         case number
-        /// `"sharedProcess": true | false | "auto"`
+        /// `"sharedProcess": true | false | "auto"` (`--shared-process`, `--shared-process off`, `--shared-process auto`)
         case sharedProcess
     }
 
@@ -225,7 +225,7 @@ public enum RunProfile {
             if let weak = weakeningValues[name], let text = value as? String, weak.contains(text.lowercased()) {
                 throw Failure(description: "\(url.lastPathComponent): `\(name)` (\(source)) cannot be \"\(text)\": it makes verdicts weaker (a failing run would count as a kill without the tests passing again without mutants), so it can be given only on the command line (\(key.option) \(text))")
             }
-            let flags = key.kind == .sharedProcess ? ["--shared-process", "--shared-process=auto", "--shared-process-auto"] : [key.option]
+            let flags = key.kind == .sharedProcess ? ["--shared-process", "--shared-process=auto", "--shared-process-auto", "--shared-process=off", "--shared-process-off"] : [key.option]
             if given.contains(where: { argument in flags.contains { argument == $0 || argument.hasPrefix($0 + "=") } }) {
                 result.overridden.append(name)
                 continue
@@ -262,7 +262,8 @@ public enum RunProfile {
                     result.arguments.append("--shared-process-auto")
                     result.values[name] = "auto"
                 } else if let number = value as? NSNumber, Platform.isBoolean(number) {
-                    if number.boolValue { result.arguments.append("--shared-process") }
+                    // false is `--shared-process off`: without an option the run decides as with "auto"
+                    result.arguments.append(number.boolValue ? "--shared-process" : "--shared-process-off")
                     result.values[name] = String(number.boolValue)
                 } else {
                     throw Failure(description: "\(place) must be true, false or \"auto\"")

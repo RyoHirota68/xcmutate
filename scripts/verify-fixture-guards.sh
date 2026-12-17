@@ -18,6 +18,9 @@
 # The copy of the fixture goes to $GUARD_FIXTURE (default: a new directory under $TMPDIR), reports and logs to
 # .build/guards/. Set XCMUTATE_BIN to use an executable that is already built.
 set -uo pipefail
+# A run without a --shared-process option decides by itself whether to use shared processes (auto, the default). This
+# check expects one test process per mutant unless its arguments ask for shared processes or --launch-directly.
+one_process_unless_asked() { local a; for a in "$@"; do case "$a" in --shared-process*|--launch-directly) return 0 ;; esac; done; printf '%s\n' --shared-process off; }
 if [[ $# -lt 1 ]]; then
   sed -n '2,12p' "$0" >&2
   exit 64
@@ -65,7 +68,7 @@ for mode in "${MODES[@]}"; do
   START=$(date +%s)
   (cd "$FIXTURE" && env ${blind:+XCMUTATE_IGNORE_BASELINE_TEST_LINES=1} "$BIN" run --root . --project SampleApp.xcodeproj --scheme SampleApp --destination "id=$UDID" \
       --only-testing SampleAppTests --prepare "'$XCODEGEN' generate --quiet" --work-dir "$OUT/work" --no-caffeinate \
-      --reporter text --report "json:$OUT/$mode.json" ${options[@]+"${options[@]}"} SampleApp/Guards/GuardCases.swift) >"$OUT/$mode.log" 2>&1
+      --reporter text --report "json:$OUT/$mode.json" $(one_process_unless_asked ${options[@]+"${options[@]}"}) ${options[@]+"${options[@]}"} SampleApp/Guards/GuardCases.swift) >"$OUT/$mode.log" 2>&1
   status=$?
   echo "$mode: exit status $status after $(( $(date +%s) - START ))s"
   # The limits inside a run must be in use (the run says so; without them it warns), also though the app reaches a
