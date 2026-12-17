@@ -37,7 +37,7 @@ Without `--report`, the files go to `<work-dir>/report/`; the run prints the wor
 
 | I want to… | Use | Details |
 |---|---|---|
-| keep a run on a simulator from booting it for every mutant | `xcrun simctl boot <UDID>` before the run | [speed.md](speed.md#2-boot-the-simulator-first) |
+| keep a run on a simulator from booting it for every mutant | nothing: `run` boots a shut-down simulator once and shuts it down at the end; `xcrun simctl boot <UDID>` beforehand keeps it running between runs | [speed.md](speed.md#2-a-booted-simulator) |
 | make a run with many tests faster | `--select-tests reach --shared-process` | [speed.md](speed.md#3-run-only-the-tests-that-matter) |
 | run many mutants in one test process | nothing: the tool decides by default (`--shared-process auto`); `--shared-process` to use them always | [speed.md](speed.md#5-several-mutants-per-process---shared-process) |
 | give every mutant a test process of its own (the default up to 0.20.0) | `--shared-process off` | [usage.md](usage.md#--shared-process) |

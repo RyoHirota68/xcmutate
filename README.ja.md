@@ -107,10 +107,9 @@ Survived のミュータントが抜けです。`>` を `>=` に変えても、�
 xcmutate run --package . --scheme <scheme> --destination 'platform=macOS'
 ```
 
-iOS シミュレータ上のアプリでは、先にシミュレータを起動して、起動したままにしておきます。起動していないとミュータント1個ごとに起動し直すので、数倍遅くなります。`--since origin/main` で、変更した行だけを対象にします。
+iOS シミュレータ上のアプリでは、シミュレータを指定します。止まっているシミュレータは、実行の始めに 1 回だけ起動し、終わりに止めて元に戻します。そうしないと `xcodebuild` がミュータント1個ごとに起動し直すので、数倍遅くなります。`--since origin/main` で、変更した行だけを対象にします。
 
 ```bash
-xcrun simctl boot "iPhone 17 Pro"
 xcmutate run --since origin/main --workspace App.xcworkspace --scheme App \
   --destination 'platform=iOS Simulator,name=iPhone 17 Pro' --only-testing AppTests
 ```

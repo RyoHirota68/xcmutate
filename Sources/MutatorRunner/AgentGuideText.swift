@@ -32,7 +32,7 @@ Look for instructions first (`CLAUDE.md`, `AGENTS.md`, the README, a CI workflow
 2. The scheme. Run `xcodebuild -list` (in the package directory, or with `-workspace` / `-project`). For a package it is usually the product's name when the package declares exactly one product, and `<package name>-Package` otherwise. A line `IDERunDestination: Supported platforms for the buildables in the current scheme is empty.` in its output is harmless.
 3. The destination.
    - Code that does not need iOS (a package, a framework without UIKit): `--destination 'platform=macOS'`.
-   - An app, or tests hosted by an app: an iOS simulator, as `--destination 'id=<UDID>'`. Ask the user which simulator to use. It must be booted before the run (`xcrun simctl boot <UDID>`); ask before you boot one.
+   - An app, or tests hosted by an app: an iOS simulator, as `--destination 'id=<UDID>'`. Ask the user which simulator to use. When it is shut down, `run` boots it for the run and shuts it down again at the end; a booted one is left running.
 4. The unit-test target. UI tests are not supported. If the scheme has a UI test target, leave it out with `--only-testing <UnitTestTarget>`.
 5. The base of the diff: the branch this work will be merged into, usually `origin/main` or `origin/develop`. If the repository has no remote, use the local branch (`main`).
 6. Whether the project needs a step before it builds (for example `xcodegen generate`). If so, pass it as `--prepare '<command>'`. Files that git ignores are not in the tool's work copy; create them in `--prepare` too.

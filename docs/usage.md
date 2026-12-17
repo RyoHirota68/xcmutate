@@ -56,10 +56,10 @@ xcmutate run --workspace App.xcworkspace --scheme App --destination 'id=<SIMULAT
 
 `--destination` and exactly one of `--project`, `--workspace` or `--package` are required. `--package` also requires `--scheme`; with a project or workspace you will want `--scheme` as well. `run` copies the files that git knows. Outside a git repository, name the Swift files to mutate as arguments.
 
-Three things to do before a run on a simulator:
+Before a run on a simulator:
 
-- Name the simulator by id (`id=<UDID>`, from `xcrun simctl list devices`). The tool does not choose, boot or shut down the simulator you name.
-- **Boot the simulator first and leave it running: `xcrun simctl boot <UDID>`.** A simulator that `xcodebuild` has to boot itself is shut down again when the test run ends, so every mutant then includes a boot: about 26 s per mutant instead of about 5 s on the fixture. `run` warns when the simulator it was given is not booted.
+- Name the simulator by id (`id=<UDID>`, from `xcrun simctl list devices`). The tool does not choose the simulator.
+- **A simulator that is shut down is booted once for the run.** A simulator that `xcodebuild` has to boot itself is shut down again when the test run ends, so every mutant would include a boot: about 26 s per mutant instead of about 5 s on the fixture. `run` therefore boots a destination that is shut down (`xcrun simctl boot`, then `bootstatus -b`) while the build runs, and shuts it down again when the run ends, also after a failure or an interrupt (Ctrl-C). It says so on standard error. A simulator that is booted, or in any other state, is left as it is, and so is one that you boot yourself beforehand (`xcrun simctl boot <UDID>`), which saves the boot at the start of each run. When the boot fails, `run` warns and goes on, and `xcodebuild` boots the simulator for each test run. A second interrupt, which exits at once, leaves the simulator booted.
 - **Grant on the simulator what the app asks for.** On a new simulator, the first use of the camera, of notifications or of the location makes the system show a dialog over the app, and the tests wait behind it. The tool then sees its runs without mutants fail, gives the destination up after three of them, and the remaining mutants are not run. Grant the permissions beforehand: `xcrun simctl privacy <UDID> grant camera <bundle id>`.
 
 

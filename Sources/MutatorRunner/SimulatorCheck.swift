@@ -1,12 +1,12 @@
 import Foundation
 import MutatorCore
 
-/// Looks up whether the iOS simulator named by `--destination` is booted, so that `run` can warn before a slow run.
+/// Looks up the iOS simulator named by `--destination` and whether it is booted.
 ///
 /// When the simulator is not booted, `xcodebuild test-without-building` boots it for each invocation and shuts it
 /// down again afterwards, which was measured at about 26 s per mutant instead of about 5 s. This type only reads
-/// `xcrun simctl list devices -j`. It never boots or shuts down anything: on a shared machine the simulator may
-/// belong to someone else.
+/// `xcrun simctl list devices -j`; `DestinationBoot` boots a shut-down destination once for the run and shuts it down
+/// again at its end, and the warning here is for a simulator that it could not boot.
 public enum SimulatorCheck {
     public struct Device: Equatable, Sendable {
         public var udid: String
@@ -106,10 +106,13 @@ public enum SimulatorCheck {
     /// The warning for a simulator that is not booted; `nil` when it is booted. `source`: where the destination came
     /// from (`RunSession.source(of:settings:)`); when it came from the config file, the warning says so and how to
     /// give another destination (on GitHub Actions: the action's input, which boots the simulator it names).
-    public static func warning(for device: Device, source: String = "the command line", githubActions: Bool = false) -> String? {
+    /// `bootFailure`: why the run could not boot it itself (`DestinationBoot`).
+    public static func warning(for device: Device, source: String = "the command line", githubActions: Bool = false,
+                               bootFailure: String? = nil) -> String? {
         guard !device.isBooted else { return nil }
         var text = """
-        warning: the simulator \(device.name) (\(device.udid)) is not booted (state: \(device.state)). \
+        warning: the simulator \(device.name) (\(device.udid)) is not booted (state: \(device.state))\
+        \(bootFailure.map { ", and the run could not boot it (\($0))" } ?? ""). \
         xcodebuild boots a simulator that is not running for each test run and shuts it down again afterwards, \
         so every mutant pays for a boot and the run becomes several times slower. Boot it first and leave it running: \
         xcrun simctl boot \(device.udid)

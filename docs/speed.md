@@ -48,9 +48,9 @@ In the order in which the steps usually help.
 
 `--since origin/main` keeps the mutants on changed lines. This saves more than any other step: the fixture has 377 reached mutants, and a typical diff has a few dozen.
 
-### 2. Boot the simulator first
+### 2. A booted simulator
 
-Run `xcrun simctl boot <UDID>` before the run. A simulator that `xcodebuild` has to boot is shut down after every invocation: about 26 s per mutant instead of 5 s on the fixture. `run` warns when the simulator is not booted.
+A simulator that `xcodebuild` has to boot is shut down after every invocation: about 26 s per mutant instead of 5 s on the fixture. `run` therefore boots a destination that is shut down once, while the build runs, and shuts it down again at the end ([usage.md](usage.md#run)); it warns when the boot fails. Booting it yourself and leaving it running (`xcrun simctl boot <UDID>`) also saves that one boot per run.
 
 ### 3. Run only the tests that matter
 
