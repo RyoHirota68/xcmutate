@@ -354,7 +354,7 @@ mutants × launch  ≥  units × (2 × tests of one run without mutants + launch
 
 The launch is the time the baseline needed until its first test started. The tests of a run are those of the whole selection in the baseline, or, for the second run with `--select-tests reach`, those of the suites that reach the mutants. A run that is continued with `--resume` keeps the choice of the run it continues. [speed.md](speed.md#letting-the-tool-decide---shared-process-auto) says where the rule comes from. When shared processes are chosen, everything above applies, including the warnings.
 
-Without `--shared-process`, `--shared-process auto` or `--shared-process off`, a run uses `auto`, except with `--launch-directly` (one process per mutant, started by the tool) and on Linux (shared processes need Xcode's `xctest` agent), where it uses `off`. In a config file, `sharedProcess: false` is `off`. Until version 0.20.0 the default was `off`; `--shared-process off` gives the runs of those versions.
+Without `--shared-process`, `--shared-process auto` or `--shared-process off`, a run uses `auto`, except with `--launch-directly` (one process per mutant, started by the tool) and on Linux (shared processes need Xcode's `xctest` agent), where it uses `off`. In a config file, `sharedProcess: false` is `off`. Until version 0.20.0 the default was `off`; `--shared-process off` gives the runs of those versions. In the comparisons of [verification.md](verification.md), every mutant was detected, or not, in both modes; a few that one process per mutant reported as Crash were Killed with shared processes. Both count as detected.
 
 #### `--launch-directly` (experimental)
 
