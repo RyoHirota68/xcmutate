@@ -67,7 +67,9 @@ public struct AgentReport: Encodable {
     /// one scope per function, also for mutants in its local `let`s; written without indentation)
     /// 5: `results` (key and status of every mutant, so that a run with --only can be read from this report alone),
     /// `ignored` and `ignoredCount`; `scope` is `only` for a run with --only (it was `diff`, with `selection: only`)
-    public var version = 5
+    /// 6: `complete` and `incompleteReasons`, `sampling` (--max-mutants) and `shard` (--shard), so that a report of a
+    /// part of the selection is not read as that of all of it
+    public var version = 6
     /// `diff` (--since), `files`, `all`, or `only` (--only)
     public var scope: String
     /// Every mutant of the run with its verdict, in the order of the run.
@@ -101,6 +103,35 @@ public struct AgentReport: Encodable {
     /// Whether the run was cut short by an interrupt. When true, the gaps cover only what finished running.
     public var interrupted: Bool
     public var pendingCount: Int
+    /// true when every mutant of the selection has a verdict: the run was not cut short (interrupt, time limit,
+    /// --stop-when-gate-decided), it was not a sample (--max-mutants) or a share (--shard), and every mutant could be
+    /// evaluated. When false, a gap list without gaps does not mean that the selection has none.
+    public var complete: Bool
+    /// When `complete` is false: why, from `interrupted`, `timeLimit`, `gateDecided`, `sampled`, `shard` and
+    /// `unevaluated`. Absent when complete.
+    public var incompleteReasons: [String]?
+    /// `--max-mutants`: present when fewer mutants were examined than the selection holds.
+    public var sampling: Sampling?
+    /// `--shard k/n`: present in the report of one shard (`merge` combines the shards into a report without it).
+    public var shard: Shard?
+
+    public struct Sampling: Encodable {
+        /// The number of mutants examined (`results`).
+        public var limit: Int
+        /// The number of mutants that the selection holds.
+        public var candidates: Int
+        /// The number left out (`candidates - limit`).
+        public var omittedCount: Int
+    }
+
+    public struct Shard: Encodable {
+        /// k, from 1.
+        public var index: Int
+        /// n.
+        public var count: Int
+        /// The number of mutants of the whole selection, before it was split.
+        public var candidates: Int
+    }
     /// Per operator, "what a test that detects this mutant must distinguish" (only for the operators that appear in gaps).
     public var obligations: [String: String]
     public var testSelection: RunReport.TestSelection?
@@ -158,6 +189,21 @@ public struct AgentReport: Encodable {
         counts = report.counts
         interrupted = report.interrupted
         pendingCount = report.pendingKeys.count
+        sampling = report.sampling.map { Sampling(limit: $0.limit, candidates: $0.candidates, omittedCount: $0.omittedKeys.count) }
+        shard = report.shard.map { Shard(index: $0.index, count: $0.count, candidates: $0.candidates) }
+        var reasons: [String] = []
+        if report.interrupted {
+            if report.timeLimitReached == true { reasons.append("timeLimit") }
+            else if report.gateDecidedEarly == true { reasons.append("gateDecided") }
+            else { reasons.append("interrupted") }
+        } else if !report.pendingKeys.isEmpty {
+            reasons.append("interrupted")
+        }
+        if sampling != nil { reasons.append("sampled") }
+        if shard != nil { reasons.append("shard") }
+        if report.unevaluatedCount > 0 { reasons.append("unevaluated") }
+        complete = reasons.isEmpty
+        incompleteReasons = reasons.isEmpty ? nil : reasons
         testSelection = report.testSelection
         acceptance = report.acceptance
 

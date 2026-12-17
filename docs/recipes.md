@@ -97,3 +97,4 @@ Without `--report`, the files go to `<work-dir>/report/`; the run prints the wor
 | let a coding agent close the gaps | `xcmutate agent-guide` | [agent-integration.md](agent-integration.md#1-any-agent-a-prompt-and-xcmutate-agent-guide) |
 | let the agent find the guide without a prompt | `xcmutate agent-guide --install` | [agent-integration.md](agent-integration.md#2-without-the-prompt-xcmutate-agent-guide---install) |
 | give an agent a report it can parse | `--reporter agent` | [agent-integration.md](agent-integration.md#3-the-agent-report) |
+| review the gaps of a CI run with an agent | `agent.json` in the action's artifact | [agent-integration.md](agent-integration.md#a-run-in-ci) |

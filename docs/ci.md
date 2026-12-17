@@ -117,7 +117,7 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `version` | A release such as `0.20.0` or `v0.20.0`, or `source`. A release that is named and cannot be downloaded fails the step | the release of the action's tag; the sources when the action is used by branch or commit |
 | `work-dir` | Work directory of the run | a directory under the runner's temporary directory |
 | `package-cache` | A `SourcePackages` directory to seed the build with ([Caching](#caching)) | none |
-| `report-directory` | Where `mutation.json`, `mutation.md`, `mutation.html` and `progress.jsonl` (the progress of the run, [reports.md](reports.md#the-progress-file)) go; they are uploaded together | `mutation-report` |
+| `report-directory` | Where `mutation.json`, `mutation.md`, `mutation.html`, `agent.json` (the report for coding agents, [agent-integration.md](agent-integration.md#3-the-agent-report)) and `progress.jsonl` (the progress of the run, [reports.md](reports.md#the-progress-file)) go; they are uploaded together | `mutation-report` |
 | `artifact-name` | Name of the uploaded artifact; empty for none | `mutation-report` |
 | `annotations` | `true`: undetected mutants become warnings on their lines | `true` |
 | `pull-request-comment` | `true`: one comment on the pull request with the result, edited by later runs ([below](#a-comment-on-the-pull-request)). Needs `pull-requests: write` | `false` |
@@ -133,6 +133,18 @@ Outputs: `exit-code`, `score` (0 to 1), `undetected` (the number of Survived and
 - The executable is cached with `actions/cache`, keyed by the version, or by a hash of the sources and the Swift version. A cached executable whose `--version` is not the one asked for is not used.
 
 **Annotations.** GitHub shows at most ten warnings per step, so the action writes ten, one per line (survivors before unreached code, and kinds of mutants that are rarely equivalent first), and a notice with the number that was left out. A warning gives the change, the evidence of reach (the tests that executed the code, when `--select-tests reach` recorded them; for unreached code, the tests that ran) and the stable key, and says how many more mutants its line has. The job summary and the artifact have all of them; [reports.md](reports.md#report-formats) gives the order.
+
+#### Reviewing a run with a coding agent
+
+The artifact holds `agent.json`, the report for coding agents. It lists the gaps grouped by function, with the source of each function and the stable key of each gap, and says what a test must tell apart for each kind of change ([agent-integration.md](agent-integration.md#3-the-agent-report)). A reviewer can hand it to an agent instead of running the mutants again:
+
+```bash
+gh run download <run id> -n mutation-report -D mutation-report
+# give the agent mutation-report/agent.json and the prompt of agent-integration.md
+xcmutate run --only '<key>' <the project arguments of the run>   # after the agent wrote a test, for one gap
+```
+
+`complete: false` in `agent.json` means that the report covers only part of the selection (`incompleteReasons`: `timeLimit`, `gateDecided`, `sampled`, `shard`, ...); a list without gaps is then not a clean run. The project arguments for `--only` are in `reproduction` of `mutation.json`, and the comment on the pull request shows the whole command. [agent-integration.md](agent-integration.md#a-run-in-ci) gives the steps.
 
 #### A comment on the pull request
 
@@ -335,7 +347,7 @@ jobs:
           merge-multiple: true
       - run: |
           xcmutate merge shard-*.json --report "markdown:$GITHUB_STEP_SUMMARY" \
-            --report json:mutation.json --report html:mutation.html --fail-under 70
+            --report json:mutation.json --report html:mutation.html --report agent:agent.json --fail-under 70
 ```
 
 Boot the simulator in each shard job as in [the plain shell section](#without-the-action-plain-shell). This workflow has not been run on GitHub; `run --shard` and `merge` were checked on a Mac (three shards of a package merged into the same keys, verdicts and score as one run).

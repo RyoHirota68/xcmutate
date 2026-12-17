@@ -711,7 +711,7 @@ struct ConfigJournalAndReportTests {
         report.results[1].mutant.scope = MutantScope(id: "Other.f()", lines: LineSpan(start: 1, end: 2))
         report.results[1].mutant.operator = .emptyBody
         let agent = AgentReport(report: report)
-        #expect(agent.version == 5)
+        #expect(agent.version == 6)
         #expect(agent.scopes.map(\.id) == ["Other.f()", "Cart.total()"])
         #expect(Set(agent.obligations.keys) == ["boundary", "empty-body"])
         #expect(agent.obligations["boundary"] == MutationOperator.boundary.testObligation)
