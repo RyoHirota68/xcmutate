@@ -588,6 +588,41 @@ public struct RunReport: Codable, Sendable {
     /// The difference from `score` is the share of "code the tests do not execute (NotReached)".
     public var reachedScore: Double? { Self.score(results, reachedOnly: true) }
 
+    /// For a sample (`--max-mutants`): the range in which the score of the whole selection lies with 95 % confidence.
+    /// nil for a run that is not a sample, and for a sample that was cut short (its mutants are no longer the sample).
+    public var scoreInterval: ScoreInterval? {
+        guard let sampling, !interrupted, pendingKeys.isEmpty, !results.isEmpty else { return nil }
+        let detected = results.filter { $0.status.isDetected }.count
+        let judged = detected + results.filter { $0.status.isUndetected }.count
+        // The mutants of the selection that would have a verdict, estimated from the share in the sample
+        let population = Double(sampling.candidates) * Double(judged) / Double(results.count)
+        return ScoreInterval.wilson(detected: detected, judged: judged, population: population)
+    }
+
+    /// A 95 % interval for a score estimated from a sample.
+    public struct ScoreInterval: Codable, Sendable, Equatable {
+        public var low: Double
+        public var high: Double
+        /// 0.95.
+        public var confidence: Double
+
+        /// The Wilson score interval, with the finite population correction: the sample is drawn without replacement
+        /// from `population` mutants. The sample is spread over the files in proportion to their mutants
+        /// (`MutantSample`), which makes the score vary less than in a simple random sample; the interval is that of a
+        /// simple random sample, so it is not narrower than it should be. nil without a judged mutant.
+        public static func wilson(detected: Int, judged: Int, population: Double) -> ScoreInterval? {
+            guard judged > 0 else { return nil }
+            let n = Double(judged), p = Double(detected) / n, z = 1.959964
+            let correction = population > n ? (population - n) / max(population - 1, 1) : 0
+            guard correction > 0 else { return ScoreInterval(low: p, high: p, confidence: 0.95) }
+            let effective = n / correction
+            let denominator = 1 + z * z / effective
+            let center = (p + z * z / (2 * effective)) / denominator
+            let half = z * (p * (1 - p) / effective + z * z / (4 * effective * effective)).squareRoot() / denominator
+            return ScoreInterval(low: max(0, center - half), high: min(1, center + half), confidence: 0.95)
+        }
+    }
+
     /// A declaration (function, initializer, accessor, property, subscript) with undetected mutants that the tests reach.
     ///
     /// `pseudoTested`: none of its mutants that were evaluated was detected, although the tests reach at least two of
@@ -741,13 +776,32 @@ public enum ShardAssignment {
 
 /// `--max-mutants`: which mutants are examined when there are more than the limit.
 public enum MutantSample {
-    /// The `limit` keys whose SHA-256 is smallest. The choice depends on nothing but the keys: the same sources give
-    /// the same sample on every machine and in every run, and adding or removing a mutant changes the sample by at
-    /// most that one mutant and the one it displaces.
+    /// `limit` keys, spread over the files in proportion to their mutants, and chosen by the keys alone: the same
+    /// sources give the same sample on every machine and in every run.
+    ///
+    /// Within a file (the part of the key before the first `::`), the keys are ordered by their SHA-256; the key in
+    /// place `i` of `n` gets the priority `(i + h) / n`, where `h` in [0, 1) also comes from its hash, and the `limit`
+    /// keys of smallest priority are chosen. Each file then gives about `limit × n / total` keys, which makes the score
+    /// of the sample vary less than that of a sample without regard to files (a file's mutants tend to share a fate).
+    /// A change in one file changes the priorities of that file alone, so the other files lose or gain at most the
+    /// keys at the edge of the sample; a sample of a smaller limit is part of one of a larger limit.
     public static func choose(_ keys: [String], limit: Int) -> Set<String> {
         guard limit < keys.count else { return Set(keys) }
-        let ordered = keys.map { (hash: SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined(), key: $0) }
-            .sorted { ($0.hash, $0.key) < ($1.hash, $1.key) }
+        let byFile = Dictionary(grouping: Set(keys), by: { key in key.range(of: "::").map { String(key[..<$0.lowerBound]) } ?? key })
+        var ordered: [(priority: Double, hash: String, key: String)] = []
+        for (_, fileKeys) in byFile {
+            let hashed = fileKeys.map { key -> (hash: String, fraction: Double, key: String) in
+                let digest = Array(SHA256.hash(data: Data(key.utf8)))
+                // The first 6 bytes as a fraction in [0, 1)
+                let fraction = digest.prefix(6).reduce(0.0) { $0 * 256 + Double($1) } / 281_474_976_710_656.0
+                return (digest.map { String(format: "%02x", $0) }.joined(), fraction, key)
+            }.sorted { ($0.hash, $0.key) < ($1.hash, $1.key) }
+            let count = Double(hashed.count)
+            for (place, entry) in hashed.enumerated() {
+                ordered.append(((Double(place) + entry.fraction) / count, entry.hash, entry.key))
+            }
+        }
+        ordered.sort { ($0.priority, $0.hash, $0.key) < ($1.priority, $1.hash, $1.key) }
         return Set(ordered.prefix(max(limit, 0)).map(\.key))
     }
 }

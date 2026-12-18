@@ -1010,16 +1010,62 @@ struct LimitsAndReportingTests {
         #expect(sample != Set(keys.prefix(20)))
     }
 
+    /// The sample is spread over the files in proportion to their mutants, and a change in one file moves few mutants
+    /// of the others.
+    @Test func theSampleIsSpreadOverTheFiles() {
+        let sizes = ["A": 300, "B": 100, "C": 50, "D": 50]
+        let keys = sizes.flatMap { file, count in (0..<count).map { "Sources/\(file).swift::f(\($0))::boundary::0" } }
+        let sample = MutantSample.choose(keys, limit: 100)
+        #expect(sample.count == 100)
+        func share(_ file: String, _ set: Set<String>) -> Int { set.filter { $0.hasPrefix("Sources/\(file).swift::") }.count }
+        // 60, 20, 10, 10, each within one
+        for (file, count) in sizes { #expect(abs(share(file, sample) - count * 100 / 500) <= 1, "\(file)") }
+        #expect(MutantSample.choose(keys.shuffled(), limit: 100) == sample)
+        #expect(sample.isSuperset(of: MutantSample.choose(keys, limit: 40)))
+        // Twenty new mutants in A: B, C and D keep their sample but for the mutants at its edge
+        let grown = MutantSample.choose(keys + (300..<320).map { "Sources/A.swift::f(\($0))::boundary::0" }, limit: 100)
+        let others = sample.filter { !$0.hasPrefix("Sources/A.swift::") }
+        #expect(others.subtracting(grown).count <= 2)
+    }
+
+    /// The interval of a sample's score: Wilson's, narrowed by the share of the selection that was examined.
+    @Test func aSampleGivesAnIntervalForTheScore() throws {
+        let interval = try #require(RunReport.ScoreInterval.wilson(detected: 40, judged: 50, population: 500))
+        #expect(abs(interval.low - 0.676) < 0.005 && abs(interval.high - 0.885) < 0.005)
+        // Without the correction (a very large selection), the plain Wilson interval: 0.670 to 0.888
+        let wide = try #require(RunReport.ScoreInterval.wilson(detected: 40, judged: 50, population: 1e9))
+        #expect(abs(wide.low - 0.670) < 0.002 && abs(wide.high - 0.888) < 0.002)
+        // Every mutant examined: the score itself
+        #expect(RunReport.ScoreInterval.wilson(detected: 40, judged: 50, population: 50) == .init(low: 0.8, high: 0.8, confidence: 0.95))
+        #expect(RunReport.ScoreInterval.wilson(detected: 0, judged: 0, population: 10) == nil)
+        // 0 of 20 detected: the interval still reaches above 0
+        #expect((RunReport.ScoreInterval.wilson(detected: 0, judged: 20, population: 200)?.high ?? 0) > 0.1)
+    }
+
     @Test func aSampleIsNamedInTheReports() throws {
         var report = ConfigJournalAndReportTests.report([(.killed, "App/Cart.swift"), (.survived, "App/Cart.swift")])
         report.sampling = RunReport.Sampling(limit: 2, candidates: 40)
-        #expect(TextReport.render(report).contains("sample: 2 of 40 mutants, chosen by their stable keys (--max-mutants); the others were not examined"))
+        #expect(TextReport.render(report).contains("sample: 2 of 40 mutants, chosen by their stable keys and spread over the files (--max-mutants); the others were not examined"))
         #expect(MarkdownReport.render(report).contains("> **Sample**: 2 of 40 mutants were examined"))
+        // The score of the whole selection, with its interval: 1 of 2 detected among 40
+        let interval = try #require(report.scoreInterval)
+        #expect(interval.low < 0.5 && interval.high > 0.5 && interval.confidence == 0.95)
+        let line = "Score of the whole selection, estimated from the sample: 50%, 95% interval \(Int((interval.low * 100).rounded()))% to \(Int((interval.high * 100).rounded()))%."
+        #expect(TextReport.render(report).contains(line))
+        #expect(MarkdownReport.render(report).contains(line))
+        let agent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(AgentReport(report: report))) as? [String: Any]
+        #expect(((agent?["sampling"] as? [String: Any])?["scoreInterval"] as? [String: Any])?["low"] as? Double == interval.low)
+        // A sample that was cut short is no longer the sample: no interval
+        var cut = report
+        cut.pendingKeys = ["App/Cart.swift::x::boundary::9"]
+        #expect(cut.scoreInterval == nil)
+        #expect(TextReport.render(cut).contains("The score of the whole selection is not estimated: the sample was cut short."))
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: report))) as? [String: Any]
         #expect((json?["sampling"] as? [String: Any])?["limit"] as? Int == 2)
         #expect((json?["sampling"] as? [String: Any])?["candidates"] as? Int == 40)
+        #expect((json?["scoreInterval"] as? [String: Any])?["high"] as? Double == interval.high)
         let plain = try JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: ConfigJournalAndReportTests.report([(.killed, "A.swift")])))) as? [String: Any]
-        #expect(plain?["sampling"] == nil)
+        #expect(plain?["sampling"] == nil && plain?["scoreInterval"] == nil)
         #expect(plain?["timeLimitReached"] == nil)
     }
 

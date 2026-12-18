@@ -174,7 +174,7 @@ Which mutants:
 | `--max-switches-per-expression <n>` | Default 12, or the config file |
 | `--config <path>` | Config file. Default: `<root>/xcmutate.yml` (or `xcmutate.config.json` of versions up to 0.14). A path that ends in `.json` is read as JSON, any other as YAML |
 | `--accepted <path>` | Accepted mutants file. Default: `<root>/xcmutate.accepted.json` |
-| `--max-mutants <n>` | Examine at most `n` mutants, chosen by their stable keys. The score and the gates are those of the sample ([ci.md](ci.md#keeping-a-run-inside-a-time-budget)) |
+| `--max-mutants <n>` | Examine at most `n` mutants, chosen by their stable keys and spread over the files. The score and the gates are those of the sample; the reports add a 95 % interval for the score of the whole selection ([ci.md](ci.md#keeping-a-run-inside-a-time-budget)) |
 | `--shard <k>/<n>` | Run only share `k` of `n` of the mutants, by a hash of their stable keys, for one job of a CI matrix. Takes no gate; [`merge`](#merge) combines the shards ([ci.md](ci.md#splitting-a-run-across-machines)) |
 
 Which tests:

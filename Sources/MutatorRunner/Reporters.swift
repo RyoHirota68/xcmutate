@@ -8,7 +8,7 @@ public struct JSONReport: Encodable {
     public init(report: RunReport) { self.report = report }
 
     enum CodingKeys: String, CodingKey {
-        case version, keyVersion, tool, startedAt, finishedAt, commit, scope, score, reachedScore, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
+        case version, keyVersion, tool, startedAt, finishedAt, commit, scope, score, reachedScore, scoreInterval, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
              excluded, baseline, durations, testSelection, acceptance, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, reproduction, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
              results, ignored, ignoredByReason, warnings
     }
@@ -24,6 +24,7 @@ public struct JSONReport: Encodable {
         try c.encode(report.scope, forKey: .scope)
         try c.encode(report.score, forKey: .score)
         try c.encode(report.reachedScore, forKey: .reachedScore)
+        try c.encodeIfPresent(report.scoreInterval, forKey: .scoreInterval)
         // Mutants without a verdict (RunnerError, NotActivated): not in either score. Not 0: the scores are those of the rest
         try c.encode(report.unevaluatedCount, forKey: .unevaluatedCount)
         try c.encode(report.counts, forKey: .counts)
@@ -124,6 +125,9 @@ public struct AgentReport: Encodable {
         public var candidates: Int
         /// The number left out (`candidates - limit`).
         public var omittedCount: Int
+        /// The 95 % interval of the score of the whole selection (`RunReport.scoreInterval`); absent when the sample
+        /// was cut short.
+        public var scoreInterval: RunReport.ScoreInterval?
     }
 
     public struct Shard: Encodable {
@@ -194,7 +198,7 @@ public struct AgentReport: Encodable {
         counts = report.counts
         interrupted = report.interrupted
         pendingCount = report.pendingKeys.count
-        sampling = report.sampling.map { Sampling(limit: $0.limit, candidates: $0.candidates, omittedCount: $0.omittedKeys.count) }
+        sampling = report.sampling.map { Sampling(limit: $0.limit, candidates: $0.candidates, omittedCount: $0.omittedKeys.count, scoreInterval: report.scoreInterval) }
         shard = report.shard.map { Shard(index: $0.index, count: $0.count, candidates: $0.candidates) }
         var reasons: [String] = []
         if report.interrupted {
@@ -317,6 +321,18 @@ extension String {
 }
 
 /// Summary for humans.
+/// The sentence about the score of the whole selection that a sample gives.
+enum SampleText {
+    static func interval(_ report: RunReport) -> String? {
+        guard report.sampling != nil else { return nil }
+        guard let score = report.score, let interval = report.scoreInterval else {
+            return report.score == nil ? nil : "The score of the whole selection is not estimated: the sample was cut short."
+        }
+        func percent(_ value: Double) -> String { String(format: "%.0f%%", value * 100) }
+        return "Score of the whole selection, estimated from the sample: \(percent(score)), 95% interval \(percent(interval.low)) to \(percent(interval.high))."
+    }
+}
+
 public enum TextReport {
     public static func render(_ report: RunReport) -> String {
         var out: [String] = []
@@ -324,7 +340,8 @@ public enum TextReport {
         let order = ["Killed", "Crash", "Timeout", "Survived", "NotReached", "Accepted", "CompileError", "NotActivated", "RunnerError", "Ignored"]
         out.append("\(ToolInfo.name) \(report.tool.version): \(report.results.count) mutant\(report.results.count == 1 ? "" : "s") (scope: \(report.scope))" + (report.interrupted ? " — \(report.gateDecidedEarly == true ? "GATE DECIDED" : report.timeLimitReached == true ? "TIME LIMIT REACHED" : "INTERRUPTED"), \(report.pendingKeys.count) not run" : ""))
         if let sampling = report.sampling {
-            out.append("  sample: \(sampling.limit) of \(sampling.candidates) mutants, chosen by their stable keys (--max-mutants); the others were not examined")
+            out.append("  sample: \(sampling.limit) of \(sampling.candidates) mutants, chosen by their stable keys and spread over the files (--max-mutants); the others were not examined")
+            if let line = SampleText.interval(report) { out.append("  " + line) }
         }
         if let shard = report.shard {
             out.append("  shard \(shard.index) of \(shard.count): \(report.results.count + report.pendingKeys.count) of \(shard.candidates) mutants; the score is that of this shard (`\(ToolInfo.name) merge` combines the shards)")
@@ -735,7 +752,7 @@ public enum MarkdownReport {
             out.append("")
         }
         if let sampling = report.sampling {
-            out.append("> **Sample**: \(sampling.limit) of \(sampling.candidates) mutants were examined, chosen by their stable keys (`--max-mutants`). The numbers below are those of the sample.")
+            out.append("> **Sample**: \(sampling.limit) of \(sampling.candidates) mutants were examined, chosen by their stable keys and spread over the files (`--max-mutants`). The numbers below are those of the sample." + (SampleText.interval(report).map { " " + $0 } ?? ""))
             out.append("")
         }
         if let shard = report.shard {
