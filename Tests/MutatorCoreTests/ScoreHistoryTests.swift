@@ -42,6 +42,10 @@ struct ScoreHistoryTests {
         #expect(!lostEntry.complete)
         #expect(ScoreHistory.change(of: lostEntry, after: [first]) == nil)
         #expect(ScoreHistory.change(of: now, after: [first, lostEntry])?.previous.score == 0.6)
+        // A file that could not be mutated: its mutants are missing from the score
+        var skipped = Self.report(killed: 8, survived: 2)
+        skipped.skippedFiles = ["App/Broken.swift": "parse error"]
+        #expect(!ScoreHistory.entry(for: skipped, targets: []).complete)
         // Without the arguments that make mutants (a merge of shards started differently), nothing is compared
         var unknown = Self.report(killed: 8, survived: 2)
         unknown.reproduction = nil
