@@ -95,9 +95,10 @@ final class DestinationBoot: @unchecked Sendable {
         group.enter()
         // A thread of its own: a queue of the system may give no thread while its threads wait (in the tests of
         // this tool, whose test cases run side by side, it gave none and `wait` waited for ever)
+        let devices = toBoot
         Thread { [self] in
             defer { group.leave() }
-            for device in toBoot {
+            for device in devices {
                 let failure = boot(device)
                 lock.withLock {
                     if let failure { failures.append((device, failure)) }
