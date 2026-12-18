@@ -63,10 +63,34 @@ public enum ScoreHistory {
     public static func entry(for report: RunReport, targets: [String]? = nil) -> Entry {
         Entry(finishedAt: report.finishedAt, commit: report.commit?.sha, dirty: report.commit?.dirty, tool: report.tool.version,
               scope: report.scope,
-              series: .init(targets: targets, mutantArguments: report.reproduction?.mutantArguments, maxMutants: targets == nil ? report.sampling?.limit : nil),
+              series: .init(targets: targets, mutantArguments: report.reproduction.map { withoutPaths($0.mutantArguments) },
+                            maxMutants: targets == nil ? report.sampling?.limit : nil),
               files: report.files.count, mutants: report.results.count, counts: report.counts,
               score: report.score, reachedScore: report.reachedScore, scoreInterval: report.scoreInterval,
               complete: !report.interrupted && report.pendingKeys.isEmpty && report.shard == nil)
+    }
+
+    /// The arguments that make mutants, without `--root` and `--config` and their values: those name places, which
+    /// differ between checkouts of the same project, and the series must not depend on them.
+    static func withoutPaths(_ arguments: [String]) -> [String] {
+        var out: [String] = []
+        var skip = false
+        for argument in arguments {
+            if skip { skip = false; continue }
+            if argument == "--root" || argument == "--config" { skip = true; continue }
+            if argument.hasPrefix("--root=") || argument.hasPrefix("--config=") { continue }
+            out.append(argument)
+        }
+        return out
+    }
+
+    /// What the generator options that come from the command line and the config file together say about which
+    /// mutants exist, as entries of `Series.targets`.
+    public static func generatorDescription(operators: [String], aridCalls: [String], excludedDeclarations: [String], maxSwitches: Int) -> [String] {
+        ["operators " + operators.sorted().joined(separator: ",")]
+            + aridCalls.sorted().map { "arid " + $0 }
+            + excludedDeclarations.sorted().map { "excludeDeclaration " + $0 }
+            + ["maxSwitchesPerExpression \(maxSwitches)"]
     }
 
     /// The lines of the file that can be read, oldest first. A line that is not an entry (written by a later version,

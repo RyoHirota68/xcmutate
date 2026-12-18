@@ -54,8 +54,8 @@ public struct RunConfiguration: Sendable {
     public var fingerprintParts: [String] = []
     /// Files left out of the record fingerprint (output destinations of the reports this tool writes; absolute paths).
     public var fingerprintIgnoredPaths: Set<String> = []
-    /// `--history`: the file, as absolute paths (as given and resolved). The run writes it, so it does not make the
-    /// tree dirty and is left out of the fingerprint that `--resume` compares.
+    /// `--history`: the file, as absolute paths (as given and resolved). The run writes it, so an untracked one is
+    /// left out of the fingerprint that `--resume` compares.
     public var historyPaths: Set<String> = []
     /// `--shared-process`: run several mutants in one test process where that can be done without changing verdicts.
     public var sharedProcess = false
@@ -412,7 +412,7 @@ public final class RunSession {
         var pending: [String] = []
         var resumedCount = 0
         var reuseSummary: RunReport.ReuseSummary?
-        let commit = Self.commit(of: config.root, ignoring: config.historyPaths)
+        let commit = Self.commit(of: config.root)
 
         // What the run after the verdicts learned about infection; nil until it passed (or with --no-record-infection)
         var infection: InfectionRecord?
@@ -774,7 +774,7 @@ public final class RunSession {
             let made = ReachSelector(reach: reach, suites: TestSuiteInfo.load(baselineBundle) ?? [], totalTestCount: summary.totalTestCount)
             selector = made
             if let mapURL = config.writeImpactMap {
-                if made.usable, let commit = Self.commit(of: config.root, ignoring: config.historyPaths) {
+                if made.usable, let commit = Self.commit(of: config.root) {
                     let map = ImpactMap.make(reach: reach, suites: made.suites, mutants: active, commit: commit.sha, dirty: commit.dirty)
                     do {
                         try FileManager.default.createDirectory(at: mapURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -1332,19 +1332,11 @@ public final class RunSession {
     }
 
     /// The HEAD of the target repository and whether there are uncommitted changes.
-    /// - Parameter ignoring: absolute paths of files that the run itself writes (a `--history` file in the
-    ///   repository): a change of theirs does not make the tree dirty.
-    static func commit(of root: URL, ignoring: Set<String> = []) -> RunReport.Commit? {
+    static func commit(of root: URL) -> RunReport.Commit? {
         guard let head = try? Subprocess.capture(["git", "-C", root.path, "rev-parse", "HEAD"], timeout: 60), head.status == 0,
               let status = try? Subprocess.capture(["git", "-C", root.path, "status", "--porcelain"], timeout: 120), status.status == 0 else { return nil }
-        let rootPath = root.standardizedFileURL.path + "/"
-        let ignored = Set(ignoring.compactMap { $0.hasPrefix(rootPath) ? String($0.dropFirst(rootPath.count)) : nil })
-        let changes = status.output.split(separator: "\n").filter { line in
-            // "XY path" (a rename: "XY old -> new"); a quoted path is kept as a change
-            let path = line.count > 3 ? String(line.dropFirst(3)) : ""
-            return !ignored.contains(path)
-        }
-        return RunReport.Commit(sha: head.output.trimmingCharacters(in: .whitespacesAndNewlines), dirty: !changes.isEmpty)
+        return RunReport.Commit(sha: head.output.trimmingCharacters(in: .whitespacesAndNewlines),
+                                dirty: !status.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     /// `--select-tests impact`: the suites for the files changed since the map's commit, or why all tests run.

@@ -67,20 +67,19 @@ struct ScoreHistoryTests {
         #expect(ScoreHistory.sentence(change).hasSuffix("+20.0 points; that run used xcmutate 0.1.0, and another version can make or choose other mutants."))
     }
 
-    /// A history file inside the repository does not make the tree dirty; another untracked file does.
-    @Test func theHistoryFileDoesNotMakeTheTreeDirty() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-history-git-\(UUID().uuidString)").resolvingSymlinksInPath()
-        defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        for args in [["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x"]] {
-            _ = try Subprocess.capture(["git", "-C", root.path] + args, timeout: 60)
-        }
-        let history = root.appendingPathComponent("mutation-history.jsonl")
-        try Data("{}\n".utf8).write(to: history)
-        #expect(RunSession.commit(of: root, ignoring: [history.path])?.dirty == false)
-        #expect(RunSession.commit(of: root)?.dirty == true)
-        try Data("x".utf8).write(to: root.appendingPathComponent("Other.swift"))
-        #expect(RunSession.commit(of: root, ignoring: [history.path])?.dirty == true)
+    /// The series does not depend on where the checkout is, and does depend on the operators of the config file.
+    @Test func theSeriesIgnoresPlacesAndFollowsTheOperators() throws {
+        #expect(ScoreHistory.withoutPaths(["--root", "/builds/0/app", "--config=/builds/0/app/x.yml", "--arid", "log", "--config", "c.yml"]) == ["--arid", "log"])
+        var here = Self.report(killed: 6, survived: 4, operators: ["--root", "/builds/0/app", "--disable-operator", "negation"])
+        var there = Self.report(killed: 8, survived: 2, operators: ["--root", "/builds/1/app", "--disable-operator", "negation"])
+        let generator = ScoreHistory.generatorDescription(operators: ["boundary", "negation"], aridCalls: [], excludedDeclarations: [], maxSwitches: 4)
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: there, targets: generator), after: [ScoreHistory.entry(for: here, targets: generator)]) != nil)
+        // collection-method enabled in the config file: another series
+        let more = ScoreHistory.generatorDescription(operators: ["boundary", "negation", "collection-method"], aridCalls: [], excludedDeclarations: [], maxSwitches: 4)
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: there, targets: more), after: [ScoreHistory.entry(for: here, targets: generator)]) == nil)
+        here.scope = "files"
+        there.scope = "files"
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: there, targets: generator), after: [ScoreHistory.entry(for: here, targets: generator)]) != nil)
     }
 
     @Test func theFileIsAppendedToAndReadBack() throws {

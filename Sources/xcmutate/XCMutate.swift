@@ -1453,7 +1453,11 @@ struct Run: ParsableCommand {
                         history: historyURL,
                         historyTargets: namedPaths + (packageDirectory.map { ["--package " + $0] } ?? [])
                             + ((mutatorConfig.exclude ?? []) + exclude).map { "--exclude " + $0 }
-                            + (maxMutants.map { ["--max-mutants \($0)"] } ?? []))
+                            + (maxMutants.map { ["--max-mutants \($0)"] } ?? [])
+                            + ScoreHistory.generatorDescription(operators: config.generatorOptions.operators.map(\.rawValue),
+                                                                aridCalls: config.generatorOptions.aridCallPatterns,
+                                                                excludedDeclarations: config.generatorOptions.excludedDeclarationPatterns,
+                                                                maxSwitches: config.generatorOptions.maxSwitchesPerExpression))
     }
 }
 
