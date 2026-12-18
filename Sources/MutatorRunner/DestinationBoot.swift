@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import MutatorCore
 
 /// Boots the simulators that the destinations name when they are shut down, once for the whole run, and shuts them
 /// down again when the run ends, so that each is left in the state it was found in.
@@ -111,8 +112,9 @@ final class DestinationBoot: @unchecked Sendable {
         let result = simctl(["boot", device.udid], 300, true)
         if result?.status != 0 {
             let reason = result.map { "`xcrun simctl boot` ended with status \($0.status): \(Self.firstLine($0.output))" } ?? "`xcrun simctl boot` could not be run"
-            // Booted by someone else in the meantime: not this run's to shut down
-            let bootedElsewhere = result?.output.contains("current state: Booted") == true
+            // Booted or being booted by someone else in the meantime ("Unable to boot device in current state:
+            // Booting"): not this run's to shut down
+            let bootedElsewhere = result?.output.contains("current state:") == true
             let now = state(of: device.udid)
             if bootedElsewhere || now == nil || now == "Shutdown" {
                 // Only this run's mark: another run that booted it in the meantime keeps its own
@@ -201,8 +203,9 @@ final class DestinationBoot: @unchecked Sendable {
 }
 
 /// The runs of this tool that use a simulator, and whether one of them booted it, so that the last of them shuts it
-/// down: a directory per simulator under `~/Library/Caches/xcmutate/simulator-users` (not under the temporary
-/// directory, which differs between sessions and between tools that start runs), with a file per run (`users/<process id>`) and the
+/// down: a directory per simulator under `~/Library/Caches/xcmutate-simulator-users` (not under the temporary
+/// directory, which differs between sessions and between tools that start runs, and not among the work directories
+/// that `clean` removes), with a file per run (`users/<process id>`) and the
 /// file `booted` while a run's boot stands. Each file holds the time at which its process started, so that a file of
 /// a process that no longer exists does not count, also when another process has its number now.
 struct SimulatorUsers: Sendable {
@@ -213,7 +216,7 @@ struct SimulatorUsers: Sendable {
 
     static var live: SimulatorUsers {
         SimulatorUsers(directory: FileManager.default.homeDirectoryForCurrentUser
-                        .appendingPathComponent("Library/Caches/\(ToolInfo.name)/simulator-users"),
+                        .appendingPathComponent("Library/Caches/\(ToolNaming.cacheDirectoryName)-simulator-users"),
                        processID: getpid(), identity: startTime)
     }
 

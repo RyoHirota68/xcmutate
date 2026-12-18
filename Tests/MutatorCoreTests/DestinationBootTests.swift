@@ -144,6 +144,19 @@ struct DestinationBootTests {
         #expect(!fake.calls.contains { $0[0] == "shutdown" })
     }
 
+    @Test func aSimulatorThatSomethingElseIsBootingIsNotShutDown() {
+        let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"], failing: ["boot"])
+        fake.failureOutput = "Unable to boot device in current state: Booting"
+        let boot = DestinationBoot(simctl: { arguments, timeout, interrupt in
+            if arguments[0] == "boot" { fake.states[Self.shutDown.udid] = "Booting" }
+            return fake.simctl(arguments, timeout, interrupt)
+        }, say: { _ in }, users: Self.users(Self.temporaryDirectory(), pid: 1))
+        boot.start(destinations: [Self.destination])
+        _ = boot.wait()
+        boot.restore()
+        #expect(!fake.calls.contains { $0[0] == "shutdown" })
+    }
+
     @Test func aBootThatDoesNotFinishIsShutDownAgain() {
         let fake = FakeSimctl(states: [Self.shutDown.udid: "Shutdown"], failing: ["bootstatus"])
         let boot = DestinationBoot(simctl: fake.simctl, say: { _ in }, users: Self.users(Self.temporaryDirectory(), pid: 1))
