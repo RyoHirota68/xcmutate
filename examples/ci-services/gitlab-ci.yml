@@ -1,0 +1,35 @@
+# GitLab CI: mutation testing of the lines of a merge request (docs/ci.md#gitlab-ci).
+#
+# Copy examples/ci.sh to ci/xcmutate.sh and examples/ci-services/post-comment.py to ci/post-comment.py in your
+# repository, and add this job to .gitlab-ci.yml. Set SCHEME, WORKSPACE (or PROJECT) and DEVICE below. For a comment
+# on the merge request, add COMMENT_TOKEN as a masked CI/CD variable: a project access token with the api scope
+# (the job token cannot write notes).
+mutation-testing:
+  stage: test
+  # GitLab's hosted macOS runners (Premium and Ultimate), or the tag of a Mac runner of your own
+  tags: [saas-macos-medium-m1]
+  image: macos-27-xcode-27
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  timeout: 1h
+  variables:
+    # The whole history: --since needs the merge base with the target branch
+    GIT_DEPTH: "0"
+    XCMUTATE_VERSION: "0.20.0"
+    SCHEME: App
+    WORKSPACE: App.xcworkspace
+    DEVICE: iPhone 17
+    TIME_LIMIT: 45m
+  script:
+    - BASE_BRANCH="$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ci/xcmutate.sh
+  after_script:
+    - python3 ci/post-comment.py mutation-report/mutation-comment.md
+  # Exit code 7 says that not everything could be examined, not that the tests have gaps: let it pass with a warning
+  allow_failure:
+    exit_codes: [7]
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    expose_as: mutation report
+    paths:
+      - mutation-report/

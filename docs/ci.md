@@ -62,6 +62,7 @@ Not tried on GitHub: `baseline-report` (and the nightly workflow that makes the 
 | The workflows in `examples/workflows/` and `.github/workflows/` | `actionlint` 1.7.12 (without its shellcheck pass, which did not finish here): no findings. `action.yml`: parsed as YAML | Everything else. `actionlint` does not read `action.yml` or check the inputs passed to the action |
 | `--reporter github` | Unit tests of the output (format, escaping, the limit of ten); on GitHub, the warnings on the lines of a pull request (above) | nothing |
 | `--max-mutants`, `--time-limit` | Unit tests; runs on macOS | nothing |
+| Xcode Cloud, Bitrise, GitLab CI (`examples/ci-services/`) | `scripts/verify-ci-services.sh`: each example run on a Mac with the service's environment variables, from a shallow clone, against the iOS app of xcmutate-action-test ([below](#xcode-cloud-bitrise-and-gitlab-ci)) | Everything on the services themselves |
 
 Treat the workflows as a starting point and read the log of the first run. This section is updated as parts are verified on GitHub.
 
@@ -265,6 +266,56 @@ xcmutate run --since origin/main \
 ```
 
 On GitHub without the action, add `--report "markdown:$GITHUB_STEP_SUMMARY"` for the job summary and `--report github:-` for the annotations (the text report then goes to standard error).
+
+The script takes its settings from the environment: `SCHEME`, `WORKSPACE` or `PROJECT`, `DEVICE` (a simulator name) or `UDID`, and `BASE_BRANCH`, the target branch of the change request. It fetches that branch from `origin`, and the whole history when the clone is shallow and does not reach the merge base. `--since` compares with `git merge-base`, which a shallow clone often lacks. When `xcmutate` is not on the `PATH`, it installs the release named in `XCMUTATE_VERSION` from its archive and checks the SHA-256. `GATE` replaces `--fail-on-survived` (set it empty for no gate). It writes the reports, the comment report among them, to `REPORTS` (default `mutation-report`).
+
+### Xcode Cloud, Bitrise and GitLab CI
+
+[`examples/ci-services/`](../examples/ci-services) has one example for each of these services. Each calls `examples/ci.sh` (above), and [`post-comment.py`](../examples/ci-services/post-comment.py) posts the `comment` report on the change request. Copy both files into your repository. Like the GitHub Action, `post-comment.py` edits the comment that an earlier run posted (found by the marker in its first line), so a change request keeps one comment. A comment is not a gate: when the token or the change request is missing, the script says so and exits 0.
+
+| | Xcode Cloud | Bitrise | GitLab CI |
+|---|---|---|---|
+| Example | [`xcode-cloud/ci_post_xcodebuild.sh`](../examples/ci-services/xcode-cloud/ci_post_xcodebuild.sh) | [`bitrise.yml`](../examples/ci-services/bitrise.yml) | [`gitlab-ci.yml`](../examples/ci-services/gitlab-ci.yml) |
+| Install | The release archive (`XCMUTATE_VERSION`), or Homebrew in `ci_post_clone.sh` | The release archive | The release archive |
+| Base of `--since` | `CI_PULL_REQUEST_TARGET_COMMIT`, or the branch `CI_PULL_REQUEST_TARGET_BRANCH` fetched | `BITRISEIO_GIT_BRANCH_DEST`, fetched | `CI_MERGE_REQUEST_TARGET_BRANCH_NAME`, fetched; `GIT_DEPTH: "0"` |
+| Exit code | Fails the action | Fails the build; the later steps marked `is_always_run` still run | Fails the job; `allow_failure: exit_codes: [7]` lets "not everything examined" pass |
+| Reports | In the build log only: files that a script writes are not kept | `$BITRISE_DEPLOY_DIR/mutation-report`, uploaded by Deploy to Bitrise.io | `artifacts: paths: [mutation-report/]`, `when: always`, linked from the merge request (`expose_as`) |
+| Comment | GitHub: `COMMENT_TOKEN`, a secret environment variable | GitHub: `COMMENT_TOKEN`, a secret | A project access token with the `api` scope in `COMMENT_TOKEN` (the job token cannot write notes) |
+
+The exit codes are those of the tool ([below](#exit-codes)). `examples/ci.sh` uses `--fail-on-survived`, so a mutant on a changed line that the tests do not detect (Survived or NotReached) fails the job with 3. For gaps that the main branch does not already have, keep the JSON report of a nightly run of whole files and pass `--baseline-report` in `GATE` ([below](#no-new-gaps-a-baseline-report)).
+
+None of the three examples has run on its service. `scripts/verify-ci-services.sh` runs each of them on a Mac, with the environment variables that the service documents and a shallow clone. It checks the base, the exit code, where the reports go, and the requests that post and then edit the comment (sent to a stand-in for the API). It cannot check the services' own parts: their YAML schemas, how they clone, the steps of Bitrise's library, and their machines. Read the log of the first run.
+
+#### Xcode Cloud
+
+Xcode Cloud runs `ci_scripts/ci_post_xcodebuild.sh` (next to the project or workspace, executable, with a shebang) after every `xcodebuild` action of a workflow. The example works after the build of a test action (`CI_XCODEBUILD_ACTION` is `build-for-testing`) of a build that a pull request started (`CI_PULL_REQUEST_NUMBER` is set), and does nothing at other times. It runs the tool on `CI_PROJECT_FILE_PATH` and `CI_XCODE_SCHEME`, on the simulator of the test action (`CI_TEST_DESTINATION_UDID` when this machine has it, else a simulator of `CI_TEST_DESTINATION_DEVICE_TYPE`).
+
+- **Install.** The environment has Homebrew, and a script can download. The example installs the release archive of `XCMUTATE_VERSION`. Set it in the Environment section of the workflow. `brew install RyoHirota68/tap/xcmutate` in `ci_post_clone.sh` works too.
+- **Base.** Apple's reference says that Xcode Cloud "tests your changes against the merge of `CI_PULL_REQUEST_TARGET_COMMIT` and `CI_PULL_REQUEST_SOURCE_COMMIT`". It does not say how deep the clone is. The example takes the target commit when the clone has it, and otherwise fetches `CI_PULL_REQUEST_TARGET_BRANCH`. A fetch needs the clone's remote to be readable from the script, which was not tried.
+- **Exit code.** A nonzero exit code of a custom script fails the build, so a gate that fails also fails the action.
+- **Reports.** Apple: "downloadable Xcode Cloud build artifacts don't include files you create with custom build scripts", and Xcode Cloud deletes them. The example prints the Markdown report into the build log. To keep the HTML or JSON report, upload it from the script to storage of your own.
+- **Comment.** For a repository on GitHub, set `COMMENT_TOKEN` as a secret environment variable: a token that may write to pull requests. The example posts on `CI_PULL_REQUEST_TARGET_REPO` and links the build (`CI_BUILD_URL`). Secret values appear as asterisks in the log.
+- **Time.** The tool builds the project again in its own work directory, and the run comes on top of the test action. Keep `TIME_LIMIT` (default 45 minutes) below what the workflow may take.
+
+#### Bitrise
+
+The example is a workflow `mutation-testing` that a pull request starts (`trigger_map`). After `git-clone@8`, a `script@1` step runs `ci/xcmutate.sh` with `BASE_BRANCH="$BITRISEIO_GIT_BRANCH_DEST"` (the target branch, set only in builds of pull requests).
+
+- **Install.** The release archive of `XCMUTATE_VERSION`, set in the workflow's `envs`.
+- **Base.** The Git Clone step "tries to do a shallow clone (depth of 1)" and by default checks out the merged state of the pull request (`merge_pr: "yes"`). The script fetches the target branch and, because a clone of depth 1 does not reach the merge base, the whole history. To fetch less, set `clone_depth` of the Git Clone step to a depth that reaches it.
+- **Exit code.** A step that exits nonzero fails the build, and the later steps run only if they are marked `is_always_run`. The comment step is marked so, and `deploy-to-bitrise-io` is always run by default.
+- **Reports.** The script writes them to `$BITRISE_DEPLOY_DIR/mutation-report`, and `deploy-to-bitrise-io@2` with `deploy_path` set to that directory uploads its files as artifacts of the build. With a directory, the step uploads the files in it but not its subdirectories.
+- **Comment.** Add `COMMENT_TOKEN` as a secret (a GitHub token that may write to pull requests). The step takes `owner/name` from `GIT_REPOSITORY_URL` and the number from `BITRISE_PULL_REQUEST`. For an app on another host, replace this step: `post-comment.py` speaks the APIs of GitHub and GitLab.
+
+#### GitLab CI
+
+The example is a job for merge request pipelines (`rules: - if: $CI_PIPELINE_SOURCE == "merge_request_event"`) on GitLab's hosted macOS runners (`tags: [saas-macos-medium-m1]`, `image: macos-27-xcode-27`). GitLab offers them in the Premium and Ultimate tiers and calls them beta. On a Mac runner of your own, use its tag instead. GitLab's page says that these runners are headless and do not support "workloads that require UI interactions such as testmanagerd". Whether unit tests on a simulator run there was not tried.
+
+- **Install.** The release archive of `XCMUTATE_VERSION`.
+- **Base.** `GIT_DEPTH: "0"` gives the whole history (new projects clone 20 commits deep by default), and the script fetches `CI_MERGE_REQUEST_TARGET_BRANCH_NAME`. In a merged results pipeline, `HEAD` is the merge, and its merge base with the target branch is the commit of the target branch that it merged, so the run still takes the lines of the merge request.
+- **Exit code.** It fails the job. `allow_failure: exit_codes: [7]` makes 7 ("not everything could be examined", which says nothing about the tests) a warning. Remove it to fail the job then too. `timeout: 1h` must be longer than `TIME_LIMIT`.
+- **Reports.** `artifacts: when: always` keeps `mutation-report/` when the job fails, and `expose_as` links it from the merge request.
+- **Comment.** `after_script` runs `post-comment.py`, which posts a note through `CI_API_V4_URL` with the header `PRIVATE-TOKEN`. The job token (`CI_JOB_TOKEN`) may only read notes. Add a project access token with the `api` scope as a masked CI/CD variable `COMMENT_TOKEN`. The note links the job (`CI_JOB_URL`).
 
 ### Exit codes
 

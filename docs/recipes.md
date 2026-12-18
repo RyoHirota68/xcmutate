@@ -62,6 +62,7 @@ Without `--report`, the files go to `<work-dir>/report/`; the run prints the wor
 |---|---|---|
 | run in GitHub Actions | `uses: RyoHirota68/xcmutate@<version>` | [ci.md](ci.md#github-actions-the-action) |
 | run in another CI system | [`examples/ci.sh`](../examples/ci.sh) | [ci.md](ci.md#without-the-action-plain-shell) |
+| run in Xcode Cloud, Bitrise or GitLab CI | [`examples/ci-services/`](../examples/ci-services) | [ci.md](ci.md#xcode-cloud-bitrise-and-gitlab-ci) |
 | fail CI when any mutant is undetected | `--fail-on-survived` | [ci.md](ci.md#exit-codes) |
 | fail CI when the score is below a threshold | `--fail-under 80` | [ci.md](ci.md#exit-codes) |
 | fail CI only on new gaps | `--baseline-report main.json` | [ci.md](ci.md#no-new-gaps-a-baseline-report) |

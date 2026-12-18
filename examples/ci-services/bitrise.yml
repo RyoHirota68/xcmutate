@@ -1,0 +1,45 @@
+# Bitrise: mutation testing of the lines of a pull request (docs/ci.md#bitrise).
+#
+# Copy examples/ci.sh to ci/xcmutate.sh and examples/ci-services/post-comment.py to ci/post-comment.py in your
+# repository, and merge this workflow into your bitrise.yml. Set SCHEME, WORKSPACE (or PROJECT) and DEVICE below,
+# and add COMMENT_TOKEN as a secret if a comment should be posted on the pull request (GitHub only).
+format_version: "13"
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+project_type: ios
+
+trigger_map:
+- pull_request_source_branch: "*"
+  workflow: mutation-testing
+
+workflows:
+  mutation-testing:
+    envs:
+    - XCMUTATE_VERSION: 0.20.0
+    - SCHEME: App
+    - WORKSPACE: App.xcworkspace
+    - DEVICE: iPhone 17
+    - TIME_LIMIT: 45m
+    steps:
+    - git-clone@8: {}
+    - script@1:
+        title: Mutation testing of the lines of the pull request
+        inputs:
+        - content: |-
+            #!/bin/bash
+            set -uo pipefail
+            # ci/xcmutate.sh fetches the target branch, and the whole history when the clone does not reach the merge base
+            BASE_BRANCH="${BITRISEIO_GIT_BRANCH_DEST:-main}" REPORTS="$BITRISE_DEPLOY_DIR/mutation-report" ci/xcmutate.sh
+    - script@1:
+        title: Comment on the pull request
+        is_always_run: true
+        inputs:
+        - content: |-
+            #!/bin/bash
+            set -uo pipefail
+            # owner/name of the repository from its URL, SSH or HTTPS
+            repository="$(printf '%s' "$GIT_REPOSITORY_URL" | sed -E 's#^(git@[^:]+:|https?://[^/]+/)##; s#\.git$##')"
+            GITHUB_REPOSITORY="$repository" PULL_REQUEST="${BITRISE_PULL_REQUEST:-}" BUILD_URL="${BITRISE_BUILD_URL:-}" \
+              python3 ci/post-comment.py "$BITRISE_DEPLOY_DIR/mutation-report/mutation-comment.md"
+    - deploy-to-bitrise-io@2:
+        inputs:
+        - deploy_path: $BITRISE_DEPLOY_DIR/mutation-report
