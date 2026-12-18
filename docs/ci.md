@@ -271,7 +271,7 @@ The script takes its settings from the environment: `SCHEME`, `WORKSPACE` or `PR
 
 ### Xcode Cloud, Bitrise and GitLab CI
 
-[`examples/ci-services/`](../examples/ci-services) has one example for each of these services. Each calls `examples/ci.sh` (above), and [`post-comment.py`](../examples/ci-services/post-comment.py) posts the `comment` report on the change request. Copy both files into your repository. Like the GitHub Action, `post-comment.py` edits the comment that an earlier run posted (found by the marker in its first line), so a change request keeps one comment. A comment is not a gate: when the token or the change request is missing, the script says so and exits 0.
+[`examples/ci-services/`](../examples/ci-services) has one example for each of these services. Each calls `examples/ci.sh` (above), and [`post-comment.py`](../examples/ci-services/post-comment.py) posts the `comment` report on the change request. Copy both files into your repository. Like the GitHub Action, `post-comment.py` edits the comment that an earlier run posted (found by the marker in its first line), so a change request keeps one comment. A comment is not a gate: when the token or the change request is missing, or the service refuses the request, the script says so and exits 0.
 
 | | Xcode Cloud | Bitrise | GitLab CI |
 |---|---|---|---|
@@ -288,7 +288,7 @@ None of the three examples has run on its service. `scripts/verify-ci-services.s
 
 #### Xcode Cloud
 
-Xcode Cloud runs `ci_scripts/ci_post_xcodebuild.sh` (next to the project or workspace, executable, with a shebang) after every `xcodebuild` action of a workflow. The example works after the build of a test action (`CI_XCODEBUILD_ACTION` is `build-for-testing`) of a build that a pull request started (`CI_PULL_REQUEST_NUMBER` is set), and does nothing at other times. It runs the tool on `CI_PROJECT_FILE_PATH` and `CI_XCODE_SCHEME`, on the simulator of the test action (`CI_TEST_DESTINATION_UDID` when this machine has it, else a simulator of `CI_TEST_DESTINATION_DEVICE_TYPE`).
+Xcode Cloud runs `ci_scripts/ci_post_xcodebuild.sh` (next to the project or workspace, executable, with a shebang) after every `xcodebuild` action of a workflow. The example works after the build of a test action (`CI_XCODEBUILD_ACTION` is `build-for-testing`) of a build that a pull request started (`CI_PULL_REQUEST_NUMBER` is set), and does nothing at other times. It runs once for each iOS test action (`CI_PRODUCT_PLATFORM` is `iOS`), so give it a workflow with one test action. It runs the tool on `CI_PROJECT_FILE_PATH` and `CI_XCODE_SCHEME`, on the simulator of the test action (`CI_TEST_DESTINATION_UDID` when this machine has it, else a simulator of `CI_TEST_DESTINATION_DEVICE_TYPE`).
 
 - **Install.** The environment has Homebrew, and a script can download. The example installs the release archive of `XCMUTATE_VERSION`. Set it in the Environment section of the workflow. `brew install RyoHirota68/tap/xcmutate` in `ci_post_clone.sh` works too.
 - **Base.** Apple's reference says that Xcode Cloud "tests your changes against the merge of `CI_PULL_REQUEST_TARGET_COMMIT` and `CI_PULL_REQUEST_SOURCE_COMMIT`". It does not say how deep the clone is. The example takes the target commit when the clone has it, and otherwise fetches `CI_PULL_REQUEST_TARGET_BRANCH`. A fetch needs the clone's remote to be readable from the script, which was not tried.

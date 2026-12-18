@@ -6,12 +6,14 @@
 # needs a Pull Request Changes start condition and a Test action. In its Environment section, set XCMUTATE_VERSION
 # (the release to install, for example 0.20.0), and COMMENT_TOKEN as a secret if a comment should be posted.
 #
-# It runs after the build of the test action (CI_XCODEBUILD_ACTION is build-for-testing), when the source is there.
+# It runs after the build of an iOS test action (CI_XCODEBUILD_ACTION is build-for-testing), when the source is there:
+# once for each iOS test action of the workflow, so give it a workflow with one.
 # Its exit code is that of the run: a gate that fails (3, 4, 5), or a run that does not work, fails the action.
 set -uo pipefail
 
 if [ -z "${CI_PULL_REQUEST_NUMBER:-}" ]; then echo "xcmutate: not a pull request build; skipped"; exit 0; fi
 if [ "${CI_XCODEBUILD_ACTION:-}" != build-for-testing ]; then echo "xcmutate: runs after build-for-testing only; skipped"; exit 0; fi
+if [ "${CI_PRODUCT_PLATFORM:-iOS}" != iOS ]; then echo "xcmutate: runs for an iOS test action only (this one is ${CI_PRODUCT_PLATFORM}); skipped"; exit 0; fi
 if [ "${CI_XCODEBUILD_EXIT_CODE:-0}" != 0 ]; then echo "xcmutate: the build failed; skipped"; exit 0; fi
 
 here="$(cd "$(dirname "$0")" && pwd)"

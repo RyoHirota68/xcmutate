@@ -106,11 +106,12 @@ def main():
     try:
         return gitlab(body) if os.environ.get("CI_API_V4_URL") else github(body)
     except urllib.error.HTTPError as error:
-        print(f"post-comment: {error.code} {error.reason} from {error.url}: {error.read().decode(errors='replace')[:300]}")
-        return 1
+        # A comment is not a gate: like the GitHub Action, warn and let the job pass or fail on the run alone
+        print(f"post-comment: warning: no comment, {error.code} {error.reason} from {error.url}: {error.read().decode(errors='replace')[:300]}")
+        return 0
     except urllib.error.URLError as error:
-        print(f"post-comment: {error.reason}")
-        return 1
+        print(f"post-comment: warning: no comment, {error.reason}")
+        return 0
 
 
 if __name__ == "__main__":

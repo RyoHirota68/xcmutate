@@ -70,7 +70,9 @@ class Handler(BaseHTTPRequestHandler):
         m = re.match(r"^(/repos/[^/]+/[^/]+/issues/\d+/comments|/api/v4/projects/\d+/merge_requests/\d+/notes)$", path)
         e = re.match(r"^(?:/repos/[^/]+/[^/]+/issues/comments/(\d+)|/api/v4/projects/\d+/merge_requests/\d+/notes/(\d+))$", path)
         status, result = 404, {"message": "not found"}
-        if m and self.command == "GET":
+        if "/projects/999/" in path:  # a project that the token may not see
+            pass
+        elif m and self.command == "GET":
             status, result = 200, store.get(m.group(1), [])
         elif m and self.command == "POST":
             item = {"id": 100 + sum(len(v) for v in store.values()), "body": body["body"]}
@@ -200,6 +202,9 @@ xc_env() {
 (cd "$XC/repository/ci_scripts" && xc_env CI_XCODEBUILD_ACTION=test-without-building CI_XCODEBUILD_EXIT_CODE=0 ./ci_post_xcodebuild.sh) > "$OUT/xcode-cloud-test.log" 2>&1
 status=$?
 check "Xcode Cloud: nothing after test-without-building" bash -c "[ $status -eq 0 ] && grep -q 'build-for-testing only' '$OUT/xcode-cloud-test.log'"
+(cd "$XC/repository/ci_scripts" && xc_env CI_XCODEBUILD_ACTION=build-for-testing CI_XCODEBUILD_EXIT_CODE=0 CI_PRODUCT_PLATFORM=macOS ./ci_post_xcodebuild.sh) > "$OUT/xcode-cloud-macos.log" 2>&1
+status=$?
+check "Xcode Cloud: nothing after the build of a macOS test action" bash -c "[ $status -eq 0 ] && grep -q 'iOS test action only' '$OUT/xcode-cloud-macos.log'"
 (cd "$XC/repository/ci_scripts" && xc_env CI_XCODEBUILD_ACTION=build-for-testing CI_XCODEBUILD_EXIT_CODE=0 ./ci_post_xcodebuild.sh) > "$OUT/xcode-cloud.log" 2>&1
 status=$?
 echo "xcode cloud: exit $status"
@@ -207,6 +212,12 @@ check "Xcode Cloud: the gate's exit code is the script's (3)" [ "$status" -eq 3 
 check "Xcode Cloud: the target commit was missing from the shallow clone, so the target branch was fetched" grep -q "fetching the whole history" "$OUT/xcode-cloud.log"
 check "Xcode Cloud: the Markdown report is in the log" grep -q "^## Mutation testing" "$OUT/xcode-cloud.log"
 check "Xcode Cloud: the comment goes to the target repository's pull request" bash -c "[ \"\$(/usr/bin/python3 -I -c \"import json,sys; print(' '.join(r['method']+' '+r['path'] for r in map(json.loads, open(sys.argv[1])) if r['auth']=='Bearer xcode-cloud-token'))\" '$OUT/api.jsonl')\" = 'GET /repos/example/app/issues/3/comments POST /repos/example/app/issues/3/comments' ]"
+
+# A comment that the service refuses is a warning, not a failure of the job
+(cd "$GL" && env -i PATH="$PATH" CI_API_V4_URL="$API/api/v4" CI_PROJECT_ID=999 CI_MERGE_REQUEST_IID=1 COMMENT_TOKEN=t \
+   /usr/bin/python3 ci/post-comment.py mutation-report/mutation-comment.md) > "$OUT/refused.log" 2>&1
+status=$?
+check "post-comment.py: a refused request warns and exits 0" bash -c "[ $status -eq 0 ] && grep -q 'warning: no comment, 404' '$OUT/refused.log'"
 
 if [ "$failures" -gt 0 ]; then
   echo "ci services: $failures check(s) failed (details in $OUT)"
