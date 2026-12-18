@@ -58,6 +58,9 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
     case implicitReturnValue = "implicit-return-value"
     /// Removes a function-call statement whose return value is discarded inside a closure that is known not to be a result builder
     case closureStatementRemoval = "closure-statement-removal"
+    /// Swaps a collection or string method for its counterpart (`first` ↔ `last`, `hasPrefix` ↔ `hasSuffix`, `min()` ↔ `max()` …),
+    /// or removes `filter`, `sorted` and `reversed()`. Disabled by default
+    case collectionMethod = "collection-method"
 
     /// Operators not used by default (they can be enabled with `--enable-operator` / `enabledOperators` in the config file).
     ///
@@ -74,9 +77,12 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
     ///   fail, a later check that catches the same input
     /// - `return-case`, `implicit-return-value`, `closure-statement-removal`: added last; fewer than 20 reached
     ///   mutants each on real code so far (8, 19 and 4), which is not enough to switch them on
+    /// - `collection-method`: new; 10 reached mutants on Muter's sample projects so far, too few to switch it on
+    ///   (docs/operators.md has the measurement)
     public static let disabledByDefault: Set<MutationOperator> = [.nilCoalescingDefault, .arithmetic, .compoundAssignment,
                                                                 .tryOptionalNil, .conditionRemoval,
-                                                                .returnCase, .implicitReturnValue, .closureStatementRemoval]
+                                                                .returnCase, .implicitReturnValue, .closureStatementRemoval,
+                                                                .collectionMethod]
 
     /// Operators that replace a statement with another statement (instrumented as `if isOn(ID) { mutated version } else { original statement }`)
     public var replacesStatement: Bool { self == .earlyReturn || self == .loopControl || self == .compoundAssignment }
@@ -135,6 +141,8 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
             "The call is not made and the result is nil, as if it had thrown: add a case where the call succeeds and assert on what depends on its value (or its effect)."
         case .conditionConstant:
             "The body of the `if` never runs (its `else`, if any, always runs): add a case where the condition is true and assert on the effect of the body."
+        case .collectionMethod:
+            "The method is swapped for its counterpart (`first`/`last`, `prefix`/`suffix`, `hasPrefix`/`hasSuffix`, `min()`/`max()`, `allSatisfy`/`contains(where:)`) or the `filter`/`sorted`/`reversed()` call is skipped: use input whose two ends differ, or that the filter, the sort or the reversal changes, and assert on the result."
         case .guardRemoval:
             "The early exit of the `guard` never happens: add a case where the condition is false and assert on the result of the early exit (it must differ from what the rest of the function produces for that input)."
         }
@@ -358,6 +366,9 @@ public struct GeneratorOptions: Sendable {
     public var excludedDeclarationPatterns: [String] = []
     /// Calls removed as string normalization (`normalization-removal`).
     public var normalizationMethodNames: Set<String> = ["lowercased", "uppercased", "trimmingCharacters", "localizedLowercase", "localizedUppercase"]
+    /// Names of the methods of `collection-method` that a type of the project declares as its own member
+    /// (`var first: Step`, `func contains(where:)`). Calls of these names are not mutated: they may be the project's.
+    public var projectMemberNames: Set<String> = []
     /// Operators and precedence groups declared in other files (Swift text listing only `precedencegroup` / `operator` declarations).
     /// Lets expressions containing custom operators declared in other files of the same module be folded too (`OperatorDeclarations.extract`).
     public var extraOperatorDeclarations: String = ""

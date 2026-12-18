@@ -2015,10 +2015,10 @@ enum OperatorDeclarationSources {
     }
 
     /// Collects what the generator needs from the other files of the project: operator declarations, the names of
-    /// functions that do not return, and the names of result builder types.
+    /// functions that do not return, the names of result builder types, and members named as the methods of `collection-method`.
     static func apply(to options: inout GeneratorOptions, root: URL, extraFiles: [String]) {
         let sources = sources(root: root, extraFiles: extraFiles)
         options.extraOperatorDeclarations = OperatorDeclarations.extract(from: sources)
-        ProjectDeclarations.scan(sources: sources).apply(to: &options)
+        ProjectDeclarations.scan(sources: sources, memberNames: options.operators.contains(.collectionMethod)).apply(to: &options)
     }
 }

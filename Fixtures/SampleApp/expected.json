@@ -16,9 +16,9 @@
     "LegacyKit"
   ],
   "global": {
-    "compileErrors": 2,
+    "compileErrors": 3,
     "phantoms": 0,
-    "note": "全ケース共通: ファントムが 0 件（自己検査が通る）。CompileError は X10 と CA3-variable の2件だけ（意図的なケース）。1回のビルドで両方のエラーを集めるので、ビルドは2回（buildCount）",
+    "note": "全ケース共通: ファントムが 0 件（自己検査が通る）。CompileError は X10・CA3-variable・CM10-set の3件だけ（意図的なケース）。1回のビルドで全部のエラーを集めるので、ビルドは2回（buildCount）",
     "buildCount": 2,
     "excludedFiles": {
       "SampleApp/Generated/GeneratedStrings.swift": "generated-code",
@@ -67,6 +67,11 @@
           "marker": "N2-inner",
           "operator": "boundary",
           "original": ">",
+          "expected": "Killed"
+        },
+        {
+          "marker": "N2-inner",
+          "operator": "collection-method",
           "expected": "Killed"
         }
       ]
@@ -124,6 +129,17 @@
           "operator": "side-effect-removal",
           "expected": "Ignored",
           "reason": "implicit-return"
+        },
+        {
+          "marker": "N3-sorted",
+          "operator": "collection-method",
+          "expected": "Killed"
+        },
+        {
+          "marker": "N3-allSatisfy",
+          "operator": "collection-method",
+          "expected": "Survived",
+          "note": "A gap in the test: every input list either passes or fails as a whole, so allSatisfy and contains(where:) agree"
         }
       ]
     },
@@ -214,6 +230,12 @@
           "operator": "boundary",
           "original": ">",
           "expected": "Killed"
+        },
+        {
+          "marker": "N7-iflet",
+          "operator": "collection-method",
+          "expected": "Survived",
+          "note": "A gap in the test: the lists have one element, so first and last are the same"
         }
       ]
     },
@@ -586,6 +608,12 @@
           "marker": "D1",
           "operator": "boundary",
           "original": "<",
+          "expected": "Killed"
+        },
+        {
+          "marker": "D1",
+          "operator": "collection-method",
+          "original": ".filter { $0 < limit }",
           "expected": "Killed"
         }
       ]
@@ -3772,6 +3800,187 @@
       ]
     },
     {
+      "id": "CM",
+      "section": "11",
+      "title": "collection-method: methods of collections and strings swapped or removed",
+      "file": "SampleApp/Operators/CollectionMethodCases.swift",
+      "mutants": [
+        {
+          "marker": "CM1-last",
+          "operator": "collection-method",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM1-last",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM2-prefix",
+          "operator": "collection-method",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM2-prefix",
+          "operator": "return-negation",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM2-prefix",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        },
+        {
+          "marker": "CM3-filter",
+          "operator": "collection-method",
+          "expected": "Survived",
+          "note": "A gap in the test: no empty name in the input"
+        },
+        {
+          "marker": "CM3-filter",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM3-filter",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        },
+        {
+          "marker": "CM3-filter",
+          "operator": "negation-removal",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM4-sorted",
+          "operator": "collection-method",
+          "expected": "Survived",
+          "note": "Equivalent: the sum does not depend on the order"
+        },
+        {
+          "marker": "CM4-sorted",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM4-sorted",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        },
+        {
+          "marker": "CM5-min",
+          "operator": "collection-method",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM5-min",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM6-suffix",
+          "operator": "collection-method",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM6-suffix",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM6-suffix",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        },
+        {
+          "marker": "CM6-drop",
+          "operator": "collection-method",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM6-drop",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM6-drop",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        },
+        {
+          "marker": "CM7-contains",
+          "operator": "collection-method",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM7-contains",
+          "operator": "return-negation",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM7-contains",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        },
+        {
+          "marker": "CM7-contains",
+          "operator": "boundary",
+          "expected": "Survived",
+          "note": "A gap in the test: no 0 in the input"
+        },
+        {
+          "marker": "CM8-reversed",
+          "operator": "collection-method",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM8-reversed",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM8-reversed",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        },
+        {
+          "marker": "CM9-ends",
+          "operator": "collection-method",
+          "expected": "Killed",
+          "note": "Only `last`: the project declares a member `first` (RouteStop.first), so no `first` of the project is swapped"
+        },
+        {
+          "marker": "CM9-ends",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM10-set",
+          "operator": "collection-method",
+          "expected": "CompileError",
+          "note": "Without the sort the branches of the switch are a Set and an Array"
+        },
+        {
+          "marker": "CM10-set",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "CM10-set",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        }
+      ]
+    },
+    {
       "id": "U1",
       "section": "11",
       "title": "ユニットテストのターゲットが2つ: ターゲット A のテストだけが検出する",
@@ -3844,6 +4053,13 @@
           "expected": "NotReached",
           "unitsExpected": "NotReached",
           "note": "?? の右は、左が nil のときだけ評価される。優先言語の一覧は空にならないので、スイッチは一度も評価されない"
+        },
+        {
+          "marker": "U3-lang",
+          "operator": "collection-method",
+          "expected": "NotReached",
+          "note": "SampleAppTests does not run UnitCases. In the units run it survives: testU3Yes computes its expectation with isJapanese() itself, so a change of isJapanese() changes both sides",
+          "unitsExpected": "Survived"
         }
       ]
     },

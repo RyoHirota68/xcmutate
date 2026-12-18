@@ -55,6 +55,7 @@ The kind of change is the operator name in the report (`boundary` above). [opera
 | `ternary-swap`, `switch-case-removal` | The other branch, or `default`, is taken | A test for the case that now falls through |
 | `loop-control`, `early-return` | A loop stops too early or too late | Input where the loop meets the element that matters, not as the first or last element |
 | `normalization-removal` | `lowercased()`, `trimmingCharacters(in:)` and the like are removed | Input that the normalization changes: mixed case, surrounding spaces |
+| `collection-method` | `first` ↔ `last`, `hasPrefix` ↔ `hasSuffix`, `min()` ↔ `max()` and the like, or a `filter`, `sorted` or `reversed()` removed | Input whose two ends differ, with an element that the filter drops, or in an order that the sort or the reversal changes |
 
 ### A function with several survivors
 

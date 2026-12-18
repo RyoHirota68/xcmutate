@@ -8,6 +8,7 @@ aridCalls:
 enabledOperators:
   - arithmetic
   - closure-statement-removal
+  - collection-method
   - compound-assignment
   - condition-removal
   - guard-removal

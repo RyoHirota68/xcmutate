@@ -7,19 +7,25 @@ import SwiftSyntax
 ///   ends with it no longer returns on every path and does not compile even with all mutants off.
 /// - Result builder types (`@resultBuilder`) whose name does not end in `Builder`: statements in their bodies are
 ///   not wrapped in `if`, which the builder may not accept.
+/// - Members of types (and extensions) that bear a name of `collection-method` (`var first: Step`): a call of that
+///   name may be the project's own, which has no counterpart.
 public struct ProjectDeclarations: Sendable, Equatable {
     public var neverReturningNames: Set<String> = []
     public var resultBuilderNames: Set<String> = []
+    public var memberNames: Set<String> = []
 
     public init() {}
 
-    public static func scan(sources: [String]) -> ProjectDeclarations {
+    /// `memberNames`: whether to look for the members of `collection-method` too (only when it is on: it opens more files).
+    public static func scan(sources: [String], memberNames: Bool = false) -> ProjectDeclarations {
         var result = ProjectDeclarations()
-        for source in sources where source.contains("Never") || source.contains("resultBuilder") {
+        for source in sources where source.contains("Never") || source.contains("resultBuilder")
+            || (memberNames && ProjectDeclarationFinder.mayDeclareMember(source)) {
             let finder = ProjectDeclarationFinder(viewMode: .sourceAccurate)
             finder.walk(Parser.parse(source: source))
             result.neverReturningNames.formUnion(finder.neverReturningNames)
             result.resultBuilderNames.formUnion(finder.resultBuilderNames)
+            result.memberNames.formUnion(finder.memberNames)
         }
         return result
     }
@@ -28,17 +34,50 @@ public struct ProjectDeclarations: Sendable, Equatable {
     public func apply(to options: inout GeneratorOptions) {
         options.neverReturningNames.formUnion(neverReturningNames)
         options.resultBuilderNames.formUnion(resultBuilderNames)
+        options.projectMemberNames.formUnion(memberNames)
     }
 }
 
 final class ProjectDeclarationFinder: SyntaxVisitor {
     var neverReturningNames: Set<String> = []
     var resultBuilderNames: Set<String> = []
+    var memberNames: Set<String> = []
+
+    /// A quick test on the text before parsing: whether the file may declare a member named as a method of `collection-method`.
+    static func mayDeclareMember(_ source: String) -> Bool {
+        CollectionMethods.names.contains { name in
+            ["func \(name)", "var \(name)", "let \(name)", "case \(name)"].contains { source.contains($0) }
+        }
+    }
+
+    /// Notes the name when the declaration is a member of a type, an extension or a protocol (a local `let first` is not).
+    private func noteMember(_ node: some SyntaxProtocol, name: String) {
+        guard CollectionMethods.names.contains(name) else { return }
+        var current = node.parent
+        while let n = current {
+            if n.is(MemberBlockItemSyntax.self) { memberNames.insert(name); return }
+            if n.is(CodeBlockSyntax.self) || n.is(ClosureExprSyntax.self) || n.is(SourceFileSyntax.self) || n.is(AccessorBlockSyntax.self) { return }
+            current = n.parent
+        }
+    }
 
     override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
         if let type = node.signature.returnClause?.type.trimmedDescription, type == "Never" || type == "Swift.Never" {
             neverReturningNames.insert(node.name.text)
         }
+        noteMember(node, name: node.name.text)
+        return .visitChildren
+    }
+
+    override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
+        for binding in node.bindings {
+            if let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text { noteMember(node, name: name) }
+        }
+        return .visitChildren
+    }
+
+    override func visit(_ node: EnumCaseElementSyntax) -> SyntaxVisitorContinueKind {
+        noteMember(node, name: node.name.text)
         return .visitChildren
     }
 

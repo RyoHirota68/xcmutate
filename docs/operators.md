@@ -1,6 +1,6 @@
 # Mutation operators
 
-An operator is one kind of mechanical change. There are 27; 19 are on by default. Which ones are on follows a rule applied to measurements on public packages ([below](#the-rule)). Turn operators off with `disabledOperators` / `--disable-operator` and the off-by-default ones on with `enabledOperators` / `--enable-operator` ([configuration.md](configuration.md)).
+An operator is one kind of mechanical change. There are 28; 19 are on by default. Which ones are on follows a rule applied to measurements on public packages ([below](#the-rule)). Turn operators off with `disabledOperators` / `--disable-operator` and the off-by-default ones on with `enabledOperators` / `--enable-operator` ([configuration.md](configuration.md)).
 
 ## Operators that are on by default
 
@@ -38,6 +38,7 @@ An operator is one kind of mechanical change. There are 27; 19 are on by default
 | `return-case` | The expression of a `return` that is an enum case with arguments (`.failure(error)`) becomes another value that the same function returns and that needs nothing from the place where it was written: a case without arguments, or a case whose arguments are literals and such cases (`.none`, `.failure(.invalid)`). At most two per `return` | Only 8 mutants on real code so far (6 detected, 2 gaps); not enough to switch it on |
 | `implicit-return-value` | The single expression of a body that returns a value (function, getter, subscript, closure with a declared return type) becomes another value by the declared type, as for `return-value`: Optional → `nil`, array or set → `[]`, dictionary → `[:]`, `String` → `""`, number → `0`. Not made when the expression is a literal (a constant), for `Bool` (`return-negation` covers it), for `try? f()`, or in a result builder | 32 mutants on real code, none failed to compile; of 19 reached, 17 detected, 1 gap, 1 equivalent. One short of the 20 reached mutants that the rule asks for |
 | `closure-statement-removal` | A call statement whose result is discarded, inside a closure that syntax shows not to be a result builder (see [Statement removal](#statement-removal)) | Only 6 mutants on real code (libraries have few such closures): 3 detected, 1 gap, 2 not reached |
+| `collection-method` | A method of a collection or a string becomes its counterpart: `first` ↔ `last` (also with `where:`), `prefix(n)` ↔ `suffix(n)`, `dropFirst` ↔ `dropLast`, `hasPrefix` ↔ `hasSuffix`, `min()` ↔ `max()`, `allSatisfy` ↔ `contains(where:)`. Or a `filter`, `sorted` or `reversed()` call is removed, and its receiver is used as it is. See [Collection and string methods](#collection-and-string-methods) | New, so it starts off. On Muter's sample projects it made 10 mutants, all compiled and reached: 7 detected, 2 gaps, 1 equivalent. Fewer than the 20 reached mutants that the rule asks for |
 
 ### The rule
 
@@ -50,6 +51,42 @@ The result for the operators that are on. Their share of equivalent mutants amon
 **What the measurement does not cover.** Five of the seven packages are small libraries, and none is an app.
 
 Your code may therefore differ. `guard-removal` in particular is on because, in the packages measured, a single-condition `guard` is mostly validation whose error path lacks a test; in code where guards mostly skip work that is already done (`guard !isLoading else { return }`), its survivors will more often be equivalent, and `--disable-operator guard-removal` (or `disabledOperators` in the config file) turns it off.
+
+## Collection and string methods
+
+`collection-method` knows the standard library's methods only by name: syntax does not show the type of the receiver. It takes a call when its name and the shape of its arguments fit:
+
+| Call | Becomes |
+|------|---------|
+| `x.first`, `x.last`, `x.first(where: p)`, `x.last { … }` | the other end |
+| `x.prefix(n)`, `x.suffix(n)` (one unlabeled argument) | the other end |
+| `x.dropFirst()`, `x.dropLast(n)` | the other end |
+| `s.hasPrefix(t)`, `s.hasSuffix(t)` | the other end |
+| `x.min()`, `x.max()` (no arguments) | the other one |
+| `x.allSatisfy(p)`, `x.allSatisfy { … }` | `x.contains(where: p)`, `x.contains { … }` |
+| `x.contains(where: p)`, `x.contains { … }` | `x.allSatisfy(p)`, `x.allSatisfy { … }` |
+| `x.filter(p)`, `x.filter { … }`, `x.sorted()`, `x.sorted(by: p)`, `x.sorted { … }`, `x.reversed()` | `x` |
+
+It does not take `contains(x)` (it looks for an element and has no counterpart), `min(by:)` and `max(by:)`, `prefix(while:)`, `prefix(upTo:)` and the like, a name without a receiver (`.first`, an enum case), a receiver that starts with a capital letter (a type: `Route.first`), the left side of an assignment, or a `filter` on a `lazy` chain.
+
+**False matches.** A call of one of these names on a type of your own is not the standard library's. When any type, extension or protocol of the project declares a member of the name (`var first: Step`, `static let first`, `func contains(where:)`), the tool takes no call of that name anywhere in the project. Members of other modules are not known, and some types of the standard library lack the counterpart. Those mutants do not compile:
+
+- `set.last` and `dictionary.last`: a `Set` or a `Dictionary` has `first` but no `last`;
+- `tags.sorted()` on a `Set`, `text.reversed()` on a `String`: the call returns an `Array` or a `ReversedCollection`, which is another type than the receiver, so the two branches of the switch have different types;
+- `x.dropLast()` on a sequence that is not a collection.
+
+The tool reports such a mutant as CompileError, removes it and builds again ([usage.md](usage.md#mutants-that-do-not-compile)). It is not counted in the score and does not fail a gate, but each one costs a build. A `filter` keeps the type of an array, a string, a set and a dictionary. The removal of `sorted` and `reversed()` compiles on an array: with the receiver in the other branch of the switch, the compiler takes the `reversed()` that returns an array.
+
+**Measured on 2026-12-18**, with the operator on and on the code as it is:
+
+| Code | Mutants | Did not compile | Reached | Detected | Survived (equivalent) |
+|------|--------:|----------------:|--------:|---------:|----------------------:|
+| BonMot (Muter's sample projects) | 7 | 0 | 7 | 5 | 2 (0) |
+| FFCParserCombinator (Muter's sample projects) | 3 | 0 | 3 | 2 | 1 (1) |
+| Alamofire and Kingfisher (type-checked only, as in `scripts/verify-public-corpus.sh`) | 46 | 0 | – | – | – |
+| The fixture (`Fixtures/SampleApp`, cases written for it) | 17 | 1 | 16 | 11 | 4 (1) |
+
+The survivors on BonMot were gaps: a feature lookup whose tests never ask for a feature the font lacks (`filter` removed), and a style stack that the tests never fill with more than one element (`last` → `first`). The equivalent one on FFCParserCombinator takes the first Unicode scalar of a character, and its tests use characters of one scalar (`first` → `last`). The one that did not compile in the fixture was written for that (`tags.sorted()` on a `Set`). Adding the operator changed no verdict of the other operators on these projects.
 
 ## Statement removal
 

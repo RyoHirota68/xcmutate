@@ -506,6 +506,7 @@ enum ReportText {
         case .tryOptionalNil: return "Make the call succeed and check its effect."
         case .conditionConstant: return "Make the condition true and check the effect of the branch."
         case .guardRemoval: return "Make the guard fail and check the early exit."
+        case .collectionMethod: return "Use input whose ends differ, or that the filter or sort changes, and check the result."
         }
     }
 
