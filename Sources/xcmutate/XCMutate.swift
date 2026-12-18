@@ -1421,7 +1421,9 @@ struct Run: ParsableCommand {
         config.workers = workers ?? destination.count
         config.initialWarnings = initialWarnings
         config.excluded = excluded
-        config.fingerprintIgnoredPaths = Set(outputs.compactMap { $0.path }.flatMap { [$0.standardizedFileURL.path, Paths.canonical($0)] })
+        let historyURL = reports.history.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL }
+        config.historyPaths = Set(historyURL.map { [$0.path, Paths.canonical($0)] } ?? [])
+        config.fingerprintIgnoredPaths = Set(outputs.compactMap { $0.path }.flatMap { [$0.standardizedFileURL.path, Paths.canonical($0)] }).union(config.historyPaths)
         config.fingerprintParts = ["since=\(since ?? "")", "files=\(targetFiles.joined(separator: ","))", "maxRebuilds=\(maxRebuilds)", "shard=\(limits.shard ?? "")"]
 
         let (gate, earlierCommit) = try Self.gate(failUnder: failUnder, failOnSurvived: failOnSurvived, baselineReport: baselineReport, cwd: cwd)
@@ -1448,8 +1450,10 @@ struct Run: ParsableCommand {
         }
 
         try Self.finish(runReport, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL,
-                        history: reports.history.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL },
-                        historyTargets: namedPaths + (packageDirectory.map { ["--package " + $0] } ?? []))
+                        history: historyURL,
+                        historyTargets: namedPaths + (packageDirectory.map { ["--package " + $0] } ?? [])
+                            + ((mutatorConfig.exclude ?? []) + exclude).map { "--exclude " + $0 }
+                            + (maxMutants.map { ["--max-mutants \($0)"] } ?? []))
     }
 }
 
@@ -1516,7 +1520,12 @@ extension Run {
         // --history: the change since the last comparable run goes into the reports; this run's line is appended
         // after them, before the gates decide the exit code
         if let history {
-            let entries = ScoreHistory.read((try? String(contentsOf: history, encoding: .utf8)) ?? "")
+            var text = ""
+            if FileManager.default.fileExists(atPath: history.path) {
+                do { text = String(decoding: try Data(contentsOf: history), as: UTF8.self) }
+                catch { FileHandle.standardError.write(Data("\(ToolInfo.name): --history: \(history.path) could not be read (\(error.localizedDescription)); the change since an earlier run is not shown\n".utf8)) }
+            }
+            let entries = ScoreHistory.read(text)
             if entries.unreadable > 0 {
                 FileHandle.standardError.write(Data("\(ToolInfo.name): --history: \(entries.unreadable) lines of \(history.path) could not be read and were skipped\n".utf8))
             }
@@ -1690,7 +1699,7 @@ struct Merge: ParsableCommand {
         try Run.finish(merged, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL,
                        history: history.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL },
                        // The shards do not say which paths they were given: merges are compared with merges of as many shards
-                       historyTargets: ["merge of \(merged.mergedShards ?? reports.count) shards"])
+                       historyTargets: ["merge of \(merged.mergedShards ?? reports.count) shards"] + (merged.sampling.map { ["--max-mutants \($0.limit)"] } ?? []))
     }
 }
 

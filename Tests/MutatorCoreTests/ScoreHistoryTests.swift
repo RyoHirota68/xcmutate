@@ -46,13 +46,41 @@ struct ScoreHistoryTests {
         before.sampling = RunReport.Sampling(limit: 50, candidates: 500)
         var after = Self.report(killed: 33, survived: 17)
         after.sampling = RunReport.Sampling(limit: 50, candidates: 500)
-        let change = try #require(ScoreHistory.change(of: ScoreHistory.entry(for: after, targets: []), after: [ScoreHistory.entry(for: before, targets: [])]))
+        let fifty = ["--max-mutants 50"]
+        let change = try #require(ScoreHistory.change(of: ScoreHistory.entry(for: after, targets: fifty), after: [ScoreHistory.entry(for: before, targets: fifty)]))
         #expect(change.withinSampleNoise == true)
         #expect(ScoreHistory.sentence(change).hasSuffix("+6.0 points; both are samples and their 95% intervals overlap, so the change may be the difference between the samples."))
-        // A sample of another size is another series
-        var bigger = after
-        bigger.sampling = RunReport.Sampling(limit: 100, candidates: 500)
-        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: bigger, targets: []), after: [ScoreHistory.entry(for: before, targets: [])]) == nil)
+        // Another --max-mutants is another series
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: after, targets: ["--max-mutants 100"]), after: [ScoreHistory.entry(for: before, targets: fifty)]) == nil)
+        // The same --max-mutants, once below the limit (no sample) and once above: compared
+        let small = Self.report(killed: 30, survived: 15)
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: after, targets: fifty), after: [ScoreHistory.entry(for: small, targets: fifty)]) != nil)
+        // Other exclusions are another series
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: after, targets: fifty + ["--exclude Sources/Legacy/**"]), after: [ScoreHistory.entry(for: before, targets: fifty)]) == nil)
+    }
+
+    @Test func anotherVersionOfTheToolIsNamed() throws {
+        var then = ScoreHistory.entry(for: Self.report(killed: 6, survived: 4), targets: [])
+        then.tool = "0.1.0"
+        let change = try #require(ScoreHistory.change(of: ScoreHistory.entry(for: Self.report(killed: 8, survived: 2), targets: []), after: [then]))
+        #expect(change.previous.otherTool == "0.1.0")
+        #expect(ScoreHistory.sentence(change).hasSuffix("+20.0 points; that run used xcmutate 0.1.0, and another version can make or choose other mutants."))
+    }
+
+    /// A history file inside the repository does not make the tree dirty; another untracked file does.
+    @Test func theHistoryFileDoesNotMakeTheTreeDirty() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-history-git-\(UUID().uuidString)").resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        for args in [["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x"]] {
+            _ = try Subprocess.capture(["git", "-C", root.path] + args, timeout: 60)
+        }
+        let history = root.appendingPathComponent("mutation-history.jsonl")
+        try Data("{}\n".utf8).write(to: history)
+        #expect(RunSession.commit(of: root, ignoring: [history.path])?.dirty == false)
+        #expect(RunSession.commit(of: root)?.dirty == true)
+        try Data("x".utf8).write(to: root.appendingPathComponent("Other.swift"))
+        #expect(RunSession.commit(of: root, ignoring: [history.path])?.dirty == true)
     }
 
     @Test func theFileIsAppendedToAndReadBack() throws {

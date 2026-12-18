@@ -29,9 +29,13 @@ public enum ScoreHistory {
         public var complete: Bool
 
         public struct Series: Codable, Sendable, Equatable {
-            /// The paths named on the command line, relative to the root and sorted; empty for the default selection.
+            /// What selects the files and the sample: the paths named on the command line (relative to the root,
+            /// sorted), `--package <dir>`, `--exclude <pattern>` (of the command line and the config file) and
+            /// `--max-mutants <n>` as given, whether or not the selection was large enough to be sampled. Empty for
+            /// the default selection.
             public var targets: [String]?
             public var mutantArguments: [String]?
+            /// The sample's limit, for a merge (whose targets do not hold `--max-mutants`).
             public var maxMutants: Int?
         }
     }
@@ -49,6 +53,8 @@ public enum ScoreHistory {
         public struct Previous: Codable, Sendable, Equatable {
             public var finishedAt: String
             public var commit: String?
+            /// The tool's version then, when it was another than now.
+            public var otherTool: String?
             public var score: Double
             public var mutants: Int
         }
@@ -57,7 +63,7 @@ public enum ScoreHistory {
     public static func entry(for report: RunReport, targets: [String]? = nil) -> Entry {
         Entry(finishedAt: report.finishedAt, commit: report.commit?.sha, dirty: report.commit?.dirty, tool: report.tool.version,
               scope: report.scope,
-              series: .init(targets: targets, mutantArguments: report.reproduction?.mutantArguments, maxMutants: report.sampling?.limit),
+              series: .init(targets: targets, mutantArguments: report.reproduction?.mutantArguments, maxMutants: targets == nil ? report.sampling?.limit : nil),
               files: report.files.count, mutants: report.results.count, counts: report.counts,
               score: report.score, reachedScore: report.reachedScore, scoreInterval: report.scoreInterval,
               complete: !report.interrupted && report.pendingKeys.isEmpty && report.shard == nil)
@@ -83,10 +89,12 @@ public enum ScoreHistory {
         guard let previous = entries.last(where: { $0.scope == current.scope && $0.complete && $0.series == current.series && $0.score != nil }),
               let before = previous.score else { return nil }
         var noise: Bool?
-        if current.series.maxMutants != nil, let now = current.scoreInterval, let then = previous.scoreInterval {
+        // Only samples have an interval
+        if let now = current.scoreInterval, let then = previous.scoreInterval {
             noise = now.low <= then.high && then.low <= now.high
         }
-        return Change(previous: .init(finishedAt: previous.finishedAt, commit: previous.commit, score: before, mutants: previous.mutants),
+        return Change(previous: .init(finishedAt: previous.finishedAt, commit: previous.commit, otherTool: previous.tool == current.tool ? nil : previous.tool,
+                                      score: before, mutants: previous.mutants),
                       points: (score - before) * 100, mutants: current.mutants, withinSampleNoise: noise)
     }
 
@@ -115,6 +123,7 @@ public enum ScoreHistory {
         var text = "Change since the last comparable run (\(date)\(commit), \(String(format: "%.1f%%", change.previous.score * 100)) of \(change.previous.mutants) mutants): \(sign)\(size) points"
         if change.withinSampleNoise == true { text += "; both are samples and their 95% intervals overlap, so the change may be the difference between the samples" }
         else if change.withinSampleNoise == false { text += "; the 95% intervals of the two samples do not overlap" }
+        if let tool = change.previous.otherTool { text += "; that run used \(ToolInfo.name) \(tool), and another version can make or choose other mutants" }
         return text + "."
     }
 }
