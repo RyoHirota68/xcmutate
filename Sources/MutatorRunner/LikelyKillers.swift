@@ -97,8 +97,10 @@ struct LikelyKillers: Sendable {
     /// mutant, the run of every test is not made: it saves the tests that come before the first of them (a run that
     /// stops at its first failing test), or every other test (a run of every test). When they do not, their run and
     /// the start of one more process are spent in addition. They are run first only when the first is larger than the
-    /// second. False when a suite's time is not known, or when `chosen` is every suite.
-    func worthRunningFirst(_ chosen: [String], startupSeconds: Double, stopsAtFirstFailure: Bool) -> Bool {
+    /// second. `controlDue`: the tests must first run without mutants (an earlier run did not pass). A detection then
+    /// also replaces that run of every test by one of `chosen`; a miss adds a run of `chosen` without mutants to the
+    /// run of every test without mutants. False when a suite's time is not known, or when `chosen` is every suite.
+    func worthRunningFirst(_ chosen: [String], startupSeconds: Double, stopsAtFirstFailure: Bool, controlDue: Bool = false) -> Bool {
         let set = Set(chosen)
         guard !set.isEmpty, set.count < suites.count else { return false }
         var before = 0.0
@@ -116,7 +118,9 @@ struct LikelyKillers: Sendable {
             }
         }
         guard reached else { return false }
-        let saved = stopsAtFirstFailure ? before : whole - own
-        return saved > max(startupSeconds, 0) + own
+        let startup = max(startupSeconds, 0)
+        let saved = (stopsAtFirstFailure ? before : whole - own) + (controlDue ? whole - own : 0)
+        let cost = (startup + own) * (controlDue ? 2 : 1)
+        return saved > cost
     }
 }

@@ -71,6 +71,13 @@ struct LikelyKillersTests {
         #expect(!Self.catalog.worthRunningFirst(["AppTests/Unknown"], startupSeconds: 0, stopsAtFirstFailure: true))
         // A start that is not known
         #expect(!Self.catalog.worthRunningFirst(["AppTests/CPriceTests"], startupSeconds: .infinity, stopsAtFirstFailure: true))
+        // A run without mutants is due: a miss costs a second start and run of the suite, and a detection also saves
+        // the run of the other suites without mutants (30 s here), which outweighs it
+        let three = LikelyKillers(suites: [Self.suite("A", tests: 10, seconds: 10), Self.suite("B", tests: 1, seconds: 2), Self.suite("C", tests: 20, seconds: 20)],
+                                  totalTestCount: 31)!
+        #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 10, stopsAtFirstFailure: true))
+        #expect(three.worthRunningFirst(["AppTests/B"], startupSeconds: 10, stopsAtFirstFailure: true, controlDue: true))
+        #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 20, stopsAtFirstFailure: true, controlDue: true))
         // A suite whose time is not known
         let unknown = LikelyKillers(suites: [Self.suite("A", tests: 1, seconds: nil), Self.suite("B", tests: 1, seconds: 1)], totalTestCount: 2)!
         #expect(!unknown.worthRunningFirst(["AppTests/B"], startupSeconds: 0, stopsAtFirstFailure: true))

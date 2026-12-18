@@ -228,7 +228,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// itself can fail where all tests together pass (what another suite leaves in the process hides the mutant).
     /// Not for a run that must be against all tests (a recheck of a survivor, `--confirm-kills full`), a provisional
     /// run of several workers, a runner other than `xcodebuild`, nor with `--no-killer-suites-first`.
-    private func chooseFirstSuites(_ mutant: Mutant, provisional: Bool) -> (suites: [String], tests: Int)? {
+    private func chooseFirstSuites(_ mutant: Mutant, worker: Worker, provisional: Bool) -> (suites: [String], tests: Int)? {
         guard inputs.config.killerSuitesFirst, inputs.runner == nil, !provisional, inputs.confirmation != .full,
               !firstRunMade.contains(mutant.id), !rechecking.contains(mutant.id), !confirmingAgainstAll.contains(mutant.id) else { return nil }
         guard let catalog = likelyKillers else { return nil }
@@ -238,7 +238,11 @@ final class MutantExecutor: @unchecked Sendable {
         guard !suites.isEmpty, standingAlone(suites) != false, let count = catalog.testCount(of: suites) else { return nil }
         // What the run against all tests would cost: up to its first failing test in the driver, or every test
         let stops = inputs.config.stopAtFirstFailure && inputs.shared.map { $0.units.count == 1 && !$0.units[0].target.randomOrder } == true
-        guard catalog.worthRunningFirst(suites, startupSeconds: inputs.timeouts?.overheadSeconds ?? .infinity, stopsAtFirstFailure: stops) else { return nil }
+        // Not every test has passed without mutants since the last run that did not pass: a run without mutants comes
+        // before the mutant's run, of those suites or of every test
+        let controlDue = controlsApply && ledgers[worker.index]?.missing(for: .all) != nil
+        guard catalog.worthRunningFirst(suites, startupSeconds: inputs.timeouts?.overheadSeconds ?? .infinity, stopsAtFirstFailure: stops,
+                                        controlDue: controlDue) else { return nil }
         return (suites, count)
     }
 
@@ -2039,7 +2043,7 @@ final class MutantExecutor: @unchecked Sendable {
         // A mutant that is to run against all selected tests runs first the suites that detected other mutants of its
         // declaration, by themselves, when that is likely to save time (`plan` then gives those suites)
         if plan(mutant).selected == nil {
-            setFirstSuites(mutant.id, locked { chooseFirstSuites(mutant, provisional: provisional) })
+            setFirstSuites(mutant.id, locked { chooseFirstSuites(mutant, worker: worker, provisional: provisional) })
         }
         defer { setFirstSuites(mutant.id, nil) }
         var planned = plan(mutant)
@@ -2190,7 +2194,8 @@ final class MutantExecutor: @unchecked Sendable {
                 if let second = outcome {
                     if second.status.isDetected {
                         outcome?.detail = (second.detail.map { $0 + "; " } ?? "") + "confirmed: failed again right after the tests had passed without mutants"
-                    } else if second.status == .survived {
+                    } else if second.status == .survived, firstSuites(of: mutant.id).map({ planned.selected == $0.suites }) != true {
+                        // (After a run of the suites run first, the mutant goes on to the run of all tests, which decides)
                         unconfirmedKills += 1
                         outcome?.detail = "the first run failed (\(first.detail ?? first.status.rawValue)), the run right after the tests had passed without mutants passed: the first failure came from state left by an earlier run"
                         warnings.append(RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(first.killedBy.prefix(3).joined(separator: ", "))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from state that an earlier run left behind.", key: mutant.key))
