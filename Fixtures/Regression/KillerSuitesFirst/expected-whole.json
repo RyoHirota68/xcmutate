@@ -1,0 +1,10 @@
+{
+  "comment": "As expected.json, where nothing is run first: without --select-tests reach (a Killed then means that a run of all tests failed), with --no-killer-suites-first, and with --confirm-kills full (the run of all tests decides). The verdicts are the same; no detection rests on narrowed tests.",
+  "statuses": {
+    "Fares.fare(distance:)::condition-constant": "Killed",
+    "Fares.fare(distance:)::boundary": "Survived",
+    "Fares.fare(distance:)::return-value": ["Killed", "NotReached"]
+  },
+  "narrowedDetections": [],
+  "noWarnings": ["dependentTests", "stateLeak", "runnerError"]
+}

@@ -784,6 +784,9 @@ struct SpeedOptions: ParsableArguments {
     @Flag(name: .customLong("no-stop-at-first-failure"), help: "With --shared-process: run a mutant that runs by itself against all selected tests to the end under xcodebuild. By default such a run goes to the tool's driver and stops at its first failing test, which is enough for Killed.")
     var noStopAtFirstFailure = false
 
+    @Flag(name: .customLong("no-killer-suites-first"), help: "With --select-tests reach: run a mutant that runs by itself against all selected tests against them at once. By default, when tests detected other mutants of its declaration (or it, in the run that --reuse keeps), their suites run first, by themselves, where the baseline's times say that this is likely to save time; a detection there is the result, as for narrowed tests, otherwise the mutant runs against all selected tests.")
+    var noKillerSuitesFirst = false
+
     @Flag(name: .customLong("no-narrow-gate"), help: "With --shared-process and --select-tests reach: make both runs without mutants at the start of a shared process of all selected tests. By default the second runs only the suites that the process's mutants reach.")
     var noNarrowGate = false
 
@@ -1064,6 +1067,7 @@ struct Run: ParsableCommand {
         if speed.launchDirectly, sharedProcess { throw ValidationError("--launch-directly is for runs without shared processes (shared processes start the test host themselves already): leave out --shared-process, or give --shared-process off.") }
         if speed.launchDirectly, runner != .xcodebuild { throw ValidationError("--launch-directly needs xcodebuild as the runner.") }
         if speed.noStopAtFirstFailure, !sharedProcess { throw ValidationError("--no-stop-at-first-failure needs \(notOff).") }
+        if speed.noKillerSuitesFirst, !selectTests.narrowsByReach { throw ValidationError("--no-killer-suites-first needs --select-tests reach.") }
         if speed.noNarrowGate, !sharedProcess || !selectTests.narrowsByReach { throw ValidationError("--no-narrow-gate needs \(notOff) and --select-tests reach.") }
         if let recheckSurvivors, !selectTests.narrowsByReach { throw ValidationError("--\(recheckSurvivors ? "" : "no-")recheck-survivors needs --select-tests reach.") }
         _ = try reportOutputs(workURL: URL(fileURLWithPath: "/"), cwd: URL(fileURLWithPath: "/"))
@@ -1397,6 +1401,7 @@ struct Run: ParsableCommand {
         config.directLaunch = !noDirectLaunch
         config.narrowGate = !speed.noNarrowGate
         config.stopAtFirstFailure = !speed.noStopAtFirstFailure
+        config.killerSuitesFirst = !speed.noKillerSuitesFirst
         config.removeCrashReports = other.removeCrashReports
         config.recordInfection = other.recordInfection
         config.launchDirectly = speed.launchDirectly

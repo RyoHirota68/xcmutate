@@ -142,7 +142,18 @@ EXPECTED=expected-workers.json
 run UnevenInOneTarget reach-shared-workers UnevenInOneTarget --select-tests reach --shared-process --workers 2
 EXPECTED=expected.json
 
-for fixture in StateLeak SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget; do
+# A slow suite comes before the suite that detects the mutants of one function, whose switches one test evaluates in
+# the first run of a process only: each mutant runs by itself against all tests. With --select-tests reach, once one
+# of them is detected, the others run that suite first, by themselves; a detection there is the result (marked as
+# resting on narrowed tests), a pass sends the mutant on to a run of all tests. Same verdicts in every mode.
+run KillerSuitesFirst reach KillerSuitesFirst --select-tests reach
+run KillerSuitesFirst reach-shared KillerSuitesFirst --select-tests reach --shared-process
+EXPECTED=expected-whole.json
+run KillerSuitesFirst one-process-per-mutant KillerSuitesFirst
+run KillerSuitesFirst reach-full KillerSuitesFirst --select-tests reach --confirm-kills full
+EXPECTED=expected.json
+
+for fixture in StateLeak SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst; do
   if [ -z "$ONLY" ] || [ "$ONLY" = "$fixture" ]; then "$BIN" clean --work-dir "$OUT/work-$fixture" >/dev/null 2>&1 || true; fi
 done
 if [ "$failures" -gt 0 ]; then

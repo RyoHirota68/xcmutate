@@ -1,0 +1,13 @@
+{
+  "comment": "With --select-tests reach, a mutant that runs by itself against all tests (its switch is evaluated by one test, or in the first run of a process only) runs first, by themselves, the suites of the tests that detected other mutants of its declaration, where that saves time: here a slow suite comes before the one that detects them. The first mutant has nothing to go by and is detected by a run of all tests. The return-value mutant is detected by the suite that is run first, which is marked as a detection by narrowed tests. The boundary mutant passes that suite and is then run against all tests, where it survives, as before.",
+  "statuses": {
+    "Fares.fare(distance:)::condition-constant": "Killed",
+    "Fares.fare(distance:)::boundary": "Survived",
+    "Fares.fare(distance:)::return-value": ["Killed", "NotReached"]
+  },
+  "narrowedDetections": ["Fares.fare(distance:)::return-value"],
+  "details": {
+    "Fares.fare(distance:)::condition-constant": ["ZFareTests/testStandard()"]
+  },
+  "noWarnings": ["dependentTests", "stateLeak", "runnerError"]
+}
