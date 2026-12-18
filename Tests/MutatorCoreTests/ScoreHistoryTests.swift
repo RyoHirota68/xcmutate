@@ -1,0 +1,133 @@
+import Foundation
+import Testing
+@testable import MutatorCore
+@testable import MutatorRunner
+
+/// `--history`: one line per run, and the change since the last comparable run.
+struct ScoreHistoryTests {
+    static func report(killed: Int, survived: Int, scope: String = "all", operators: [String] = ["--operators", "boundary"]) -> RunReport {
+        var report = ConfigJournalAndReportTests.report(Array(repeating: (MutantStatus.killed, "App/Cart.swift"), count: killed)
+                                                        + Array(repeating: (MutantStatus.survived, "App/Cart.swift"), count: survived))
+        report.scope = scope
+        report.reproduction = RunReport.Reproduction(mutantArguments: operators, projectArguments: [], directory: "")
+        return report
+    }
+
+    @Test func aRunIsComparedWithTheLastComparableOne() throws {
+        let first = ScoreHistory.entry(for: Self.report(killed: 6, survived: 4), targets: [])
+        var other = ScoreHistory.entry(for: Self.report(killed: 1, survived: 9, operators: ["--operators", "negation"]), targets: [])
+        other.finishedAt = "2026-11-21T10:05:00Z"
+        let now = ScoreHistory.entry(for: Self.report(killed: 8, survived: 2), targets: [])
+        // The run with other operators is skipped: 80 % against the 60 % of the first
+        let change = try #require(ScoreHistory.change(of: now, after: [first, other]))
+        #expect(abs(change.points - 20) < 1e-9)
+        #expect(change.previous.score == 0.6 && change.previous.mutants == 10 && change.previous.commit == "0123456789abcdef")
+        #expect(change.withinSampleNoise == nil)
+        #expect(ScoreHistory.sentence(change) == "Change since the last comparable run (2026-11-20 at 0123456, 60.0% of 10 mutants): +20.0 points.")
+        // Other named paths, a diff, an incomplete earlier run, or no earlier run: nothing to compare
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: Self.report(killed: 8, survived: 2), targets: ["Sources/App"]), after: [first]) == nil)
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: Self.report(killed: 8, survived: 2, scope: "diff"), targets: []), after: [first]) == nil)
+        var cut = first
+        cut.complete = false
+        #expect(ScoreHistory.change(of: now, after: [cut]) == nil)
+        #expect(ScoreHistory.change(of: now, after: []) == nil)
+        // A run that was cut short is not compared either
+        var interrupted = Self.report(killed: 8, survived: 2)
+        interrupted.interrupted = true
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: interrupted, targets: []), after: [first]) == nil)
+        // Mutants without a verdict: the score is that of the rest, so the run is not compared, nor compared with
+        var lost = Self.report(killed: 8, survived: 2)
+        lost.results[0].status = .runnerError
+        let lostEntry = ScoreHistory.entry(for: lost, targets: [])
+        #expect(!lostEntry.complete)
+        #expect(ScoreHistory.change(of: lostEntry, after: [first]) == nil)
+        #expect(ScoreHistory.change(of: now, after: [first, lostEntry])?.previous.score == 0.6)
+        // A file that could not be mutated: its mutants are missing from the score
+        var skipped = Self.report(killed: 8, survived: 2)
+        skipped.skippedFiles = ["App/Broken.swift": "parse error"]
+        #expect(!ScoreHistory.entry(for: skipped, targets: []).complete)
+        // Without the arguments that make mutants (a merge of shards started differently), nothing is compared
+        var unknown = Self.report(killed: 8, survived: 2)
+        unknown.reproduction = nil
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: unknown, targets: []), after: [first]) == nil)
+    }
+
+    @Test func samplesSayWhetherTheirIntervalsOverlap() throws {
+        var before = Self.report(killed: 30, survived: 20)
+        before.sampling = RunReport.Sampling(limit: 50, candidates: 500)
+        var after = Self.report(killed: 33, survived: 17)
+        after.sampling = RunReport.Sampling(limit: 50, candidates: 500)
+        let fifty = ["--max-mutants 50"]
+        let change = try #require(ScoreHistory.change(of: ScoreHistory.entry(for: after, targets: fifty), after: [ScoreHistory.entry(for: before, targets: fifty)]))
+        #expect(change.withinSampleNoise == true)
+        #expect(ScoreHistory.sentence(change).hasSuffix("+6.0 points; both are samples and their 95% intervals overlap, so the change may be the difference between the samples."))
+        // Another --max-mutants is another series
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: after, targets: ["--max-mutants 100"]), after: [ScoreHistory.entry(for: before, targets: fifty)]) == nil)
+        // The same --max-mutants, once below the limit (no sample) and once above: compared
+        let small = Self.report(killed: 30, survived: 15)
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: after, targets: fifty), after: [ScoreHistory.entry(for: small, targets: fifty)]) != nil)
+        // Other exclusions are another series
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: after, targets: fifty + ["--exclude Sources/Legacy/**"]), after: [ScoreHistory.entry(for: before, targets: fifty)]) == nil)
+    }
+
+    @Test func anotherVersionOfTheToolIsNamed() throws {
+        var then = ScoreHistory.entry(for: Self.report(killed: 6, survived: 4), targets: [])
+        then.tool = "0.1.0"
+        let change = try #require(ScoreHistory.change(of: ScoreHistory.entry(for: Self.report(killed: 8, survived: 2), targets: []), after: [then]))
+        #expect(change.previous.otherTool == "0.1.0")
+        #expect(ScoreHistory.sentence(change).hasSuffix("+20.0 points; that run used xcmutate 0.1.0, and another version can make or choose other mutants."))
+    }
+
+    /// The series does not depend on where the checkout is, and does depend on the operators of the config file.
+    @Test func theSeriesIgnoresPlacesAndFollowsTheOperators() throws {
+        #expect(ScoreHistory.withoutPaths(["--root", "/builds/0/app", "--config=/builds/0/app/x.yml", "--arid", "log", "--config", "c.yml"]) == ["--arid", "log"])
+        var here = Self.report(killed: 6, survived: 4, operators: ["--root", "/builds/0/app", "--disable-operator", "negation"])
+        var there = Self.report(killed: 8, survived: 2, operators: ["--root", "/builds/1/app", "--disable-operator", "negation"])
+        let generator = ScoreHistory.generatorDescription(operators: ["boundary", "negation"], aridCalls: [], excludedDeclarations: [], maxSwitches: 4)
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: there, targets: generator), after: [ScoreHistory.entry(for: here, targets: generator)]) != nil)
+        // collection-method enabled in the config file: another series
+        let more = ScoreHistory.generatorDescription(operators: ["boundary", "negation", "collection-method"], aridCalls: [], excludedDeclarations: [], maxSwitches: 4)
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: there, targets: more), after: [ScoreHistory.entry(for: here, targets: generator)]) == nil)
+        here.scope = "files"
+        there.scope = "files"
+        #expect(ScoreHistory.change(of: ScoreHistory.entry(for: there, targets: generator), after: [ScoreHistory.entry(for: here, targets: generator)]) != nil)
+    }
+
+    @Test func theFileIsAppendedToAndReadBack() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-history-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("sub/history.jsonl")
+        let entry = ScoreHistory.entry(for: Self.report(killed: 6, survived: 4), targets: [])
+        try ScoreHistory.append(entry, to: file)
+        // A last line without its line break (a job cut short while writing), then a line of a later version
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("{\"version\":2}\n{\"broken".utf8))
+        try handle.close()
+        try ScoreHistory.append(entry, to: file)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        #expect(text.split(separator: "\n").count == 4)
+        let read = ScoreHistory.read(text)
+        #expect(read.entries == [entry, entry])
+        #expect(read.unreadable == 2)
+    }
+
+    @Test func theReportsSayTheChange() throws {
+        var report = Self.report(killed: 8, survived: 2)
+        report.scoreChange = ScoreHistory.Change(previous: .init(finishedAt: "2026-11-19T10:00:00Z", commit: "abcdef0123", score: 0.75, mutants: 12),
+                                                 points: 5, mutants: 10, withinSampleNoise: nil)
+        let sentence = "Change since the last comparable run (2026-11-19 at abcdef0, 75.0% of 12 mutants): +5.0 points."
+        #expect(TextReport.render(report).contains(sentence))
+        #expect(MarkdownReport.render(report).contains(sentence))
+        #expect(CommentReport.render(report).contains(sentence))
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: report))) as? [String: Any]
+        #expect((json?["scoreChange"] as? [String: Any])?["points"] as? Double == 5)
+        let plain = try JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: Self.report(killed: 1, survived: 1)))) as? [String: Any]
+        #expect(plain?["scoreChange"] == nil)
+        // Down, and no change
+        report.scoreChange?.points = -2.5
+        #expect(TextReport.render(report).contains("−2.5 points."))
+        report.scoreChange?.points = 0
+        #expect(TextReport.render(report).contains("±0.0 points."))
+    }
+}

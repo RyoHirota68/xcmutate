@@ -107,6 +107,7 @@ profiles:
 | `failUnder` | [`--fail-under`](reports.md#gates-and-exit-codes) | number |
 | `failOnSurvived` | [`--fail-on-survived`](reports.md#gates-and-exit-codes) | `true` / `false` |
 | `baselineReport` | [`--baseline-report`](reports.md#gates-and-exit-codes) | path |
+| `history` | [`--history`](ci.md#the-score-over-time) | path |
 | `stopWhenGateDecided` | [`--stop-when-gate-decided`](reports.md#gates-and-exit-codes) | `true` / `false` |
 | `timeLimit` | [`--time-limit`](#interrupting-and-resuming) | string (`45m`) |
 | `maxMutants` | [`--max-mutants`](ci.md#keeping-a-run-inside-a-time-budget) | number |
@@ -119,7 +120,7 @@ profiles:
 - Values are read with the types of JSON (YAML 1.2): only `true` and `false` are booleans, only decimal numbers are numbers, and anything else without quotes is a string. `yes`, `no`, `on` and `off` are strings, so `failOnSurvived: yes` stops the run (YAML 1.1 would have read it as true); `timeLimit: 3h` is a string, while `timeLimit: 90` is a number and stops the run with a hint to write `"90"`. A key that is there twice, a merge key (`<<`), a number out of range and a tag other than the standard ones stop the run. A key whose children are all commented out (`run:` alone) counts as empty.
 - The run prints which keys came from the file and from where (`settings from xcmutate.yml: scheme=App (config), sharedProcess=auto (profile pr)`), and the JSON report keeps it as `settings` ([reports.md](reports.md#the-json-report)). A value that came from neither the command line nor the file, such as the action's default destination, is printed after `defaults:` and kept apart from the file's values.
 - An unknown key raises a warning (kind `config`); a value of the wrong type, or a profile that does not exist, stops the run with exit code 64. The messages end with a link to this section.
-- The path keys (`packageCache`, `impactMap`, `writeImpactMap`, `baselineReport`, `workDir`) are relative to the directory of the config file, wherever the run is started from, and a leading `~/` is the home directory. (On the command line, paths are relative to the current directory.)
+- The path keys (`packageCache`, `impactMap`, `writeImpactMap`, `baselineReport`, `history`, `workDir`) are relative to the directory of the config file, wherever the run is started from, and a leading `~/` is the home directory. (On the command line, paths are relative to the current directory.)
 - `--no-recheck-survivors`, `--trust-shared-survivors` and `--confirm-kills none`, which make verdicts weaker, cannot be set in the file (`confirmKills: none` stops the run with exit code 64). They can be given on the command line. Neither can `--prepare`, which runs a shell command: a file in the repository cannot make the tool run one ([SECURITY.md](../SECURITY.md)).
 - In the action: `profile: pr`. The action's inputs are options on the command line, so they win over the profile. Its input `destination` works the same way; without it the destination of the file is used (else `platform=macOS`) and not booted by the action, so a file that names a simulator of your Mac needs the runner's simulator in `destination` ([ci.md](ci.md#profiles-and-the-destination)).
 - The tool reads `xcmutate.yml` or `xcmutate.yaml` at the root. `xcmutate.config.json`, the JSON file of versions up to 0.14, is still read, with the same keys; there, keys that start with `_` are explanations and are not read. When more than one of the three is at the root, the tool stops with exit code 64 and names them. With a YAML file and `xcmutate.config.json`, `xcmutate init --force` moves the settings of the JSON file into the YAML file and removes it; with two YAML files, keep one. `--config <path>` reads a path that ends in `.json` as JSON and any other as YAML.
@@ -210,7 +211,7 @@ Execution:
 | `--keep-results` | Keep the `.xcresult` bundle of every mutant |
 | `--no-caffeinate` | Do not keep the Mac awake |
 
-Output and gates are described in [reports.md](reports.md): `--reporter <format>`, `--report <format>:<path>`, `--json-output <path>`, `--progress-file <path>` (the progress of the run, line by line, for a program or a coding agent), `--fail-under <percent>`, `--fail-on-survived` and `--baseline-report <path>`.
+Output and gates are described in [reports.md](reports.md): `--reporter <format>`, `--report <format>:<path>`, `--json-output <path>`, `--progress-file <path>` (the progress of the run, line by line, for a program or a coding agent), `--fail-under <percent>`, `--fail-on-survived` and `--baseline-report <path>`. `--history <file>` keeps one line per run and says how the score changed since the last comparable run ([ci.md](ci.md#the-score-over-time)).
 
 ### Running the tests with swift test
 

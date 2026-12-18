@@ -251,6 +251,42 @@ To tell these cases apart, the tool asks git about the baseline's commit, so the
 
 When no baseline is found, the example workflow prints a warning and gates on every undetected mutant of the changed lines instead.
 
+### The score over time
+
+`--history <file>` appends one line per run to a file (JSON Lines: date, commit, tool version, scope, counts, both scores, and the interval of a sample). The text, Markdown, comment and JSON reports then say how the score changed since the last comparable run in the file:
+
+```
+Change since the last comparable run (2026-12-17 at 0123abc, 78.4% of 512 mutants): +1.6 points.
+```
+
+- A run is compared with the last earlier line that has the same scope (`all` or `files`), the same paths on the command line, the same `--exclude` patterns, the same operators, arid calls, excluded declarations and switches per expression (of the command line and the config file together), and the same `--max-mutants` (as given, whether or not the selection was large enough to be sampled), and that was not cut short. The root counts as a path from the top level of the git repository, so two projects of one repository are two series, and where the checkout lies does not matter.
+- When the earlier run used another version of the tool, the sentence says so: a new version can make or choose other mutants, so part of the change may come from the tool.
+- Keep the file outside the repository (as below, in the runner's temporary directory) or at a path that git ignores. A history file that git sees is an uncommitted change: the reports then say that the run was made with uncommitted changes, and the line that a run cut short by `--time-limit` appends makes `--resume` refuse to continue. The files themselves may differ: a file added under a named directory is a change of the project that the score should show.
+- Runs with `--since` or `--only`, runs that were cut short, runs in which mutants got no verdict (RunnerError, NotActivated: the score is then that of the rest) or in which files or declarations were left out because they could not be mutated or did not compile, and single shards are written to the file but neither compared nor compared with.
+- A report of `merge` with `--history` is compared with the last earlier merge in the file of as many shards with the same operators given on the command line. The shards' reports do not say which paths, exclusions or `--max-mutants` they were started with, so keep one history file for each sharded workflow.
+- When both runs are samples, the sentence adds whether their 95 % intervals overlap. If they overlap, the change may only be the difference between the two samples.
+- Gates do not read the file. It is a record, not a condition.
+- A line that cannot be read (written by a later version, or cut short) is skipped, with a note on standard error.
+
+The file has to survive between runs. On GitHub, a nightly workflow can keep it in a cache whose key changes every run and that restores the latest one:
+
+```yaml
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mutation-history.jsonl
+          key: mutation-history-${{ github.run_id }}
+          restore-keys: mutation-history-
+      - uses: RyoHirota68/xcmutate@<version>   # a release with --history
+        with:
+          scheme: App
+          max-mutants: 300
+          args: |                  # one argument per line
+            --history
+            ${{ runner.temp }}/mutation-history.jsonl
+```
+
+This workflow has not been run on GitHub; the option itself is covered by unit tests and by runs on the fixture app. A cache can be evicted after seven days without use, so a weekly workflow, or one that needs the whole record, should commit the file to a branch of its own instead. The history file is also a config key (`history`).
+
 ### Without the action: plain shell
 
 [`examples/ci.sh`](../examples/ci.sh) is the same sequence for any CI system that gives you a Mac: boot a simulator and name it by id, run the tool with reports written to files, map the exit code. The essentials:

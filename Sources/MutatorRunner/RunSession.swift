@@ -54,6 +54,9 @@ public struct RunConfiguration: Sendable {
     public var fingerprintParts: [String] = []
     /// Files left out of the record fingerprint (output destinations of the reports this tool writes; absolute paths).
     public var fingerprintIgnoredPaths: Set<String> = []
+    /// `--history`: the file, as absolute paths (as given and resolved). The run writes it, so an untracked one is
+    /// left out of the fingerprint that `--resume` compares.
+    public var historyPaths: Set<String> = []
     /// `--shared-process`: run several mutants in one test process where that can be done without changing verdicts.
     public var sharedProcess = false
     /// `--shared-process auto`: decide after the baseline whether shared processes are expected to save time

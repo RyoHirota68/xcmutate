@@ -850,6 +850,9 @@ struct ReportOptions: ParsableArguments {
     @Option(name: [.customLong("baseline-report"), .customLong("baseline")],
 help: "JSON report of an earlier run (for example of the main branch). Exit with status 5 if a mutant is undetected now and was not undetected then: \"no new gaps\".")
     var baselineReport: String?
+
+    @Option(help: "Append one line for this run (commit, date, counts, scores; JSON Lines) to this file, and say in the text, Markdown, comment and JSON reports how the score changed since the last comparable run in it (the same paths, operators and --max-mutants; not --since or --only; not cut short). Keep the file between CI runs (a cache or a branch). Gates do not read it.")
+    var history: String?
 }
 
 /// `run`: the options under the heading "Limits and resuming" of its help.
@@ -1225,6 +1228,7 @@ struct Run: ParsableCommand {
         }
 
         var targetFiles = try files.map { try relativeToRoot($0) }
+        let namedPaths = targetFiles.sorted()
         if targetFiles.isEmpty, !only.isEmpty {
             // The keys passed to --only start with the file path, so only those files are targeted (skipping analysis of all files)
             let fromKeys = Set(only.compactMap { $0.components(separatedBy: "::").first })
@@ -1417,7 +1421,9 @@ struct Run: ParsableCommand {
         config.workers = workers ?? destination.count
         config.initialWarnings = initialWarnings
         config.excluded = excluded
-        config.fingerprintIgnoredPaths = Set(outputs.compactMap { $0.path }.flatMap { [$0.standardizedFileURL.path, Paths.canonical($0)] })
+        let historyURL = reports.history.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL }
+        config.historyPaths = Set(historyURL.map { [$0.path, Paths.canonical($0)] } ?? [])
+        config.fingerprintIgnoredPaths = Set(outputs.compactMap { $0.path }.flatMap { [$0.standardizedFileURL.path, Paths.canonical($0)] }).union(config.historyPaths)
         config.fingerprintParts = ["since=\(since ?? "")", "files=\(targetFiles.joined(separator: ","))", "maxRebuilds=\(maxRebuilds)", "shard=\(limits.shard ?? "")"]
 
         let (gate, earlierCommit) = try Self.gate(failUnder: failUnder, failOnSurvived: failOnSurvived, baselineReport: baselineReport, cwd: cwd)
@@ -1443,7 +1449,15 @@ struct Run: ParsableCommand {
             throw ExitCode(error.isBaselineFailure ? ExitCodes.baselineFailed : ExitCodes.infrastructure)
         }
 
-        try Self.finish(runReport, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL)
+        try Self.finish(runReport, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL,
+                        history: historyURL,
+                        historyTargets: Self.rootWithinRepository(rootURL) + namedPaths + (packageDirectory.map { ["--package " + $0] } ?? [])
+                            + ((mutatorConfig.exclude ?? []) + exclude).map { "--exclude " + $0 }
+                            + (maxMutants.map { ["--max-mutants \($0)"] } ?? [])
+                            + ScoreHistory.generatorDescription(operators: config.generatorOptions.operators.map(\.rawValue),
+                                                                aridCalls: config.generatorOptions.aridCallPatterns,
+                                                                excludedDeclarations: config.generatorOptions.excludedDeclarationPatterns,
+                                                                maxSwitches: config.generatorOptions.maxSwitchesPerExpression))
     }
 }
 
@@ -1503,8 +1517,41 @@ extension Run {
     }
 
     /// Writes the reports and ends with the exit code of the gates: the end of `run` and of `merge`.
-    static func finish(_ runReport: RunReport, outputs: [(format: String, path: URL?)], gate: Gate, earlierCommit: String?, rootURL: URL) throws {
+    /// `--history`: which project of the repository the root is, as `root <path from the top level>` ("." for the top
+    /// level itself); nothing outside a git repository.
+    static func rootWithinRepository(_ root: URL) -> [String] {
+        guard let top = try? GitDiff.git(["rev-parse", "--show-toplevel"], cwd: root.path).trimmingCharacters(in: .whitespacesAndNewlines), !top.isEmpty else { return [] }
+        let topPath = URL(fileURLWithPath: top).resolvingSymlinksInPath().path
+        let rootPath = root.resolvingSymlinksInPath().path
+        guard rootPath.hasPrefix(topPath) else { return [] }
+        let relative = String(rootPath.dropFirst(topPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return ["root " + (relative.isEmpty ? "." : relative)]
+    }
+
+    static func finish(_ runReport: RunReport, outputs: [(format: String, path: URL?)], gate: Gate, earlierCommit: String?, rootURL: URL,
+                       history: URL? = nil, historyTargets: [String]? = nil) throws {
         var gate = gate
+        var runReport = runReport
+        // --history: the change since the last comparable run goes into the reports; this run's line is appended
+        // after them, before the gates decide the exit code
+        if let history {
+            var text = ""
+            if FileManager.default.fileExists(atPath: history.path) {
+                do { text = String(decoding: try Data(contentsOf: history), as: UTF8.self) }
+                catch { FileHandle.standardError.write(Data("\(ToolInfo.name): --history: \(history.path) could not be read (\(error.localizedDescription)); the change since an earlier run is not shown\n".utf8)) }
+            }
+            let entries = ScoreHistory.read(text)
+            if entries.unreadable > 0 {
+                FileHandle.standardError.write(Data("\(ToolInfo.name): --history: \(entries.unreadable) lines of \(history.path) could not be read and were skipped\n".utf8))
+            }
+            runReport.scoreChange = ScoreHistory.change(of: ScoreHistory.entry(for: runReport, targets: historyTargets), after: entries.entries)
+        }
+        defer {
+            if let history {
+                do { try ScoreHistory.append(ScoreHistory.entry(for: runReport, targets: historyTargets), to: history) }
+                catch { FileHandle.standardError.write(Data("\(ToolInfo.name): --history: could not append to \(history.path): \(error)\n".utf8)) }
+            }
+        }
         // Reports (several formats can be output at once)
         let stdoutTaken = outputs.contains { $0.path == nil && $0.format != "text" }
         var written: [String] = []
@@ -1630,6 +1677,9 @@ struct Merge: ParsableCommand {
     @Option(help: "The root of the run, for --baseline-report (git is asked there whether a file existed at the earlier report's commit). Default: the root that the reports name.")
     var root: String?
 
+    @Option(help: "Append one line for this run (commit, date, counts, scores; JSON Lines) to this file, and say in the text, Markdown, comment and JSON reports how the score changed since the last comparable run in it (the same paths, operators and --max-mutants; not --since or --only; not cut short). Keep the file between CI runs (a cache or a branch). Gates do not read it.")
+    var history: String?
+
     func validate() throws {
         if reports.isEmpty { throw ValidationError("Give the JSON reports of the shards.") }
         if let failUnder, !(0...100).contains(failUnder) { throw ValidationError("--fail-under takes a percentage between 0 and 100.") }
@@ -1661,7 +1711,10 @@ struct Merge: ParsableCommand {
         let outputs = try Run.reportOutputs(reporter: reporter, report: report, jsonOutput: nil, workURL: cwd, cwd: cwd)
         let (gate, earlierCommit) = try Run.gate(failUnder: failUnder, failOnSurvived: failOnSurvived, baselineReport: baselineReport, cwd: cwd)
         let rootURL = root.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL } ?? URL(fileURLWithPath: merged.root)
-        try Run.finish(merged, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL)
+        try Run.finish(merged, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL,
+                       history: history.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL },
+                       // The shards do not say which paths they were given: merges are compared with merges of as many shards
+                       historyTargets: ["merge of \(merged.mergedShards ?? reports.count) shards"] + (merged.sampling.map { ["--max-mutants \($0.limit)"] } ?? []))
     }
 }
 

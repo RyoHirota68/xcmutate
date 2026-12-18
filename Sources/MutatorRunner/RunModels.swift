@@ -433,6 +433,8 @@ public struct RunReport: Codable, Sendable {
     /// What `show` and `run --only` need to find this run's mutants again and to build and test as it did. Absent in
     /// reports of earlier versions, and in a merged report whose shards were started with different arguments.
     public var reproduction: Reproduction?
+    /// `--history`: the change of the score since the last comparable run in the history file. Absent otherwise.
+    public var scoreChange: ScoreHistory.Change?
     /// `--max-mutants`: present when fewer mutants were examined than the selection holds.
     public var sampling: Sampling?
     /// `--shard k/n`: this run's share of the mutants. Absent in a run without it and in a merged report.
