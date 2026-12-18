@@ -107,9 +107,10 @@ struct FixtureExpectationTests {
         var nextID = 0
         // run と同じく、モジュールの全ファイルから演算子の宣言を集める
         let allFiles = try swiftFiles(under: expected.sourceRoots)
-        let operatorDeclarations = OperatorDeclarations.extract(from: try allFiles.map {
-            try String(contentsOf: fixtureRoot.appendingPathComponent($0), encoding: .utf8)
-        })
+        let allSources = try allFiles.map { try String(contentsOf: fixtureRoot.appendingPathComponent($0), encoding: .utf8) }
+        let operatorDeclarations = OperatorDeclarations.extract(from: allSources)
+        // As in `run`: functions that do not return, result builders and members named as the methods of collection-method
+        let projectDeclarations = ProjectDeclarations.scan(sources: allSources, memberNames: true)
         for file in allFiles {
             let source = try String(contentsOf: fixtureRoot.appendingPathComponent(file), encoding: .utf8)
             let markers = markers(in: source)
@@ -120,6 +121,7 @@ struct FixtureExpectationTests {
             var options = try MutatorConfig.load(fixtureRoot.appendingPathComponent(MutatorConfig.defaultName))
                 .generatorOptions(extraArid: [], extraDisabled: [], maxSwitches: nil)
             options.extraOperatorDeclarations = operatorDeclarations
+            projectDeclarations.apply(to: &options)
             // The fixture is run on an iOS simulator; `run` leaves out the branches of `#if` that are not compiled there
             options.targetPlatform = TargetPlatform(os: "iOS", isSimulator: true)
             let result = FileProcessor(options: options).process(source: source, file: file, firstID: nextID)
