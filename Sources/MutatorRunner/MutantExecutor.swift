@@ -880,7 +880,16 @@ final class MutantExecutor: @unchecked Sendable {
             var rest = provisional
             while !rest.isEmpty, !InterruptState.isInterrupted, !droppedWorkers.contains(worker.index) {
                 let item = rest.removeFirst()
+                let firstRunBefore = locked { firstRunMade.contains(item.mutant.id) }
                 try runAlone(item.mutant, note: item.note, worker: worker, provisional: false, paused: false)
+                // The suites run first passed: the mutant was put back to run against all tests, which nothing else
+                // takes from the queue now
+                let sentOn = locked { () -> (mutant: Mutant, note: String?)? in
+                    guard !firstRunBefore, firstRunMade.contains(item.mutant.id), results[item.mutant.id] == nil,
+                          let index = aloneQueue.firstIndex(where: { $0.mutant.id == item.mutant.id }) else { return nil }
+                    return aloneQueue.remove(at: index)
+                }
+                if let sentOn { rest.insert(sentOn, at: 0) }
             }
         }
         // Whatever was handed back when the last worker was dropped is in the queues
