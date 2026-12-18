@@ -290,8 +290,6 @@ public final class RunSession {
             try? fm.removeItem(at: dir)
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        // A simulator that is not booted is booted and shut down by xcodebuild for every test run. Only warn; never boot it here.
-        if let message = SimulatorCheck.warning(forDestination: config.xcode.destination, source: Self.source(of: "destination", settings: config.settings)) { progress(message) }
 
         // 1. Generation (only reads the sources in the user's working tree; does not rewrite them)
         var start = Date()
@@ -510,6 +508,14 @@ public final class RunSession {
             record(mutant, .compileError, detail: detail)
             try journal.record(compileError: mutant.key, detail: detail)
         }
+        // A simulator that is not booted is booted and shut down by xcodebuild for every test run: a destination that
+        // is shut down is booted once, while the build runs, and shut down again when the run ends (also after an
+        // interrupt or a failure). One that is booted is left as it is.
+        let destinationBoot = DestinationBoot()
+        defer { destinationBoot.restore() }
+        if config.xcode.runner == .xcodebuild {
+            destinationBoot.start(destinations: [config.xcode.destination] + config.additionalDestinations)
+        }
         var xctestrun: URL?
         var otherXctestruns: [URL] = []
         let firstBuildStart = Date()
@@ -657,6 +663,11 @@ public final class RunSession {
         if configurations.count > 1, !config.xcode.extraTestArguments.contains("-only-test-configuration") {
             progress("note: the test plan has \(configurations.count) configurations (\(configurations.joined(separator: ", "))); every mutant runs the tests once per configuration. If the code under test does not depend on them, --only-test-configuration <name> cuts the time per mutant accordingly")
         }
+
+        for message in destinationBoot.wait(source: Self.source(of: "destination", settings: config.settings), githubActions: DestinationAdvice.onGitHubActions) {
+            progress(message)
+        }
+        try stopIfInterrupted()
 
         // 4. Baseline: all tests must pass with all mutants off. The reached switches are recorded at the same time
         // --confirm-kills restore: the copy of the destination that later replaces the runs without mutants, taken

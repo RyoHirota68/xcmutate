@@ -415,7 +415,7 @@ This was checked on 2026-12-02 in [xcmutate-action-test](https://github.com/RyoH
 
 ### Practical notes
 
-- **One booted simulator, named by id.** A simulator that `xcodebuild` has to boot is shut down after every invocation, which multiplies the time per mutant. The action boots it; in plain shell, `xcrun simctl boot` and `bootstatus -b` first.
+- **One booted simulator, named by id.** A simulator that `xcodebuild` has to boot is shut down after every invocation, which multiplies the time per mutant. The action boots it; in plain shell, `xcrun simctl boot` and `bootstatus -b` first. (`run` boots a destination that is shut down by itself, but granting permissions, below, needs the simulator booted.)
 - **Grant the app's permissions on the simulator first.** A runner's simulator is new: the first use of the camera, of notifications or of the location shows a system dialog over the app, the tests hang behind the dialog regardless of the mutant, and the tool drops the destination after a few mutants (the report then says that mutants could not be run, and the exit code is 7). With the action: the input `simulator-permissions`, one `<service> <bundle id>` per line (`camera com.example.App`). In plain shell: `xcrun simctl privacy <UDID> grant camera com.example.App` after booting.
 - Projects that generate their Xcode project need `--prepare 'xcodegen generate'` (or the equivalent); the command runs in the work copy. With the action, pass it through `args` (`--prepare` on one line, the command on the next).
 - Files that git ignores are not in the work copy. Create them in `--prepare` ([usage.md](usage.md#when-the-build-cannot-find-a-file)).

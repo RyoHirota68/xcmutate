@@ -105,10 +105,9 @@ All options can also be given on the command line. For a Swift package, in the p
 xcmutate run --package . --scheme <scheme> --destination 'platform=macOS'
 ```
 
-For an app on an iOS simulator, boot the simulator first and leave it running; otherwise every mutant boots it again, which is several times slower. `--since origin/main` mutates only the lines you changed:
+For an app on an iOS simulator, name the simulator. When it is shut down, the run boots it once and shuts it down again at the end; otherwise `xcodebuild` would boot it for every mutant, which is several times slower. `--since origin/main` mutates only the lines you changed:
 
 ```bash
-xcrun simctl boot "iPhone 17 Pro"
 xcmutate run --since origin/main --workspace App.xcworkspace --scheme App \
   --destination 'platform=iOS Simulator,name=iPhone 17 Pro' --only-testing AppTests
 ```

@@ -339,11 +339,10 @@ To find the names for these options, list the schemes and targets of the workspa
 xcodebuild -list -workspace App.xcworkspace
 ```
 
-Second, name a booted simulator. The tool does not choose or boot a simulator for you. Name it by its device name (add `,OS=<version>` when several runtimes have a device of that name):
+Second, name a simulator. The tool does not choose a simulator for you. Name it by its device name (add `,OS=<version>` when several runtimes have a device of that name):
 
 ```bash
 xcrun simctl list devices available   # the simulators of this Mac
-xcrun simctl boot "iPhone 17 Pro"     # boot it and leave it running
 
 xcmutate run --since origin/main \
   --workspace App.xcworkspace --scheme App \
@@ -353,7 +352,7 @@ xcmutate run --since origin/main \
 
 For an app that you will run often, `xcmutate init --destination 'platform=iOS Simulator,name=iPhone 17 Pro'` tries the faster modes and writes these options into `xcmutate.yml`; then `xcmutate run --profile pr` is the whole command ([usage.md](usage.md#init)).
 
-If the simulator is not running, `xcodebuild` boots it for every mutant and shuts it down again. That makes a run several times slower (about 26 s instead of 5 s per mutant in one measurement).
+If the simulator is shut down, `run` boots it once, while the build runs, and shuts it down again when the run ends. Without that, `xcodebuild` would boot it for every mutant and shut it down again, which makes a run several times slower (about 26 s instead of 5 s per mutant in one measurement). A simulator that you boot yourself (`xcrun simctl boot "iPhone 17 Pro"`) stays booted after the run.
 
 Third, leave UI tests out. UI test targets are not supported. `--only-testing AppTests` (your unit-test target) keeps them out of the run.
 
