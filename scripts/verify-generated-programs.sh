@@ -1,7 +1,9 @@
 #!/bin/bash
 # Generates Swift programs from a grammar (scripts/fuzz/gen.py), instruments them and compares runs:
-#   P4  with all mutants off, the instrumented program prints what the original prints;
-#   P5  with one mutant on, it prints what the program with that one change written into the source prints.
+#   P4  with all mutants off, the instrumented program prints what the original prints, also while it records
+#       infection (it then computes the mutated values of the observed switches as well);
+#   P5  with one mutant on, it prints what the program with that one change written into the source prints, and a
+#       mutant recorded as never infected prints what the original prints.
 # Every operator is enabled. Needs python3 and swiftc; no simulator, no xcodebuild.
 #
 #   scripts/verify-generated-programs.sh             # seeds 2000 to 2029 (about 5 minutes with 3 jobs)
@@ -22,7 +24,7 @@ OUT="$PWD/.build/generated-programs"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 # The names of the helper's variables must not reach the programs from the environment of the caller
-env -u XCMUTATE_ACTIVE -u XCMUTATE_TRACE python3 scripts/fuzz/exec_check.py "$BIN" scripts/fuzz/gen.py "$OUT" "$FROM" "$TO" \
+env -u XCMUTATE_ACTIVE -u XCMUTATE_TRACE -u XCMUTATE_INFECTION python3 scripts/fuzz/exec_check.py "$BIN" scripts/fuzz/gen.py "$OUT" "$FROM" "$TO" \
   --p5-every 2 --p5-max 20 --reached-only --jobs "$JOBS" >/dev/null || { echo "the check did not run to its end"; exit 1; }
 python3 - "$OUT/results.jsonl" <<'PY'
 import collections, json, sys
@@ -42,13 +44,18 @@ for line in open(sys.argv[1], encoding="utf-8"):
         problems.append(f"seed {result['seed']}: {status}: {result.get('errors') or result.get('stderr', '')[:300]} {(result.get('suspects') or [])[:3]}")
         continue
     if result.get("P4") != "ok":
-        problems.append(f"seed {result['seed']}: P4: the instrumented program behaves differently with all mutants off {result.get('p4_diff')}")
+        problems.append(f"seed {result['seed']}: P4: the instrumented program behaves differently with all mutants off (plain, recording infection) {result.get('p4_diff')}")
+    counts["mutants whose infection was recorded"] += result.get("observed", 0)
+    counts["of them never infected"] += result.get("not_infected", 0)
     p5 = result.get("P5")
     if p5:
         counts["mutants compared with the rewritten source"] += p5["checked"]
         counts["of them with another output than the original"] += p5["killed"]
+        counts["of them recorded as never infected"] += p5.get("not_infected", 0)
         for failure in p5["fail"]:
             problems.append(f"seed {result['seed']}: P5: switch and rewritten source differ: {failure}")
+        for failure in p5.get("infection_fail", []):
+            problems.append(f"seed {result['seed']}: recorded as never infected, but the rewritten source gives another output: {failure}")
 for name, value in counts.items():
     print(f"{name}: {value}")
 if counts["programs"] == 0:

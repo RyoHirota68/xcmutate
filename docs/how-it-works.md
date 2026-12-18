@@ -56,6 +56,20 @@ Design points, each of which answers a failure seen in practice:
 
 To switch a mutant on for the tests, `run` puts `TEST_RUNNER_XCMUTATE_ACTIVE=<id>` into the environment of `xcodebuild`. `xcodebuild` strips the `TEST_RUNNER_` prefix and passes the variable to the test process, which for app-hosted unit tests is the host app on the simulator.
 
+### Infection after the verdicts
+
+For an expression mutant whose mutated version can be computed once more without effects (names, member accesses, literals, comparisons, `&&`, `||`, `!`, `?.`, `min` / `max`; no other call, subscript, `!` unwrapping, `try`, `await`, arithmetic or closure, and nothing that the original may skip: not `&&` ↔ `||`), the original side of the switch also hands the mutated version to the helper:
+
+```swift
+if (__xcmutate.isOn(1) ? (a >= b) : __xcmutate.observe(a > b, 1, a >= b)) {
+```
+
+`observe` is one generic function; it returns the original value. Only when `XCMUTATE_INFECTION_<token>` names a file does it compute the mutated version (an autoclosure) and append to the file whether the two values differ, until they have differed once. Values are compared exactly, not with `==`: `Bool`, integers, floating point by bit pattern, `String` by its UTF-8 bytes, optionals of these; a value of another type marks the mutant as unknown. The record is opened for each line and closed again, so the test process holds no descriptor for it.
+
+`run` sets that variable for one run alone: after every verdict and the final baseline, the tests that reach the observed Survived run once more with every mutant off. A run with the mutant on does what a run without mutants does up to the first evaluation in which the values differ, so "never different" holds for the mutant's run as well: the tests reached the code but never with an input for which the change matters. The reports use this to tell a missing input from a missing assertion ([reports.md](reports.md#why-a-mutant-survived)).
+
+Nothing that decides a verdict depends on it: the baseline, the time limits, the selection of tests and every run of a mutant are made without the comparison. If the build fails where a comparison may be the cause (in the copy of a mutated version, in the branch of an observed mutant, or on the lines or in the declarations of observed mutants), those mutants are built again without it before any of them is taken for a mutant that does not compile, at most twice before all comparisons are left out. A file with the comparisons that does not pass the static check is embedded without them. If the run after the verdicts does not pass, the survivors carry no `infection`. The warning `infectionCheckDropped` names each case.
+
 ## Self-checks
 
 A mutation testing tool can fail silently. Muter's issue tracker had reports of runs in which no mutant was applied and every mutant was reported as survived (issues #307 and #321, read on 2026-11-20 at Muter commit `5c85409`; Muter itself was not run to confirm them). The notes of Muter's release 17 (2026-11-25) say that this is fixed: mutants are now inserted after a file is parsed again and in nested blocks, and they turn on in iOS Simulator test hosts (#319, #303); both issues were closed on 2026-11-26. A failure of this kind gives a report that looks like any other. The checks below exist so that this tool reports a problem with itself instead of a wrong result. [verification.md](verification.md) says how the tool as a whole is checked.

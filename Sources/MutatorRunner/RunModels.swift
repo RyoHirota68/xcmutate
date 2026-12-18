@@ -93,6 +93,17 @@ public struct MutantResult: Codable, Sendable {
     /// the compiler reported an error in the declaration that is not on a mutated line. Such a mutant may well
     /// compile on its own; it was not examined.
     public var collateral: Bool?
+    /// Survived only: whether the mutated expression ever had a different value from the original one while the tests
+    /// ran (`InfectionObservation`). `notInfected`: the tests reach it, but never with an input for which the change
+    /// matters. `infected`: the value changed and no test failed, so nothing checks what depends on it. Absent when
+    /// it is not known (a statement, an expression with calls or other effects, a value that cannot be compared exactly, or
+    /// `--no-record-infection`).
+    public var infection: Infection?
+
+    public enum Infection: String, Codable, Sendable {
+        case infected
+        case notInfected
+    }
 
     /// Start of the `detail` of a CompileError that removed a whole declaration (`RunSession.analyzeCompileErrors`).
     public static let collateralDetailPrefix = "excluded with the other mutants of "

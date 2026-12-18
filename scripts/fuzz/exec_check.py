@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Checks, on generated programs, P4 (with all mutants off the instrumented program behaves as the original) and
-P5 (with one mutant on it behaves as the program with that one change written into the source).
+"""Checks, on generated programs, P4 (with all mutants off the instrumented program behaves as the original, also while
+it records infection) and P5 (with one mutant on it behaves as the program with that one change written into the
+source; a mutant that the run with all mutants off recorded as never infected gives the original output).
 usage: python3 exec_check.py <tool> <gen.py> <outdir> <seed_from> <seed_to> [--p5-every N] [--p5-max K] [--jobs 3] [--default-ops]
 Results: <outdir>/results.jsonl (one line per program)."""
 import sys, os, json, subprocess, time, re, random, shutil, argparse
@@ -46,7 +47,7 @@ def check(seed):
     src = open(main, 'rb').read()
     rc, so, se = compile_(main, os.path.join(d, 'orig'))
     if rc != 0: res['status'] = 'gen-invalid'; res['errors'] = errs(se)[:5]; return res
-    rc, so, se = run([A.tool, 'instrument', '--root', d, '--output-dir', os.path.join(d, 'inst'), '--manifest', os.path.join(d, 'm.json')] + ENABLE + ['main.swift'], cwd=d)
+    rc, so, se = run([A.tool, 'instrument', '--record-infection', '--root', d, '--output-dir', os.path.join(d, 'inst'), '--manifest', os.path.join(d, 'm.json')] + ENABLE + ['main.swift'], cwd=d)
     res['instrument_rc'] = rc
     if rc != 0: res['status'] = 'instrument-fail'; res['stderr'] = se[-800:]; return res
     muts = json.load(open(os.path.join(d, 'm.json')))['files'][0]['mutants']
@@ -64,9 +65,21 @@ def check(seed):
         return res
     o = execute(os.path.join(d, 'orig')); n = execute(os.path.join(d, 'instexe'))
     res['orig_rc'] = o[0]
-    res['P4'] = 'ok' if o == n else 'fail'
+    # While the infection is recorded, the mutated values are computed too and must change nothing
+    inf = os.path.join(d, 'infection.txt')
+    open(inf, 'w').close()  # the run creates the record; the helper only appends to it
+    ni = execute(os.path.join(d, 'instexe'), {'XCMUTATE_INFECTION': inf})
+    res['P4'] = 'ok' if o == n and o == ni else 'fail'
     res['status'] = 'ok'
-    if o != n: res['p4_diff'] = [o[0], n[0]]; return res
+    if o != n or o != ni: res['p4_diff'] = [o[0], n[0], ni[0]]; return res
+    kinds = {}
+    if os.path.exists(inf):
+        for l in open(inf):
+            k, _, i = l.strip().partition(' ')
+            kinds.setdefault(int(i), set()).add(k)
+    not_infected = {i for i, k in kinds.items() if 'S' in k and 'I' not in k and 'U' not in k}
+    res['observed'] = len([i for i, k in kinds.items() if 'S' in k or 'I' in k])
+    res['not_infected'] = len(not_infected)
     if seed % A.p5_every != 0: os.remove(os.path.join(d, 'orig')); os.remove(os.path.join(d, 'instexe')); return res
     # Prefer the switches that the run with all mutants off evaluated (the mutants that are reached)
     tr = os.path.join(d, 'trace.txt')
@@ -78,7 +91,7 @@ def check(seed):
     res['reached'] = len(reached)
     rnd = random.Random(seed); pool = [m for m in muts if m['id'] in reached] if A.reached_only else muts
     sel = pool if len(pool) <= A.p5_max else rnd.sample(pool, A.p5_max)
-    p5 = {'checked': 0, 'fail': [], 'naive_compile_fail': [], 'killed': 0, 'timeout': 0}
+    p5 = {'checked': 0, 'fail': [], 'naive_compile_fail': [], 'killed': 0, 'timeout': 0, 'not_infected': 0, 'infection_fail': []}
     for m in sel:
         ns = os.path.join(d, 'n%d.swift' % m['id']); ne = os.path.join(d, 'n%d' % m['id'])
         open(ns, 'wb').write(naive(src, m))
@@ -89,6 +102,10 @@ def check(seed):
         p5['checked'] += 1
         if x != o: p5['killed'] += 1
         if x[0] == 'timeout': p5['timeout'] += 1
+        if m['id'] in not_infected:
+            # Never a different value with all mutants off: the program with the change must behave as the original
+            p5['not_infected'] += 1
+            if x != o: p5['infection_fail'].append([m['id'], m['operator'], m['start']['line'], m['original'][:60], m['mutatedExpression'][:80]])
         if x != y: p5['fail'].append([m['id'], m['operator'], m['start']['line'], m['original'][:60], m['mutatedExpression'][:80], x[0], y[0]])
         else: os.remove(ns)
         os.remove(ne)

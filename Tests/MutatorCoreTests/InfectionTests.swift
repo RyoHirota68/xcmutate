@@ -1,0 +1,204 @@
+import Foundation
+@testable import MutatorCore
+@testable import MutatorRunner
+import Testing
+
+/// Infection: a run without mutants compares the mutated value with the original one where that cannot change the program.
+@Suite(.serialized) struct InfectionTests {
+    static let allOperators = GeneratorOptions(operators: Set(MutationOperator.allCases))
+
+    func mutants(_ source: String) -> [Mutant] {
+        process(source, options: Self.allOperators).mutants
+    }
+
+    func mode(_ source: String, _ op: MutationOperator, original: String? = nil) throws -> InfectionObservation.Mode? {
+        let mutant = try #require(mutants(source).first { $0.operator == op && (original == nil || $0.original == original) })
+        return InfectionObservation.mode(for: mutant)
+    }
+
+    @Test func onlyExpressionsWithoutEffectsAreCompared() throws {
+        #expect(try mode("func f(_ a: Int, _ b: Int) -> Bool { a < b }\n", .boundary) == .compared)
+        #expect(try mode("struct S { var n = 0; var limit = 3; func f() -> Bool { self.n >= limit } }\n", .boundary) == .compared)
+        #expect(try mode("func f(_ a: Int?) -> Bool { a?.signum() == nil || a! > 2 }\n", .boundary) == nil)
+        #expect(try mode("func f(_ a: [Int]) -> Bool { a[0] > 2 }\n", .boundary) == nil)
+        #expect(try mode("func g() -> Int { 1 }\nfunc f() -> Bool { g() > 2 }\n", .boundary) == nil)
+        #expect(try mode("func f(_ a: Int, _ b: Int) -> Bool { a + 1 > b }\n", .boundary) == nil)
+        #expect(try mode("func f(_ a: Int, _ b: Int) -> Int { min(a, b) }\n", .minMax) == .compared)
+        // `&&` -> `||` and the removal of a left operand evaluate what the original may skip (`label.isHidden` with
+        // `label: UILabel!` that is nil); a constant or the left operand that is kept do not
+        let guarded = "func f(_ a: Int?, _ b: Bool) -> Bool { a != nil && b }\n"
+        #expect(try mode(guarded, .logicalConnector) == nil)
+        let removals = mutants(guarded).filter { $0.operator == .operandRemoval }
+        #expect(!removals.isEmpty)
+        for removal in removals {
+            let left = removal.mutatedExpression == "a != nil"
+            let constant = ["true", "false"].contains(removal.mutatedExpression)
+            #expect(InfectionObservation.mode(for: removal) == (left || constant ? .compared : nil), "\(removal.mutatedExpression)")
+        }
+        // The value always changes: no comparison needed
+        #expect(try mode("func f(_ a: Int, _ b: Int) -> Bool { a == b }\n", .equalityFlip) == .always)
+        #expect(try mode("func f(_ a: Bool) -> Bool { !a }\n", .negationRemoval) == .always)
+        // An operation that the original does not perform may trap
+        #expect(try mode("func f(_ a: Int, _ b: Int) -> Int { a + b }\n", .arithmetic) == nil)
+        // In an initializer, `self` may not be captured yet
+        #expect(try mode("struct S { var a: Int; var b: Int; init(a: Int) { self.a = a; if a > 2 { b = 1 } else { b = 0 } } }\n", .boundary) == nil)
+        // `try` and `await` cannot move into an argument of the comparing call
+        #expect(InfectionObservation.containsSuspension("try g() && b"))
+        #expect(InfectionObservation.containsSuspension("await g()"))
+        #expect(!InfectionObservation.containsSuspension("a && b"))
+        // A kept operand is the left one by syntax, not by text: `isValid` is no prefix of `isValidating && isValid`
+        #expect(InfectionObservation.leftOperand(of: "isValidating && isValid") == "isValidating")
+        #expect(InfectionObservation.leftOperand(of: "a && b || c") == nil)
+        #expect(InfectionObservation.isConstant("true") && InfectionObservation.isConstant("-1") && InfectionObservation.isConstant("nil"))
+        #expect(!InfectionObservation.isConstant("a") && !InfectionObservation.isConstant("\"\\(a)\""))
+        // The kept left operand is read after the right one ran: not when the right one may change it
+        let effect = "final class C { var loaded = false; func load() -> Bool { loaded = true; return true }; func f() -> Bool { !loaded && load() } }\n"
+        #expect(mutants(effect).filter { $0.operator == .operandRemoval }.allSatisfy { InfectionObservation.mode(for: $0) != .compared || InfectionObservation.isConstant($0.mutatedExpression) })
+        // collection-method: another property is read without effects; a removed call leaves an original with a call
+        let methods = process("func f(_ xs: [Int]) -> (Int?, ArraySlice<Int>) { (xs.first, xs.dropFirst()) }\n", options: GeneratorOptions(operators: [.collectionMethod])).mutants
+        let swap = try #require(methods.first { $0.originalExpression == "xs.first" })
+        #expect(InfectionObservation.mode(for: swap) == .compared)
+        #expect(methods.filter { $0.originalExpression.contains("dropFirst") }.allSatisfy { InfectionObservation.mode(for: $0) == nil })
+        // Interpolation and closures run code
+        #expect(!InfectionObservation.isInert("\"\\(a)\" == b"))
+        #expect(!InfectionObservation.isInert("{ a }() == b"))
+        #expect(InfectionObservation.isInert("(a?.b == nil) || !c && Swift.max(d, -1) >= 2"))
+    }
+
+    @Test func theOriginalSideComparesOnlyTheObservedMutants() throws {
+        let source = "func f(_ a: Int, _ b: Int) -> Bool { a < b }\n"
+        let ms = mutants(source)
+        let boundary = try #require(ms.first { $0.operator == .boundary })
+        let (text, branches) = Instrumenter.instrumentWithBranches(source: source, mutants: ms, observing: [boundary.id])
+        #expect(text.contains("(__xcmutate.isOn(\(boundary.id)) ? (a <= b) : __xcmutate.observe(a < b, \(boundary.id), a <= b))"))
+        let verification = InstrumentationVerifier.verify(original: source, instrumented: text, mutants: ms)
+        #expect(verification.isValid, "\(verification.problems)")
+        // The branches still point at the mutated versions inside the switch, not at the copy for the comparison
+        let bytes = Array(text.utf8)
+        for m in ms {
+            let range = try #require(branches[m.id])
+            #expect(String(decoding: bytes[range.start..<range.end], as: UTF8.self) == m.mutatedExpression)
+            #expect(text.utf8.count > range.end)
+        }
+        let plain = Instrumenter.instrument(source: source, mutants: ms)
+        #expect(!plain.contains("observe(("))
+    }
+
+    @Test func aFileThatTheComparisonsNestTooDeeplyIsEmbeddedWithoutThem() {
+        // The parser has a limit on nesting (lower in debug builds); every expression that embeds without the
+        // comparisons also embeds with them, without them if need be
+        var expression = "flag"
+        for depth in 1...14 {
+            expression = "(n > \(depth) && \(expression))"
+            let source = "func f(_ n: Int, _ flag: Bool) -> Bool { \(expression) }\n"
+            let plain = FileProcessor(options: Self.allOperators).process(source: source, file: "F.swift", firstID: 0)
+            guard plain.verification.isValid else { break }
+            let observed = FileProcessor(options: Self.allOperators, observeInfection: true).process(source: source, file: "F.swift", firstID: 0)
+            #expect(observed.verification.isValid, "depth \(depth)")
+        }
+    }
+
+    @Test func theRecordSaysWhichComparisonsFinished() {
+        let record = InfectionRecord.parse("E 1\nS 1\nE 2\nI 2\nE 3\nE 4\nS 4\nI 4\nE 5\nS 5\nU 5\nE 6\nU 6\nnoise\n")
+        #expect(record.observed == [1, 2, 4])
+        #expect(record.infected == [2, 4])
+    }
+
+    @Test(.enabled(if: swiftcAvailable), .timeLimit(.minutes(5)))
+    func aProgramRecordsInfectionWithoutChangingWhatItDoes() throws {
+        let program = """
+        struct Box: Equatable { var size: Int }
+        final class Shelf {
+            var limit = 3
+            var strict = false
+            func fits(_ box: Box) -> Bool { box.size <= limit && !strict }
+            func biggest(_ a: Int, _ b: Int) -> Int { max(a, b) }
+            func floor(_ x: Double) -> Double { max(0.0, x) }
+            func label(_ box: Box) -> Box { box.size > 9 ? Box(size: 9) : box }
+        }
+        let shelf = Shelf()
+        print(shelf.fits(Box(size: 2)), shelf.fits(Box(size: 3)), shelf.biggest(4, 4), shelf.label(Box(size: 1)).size, shelf.floor(-0.0).sign == .minus)
+
+        """
+        try withTemporaryDirectory { directory in
+            let result = FileProcessor(options: Self.allOperators, observeInfection: true).process(source: program, file: "main.swift", firstID: 0)
+            #expect(result.verification.isValid, "\(result.verification.problems)")
+            let build = try compileSwift(result.instrumented, in: directory, name: "observed")
+            try #require(build.status == 0, "\(build.output)")
+            let record = directory.appendingPathComponent("infection").path
+            // The run creates the record; the helper only appends to it
+            FileManager.default.createFile(atPath: record, contents: nil)
+            let plain = try #require(runProcess(build.executable, [], environment: [:])).output
+            let observed = try #require(runProcess(build.executable, [], environment: [Instrumenter.infectionEnvironmentVariable: record])).output
+            #expect(plain == "true true 4 1 true\n")
+            #expect(observed == plain)
+            let infection = InfectionRecord.parse(try String(contentsOfFile: record, encoding: .utf8))
+            func id(_ op: MutationOperator, _ original: String) throws -> Int {
+                try #require(result.mutants.first { $0.operator == op && $0.original == original }).id
+            }
+            // `<=` → `<`: size 3 against limit 3 gives another value
+            #expect(infection.infected.contains(try id(.boundary, "<=")))
+            // `max` → `min` with two equal values: the same value every time
+            let minMax = try #require(result.mutants.first { $0.operator == .minMax && $0.originalExpression == "max(a, b)" }).id
+            #expect(infection.observed.contains(minMax) && !infection.infected.contains(minMax))
+            // `max(0.0, -0.0)` -> `min(…)`: equal by `==`, but -0.0 and 0.0 differ, and the record says so
+            let signed = try #require(result.mutants.first { $0.operator == .minMax && $0.originalExpression == "max(0.0, x)" }).id
+            #expect(infection.infected.contains(signed))
+            // `>` → `>=` at 9: never reached with 9
+            let boundary = try id(.boundary, ">")
+            #expect(infection.observed.contains(boundary) && !infection.infected.contains(boundary))
+        }
+    }
+}
+
+/// How the reports use what the run after the verdicts learned about infection.
+@Suite struct InfectionReportTests {
+    static func survivors() -> RunReport {
+        var report = ConfigJournalAndReportTests.report([(.survived, "App/Cart.swift"), (.survived, "App/Cart.swift"), (.survived, "App/Cart.swift"), (.killed, "App/Cart.swift")])
+        report.results[0].infection = .notInfected
+        report.results[1].infection = .infected
+        return report
+    }
+
+    @Test func survivedIsTakenApartByInfection() {
+        let mutant = ConfigJournalAndReportTests.mutant(0)
+        let record = InfectionRecord(observed: [0, 1], infected: [1])
+        #expect(RunSession.infection(of: mutant, observed: [0], record: record) == .notInfected)
+        var other = mutant
+        other.id = 1
+        #expect(RunSession.infection(of: other, observed: [1], record: record) == .infected)
+        // Not compared in this build, or the run never finished a comparison
+        #expect(RunSession.infection(of: other, observed: [], record: record) == nil)
+        other.id = 2
+        #expect(RunSession.infection(of: other, observed: [2], record: record) == nil)
+        // `==` -> `!=` changes the value whenever it is evaluated
+        var flip = mutant
+        flip.operator = .equalityFlip
+        #expect(RunSession.infection(of: flip, observed: [], record: nil) == .infected)
+    }
+
+    @Test func theNextStepSaysWhetherAnInputOrAnAssertionIsMissing() throws {
+        let report = Self.survivors()
+        #expect(ReportText.nextStep(report.results[0], report) == "No test input changes this value. Test the exact boundary and assert on the result.")
+        #expect(ReportText.nextStep(report.results[1], report).hasPrefix("A test input changes this value and no test fails"))
+        #expect(ReportText.nextStep(report.results[2], report) == "Test the exact boundary and assert on the result.")
+        let text = TextReport.render(report)
+        #expect(text.contains("of 3 Survived, 1 never had a different value in the tests (they need an input), 1 had one that no test checked (they need an assertion), 1 not known"))
+
+        let agent = AgentReport(report: report)
+        #expect(agent.version == 7)
+        let gaps = agent.scopes.flatMap(\.gaps)
+        #expect(gaps.map(\.infection) == ["notInfected", "infected", nil])
+        #expect(agent.fixes["notInfected"] == ReportText.notInfectedHint && agent.fixes["infected"] == ReportText.infectedHint)
+        let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: report))) as? [String: Any])
+        let results = try #require(json["results"] as? [[String: Any]])
+        #expect(results.map { $0["infection"] as? String } == ["notInfected", "infected", nil, nil])
+    }
+
+    @Test func withoutInfectionNothingChanges() {
+        let report = ConfigJournalAndReportTests.report([(.survived, "App/Cart.swift")])
+        #expect(!TextReport.render(report).contains("never had a different value"))
+        let agent = AgentReport(report: report)
+        #expect(agent.fixes["infected"] == nil && agent.fixes["notInfected"] == nil)
+    }
+}
