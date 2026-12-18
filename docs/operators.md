@@ -38,7 +38,7 @@ An operator is one kind of mechanical change. There are 28; 19 are on by default
 | `return-case` | The expression of a `return` that is an enum case with arguments (`.failure(error)`) becomes another value that the same function returns and that needs nothing from the place where it was written: a case without arguments, or a case whose arguments are literals and such cases (`.none`, `.failure(.invalid)`). At most two per `return` | Only 8 mutants on real code so far (6 detected, 2 gaps); not enough to switch it on |
 | `implicit-return-value` | The single expression of a body that returns a value (function, getter, subscript, closure with a declared return type) becomes another value by the declared type, as for `return-value`: Optional → `nil`, array or set → `[]`, dictionary → `[:]`, `String` → `""`, number → `0`. Not made when the expression is a literal (a constant), for `Bool` (`return-negation` covers it), for `try? f()`, or in a result builder | 32 mutants on real code, none failed to compile; of 19 reached, 17 detected, 1 gap, 1 equivalent. One short of the 20 reached mutants that the rule asks for |
 | `closure-statement-removal` | A call statement whose result is discarded, inside a closure that syntax shows not to be a result builder (see [Statement removal](#statement-removal)) | Only 6 mutants on real code (libraries have few such closures): 3 detected, 1 gap, 2 not reached |
-| `collection-method` | A method of a collection or a string becomes its counterpart: `first` ↔ `last` (also with `where:`), `prefix(n)` ↔ `suffix(n)`, `dropFirst` ↔ `dropLast`, `hasPrefix` ↔ `hasSuffix`, `min()` ↔ `max()`, `allSatisfy` ↔ `contains(where:)`. Or a `filter`, `sorted` or `reversed()` call is removed, and its receiver is used as it is. See [Collection and string methods](#collection-and-string-methods) | New, so it starts off. MEASUREMENT |
+| `collection-method` | A method of a collection or a string becomes its counterpart: `first` ↔ `last` (also with `where:`), `prefix(n)` ↔ `suffix(n)`, `dropFirst` ↔ `dropLast`, `hasPrefix` ↔ `hasSuffix`, `min()` ↔ `max()`, `allSatisfy` ↔ `contains(where:)`. Or a `filter`, `sorted` or `reversed()` call is removed, and its receiver is used as it is. See [Collection and string methods](#collection-and-string-methods) | New, so it starts off. On Muter's sample projects it made 10 mutants, all compiled and reached: 7 detected, 2 gaps, 1 equivalent. Fewer than the 20 reached mutants that the rule asks for |
 
 ### The rule
 
@@ -77,7 +77,16 @@ It does not take `contains(x)` (it looks for an element and has no counterpart),
 
 The tool reports such a mutant as CompileError, removes it and builds again ([usage.md](usage.md#mutants-that-do-not-compile)). It is not counted in the score and does not fail a gate, but each one costs a build. A `filter` keeps the type of an array, a string, a set and a dictionary. The removal of `sorted` and `reversed()` compiles on an array: with the receiver in the other branch of the switch, the compiler takes the `reversed()` that returns an array.
 
-MEASUREMENT_DETAIL
+**Measured on 2026-12-18**, with the operator on and on the code as it is:
+
+| Code | Mutants | Did not compile | Reached | Detected | Survived (equivalent) |
+|------|--------:|----------------:|--------:|---------:|----------------------:|
+| BonMot (Muter's sample projects) | 7 | 0 | 7 | 5 | 2 (0) |
+| FFCParserCombinator (Muter's sample projects) | 3 | 0 | 3 | 2 | 1 (1) |
+| Alamofire and Kingfisher (type-checked only, as in `scripts/verify-public-corpus.sh`) | 46 | 0 | – | – | – |
+| The fixture (`Fixtures/SampleApp`, cases written for it) | 17 | 1 | 16 | 11 | 4 (1) |
+
+The survivors on BonMot were gaps: a feature lookup whose tests never ask for a feature the font lacks (`filter` removed), and a style stack that the tests never fill with more than one element (`last` → `first`). The equivalent one on FFCParserCombinator takes the first Unicode scalar of a character, and its tests use characters of one scalar (`first` → `last`). The one that did not compile in the fixture was written for that (`tags.sorted()` on a `Set`). Adding the operator changed no verdict of the other operators on these projects.
 
 ## Statement removal
 

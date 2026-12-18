@@ -77,8 +77,8 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
     ///   fail, a later check that catches the same input
     /// - `return-case`, `implicit-return-value`, `closure-statement-removal`: added last; fewer than 20 reached
     ///   mutants each on real code so far (8, 19 and 4), which is not enough to switch them on
-    /// - `collection-method`: new; it starts off, and the type of the receiver is unknown, so a call on a type that
-    ///   lacks the counterpart does not compile (docs/operators.md has the measurement)
+    /// - `collection-method`: new; 10 reached mutants on Muter's sample projects so far, too few to switch it on
+    ///   (docs/operators.md has the measurement)
     public static let disabledByDefault: Set<MutationOperator> = [.nilCoalescingDefault, .arithmetic, .compoundAssignment,
                                                                 .tryOptionalNil, .conditionRemoval,
                                                                 .returnCase, .implicitReturnValue, .closureStatementRemoval,

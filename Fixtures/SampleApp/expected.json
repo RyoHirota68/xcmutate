@@ -4058,7 +4058,7 @@
           "marker": "U3-lang",
           "operator": "collection-method",
           "expected": "NotReached",
-          "note": "SampleAppTests does not run UnitCases. In the units run the first preferred language is \"ja\" or \"en\", for which hasPrefix and hasSuffix agree",
+          "note": "SampleAppTests does not run UnitCases. In the units run it survives: testU3Yes computes its expectation with isJapanese() itself, so a change of isJapanese() changes both sides",
           "unitsExpected": "Survived"
         }
       ]
