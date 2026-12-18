@@ -111,7 +111,7 @@ inputs:
     description: "A SourcePackages directory to seed the build with (--package-cache); see docs/ci.md."
     default: ""
   report-directory:
-    description: "Where the reports are written (mutation.json, mutation.md, mutation.html, agent.json: the report for coding agents, and progress.jsonl: the progress of the run, line by line)."
+    description: "Where the reports are written (mutation.json, mutation.md, mutation.html, mutation.sarif: for GitHub code scanning, agent.json: the report for coding agents, and progress.jsonl: the progress of the run, line by line)."
     default: mutation-report
   artifact-name:
     description: "Name of the uploaded artifact with the reports. Empty: nothing is uploaded."

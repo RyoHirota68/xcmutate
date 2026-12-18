@@ -139,10 +139,10 @@ run_action() {   # run_action <label> [VAR=value...]: one run of run.sh in the p
 
 echo "== run.sh: reports of an earlier run in the report directory"
 mkdir -p "$OUT/reports-stale"
-for old in mutation.json agent.json; do echo '{"stale": true}' >"$OUT/reports-stale/$old"; done
+for old in mutation.json agent.json mutation.sarif; do echo '{"stale": true}' >"$OUT/reports-stale/$old"; done
 run_action stale INPUT_WORKSPACE=Other.xcworkspace
-CHECK="a run that stops before it writes reports (two containers given, exit code 64) leaves no report of the earlier run, agent.json included"
-check bash -c "[ '$(output exit-code)' = 64 ] && [ ! -e '$OUT/reports-stale/mutation.json' ] && [ ! -e '$OUT/reports-stale/agent.json' ]"
+CHECK="a run that stops before it writes reports (two containers given, exit code 64) leaves no report of the earlier run, agent.json and mutation.sarif included"
+check bash -c "[ '$(output exit-code)' = 64 ] && [ ! -e '$OUT/reports-stale/mutation.json' ] && [ ! -e '$OUT/reports-stale/agent.json' ] && [ ! -e '$OUT/reports-stale/mutation.sarif' ]"
 
 echo "== run.sh: a pull request, gate on undetected mutants"
 run_action gate INPUT_FAIL_ON_SURVIVED=true
@@ -158,8 +158,8 @@ CHECK="the undetected mutant is an annotation on its line, with a path relative 
 check grep -q "^::warning file=Sources/Sample/Age.swift,line=1,col=[0-9]*,title=.*::" "$OUT/run-gate.out"
 CHECK="the outputs score, undetected and report are set"
 check bash -c "[ -n '$(output score)' ] && [ '$(output undetected)' -ge 1 ] && [ -f '$(output report)' ]"
-CHECK="the JSON, Markdown, HTML and agent reports are in the report directory"
-check test -s "$OUT/reports-gate/mutation.json" -a -s "$OUT/reports-gate/mutation.md" -a -s "$OUT/reports-gate/mutation.html" -a -s "$OUT/reports-gate/agent.json"
+CHECK="the JSON, Markdown, HTML, agent and SARIF reports are in the report directory"
+check test -s "$OUT/reports-gate/mutation.json" -a -s "$OUT/reports-gate/mutation.md" -a -s "$OUT/reports-gate/mutation.html" -a -s "$OUT/reports-gate/agent.json" -a -s "$OUT/reports-gate/mutation.sarif"
 CHECK="agent.json (version 7) is complete and names the undetected mutant of the JSON report by its key"
 check /usr/bin/python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); r=json.load(open(sys.argv[2])); gaps=[g["key"] for s in a["scopes"] for g in s["gaps"]]; survived=[x["mutant"]["key"] for x in r["results"] if x["status"] == "Survived"]; sys.exit(0 if a["version"] == 7 and a["complete"] is True and "incompleteReasons" not in a and survived and set(survived) <= set(gaps) else 1)' "$OUT/reports-gate/agent.json" "$OUT/reports-gate/mutation.json"
 CHECK="the progress file is in the report directory and ends with the exit code of the run (3)"

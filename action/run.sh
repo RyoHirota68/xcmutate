@@ -30,7 +30,7 @@ if [[ -z "${INPUT_WORK_DIR:-}" && -n "${RUNNER_TEMP:-}" ]]; then INPUT_WORK_DIR=
 mkdir -p "$REPORTS"
 # Reports of an earlier run in the same directory (a self-hosted runner, a restored cache) must not be taken for
 # the reports of this one when this one fails before it writes any
-for old in mutation.json mutation.md mutation.html agent.json progress.jsonl comment.md comparison.json before.json; do
+for old in mutation.json mutation.md mutation.html mutation.sarif agent.json progress.jsonl comment.md comparison.json before.json; do
   if [[ -e "$REPORTS/$old" ]]; then rm -f "${REPORTS:?}/$old"; fi
 done
 arguments=(run)
@@ -105,6 +105,14 @@ if [[ -n "${INPUT_PACKAGE_CACHE:-}" && -d "${INPUT_PACKAGE_CACHE}" ]]; then argu
 # agent.json is the report for coding agents (docs/agent-integration.md): a reviewer can hand it to one with the artifact.
 # compare-tests.py names another file for the run with the tests before a change (XCMUTATE_COMPARISON_PROGRESS)
 arguments+=(--no-caffeinate --progress-file "${XCMUTATE_COMPARISON_PROGRESS:-$REPORTS/progress.jsonl}" --reporter text --report "json:$REPORTS/mutation.json" --report "markdown:$REPORTS/mutation.md" --report "html:$REPORTS/mutation.html" --report "agent:$REPORTS/agent.json")
+# A release before the sarif report (input version) does not know the format: no SARIF then, rather than a failed run
+# (the help in a variable first: with pipefail, grep -q ending early would fail the pipe)
+run_help="$(xcmutate run --help 2>/dev/null || true)"
+if grep -qw sarif <<<"$run_help"; then
+  arguments+=(--report "sarif:$REPORTS/mutation.sarif")
+else
+  echo "xcmutate: this version of the tool has no sarif report; mutation.sarif is not written"
+fi
 if [[ "${INPUT_ANNOTATIONS:-true}" == "true" ]]; then arguments+=(--report "github:-"); fi
 if [[ "${INPUT_PULL_REQUEST_COMMENT:-false}" == "true" ]]; then arguments+=(--report "comment:$REPORTS/comment.md"); fi
 

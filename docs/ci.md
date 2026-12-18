@@ -54,6 +54,8 @@ The baselines differ because the runners differ; the mutant phase is the part th
 
 On 2026-12-15 the action ran on Linux from the branch of its pull request, in the same repository, in a job with `container: swift:6.3` on `ubuntu-latest`: it built the tool from the sources (no release had a Linux archive yet) and ran the package Shop with `swift test`, Killed 1, Survived 1, outputs `score=0.5000` and `undetected=1`. The same commit on `macos-latest` gave the same verdicts. A first attempt in the container failed in the first step (`check-inputs.sh: No such file or directory`): in a job with a container, the expressions `github.action_path` and `runner.temp` give paths outside the container, and the action now takes them from the environment. Without a container, on `ubuntu-latest` with its own Swift 6.4.3, the tool was built but `--runner swiftpm` stopped after the build (`no .xctestrun was found`); that runner is not supported yet. Downloading the Linux archive was checked in Docker only, with a stand-in for `curl`.
 
+On 2026-12-18 the SARIF report was uploaded with `github/codeql-action/upload-sarif@v4` in the same repository, from the branch of its pull request (`macos-latest`, the package Shop, `category: xcmutate-shop`). The upload passed GitHub's validation, and code scanning opened one alert for the survivor (`boundary`, `Shop/Sources/Shop/Price.swift` line 2) with the message of the log. A second push added a test of the boundary: the run gave Killed 2 and an empty, complete log, and code scanning marked the alert fixed on that branch. A third push used the workflow above: the log of the run was complete and uploaded, and in the same job a second run with `max-mutants: 1` (1 of 2 mutants) wrote a log whose `executionSuccessful` was false, which the step reads as `complete=false`. Nothing was set up in the repository beforehand.
+
 Not tried on GitHub: `baseline-report` (and the nightly workflow that makes the baseline), `package-cache`, `select-tests: impact` on a simulator, and the example workflows as they are written. How the job summary and the warnings look in the browser was not looked at. For the rest, this is what was checked on a Mac:
 
 | | Checked | Not checked |
@@ -118,7 +120,7 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `version` | A release such as `0.20.0` or `v0.20.0`, or `source`. A release that is named and cannot be downloaded fails the step | the release of the action's tag; the sources when the action is used by branch or commit |
 | `work-dir` | Work directory of the run | a directory under the runner's temporary directory |
 | `package-cache` | A `SourcePackages` directory to seed the build with ([Caching](#caching)) | none |
-| `report-directory` | Where `mutation.json`, `mutation.md`, `mutation.html`, `agent.json` (the report for coding agents, [agent-integration.md](agent-integration.md#3-the-agent-report)) and `progress.jsonl` (the progress of the run, [reports.md](reports.md#the-progress-file)) go; they are uploaded together | `mutation-report` |
+| `report-directory` | Where `mutation.json`, `mutation.md`, `mutation.html`, `mutation.sarif` (for [code scanning](#code-scanning-sarif)), `agent.json` (the report for coding agents, [agent-integration.md](agent-integration.md#3-the-agent-report)) and `progress.jsonl` (the progress of the run, [reports.md](reports.md#the-progress-file)) go; they are uploaded together | `mutation-report` |
 | `artifact-name` | Name of the uploaded artifact; empty for none | `mutation-report` |
 | `annotations` | `true`: undetected mutants become warnings on their lines | `true` |
 | `pull-request-comment` | `true`: one comment on the pull request with the result, edited by later runs ([below](#a-comment-on-the-pull-request)). Needs `pull-requests: write` | `false` |
@@ -166,6 +168,39 @@ Ready-made workflows are in [`examples/workflows/`](../examples/workflows):
 | [`pull-request.yml`](../examples/workflows/pull-request.yml) | The lines of a pull request; fails for gaps that the main branch did not already have |
 | [`nightly.yml`](../examples/workflows/nightly.yml) | Whole files on the main branch every night; its report is the baseline for the pull-request workflow |
 | [`swift-package.yml`](../examples/workflows/swift-package.yml) | A Swift package on macOS, no simulator |
+
+#### Code scanning (SARIF)
+
+The annotations stop at ten per step and are gone with the next push. GitHub code scanning keeps an alert for each undetected mutant, shows the alerts in the Security tab with the history of each, and closes an alert when a later analysis no longer reports it. The action writes `mutation.sarif` into the report directory, and `github/codeql-action/upload-sarif` uploads it:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+
+    steps:
+      # ...
+      - uses: RyoHirota68/xcmutate@v0.20.0
+        id: xcmutate
+        with:
+          scheme: App
+          destination: platform=iOS Simulator,name=iPhone 17 Pro
+      # Only a log of a run that examined everything (below)
+      - id: sarif
+        if: ${{ !cancelled() }}
+        run: echo "complete=$(jq '.runs[0].invocations[0].executionSuccessful' mutation-report/mutation.sarif 2>/dev/null || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !cancelled() && steps.sarif.outputs.complete == 'true' }}
+        with:
+          sarif_file: mutation-report/mutation.sarif
+          category: xcmutate-nightly
+```
+
+Without the action: `--report sarif:<path>` ([reports.md](reports.md#report-formats)). Each undetected mutant is one result, with the operator as its rule and a message with the change, the next step and the stable key. The log carries the key as a partial fingerprint; `upload-sarif` adds its own fingerprint from the source line, and which of the two GitHub uses to follow an alert was not checked.
+
+- **One kind of run per category.** Code scanning compares an analysis with the last one of the same `category` and closes the alerts that are missing. Upload a run of whole files, the nightly one say, under its own category. A run of the lines of a pull request under the same category would close every alert outside those lines.
+- **Only complete runs.** A run that was cut short (`time-limit`, a gate decided early), that left mutants without a verdict, that sampled (`max-mutants`) or that is one shard does not report the mutants it did not examine, so their alerts would be closed. For shards, write the log in the merge job: `xcmutate merge --root <checkout> --report sarif:<path>` (`--root`, because the shards' reports name the roots of their own machines). A run that is not complete writes `executionSuccessful: false` in `invocations` of the log, with a notification per reason, and the step `sarif` above then skips the upload. The exit code does not tell: a gate decided early also gives 3.
+- **Where it is available.** GitHub: "If you want to use code scanning on private repositories, you need a GitHub Code Security license." In the public repository below it needed no setting. Code scanning keeps at most 5,000 results of an upload ([GitHub's limits](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/sarif-support-for-code-scanning)).
 
 #### On Linux
 
