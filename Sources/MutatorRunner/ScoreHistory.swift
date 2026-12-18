@@ -24,8 +24,8 @@ public enum ScoreHistory {
         public var score: Double?
         public var reachedScore: Double?
         public var scoreInterval: RunReport.ScoreInterval?
-        /// Every mutant of the selection had a chance to get a verdict: not interrupted or cut short by a time limit,
-        /// not one shard of several. Only a complete run is taken as the run to compare with.
+        /// Every mutant of the selection got a verdict: not interrupted or cut short by a time limit, no RunnerError
+        /// or NotActivated, not one shard of several. Only a complete run is taken as the run to compare with.
         public var complete: Bool
 
         public struct Series: Codable, Sendable, Equatable {
@@ -67,11 +67,13 @@ public enum ScoreHistory {
                             maxMutants: targets == nil ? report.sampling?.limit : nil),
               files: report.files.count, mutants: report.results.count, counts: report.counts,
               score: report.score, reachedScore: report.reachedScore, scoreInterval: report.scoreInterval,
-              complete: !report.interrupted && report.pendingKeys.isEmpty && report.shard == nil)
+              // A run in which mutants got no verdict (RunnerError, NotActivated) has the score of the rest only
+              complete: !report.interrupted && report.pendingKeys.isEmpty && report.shard == nil && report.unevaluatedCount == 0)
     }
 
     /// The arguments that make mutants, without `--root` and `--config` and their values: those name places, which
-    /// differ between checkouts of the same project, and the series must not depend on them.
+    /// differ between checkouts of the same project, and the series must not depend on them. (Which project of a
+    /// repository the root is goes into `targets`, relative to the repository's top level.)
     static func withoutPaths(_ arguments: [String]) -> [String] {
         var out: [String] = []
         var skip = false

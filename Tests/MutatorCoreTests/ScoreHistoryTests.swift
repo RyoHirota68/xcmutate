@@ -35,6 +35,13 @@ struct ScoreHistoryTests {
         var interrupted = Self.report(killed: 8, survived: 2)
         interrupted.interrupted = true
         #expect(ScoreHistory.change(of: ScoreHistory.entry(for: interrupted, targets: []), after: [first]) == nil)
+        // Mutants without a verdict: the score is that of the rest, so the run is not compared, nor compared with
+        var lost = Self.report(killed: 8, survived: 2)
+        lost.results[0].status = .runnerError
+        let lostEntry = ScoreHistory.entry(for: lost, targets: [])
+        #expect(!lostEntry.complete)
+        #expect(ScoreHistory.change(of: lostEntry, after: [first]) == nil)
+        #expect(ScoreHistory.change(of: now, after: [first, lostEntry])?.previous.score == 0.6)
         // Without the arguments that make mutants (a merge of shards started differently), nothing is compared
         var unknown = Self.report(killed: 8, survived: 2)
         unknown.reproduction = nil

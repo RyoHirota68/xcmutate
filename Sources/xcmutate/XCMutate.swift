@@ -1451,7 +1451,7 @@ struct Run: ParsableCommand {
 
         try Self.finish(runReport, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL,
                         history: historyURL,
-                        historyTargets: namedPaths + (packageDirectory.map { ["--package " + $0] } ?? [])
+                        historyTargets: Self.rootWithinRepository(rootURL) + namedPaths + (packageDirectory.map { ["--package " + $0] } ?? [])
                             + ((mutatorConfig.exclude ?? []) + exclude).map { "--exclude " + $0 }
                             + (maxMutants.map { ["--max-mutants \($0)"] } ?? [])
                             + ScoreHistory.generatorDescription(operators: config.generatorOptions.operators.map(\.rawValue),
@@ -1517,6 +1517,17 @@ extension Run {
     }
 
     /// Writes the reports and ends with the exit code of the gates: the end of `run` and of `merge`.
+    /// `--history`: which project of the repository the root is, as `root <path from the top level>` ("." for the top
+    /// level itself); nothing outside a git repository.
+    static func rootWithinRepository(_ root: URL) -> [String] {
+        guard let top = try? GitDiff.git(["rev-parse", "--show-toplevel"], cwd: root.path).trimmingCharacters(in: .whitespacesAndNewlines), !top.isEmpty else { return [] }
+        let topPath = URL(fileURLWithPath: top).resolvingSymlinksInPath().path
+        let rootPath = root.resolvingSymlinksInPath().path
+        guard rootPath.hasPrefix(topPath) else { return [] }
+        let relative = String(rootPath.dropFirst(topPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return ["root " + (relative.isEmpty ? "." : relative)]
+    }
+
     static func finish(_ runReport: RunReport, outputs: [(format: String, path: URL?)], gate: Gate, earlierCommit: String?, rootURL: URL,
                        history: URL? = nil, historyTargets: [String]? = nil) throws {
         var gate = gate
