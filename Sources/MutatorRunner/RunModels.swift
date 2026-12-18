@@ -780,25 +780,28 @@ public enum MutantSample {
     /// sources give the same sample on every machine and in every run.
     ///
     /// Within a file (the part of the key before the first `::`), the keys are ordered by their SHA-256; the key in
-    /// place `i` of `n` gets the priority `(i + h) / n`, where `h` in [0, 1) also comes from its hash, and the `limit`
-    /// keys of smallest priority are chosen. Each file then gives about `limit × n / total` keys, which makes the score
-    /// of the sample vary less than that of a sample without regard to files (a file's mutants tend to share a fate).
-    /// A change in one file changes the priorities of that file alone, so the other files lose or gain at most the
-    /// keys at the edge of the sample; a sample of a smaller limit is part of one of a larger limit.
+    /// place `i` of `n` gets the priority `(i + h) / n`, where `h` in [0, 1) comes from the SHA-256 of the file's path
+    /// and is the same for all keys of the file, and the `limit` keys of smallest priority are chosen. This is a
+    /// systematic sample of each file with one start: every key has the same chance to be chosen, whatever the size of
+    /// its file, and each file gives about `limit × n / total` keys, which makes the score of the sample vary less than
+    /// that of a sample without regard to files (a file's mutants tend to share a fate). A change in one file changes
+    /// the priorities of that file alone, so the other files lose or gain at most the keys at the edge of the sample;
+    /// a sample of a smaller limit is part of one of a larger limit.
     public static func choose(_ keys: [String], limit: Int) -> Set<String> {
         guard limit < keys.count else { return Set(keys) }
+        func digest(_ text: String) -> [UInt8] { Array(SHA256.hash(data: Data(text.utf8))) }
         let byFile = Dictionary(grouping: Set(keys), by: { key in key.range(of: "::").map { String(key[..<$0.lowerBound]) } ?? key })
         var ordered: [(priority: Double, hash: String, key: String)] = []
-        for (_, fileKeys) in byFile {
-            let hashed = fileKeys.map { key -> (hash: String, fraction: Double, key: String) in
-                let digest = Array(SHA256.hash(data: Data(key.utf8)))
-                // The first 6 bytes as a fraction in [0, 1)
-                let fraction = digest.prefix(6).reduce(0.0) { $0 * 256 + Double($1) } / 281_474_976_710_656.0
-                return (digest.map { String(format: "%02x", $0) }.joined(), fraction, key)
-            }.sorted { ($0.hash, $0.key) < ($1.hash, $1.key) }
+        for (file, fileKeys) in byFile {
+            // The first 6 bytes of the path's hash as a fraction in [0, 1): one start for the whole file. (Taken from
+            // each key's own hash, which also orders the keys, it would rise with the place, and small files would be
+            // chosen more often than their share.)
+            let start = digest(file).prefix(6).reduce(0.0) { $0 * 256 + Double($1) } / 281_474_976_710_656.0
+            let hashed = fileKeys.map { (hash: digest($0).map { String(format: "%02x", $0) }.joined(), key: $0) }
+                .sorted { ($0.hash, $0.key) < ($1.hash, $1.key) }
             let count = Double(hashed.count)
             for (place, entry) in hashed.enumerated() {
-                ordered.append(((Double(place) + entry.fraction) / count, entry.hash, entry.key))
+                ordered.append(((Double(place) + start) / count, entry.hash, entry.key))
             }
         }
         ordered.sort { ($0.priority, $0.hash, $0.key) < ($1.priority, $1.hash, $1.key) }

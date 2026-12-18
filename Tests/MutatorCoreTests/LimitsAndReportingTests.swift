@@ -1028,6 +1028,17 @@ struct LimitsAndReportingTests {
         #expect(others.subtracting(grown).count <= 2)
     }
 
+    /// Every key has the same chance, whatever the size of its file: one large file and many files of three mutants
+    /// give the sample in proportion (a start taken from each key's own hash chose the small files about twice as often).
+    @Test func smallFilesAreNotChosenMoreOftenThanTheirShare() {
+        var keys = (0..<1000).map { "Sources/Big.swift::f(\($0))::boundary::0" }
+        for file in 0..<200 { keys += (0..<3).map { "Sources/Small\(file).swift::f(\($0))::boundary::0" } }
+        let sample = MutantSample.choose(keys, limit: 80)
+        let big = sample.filter { $0.hasPrefix("Sources/Big.swift::") }.count
+        // 1,000 of 1,600: 50 of 80, within one
+        #expect(abs(big - 50) <= 1)
+    }
+
     /// The interval of a sample's score: Wilson's, narrowed by the share of the selection that was examined.
     @Test func aSampleGivesAnIntervalForTheScore() throws {
         let interval = try #require(RunReport.ScoreInterval.wilson(detected: 40, judged: 50, population: 500))
