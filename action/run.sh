@@ -104,7 +104,7 @@ if [[ -n "${INPUT_PACKAGE_CACHE:-}" && -d "${INPUT_PACKAGE_CACHE}" ]]; then argu
 # The progress file is uploaded with the reports: for a job that was cancelled or timed out, it shows how far the run got.
 # agent.json is the report for coding agents (docs/agent-integration.md): a reviewer can hand it to one with the artifact.
 # compare-tests.py names another file for the run with the tests before a change (XCMUTATE_COMPARISON_PROGRESS)
-arguments+=(--no-caffeinate --progress-file "${XCMUTATE_COMPARISON_PROGRESS:-$REPORTS/progress.jsonl}" --reporter text --report "json:$REPORTS/mutation.json" --report "markdown:$REPORTS/mutation.md" --report "html:$REPORTS/mutation.html" --report "agent:$REPORTS/agent.json")
+arguments+=(--no-caffeinate --progress-file "${XCMUTATE_COMPARISON_PROGRESS:-$REPORTS/progress.jsonl}" --reporter text --report "json:$REPORTS/mutation.json" --report "markdown:$REPORTS/mutation.md" --report "html:$REPORTS/mutation.html" --report "agent:$REPORTS/agent.json" --report "sarif:$REPORTS/mutation.sarif")
 if [[ "${INPUT_ANNOTATIONS:-true}" == "true" ]]; then arguments+=(--report "github:-"); fi
 if [[ "${INPUT_PULL_REQUEST_COMMENT:-false}" == "true" ]]; then arguments+=(--report "comment:$REPORTS/comment.md"); fi
 
