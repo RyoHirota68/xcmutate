@@ -68,6 +68,8 @@ final class MutantExecutor: @unchecked Sendable {
         /// False with `--launch-directly`: `shared` holds the tool's driver, but no shared process is started; each
         /// mutant runs in a process of its own, started by the tool where it can be.
         var sharedSessions = true
+        /// `--reuse`: the tests that detected each mutant (by stable key) in the run that the store keeps.
+        var earlierKillers: [String: [String]] = [:]
     }
 
     private let inputs: Inputs
@@ -205,6 +207,46 @@ final class MutantExecutor: @unchecked Sendable {
     private(set) var detectionsNotConfirmedByAll = 0
     static let fullConfirmationNote = "detected by the tests that reach it; run against the whole selection (--confirm-kills full)"
 
+    /// Tests that detected mutants so far (and in the run that `--reuse` keeps), for `chooseFirstSuites`.
+    private var killerHints = KillerHints()
+    /// The suites of the baseline (`--select-tests reach`); nil: no suites are run first.
+    private let likelyKillers: LikelyKillers?
+    /// Mutants whose run of the suites likely to detect them is over and did not detect them (it is made once).
+    private var firstRunMade: Set<Int> = []
+    /// The time of such a run, added to the time of the mutant's run against all selected tests.
+    private var firstRunSeconds: [Int: Double] = [:]
+    /// Runs of the suites likely to detect a mutant, and how many of them detected it.
+    private(set) var firstRunCount = 0
+    private(set) var firstRunDetected = 0
+
+    /// Call with the lock held. For a mutant that is about to run by itself against all selected tests: the suites of
+    /// the tests that detected other mutants of its declaration in this run, or it in an earlier run (`--reuse`), when
+    /// a run of them by themselves, first, is likely to save time (`LikelyKillers.worthRunningFirst`); nil otherwise.
+    ///
+    /// Only with `--select-tests reach`, where a detection by some suites run by themselves is a verdict (marked as
+    /// not run against all tests). Without it a Killed means that a run of all selected tests failed, and a suite by
+    /// itself can fail where all tests together pass (what another suite leaves in the process hides the mutant).
+    /// Not for a run that must be against all tests (a recheck of a survivor, `--confirm-kills full`), with
+    /// `--confirm-kills none` (nothing shows that the suites pass by themselves), for a provisional run of several
+    /// workers, a runner other than `xcodebuild`, nor with `--no-killer-suites-first`.
+    private func chooseFirstSuites(_ mutant: Mutant, worker: Worker, provisional: Bool) -> (suites: [String], tests: Int)? {
+        guard inputs.config.killerSuitesFirst, inputs.runner == nil, !provisional, inputs.confirmation != .full, inputs.confirmation != .none,
+              !firstRunMade.contains(mutant.id), !rechecking.contains(mutant.id), !confirmingAgainstAll.contains(mutant.id) else { return nil }
+        guard let catalog = likelyKillers else { return nil }
+        let tests = killerHints.tests(for: mutant.key)
+        guard !tests.isEmpty else { return nil }
+        let suites = catalog.suites(ofTests: tests)
+        guard !suites.isEmpty, standingAlone(suites) != false, let count = catalog.testCount(of: suites) else { return nil }
+        // What the run against all tests would cost: up to its first failing test in the driver, or every test
+        let stops = inputs.config.stopAtFirstFailure && inputs.shared.map { $0.units.count == 1 && !$0.units[0].target.randomOrder } == true
+        // Not every test has passed without mutants since the last run that did not pass: a run without mutants comes
+        // before the mutant's run, of those suites or of every test
+        let controlDue = controlsApply && ledgers[worker.index]?.missing(for: .all) != nil
+        guard catalog.worthRunningFirst(suites, startupSeconds: inputs.timeouts?.overheadSeconds ?? .infinity, stopsAtFirstFailure: stops,
+                                        controlDue: controlDue) else { return nil }
+        return (suites, count)
+    }
+
     /// Call with the lock held. With `--confirm-kills full`, a detection by narrowed tests is not a verdict yet: the
     /// mutant is queued for a run against the whole selection. Returns true if it was queued (or, when the run is
     /// being cut short, listed as not run).
@@ -282,6 +324,8 @@ final class MutantExecutor: @unchecked Sendable {
     init(inputs: Inputs, workers: [Worker]) {
         self.inputs = inputs
         self.workers = workers
+        killerHints = KillerHints(earlier: inputs.earlierKillers)
+        likelyKillers = inputs.config.killerSuitesFirst ? inputs.selector.flatMap { $0.usable ? LikelyKillers(suites: $0.suites, totalTestCount: inputs.evidence.testCount) : nil } : nil
         if let shared = inputs.shared, shared.directLaunch {
             directAllowed = true
             sessionLauncher = .direct
@@ -358,12 +402,13 @@ final class MutantExecutor: @unchecked Sendable {
         var lostProcesses = 0
     }
     /// Whether a run of `mutant` alone goes to the driver and stops at its first failing test: with shared processes
-    /// (the driver works on this project), against all selected tests, in one unit, not in random order, not while
-    /// workers run side by side unless each has a simulator of its own (`--launch-directly`), and not for the rechecks
-    /// (a survivor's run against all tests has its own path).
+    /// (the driver works on this project), against all selected tests (or the suites run first, `chooseFirstSuites`),
+    /// in one unit, not in random order, not while workers run side by side unless each has a simulator of its own
+    /// (`--launch-directly`), and not for the rechecks (a survivor's run against all tests has its own path).
     private func stopsAtFirstFailure(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?), mutant: Mutant, provisional: Bool) -> Bool {
         guard inputs.runner == nil, inputs.config.stopAtFirstFailure, let setup = inputs.shared, setup.units.count == 1,
-              planned.selected == nil, !provisional || (directOnly && !inputs.sharedDestination) else { return false }
+              planned.selected == nil || planned.selected == firstSuites(of: mutant.id)?.suites,
+              !provisional || (directOnly && !inputs.sharedDestination) else { return false }
         return locked {
             guard sharedUnusable == nil, !rechecking.contains(mutant.id), !confirmingAgainstAll.contains(mutant.id) else { return false }
             // --launch-directly: only in a process started by the tool, while that works on this run's destination
@@ -394,10 +439,13 @@ final class MutantExecutor: @unchecked Sendable {
         let directory = inputs.session.sessionsDirectory.appendingPathComponent("first-failure-w\(worker.index)")
         let trace = inputs.session.tracesDirectory.appendingPathComponent("\(mutant.id)-first-failure.trace")
         try? FileManager.default.removeItem(at: trace)
-        let entry = SharedProcess.Entry(id: mutant.id, only: nil, tests: nil)
+        // The suites run first (`chooseFirstSuites`): their `-only-testing:` identifiers without the target's name
+        let prefix = setup.units[0].target.blueprintName + "/"
+        let only = planned.selected.map { $0.map { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : $0 } }
+        let entry = SharedProcess.Entry(id: mutant.id, only: only, tests: only == nil ? nil : planned.evidence.testCount)
         let started = Date()
         let outcome = try SharedProcess.runSession(.single(entry, active: mutant.id, trace: trace), setup: setup, unit: 0, launcher: launcher,
-                                                   expectedTests: nil, xcode: worker.xcode, directory: directory, singleTimeout: timeout(for: nil))
+                                                   expectedTests: nil, xcode: worker.xcode, directory: directory, singleTimeout: timeout(for: planned.selected))
         let seconds = Date().timeIntervalSince(started)
         if InterruptState.isInterrupted { return nil }
         let activated = Trace.read(trace).activated.contains(mutant.id)
@@ -443,13 +491,13 @@ final class MutantExecutor: @unchecked Sendable {
         if single.status == "pass", single.tests == expected {
             let summary = TestSummary(result: "Passed", totalTestCount: expected, passedTests: expected, failedTests: 0, skippedTests: 0, expectedFailures: 0, failures: [])
             observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 0, timedOut: false, summary: summary,
-                                            activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: timeout(for: nil))
+                                            activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: timeout(for: planned.selected))
         } else if single.status == "fail", !single.failed.isEmpty {
             let failures = single.failed.map { TestSummary.Failure(test: $0, message: "failed with the mutant on; the run was stopped here") }
             let summary = TestSummary(result: "Failed", totalTestCount: single.tests, passedTests: max(single.tests - single.failed.count, 0),
                                       failedTests: single.failed.count, skippedTests: 0, expectedFailures: 0, failures: failures)
             observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 1, timedOut: false, summary: summary,
-                                            activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: timeout(for: nil))
+                                            activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: timeout(for: planned.selected))
             observation.stoppedAtFirstFailure = true
         } else {
             return nil
@@ -547,6 +595,22 @@ final class MutantExecutor: @unchecked Sendable {
     /// must not be taken for a detection. (Guarded by `unnarrowedLock`: `plan` reads it.)
     private var standing: [[String]: Bool] = [:]
 
+    /// Mutants whose run against all selected tests is preceded by a run of the suites that are likely to detect them
+    /// (`chooseFirstSuites`), while that first run is going on. (Under `unnarrowedLock`: `plan` reads it.)
+    private var firstRuns: [Int: (suites: [String], tests: Int)] = [:]
+
+    private func firstSuites(of id: Int) -> (suites: [String], tests: Int)? {
+        unnarrowedLock.lock()
+        defer { unnarrowedLock.unlock() }
+        return firstRuns[id]
+    }
+
+    private func setFirstSuites(_ id: Int, _ value: (suites: [String], tests: Int)?) {
+        unnarrowedLock.lock()
+        firstRuns[id] = value
+        unnarrowedLock.unlock()
+    }
+
     private func standingAlone(_ selected: [String]) -> Bool? {
         unnarrowedLock.lock()
         defer { unnarrowedLock.unlock() }
@@ -633,6 +697,12 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// The run for a mutant: the narrowed tests (`--select-tests reach`) and the test count a passing run must have.
     func plan(_ mutant: Mutant) -> (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?) {
+        // Its first run: the suites that detected other mutants of its declaration, by themselves (`chooseFirstSuites`)
+        if let first = firstSuites(of: mutant.id), standingAlone(first.suites) != false {
+            var narrowed = inputs.xcode
+            narrowed.options.onlyTesting = first.suites
+            return (narrowed, BaselineEvidence(testCount: first.tests, passedTests: first.tests, skippedTests: 0), first.suites)
+        }
         guard !isUnnarrowed(mutant.id), let selection = inputs.selector?.selection(for: mutant.id, evenlyEvaluated: isEven(mutant.id)),
               // Suites that do not pass by themselves are not run by themselves
               standingAlone(selection.onlyTesting) != false else { return (inputs.xcode, inputs.evidence, nil) }
@@ -688,6 +758,7 @@ final class MutantExecutor: @unchecked Sendable {
         }
         // A recheck is counted when its run has given the mutant a result, not when it was queued
         if rechecking.contains(mutant.id) { recheckedSurvivors += 1 } else { remaining.firstVerdicts += 1 }
+        if status.isDetected { killerHints.noteDetection(key: mutant.key, tests: killedBy) }
         results[mutant.id] = result
     }
 
@@ -808,9 +879,20 @@ final class MutantExecutor: @unchecked Sendable {
             // Nothing is known about what the parallel runs left behind on a destination that they shared
             if inputs.sharedDestination { ledgers[worker.index, default: .unknown].runDidNotPass() }
             var rest = provisional
+            /// How often each mutant was put back without a result here
+            var putBack: [Int: Int] = [:]
             while !rest.isEmpty, !InterruptState.isInterrupted, !droppedWorkers.contains(worker.index) {
                 let item = rest.removeFirst()
                 try runAlone(item.mutant, note: item.note, worker: worker, provisional: false, paused: false)
+                // A run that is not the mutant's result puts it back into the queue to run again (the suites run
+                // first passed, or did not pass by themselves): nothing else takes from the queue now
+                let again = locked { () -> (mutant: Mutant, note: String?)? in
+                    guard results[item.mutant.id] == nil, putBack[item.mutant.id, default: 0] < 3,
+                          let index = aloneQueue.firstIndex(where: { $0.mutant.id == item.mutant.id }) else { return nil }
+                    putBack[item.mutant.id, default: 0] += 1
+                    return aloneQueue.remove(at: index)
+                }
+                if let again { rest.insert(again, at: 0) }
             }
         }
         // Whatever was handed back when the last worker was dropped is in the queues
@@ -1970,6 +2052,12 @@ final class MutantExecutor: @unchecked Sendable {
 
     private func runAlone(_ mutant: Mutant, note: String?, worker: Worker, provisional: Bool, paused: Bool) throws {
         let aloneStart = Date()
+        // A mutant that is to run against all selected tests runs first the suites that detected other mutants of its
+        // declaration, by themselves, when that is likely to save time (`plan` then gives those suites)
+        if plan(mutant).selected == nil {
+            setFirstSuites(mutant.id, locked { chooseFirstSuites(mutant, worker: worker, provisional: provisional) })
+        }
+        defer { setFirstSuites(mutant.id, nil) }
         var planned = plan(mutant)
         // Before these suites are run without mutants as a check for state left behind: do they pass by themselves at
         // all? (A check that fails for that reason would be taken for state left behind, three times, and the
@@ -2118,7 +2206,8 @@ final class MutantExecutor: @unchecked Sendable {
                 if let second = outcome {
                     if second.status.isDetected {
                         outcome?.detail = (second.detail.map { $0 + "; " } ?? "") + "confirmed: failed again right after the tests had passed without mutants"
-                    } else if second.status == .survived {
+                    } else if second.status == .survived, firstSuites(of: mutant.id).map({ planned.selected == $0.suites }) != true {
+                        // (After a run of the suites run first, the mutant goes on to the run of all tests, which decides)
                         unconfirmedKills += 1
                         outcome?.detail = "the first run failed (\(first.detail ?? first.status.rawValue)), the run right after the tests had passed without mutants passed: the first failure came from state left by an earlier run"
                         warnings.append(RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(first.killedBy.prefix(3).joined(separator: ", "))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from state that an earlier run left behind.", key: mutant.key))
@@ -2126,7 +2215,30 @@ final class MutantExecutor: @unchecked Sendable {
                 }
             }
         }
-        guard let outcome else { return }
+        guard var outcome else { return }
+        // A run of the suites likely to detect the mutant: a detection there is its result (the suites passed by
+        // themselves without mutants, as for any narrowed run); anything else is not, and the mutant runs against all
+        // selected tests, as it would have without this run
+        let ranFirst = firstSuites(of: mutant.id).map { planned.selected == $0.suites } == true
+        if ranFirst, let first = firstSuites(of: mutant.id) {
+            let detected = outcome.status.isDetected
+            let seconds = outcome.duration
+            locked {
+                firstRunCount += 1
+                if detected {
+                    firstRunDetected += 1
+                } else {
+                    firstRunMade.insert(mutant.id)
+                    firstRunSeconds[mutant.id, default: 0] += seconds
+                    if InterruptState.isInterrupted { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) }
+                }
+            }
+            guard detected else { return }
+            let which = first.suites.count == 1 ? "the suite of tests that detected it or other mutants of its declaration before, run first by itself"
+                : "the \(first.suites.count) suites of tests that detected it or other mutants of its declaration before, run first by themselves"
+            outcome.detail = (outcome.detail.map { $0 + "; " } ?? "") + "detected by \(which); not run against all selected tests"
+        }
+        if let earlier = locked({ firstRunSeconds.removeValue(forKey: mutant.id) }) { outcome.duration += earlier }
         try locked {
             mutantSeconds += outcome.duration
             aloneCount += 1
@@ -2134,7 +2246,7 @@ final class MutantExecutor: @unchecked Sendable {
             if rechecking.contains(mutant.id) || confirmingAgainstAll.contains(mutant.id) {
                 breakdown.recheckSeconds += outcome.duration
                 breakdown.recheckMutants += 1
-            } else if planned.selected == nil {
+            } else if planned.selected == nil || ranFirst {
                 breakdown.wholeSelectionSeconds += outcome.duration
                 breakdown.wholeSelectionMutants += 1
                 let reason = sentBack[mutant.id] ?? (inputs.selector == nil ? "selection" : "unnarrowed")
@@ -2172,7 +2284,7 @@ final class MutantExecutor: @unchecked Sendable {
                 if outcome.status == .killed { self.note(gain: true) }
                 if outcome.status == .crash || outcome.status == .timeout { self.note(gain: false) }
             }
-            let stopped = observed.last?.stoppedAtFirstFailure == true && outcome.status == .killed
+            let stopped = observed.last?.stoppedAtFirstFailure == true && outcome.status == .killed && planned.selected == nil
             if stopped, !rechecking.contains(mutant.id), !confirmingAgainstAll.contains(mutant.id), planned.selected == nil { breakdown.wholeSelectionStopped += 1 }
             store(mutant, outcome.status, killedBy: outcome.killedBy, duration: outcome.duration, attempts: attempt, detail: outcome.detail,
                   selected: planned.selected, sharedProcess: inputs.shared == nil || directOnly ? nil : false,

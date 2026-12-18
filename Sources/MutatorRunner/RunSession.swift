@@ -69,6 +69,11 @@ public struct RunConfiguration: Sendable {
     /// driver and stops at its first failing test (`--no-stop-at-first-failure`: false, every such run goes to the end
     /// under `xcodebuild`).
     public var stopAtFirstFailure = true
+    /// With `--select-tests reach`: a mutant that runs by itself against all selected tests runs first, by themselves,
+    /// the suites of the tests that detected other mutants of its declaration (or it, in the run that `--reuse`
+    /// keeps), when the baseline's times say that this is likely to save time (`LikelyKillers`). False:
+    /// `--no-killer-suites-first`.
+    public var killerSuitesFirst = true
     /// `--stop-when-gate-decided`: the requested gates; the run stops when their result can no longer change.
     public var stopWhenGateDecided: Gate?
     /// The run options that came from the config file (for the report).
@@ -1019,7 +1024,8 @@ public final class RunSession {
                           selector: selector, timeout: workerTimeout, timeouts: timeouts, baselineTimeout: config.baselineTimeout, shared: sharedSetup, switchCount: nextID,
                           confirmation: config.confirmKills, restore: restore, sharedDestination: sharedDestination,
                           recheckSurvivors: config.recheckSurvivors && selector != nil,
-                          sharedSessions: launchDirectly == nil),
+                          sharedSessions: launchDirectly == nil,
+                          earlierKillers: reuseStore?.entries.mapValues { $0.killers.map(\.test) } ?? [:]),
             workers: workers)
         let mutantPhaseStart = Date()
         RunProgress.begin("mutants", hint: { executor.progressHint() })
@@ -1221,7 +1227,8 @@ public final class RunSession {
             let breakdown = RunDurations.Breakdown.fitted(RunDurations.Breakdown(
                 startupRunSeconds: b.startupRunSeconds, startupRunProcesses: b.startupRunProcesses,
                 wholeSelectionSeconds: b.wholeSelectionSeconds, wholeSelectionMutants: b.wholeSelectionMutants, wholeSelectionReasons: b.wholeSelectionReasons,
-                wholeSelectionStopped: b.wholeSelectionStopped,
+                wholeSelectionStopped: b.wholeSelectionStopped, firstRuns: executor.firstRunCount > 0 ? executor.firstRunCount : nil,
+                firstRunDetected: executor.firstRunCount > 0 ? executor.firstRunDetected : nil,
                 ownTestsSeconds: b.ownTestsSeconds, ownTestsMutants: b.ownTestsMutants, recheckSeconds: b.recheckSeconds, recheckMutants: b.recheckMutants,
                 controlSeconds: executor.controlSeconds, finalBaselineSeconds: durations.finalBaselineSeconds, lostProcesses: b.lostProcesses,
                 otherSeconds: 0, totalSeconds: 0), phaseSeconds: phase, parallel: executor.parallelSpan.map { span in
@@ -1301,7 +1308,7 @@ public final class RunSession {
         if config.selectTestsByReach { parts.append("recheckSurvivors=\(config.recheckSurvivors)") }
         // How mutants are run decides what an observation in the journal means (a pass in a shared process is a verdict
         // only with --trust-shared-survivors; timeouts and confirmations depend on the workers)
-        parts.append("sharedProcess=\(config.sharedProcessAuto ? "auto" : String(config.sharedProcess))|trust=\(config.trustSharedSurvivors)|directLaunch=\(config.directLaunch)|narrowGate=\(config.narrowGate)|stopAtFirstFailure=\(config.stopAtFirstFailure)|launchDirectly=\(config.launchDirectly)")
+        parts.append("sharedProcess=\(config.sharedProcessAuto ? "auto" : String(config.sharedProcess))|trust=\(config.trustSharedSurvivors)|directLaunch=\(config.directLaunch)|narrowGate=\(config.narrowGate)|stopAtFirstFailure=\(config.stopAtFirstFailure)|killerSuitesFirst=\(config.killerSuitesFirst)|launchDirectly=\(config.launchDirectly)")
         parts.append("workers=\(config.workers)|\(config.additionalDestinations)")
         parts.append("copyRoot=\(config.copyRoot?.path ?? "")")
         if config.reuse { parts.append("reuse") }

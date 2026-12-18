@@ -157,6 +157,12 @@ public struct RunDurations: Codable, Sendable {
         public var wholeSelectionReasons: [String: Int]
         /// Of those, the ones whose run was stopped at its first failing test (Killed).
         public var wholeSelectionStopped: Int = 0
+        /// Of those, the ones that first ran the suites of tests that detected mutants of their declaration before
+        /// (`--no-killer-suites-first` leaves that out), and how many of them those suites detected. The time of such a
+        /// run is part of `wholeSelectionSeconds`.
+        /// (Absent from reports of earlier versions.)
+        public var firstRuns: Int? = nil
+        public var firstRunDetected: Int? = nil
         /// Mutants run by themselves against their own narrowed tests (after a crash or a hang of a shared process,
         /// for a confirmation, or without shared processes).
         public var ownTestsSeconds: Double
@@ -226,7 +232,7 @@ public struct RunDurations: Codable, Sendable {
             }
             var parts: [(Double, String)] = [
                 (startupRunSeconds, "runs without mutants at the start of shared processes \(time(startupRunSeconds)) (\(startupRunProcesses))"),
-                (wholeSelectionSeconds, "mutants run alone against all tests \(time(wholeSelectionSeconds)) (\(wholeSelectionMutants)\(reasons.isEmpty ? "" : ": " + reasons.joined(separator: ", "))\(wholeSelectionStopped > 0 ? "; \(wholeSelectionStopped) stopped at the first failing test" : ""))"),
+                (wholeSelectionSeconds, "mutants run alone against all tests \(time(wholeSelectionSeconds)) (\(wholeSelectionMutants)\(reasons.isEmpty ? "" : ": " + reasons.joined(separator: ", "))\(wholeSelectionStopped > 0 ? "; \(wholeSelectionStopped) stopped at the first failing test" : "")\((firstRuns ?? 0) > 0 ? "; \(firstRuns ?? 0) ran first the suites that detected mutants of their declaration, which detected \(firstRunDetected ?? 0)" : ""))"),
                 (ownTestsSeconds, "mutants run alone against their own tests \(time(ownTestsSeconds)) (\(ownTestsMutants)\(lostProcesses > 0 ? "; \(lostProcesses) shared process\(lostProcesses == 1 ? "" : "es") lost to crashes or hangs" : ""))"),
                 (recheckSeconds, "rechecks against all tests \(time(recheckSeconds)) (\(recheckMutants))"),
                 (controlSeconds, "runs without mutants between mutants \(time(controlSeconds))"),
