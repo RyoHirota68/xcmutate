@@ -34,12 +34,22 @@ struct LikelyKillersTests {
         // Another declaration: only what concerns it
         #expect(hints.tests(for: "P.swift::other()::boundary::6") == ["ASlowTests/testUnrelated()"])
         #expect(hints.tests(for: "Q.swift::f()::boundary::7").isEmpty)
+        // The tests that detected this very mutant come before those of other mutants of its declaration
+        #expect(KillerHints(earlier: ["P.swift::total()::boundary::1": ["CPriceTests/testEarlier()"],
+                                      "P.swift::total()::negation::2": ["BShortTests/testOther()"]])
+            .tests(for: "P.swift::total()::negation::2") == ["BShortTests/testOther()", "CPriceTests/testEarlier()"])
     }
 
     @Test("Failed tests map to the suites that hold them; names that are not one suite are left out")
     func suitesOfTests() {
         #expect(Self.catalog.suites(ofTests: ["CPriceTests/testTotal()", "CPriceTests/testTax()"]) == ["AppTests/CPriceTests"])
-        #expect(Self.catalog.suites(ofTests: ["CPriceTests/testTotal()", "BShortTests/testA()", "Unknown/test()", ""]) == ["AppTests/BShortTests", "AppTests/CPriceTests"])
+        #expect(Self.catalog.suites(ofTests: ["", "CPriceTests/testTotal()", "BShortTests/testA()", "Unknown/test()"]) == ["AppTests/BShortTests", "AppTests/CPriceTests"])
+        // A suite is found by its identifier or by its name
+        let named = LikelyKillers(suites: [TestSuiteInfo(bundle: "AppTests", name: "Prices", identifier: "PriceTests", testCount: 1, seconds: 1),
+                                           TestSuiteInfo(bundle: "AppTests", name: "Taxes", identifier: "TaxTests", testCount: 1, seconds: 1)],
+                                  totalTestCount: 2)
+        #expect(named?.suites(ofTests: ["PriceTests/test()"]) == ["AppTests/PriceTests"])
+        #expect(named?.suites(ofTests: ["Taxes/test()"]) == ["AppTests/TaxTests"])
         #expect(Self.catalog.testCount(of: ["AppTests/BShortTests", "AppTests/CPriceTests"]) == 9)
         #expect(Self.catalog.testCount(of: ["AppTests/Unknown"]) == nil)
         // The same suite name in two test bundles: not one suite
@@ -76,6 +86,9 @@ struct LikelyKillersTests {
         let three = LikelyKillers(suites: [Self.suite("A", tests: 10, seconds: 10), Self.suite("B", tests: 1, seconds: 2), Self.suite("C", tests: 20, seconds: 20)],
                                   totalTestCount: 31)!
         #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 10, stopsAtFirstFailure: true))
+        // As much saved as spent: not run first
+        #expect(three.worthRunningFirst(["AppTests/B"], startupSeconds: 7.9, stopsAtFirstFailure: true))
+        #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 8, stopsAtFirstFailure: true))
         #expect(three.worthRunningFirst(["AppTests/B"], startupSeconds: 10, stopsAtFirstFailure: true, controlDue: true))
         #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 20, stopsAtFirstFailure: true, controlDue: true))
         // A suite whose time is not known
