@@ -139,10 +139,10 @@ run_action() {   # run_action <label> [VAR=value...]: one run of run.sh in the p
 
 echo "== run.sh: reports of an earlier run in the report directory"
 mkdir -p "$OUT/reports-stale"
-for old in mutation.json agent.json; do echo '{"stale": true}' >"$OUT/reports-stale/$old"; done
+for old in mutation.json agent.json mutation.sarif; do echo '{"stale": true}' >"$OUT/reports-stale/$old"; done
 run_action stale INPUT_WORKSPACE=Other.xcworkspace
-CHECK="a run that stops before it writes reports (two containers given, exit code 64) leaves no report of the earlier run, agent.json included"
-check bash -c "[ '$(output exit-code)' = 64 ] && [ ! -e '$OUT/reports-stale/mutation.json' ] && [ ! -e '$OUT/reports-stale/agent.json' ]"
+CHECK="a run that stops before it writes reports (two containers given, exit code 64) leaves no report of the earlier run, agent.json and mutation.sarif included"
+check bash -c "[ '$(output exit-code)' = 64 ] && [ ! -e '$OUT/reports-stale/mutation.json' ] && [ ! -e '$OUT/reports-stale/agent.json' ] && [ ! -e '$OUT/reports-stale/mutation.sarif' ]"
 
 echo "== run.sh: a pull request, gate on undetected mutants"
 run_action gate INPUT_FAIL_ON_SURVIVED=true

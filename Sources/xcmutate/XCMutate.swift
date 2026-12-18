@@ -1566,7 +1566,11 @@ extension Run {
             case "markdown": data = Data(MarkdownReport.render(runReport).utf8)
             case "github": data = Data(GitHubReport.render(runReport, workspace: ProcessInfo.processInfo.environment["GITHUB_WORKSPACE"]).utf8)
             case "comment": data = Data(CommentReport.render(runReport).utf8)
-            case "sarif": data = try SARIFReport(report: runReport, workspace: ProcessInfo.processInfo.environment["GITHUB_WORKSPACE"]).json()
+            case "sarif":
+                // Paths from the top of the repository: GitHub's workspace, else the top of the git repository of the root
+                let workspace = ProcessInfo.processInfo.environment["GITHUB_WORKSPACE"]
+                    ?? (try? GitDiff.git(["-C", rootURL.path, "rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                data = try SARIFReport(report: runReport, root: rootURL.path, workspace: workspace).json()
             default: data = Data(XcodeReport.render(runReport).utf8)
             }
             if let path = output.path {

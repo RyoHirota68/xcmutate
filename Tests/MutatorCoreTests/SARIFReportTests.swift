@@ -62,6 +62,12 @@ struct SARIFReportTests {
         let elsewhere = try Self.run(try Self.json(report, workspace: "/other"))
         let path = ((((elsewhere["results"] as? [[String: Any]])?.first?["locations"] as? [[String: Any]])?.first?["physicalLocation"] as? [String: Any])?["artifactLocation"] as? [String: String])?["uri"]
         #expect(path == "Sources/Shop/Price.swift")
+        // merge: the root of the merge on this machine, not the root that a shard recorded on its own
+        var shard = report
+        shard.root = "/home/runner/work/r/r/Shop"
+        let merged = try Self.run(try JSONSerialization.jsonObject(with: SARIFReport(report: shard, root: "/repo/Shop", workspace: "/repo").json()) as? [String: Any] ?? [:])
+        let mergedPath = ((((merged["results"] as? [[String: Any]])?.first?["locations"] as? [[String: Any]])?.first?["physicalLocation"] as? [String: Any])?["artifactLocation"] as? [String: String])?["uri"]
+        #expect(mergedPath == "Shop/Sources/Shop/Price.swift")
     }
 
     /// Code scanning closes the alerts that an analysis does not report: a run that left mutants without a verdict

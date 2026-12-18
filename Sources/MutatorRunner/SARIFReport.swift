@@ -102,10 +102,14 @@ public struct SARIFReport: Encodable {
         let endLine: Int
     }
 
-    /// - Parameter workspace: the directory that the paths are relative to, the top of the repository
-    ///   (`GITHUB_WORKSPACE`); nil: the root of the run.
-    public init(report: RunReport, workspace: String?) {
-        let root = URL(fileURLWithPath: report.root).resolvingSymlinksInPath().path
+    /// - Parameters:
+    ///   - root: the directory that the report's paths are relative to on this machine; nil: the report's root. For
+    ///     `merge`, the root of the merge (`--root`), not the root that a shard recorded on its machine.
+    ///   - workspace: the directory that the log's paths are relative to, the top of the repository
+    ///     (`GITHUB_WORKSPACE`, or the top of the git repository that holds the root); nil, or one that does not hold
+    ///     the root: the root.
+    public init(report: RunReport, root: String? = nil, workspace: String?) {
+        let root = URL(fileURLWithPath: root ?? report.root).resolvingSymlinksInPath().path
         let base = workspace.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }.flatMap { root == $0 || root.hasPrefix($0 + "/") ? $0 : nil } ?? root
         func uri(_ file: String) -> String {
             let absolute = root + "/" + file
@@ -157,7 +161,7 @@ public struct SARIFReport: Encodable {
                 : "The run was interrupted: \(report.pendingKeys.count) mutants were not run")
         }
         if report.sampling != nil { notes.append("The run took a sample of the mutants (--max-mutants)") }
-        if let shard = report.shard { notes.append("The run is one shard (\(shard.index)/\(shard.count)); merge the shards (xcmutate merge) and write this log from the merged report") }
+        if let shard = report.shard { notes.append("The run is one shard (\(shard.index)/\(shard.count)); merge the shards (xcmutate merge, with --root in the checkout) and write this log from the merged report") }
         let notifications = notes.map { Notification(level: "warning", message: Text(text: $0 + ". Mutants that were not examined are not results, so code scanning would close their alerts: do not upload this log.")) }
         var properties = ["scope": report.scope]
         if let sha = report.commit?.sha { properties["commit"] = sha }
