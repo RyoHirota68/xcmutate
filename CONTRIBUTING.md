@@ -197,6 +197,7 @@ It fetches public packages at fixed commits into `.build/campaign` (nothing of t
 | `test-scope`, `compare` | `scripts/verify-test-scope.sh` |
 | `init`, run options in the config file | `scripts/verify-init.sh`, and `init` on the fixture app with a simulator of your own |
 | `--confirm-kills restore` | The full fixture check with `--confirm-kills restore` on a simulator of your own |
+| `examples/ci.sh`, `examples/ci-services/` | `scripts/verify-ci-services.sh <SIMULATOR-UDID> <checkout of xcmutate-action-test>`; say in the pull request that the examples were not run on the services |
 | `action.yml`, `action/`, `examples/` | `scripts/verify-action.sh`, and for `action/run.sh` and `action/compare-tests.py` also `scripts/verify-action-compare.sh` (CI runs it as well); say in the pull request that the change was not run on GitHub, or where it was |
 | `scripts/make-release.sh`, `packaging/`, `.github/workflows/release.yml`, `Package.swift` | `scripts/make-release.sh` |
 | `Fixtures/SampleApp` | `swift test` and the full fixture check |

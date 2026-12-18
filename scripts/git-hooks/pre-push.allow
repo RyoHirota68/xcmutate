@@ -27,3 +27,5 @@
 ^secret: Sources/MutatorRunner/RunSession\.swift:[0-9]+:.*secret settings
 ^secret: Sources/MutatorRunner/SharedProcess\.swift:[0-9]+:.*can hold secrets
 ^secret: SECURITY\.md:
+# Where the examples for other CI services take the token of the comment from (a variable, no value)
+^secret: (docs/ci\.md|examples/ci-services/[^:]+):[0-9]+:.*`?COMMENT_TOKEN`?,? (as )?a secret( environment variable)?\b
