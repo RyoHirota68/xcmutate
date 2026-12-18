@@ -251,6 +251,37 @@ To tell these cases apart, the tool asks git about the baseline's commit, so the
 
 When no baseline is found, the example workflow prints a warning and gates on every undetected mutant of the changed lines instead.
 
+### The score over time
+
+`--history <file>` appends one line per run to a file (JSON Lines: date, commit, tool version, scope, counts, both scores, and the interval of a sample). The text, Markdown, comment and JSON reports then say how the score changed since the last comparable run in the file:
+
+```
+Change since the last comparable run (2026-12-17 at 0123abc, 78.4% of 512 mutants): +1.6 points.
+```
+
+- A run is compared with the last earlier line that has the same scope (`all` or `files`), the same paths on the command line, the same operators and other arguments that make mutants, and the same `--max-mutants`, and that was not cut short. The files themselves may differ: a file added under a named directory is a change of the project that the score should show.
+- Runs with `--since` or `--only`, runs that were cut short, and single shards are written to the file but not compared. A report of `merge` with `--history` is compared with earlier merges of as many shards.
+- When both runs are samples, the sentence adds whether their 95 % intervals overlap. If they overlap, the change may only be the difference between the two samples.
+- Gates do not read the file. It is a record, not a condition.
+- A line that cannot be read (written by a later version, or cut short) is skipped, with a note on standard error.
+
+The file has to survive between runs. On GitHub, a nightly workflow can keep it in a cache whose key changes every run and that restores the latest one:
+
+```yaml
+      - uses: actions/cache@v4
+        with:
+          path: mutation-history.jsonl
+          key: mutation-history-${{ github.run_id }}
+          restore-keys: mutation-history-
+      - uses: RyoHirota68/xcmutate@<version>   # a release with --history
+        with:
+          scheme: App
+          max-mutants: 300
+          args: --history mutation-history.jsonl
+```
+
+This workflow has not been run on GitHub; the option itself is covered by unit tests and by runs on the fixture app. A cache can be evicted after seven days without use, so a weekly workflow, or one that needs the whole record, should commit the file to a branch of its own instead. The history file is also a config key (`history`).
+
 ### Without the action: plain shell
 
 [`examples/ci.sh`](../examples/ci.sh) is the same sequence for any CI system that gives you a Mac: boot a simulator and name it by id, run the tool with reports written to files, map the exit code. The essentials:

@@ -162,6 +162,7 @@ More fields, by what they describe:
 | Compile errors | `collateral: true` on a CompileError that was removed with its whole declaration |
 | Why a mutant survived | `infection` on a Survived: `notInfected` or `infected` ([below](#why-a-mutant-survived)) |
 | Scope | The scope `files` when the files were named on the command line |
+| The change since an earlier run | `scoreChange` with `--history`, when the file has a comparable earlier run: `previous` (`finishedAt`, `commit`, `score`, `mutants`), `points` (this score minus that one, in percentage points), `mutants`, and for two samples `withinSampleNoise` ([ci.md](ci.md#the-score-over-time)) |
 | Samples and time limits | `sampling` (`limit`, `candidates`, and `omittedKeys`: the stable keys of the mutants that were left out) when `--max-mutants` left mutants out, and `scoreInterval` (`low`, `high`, `confidence`): the range in which the score of the whole selection lies with 95 % confidence ([ci.md](ci.md#keeping-a-run-inside-a-time-budget)); absent when the sample was cut short. `timeLimitReached: true` when `--time-limit` cut the run short (`interrupted` is true as well, and `pendingKeys` lists what was not run) |
 
 Columns in `text`, `json`, `agent`, `xcode` and `github` count UTF-8 bytes. The `stryker` and `html` formats use UTF-16 code units, as their schema requires.

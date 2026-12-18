@@ -56,6 +56,7 @@ public enum RunProfile {
         Key(name: "failUnder", option: "--fail-under", kind: .number),
         Key(name: "failOnSurvived", option: "--fail-on-survived", kind: .flag),
         Key(name: "baselineReport", option: "--baseline-report", kind: .string, isPath: true),
+        Key(name: "history", option: "--history", kind: .string, isPath: true),
         Key(name: "stopWhenGateDecided", option: "--stop-when-gate-decided", kind: .flag),
         Key(name: "timeLimit", option: "--time-limit", kind: .string),
         Key(name: "maxMutants", option: "--max-mutants", kind: .number),

@@ -8,7 +8,7 @@ public struct JSONReport: Encodable {
     public init(report: RunReport) { self.report = report }
 
     enum CodingKeys: String, CodingKey {
-        case version, keyVersion, tool, startedAt, finishedAt, commit, scope, score, reachedScore, scoreInterval, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
+        case version, keyVersion, tool, startedAt, finishedAt, commit, scope, score, reachedScore, scoreInterval, scoreChange, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
              excluded, baseline, durations, testSelection, acceptance, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, reproduction, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
              results, ignored, ignoredByReason, warnings
     }
@@ -25,6 +25,7 @@ public struct JSONReport: Encodable {
         try c.encode(report.score, forKey: .score)
         try c.encode(report.reachedScore, forKey: .reachedScore)
         try c.encodeIfPresent(report.scoreInterval, forKey: .scoreInterval)
+        try c.encodeIfPresent(report.scoreChange, forKey: .scoreChange)
         // Mutants without a verdict (RunnerError, NotActivated): not in either score. Not 0: the scores are those of the rest
         try c.encode(report.unevaluatedCount, forKey: .unevaluatedCount)
         try c.encode(report.counts, forKey: .counts)
@@ -354,6 +355,7 @@ public enum TextReport {
         if let score = report.score {
             out.append(String(format: "  mutation score: %.1f%% (detected / (detected + survived + not reached))", score * 100))
         }
+        if let change = report.scoreChange { out.append("  " + ScoreHistory.sentence(change)) }
         if let reached = report.reachedScore {
             out.append(String(format: "  among reached:  %.1f%% (detected / (detected + survived))", reached * 100))
         }
@@ -776,6 +778,7 @@ public enum MarkdownReport {
         out.append("| **\(ReportText.percent(report.score))** | \(ReportText.percent(report.reachedScore)) | \(counts["Killed"] ?? 0) | \(counts["Crash"] ?? 0) | \(counts["Timeout"] ?? 0) | \(counts["Survived"] ?? 0) | \(counts["NotReached"] ?? 0) | \(counts["Accepted"] ?? 0) | \(counts["CompileError"] ?? 0) | \(report.unevaluatedCount) |")
         out.append("")
         out.append("Score (all) = detected / (detected + survived + not reached). Score (among reached) = detected / (detected + survived).")
+        if let change = report.scoreChange { out.append(""); out.append(ScoreHistory.sentence(change)) }
 
         let scores = report.fileScores
         if !scores.isEmpty {
@@ -876,6 +879,7 @@ public enum CommentReport {
         if report.unevaluatedCount > 0 { summary += ", \(report.unevaluatedCount) not evaluated" }
         if !report.results.isEmpty { summary += "." }
         out.append(summary)
+        if let change = report.scoreChange { out.append(""); out.append(ScoreHistory.sentence(change)) }
         if report.interrupted { out.append("") ; out.append("> \(report.pendingKeys.count) mutants were not run (\(report.timeLimitReached == true ? "time limit" : report.gateDecidedEarly == true ? "the gate was decided" : "interrupted")).") }
         if let note = report.notRunNote { out.append(""); out.append("> Incomplete: \(note).") }
         let pseudo = report.declarationSummaries.filter { $0.kind == "pseudoTested" }
