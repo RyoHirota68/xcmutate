@@ -25,6 +25,10 @@ public enum Instrumenter {
     /// `[1]` the number of evaluations as active, `[2]` the number of counters, `[3]` reserved, `[4 + ID]` the number of
     /// evaluations of the switch `ID`.
     public static let sharedEnvironmentVariable = ToolNaming.environmentPrefix + "SHARED"
+    /// Environment variable that passes the path of the file to which a run appends what it learns about the
+    /// infection of the observed mutants (`InfectionObservation`). Without it, an observed switch returns the original
+    /// value and evaluates nothing else.
+    public static let infectionEnvironmentVariable = ToolNaming.environmentPrefix + "INFECTION"
     /// Number of 64-bit integers before the per-switch counters in the shared region.
     public static let sharedHeaderCount = 4
     public static let helperMarker = ToolNaming.helperMarker
@@ -42,6 +46,7 @@ public enum Instrumenter {
         public let trace: String
         public let testTrace: String
         public let shared: String
+        public let infection: String
 
         public init(token: String = "") {
             self.token = token
@@ -50,6 +55,7 @@ public enum Instrumenter {
             trace = Instrumenter.traceEnvironmentVariable + suffix
             testTrace = Instrumenter.testTraceEnvironmentVariable + suffix
             shared = Instrumenter.sharedEnvironmentVariable + suffix
+            infection = Instrumenter.infectionEnvironmentVariable + suffix
         }
 
         /// A token for the embedding that `run` makes in a work directory: the same for every build in that
@@ -67,26 +73,38 @@ public enum Instrumenter {
     public static func switchCall(_ id: Int) -> String { "\(helperTypeName).isOn(\(id))" }
 
     /// Returns the text with the mutants embedded. Returns the original text unchanged if there are no mutants.
-    public static func instrument(source: String, mutants: [Mutant], names: EnvironmentNames = EnvironmentNames()) -> String {
-        instrumentWithBranches(source: source, mutants: mutants, names: names).text
+    public static func instrument(source: String, mutants: [Mutant], names: EnvironmentNames = EnvironmentNames(), observing: Set<Int> = []) -> String {
+        instrumentWithBranches(source: source, mutants: mutants, names: names, observing: observing).text
     }
 
     /// The instrumented text, and the byte range in the output where each mutant's mutated branch lies.
     /// Used to identify the offending mutant, down to the column, from the position (line and column) of a compiler diagnostic.
-    public static func instrumentWithBranches(source: String, mutants: [Mutant], names: EnvironmentNames = EnvironmentNames()) -> (text: String, branches: [Int: ByteRange]) {
-        guard !mutants.isEmpty else { return (source, [:]) }
+    ///
+    /// - Parameter observing: IDs of expression mutants whose original side also compares the original value with the
+    ///   mutated one when a run asks for it (`InfectionObservation`):
+    ///   `… : __xcmutate.observe((original expression), ID, (mutated version))`. The mutated version is evaluated only then.
+    public static func instrumentWithBranches(source: String, mutants: [Mutant], names: EnvironmentNames = EnvironmentNames(), observing: Set<Int> = []) -> (text: String, branches: [Int: ByteRange]) {
+        let result = instrumentWithRanges(source: source, mutants: mutants, names: names, observing: observing)
+        return (result.text, result.branches)
+    }
+
+    /// As `instrumentWithBranches`, and also where the copy of each observed mutant's mutated version lies (the third
+    /// argument of `observe`), so that a compiler error there can be told from one in the switch.
+    public static func instrumentWithRanges(source: String, mutants: [Mutant], names: EnvironmentNames = EnvironmentNames(), observing: Set<Int> = []) -> (text: String, branches: [Int: ByteRange], copies: [Int: ByteRange]) {
+        guard !mutants.isEmpty else { return (source, [:], [:]) }
         let bytes = Array(source.utf8)
         let forest = RegionForest(mutants: mutants)
         var out: [UInt8] = []
         out.reserveCapacity(bytes.count * 2)
         var branches: [Int: ByteRange] = [:]
-        render(range: ByteRange(start: 0, end: bytes.count), children: forest.roots, bytes: bytes, into: &out, branches: &branches)
+        var copies: [Int: ByteRange] = [:]
+        render(range: ByteRange(start: 0, end: bytes.count), children: forest.roots, bytes: bytes, observing: observing, into: &out, branches: &branches, copies: &copies)
 
         var result = String(decoding: out, as: UTF8.self)
         // By bytes ("\r\n" is one `Character`, not "\n"); a file that ends without a line break gets its own kind
         if let last = out.last, last != UInt8(ascii: "\n"), last != UInt8(ascii: "\r") { result += Self.usesCRLF(source) ? "\r\n" : "\n" }
         result += helperSource(names: names)
-        return (result, branches)
+        return (result, branches, copies)
     }
 
     /// Whether the first line break of the text is CRLF.
@@ -154,10 +172,84 @@ public enum Instrumenter {
             "    static let shared: \(p)Shared? = \(p)Getenv(\"\(names.shared)\").flatMap { \(p)Shared(path: String(cString: $0)) }",
             "    static let active: Int = \(p)Getenv(\"\(names.active)\").flatMap { Int(String(cString: $0)) } ?? -1",
             "    static let trace: \(p)Trace? = \(p)Getenv(\"\(names.trace)\").flatMap { \(p)Trace(path: String(cString: $0)) }",
+            "    static let infection: \(p)Infection? = \(p)Getenv(\"\(names.infection)\").flatMap { \(p)Infection(path: String(cString: $0)) }",
             "    @inline(__always) static func isOn(_ id: Int) -> Bool {",
             "        if let s = shared { return s.evaluate(id) }",
             "        if let t = trace { t.record(id, active: id == active) }",
             "        return id == active",
+            "    }",
+            // Infection (only in the run that asks for it): compare the mutated value with the original one until they differ once.
+            // One generic function without overloads keeps type checking cheap. A switch whose answer is known
+            // (different once, or a value that cannot be compared exactly) is skipped from then on
+            "    static func observe<T>(_ value: T, _ id: Int, _ mutated: @autoclosure () -> T) -> T {",
+            "        if let o = infection, o.wants(id) { o.end(id, same: \(p)Same(value, mutated())) }",
+            "        return value",
+            "    }",
+            "}",
+            // Equal in every respect, not only by `==`: Bool, the integers, floating point by bit pattern (-0.0 and 0.0
+            // differ, NaN equals itself), String by its UTF-8 bytes, and optionals of these. Anything else: nil (unknown)
+            "nonisolated fileprivate func \(p)Same(_ a: Any, _ b: Any) -> Bool? {",
+            "    if let x = a as? Bool, let y = b as? Bool { return x == y }",
+            "    if let x = a as? Int, let y = b as? Int { return x == y }",
+            "    if let x = a as? Double, let y = b as? Double { return x.bitPattern == y.bitPattern }",
+            "    if let x = a as? String, let y = b as? String { return x.utf8.elementsEqual(y.utf8) }",
+            "    if let x = a as? Float, let y = b as? Float { return x.bitPattern == y.bitPattern }",
+            "    if let x = a as? Int64, let y = b as? Int64 { return x == y }",
+            "    if let x = a as? Int32, let y = b as? Int32 { return x == y }",
+            "    if let x = a as? Int16, let y = b as? Int16 { return x == y }",
+            "    if let x = a as? Int8, let y = b as? Int8 { return x == y }",
+            "    if let x = a as? UInt, let y = b as? UInt { return x == y }",
+            "    if let x = a as? UInt64, let y = b as? UInt64 { return x == y }",
+            "    if let x = a as? UInt32, let y = b as? UInt32 { return x == y }",
+            "    if let x = a as? UInt16, let y = b as? UInt16 { return x == y }",
+            "    if let x = a as? UInt8, let y = b as? UInt8 { return x == y }",
+            // A cast of an `Any` unwraps an optional that holds a value; nil is left
+            "    let aNil = \(p)IsNil(a), bNil = \(p)IsNil(b)",
+            "    if aNil || bNil { return aNil == bNil }",
+            "    return nil",
+            "}",
+            "nonisolated fileprivate func \(p)IsNil(_ v: Any) -> Bool {",
+            "    let mirror = Mirror(reflecting: v)",
+            "    return mirror.displayStyle == .optional && mirror.children.isEmpty",
+            "}",
+            "@_silgen_name(\"close\") nonisolated fileprivate func \(p)Close(_ fd: Int32) -> Int32",
+            "nonisolated fileprivate final class \(p)Infection: @unchecked Sendable {",
+            "    private let path: String",
+            "    private let lock: UnsafeMutableRawPointer",
+            "    private var begun = Set<Int>()",
+            "    private var equal = Set<Int>()",
+            "    private var done = Set<Int>()",
+            "    init?(path: String) {",
+            "        guard !path.isEmpty else { return nil }",
+            "        self.path = path",
+            "        lock = \(p)NewLock()",
+            "    }",
+            // `E` is written before the first comparison, so that the file shows whether any comparison took place
+            "    func wants(_ id: Int) -> Bool {",
+            "        \(p)Acquire(lock)",
+            "        defer { \(p)Release(lock) }",
+            "        if done.contains(id) { return false }",
+            "        if begun.insert(id).inserted { write(\"E \", id) }",
+            "        return true",
+            "    }",
+            // `I`: different once. `U`: a value that cannot be compared exactly (the switch is unknown). `S`: equal
+            "    func end(_ id: Int, same: Bool?) {",
+            "        \(p)Acquire(lock)",
+            "        defer { \(p)Release(lock) }",
+            "        switch same {",
+            "        case false?: if done.insert(id).inserted { write(\"I \", id) }",
+            "        case nil: if done.insert(id).inserted { write(\"U \", id) }",
+            "        case true?: if equal.insert(id).inserted { write(\"S \", id) }",
+            "        }",
+            "    }",
+            // Opened for each record and closed again (a few records per switch): no descriptor stays open in the
+            // test process. The run creates the file; if it cannot be opened, nothing is recorded (unknown)
+            "    private func write(_ kind: String, _ id: Int) {",
+            "        let descriptor = \(p)Open(path, 1 | \(p)AppendFlag())",
+            "        guard descriptor >= 0 else { return }",
+            "        let line = kind + String(id) + \"\\n\"",
+            "        _ = line.withCString { \(p)Write(descriptor, $0, line.utf8.count) }",
+            "        _ = \(p)Close(descriptor)",
             "    }",
             "}",
             "nonisolated fileprivate final class \(p)Shared: @unchecked Sendable {",
@@ -251,17 +343,17 @@ public enum Instrumenter {
         return false
     }
 
-    private static func render(range: ByteRange, children: [RegionNode], bytes: [UInt8], into out: inout [UInt8], branches: inout [Int: ByteRange]) {
+    private static func render(range: ByteRange, children: [RegionNode], bytes: [UInt8], observing: Set<Int>, into out: inout [UInt8], branches: inout [Int: ByteRange], copies: inout [Int: ByteRange]) {
         var cursor = range.start
         for child in children {
             out.append(contentsOf: bytes[cursor..<child.range.start])
-            renderSwitch(child, bytes: bytes, into: &out, branches: &branches)
+            renderSwitch(child, bytes: bytes, observing: observing, into: &out, branches: &branches, copies: &copies)
             cursor = child.range.end
         }
         out.append(contentsOf: bytes[cursor..<range.end])
     }
 
-    private static func renderSwitch(_ node: RegionNode, bytes: [UInt8], into out: inout [UInt8], branches: inout [Int: ByteRange]) {
+    private static func renderSwitch(_ node: RegionNode, bytes: [UInt8], observing: Set<Int>, into out: inout [UInt8], branches: inout [Int: ByteRange], copies: inout [Int: ByteRange]) {
         if let statement = node.mutants.first(where: \.isStatement) {
             precondition(node.mutants.count == 1, "a statement mutant must not share its range with other mutants")
             if statement.operator.replacesStatement {
@@ -271,7 +363,7 @@ public enum Instrumenter {
                 out.append(contentsOf: Array(statement.mutatedExpression.utf8))
                 branches[statement.id] = ByteRange(start: start, end: out.count)
                 out.append(contentsOf: Array(" } else { ".utf8))
-                render(range: node.range, children: node.children, bytes: bytes, into: &out, branches: &branches)
+                render(range: node.range, children: node.children, bytes: bytes, observing: observing, into: &out, branches: &branches, copies: &copies)
                 out.append(contentsOf: Array(" }".utf8))
                 return
             }
@@ -289,7 +381,7 @@ public enum Instrumenter {
             }
             // Statement removal / emptying the body: `if !__xcmutate.isOn(ID) { statement }` (no newline is added)
             out.append(contentsOf: Array("if !\(switchCall(statement.id)) { ".utf8))
-            render(range: node.range, children: node.children, bytes: bytes, into: &out, branches: &branches)
+            render(range: node.range, children: node.children, bytes: bytes, observing: observing, into: &out, branches: &branches, copies: &copies)
             out.append(contentsOf: Array(" }".utf8))
             return
         }
@@ -301,9 +393,25 @@ public enum Instrumenter {
             branches[mutant.id] = ByteRange(start: start, end: out.count)
             out.append(contentsOf: Array(") : ".utf8))
         }
-        out.append(contentsOf: Array("(".utf8))
-        render(range: node.range, children: node.children, bytes: bytes, into: &out, branches: &branches)
-        out.append(contentsOf: Array("))".utf8))
+        // Observed mutants: the original side becomes `observe(observe(original, 2, m2), 1, m1)` (an argument needs no
+        // parentheses of its own; each level of nesting counts against the parser's limit)
+        let observed = node.mutants.filter { observing.contains($0.id) }
+        guard !observed.isEmpty else {
+            out.append(contentsOf: Array("(".utf8))
+            render(range: node.range, children: node.children, bytes: bytes, observing: observing, into: &out, branches: &branches, copies: &copies)
+            out.append(contentsOf: Array("))".utf8))
+            return
+        }
+        for _ in observed { out.append(contentsOf: Array("\(helperTypeName).observe(".utf8)) }
+        render(range: node.range, children: node.children, bytes: bytes, observing: observing, into: &out, branches: &branches, copies: &copies)
+        for mutant in observed.reversed() {
+            out.append(contentsOf: Array(", \(mutant.id), ".utf8))
+            let start = out.count
+            out.append(contentsOf: Array(mutant.mutatedExpression.utf8))
+            copies[mutant.id] = ByteRange(start: start, end: out.count)
+            out.append(contentsOf: Array(")".utf8))
+        }
+        out.append(contentsOf: Array(")".utf8))
     }
 }
 

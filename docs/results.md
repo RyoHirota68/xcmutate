@@ -17,6 +17,8 @@ Survived and NotReached are the *gaps*. The rest of this page is mostly about th
 
 The tests ran the changed line, and every test still passed. Either no test uses an input for which the change makes a difference, or a test uses one but does not check the result that changes.
 
+For most comparisons and Boolean expressions the report says which of the two it is: the next step starts with "No test input changes this value" (add an input) or "A test input changes this value and no test fails" (add an assertion), and the JSON reports carry `infection` ([reports.md](reports.md#why-a-mutant-survived)).
+
 Start from the line of the report:
 
 ```

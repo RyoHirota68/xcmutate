@@ -711,7 +711,7 @@ struct ConfigJournalAndReportTests {
         report.results[1].mutant.scope = MutantScope(id: "Other.f()", lines: LineSpan(start: 1, end: 2))
         report.results[1].mutant.operator = .emptyBody
         let agent = AgentReport(report: report)
-        #expect(agent.version == 6)
+        #expect(agent.version == 7)
         #expect(agent.scopes.map(\.id) == ["Other.f()", "Cart.total()"])
         #expect(Set(agent.obligations.keys) == ["boundary", "empty-body"])
         #expect(agent.obligations["boundary"] == MutationOperator.boundary.testObligation)
@@ -811,5 +811,58 @@ struct ConfigJournalAndReportTests {
         // Errors in files that are not mutated are not attributed.
         let other = session.analyzeCompileErrors(in: "/work/src/Other.swift:4:9: error: nope\n", mutants: mutants)
         #expect(other.culprits.isEmpty && other.suspects.isEmpty)
+    }
+
+    @Test func theInfectionCheckIsDroppedBeforeAnyMutantIsBlamed() throws {
+        let source = """
+        final class C {
+            var n = 0
+            func f(_ a: Int) {
+                let x = a > 0 ? 1 : 2
+                n = x
+            }
+            func g(_ a: Int) -> Bool { a > 1 }
+        }
+
+        """
+        let options = GeneratorOptions(operators: [.boundary, .ternarySwap])
+        let mutants = FileProcessor(options: options).process(source: source, file: "C.swift", firstID: 0).mutants
+        let xcode = XcodeOptions(container: [], scheme: nil, destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
+                                 extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+        let session = RunSession(config: RunConfiguration(root: URL(fileURLWithPath: "/repo"), files: ["C.swift"], changedLines: nil, onlyKeys: [],
+                                                          xcode: xcode, prepareCommand: nil, workDirectory: URL(fileURLWithPath: "/work")))
+        session.observing = InfectionObservation.observable(mutants)
+        let (text, branches, copies) = Instrumenter.instrumentWithRanges(source: source, mutants: mutants, observing: session.observing)
+        session.branchMaps["C.swift"] = (text, branches)
+        session.copyMaps["C.swift"] = copies
+        func position(_ range: ByteRange) -> String {
+            let before = Array(text.utf8)[..<range.start]
+            let line = before.filter { $0 == 10 }.count + 1
+            let column = before.count - (before.lastIndex(of: 10).map { $0 + 1 } ?? 0) + 1
+            return "\(line):\(column)"
+        }
+        let inF = Set(mutants.filter { $0.scope.id == "C.f(_:)" }.map(\.id)).intersection(session.observing)
+        #expect(!inF.isEmpty)
+        let observed = try #require(copies.keys.sorted().first)
+        // An error in the copy that a comparison holds: only that mutant is built without it, nobody is blamed
+        let inCopy = session.observationErrors(in: "/work/src/C.swift:\(position(copies[observed]!)): error: nope\n", mutants: mutants)
+        #expect(inCopy?.dropped == [observed] && inCopy?.otherErrors == "")
+        // An error in the branch of an observed mutant: built without its comparison first, blamed only if it stays
+        #expect(session.observationErrors(in: "/work/src/C.swift:\(position(branches[observed]!)): error: nope\n", mutants: mutants)?.dropped == [observed])
+        // In the branch of a mutant without a comparison: its own error, handled as always
+        session.observing.remove(observed)
+        #expect(session.observationErrors(in: "/work/src/C.swift:\(position(branches[observed]!)): error: nope\n", mutants: mutants) == nil)
+        session.observing.insert(observed)
+        // An error on an unmutated line of f: the comparisons of f go, before any mutant of f is taken as the cause
+        let unmutated = session.observationErrors(in: "/work/src/C.swift:5:9: error: nope\n", mutants: mutants)
+        #expect(unmutated?.dropped == inF && unmutated?.otherErrors == "")
+        // Both at once: an error in a file without mutants is passed on for the usual analysis
+        let both = session.observationErrors(in: "/work/src/C.swift:5:9: error: nope\n/work/src/Other.swift:4:9: error: own\n", mutants: mutants)
+        #expect(both?.dropped == inF && both?.otherErrors.contains("error: own") == true)
+        // An error outside every declaration with mutants: all comparisons of the file go
+        #expect(session.observationErrors(in: "/work/src/C.swift:2:9: error: nope\n", mutants: mutants)?.dropped == session.observing)
+        #expect(inCopy?.located == true && unmutated?.located == false)
+        // An error in a file without mutants is not the comparison's doing
+        #expect(session.observationErrors(in: "/work/src/Other.swift:4:9: error: nope\n", mutants: mutants) == nil)
     }
 }

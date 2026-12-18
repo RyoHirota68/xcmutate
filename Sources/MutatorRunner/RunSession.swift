@@ -91,6 +91,10 @@ public struct RunConfiguration: Sendable {
     /// `--remove-crash-reports`: after the final baseline, move the crash reports that test hosts started by the tool
     /// on a simulator wrote from `~/Library/Logs/DiagnosticReports` into the run's logs (`CrashReportCleanup`).
     public var removeCrashReports = false
+    /// `--record-infection` (on by default): after every verdict, one more run of the tests that reach the observed
+    /// survivors records whether their mutated values ever differed from the original ones (`InfectionObservation`),
+    /// and the reports tell the two kinds of Survived apart with it. Nothing that decides a verdict depends on it.
+    public var recordInfection = true
     /// `--reuse`: take over the Killed of an earlier run for mutants whose result cannot have changed (`Reuse`).
     public var reuse = false
     /// Destinations after the first (`--destination` given more than once). Workers beyond these are simulators
@@ -223,6 +227,10 @@ public final class RunSession {
     let names: Instrumenter.EnvironmentNames
     /// The text of each file as last instrumented, and the positions of the mutated branches (used to identify compile errors).
     var branchMaps: [String: (text: String, branches: [Int: ByteRange])] = [:]
+    /// The mutants whose switch can compare the mutated value with the original one (`--record-infection`).
+    var observing: Set<Int> = []
+    /// Where the copies of the mutated versions that the comparisons hold lie, per file (`Instrumenter.instrumentWithRanges`).
+    var copyMaps: [String: [Int: ByteRange]] = [:]
 
     /// The lock of the work directory, when the caller took it already (it chose the default directory by
     /// taking the first one that no other run holds). Otherwise `run()` takes it.
@@ -398,8 +406,15 @@ public final class RunSession {
         var reuseSummary: RunReport.ReuseSummary?
         let commit = Self.commit(of: config.root)
 
+        // What the run after the verdicts learned about infection; nil until it passed (or with --no-record-infection)
+        var infection: InfectionRecord?
         func makeReport(baseline: RunReport.Baseline?) -> RunReport {
             durations.totalSeconds = Date().timeIntervalSince(totalStart)
+            if config.recordInfection, baseline != nil {
+                for (id, result) in results where result.status == .survived {
+                    results[id]?.infection = Self.infection(of: result.mutant, observed: observing, record: infection)
+                }
+            }
             var report = RunReport(
                 scope: config.onlyKeys.isEmpty ? (config.changedLines == nil ? (config.filesWereGiven ? "files" : "all") : "diff") : "only",
                 root: config.root.path, files: config.files, skippedFiles: skipped, baseline: baseline,
@@ -497,6 +512,9 @@ public final class RunSession {
 
         // 3. Instrumentation and build. Mutants that do not compile are removed and the build is repeated
         var active = selected
+        observing = config.recordInfection ? InfectionObservation.observable(selected) : []
+        var observationDropped = 0
+        var observationRounds = 0
         // Those known from the previous record not to compile are removed from the start
         if config.resume {
             for mutant in selected {
@@ -543,6 +561,23 @@ public final class RunSession {
             if ok {
                 (xctestrun, otherXctestruns) = xcode.xctestrun(since: firstBuildStart)
                 break
+            }
+            // The comparison that records infection must never cost a mutant: an error that it may have caused (see
+            // `observationErrors`) makes those mutants be built without it, and no mutant is blamed for such an error.
+            // Errors in mutated branches are handled as always in the same step
+            let failedText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            if !observing.isEmpty, let split = observationErrors(in: failedText, mutants: active) {
+                // At most two such rounds: then no mutant is compared any more, and the build goes on as without
+                if !split.located { observationRounds += 1 }
+                let drop = observationRounds >= 2 ? observing : split.dropped
+                observing.subtract(drop)
+                observationDropped += drop.count
+                let own = split.otherErrors.isEmpty ? [] : analyzeCompileErrors(in: split.otherErrors, mutants: active).culprits
+                for (mutant, diagnostic) in own { try recordCompileError(mutant, diagnostic) }
+                let removed = Set(own.map(\.0.id))
+                active.removeAll { removed.contains($0.id) }
+                progress("rebuilding without the infection check of \(drop.count) mutants (a build error may come from it)\(own.isEmpty ? "" : " and without \(own.count) mutants that do not compile")...")
+                continue
             }
             guard rebuilds < config.maxRebuilds else {
                 throw RunError.stage("build", "build still fails after \(rebuilds) rebuilds", log: log.path)
@@ -593,6 +628,9 @@ public final class RunSession {
             try recordCompileError(culprit, "found by bisection: \(first)")
             active.removeAll { $0.id == culprit.id }
             progress("excluded mutant #\(culprit.id) found by bisection")
+        }
+        if observationDropped > 0 {
+            warnings.append(RunWarning(kind: "infectionCheckDropped", message: "The build failed with the infection check of \(observationDropped) mutants and was repeated without it; Survived among them are reported without telling whether the tests changed the mutated value."))
         }
         guard let xctestrun else {
             throw RunError.stage("build", "build succeeded but no .xctestrun was found under \(derivedData.path)/Build/Products", log: nil)
@@ -1102,6 +1140,44 @@ public final class RunSession {
             }
         }
 
+        // Infection (--record-infection): with every verdict made and the final baseline done, the tests that reach the
+        // observed survivors run once more with all mutants off, and their switches compare the mutated values with
+        // the original ones. Nothing that decides a verdict, a timeout or a test selection comes after this run; if it
+        // does not pass, the survivors are reported without infection. Not with --time-limit, which this run could
+        // exceed, and not after an interrupt
+        let observedSurvivors = results.values.filter { $0.status == .survived && observing.contains($0.mutant.id) }.map(\.mutant.id)
+        if !observedSurvivors.isEmpty, !interrupted, config.timeLimit == nil {
+            var suites: Set<String> = []
+            var whole = selector == nil
+            for id in observedSurvivors {
+                if let selection = selector?.selection(for: id) { suites.formUnion(selection.onlyTesting) } else { whole = true }
+            }
+            var infectionXcode = runXcode
+            if !whole { infectionXcode.options.onlyTesting = suites.sorted() }
+            let record = tracesDirectory.appendingPathComponent("infection")
+            let infectionLog = logsDirectory.appendingPathComponent("infection.log")
+            let infectionBundle = resultsDirectory.appendingPathComponent("infection.xcresult")
+            try? FileManager.default.removeItem(at: record)
+            // The helper opens the record for each line it appends and does not create it
+            FileManager.default.createFile(atPath: record.path, contents: nil)
+            RunProgress.begin("infection", hint: { RunProgress.endedTests(inLog: infectionLog.path).map { "\($0) tests ended so far" } })
+            progress("infection: running \(whole ? "the selected tests" : "the \(suites.count) suites that reach them") once more without mutants, comparing the mutated values of \(observedSurvivors.count) Survived...")
+            let outcome = try? infectionXcode.testWithoutBuilding(
+                xctestrun: xctestrun, environment: ["TEST_RUNNER_\(names.infection)": record.path],
+                resultBundle: infectionBundle, log: infectionLog, timeout: baselineOutcome.duration * config.timeoutFactor + config.timeoutConstant)
+            let summary = TestSummary.load(infectionBundle)
+            if !config.keepResultBundles { try? FileManager.default.removeItem(at: infectionBundle) }
+            if let outcome, outcome.status == 0, !outcome.timedOut, let summary, summary.failedTests == 0, summary.totalTestCount > 0 {
+                let parsed = InfectionRecord.parse((try? String(contentsOf: record, encoding: .utf8)) ?? "")
+                infection = parsed
+                progress(String(format: "infection: %.1fs; of %d Survived compared, %d never had another value, %d had one", outcome.duration,
+                                observedSurvivors.count, parsed.observed.intersection(observedSurvivors).subtracting(parsed.infected).count,
+                                parsed.infected.intersection(observedSurvivors).count))
+            } else {
+                warnings.append(RunWarning(kind: "infectionCheckDropped", message: "The run that compares the mutated values of the Survived did not pass\(outcome?.timedOut == true ? " (timed out)" : ""); they are reported without telling whether the tests changed the mutated value. The verdicts are not affected. Log: \(infectionLog.path)"))
+            }
+        }
+
         durations.confirmation = .init(mode: config.confirmKills.rawValue, controlRuns: executor.controlRuns, controlSeconds: executor.controlSeconds,
                                        repeatedRuns: executor.confirmationRuns, notConfirmed: executor.unconfirmedKills,
                                        runAgainAlone: executor.serialConfirmations,
@@ -1447,21 +1523,95 @@ public final class RunSession {
             """
     }
 
+    /// What is known about the infection of a Survived mutant: its value always changes (and it was reached, or it
+    /// would not have survived), or the run after the verdicts compared its value with the original one.
+    static func infection(of mutant: Mutant, observed: Set<Int>, record: InfectionRecord?) -> MutantResult.Infection? {
+        switch InfectionObservation.mode(for: mutant) {
+        case .always:
+            return .infected
+        case .compared:
+            guard observed.contains(mutant.id), let record, record.observed.contains(mutant.id) else { return nil }
+            return record.infected.contains(mutant.id) ? .infected : .notInfected
+        case nil:
+            return nil
+        }
+    }
+
     /// Rewrites the target files in the work copy with text in which only the specified mutants are instrumented.
     func instrument(_ mutants: [Mutant], sources: [String: String]) throws {
         let byFile = Dictionary(grouping: mutants, by: \.file)
         branchMaps = [:]
+        copyMaps = [:]
         for (file, source) in sources {
             let fileMutants = byFile[file] ?? []
-            let (instrumented, branches) = Instrumenter.instrumentWithBranches(source: source, mutants: fileMutants, names: names)
+            var (instrumented, branches, copies) = Instrumenter.instrumentWithRanges(source: source, mutants: fileMutants, names: names, observing: observing)
+            var verification = InstrumentationVerifier.verify(original: source, instrumented: instrumented, mutants: fileMutants)
+            let observedHere = observing.intersection(fileMutants.map(\.id))
+            if !verification.isValid, !observedHere.isEmpty {
+                // The comparisons nest the expressions deeper (the parser has a limit): embed the file without them
+                observing.subtract(observedHere)
+                (instrumented, branches, copies) = Instrumenter.instrumentWithRanges(source: source, mutants: fileMutants, names: names)
+                verification = InstrumentationVerifier.verify(original: source, instrumented: instrumented, mutants: fileMutants)
+            }
             branchMaps[file] = (instrumented, branches)
-            let verification = InstrumentationVerifier.verify(original: source, instrumented: instrumented, mutants: fileMutants)
+            copyMaps[file] = copies
             guard verification.isValid else {
                 throw RunError.stage("instrument", "static verification failed for \(file): \(verification.problems.joined(separator: "; "))", log: nil)
             }
             // Atomic: the file in the copy may be a link, and its target (the user's own file) must not be written to
             try SourceText.write(instrumented, to: sourceDirectory.appendingPathComponent(file))
         }
+    }
+
+    /// Separates the build errors that the comparisons of observed mutants may have caused from the rest.
+    ///
+    /// An error in a mutated branch is that mutant's own (the same text without a comparison fails too). An error in
+    /// the copy of a mutated version that a comparison holds, or elsewhere on the lines or in the declarations of
+    /// observed mutants, may come from the comparison: those mutants are built without it. Returns nil when no error
+    /// is of that kind; otherwise the mutants to build without the comparison and the other errors, as log lines.
+    func observationErrors(in log: String, mutants: [Mutant]) -> (dropped: Set<Int>, otherErrors: String, located: Bool)? {
+        let root = sourceDirectory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        let byFile = Dictionary(grouping: mutants, by: \.file)
+        var dropped: Set<Int> = []
+        var other = ""
+        // Whether every comparison dropped was found by position (in a copy or an observed branch)
+        var located = true
+        for diagnostic in CompilerDiagnostic.errors(inLog: log) {
+            let line = "\(diagnostic.path):\(diagnostic.line):\(diagnostic.column): error: \(diagnostic.message)\n"
+            let path = URL(fileURLWithPath: diagnostic.path).standardizedFileURL.resolvingSymlinksInPath().path
+            let relative = String(path.dropFirst(root.count))
+            guard path.hasPrefix(root), let fileMutants = byFile[relative] else { other += line; continue }
+            let observedHere = fileMutants.filter { observing.contains($0.id) }
+            if let map = branchMaps[relative], let offset = Self.byteOffset(in: map.text, line: diagnostic.line, column: diagnostic.column) {
+                let inBranches = map.branches.filter { $0.value.start <= offset && offset <= $0.value.end }.map(\.key)
+                if !inBranches.isEmpty {
+                    // The branch and the comparison are type-checked together: an observed mutant is first built
+                    // without its comparison, and blamed only if its branch still fails then
+                    let observedBranches = inBranches.filter { observing.contains($0) }
+                    if observedBranches.isEmpty { other += line } else { dropped.formUnion(observedBranches) }
+                    continue
+                }
+                let inCopies = (copyMaps[relative] ?? [:]).filter { $0.value.start <= offset && offset <= $0.value.end }.map(\.key)
+                if !inCopies.isEmpty { dropped.formUnion(inCopies); continue }
+            }
+            // An error that the usual analysis puts on a mutant without a comparison is that mutant's
+            let culprits = analyzeCompileErrors(in: line, mutants: mutants).culprits.map(\.0.id)
+            if !culprits.isEmpty, culprits.allSatisfy({ !observing.contains($0) }) { other += line; continue }
+            located = false
+            let onLine = observedHere.filter { $0.regionLines.contains(diagnostic.line) }
+            let inDeclaration = observedHere.filter { $0.scope.lines.contains(diagnostic.line) }
+            if !onLine.isEmpty {
+                dropped.formUnion(onLine.map(\.id))
+            } else if !inDeclaration.isEmpty {
+                dropped.formUnion(inDeclaration.map(\.id))
+            } else if !fileMutants.contains(where: { $0.scope.lines.contains(diagnostic.line) }) {
+                // In no declaration with mutants: the comparison could be anywhere in the file
+                if observedHere.isEmpty { other += line } else { dropped.formUnion(observedHere.map(\.id)) }
+            } else {
+                other += line
+            }
+        }
+        return dropped.isEmpty ? nil : (dropped, other, located)
     }
 
     /// Identifies the offending mutants from the positions of build errors.

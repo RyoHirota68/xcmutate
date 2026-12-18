@@ -17,9 +17,13 @@ public struct FileResult: Sendable {
 /// as `firstID` so that IDs are sequential across files.
 public struct FileProcessor: Sendable {
     public var generator: MutantGenerator
+    /// Whether the switches of the mutants that `InfectionObservation` can compare also compare the mutated value
+    /// with the original one when asked (as `run` builds them unless `--no-record-infection`).
+    public var observeInfection: Bool
 
-    public init(options: GeneratorOptions = GeneratorOptions()) {
+    public init(options: GeneratorOptions = GeneratorOptions(), observeInfection: Bool = false) {
         generator = MutantGenerator(options: options)
+        self.observeInfection = observeInfection
     }
 
     /// - Parameters:
@@ -33,8 +37,14 @@ public struct FileProcessor: Sendable {
             m.id = firstID + index
             return m
         }
-        let instrumented = Instrumenter.instrument(source: source, mutants: mutants)
-        let verification = InstrumentationVerifier.verify(original: source, instrumented: instrumented, mutants: mutants)
+        let observing = observeInfection ? InfectionObservation.observable(mutants) : []
+        var instrumented = Instrumenter.instrument(source: source, mutants: mutants, observing: observing)
+        var verification = InstrumentationVerifier.verify(original: source, instrumented: instrumented, mutants: mutants)
+        if !verification.isValid, !observing.isEmpty {
+            // The comparisons nest the expression deeper; without them the file is embedded as it always was
+            instrumented = Instrumenter.instrument(source: source, mutants: mutants)
+            verification = InstrumentationVerifier.verify(original: source, instrumented: instrumented, mutants: mutants)
+        }
         let ignored = generated.ignored
         return FileResult(
             file: file, instrumented: instrumented, mutants: mutants, ignored: ignored,

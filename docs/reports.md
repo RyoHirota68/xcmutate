@@ -48,7 +48,7 @@ Text is read for three other things:
 |--------|---------------------|---------|
 | `text` (default) | stdout; stderr when another format uses stdout | Counts, both scores, duration, score per file, excluded files, the [declarations with survivors](#declarations-with-survivors), the list of gaps (Survived / NotReached) with location, change, a [next step](#the-next-step-for-a-gap) and stable key, warnings |
 | `json` | `<work-dir>/report/mutation.json` (`--json-output <path>` also sets it) | Every mutant and result. Report version 2. See below |
-| `agent` | stdout | JSON for AI agents, version 6. See [agent-integration.md](agent-integration.md) |
+| `agent` | stdout | JSON for AI agents, version 7. See [agent-integration.md](agent-integration.md) |
 | `xcode` | stdout | `<absolute path>:<line>:<column>: warning: mutant survived: …`, which Xcode shows as warnings when the tool is called from a Run Script build phase. Each warning ends with a [next step](#the-next-step-for-a-gap). Nothing is written when no mutant is undetected: a line that Xcode reads as a warning needs a file and a line |
 | `github` | stdout | Workflow commands for GitHub Actions: one `::warning file=…,line=…,col=…,title=…::…` per line with undetected mutants, which GitHub shows on the line in a pull request. At most ten, the number that GitHub shows per step; a `::notice` says how many mutants and lines were left out. A line with several undetected mutants gets one warning, which says how many more the line has. A warning gives the change, a [next step](#the-next-step-for-a-gap), the [evidence of reach](#the-first-findings-in-the-comment) and the stable key. Survived comes before NotReached; then the operators whose survivors were less often equivalent in the measurement of [operators.md](operators.md#the-rule) (`try-optional-nil` and `condition-removal` last, then `boundary`, `side-effect-removal` and the others measured); then file and line. The `markdown` report lists every undetected mutant in this order, a line's mutants together. When no mutant is undetected (and the run was not cut short), one `::notice` says so with the count of each kind (`No undetected mutants: 3 detected, 1 accepted.`). Paths are relative to `GITHUB_WORKSPACE`. Use `--report github:-` beside the other formats ([ci.md](ci.md)) |
 | `markdown` | `<work-dir>/report/mutation.md` | Tables of counts, scores and files, up to 40 [declarations with survivors](#declarations-with-survivors), up to 100 gaps, warnings. For a GitHub job summary: `--report markdown:$GITHUB_STEP_SUMMARY` (an existing file is appended to) |
@@ -60,7 +60,7 @@ Reports are written even when a gate fails, the run is interrupted or `--time-li
 
 ### The next step for a gap
 
-The `text`, `xcode`, `github` and `comment` reports add one short sentence to each Survived or NotReached: what a test would have to do to detect it. It is chosen from the verdict and the operator alone, as a shorter form of the operator's entry in `obligations` ([agent-integration.md](agent-integration.md)); [results.md](results.md#by-kind-of-change) explains it at length. For a NotReached in a run whose tests were narrowed (`--only-testing`, `--skip-testing` or a selection), it says to check the selection first. For a Survived that was not run against all tests (`--no-recheck-survivors`), it says to run again without that option before writing a test. The JSON reports do not carry it.
+The `text`, `xcode`, `github` and `comment` reports add one short sentence to each Survived or NotReached: what a test would have to do to detect it. It is chosen from the verdict and the operator alone, as a shorter form of the operator's entry in `obligations` ([agent-integration.md](agent-integration.md)); [results.md](results.md#by-kind-of-change) explains it at length. For a NotReached in a run whose tests were narrowed (`--only-testing`, `--skip-testing` or a selection), it says to check the selection first. For a Survived that was not run against all tests (`--no-recheck-survivors`), it says to run again without that option before writing a test. For a Survived whose `infection` is known, it starts with whether a test input changed the value ([Why a mutant survived](#why-a-mutant-survived)). The JSON reports do not carry it.
 
 ### The first findings in the comment
 
@@ -159,10 +159,26 @@ More fields, by what they describe:
 | Results that rest on narrowed tests | `narrowedOnly: true` on a result: the verdict rests on the narrowed tests alone. On a Survived (only with `--no-recheck-survivors`), the mutant passed the tests that reach it and was not run against the others. On a Killed, Crash or Timeout (the normal case with `--select-tests reach`; not with `--confirm-kills full`), the tests that reach the mutant detected it |
 | Test selection | `testSelection.mode` `impact` with `testSelection.impact`: `commit` (of the map), `changedFiles`, `suites` (how many were chosen; absent when the whole selection ran), `newSuites` (suites of changed test files that the map did not know), `fallbackReasons`. `testSelection.skipTesting`, `testSelection.unmatchedFiles`, `testSelection.recheckSurvivors` (whether survivors of narrowed tests were rechecked), `testSelection.survivedNarrowedOnly` and `testSelection.detectedNarrowedOnly` (how many results of each kind are marked), `testSelection.detectedNarrowedOnlyShared` (how many of the latter were detected inside a shared process) |
 | Compile errors | `collateral: true` on a CompileError that was removed with its whole declaration |
+| Why a mutant survived | `infection` on a Survived: `notInfected` or `infected` ([below](#why-a-mutant-survived)) |
 | Scope | The scope `files` when the files were named on the command line |
 | Samples and time limits | `sampling` (`limit`, `candidates`, and `omittedKeys`: the stable keys of the mutants that were left out) when `--max-mutants` left mutants out. `timeLimitReached: true` when `--time-limit` cut the run short (`interrupted` is true as well, and `pendingKeys` lists what was not run) |
 
 Columns in `text`, `json`, `agent`, `xcode` and `github` count UTF-8 bytes. The `stryker` and `html` formats use UTF-16 code units, as their schema requires.
+
+### Why a mutant survived
+
+A Survived says that no test failed. With `infection`, the report also says which of two things is missing:
+
+| `infection` | What the tests did | What to do |
+|---|---|---|
+| `notInfected` | The tests run the expression, but its mutated version never had a value different from the original one | Add an input for which the two differ: the exact boundary, the operand that decides, the other case. If no input can make them differ, the mutant is equivalent |
+| `infected` | In some test the mutated version had a different value, and no test failed | Assert on the result that the value leads to (return value, state, output). If the different value cannot change any result, the mutant is equivalent |
+
+The text, `github`, `comment` and `xcode` reports put this into their next-step sentence ("No test input changes this value. …", "A test input changes this value and no test fails: …"), and the text and markdown reports count both kinds. The `agent` report has `infection` on the gap and `fixes.notInfected` / `fixes.infected`, the `html` and `stryker` reports put it into `statusReason`.
+
+How it is known: after every verdict and the final baseline, the tests that reach these survivors run once more with every mutant off, and the switch of such a mutant computes the mutated value next to the original one and records whether they differ ([how-it-works.md](how-it-works.md#infection-after-the-verdicts)). Up to the first evaluation in which they differ, a run with the mutant on does what a run without mutants does, so this run answers the question for the mutant's run too. Nothing that decides a verdict, a time limit or a selection of tests comes after it, so the verdicts are the same with and without it.
+
+It is known for mutants whose value always differs (`==` ↔ `!=`, a removed `!`, a flipped `true`), which are `infected` once they survive, and for expression mutants whose mutated version can be computed once more without effects: names, member accesses, literals, comparisons, `&&`, `||`, `!`, `?.` and `min` / `max`. It is absent for statements, for expressions with other calls, subscripts, `!` unwrapping, `try`, `await`, arithmetic or closures, for `&&` ↔ `||` and the removal of a right operand (the mutated version evaluates an operand that the original may skip, which can unwrap a nil implicitly unwrapped optional), for a kept left operand or another non-constant mutated version when the original has calls (they run before the mutated version is computed and may change what it reads), for values that cannot be compared exactly (the comparison takes `Bool`, the integer types, `Double` and `Float` by bit pattern, so that -0.0 and 0.0 differ, `String` by its UTF-8 bytes, and optionals of these; a value of another type leaves the mutant unknown), inside initializers, with `--time-limit` (the extra run could exceed it), and with `--no-record-infection`. A computed property with effects of its own, or one that gives another value each time it is read, is read once more in that run; it can then record a difference that comes from the second read, and such a mutant is reported `infected` where it may not be. If the run does not pass, the survivors carry no `infection` and the warning `infectionCheckDropped` says so. It costs one run of the tests that reach the observed survivors.
 
 ### Status mapping for `stryker` and `html`
 
@@ -180,7 +196,7 @@ Columns in `text`, `json`, `agent`, `xcode` and `github` count UTF-8 bytes. The 
 
 `--progress-file <path>` writes what the run is doing while it runs, one JSON object per line ([JSON Lines](https://jsonlines.org)). A program, a CI job or a coding agent can follow it without reading the lines meant for people. The file is new for every run; with `--resume` the lines are appended. The action writes it as `progress.jsonl` next to the reports and uploads it with them.
 
-Every line has `version` (currently 1), `event` and `time` (ISO 8601, UTC). Within a version, fields may be added; a field is not removed or given another meaning without a new version. The version is that of this file only: the report for agents (`--reporter agent`, version 6) and the JSON report (version 2) have their own.
+Every line has `version` (currently 1), `event` and `time` (ISO 8601, UTC). Within a version, fields may be added; a field is not removed or given another meaning without a new version. The version is that of this file only: the report for agents (`--reporter agent`, version 7) and the JSON report (version 2) have their own.
 
 | `event` | When | Other fields |
 |---|---|---|
@@ -240,6 +256,7 @@ Warnings appear on stderr, in the text report and in `warnings` of the JSON repo
 | `timeLimit` | `--time-limit` was reached; results are partial, and `pendingKeys` lists the mutants that were not run. Keeps a gate from being confirmed |
 | `sampled` | `--max-mutants` left mutants out: the report covers a sample, chosen by stable key |
 | `survivorsNotRechecked` | `--no-recheck-survivors`: some mutants are reported as Survived after passing only the tests that reach them (`narrowedOnly`). A test that reads state left by another test could still detect them |
+| `infectionCheckDropped` | The comparison that records `infection` made the build fail, and the build was repeated without it for the mutants named in the message (or for all); or the run that compares values did not pass. Those Survived carry no `infection`; the verdicts are not affected |
 | `limitsNotInUse` | The limit until the first test and the limit for one test are not in use, because no output of the baseline showed when its tests start. A mutant that hangs the start of the host or one test is waited for with the limit of the whole run. The stop at the first crash is in use |
 
 ## Gates and exit codes

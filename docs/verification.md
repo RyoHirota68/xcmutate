@@ -86,7 +86,7 @@ Not every finding led to a change in behavior. Two are documented limits instead
 Embedding mutants must not change what the program does while every mutant is off.
 
 - Unit tests compile and run small programs with `swiftc`. With all mutants off, the output must equal the original's. With one mutant on, it must equal the output of the source with that change written in.
-- `scripts/verify-generated-programs.sh` does the same for 30 generated programs.
+- `scripts/verify-generated-programs.sh` does the same for 30 generated programs. It also runs each program while it records infection, when the mutated values are computed as well, and requires the original output; and a mutant recorded as never infected must give the original output with its change written into the source.
 - `scripts/verify-public-corpus.sh` instruments about 500 files from four public repositories at fixed commits and type-checks two of them as whole modules.
 
 ## Muter's verification data

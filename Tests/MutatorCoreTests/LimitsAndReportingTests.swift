@@ -700,7 +700,7 @@ struct LimitsAndReportingTests {
         report.ignored = [IgnoredMutant(operator: .boundary, file: "App/Cart.swift", enclosingDecl: "f()", point: ByteRange(start: 0, end: 1),
                                         start: SourcePosition(line: 2, column: 5), original: "<", replacement: "<=", reason: .pattern)]
         let agent = AgentReport(report: report)
-        #expect(agent.version == 6)
+        #expect(agent.version == 7)
         #expect(agent.scope == "only")
         #expect(agent.results.map(\.status) == ["Killed", "Survived"])
         #expect(agent.results.map(\.key) == report.results.map(\.mutant.key))

@@ -84,7 +84,7 @@ module() {
   mkdir -p "$out"
   # Without the code samples of the documentation catalogue (they are not part of the module)
   (cd "$CORPUS" && find "$directory" -name '*.swift' -type f -not -path '*.docc/*' | sort) > "$out/files.txt"
-  (cd "$CORPUS" && tr '\n' '\0' < "$out/files.txt" | xargs -0 "$BIN" instrument --root "$CORPUS" --output-dir "$out/instrumented" --manifest "$out/manifest.json") > "$out/instrument.log" 2>&1
+  (cd "$CORPUS" && tr '\n' '\0' < "$out/files.txt" | xargs -0 "$BIN" instrument --record-infection --root "$CORPUS" --output-dir "$out/instrumented" --manifest "$out/manifest.json") > "$out/instrument.log" 2>&1
   (cd "$CORPUS" && tr '\n' '\0' < "$out/files.txt" | xargs -0 xcrun swiftc -typecheck -module-name "$name" -suppress-warnings "$@") > "$out/original.log" 2>&1
   (cd "$out/instrumented" && tr '\n' '\0' < "$out/files.txt" | xargs -0 xcrun swiftc -typecheck -module-name "$name" -suppress-warnings "$@") > "$out/instrumented.log" 2>&1
   python3 -I - "$name" "$out" <<'PY' || failures=$((failures + 1))

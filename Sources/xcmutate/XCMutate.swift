@@ -199,7 +199,7 @@ struct CommonOptions: ParsableArguments {
 
     /// Processes all files. IDs are sequential from 0 across files.
     /// - Parameter packageDirectory: from `packageDirectory(_:)`: the files that --since chooses are those below it.
-    func processAll(packageDirectory: String? = nil) throws -> [FileResult] {
+    func processAll(packageDirectory: String? = nil, observeInfection: Bool = false) throws -> [FileResult] {
         let changed = try since.map { try GitDiff.changedLines(since: $0, root: rootURL) }
         var files = files
         if files.isEmpty {
@@ -224,7 +224,7 @@ struct CommonOptions: ParsableArguments {
         }
         var options = try generatorOptions()
         OperatorDeclarationSources.apply(to: &options, root: rootURL, extraFiles: files)
-        let processor = FileProcessor(options: options)
+        let processor = FileProcessor(options: options, observeInfection: observeInfection)
         var results: [FileResult] = []
         var nextID = 0
         for file in files {
@@ -520,6 +520,9 @@ struct Instrument: ParsableCommand {
     @Option(help: "Write the mutant manifest (JSON) to this path.")
     var manifest: String?
 
+    @Flag(help: "Also write the comparison of mutated and original values that `run` builds for its run after the verdicts. `run` falls back to the file without it when it does not compile; this command does not.")
+    var recordInfection = false
+
     func validate() throws {
         if inPlace == (outputDir != nil) {
             throw ValidationError("Specify exactly one of --in-place or --output-dir.")
@@ -528,7 +531,7 @@ struct Instrument: ParsableCommand {
     }
 
     func run() throws {
-        let results = try common.processAll()
+        let results = try common.processAll(observeInfection: recordInfection)
         var failed = false
         for r in results {
             if !r.verification.isValid {
@@ -865,6 +868,9 @@ struct LimitOptions: ParsableArguments {
 struct OtherOptions: ParsableArguments {
     @Flag(help: "At the end of the run, move the crash reports that its own test hosts wrote from ~/Library/Logs/DiagnosticReports to the run's logs (deleted with them two runs later). Only hosts that the tool started on a simulator (--shared-process, --launch-directly) can be matched; every other report stays.")
     var removeCrashReports = false
+
+    @Flag(inversion: .prefixedNo, help: "After every verdict, run the tests that reach the Survived once more without mutants, record for each expression mutant that can be evaluated without effects whether its value ever differed from the original one, and tell in the reports whether a Survived needs a new input or a new assertion (on by default; not with --time-limit). Nothing that decides a verdict depends on it. --no-record-infection leaves the comparison out of the build and the run.")
+    var recordInfection = true
 
     @Option(help: "Work directory: the copy of the sources, the build, logs and reports (default: ~/Library/Caches/\(ToolNaming.cacheDirectoryName)/<hash>.noindex, one per repository, shared by its worktrees). `\(ToolInfo.name) clean` removes it.")
     var workDir: String?
@@ -1392,6 +1398,7 @@ struct Run: ParsableCommand {
         config.narrowGate = !speed.noNarrowGate
         config.stopAtFirstFailure = !speed.noStopAtFirstFailure
         config.removeCrashReports = other.removeCrashReports
+        config.recordInfection = other.recordInfection
         config.launchDirectly = speed.launchDirectly
         config.reuse = reuse
         config.confirmKills = confirmKills
