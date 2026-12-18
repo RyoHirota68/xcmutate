@@ -93,7 +93,9 @@ final class DestinationBoot: @unchecked Sendable {
             say("the simulator \(device.name) (\(device.udid)) is shut down; booting it once for this run, and shutting it down again at the end (otherwise xcodebuild boots it and shuts it down for every test run)...")
         }
         group.enter()
-        DispatchQueue.global().async { [self] in
+        // A thread of its own: a queue of the system may give no thread while its threads wait (in the tests of
+        // this tool, whose test cases run side by side, it gave none and `wait` waited for ever)
+        Thread { [self] in
             defer { group.leave() }
             for device in toBoot {
                 let failure = boot(device)
@@ -101,7 +103,7 @@ final class DestinationBoot: @unchecked Sendable {
                     if let failure { failures.append((device, failure)) }
                 }
             }
-        }
+        }.start()
     }
 
     /// Boots `device`; nil when it is booted, else why not. A device that this run started to boot stays marked as
