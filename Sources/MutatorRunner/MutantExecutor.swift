@@ -226,10 +226,11 @@ final class MutantExecutor: @unchecked Sendable {
     /// Only with `--select-tests reach`, where a detection by some suites run by themselves is a verdict (marked as
     /// not run against all tests). Without it a Killed means that a run of all selected tests failed, and a suite by
     /// itself can fail where all tests together pass (what another suite leaves in the process hides the mutant).
-    /// Not for a run that must be against all tests (a recheck of a survivor, `--confirm-kills full`), a provisional
-    /// run of several workers, a runner other than `xcodebuild`, nor with `--no-killer-suites-first`.
+    /// Not for a run that must be against all tests (a recheck of a survivor, `--confirm-kills full`), with
+    /// `--confirm-kills none` (nothing shows that the suites pass by themselves), for a provisional run of several
+    /// workers, a runner other than `xcodebuild`, nor with `--no-killer-suites-first`.
     private func chooseFirstSuites(_ mutant: Mutant, worker: Worker, provisional: Bool) -> (suites: [String], tests: Int)? {
-        guard inputs.config.killerSuitesFirst, inputs.runner == nil, !provisional, inputs.confirmation != .full,
+        guard inputs.config.killerSuitesFirst, inputs.runner == nil, !provisional, inputs.confirmation != .full, inputs.confirmation != .none,
               !firstRunMade.contains(mutant.id), !rechecking.contains(mutant.id), !confirmingAgainstAll.contains(mutant.id) else { return nil }
         guard let catalog = likelyKillers else { return nil }
         let tests = killerHints.tests(for: mutant.key)
@@ -878,18 +879,20 @@ final class MutantExecutor: @unchecked Sendable {
             // Nothing is known about what the parallel runs left behind on a destination that they shared
             if inputs.sharedDestination { ledgers[worker.index, default: .unknown].runDidNotPass() }
             var rest = provisional
+            /// How often each mutant was put back without a result here
+            var putBack: [Int: Int] = [:]
             while !rest.isEmpty, !InterruptState.isInterrupted, !droppedWorkers.contains(worker.index) {
                 let item = rest.removeFirst()
-                let firstRunBefore = locked { firstRunMade.contains(item.mutant.id) }
                 try runAlone(item.mutant, note: item.note, worker: worker, provisional: false, paused: false)
-                // The suites run first passed: the mutant was put back to run against all tests, which nothing else
-                // takes from the queue now
-                let sentOn = locked { () -> (mutant: Mutant, note: String?)? in
-                    guard !firstRunBefore, firstRunMade.contains(item.mutant.id), results[item.mutant.id] == nil,
+                // A run that is not the mutant's result puts it back into the queue to run again (the suites run
+                // first passed, or did not pass by themselves): nothing else takes from the queue now
+                let again = locked { () -> (mutant: Mutant, note: String?)? in
+                    guard results[item.mutant.id] == nil, putBack[item.mutant.id, default: 0] < 3,
                           let index = aloneQueue.firstIndex(where: { $0.mutant.id == item.mutant.id }) else { return nil }
+                    putBack[item.mutant.id, default: 0] += 1
                     return aloneQueue.remove(at: index)
                 }
-                if let sentOn { rest.insert(sentOn, at: 0) }
+                if let again { rest.insert(again, at: 0) }
             }
         }
         // Whatever was handed back when the last worker was dropped is in the queues
