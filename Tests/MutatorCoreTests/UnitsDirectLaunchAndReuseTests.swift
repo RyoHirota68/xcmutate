@@ -584,10 +584,10 @@ struct ReturnAndClosureOperatorTests {
         let defaults = GeneratorOptions().operators
         // Off: do not compile too often, or are too often equivalent, or have too little evidence yet
         for op in [MutationOperator.arithmetic, .compoundAssignment, .nilCoalescingDefault, .tryOptionalNil, .conditionRemoval,
-                   .returnCase, .implicitReturnValue, .closureStatementRemoval] {
+                   .returnCase, .implicitReturnValue, .closureStatementRemoval, .collectionMethod] {
             #expect(!defaults.contains(op), "\(op.rawValue)")
         }
-        #expect(defaults.count == MutationOperator.allCases.count - 8)
+        #expect(defaults.count == MutationOperator.allCases.count - 9)
         #expect(defaults.contains(.guardRemoval))
         #expect(defaults.contains(.switchCaseRemoval))
         #expect(defaults.contains(.boundary))

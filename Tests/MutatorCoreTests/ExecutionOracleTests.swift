@@ -122,6 +122,15 @@ struct ExecutionOracleTests {
         }
     }
     func show(_ o: Outcome) -> String { switch o { case .none: return "none"; case let .value(v): return "v\\(v)"; case let .failure(m): return "f" + m } }
+    // collection-method
+    func ends(_ xs: [Int], _ s: String?) -> String {
+        let head = xs.prefix(2).map(String.init).joined() + "/" + String(xs.dropLast().count)
+        let low = xs.min() ?? -1
+        let all = xs.allSatisfy { $0 > 0 } ? "A" : xs.contains(where: { $0 < 0 }) ? "N" : "M"
+        let kept = xs.filter { $0 % 2 == 0 }.sorted().reversed().map(String.init).joined()
+        let mark = s?.hasPrefix("a") == true ? "a" : "-"
+        return head + "|\\(low)|" + all + "|" + kept + "|" + mark
+    }
     for (a, b, items) in [(3, 1, [1, 2, 3]), (1, 3, [0, -1, 5]), (2, 2, []), (0, -1, [0]), (-2, 0, [4, -2])] {
         print(classify(a, b, items).joined(separator: ","))
     }
@@ -137,6 +146,7 @@ struct ExecutionOracleTests {
     for (x, limit) in [(nil, 1), (-1, 1), (5, 3), (2, 3)] as [(Int?, Int)] { print(show(decide(x, limit))) }
     let box = Box(items: [3, 1])
     print(box.total, box.first ?? -1, box.names(), box[0] ?? -1, box[5] ?? -1, box.collect(2))
+    for (xs, s) in [([4, 1, 2, 6], "ab"), ([3, -2, 8], "ba"), ([], nil)] as [([Int], String?)] { print(ends(xs, s)) }
 
     """
 
@@ -180,7 +190,7 @@ struct ExecutionOracleTests {
         #expect(killedByOutput >= result.mutants.count / 2)
         #expect(result.mutants.contains { $0.isStatement })
         for op in [MutationOperator.emptyBody, .compoundAssignment, .switchCaseRemoval, .tryOptionalNil, .conditionConstant, .guardRemoval,
-                   .returnCase, .implicitReturnValue, .closureStatementRemoval] {
+                   .returnCase, .implicitReturnValue, .closureStatementRemoval, .collectionMethod] {
             #expect(result.mutants.contains { $0.operator == op }, "no \(op.rawValue) mutant in the oracle program")
         }
 
