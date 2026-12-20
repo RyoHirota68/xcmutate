@@ -813,29 +813,28 @@
     {
       "id": "D14",
       "section": "7.3",
-      "title": "ローカル SPM パッケージの @inlinable",
+      "title": "ローカル SPM パッケージの @inlinable（アプリから呼ぶ）",
       "file": "Packages/SampleKit/Sources/SampleKit/RangeMath.swift",
       "mutants": [
         {
           "marker": "D14-inlinable",
           "operator": "boundary",
           "original": ">=",
-          "expected": "Ignored",
-          "reason": "inlinable-body"
+          "expected": "Killed",
+          "note": "@inlinable の本体は、ファイルの @usableFromInline な型を通してスイッチを呼ぶ。アプリのテストは kitInRange(1) を確かめる"
         },
         {
           "marker": "D14-inlinable",
           "operator": "logical-connector",
           "original": "&&",
-          "expected": "Ignored",
-          "reason": "inlinable-body"
+          "expected": "Killed"
         },
         {
           "marker": "D14-inlinable",
           "operator": "boundary",
           "original": "<=",
-          "expected": "Ignored",
-          "reason": "inlinable-body"
+          "expected": "Survived",
+          "note": "テストは上の境界の 5 を確かめない"
         },
         {
           "marker": "D14-plain",
@@ -2242,16 +2241,15 @@
           "marker": "D14-inlinable",
           "operator": "operand-removal",
           "occurrence": 1,
-          "expected": "Ignored",
-          "reason": "inlinable-body",
+          "expected": "Survived",
+          "note": "v >= lo を true にしても、テストの 1 と 6 の答えは変わらない",
           "file": "Packages/SampleKit/Sources/SampleKit/RangeMath.swift"
         },
         {
           "marker": "D14-inlinable",
           "operator": "operand-removal",
           "occurrence": 2,
-          "expected": "Ignored",
-          "reason": "inlinable-body",
+          "expected": "Killed",
           "file": "Packages/SampleKit/Sources/SampleKit/RangeMath.swift"
         },
         {
