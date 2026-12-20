@@ -1223,9 +1223,11 @@ public struct Gate: Sendable {
     /// know their mutants, so their undetected ones are not counted as new.
     public var earlierLeftOutInlinableBodies = false
 
-    /// Whether an undetected mutant of this run is unknown to the earlier report because that version did not make it.
+    /// Whether an undetected mutant of this run is unknown to the earlier report because that version did not make
+    /// it: in the body of an `@inlinable` declaration, in a file that the earlier run examined. (A file that it did
+    /// not examine goes by the rules of `earlierFiles`: a new file's gaps are new.)
     func unknownToEarlier(_ mutant: Mutant) -> Bool {
-        earlierLeftOutInlinableBodies && mutant.inlinable == true
+        earlierLeftOutInlinableBodies && mutant.inlinable == true && (earlierFiles?.contains(mutant.file) ?? true)
     }
 
     /// Undetected mutants that are not counted as new because the earlier run left their file out.

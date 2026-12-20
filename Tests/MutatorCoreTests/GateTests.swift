@@ -118,6 +118,9 @@ import Testing
         gate.earlierLeftOutInlinableBodies = true
         #expect(gate.evaluate(now).first?.message.hasPrefix("--baseline-report: 1 mutants") == true)
         #expect(gate.decided(results: [now.results[1]], pending: 1, accepted: []) == nil)
+        // In a file that the earlier run did not examine (a new file), the gaps of @inlinable bodies are new as well
+        now.results[1].mutant.file = "New.swift"
+        #expect(gate.evaluate(now).first?.message.hasPrefix("--baseline-report: 2 mutants") == true)
     }
 
     /// The mutants that an interrupted run did not get to are not "detected before".
