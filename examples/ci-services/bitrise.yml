@@ -14,7 +14,7 @@ trigger_map:
 workflows:
   mutation-testing:
     envs:
-    - XCMUTATE_VERSION: 0.20.0
+    - XCMUTATE_VERSION: 0.21.0
     - SCHEME: App
     - WORKSPACE: App.xcworkspace
     - DEVICE: iPhone 17

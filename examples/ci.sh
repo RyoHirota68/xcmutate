@@ -13,7 +13,7 @@
 #   REPORTS                            the directory of the reports (default: mutation-report)
 #   GATE                               the gate options (default: --fail-on-survived; set it empty for none)
 #   TIME_LIMIT, WORK_DIR               --time-limit (default: 45m) and --work-dir
-#   XCMUTATE_VERSION                   when xcmutate is not on the PATH: the release to install (for example 0.20.0)
+#   XCMUTATE_VERSION                   when xcmutate is not on the PATH: the release to install (for example 0.21.0)
 #
 # Needs: Xcode, git, and the tool on the PATH or curl to install it. Exit code: that of `xcmutate run`
 # (docs/ci.md#exit-codes), or 2 when the setup fails.
