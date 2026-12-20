@@ -150,7 +150,8 @@ public struct MutantGenerator: Sendable {
                 mutatedExpression: mutatedExpression!,
                 regionLines: LineSpan(start: regionStart, end: regionEnd),
                 scope: ScopeFinder.of(candidate.node, converter: converter),
-                guardOffsets: candidate.op.guardsCase ? bodiesAndConditions.guardOffsets[candidate.region] : nil))
+                guardOffsets: candidate.op.guardsCase ? bodiesAndConditions.guardOffsets[candidate.region] : nil,
+                inlinable: ExclusionRules.isInInlinableBody(candidate.node) ? true : nil))
         }
 
         func ignore(_ m: Mutant, _ reason: IgnoreReason) {

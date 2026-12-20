@@ -234,7 +234,7 @@ import Testing
         #expect(unaware.mutants.map(\.original).contains("abortWith(\"no\")"))
     }
 
-    @Test func bodiesCompiledIntoOtherModulesAreNotMutated() {
+    @Test func bodiesCompiledIntoOtherModulesAreMutatedOnlyWhenInlinable() {
         let result = mutants("""
         public struct P {
             @export(implementation) public func a(_ x: Int) -> Bool { x > 1 }
@@ -251,8 +251,10 @@ import Testing
         }
 
         """, [.boundary])
-        #expect(result.mutants.map(\.start.line) == [4, 5, 12])
-        #expect(result.ignored.map(\.start.line) == [2, 3, 6, 9])
+        // `@inline(always)` on a declaration that other modules see implies `@inlinable`
+        #expect(result.mutants.map(\.start.line) == [3, 4, 5, 6, 9, 12])
+        #expect(result.mutants.filter { $0.inlinable == true }.map(\.start.line) == [3, 6, 9])
+        #expect(result.ignored.map(\.start.line) == [2])
         #expect(result.ignored.allSatisfy { $0.reason == .inlinableBody })
     }
 
