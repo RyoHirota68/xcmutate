@@ -424,6 +424,7 @@ public final class RunSession {
                 }
             }
             var report = RunReport(
+                inlinableBodies: true,
                 scope: config.onlyKeys.isEmpty ? (config.changedLines == nil ? (config.filesWereGiven ? "files" : "all") : "diff") : "only",
                 root: config.root.path, files: config.files, skippedFiles: skipped, baseline: baseline,
                 durations: durations,

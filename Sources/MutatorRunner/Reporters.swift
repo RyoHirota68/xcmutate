@@ -17,9 +17,9 @@ public struct JSONReport: Encodable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(report.version, forKey: .version)
         try c.encode(MutantKeyScheme.version, forKey: .keyVersion)
-        // The bodies of @inlinable declarations are mutated: a report without this field left them out, so it does
+        // The bodies of @inlinable declarations were mutated: a report without this field left them out, so it does
         // not know their mutants (`Gate.earlierLeftOutInlinableBodies`)
-        try c.encode(true, forKey: .inlinableBodies)
+        try c.encodeIfPresent(report.inlinableBodies == true ? true : nil, forKey: .inlinableBodies)
         try c.encode(report.tool, forKey: .tool)
         try c.encode(report.startedAt, forKey: .startedAt)
         try c.encode(report.finishedAt, forKey: .finishedAt)

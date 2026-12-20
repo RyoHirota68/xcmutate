@@ -53,6 +53,12 @@ struct ShardTests {
         #expect(Set(merged.results.map(\.mutant.id)).count == 40)
         // One shard: the same as the run
         #expect(try ShardMerge.merge(Self.named([Self.shard(1, of: 1)])).results.count == 40)
+        // The marker of @inlinable bodies stays only when every shard has it
+        var shards = (1...2).map { Self.shard($0, of: 2) }
+        shards[0].inlinableBodies = true
+        #expect(try ShardMerge.merge(Self.named(shards)).inlinableBodies == nil)
+        shards[1].inlinableBodies = true
+        #expect(try ShardMerge.merge(Self.named(shards)).inlinableBodies == true)
     }
 
     /// A split into more shards than mutants leaves shards empty; they still count.

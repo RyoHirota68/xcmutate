@@ -392,6 +392,9 @@ public struct RunReport: Codable, Sendable {
     public var finishedAt: String = ""
     /// The HEAD commit of the target repository and whether there were uncommitted changes. nil if not under git.
     public var commit: Commit?
+    /// true: the bodies of `@inlinable` declarations were mutated (absent from the reports of earlier versions, which
+    /// left them out; `Gate.earlierLeftOutInlinableBodies`). A merge keeps it only when every shard has it.
+    public var inlinableBodies: Bool?
     /// Whether the run was cut short by an interrupt (Ctrl-C). When true, `results` contains only what had finished by then.
     public var interrupted = false
     /// true when it was `--time-limit` that cut the run short (then `interrupted` is true as well). Absent otherwise.

@@ -94,9 +94,14 @@ import Testing
     /// A report of a version that left the bodies of @inlinable declarations out does not know their mutants: their
     /// undetected ones are not new gaps. Other new gaps still are, and a report of this version knows them.
     @Test func anEarlierReportWithoutInlinableBodiesDoesNotKnowTheirMutants() throws {
-        let current = try JSONEncoder().encode(JSONReport(report: report([(.survived, "A.swift")])))
+        var made = report([(.survived, "A.swift")])
+        made.inlinableBodies = true
+        let current = try JSONEncoder().encode(JSONReport(report: made))
         var json = try #require(JSONSerialization.jsonObject(with: current) as? [String: Any])
         #expect(json["inlinableBodies"] as? Bool == true)
+        // It survives a merge only when every shard has it
+        let decoded = try JSONDecoder().decode(RunReport.self, from: current)
+        #expect(decoded.inlinableBodies == true)
         #expect(try Gate.earlierReport(current).leftOutInlinableBodies == false)
         json["inlinableBodies"] = nil
         let earlier = try Gate.earlierReport(JSONSerialization.data(withJSONObject: json))
