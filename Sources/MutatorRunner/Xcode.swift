@@ -208,6 +208,22 @@ struct Xcode {
                              watch: LogWatch? = nil) throws -> ProcessOutcome {
         try? FileManager.default.removeItem(at: resultBundle)
         if options.runner == .swiftpm { return try swiftTest(environment: environment, resultBundle: resultBundle, log: log, timeout: timeout) }
+        let args = xcodebuildTestArguments(xctestrun: xctestrun, resultBundle: resultBundle)
+        // A run that is out of time is stopped at once: its result bundle is not read (a Timeout is decided by the
+        // record of the switch, which the helper flushes line by line), so there is nothing to wait for
+        return try Subprocess.run(args, environment: environment, logPath: log.path, timeout: timeout, stop: .immediate, watch: watch)
+    }
+
+    /// The commands of one run of the tests, without the environment variables of the switches: for the messages of a
+    /// run that did not end. `traced` is the run that records which tests reach which switches (`--select-tests reach`),
+    /// which `swift test` makes in two commands.
+    func testCommands(xctestrun: URL, resultBundle: URL, traced: Bool) -> [[String]] {
+        guard options.runner == .swiftpm else { return [xcodebuildTestArguments(xctestrun: xctestrun, resultBundle: resultBundle)] }
+        let (xctest, testing) = swiftTestArguments(resultBundle: resultBundle, traced: traced)
+        return [xctest] + (testing.map { [$0] } ?? [])
+    }
+
+    private func xcodebuildTestArguments(xctestrun: URL, resultBundle: URL) -> [String] {
         var args = ["xcodebuild", "test-without-building", "-xctestrun", xctestrun.path,
                     "-destination", options.destination, "-collect-test-diagnostics", "never",
                     "-resultBundlePath", resultBundle.path,
@@ -218,9 +234,18 @@ struct Xcode {
         args += options.onlyTesting.map { "-only-testing:\($0)" }
         args += options.skipTesting.map { "-skip-testing:\($0)" }
         args += options.extraTestArguments
-        // A run that is out of time is stopped at once: its result bundle is not read (a Timeout is decided by the
-        // record of the switch, which the helper flushes line by line), so there is nothing to wait for
-        return try Subprocess.run(args, environment: environment, logPath: log.path, timeout: timeout, stop: .immediate, watch: watch)
+        return args
+    }
+
+    /// The `swift test` commands of one run: one, or with `traced` the XCTest one and then the Swift Testing one.
+    private func swiftTestArguments(resultBundle: URL, traced: Bool) -> (first: [String], second: [String]?) {
+        let filters = options.onlyTesting.flatMap { ["--filter", Self.swiftTestPattern(for: $0)] }
+            + options.skipTesting.flatMap { ["--skip", Self.swiftTestPattern(for: $0)] }
+        let base = ["swift", "test", "--skip-build", "--scratch-path", scratchPath.path]
+        func command(_ arguments: [String]) -> [String] { base + arguments + filters + options.extraTestArguments }
+        guard traced else { return (command(["--parallel", "--xunit-output", resultBundle.appendingPathComponent("tests.xml").path]), nil) }
+        return (command(["--parallel", "--num-workers", "1", "--disable-swift-testing", "--xunit-output", resultBundle.appendingPathComponent("xctest.xml").path]),
+                command(["--no-parallel", "--disable-xctest", "--xunit-output", resultBundle.appendingPathComponent("swift-testing.xml").path]))
     }
 
     /// `swift test` with the switches of one run. The variables that `xcodebuild` passes on without their prefix
@@ -231,11 +256,8 @@ struct Xcode {
         try FileManager.default.createDirectory(at: resultBundle, withIntermediateDirectories: true)
         var variables: [String: String] = [:]
         for (key, value) in environment { variables[key.hasPrefix("TEST_RUNNER_") ? String(key.dropFirst("TEST_RUNNER_".count)) : key] = value }
-        let filters = options.onlyTesting.flatMap { ["--filter", Self.swiftTestPattern(for: $0)] }
-            + options.skipTesting.flatMap { ["--skip", Self.swiftTestPattern(for: $0)] }
-        let base = ["swift", "test", "--skip-build", "--scratch-path", scratchPath.path]
-        func run(_ arguments: [String], log: URL) throws -> ProcessOutcome {
-            let outcome = try Subprocess.run(base + arguments + filters + options.extraTestArguments, cwd: options.workingDirectory,
+        func run(_ command: [String], log: URL) throws -> ProcessOutcome {
+            let outcome = try Subprocess.run(command, cwd: options.workingDirectory,
                                              environment: variables, logPath: log.path, timeout: timeout, stop: .immediate)
             // With --parallel, SwiftPM starts each XCTest process in a process group of its own, which stopping
             // `swift test` does not reach: a test that never ends would go on running. Every test process runs a bundle
@@ -248,7 +270,9 @@ struct Xcode {
         let outcome: ProcessOutcome
         let xctest: URL
         let testing: URL
-        if variables.keys.contains(where: { $0.hasPrefix(Instrumenter.testTraceEnvironmentVariable) }) {
+        let traced = variables.keys.contains(where: { $0.hasPrefix(Instrumenter.testTraceEnvironmentVariable) })
+        let commands = swiftTestArguments(resultBundle: resultBundle, traced: traced)
+        if traced, let second = commands.second {
             // The run that records which tests reach which switches (--select-tests reach): the trace must show one
             // test at a time. XCTest runs with --parallel (its result file needs it) on one worker, which starts the
             // processes of its tests one after the other; then Swift Testing runs alone without parallelism.
@@ -256,10 +280,10 @@ struct Xcode {
             testing = resultBundle.appendingPathComponent("swift-testing.xml")
             let xctestLog = log.deletingPathExtension().appendingPathExtension("xctest.log")
             let testingLog = log.deletingPathExtension().appendingPathExtension("swift-testing.log")
-            let first = try run(["--parallel", "--num-workers", "1", "--disable-swift-testing", "--xunit-output", xctest.path], log: xctestLog)
+            let first = try run(commands.first, log: xctestLog)
             var combined = first
             if !first.timedOut, !InterruptState.isInterrupted {
-                let second = try run(["--no-parallel", "--disable-xctest", "--xunit-output", testing.path], log: testingLog)
+                let second = try run(second, log: testingLog)
                 combined.status = first.status != 0 ? first.status : second.status
                 combined.timedOut = second.timedOut
                 combined.duration += second.duration
@@ -270,7 +294,7 @@ struct Xcode {
         } else {
             xctest = resultBundle.appendingPathComponent("tests.xml")
             testing = SwiftPMResults.swiftTestingFile(for: xctest)
-            outcome = try run(["--parallel", "--xunit-output", xctest.path], log: log)
+            outcome = try run(commands.first, log: log)
         }
         if !outcome.timedOut {
             let logText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""

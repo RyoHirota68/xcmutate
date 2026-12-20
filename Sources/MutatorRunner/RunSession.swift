@@ -735,7 +735,8 @@ public final class RunSession {
         }
         let baselineTrace = tracesDirectory.appendingPathComponent("baseline.trace")
         let baselineLog = logsDirectory.appendingPathComponent("baseline.log")
-        RunProgress.begin("baseline", hint: { RunProgress.endedTests(inLog: baselineLog.path).map { "\($0) tests ended so far" } })
+        let baselineTestLogs = { RunProgress.testLogs(baselineLog.path, trace: self.config.selectTestsByReach ? baselineTrace.path : nil) }
+        RunProgress.begin("baseline", hint: { RunProgress.testProgress(inLogs: baselineTestLogs())?.text("so far") })
         progress("baseline (all mutants off, recording reached switches\(config.selectTestsByReach ? " per test" : ""))...")
         let baselineBundle = resultsDirectory.appendingPathComponent("baseline.xcresult")
         let baselineOutcome = try runXcode.testWithoutBuilding(
@@ -751,6 +752,18 @@ public final class RunSession {
         try stopIfInterrupted()
         durations.baselineSeconds = baselineOutcome.duration
         let baselineSummary = TestSummary.load(baselineBundle)
+        if baselineOutcome.timedOut {
+            // Not a failure of the tests: say how far it got, and what was run, so that it can be run by hand
+            let reached = RunProgress.testProgress(inLogs: baselineTestLogs())?.text("when it was stopped")
+            let commands = runXcode.testCommands(xctestrun: xctestrun, resultBundle: baselineBundle, traced: config.selectTestsByReach)
+                .map { ShellWord.command($0) }.joined(separator: " && ")
+            var message = "the run without mutants did not end within \(Self.formatDuration(config.baselineTimeout)), the limit of the baseline"
+                + (reached.map { "; \($0)" } ?? "") + ". Command (with the tool's environment variables): \(commands)"
+            if runXcode.options.runner == .swiftpm {
+                message += ". With --runner swiftpm, XCTest runs with --parallel, which starts a process for every test: a large XCTest suite can take many times as long as a plain `swift test`. Narrow the tests with --only-testing"
+            }
+            throw RunError.stage("baseline", message, log: baselineLog.path)
+        }
         guard baselineOutcome.status == 0, !baselineOutcome.timedOut, let summary = baselineSummary, summary.failedTests == 0 else {
             let failures = baselineSummary?.failures.prefix(5).map { "\($0.test): \($0.message)" }.joined(separator: "\n    ") ?? ""
             throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)\(baselineOutcome.timedOut ? ", timed out" : ""))" + (failures.isEmpty ? "" : "\n    " + failures), log: baselineLog.path)
@@ -1126,7 +1139,7 @@ public final class RunSession {
             let unsettledWorkers = executor.liveWorkers.sorted().filter { !settledWorkers.contains($0) }
             if !unsettledWorkers.isEmpty, !interrupted {
                 RunProgress.begin("final baseline", hint: {
-                    RunProgress.endedTests(inLog: self.logsDirectory.appendingPathComponent("baseline-final.log").path).map { "\($0) tests ended so far" }
+                    RunProgress.testProgress(inLogs: RunProgress.testLogs(self.logsDirectory.appendingPathComponent("baseline-final.log").path))?.text("so far")
                 })
                 progress("final baseline (all mutants off)\(unsettledWorkers.count > 1 ? " on each of \(unsettledWorkers.count) workers" : "")...")
             }
@@ -1172,7 +1185,7 @@ public final class RunSession {
             try? FileManager.default.removeItem(at: record)
             // The helper opens the record for each line it appends and does not create it
             FileManager.default.createFile(atPath: record.path, contents: nil)
-            RunProgress.begin("infection", hint: { RunProgress.endedTests(inLog: infectionLog.path).map { "\($0) tests ended so far" } })
+            RunProgress.begin("infection", hint: { RunProgress.testProgress(inLogs: RunProgress.testLogs(infectionLog.path))?.text("so far") })
             progress("infection: running \(whole ? "the selected tests" : "the \(suites.count) suites that reach them") once more without mutants, comparing the mutated values of \(observedSurvivors.count) Survived...")
             let outcome = try? infectionXcode.testWithoutBuilding(
                 xctestrun: xctestrun, environment: ["TEST_RUNNER_\(names.infection)": record.path],

@@ -167,17 +167,84 @@ public enum RunProgress {
         return files.count
     }
 
-    /// Tests that a log of `xcodebuild` shows as ended so far (XCTest and Swift Testing).
-    static func endedTests(inLog path: String) -> Int? {
-        guard let text = tail(of: path, maxBytes: 64 << 20) else { return nil }
-        var count = 0
-        for raw in text.split(whereSeparator: \.isNewline) {
-            let line = raw.drop { $0 == "\u{200B}" }
-            if line.hasPrefix("Test Case '"), line.contains("' passed (") || line.contains("' failed (") || line.contains("' skipped (") { count += 1 }
-            if line.hasPrefix("\u{2714} Test ") || line.hasPrefix("\u{2718} Test "), !line.hasPrefix("\u{2714} Test run"), !line.hasPrefix("\u{2718} Test run"),
-               line.contains(" passed after ") || line.contains(" failed after ") { count += 1 }
+    /// What the logs of one run of the tests show so far: the tests that ended (XCTest's `Test Case '…' passed (`,
+    /// `failed (` and `skipped (`, Swift Testing's `✔ Test … passed after` and `✘ Test … failed after`, and for XCTest under
+    /// `swift test --parallel` its lines `[n/m] Testing Module.Suite/test`, one when a test's process has ended), the
+    /// number of XCTest tests that such a line gives, and whether any line named a test at all. nil when no log
+    /// can be read. A log that names no test yet is not a measured zero: `--parallel` writes nothing until its first
+    /// test ends, and a host can still be starting.
+    struct TestProgress: Equatable {
+        var ended: Int
+        /// `[n/m]`: n and m, the XCTest tests that ended and all of them.
+        var parallel: (ended: Int, total: Int)?
+        var namedTests: Bool
+
+        static func == (a: TestProgress, b: TestProgress) -> Bool {
+            a.ended == b.ended && a.parallel?.ended == b.parallel?.ended && a.parallel?.total == b.parallel?.total && a.namedTests == b.namedTests
         }
-        return count
+
+        /// "1,234 of 8,321 tests ended so far", "12 tests ended so far", or "no test is named in the log yet"; `when`
+        /// is "so far" or "when it was stopped".
+        func text(_ when: String) -> String {
+            guard namedTests else { return when == "so far" ? "no test is named in the log yet" : "no test was named in the log" }
+            let verb = when == "so far" ? "ended" : "had ended"
+            if let parallel {
+                let others = ended - parallel.ended
+                return others == 0
+                    ? "\(parallel.ended) of \(parallel.total) tests \(verb) \(when)"
+                    : "\(ended) tests \(verb) \(when), \(parallel.ended) of the \(parallel.total) XCTest tests among them"
+            }
+            return "\(ended) test\(ended == 1 ? "" : "s") \(verb) \(when)"
+        }
+    }
+
+    static func testProgress(inLogs paths: [String]) -> TestProgress? {
+        let texts = paths.compactMap { tail(of: $0, maxBytes: 64 << 20) }
+        guard !texts.isEmpty else { return nil }
+        var progress = TestProgress(ended: 0, parallel: nil, namedTests: false)
+        // The same test's line can be in more than one of the logs: with --select-tests reach the test process
+        // writes its lines into the trace too, and xcodebuild also writes them into its own log. Each kind of line
+        // is counted in each log, and the largest count of each kind is taken (a log that started later has fewer).
+        // SwiftPM's [n/m] lines number the XCTest tests themselves: when there are any, they count XCTest.
+        var xctestEnded = 0
+        var testingEnded = 0
+        for text in texts {
+            var xctestHere = 0
+            var testingHere = 0
+            for raw in text.split(whereSeparator: \.isNewline) {
+                let line = raw.drop { $0 == "\u{200B}" }
+                if line.hasPrefix("Test Case '") {
+                    progress.namedTests = true
+                    if line.contains("' passed (") || line.contains("' failed (") || line.contains("' skipped (") { xctestHere += 1 }
+                } else if line.hasPrefix("\u{25C7} Test ") || line.hasPrefix("\u{2714} Test ") || line.hasPrefix("\u{2718} Test ") {
+                    let rest = line.dropFirst(7)
+                    if rest.hasPrefix("run ") || rest.hasPrefix("case ") { continue }
+                    progress.namedTests = true
+                    if !line.hasPrefix("\u{25C7}"), line.contains(" passed after ") || line.contains(" failed after ") { testingHere += 1 }
+                } else if line.hasPrefix("["), line.contains("] Testing "), let close = line.firstIndex(of: "]") {
+                    let numbers = line[line.index(after: line.startIndex)..<close].split(separator: "/")
+                    if numbers.count == 2, let n = Int(numbers[0]), let m = Int(numbers[1]) {
+                        progress.namedTests = true
+                        if n > (progress.parallel?.ended ?? -1) { progress.parallel = (n, m) }
+                    }
+                }
+            }
+            xctestEnded = max(xctestEnded, xctestHere)
+            testingEnded = max(testingEnded, testingHere)
+        }
+        progress.ended = testingEnded + (progress.parallel?.ended ?? xctestEnded)
+        return progress
+    }
+
+    /// The logs of one run of the tests, as `log`: with `--runner swiftpm --select-tests reach` the XCTest and Swift
+    /// Testing commands write `<name>.xctest.log` and `<name>.swift-testing.log`, and `<name>.log` only at the end.
+    /// With `--select-tests reach` the test process writes the lines of its tests into the trace file from the
+    /// first switch on: `trace` is read too. The parts are read instead of `<name>.log` when they exist (that file
+    /// is the two of them joined, written when the run ends).
+    static func testLogs(_ log: String, trace: String? = nil) -> [String] {
+        let base = (log as NSString).deletingPathExtension
+        let parts = [base + ".xctest.log", base + ".swift-testing.log"].filter { FileManager.default.fileExists(atPath: $0) }
+        return (parts.isEmpty ? [log] : parts) + (trace.map { [$0] } ?? [])
     }
 
     private static func tail(of path: String, maxBytes: Int) -> String? {
