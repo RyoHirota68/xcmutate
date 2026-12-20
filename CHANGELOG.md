@@ -29,6 +29,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Fixed
 
+- `--runner swiftpm` on Linux with Swift 6.4: the run stopped after a successful build with "no .xctestrun was found", because the test products there are `<name>.so` and `<name>-test-runner` in `out/Products/Debug-linux-x86_64`, not `.xctest`. They are found now, and when no test product is found the error names the places in SwiftPM's build directory that were searched and what they hold. CI runs the Linux checks with Swift 6.3 and 6.4.
 - While `--workers` creates and boots its simulators (more than five minutes on a GitHub macOS runner), the progress says `workers: still running` (phase `workers` in `progress.jsonl`, until the mutants begin) instead of `baseline: still running`.
 - With `--shared-process` or `--launch-directly`, the tool finds `__SIMRUNTIMEROOT__` for the simulator of each worker: from `simctl list runtimes`, read from its standard output alone, or else from the booted simulator. Before, the root came from one reading of the lists of `simctl`, and a run with `--workers` on Xcode 26 could fall back to `xcodebuild` with `directLaunchUnavailable` ("placeholder that is not known"). When the root still cannot be found, or a library in `DYLD_INSERT_LIBRARIES` is not under it, `directLaunchUnavailable` says why ([docs/how-it-works.md](docs/how-it-works.md)).
 

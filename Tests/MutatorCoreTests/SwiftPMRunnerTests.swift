@@ -259,4 +259,41 @@ struct SwiftPMLinuxLinesTests {
         """)
         #expect(reach.tests[3] == ["SubtotalTests/testA"])
     }
+
+    /// The layouts of the test products after `swift build --build-tests`, by toolchain and build system: the
+    /// `.xctestrun` names the test targets, and without test products the error says where it looked.
+    @Test func testProductsOfEachLayout() throws {
+        let fm = FileManager.default
+        func scratch(_ files: [String]) throws -> URL {
+            let root = fm.temporaryDirectory.appendingPathComponent("xcmutate-products-\(UUID().uuidString)")
+            for file in files {
+                let url = root.appendingPathComponent(file)
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data().write(to: url)
+            }
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
+            return root
+        }
+        func targets(_ files: [String]) throws -> [String]? {
+            let root = try scratch(files)
+            defer { try? fm.removeItem(at: root) }
+            return Xcode.writeSwiftPMXctestrun(scratchPath: root).map { TestSelector.testTargets(xctestrun: $0).map(\.name) }
+        }
+        // macOS: bundles in out/Products/Debug
+        #expect(try targets(["out/Products/Debug/LogicKitTests.xctest/Contents/Info.plist", "out/Products/Debug/LogicKit.o"]) == ["LogicKitTests"])
+        // Linux, Swift 6.3 with the native build system: one executable for all test targets
+        #expect(try targets(["x86_64-unknown-linux-gnu/debug/LogicKitPackageTests.xctest"]) == ["LogicKitPackageTests"])
+        // Linux, Swift 6.4: a library and its runner per test target, in a directory named after the platform
+        #expect(try targets(["out/Products/Debug-linux-x86_64/DequeTests.so", "out/Products/Debug-linux-x86_64/DequeTests-test-runner",
+                             "out/Products/Debug-linux-x86_64/HeapTests.so", "out/Products/Debug-linux-x86_64/HeapTests-test-runner",
+                             "out/Products/Debug-linux-x86_64/DequeModule.so"]) == ["DequeTests", "HeapTests"])
+        // A runner without its library is not a test product
+        #expect(try targets(["out/Products/Debug-linux-x86_64/Tool-test-runner"]) == nil)
+
+        let root = try scratch(["out/Products/Debug-linux-x86_64/DequeModule.so"])
+        defer { try? fm.removeItem(at: root) }
+        let message = Xcode.missingSwiftPMTestProducts(scratchPath: root)
+        #expect(message.contains(root.appendingPathComponent("out/Products/Debug-linux-x86_64").path + " (DequeModule.so)"))
+        #expect(!message.contains("Build/Products"))
+    }
 }

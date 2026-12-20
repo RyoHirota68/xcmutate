@@ -641,6 +641,9 @@ public final class RunSession {
             warnings.append(RunWarning(kind: "infectionCheckDropped", message: "The build failed with the infection check of \(observationDropped) mutants and was repeated without it; Survived among them are reported without telling whether the tests changed the mutated value."))
         }
         guard let xctestrun else {
+            if config.xcode.runner == .swiftpm {
+                throw RunError.stage("build", Xcode.missingSwiftPMTestProducts(scratchPath: xcode.scratchPath), log: nil)
+            }
             throw RunError.stage("build", "build succeeded but no .xctestrun was found under \(derivedData.path)/Build/Products", log: nil)
         }
 
