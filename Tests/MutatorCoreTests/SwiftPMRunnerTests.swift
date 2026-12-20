@@ -315,6 +315,8 @@ struct SwiftPMUnjudgedExitTests {
     ----------------------------------------------------------------------
 
 
+    Note: Some test targets reported failures:
+    - ArgumentParserUnitTests (Swift Testing)
     """
 
     @Test func theLastOutputIsWhatFollowsTheLastTestLine() {

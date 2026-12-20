@@ -189,7 +189,7 @@ d = (r[0].get("detail") or "") if r else ""
 print("    " + (r[0]["status"] if r else "none") + ": " + d[:300])
 sys.exit(0 if r and r[0]["status"] == "RunnerError"
          and d.startswith("swift test exited with status 1 and no test failures were recorded")
-         and "it printed last: \"Invalid name 'name'" in d and "/logs/mutant-" in d else 1)
+         and "it printed last: \"Invalid name 'name': it must not start with a dash\";" in d and "/logs/mutant-" in d else 1)
 PY
 CHECK="a failing XCTest assertion: Killed, with its message (boundary of countUp)"
 killed_status="$(status 7 boundary)"
@@ -197,8 +197,8 @@ check bash -c "[ '$killed_status' = Killed ] && grep -q 'XCTAssertEqual failed' 
 
 fi
 if [[ -n "${LINUX:-}" ]]; then
-  CHECK="the cases with swift test: Killed 2, Crash 3, Timeout 1, CompileError 1 (as on macOS)"
-  check bash -c "grep -q '\"Crash\" : 3' '$OUT/kinds.json' && grep -q '\"Killed\" : 2' '$OUT/kinds.json' && grep -q '\"Timeout\" : 1' '$OUT/kinds.json' && grep -q '\"CompileError\" : 1' '$OUT/kinds.json'"
+  CHECK="the cases with swift test: Killed 3, Crash 3, Timeout 1, CompileError 1, RunnerError 1 (the exit(1) case) (as on macOS)"
+  check bash -c "grep -q '\"Crash\" : 3' '$OUT/kinds.json' && grep -q '\"Killed\" : 3' '$OUT/kinds.json' && grep -q '\"Timeout\" : 1' '$OUT/kinds.json' && grep -q '\"CompileError\" : 1' '$OUT/kinds.json' && grep -q '\"RunnerError\" : 1' '$OUT/kinds.json' && grep -q 'swift test exited with status 1 and no test failures were recorded; it printed last' '$OUT/kinds.json'"
 fi
 
 if [[ -z "${LINUX:-}" ]]; then

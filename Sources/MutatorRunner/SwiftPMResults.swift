@@ -153,7 +153,11 @@ enum SwiftPMResults {
                 || text.hasPrefix("Executed ")
         }
         guard let last = lines.lastIndex(where: isProgress) else { return nil }
-        let words = lines[(last + 1)...]
+        // SwiftPM's own closing note ("Note: Some test targets reported failures: - <target> (Swift Testing)") says
+        // nothing about the cause
+        let after = lines[(last + 1)...]
+        let end = after.firstIndex { $0.hasPrefix("Note: Some test targets reported failures") } ?? after.endIndex
+        let words = after[..<end]
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.allSatisfy { "-=_*".contains($0) } }
             .joined(separator: " ")
