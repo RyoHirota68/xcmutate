@@ -202,12 +202,15 @@ public enum RunProgress {
         let texts = paths.compactMap { tail(of: $0, maxBytes: 64 << 20) }
         guard !texts.isEmpty else { return nil }
         var progress = TestProgress(ended: 0, parallel: nil, namedTests: false)
+        // XCTest's own lines and SwiftPM's [n/m] lines can both be read for the same tests (with --select-tests
+        // reach the test process writes its lines into the trace): when there are [n/m] lines, they count XCTest
+        var xctestEnded = 0
         for text in texts {
             for raw in text.split(whereSeparator: \.isNewline) {
                 let line = raw.drop { $0 == "\u{200B}" }
                 if line.hasPrefix("Test Case '") {
                     progress.namedTests = true
-                    if line.contains("' passed (") || line.contains("' failed (") || line.contains("' skipped (") { progress.ended += 1 }
+                    if line.contains("' passed (") || line.contains("' failed (") || line.contains("' skipped (") { xctestEnded += 1 }
                 } else if line.hasPrefix("\u{25C7} Test ") || line.hasPrefix("\u{2714} Test ") || line.hasPrefix("\u{2718} Test ") {
                     let rest = line.dropFirst(7)
                     if rest.hasPrefix("run ") || rest.hasPrefix("case ") { continue }
@@ -222,15 +225,19 @@ public enum RunProgress {
                 }
             }
         }
-        progress.ended += progress.parallel?.ended ?? 0
+        progress.ended += progress.parallel?.ended ?? xctestEnded
         return progress
     }
 
     /// The logs of one run of the tests, as `log`: with `--runner swiftpm --select-tests reach` the XCTest and Swift
     /// Testing commands write `<name>.xctest.log` and `<name>.swift-testing.log`, and `<name>.log` only at the end.
-    static func testLogs(_ log: String) -> [String] {
+    /// With `--select-tests reach` the test process writes the lines of its tests into the trace file from the
+    /// first switch on: `trace` is read too. The parts are read instead of `<name>.log` when they exist (that file
+    /// is the two of them joined, written when the run ends).
+    static func testLogs(_ log: String, trace: String? = nil) -> [String] {
         let base = (log as NSString).deletingPathExtension
-        return [log, base + ".xctest.log", base + ".swift-testing.log"]
+        let parts = [base + ".xctest.log", base + ".swift-testing.log"].filter { FileManager.default.fileExists(atPath: $0) }
+        return (parts.isEmpty ? [log] : parts) + (trace.map { [$0] } ?? [])
     }
 
     private static func tail(of path: String, maxBytes: Int) -> String? {

@@ -555,7 +555,7 @@ struct LimitsAndReportingTests {
         #expect(measured?.text("when it was stopped") == "4743 of 8321 tests had ended when it was stopped")
         // With Swift Testing beside it (the logs of --select-tests reach), and a log that does not exist
         let traced = RunProgress.testProgress(inLogs: [parallel.path, tests.path, directory.appendingPathComponent("missing.log").path])
-        #expect(traced?.text("so far") == "4747 tests ended so far, 4743 of the 8321 XCTest tests among them")
+        #expect(traced?.text("so far") == "4745 tests ended so far, 4743 of the 8321 XCTest tests among them")
         // A log that names no test yet is not a measured zero; one that names a test that has not ended is
         let starting = directory.appendingPathComponent("starting.log")
         try "[0/1] Planning build\n◇ Test run started.\n↳ Testing Library Version: 2403\n".write(to: starting, atomically: true, encoding: .utf8)
@@ -564,7 +564,18 @@ struct LimitsAndReportingTests {
         try "Test Case '-[AppTests.CartTests testTotal]' started.\n".write(to: starting, atomically: true, encoding: .utf8)
         #expect(RunProgress.testProgress(inLogs: [starting.path])?.text("so far") == "0 tests ended so far")
         #expect(RunProgress.testProgress(inLogs: [directory.appendingPathComponent("none.log").path]) == nil)
-        #expect(RunProgress.testLogs("/w/logs/baseline.log") == ["/w/logs/baseline.log", "/w/logs/baseline.xctest.log", "/w/logs/baseline.swift-testing.log"])
+        // The logs of a run: the parts when they exist, else the log; the trace with --select-tests reach
+        let log = directory.appendingPathComponent("run.log").path
+        #expect(RunProgress.testLogs(log) == [log])
+        #expect(RunProgress.testLogs(log, trace: "/w/traces/run.trace") == [log, "/w/traces/run.trace"])
+        try "".write(toFile: directory.appendingPathComponent("run.xctest.log").path, atomically: true, encoding: .utf8)
+        try "".write(toFile: directory.appendingPathComponent("run.swift-testing.log").path, atomically: true, encoding: .utf8)
+        #expect(RunProgress.testLogs(log) == [directory.appendingPathComponent("run.xctest.log").path, directory.appendingPathComponent("run.swift-testing.log").path])
+        // XCTest's lines in the trace and SwiftPM's [n/m] lines for the same tests: counted once
+        let trace = directory.appendingPathComponent("run.trace")
+        try "Test Case '-[A.B testA]' passed (0.001 seconds).\nTest Case '-[A.B testB]' passed (0.001 seconds).\n".write(to: trace, atomically: true, encoding: .utf8)
+        try "[1/2] Testing A.B/testA\n[2/2] Testing A.B/testB\n".write(to: parallel, atomically: true, encoding: .utf8)
+        #expect(RunProgress.testProgress(inLogs: [parallel.path, trace.path])?.text("so far") == "2 of 2 tests ended so far")
         #expect(RunProgress.compiledFiles(inLog: directory.appendingPathComponent("none.log").path) == nil)
     }
 

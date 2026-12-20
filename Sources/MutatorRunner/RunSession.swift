@@ -735,7 +735,8 @@ public final class RunSession {
         }
         let baselineTrace = tracesDirectory.appendingPathComponent("baseline.trace")
         let baselineLog = logsDirectory.appendingPathComponent("baseline.log")
-        RunProgress.begin("baseline", hint: { RunProgress.testProgress(inLogs: RunProgress.testLogs(baselineLog.path))?.text("so far") })
+        let baselineTestLogs = { RunProgress.testLogs(baselineLog.path, trace: self.config.selectTestsByReach ? baselineTrace.path : nil) }
+        RunProgress.begin("baseline", hint: { RunProgress.testProgress(inLogs: baselineTestLogs())?.text("so far") })
         progress("baseline (all mutants off, recording reached switches\(config.selectTestsByReach ? " per test" : ""))...")
         let baselineBundle = resultsDirectory.appendingPathComponent("baseline.xcresult")
         let baselineOutcome = try runXcode.testWithoutBuilding(
@@ -753,7 +754,7 @@ public final class RunSession {
         let baselineSummary = TestSummary.load(baselineBundle)
         if baselineOutcome.timedOut {
             // Not a failure of the tests: say how far it got, and what was run, so that it can be run by hand
-            let reached = RunProgress.testProgress(inLogs: RunProgress.testLogs(baselineLog.path))?.text("when it was stopped")
+            let reached = RunProgress.testProgress(inLogs: baselineTestLogs())?.text("when it was stopped")
             let commands = runXcode.testCommands(xctestrun: xctestrun, resultBundle: baselineBundle, traced: config.selectTestsByReach)
                 .map { ShellWord.command($0) }.joined(separator: " && ")
             var message = "the run without mutants did not end within \(Self.formatDuration(config.baselineTimeout)), the limit of the baseline"
