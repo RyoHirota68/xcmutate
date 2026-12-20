@@ -721,6 +721,55 @@ public struct RunReport: Codable, Sendable {
         return counts
     }
 
+    /// Why a run that ended normally evaluated no mutation, for the reports; nil when mutants ran or are pending, and
+    /// for one shard (whose share of the mutants can be empty while the selection is not).
+    /// "0 mutants" with nothing survived reads like a pass: every candidate ignored (the reasons with their counts,
+    /// and where to look further) is told apart from a diff or files with nothing to mutate, and from files that could
+    /// not be mutated (of which nothing is known).
+    public var noMutantsNote: String? {
+        guard results.isEmpty, pendingKeys.isEmpty, !interrupted, shard == nil else { return nil }
+        let diff = scope == "diff"
+        var parts: [String] = []
+        if !skippedFiles.isEmpty {
+            let named = skippedFiles.sorted { $0.key < $1.key }
+            parts.append("\(named.count) file\(named.count == 1 ? "" : "s") could not be mutated (\(named.prefix(3).map { "\($0.key): \($0.value)" }.joined(separator: "; "))\(named.count > 3 ? "; and \(named.count - 3) more" : ""))")
+        }
+        if !ignored.isEmpty {
+            let reasons = ignoredByReason.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            let leading = reasons.prefix(3).map { "\($0.key) \($0.value)" }.joined(separator: ", ") + (reasons.count > 3 ? ", …" : "")
+            let place = diff ? "on the changed lines" : skippedFiles.isEmpty ? "in the selected files" : "in the other files"
+            parts.append("all \(ignored.count) candidate\(ignored.count == 1 ? "" : "s") \(place) \(ignored.count == 1 ? "was" : "were") ignored (\(leading))")
+        }
+        guard !parts.isEmpty else {
+            if diff {
+                return files.isEmpty
+                    ? "No mutation was evaluated: the diff selected no Swift file to mutate."
+                    : "No mutation was evaluated: the changed lines of \(files.count) file\(files.count == 1 ? "" : "s") hold no place to mutate."
+            }
+            return "No mutation was evaluated: \(files.isEmpty ? "no Swift file was selected" : "the selected files hold no place to mutate")."
+        }
+        var text = "No mutation was evaluated: " + parts.joined(separator: ", and ") + "."
+        if !ignored.isEmpty {
+            let named = Set(ignored.map(\.file)).sorted()
+            // The files are relative to the root; `list` reads its file arguments relative to where it is started,
+            // which is where the run was started: through the run's --root as given, or up from its directory
+            let arguments = reproduction?.mutantArguments ?? []
+            let place: String = {
+                if let index = arguments.firstIndex(of: "--root"), index + 1 < arguments.count { return arguments[index + 1] + "/" }
+                guard let directory = reproduction?.directory, !directory.isEmpty else { return "" }
+                return String(repeating: "../", count: directory.split(separator: "/").count)
+            }()
+            let command = ShellWord.command([ToolInfo.name, "list", "--show-ignored"] + arguments + named.prefix(3).map { place + $0 })
+            text += " \(ReproductionText.inlineCode(command))\(named.count > 3 ? " (and \(named.count - 3) more file\(named.count == 4 ? "" : "s"))" : "") lists each \(diff ? "candidate of the whole file" : "candidate") with its reason\(place.isEmpty ? "" : ", run from the directory the run was started in")\(diff ? " (add the run's --since to keep to the changed lines)" : "")"
+            // `list` does not know the run's destination, and so not which `#if` branches are inactive there
+            if ignoredByReason["inactive-if-config"] != nil {
+                text += " (it does not know the destination, and shows the candidates ignored as inactive-if-config as mutants)"
+            }
+            text += "; to evaluate mutants, choose a broader scope (more files, or files with more of their own logic)."
+        }
+        return text
+    }
+
     /// Number of mutants that could not be evaluated (RunnerError, NotActivated).
     public var unevaluatedCount: Int { results.filter { $0.status == .runnerError || $0.status == .notActivated }.count }
 

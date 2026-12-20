@@ -26,7 +26,7 @@ struct CommentReportTests {
 
     @Test func nothingUndetectedAndNothingRun() {
         #expect(CommentReport.render(LimitsAndReportingTests.report([(.killed, "App/A.swift", 1, .boundary)])).contains("No undetected mutants."))
-        #expect(CommentReport.render(ConfigJournalAndReportTests.report([])).contains("No mutants were run (scope: files)."))
+        #expect(CommentReport.render(ConfigJournalAndReportTests.report([])).contains("No mutation was evaluated: no Swift file was selected (scope: files)."))
     }
 
     /// A pipe in a change must not end a table cell.
