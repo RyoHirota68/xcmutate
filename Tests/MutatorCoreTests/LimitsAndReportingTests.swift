@@ -539,7 +539,32 @@ struct LimitsAndReportingTests {
         ✘ Test empty() failed after 0.002 seconds with 1 issue.
         ✔ Test run with 2 tests in 0 suites passed after 0.004 seconds.
         """.write(to: tests, atomically: true, encoding: .utf8)
-        #expect(RunProgress.endedTests(inLog: tests.path) == 4)
+        #expect(RunProgress.testProgress(inLogs: [tests.path])?.ended == 4)
+        #expect(RunProgress.testProgress(inLogs: [tests.path])?.text("so far") == "4 tests ended so far")
+        // swift test --parallel: one line when a test's process has ended, with the number of XCTest tests
+        let parallel = directory.appendingPathComponent("parallel.log")
+        try """
+        [0/1] Planning build
+        [1/8321] Testing SwiftFormatTests.ArgumentsTests/testParseArguments
+        [2/8321] Testing SwiftFormatTests.ArgumentsTests/testParseFlags
+        [4743/8321] Testing SwiftFormatTests.RedundantParensTests/testNoDoubleSpaceWhenRemovingParens2
+        """.write(to: parallel, atomically: true, encoding: .utf8)
+        let measured = RunProgress.testProgress(inLogs: [parallel.path])
+        #expect(measured?.ended == 4743)
+        #expect(measured?.text("so far") == "4743 of 8321 tests ended so far")
+        #expect(measured?.text("when it was stopped") == "4743 of 8321 tests had ended when it was stopped")
+        // With Swift Testing beside it (the logs of --select-tests reach), and a log that does not exist
+        let traced = RunProgress.testProgress(inLogs: [parallel.path, tests.path, directory.appendingPathComponent("missing.log").path])
+        #expect(traced?.text("so far") == "4747 tests ended so far, 4743 of the 8321 XCTest tests among them")
+        // A log that names no test yet is not a measured zero; one that names a test that has not ended is
+        let starting = directory.appendingPathComponent("starting.log")
+        try "[0/1] Planning build\n◇ Test run started.\n↳ Testing Library Version: 2403\n".write(to: starting, atomically: true, encoding: .utf8)
+        #expect(RunProgress.testProgress(inLogs: [starting.path])?.text("so far") == "no test is named in the log yet")
+        #expect(RunProgress.testProgress(inLogs: [starting.path])?.text("when it was stopped") == "no test was named in the log")
+        try "Test Case '-[AppTests.CartTests testTotal]' started.\n".write(to: starting, atomically: true, encoding: .utf8)
+        #expect(RunProgress.testProgress(inLogs: [starting.path])?.text("so far") == "0 tests ended so far")
+        #expect(RunProgress.testProgress(inLogs: [directory.appendingPathComponent("none.log").path]) == nil)
+        #expect(RunProgress.testLogs("/w/logs/baseline.log") == ["/w/logs/baseline.log", "/w/logs/baseline.xctest.log", "/w/logs/baseline.swift-testing.log"])
         #expect(RunProgress.compiledFiles(inLog: directory.appendingPathComponent("none.log").path) == nil)
     }
 
