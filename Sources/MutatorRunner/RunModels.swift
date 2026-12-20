@@ -721,26 +721,41 @@ public struct RunReport: Codable, Sendable {
         return counts
     }
 
-    /// Why a run that ended normally evaluated no mutation, for the reports; nil when mutants ran or are pending.
+    /// Why a run that ended normally evaluated no mutation, for the reports; nil when mutants ran or are pending, and
+    /// for one shard (whose share of the mutants can be empty while the selection is not).
     /// "0 mutants" with nothing survived reads like a pass: every candidate ignored (the reasons with their counts,
-    /// and where to look further) is told apart from a diff or files with nothing to mutate.
+    /// and where to look further) is told apart from a diff or files with nothing to mutate, and from files that could
+    /// not be mutated (of which nothing is known).
     public var noMutantsNote: String? {
-        guard results.isEmpty, pendingKeys.isEmpty, !interrupted else { return nil }
-        let place = scope == "diff" ? "on the changed lines" : "in the selected files"
-        guard !ignored.isEmpty else {
-            if scope == "diff" {
+        guard results.isEmpty, pendingKeys.isEmpty, !interrupted, shard == nil else { return nil }
+        let diff = scope == "diff"
+        var parts: [String] = []
+        if !skippedFiles.isEmpty {
+            let named = skippedFiles.sorted { $0.key < $1.key }
+            parts.append("\(named.count) file\(named.count == 1 ? "" : "s") could not be mutated (\(named.prefix(3).map { "\($0.key): \($0.value)" }.joined(separator: "; "))\(named.count > 3 ? "; and \(named.count - 3) more" : ""))")
+        }
+        if !ignored.isEmpty {
+            let reasons = ignoredByReason.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            let leading = reasons.prefix(3).map { "\($0.key) \($0.value)" }.joined(separator: ", ") + (reasons.count > 3 ? ", …" : "")
+            let place = diff ? "on the changed lines" : skippedFiles.isEmpty ? "in the selected files" : "in the other files"
+            parts.append("all \(ignored.count) candidate\(ignored.count == 1 ? "" : "s") \(place) \(ignored.count == 1 ? "was" : "were") ignored (\(leading))")
+        }
+        guard !parts.isEmpty else {
+            if diff {
                 return files.isEmpty
                     ? "No mutation was evaluated: the diff selected no Swift file to mutate."
                     : "No mutation was evaluated: the changed lines of \(files.count) file\(files.count == 1 ? "" : "s") hold no place to mutate."
             }
             return "No mutation was evaluated: \(files.isEmpty ? "no Swift file was selected" : "the selected files hold no place to mutate")."
         }
-        let reasons = ignoredByReason.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-        let leading = reasons.prefix(3).map { "\($0.key) \($0.value)" }.joined(separator: ", ") + (reasons.count > 3 ? ", …" : "")
-        let named = Set(ignored.map(\.file)).sorted()
-        let arguments = named.prefix(3).joined(separator: " ") + (named.count > 3 ? " …" : "")
-        return "No mutation was evaluated: all \(ignored.count) candidate\(ignored.count == 1 ? "" : "s") \(place) \(ignored.count == 1 ? "was" : "were") ignored (\(leading)). "
-            + "`\(ToolInfo.name) list --show-ignored \(arguments)` lists each with its reason; to evaluate mutants, choose a broader scope (more files, or files with more of their own logic)."
+        var text = "No mutation was evaluated: " + parts.joined(separator: ", and ") + "."
+        if !ignored.isEmpty {
+            let named = Set(ignored.map(\.file)).sorted()
+            let command = ShellWord.command([ToolInfo.name, "list", "--show-ignored"] + (reproduction?.mutantArguments ?? []) + named.prefix(3))
+            text += " \(ReproductionText.inlineCode(command))\(named.count > 3 ? " (and \(named.count - 3) more file\(named.count == 4 ? "" : "s"))" : "") lists each \(diff ? "candidate of the whole file" : "candidate") with its reason\(diff ? " (add the run's --since to keep to the changed lines)" : "")"
+            text += "; to evaluate mutants, choose a broader scope (more files, or files with more of their own logic)."
+        }
+        return text
     }
 
     /// Number of mutants that could not be evaluated (RunnerError, NotActivated).

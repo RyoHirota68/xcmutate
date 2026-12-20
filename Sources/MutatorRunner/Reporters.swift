@@ -766,6 +766,10 @@ public enum MarkdownReport {
             out.append("> **Merged** from \(shards) shards (`run --shard`). The times add up those of the shards.")
             out.append("")
         }
+        if let note = report.noMutantsNote {
+            out.append("> **No mutants**: " + note)
+            out.append("")
+        }
         if let note = report.notRunNote {
             out.append("> **Incomplete**: \(note); they are listed under \"Not evaluated\" below.")
             out.append("")
