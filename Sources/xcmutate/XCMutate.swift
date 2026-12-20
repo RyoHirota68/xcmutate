@@ -1504,7 +1504,11 @@ extension Run {
                 // without a verdict) are not new gaps
                 gate.earlierUndetected = earlier.undetected.union(earlier.unknown)
                 gate.earlierFiles = earlier.files
+                gate.earlierLeftOutInlinableBodies = earlier.leftOutInlinableBodies
                 earlierCommit = earlier.commit
+                if earlier.leftOutInlinableBodies {
+                    warn("--baseline-report \(url.path): the report was made by an earlier version, which left the bodies of @inlinable declarations out. Their undetected mutants are not counted as new; an earlier report made with this version gives a stricter gate.")
+                }
                 if !earlier.unknown.isEmpty {
                     warn("--baseline-report \(url.path): \(earlier.interrupted ? "that run was interrupted; " : "")the report does not know the state of \(earlier.unknown.count) mutants (not run, left out of a sample, RunnerError or NotActivated). They are not counted as new undetected mutants; a complete earlier report gives a stricter gate.")
                 }

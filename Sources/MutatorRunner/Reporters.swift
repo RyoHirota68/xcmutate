@@ -8,7 +8,7 @@ public struct JSONReport: Encodable {
     public init(report: RunReport) { self.report = report }
 
     enum CodingKeys: String, CodingKey {
-        case version, keyVersion, tool, startedAt, finishedAt, commit, scope, score, reachedScore, scoreInterval, scoreChange, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
+        case version, keyVersion, inlinableBodies, tool, startedAt, finishedAt, commit, scope, score, reachedScore, scoreInterval, scoreChange, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
              excluded, baseline, durations, testSelection, acceptance, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, reproduction, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
              results, ignored, ignoredByReason, warnings
     }
@@ -17,6 +17,9 @@ public struct JSONReport: Encodable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(report.version, forKey: .version)
         try c.encode(MutantKeyScheme.version, forKey: .keyVersion)
+        // The bodies of @inlinable declarations are mutated: a report without this field left them out, so it does
+        // not know their mutants (`Gate.earlierLeftOutInlinableBodies`)
+        try c.encode(true, forKey: .inlinableBodies)
         try c.encode(report.tool, forKey: .tool)
         try c.encode(report.startedAt, forKey: .startedAt)
         try c.encode(report.finishedAt, forKey: .finishedAt)
@@ -1216,6 +1219,14 @@ public struct Gate: Sendable {
     /// passed over: when nothing else fails, the gate cannot be confirmed (exit code 7).
     public var undeterminedFiles: Set<String> = []
     public var undeterminedReason: String?
+    /// The earlier report was made by a version that left the bodies of `@inlinable` declarations out: it does not
+    /// know their mutants, so their undetected ones are not counted as new.
+    public var earlierLeftOutInlinableBodies = false
+
+    /// Whether an undetected mutant of this run is unknown to the earlier report because that version did not make it.
+    func unknownToEarlier(_ mutant: Mutant) -> Bool {
+        earlierLeftOutInlinableBodies && mutant.inlinable == true
+    }
 
     /// Undetected mutants that are not counted as new because the earlier run left their file out.
     public func outsideEarlierFiles(_ report: RunReport) -> [MutantResult] {
@@ -1256,7 +1267,7 @@ public struct Gate: Sendable {
             return "fails: --fail-on-survived, \(first.mutant.file):\(first.mutant.start.line) \(first.mutant.operator.rawValue) is \(first.status.rawValue)"
         }
         if let earlier = earlierUndetected,
-           let new = undetected.first(where: { !earlier.contains($0.mutant.key) && (earlierFiles?.contains($0.mutant.file) ?? true) }) {
+           let new = undetected.first(where: { !earlier.contains($0.mutant.key) && !unknownToEarlier($0.mutant) && (earlierFiles?.contains($0.mutant.file) ?? true) }) {
             return "fails: --baseline-report, \(new.mutant.file):\(new.mutant.start.line) \(new.mutant.operator.rawValue) is \(new.status.rawValue) and was not undetected in the earlier report"
         }
         guard let failUnder else { return nil }
@@ -1285,7 +1296,7 @@ public struct Gate: Sendable {
                                     message: String(format: "--fail-under: the mutation score is %.1f%%, below %.1f%%", score * 100, failUnder)))
         }
         if let earlier = earlierUndetected {
-            let new = undetected.filter { !earlier.contains($0.mutant.key) }
+            let new = undetected.filter { !earlier.contains($0.mutant.key) && !unknownToEarlier($0.mutant) }
                 .filter { result in
                     guard let earlierFiles, !earlierFiles.contains(result.mutant.file) else { return true }
                     return !filesLeftOutThen.contains(result.mutant.file) && !undeterminedFiles.contains(result.mutant.file)
@@ -1328,6 +1339,9 @@ public struct Gate: Sendable {
         public var files: Set<String>?
         /// The commit the earlier run was made at, if the report says.
         public var commit: String?
+        /// The report was made by a version that left the bodies of `@inlinable` declarations out (it has no
+        /// `inlinableBodies` field).
+        public var leftOutInlinableBodies = false
     }
 
     public static func earlierReport(_ data: Data) throws -> EarlierReport {
@@ -1352,6 +1366,7 @@ public struct Gate: Sendable {
         }
         earlier.files = (json["files"] as? [String]).map(Set.init)
         earlier.commit = (json["commit"] as? [String: Any])?["sha"] as? String
+        earlier.leftOutInlinableBodies = json["inlinableBodies"] as? Bool != true
         for result in results {
             guard let status = result["status"] as? String, let mutant = result["mutant"] as? [String: Any], let key = mutant["key"] as? String else { continue }
             if status == MutantStatus.survived.rawValue || status == MutantStatus.notReached.rawValue || status == MutantStatus.accepted.rawValue {
