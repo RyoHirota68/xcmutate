@@ -576,6 +576,13 @@ struct LimitsAndReportingTests {
         try "Test Case '-[A.B testA]' passed (0.001 seconds).\nTest Case '-[A.B testB]' passed (0.001 seconds).\n".write(to: trace, atomically: true, encoding: .utf8)
         try "[1/2] Testing A.B/testA\n[2/2] Testing A.B/testB\n".write(to: parallel, atomically: true, encoding: .utf8)
         #expect(RunProgress.testProgress(inLogs: [parallel.path, trace.path])?.text("so far") == "2 of 2 tests ended so far")
+        // xcodebuild's log and a trace that started later, both with XCTest and Swift Testing lines of the same tests:
+        // each test once (the log has them all)
+        try """
+        Test Case '-[A.B testB]' passed (0.001 seconds).
+        ✔ Test totals() passed after 0.001 seconds.
+        """.write(to: trace, atomically: true, encoding: .utf8)
+        #expect(RunProgress.testProgress(inLogs: [tests.path, trace.path])?.text("so far") == "4 tests ended so far")
         #expect(RunProgress.compiledFiles(inLog: directory.appendingPathComponent("none.log").path) == nil)
     }
 

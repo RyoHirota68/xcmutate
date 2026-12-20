@@ -202,20 +202,25 @@ public enum RunProgress {
         let texts = paths.compactMap { tail(of: $0, maxBytes: 64 << 20) }
         guard !texts.isEmpty else { return nil }
         var progress = TestProgress(ended: 0, parallel: nil, namedTests: false)
-        // XCTest's own lines and SwiftPM's [n/m] lines can both be read for the same tests (with --select-tests
-        // reach the test process writes its lines into the trace): when there are [n/m] lines, they count XCTest
+        // The same test's line can be in more than one of the logs: with --select-tests reach the test process
+        // writes its lines into the trace too, and xcodebuild also writes them into its own log. Each kind of line
+        // is counted in each log, and the largest count of each kind is taken (a log that started later has fewer).
+        // SwiftPM's [n/m] lines number the XCTest tests themselves: when there are any, they count XCTest.
         var xctestEnded = 0
+        var testingEnded = 0
         for text in texts {
+            var xctestHere = 0
+            var testingHere = 0
             for raw in text.split(whereSeparator: \.isNewline) {
                 let line = raw.drop { $0 == "\u{200B}" }
                 if line.hasPrefix("Test Case '") {
                     progress.namedTests = true
-                    if line.contains("' passed (") || line.contains("' failed (") || line.contains("' skipped (") { xctestEnded += 1 }
+                    if line.contains("' passed (") || line.contains("' failed (") || line.contains("' skipped (") { xctestHere += 1 }
                 } else if line.hasPrefix("\u{25C7} Test ") || line.hasPrefix("\u{2714} Test ") || line.hasPrefix("\u{2718} Test ") {
                     let rest = line.dropFirst(7)
                     if rest.hasPrefix("run ") || rest.hasPrefix("case ") { continue }
                     progress.namedTests = true
-                    if !line.hasPrefix("\u{25C7}"), line.contains(" passed after ") || line.contains(" failed after ") { progress.ended += 1 }
+                    if !line.hasPrefix("\u{25C7}"), line.contains(" passed after ") || line.contains(" failed after ") { testingHere += 1 }
                 } else if line.hasPrefix("["), line.contains("] Testing "), let close = line.firstIndex(of: "]") {
                     let numbers = line[line.index(after: line.startIndex)..<close].split(separator: "/")
                     if numbers.count == 2, let n = Int(numbers[0]), let m = Int(numbers[1]) {
@@ -224,8 +229,10 @@ public enum RunProgress {
                     }
                 }
             }
+            xctestEnded = max(xctestEnded, xctestHere)
+            testingEnded = max(testingEnded, testingHere)
         }
-        progress.ended += progress.parallel?.ended ?? xctestEnded
+        progress.ended = testingEnded + (progress.parallel?.ended ?? xctestEnded)
         return progress
     }
 
