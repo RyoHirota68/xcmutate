@@ -13,7 +13,8 @@
 # RUN ONCE ON GITHUB: on a hosted macOS runner, building the tool from source, on a Swift package on macOS.
 # Not tried there: a simulator, the release binary, the cache, pull_request events (docs/ci.md says what was checked).
 # On Linux (a Swift package with swift test): run on GitHub in a swift:6.3 container, building the tool from source; the
-# run step with the release archive is checked in CI (scripts/make-linux-release.sh).
+# install step with the release archives (one per toolchain) and the run step are checked in CI in the swift:6.3 and
+# swift:6.4 images (scripts/make-linux-release.sh).
 name: xcmutate
 description: Mutation testing for Swift / Xcode projects, on the lines a pull request changes or on whole files.
 author: xcmutate contributors

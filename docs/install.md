@@ -48,19 +48,28 @@ To update, `git pull`, build again and copy the file again.
 
 ### On Linux
 
-The commands of [From source](#from-source) build the tool with a Swift toolchain of 6.3 or later (checked with the `swift:6.3` Docker image, Ubuntu 24.04). There it runs a Swift package's tests with `swift test`: `xcmutate run --package . --runner swiftpm` ([usage.md](usage.md#running-the-tests-with-swift-test)). `--shared-process` and `--select-tests reach` are macOS only.
+The commands of [From source](#from-source) build the tool with a Swift toolchain of 6.3 or later (checked with the `swift:6.3` and `swift:6.4` Docker images, Ubuntu 24.04). There it runs a Swift package's tests with `swift test`: `xcmutate run --package . --runner swiftpm` ([usage.md](usage.md#running-the-tests-with-swift-test)). `--shared-process` and `--select-tests reach` are macOS only.
 
-Releases from 0.20.0 on carry `xcmutate-<version>-linux-x86_64.tar.gz` and a `.sha256` file. The executable is built in the `swift:6.3` Docker image (Ubuntu 24.04, x86_64) and loads the Swift runtime from `/usr/lib/swift/linux`, where the `swift:6.3` images have it. It was checked in that image only. Elsewhere, for example with the Swift of a GitHub-hosted Ubuntu runner (another version, installed in another directory), it does not start; build from source there. Build from source also on aarch64 and for 0.20.0 and earlier. (`--static-swift-stdlib` would remove the dependency, but with it `--runner swiftpm` stops after the build: the statically linked Foundation does not write the property list that the tool writes for the test bundles.) With `VERSION` set to the release, without the leading v:
+Releases carry a Linux x86_64 archive for each supported Swift toolchain, with a `.sha256` file each. The executable loads the Swift runtime of the toolchain it was built with from `/usr/lib/swift/linux`, and does not start with another one: a build for 6.3 stops with Swift 6.4 (`symbol lookup error: … undefined symbol: …FoundationEssentials…`). Take the archive of the toolchain that `swift --version` prints, the one your package builds with:
+
+| `swift --version` | Archive | Checked in |
+|---|---|---|
+| 6.3.x | `xcmutate-<version>-linux-x86_64-swift6.3.tar.gz` | the `swift:6.3` Docker image |
+| 6.4.x | `xcmutate-<version>-linux-x86_64-swift6.4.tar.gz` | the `swift:6.4` Docker image |
+| another version, or aarch64 | none: build from source | |
+
+Before each release, CI installs every archive in its image and runs a mutation run with `--runner swiftpm` on a package (Killed 1, Survived 1). Releases up to 0.20.0 carry only `xcmutate-<version>-linux-x86_64.tar.gz`, built with Swift 6.3; later releases still carry it, the same file as the one for 6.3, for downloads written for 0.20.0. The Swift of a GitHub-hosted Ubuntu runner is installed in another directory, so no archive starts there; build from source. (`--static-swift-stdlib` would remove the dependency, but with it `--runner swiftpm` stops after the build: the statically linked Foundation does not write the property list that the tool writes for the test bundles.) With `VERSION` set to the release, without the leading v:
 
 ```bash
-name="xcmutate-${VERSION:?}-linux-x86_64"
+toolchain="$(swift --version 2>/dev/null | sed -n 's/.*Swift version \([0-9]*\.[0-9]*\).*/\1/p' | head -1)"
+name="xcmutate-${VERSION:?}-linux-x86_64-swift$toolchain"
 base="https://github.com/RyoHirota68/xcmutate/releases/download/v$VERSION"
 curl -fsSLO "$base/$name.tar.gz"
 curl -fsSLO "$base/$name.tar.gz.sha256"
 sha256sum -c "$name.tar.gz.sha256" && tar -xzf "$name.tar.gz" && "$name/xcmutate" --version
 ```
 
-The GitHub Action downloads this archive on a Linux runner ([ci.md](ci.md#on-linux)).
+The GitHub Action downloads the archive of the runner's toolchain on a Linux runner ([ci.md](ci.md#on-linux)).
 
 ## The release archive
 

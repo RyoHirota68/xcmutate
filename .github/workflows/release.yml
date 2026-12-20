@@ -4,6 +4,9 @@
 # Starts on a tag v<version>, or by hand for an existing tag. NOT VERIFIED: this workflow has not completed on a
 # GitHub runner yet. scripts/make-release.sh makes and checks the same archive on a Mac without GitHub.
 #
+# A dry run (by hand, with dry_run, on a branch and without a tag) builds and checks every archive and creates no
+# release: `gh workflow run release.yml --ref <branch> -f dry_run=true`.
+#
 # The tap: when the repository variable HOMEBREW_TAP (<owner>/homebrew-<name>) and the secret HOMEBREW_TAP_TOKEN
 # (a token that may push to it) are both set, the formula is committed to Formula/xcmutate.rb of the tap. Without
 # them the formula is only attached to the release, to be copied by hand.
@@ -16,8 +19,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to build, e.g. v0.13.0"
-        required: true
+        description: "Existing tag to build, e.g. v0.13.0 (empty for a dry run)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Build and check the archives of the ref the workflow runs on, without a tag and without a release"
+        type: boolean
+        required: false
+        default: false
       runner:
         description: "Runner label (must provide an Xcode with Swift 6.3 or later)"
         required: false
@@ -32,15 +41,20 @@ permissions:
 
 jobs:
   linux-archive:
+    # One archive per toolchain: the executable starts only with the Swift runtime it was built with
     permissions:
       contents: read
+    strategy:
+      matrix:
+        swift: ["6.3", "6.4"]
+    name: linux-archive (swift ${{ matrix.swift }})
     runs-on: ubuntu-latest
-    container: swift:6.3
+    container: swift:${{ matrix.swift }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ !inputs.dry_run && (inputs.tag || github.ref_name) || github.sha }}
           persist-credentials: false
       - name: Check out Linux example 8
         uses: actions/checkout@v7
@@ -49,13 +63,15 @@ jobs:
           ref: 13bbf12dd8849aac98daab7494a3b5e8b0ecca6f
           path: linux-example
           persist-credentials: false
+      - name: Install curl (the action's install step downloads with it)
+        run: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
       - name: Build and test the Linux archive
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ !inputs.dry_run && (inputs.tag || github.ref_name) || '' }}
         run: bash scripts/make-linux-release.sh linux-example
       - uses: actions/upload-artifact@v7
         with:
-          name: linux-release
+          name: linux-release-${{ matrix.swift }}
           path: .build/linux-release/*
           include-hidden-files: true
           if-no-files-found: error
@@ -65,7 +81,8 @@ jobs:
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'macos-latest' }}
     timeout-minutes: 60
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
+      TAG: ${{ !inputs.dry_run && (inputs.tag || github.ref_name) || '' }}
+      DRY_RUN: ${{ inputs.dry_run && 'true' || '' }}
       XCODE_VERSION: ${{ inputs.xcode || vars.CI_XCODE || '' }}
       OWNER: ${{ github.repository_owner }}
       HOMEBREW_TAP: ${{ vars.HOMEBREW_TAP }}
@@ -73,7 +90,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.TAG || github.sha }}
 
       - name: Select Xcode
         if: env.XCODE_VERSION != ''
@@ -82,11 +99,13 @@ jobs:
       - name: The tag must be the version of the sources
         run: |
           version="$(sed -n 's/.*static let version = "\(.*\)"/\1/p' Sources/MutatorRunner/ToolInfo.swift)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [ -n "$DRY_RUN" ]; then echo "dry run of version $version: no tag, no release"; exit 0; fi
+          if [ -z "$TAG" ]; then echo "::error::name the tag to release (the input tag), or start a dry run"; exit 1; fi
           if [ "v$version" != "$TAG" ]; then
             echo "::error::the tag is $TAG, the sources say version $version (Sources/MutatorRunner/ToolInfo.swift)"
             exit 1
           fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Unit tests
         run: swift test
@@ -96,10 +115,22 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
-          name: linux-release
+          pattern: linux-release-*
+          merge-multiple: true
           path: .build/release-artifacts
 
+      - name: The files of the release
+        # make-release.sh wrote the macOS archive and the formula there, the Linux jobs their archives
+        run: |
+          cd .build/release-artifacts
+          ls -l
+          for file in "xcmutate-$VERSION-macos-universal.tar.gz" "xcmutate-$VERSION-linux-x86_64.tar.gz" \
+            "xcmutate-$VERSION-linux-x86_64-swift6.3.tar.gz" "xcmutate-$VERSION-linux-x86_64-swift6.4.tar.gz"; do
+            shasum -a 256 -c "$file.sha256"
+          done
+
       - name: Create the release and attach the archive
+        if: env.DRY_RUN == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -108,10 +139,10 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "xcmutate $VERSION" --notes "${notes:-See CHANGELOG.md.}" --verify-tag
           fi
-          gh release upload "$TAG" "xcmutate-$VERSION-macos-universal.tar.gz" "xcmutate-$VERSION-macos-universal.tar.gz.sha256" "xcmutate-$VERSION-linux-x86_64.tar.gz" "xcmutate-$VERSION-linux-x86_64.tar.gz.sha256" xcmutate.rb --clobber
+          gh release upload "$TAG" xcmutate-"$VERSION"-*.tar.gz xcmutate-"$VERSION"-*.tar.gz.sha256 xcmutate.rb --clobber
 
       - name: Update the Homebrew tap
-        if: env.HOMEBREW_TAP != '' && env.HOMEBREW_TAP_TOKEN != ''
+        if: env.DRY_RUN == '' && env.HOMEBREW_TAP != '' && env.HOMEBREW_TAP_TOKEN != ''
         run: |
           git clone --depth 1 "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${HOMEBREW_TAP}.git" "$RUNNER_TEMP/tap"
           mkdir -p "$RUNNER_TEMP/tap/Formula"

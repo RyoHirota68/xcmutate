@@ -58,7 +58,7 @@ brew install RyoHirota68/tap/xcmutate
 ### 必要なもの
 
 - macOS と Xcode（アプリケーション本体）。Command Line Tools だけでは足りません。実行を確認したのは Xcode 27.2 と Xcode 26.6 で、それより古い版は試していません。
-- Swift パッケージだけなら、Swift 6.3 のツールチェーンがある Linux でも使えます。ツールはソースからビルドするか、x86_64 の `swift:6.3` の Docker イメージならリリースのアーカイブを使い（[docs/install.md](docs/install.md#on-linux)）、`--runner swiftpm` を付けて実行します。
+- Swift パッケージだけなら、Swift 6.3 か 6.4 のツールチェーンがある Linux でも使えます。ツールはソースからビルドするか、x86_64 の `swift:6.3` か `swift:6.4` の Docker イメージならそのツールチェーン用のリリースのアーカイブを使い（[docs/install.md](docs/install.md#on-linux)）、`--runner swiftpm` を付けて実行します。
 - 対象のプロジェクトが git のリポジトリの中にあること。
 - `xcodebuild` でテストを実行できる Xcode のプロジェクト・ワークスペース・Swift パッケージか、`swift test` でテストを実行できる Swift パッケージ（`--runner swiftpm`）。テストは XCTest か Swift Testing。
 - テストの実行先は macOS か iOS シミュレータ。UI テストには対応していません。実機・watchOS・tvOS・visionOS は試していません。
