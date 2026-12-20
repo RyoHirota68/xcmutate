@@ -82,11 +82,17 @@ jobs:
         run: swift test
 
   linux:
-    # The tool built and run on Linux with --runner swiftpm (no xcodebuild there). The unit tests are macOS only:
-    # many of them run xcrun, xcodebuild or the simulator
+    # The tool built and run on Linux with --runner swiftpm (no xcodebuild there), with each supported toolchain:
+    # their test products differ (6.4 writes <name>.so and <name>-test-runner, 6.3 <name>.xctest). The unit tests are
+    # macOS only: many of them run xcrun, xcodebuild or the simulator
     if: github.event_name != 'push' || github.repository == 'RyoHirota68/xcmutate'
+    strategy:
+      fail-fast: false
+      matrix:
+        swift: ["6.3", "6.4"]
+    name: linux (swift ${{ matrix.swift }})
     runs-on: ubuntu-latest
-    container: swift:6.3
+    container: swift:${{ matrix.swift }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7

@@ -18,8 +18,8 @@
 #    started itself; the cases of step 2 give the same kinds of result there.
 #
 # On Linux (no xcodebuild, no Python) only the steps that need neither run, and the verdicts are compared with the
-# counts that xcodebuild gives on macOS: LogicKit, the cases of step 2, --workers 3, and the refusal of
-# --shared-process and --select-tests reach, which are macOS only.
+# counts that xcodebuild gives on macOS: LogicKit, --only-testing and --skip-testing, the cases of step 2,
+# --workers 3, and the refusal of --shared-process and --select-tests reach, which are macOS only.
 #
 # Reports and logs go to .build/swiftpm-runner/.
 set -uo pipefail
@@ -58,6 +58,14 @@ if [[ "$(uname)" == Linux ]]; then
   (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --workers 3 --work-dir "$OUT/work-workers" --report "text:$OUT/workers.txt" >"$OUT/workers.log" 2>&1)
   CHECK="--workers 3: the same counts, a clone of the build for each worker"
   check bash -c "[ -d '$OUT/work-workers/DerivedData/SwiftPM-w2' ] && grep -q '^  Killed 18, Survived 5, Ignored 1' '$OUT/workers.txt'"
+  # The tests that a run selects are the only ones that run: the baseline counts and the verdicts of xcodebuild on macOS
+  for option in only:3:'Killed 6, Survived 3, NotReached 14, Ignored 1' skip:3:'Killed 14, Survived 8, NotReached 1, Ignored 1'; do
+    IFS=: read -r name tests line <<<"$option"
+    (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
+      --$name-testing LogicKitTests/SubtotalTests --report "text:$OUT/swiftpm-$name.txt" >"$OUT/swiftpm-$name.log" 2>&1)
+    CHECK="--$name-testing LogicKitTests/SubtotalTests: the baseline ran $tests tests, $line (as on macOS)"
+    check bash -c "grep -q 'baseline passed: $tests tests' '$OUT/swiftpm-$name.log' && grep -q '^  $line\$' '$OUT/swiftpm-$name.txt'"
+  done
   CHECK="--shared-process and --select-tests reach are refused (exit code 64)"
   check bash -c "cd '$OUT/same' && ! '$BIN' run --package . --runner swiftpm --shared-process >/dev/null 2>&1; [ \$? -eq 0 ] && '$BIN' run --package . --runner swiftpm --select-tests reach 2>&1 | grep -q 'reach (macOS only)'"
   LINUX=1
