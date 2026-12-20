@@ -558,9 +558,12 @@ struct ConfigJournalAndReportTests {
         // Many files: the first three are named, quoted for the shell, with the options that decide which mutants exist
         report.ignored = ["D.swift", "A.swift", "C.swift", "My Feature/B.swift", "E.swift"].map { Self.ignored(.aridCall, file: $0) }
         report.reproduction = RunReport.Reproduction(mutantArguments: ["--root", "/repo", "--disable-operator", "negation"], projectArguments: [], directory: "")
-        #expect(TextReport.render(report).contains("all 5 candidates in the selected files were ignored (arid-call 5). `xcmutate list --show-ignored --root /repo --disable-operator negation A.swift C.swift D.swift` (and 2 more files) lists each candidate"))
+        #expect(TextReport.render(report).contains("all 5 candidates in the selected files were ignored (arid-call 5). `xcmutate list --show-ignored --root /repo --disable-operator negation /repo/A.swift /repo/C.swift /repo/D.swift` (and 2 more files) lists each candidate"))
         report.ignored = [Self.ignored(.aridCall, file: "My Feature/B.swift")]
-        #expect(TextReport.render(report).contains("`xcmutate list --show-ignored --root /repo --disable-operator negation 'My Feature/B.swift'` lists"))
+        #expect(TextReport.render(report).contains("`xcmutate list --show-ignored --root /repo --disable-operator negation '/repo/My Feature/B.swift'` lists"))
+        // Started from a directory below the root, without --root: up from there
+        report.reproduction = RunReport.Reproduction(mutantArguments: [], projectArguments: [], directory: "Packages/Shop")
+        #expect(TextReport.render(report).contains("`xcmutate list --show-ignored '../../My Feature/B.swift'` lists"))
         report.reproduction = nil
         // A file that could not be mutated: named, and the others are "the other files"
         report.skippedFiles = ["App/Broken.swift": "parse error"]

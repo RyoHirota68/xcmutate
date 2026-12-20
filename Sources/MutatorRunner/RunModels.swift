@@ -751,7 +751,15 @@ public struct RunReport: Codable, Sendable {
         var text = "No mutation was evaluated: " + parts.joined(separator: ", and ") + "."
         if !ignored.isEmpty {
             let named = Set(ignored.map(\.file)).sorted()
-            let command = ShellWord.command([ToolInfo.name, "list", "--show-ignored"] + (reproduction?.mutantArguments ?? []) + named.prefix(3))
+            // The files are relative to the root; `list` reads its file arguments relative to where it is started,
+            // which is where the run was started: through the run's --root as given, or up from its directory
+            let arguments = reproduction?.mutantArguments ?? []
+            let place: String = {
+                if let index = arguments.firstIndex(of: "--root"), index + 1 < arguments.count { return arguments[index + 1] + "/" }
+                guard let directory = reproduction?.directory, !directory.isEmpty else { return "" }
+                return String(repeating: "../", count: directory.split(separator: "/").count)
+            }()
+            let command = ShellWord.command([ToolInfo.name, "list", "--show-ignored"] + arguments + named.prefix(3).map { place + $0 })
             text += " \(ReproductionText.inlineCode(command))\(named.count > 3 ? " (and \(named.count - 3) more file\(named.count == 4 ? "" : "s"))" : "") lists each \(diff ? "candidate of the whole file" : "candidate") with its reason\(diff ? " (add the run's --since to keep to the changed lines)" : "")"
             text += "; to evaluate mutants, choose a broader scope (more files, or files with more of their own logic)."
         }
