@@ -31,12 +31,17 @@ concurrency:
 
 jobs:
   linux-archive:
-    # The Linux release archive, built and run with the action's run step on example 8, as release.yml does before
-    # it publishes a release
+    # The Linux release archives, one per toolchain, installed with the action's install step and run with its run
+    # step on example 8, as release.yml does before it publishes a release
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        swift: ["6.3", "6.4"]
+    name: linux-archive (swift ${{ matrix.swift }})
     runs-on: ubuntu-latest
-    container: swift:6.3
+    container: swift:${{ matrix.swift }}
     timeout-minutes: 45
     if: github.event_name == 'pull_request'
     steps:
@@ -50,6 +55,8 @@ jobs:
           ref: 13bbf12dd8849aac98daab7494a3b5e8b0ecca6f
           path: linux-example
           persist-credentials: false
+      - name: Install curl (the action's install step downloads with it)
+        run: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
       - name: Build and test the Linux archive
         run: bash scripts/make-linux-release.sh linux-example
 
