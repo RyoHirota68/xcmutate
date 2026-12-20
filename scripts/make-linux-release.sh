@@ -45,6 +45,10 @@ TOOL_DIR="$tmp/tool" ACTION_PATH="$PWD" ACTION_REPOSITORY=none/none INPUT_VERSIO
   GITHUB_PATH="$tmp/path" "$PWD/action/install.sh" install | tee "$tmp/install.log"
 grep -q "downloading file://$out/$name.tar.gz\$" "$tmp/install.log" || fail "the install step did not download $name.tar.gz first"
 grep -q "downloading file://$out/xcmutate-$version-linux-x86_64.tar.gz" "$tmp/install.log" && fail "the install step went on to the archive without a toolchain"
+# Its cache is kept per toolchain, so that a job in another image does not restore this executable
+key="$(TOOL_DIR="$tmp/tool" ACTION_PATH="$PWD" ACTION_REPOSITORY=none/none INPUT_VERSION="$version" GITHUB_OUTPUT=/dev/stdout \
+  "$PWD/action/install.sh" key | sed -n 's/^key=//p')"
+[[ "$key" == "release-$version-swift$toolchain" ]] || fail "the cache key of the install step is $key, not release-$version-swift$toolchain"
 bin="$tmp/tool/bin/xcmutate"
 [[ "$("$bin" --version)" == "$version" ]] || fail "the installed executable does not print version $version"
 ldd "$bin"

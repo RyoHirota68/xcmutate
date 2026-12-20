@@ -13,7 +13,7 @@ minutes.
 
 Before that, the job `linux-archive` builds one Linux archive per toolchain with `scripts/make-linux-release.sh`, in
 the `swift:6.3` and in the `swift:6.4` container. Each installs its archive with the action's install step (which
-must choose the archive of its toolchain) and runs the action's run step with it on the package Shop of
+must choose the archive of its toolchain and key its cache by the toolchain) and runs the action's run step with it on the package Shop of
 [example 8](../examples.md) (a checkout pinned by commit): Killed 1 and Survived 1, or the release is not published.
 `ci.yml` runs the same jobs on every pull request, without uploading anything. The script runs only on Linux x86_64.
 

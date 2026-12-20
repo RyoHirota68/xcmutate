@@ -55,6 +55,8 @@ if [[ "$MODE" == "key" ]]; then
     key="source-$(source_hash)-$({ "${swift_command[@]}" --version 2>/dev/null || true; } | "${checksum[@]}" | cut -c1-8)"
   else
     key="release-$VERSION"
+    # A Linux executable runs with its own toolchain's runtime only: jobs on another toolchain keep another cache
+    if [[ -n "${toolchain:-}" ]]; then key="$key-swift$toolchain"; fi
   fi
   echo "key=$key" >>"$GITHUB_OUTPUT"
   echo "bin=$TOOL_DIR/bin" >>"$GITHUB_OUTPUT"   # the directory that the cache step keeps
