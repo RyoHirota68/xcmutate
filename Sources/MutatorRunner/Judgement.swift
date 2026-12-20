@@ -62,7 +62,14 @@ public enum Judgement {
                 : Result(status: .runnerError, killedBy: [], detail: "the test host ended unexpectedly\(place) before the switch was evaluated as active")
         }
         var result = classify(exitStatus: o.exitStatus, timedOut: o.timedOut, summary: o.summary, activated: o.activated,
-                              timeout: o.timeoutSeconds, runnerErrorPattern: o.runnerErrorPattern, baseline: baseline)
+                              timeout: o.timeoutSeconds, runnerErrorPattern: o.runnerErrorPattern, baseline: baseline,
+                              driver: o.driver ?? "xcodebuild")
+        // A nonzero exit without a failed test: what the run printed last and where its log is, which say more than
+        // the status (a library that calls exit(1) inside the test process, for example). They do not make a verdict
+        if result.status == .runnerError, o.runnerErrorPattern == nil, !o.timedOut, o.exitStatus != 0, o.summary.map({ $0.failedTests == 0 }) ?? true {
+            if let last = o.lastOutput { result.detail = (result.detail ?? "") + "; it printed last: \"\(last)\"" }
+            if let log = o.logPath { result.detail = (result.detail ?? "") + "; log: \(log)" }
+        }
         // Which limit stopped the run, when it was not the limit of the whole run
         if result.status == .timeout, let note = o.limitNote { result.detail = note }
         return result
@@ -80,7 +87,8 @@ public enum Judgement {
     }
 
     public static func classify(exitStatus: Int32, timedOut: Bool, summary: TestSummary?, activated: Bool,
-                                timeout: Double, runnerErrorPattern: String?, baseline: BaselineEvidence?) -> Result {
+                                timeout: Double, runnerErrorPattern: String?, baseline: BaselineEvidence?,
+                                driver: String = "xcodebuild") -> Result {
         if timedOut {
             return activated
                 ? Result(status: .timeout, killedBy: [], detail: "exceeded \(Int(timeout))s")
@@ -116,6 +124,6 @@ public enum Judgement {
                           detail: detection.quoted.map { "\($0.test): \($0.message)" })
         }
         return Result(status: .runnerError, killedBy: [],
-                      detail: runnerErrorPattern ?? "xcodebuild exited with status \(exitStatus) and no test failures were recorded")
+                      detail: runnerErrorPattern ?? "\(driver) exited with status \(exitStatus) and no test failures were recorded")
     }
 }

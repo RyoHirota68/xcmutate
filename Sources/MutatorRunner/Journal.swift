@@ -65,6 +65,13 @@ public struct MutantObservation: Codable, Sendable, Equatable {
     /// ran up to that test. The tests run in the order of the driver, which the first run without mutants of every
     /// shared process has shown to pass.
     public var stoppedAtFirstFailure: Bool?
+    /// The command that ran the tests, when it was not `xcodebuild` (`swift test` with `--runner swiftpm`), for the
+    /// detail of a run that gave no verdict.
+    public var driver: String?
+    /// For a run that ended with a nonzero status and no failed test: what it printed last (`SwiftPMResults.lastOutput`),
+    /// and where its log is. Only said in the detail; the verdict does not read them.
+    public var lastOutput: String?
+    public var logPath: String?
 
     /// What the run is compared with when the observation is read again; nil if the observation does not say.
     var recordedEvidence: BaselineEvidence? {
