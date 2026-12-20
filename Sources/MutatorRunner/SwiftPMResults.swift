@@ -141,27 +141,33 @@ enum SwiftPMResults {
         return (xctest, swiftTesting)
     }
 
-    /// What a run printed after its last line about a test (`◇ Test … started.`, `✔ Test … passed …`, XCTest's
-    /// `Test Case '…' started.`, SwiftPM's `[n/m]` lines), on one line, without rules of dashes or equals signs, and at
-    /// most 300 characters; nil when nothing followed. For the detail of a run that ended with a nonzero status and no
-    /// failed test: a library that ends the process (`exit(1)`) usually says why just before (also with xcodebuild).
+    /// What a run printed last besides its lines about tests (`◇ Test … started.`, `✔ Test … passed …`, XCTest's
+    /// `Test Case '…' started.`, SwiftPM's `[n/m]` lines and its closing note): the last block of such lines among the
+    /// last 60 lines of the log, on one line, without rules of dashes or equals signs, and at most 300 characters; nil
+    /// when there is none. For the detail of a run that ended with a nonzero status and no failed test: a library that
+    /// ends the process (`exit(1)`) usually says why just before. The block is looked for rather than taken after the
+    /// last test line because standard output and standard error reach the log in either order (seen on Linux).
     static func lastOutput(_ log: String) -> String? {
-        let lines = log.split(separator: "\n", omittingEmptySubsequences: false)
-        func isProgress(_ line: Substring) -> Bool {
-            let text = line.trimmingCharacters(in: .whitespaces)
-            return ["\u{25C7} ", "\u{2714} ", "\u{2718} ", "\u{21B3} ", "\u{25B6} ", "Test Case '", "Test Suite '", "["].contains { text.hasPrefix($0) }
+        let lines = log.split(separator: "\n", omittingEmptySubsequences: false).suffix(60)
+        func isProgress(_ text: String) -> Bool {
+            ["\u{25C7} ", "\u{2714} ", "\u{2718} ", "\u{21B3} ", "\u{25B6} ", "Test Case '", "Test Suite '", "["].contains { text.hasPrefix($0) }
                 || text.hasPrefix("Executed ")
         }
-        guard let last = lines.lastIndex(where: isProgress) else { return nil }
-        // SwiftPM's own closing note ("Note: Some test targets reported failures: - <target> (Swift Testing)") says
-        // nothing about the cause
-        let after = lines[(last + 1)...]
-        let end = after.firstIndex { $0.hasPrefix("Note: Some test targets reported failures") } ?? after.endIndex
-        let words = after[..<end]
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !$0.allSatisfy { "-=_*".contains($0) } }
-            .joined(separator: " ")
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // SwiftPM's own closing note ("Note: Some test targets reported failures:" and "- <target> (Swift Testing)")
+        // says nothing about the cause
+        func isNote(_ text: String) -> Bool {
+            text.hasPrefix("Note: Some test targets reported failures") || (text.hasPrefix("- ") && (text.hasSuffix("(Swift Testing)") || text.hasSuffix("(XCTest)")))
+        }
+        var block: [String] = []
+        for raw in lines.reversed() {
+            let text = raw.trimmingCharacters(in: .whitespaces)
+            if text.isEmpty || text.allSatisfy({ "-=_*".contains($0) }) || isNote(text) { continue }
+            if isProgress(text) {
+                if block.isEmpty { continue } else { break }
+            }
+            block.insert(text, at: 0)
+        }
+        let words = block.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !words.isEmpty else { return nil }
         return words.count > 300 ? String(words.prefix(299)) + "…" : words
     }

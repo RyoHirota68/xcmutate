@@ -319,10 +319,12 @@ struct SwiftPMUnjudgedExitTests {
     - ArgumentParserUnitTests (Swift Testing)
     """
 
-    @Test func theLastOutputIsWhatFollowsTheLastTestLine() {
+    @Test func theLastOutputIsTheLastBlockBesidesTestLines() {
         #expect(SwiftPMResults.lastOutput(Self.log) == "Validation failed for `M`: - Multiple (2) `Option` or `Flag` arguments are named \"--\".")
         #expect(SwiftPMResults.lastOutput("◇ Test a() started.\n✔ Test a() passed after 0.001 seconds.\n") == nil)
-        #expect(SwiftPMResults.lastOutput("no test line at all\n") == nil)
+        // Standard output before the test lines of standard error (Linux): the last block besides test lines
+        #expect(SwiftPMResults.lastOutput("◇ Test a() started.\nInvalid name 'name': it must not start with a dash\n◇ Test b() started.\n✔ Test b() passed after 0.001 seconds.\n") == "Invalid name 'name': it must not start with a dash")
+        #expect(SwiftPMResults.lastOutput("no test line at all\n") == "no test line at all")
         let long = "◇ Test a() started.\n" + String(repeating: "x", count: 400)
         #expect(SwiftPMResults.lastOutput(long)?.count == 300)
     }
