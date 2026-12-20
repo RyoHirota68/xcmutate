@@ -565,6 +565,10 @@ struct ConfigJournalAndReportTests {
         report.reproduction = RunReport.Reproduction(mutantArguments: [], projectArguments: [], directory: "Packages/Shop")
         #expect(TextReport.render(report).contains("`xcmutate list --show-ignored '../../My Feature/B.swift'` lists"))
         report.reproduction = nil
+        // Candidates of an inactive #if: list does not know the destination, and says so
+        report.ignored = [Self.ignored(.inactiveIfConfig, file: "App/Cart.swift")]
+        #expect(TextReport.render(report).contains("lists each candidate with its reason (it does not know the destination, and shows the candidates ignored as inactive-if-config as mutants); to evaluate"))
+        report.ignored = [Self.ignored(.aridCall, file: "My Feature/B.swift")]
         // A file that could not be mutated: named, and the others are "the other files"
         report.skippedFiles = ["App/Broken.swift": "parse error"]
         #expect(TextReport.render(report).contains("No mutation was evaluated: 1 file could not be mutated (App/Broken.swift: parse error), and all 1 candidate in the other files was ignored (arid-call 1)."))

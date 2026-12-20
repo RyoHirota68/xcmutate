@@ -761,6 +761,10 @@ public struct RunReport: Codable, Sendable {
             }()
             let command = ShellWord.command([ToolInfo.name, "list", "--show-ignored"] + arguments + named.prefix(3).map { place + $0 })
             text += " \(ReproductionText.inlineCode(command))\(named.count > 3 ? " (and \(named.count - 3) more file\(named.count == 4 ? "" : "s"))" : "") lists each \(diff ? "candidate of the whole file" : "candidate") with its reason\(diff ? " (add the run's --since to keep to the changed lines)" : "")"
+            // `list` does not know the run's destination, and so not which `#if` branches are inactive there
+            if ignoredByReason["inactive-if-config"] != nil {
+                text += " (it does not know the destination, and shows the candidates ignored as inactive-if-config as mutants)"
+            }
             text += "; to evaluate mutants, choose a broader scope (more files, or files with more of their own logic)."
         }
         return text
