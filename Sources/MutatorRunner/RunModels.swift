@@ -721,6 +721,28 @@ public struct RunReport: Codable, Sendable {
         return counts
     }
 
+    /// Why a run that ended normally evaluated no mutation, for the reports; nil when mutants ran or are pending.
+    /// "0 mutants" with nothing survived reads like a pass: every candidate ignored (the reasons with their counts,
+    /// and where to look further) is told apart from a diff or files with nothing to mutate.
+    public var noMutantsNote: String? {
+        guard results.isEmpty, pendingKeys.isEmpty, !interrupted else { return nil }
+        let place = scope == "diff" ? "on the changed lines" : "in the selected files"
+        guard !ignored.isEmpty else {
+            if scope == "diff" {
+                return files.isEmpty
+                    ? "No mutation was evaluated: the diff selected no Swift file to mutate."
+                    : "No mutation was evaluated: the changed lines of \(files.count) file\(files.count == 1 ? "" : "s") hold no place to mutate."
+            }
+            return "No mutation was evaluated: \(files.isEmpty ? "no Swift file was selected" : "the selected files hold no place to mutate")."
+        }
+        let reasons = ignoredByReason.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+        let leading = reasons.prefix(3).map { "\($0.key) \($0.value)" }.joined(separator: ", ") + (reasons.count > 3 ? ", …" : "")
+        let named = Set(ignored.map(\.file)).sorted()
+        let arguments = named.prefix(3).joined(separator: " ") + (named.count > 3 ? " …" : "")
+        return "No mutation was evaluated: all \(ignored.count) candidate\(ignored.count == 1 ? "" : "s") \(place) \(ignored.count == 1 ? "was" : "were") ignored (\(leading)). "
+            + "`\(ToolInfo.name) list --show-ignored \(arguments)` lists each with its reason; to evaluate mutants, choose a broader scope (more files, or files with more of their own logic)."
+    }
+
     /// Number of mutants that could not be evaluated (RunnerError, NotActivated).
     public var unevaluatedCount: Int { results.filter { $0.status == .runnerError || $0.status == .notActivated }.count }
 

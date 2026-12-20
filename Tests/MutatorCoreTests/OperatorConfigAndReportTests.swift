@@ -538,6 +538,46 @@ struct ConfigJournalAndReportTests {
         return report
     }
 
+    static func ignored(_ reason: IgnoreReason, file: String = "Sources/Algorithms/Chunked.swift") -> IgnoredMutant {
+        IgnoredMutant(operator: .boundary, file: file, enclosingDecl: "f()", point: ByteRange(start: 0, end: 1),
+                      start: SourcePosition(line: 2, column: 5), original: "<", replacement: "<=", reason: reason)
+    }
+
+    /// Every candidate ignored: the reports say that nothing was evaluated, the leading reasons and where to look.
+    @Test func aRunWhoseCandidatesWereAllIgnoredSaysWhy() {
+        var report = Self.report([])
+        report.files = ["Sources/Algorithms/Chunked.swift"]
+        report.ignored = Array(repeating: Self.ignored(.inlinableBody), count: 90) + Array(repeating: Self.ignored(.aridCall), count: 31)
+            + Array(repeating: Self.ignored(.pattern), count: 10) + Array(repeating: Self.ignored(.aridArgument), count: 3)
+        let text = TextReport.render(report)
+        #expect(text.contains("  Ignored 134\n  No mutation was evaluated: all 134 candidates in the selected files were ignored (inlinable-body 90, arid-call 31, pattern 10, …). `xcmutate list --show-ignored Sources/Algorithms/Chunked.swift` lists each with its reason; to evaluate mutants, choose a broader scope (more files, or files with more of their own logic)."))
+        #expect(CommentReport.render(report).contains("No mutation was evaluated: all 134 candidates"))
+        #expect(GitHubReport.render(report, workspace: nil).contains("No mutation was evaluated: all 134 candidates"))
+        // Many files: the first three are named
+        report.ignored = ["D.swift", "A.swift", "C.swift", "B.swift"].map { Self.ignored(.aridCall, file: $0) }
+        #expect(TextReport.render(report).contains("all 4 candidates in the selected files were ignored (arid-call 4). `xcmutate list --show-ignored A.swift B.swift C.swift …`"))
+        // A diff
+        report.scope = "diff"
+        report.ignored = [Self.ignored(.aridCall)]
+        #expect(TextReport.render(report).contains("No mutation was evaluated: all 1 candidate on the changed lines was ignored (arid-call 1)."))
+        // Mutants ran: no note
+        #expect(TextReport.render(Self.report([(.killed, "A.swift")])).contains("No mutation was evaluated") == false)
+    }
+
+    /// An empty diff, and changed lines with nothing to mutate, are told apart from candidates that were ignored.
+    @Test func anEmptyDiffIsToldApart() {
+        var report = Self.report([])
+        report.scope = "diff"
+        report.files = []
+        #expect(TextReport.render(report).contains("  No mutation was evaluated: the diff selected no Swift file to mutate."))
+        report.files = ["App/Cart.swift"]
+        #expect(TextReport.render(report).contains("  No mutation was evaluated: the changed lines of 1 file hold no place to mutate."))
+        // Cut short before any mutant ran: not this note (the report says it was interrupted)
+        report.interrupted = true
+        report.pendingKeys = ["k"]
+        #expect(TextReport.render(report).contains("No mutation was evaluated") == false)
+    }
+
     @Test func bothScoresAndPerFileScores() {
         let report = Self.report([(.killed, "A.swift"), (.crash, "A.swift"), (.survived, "A.swift"), (.notReached, "A.swift"),
                                   (.notReached, "B.swift"), (.timeout, "B.swift"), (.compileError, "B.swift"), (.accepted, "B.swift"),

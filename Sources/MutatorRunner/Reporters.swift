@@ -352,6 +352,7 @@ public enum TextReport {
         }
         let countText = order.compactMap { key in counts[key].map { "\(key) \($0)" } }.joined(separator: ", ")
         out.append("  " + (countText.isEmpty ? "(no mutants)" : countText))
+        if let note = report.noMutantsNote { out.append("  " + note) }
         if let score = report.score {
             out.append(String(format: "  mutation score: %.1f%% (detected / (detected + survived + not reached))", score * 100))
         }
@@ -676,7 +677,7 @@ public enum GitHubReport {
             let parts = counts.filter { $0.1 > 0 }.map { "\($0.1) \($0.0)" }.joined(separator: ", ")
             let unjudged = counts[3].1 > 0 ? " (see the text or JSON report)" : ""
             lines.append("::notice title=\(property(ToolInfo.name))::" + data(report.results.isEmpty
-                ? "No mutants were run."
+                ? report.noMutantsNote ?? "No mutants were run."
                 : "No undetected mutants: \(parts)\(unjudged)."))
         }
         if report.interrupted {
@@ -873,7 +874,7 @@ public enum CommentReport {
         let counts = report.counts
         let undetected = (counts["Survived"] ?? 0) + (counts["NotReached"] ?? 0)
         let detected = report.results.filter { $0.status.isDetected }.count
-        var summary = report.results.isEmpty ? "No mutants were run (scope: \(report.scope))." :
+        var summary = report.results.isEmpty ? report.noMutantsNote.map { "\($0.dropLast()) (scope: \(report.scope))." } ?? "No mutants were run (scope: \(report.scope))." :
             "**\(ReportText.percent(report.score))** of \(report.results.count) mutants detected (scope: \(report.scope)): \(detected) detected, \(counts["Survived"] ?? 0) survived, \(counts["NotReached"] ?? 0) not reached"
         if let accepted = counts["Accepted"], accepted > 0 { summary += ", \(accepted) accepted" }
         if report.unevaluatedCount > 0 { summary += ", \(report.unevaluatedCount) not evaluated" }
