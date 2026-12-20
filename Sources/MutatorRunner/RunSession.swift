@@ -1749,6 +1749,11 @@ public final class RunSession {
             summary: summary, activated: activated, runnerErrorPattern: RunnerErrorPatterns.match(in: logText),
             // What the report says the run exceeded: the limit that stopped it
             durationSeconds: outcome.duration, timeoutSeconds: Self.exceededLimit(outcome, timeout: timeout))
+        if xcode.options.runner == .swiftpm { observation.driver = "swift test" }
+        if !outcome.timedOut, outcome.status != 0, summary.map({ $0.failedTests == 0 }) ?? true {
+            observation.lastOutput = SwiftPMResults.lastOutput(logText)
+            observation.logPath = log.path
+        }
         let running = outcome.runningAtStop.isEmpty ? "" : "; running then: " + outcome.runningAtStop.prefix(5).joined(separator: ", ")
         func seconds(_ value: Double?) -> String { value.map { String(format: "%.0f s", $0) } ?? "the limit" }
         switch outcome.watchLimit {
