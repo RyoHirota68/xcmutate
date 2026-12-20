@@ -59,11 +59,14 @@ struct InlinableBodiesTests {
             @inline(always) public func d(_ x: Int) -> Bool { x > 1 }
             @inline(always) func e(_ x: Int) -> Bool { x > 1 }
             @inlinable public func f(_ x: Int) -> Bool { let g = { (y: Int) in y > 1 }; return g(x) }
+            @inline(__always) public func g(_ x: Int) -> Bool { x > 1 }
+            @export(implementation) public func h(_ x: Int) -> Bool { x > 1 }
+            @export(interface) public func i(_ x: Int) -> Bool { x > 1 }
         }
 
         """, options: GeneratorOptions(operators: [.boundary]))
-        #expect(result.mutants.map { "\($0.start.line):\($0.inlinable == true)" } == ["4:true", "5:true", "6:false", "7:true"])
-        #expect(result.ignored.map(\.start.line) == [2, 3])
+        #expect(result.mutants.map { "\($0.start.line):\($0.inlinable == true)" } == ["4:true", "5:true", "6:false", "7:true", "8:false", "10:false"])
+        #expect(result.ignored.map(\.start.line) == [2, 3, 9])
         #expect(result.ignored.allSatisfy { $0.reason == .inlinableBody })
     }
 
