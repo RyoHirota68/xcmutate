@@ -140,8 +140,9 @@ struct ExclusionTests {
         public func d(_ x: Int) -> Bool { x > 0 }
 
         """)
-        #expect(r.reasons == Array(repeating: .inlinableBody, count: 4))
-        #expect(r.mutants.count == 1)
+        // `@inlinable` bodies are mutated through the exported type (InlinableBodiesTests)
+        #expect(r.reasons == Array(repeating: .inlinableBody, count: 2))
+        #expect(r.mutants.count == 3)
     }
 
     @Test func defaultArguments() {

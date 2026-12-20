@@ -248,6 +248,10 @@ public struct Mutant: Codable, Hashable, Sendable {
     public var scope: MutantScope
     /// `switch-case-removal` only: positions where `where !isOn(ID)` is inserted (UTF-8 byte offsets within the file, inside `region`).
     public var guardOffsets: [Int]?
+    /// The mutant is in the body of an `@inlinable` declaration, which other modules compile into their own code. Its
+    /// switch calls the helper through a type that those bodies may name (`Instrumenter.exportedTypeName(file:)`).
+    /// nil means false (reports of earlier versions have no such field).
+    public var inlinable: Bool? = nil
 
     /// Whether this is a statement-level mutant (statement removal, statement replacement, case removal).
     /// It is instrumented in a dedicated form rather than as a ternary expression switch. No other mutant can be stacked on the same range.

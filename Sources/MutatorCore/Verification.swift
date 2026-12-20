@@ -46,7 +46,8 @@ public enum InstrumentationVerifier {
     /// Checks that the instrumented text contains the switch for each expected ID exactly once, that there are no syntax errors,
     /// and that line numbers are preserved.
     ///
-    /// Switches are counted using the syntax tree (calls of `__xcmutate.isOn(<integer literal>)`).
+    /// Switches are counted using the syntax tree (calls of `__xcmutate.isOn(<integer literal>)`, or of the exported type
+    /// of the file in the bodies of `@inlinable` declarations: `Instrumenter.exportedTypeName(file:)`).
     /// The same string inside string literals or comments is not counted.
     ///
     /// - Parameter multiplicity: IDs that should appear several times rather than once, with their counts (`switch-case-removal`
@@ -107,7 +108,8 @@ private final class SwitchCounter: SyntaxVisitor {
     override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
         if let member = node.calledExpression.as(MemberAccessExprSyntax.self),
            member.declName.baseName.text == "isOn",
-           member.base?.as(DeclReferenceExprSyntax.self)?.baseName.text == Instrumenter.helperTypeName,
+           let base = member.base?.as(DeclReferenceExprSyntax.self)?.baseName.text,
+           base == Instrumenter.helperTypeName || base.hasPrefix(Instrumenter.helperTypeName + "Exported_"),
            node.arguments.count == 1,
            let literal = node.arguments.first?.expression.as(IntegerLiteralExprSyntax.self),
            let id = Int(literal.literal.text) {

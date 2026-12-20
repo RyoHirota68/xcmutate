@@ -153,7 +153,14 @@ run KillerSuitesFirst one-process-per-mutant KillerSuitesFirst
 run KillerSuitesFirst reach-full KillerSuitesFirst --select-tests reach --confirm-kills full
 EXPECTED=expected.json
 
-for fixture in StateLeak SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst; do
+# @inlinable bodies of a library and of a module that uses it, which the tests see only through that module. With
+# optimization the other modules compile these bodies into their own code and call the switches from there. Each
+# verdict is that of the one change written into the source.
+run InlinableBodies one-process-per-mutant InlinableBodies
+run InlinableBodies shared-process InlinableBodies --shared-process
+run InlinableBodies optimized InlinableBodies --build-arg=SWIFT_OPTIMIZATION_LEVEL=-O
+
+for fixture in StateLeak SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies; do
   if [ -z "$ONLY" ] || [ "$ONLY" = "$fixture" ]; then "$BIN" clean --work-dir "$OUT/work-$fixture" >/dev/null 2>&1 || true; fi
 done
 if [ "$failures" -gt 0 ]; then

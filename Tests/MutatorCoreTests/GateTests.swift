@@ -91,6 +91,38 @@ import Testing
         #expect(throws: Gate.GateError.self) { try Gate.earlierReport(Data("{}".utf8)) }
     }
 
+    /// A report of a version that left the bodies of @inlinable declarations out does not know their mutants: their
+    /// undetected ones are not new gaps. Other new gaps still are, and a report of this version knows them.
+    @Test func anEarlierReportWithoutInlinableBodiesDoesNotKnowTheirMutants() throws {
+        var made = report([(.survived, "A.swift")])
+        made.inlinableBodies = true
+        let current = try JSONEncoder().encode(JSONReport(report: made))
+        var json = try #require(JSONSerialization.jsonObject(with: current) as? [String: Any])
+        #expect(json["inlinableBodies"] as? Bool == true)
+        // It survives a merge only when every shard has it
+        let decoded = try JSONDecoder().decode(RunReport.self, from: current)
+        #expect(decoded.inlinableBodies == true)
+        #expect(try Gate.earlierReport(current).leftOutInlinableBodies == false)
+        json["inlinableBodies"] = nil
+        let earlier = try Gate.earlierReport(JSONSerialization.data(withJSONObject: json))
+        #expect(earlier.leftOutInlinableBodies)
+
+        var now = report([(.survived, "A.swift"), (.survived, "A.swift")])
+        now.results[0].mutant.key = "A.swift::f()::boundary::new1"
+        now.results[1].mutant.key = "A.swift::g()::boundary::new2"
+        now.results[1].mutant.inlinable = true
+        var gate = Gate(earlierUndetected: [])
+        gate.earlierFiles = ["A.swift"]
+        #expect(gate.evaluate(now).first?.message.hasPrefix("--baseline-report: 2 mutants") == true)
+        #expect(gate.decided(results: [now.results[1]], pending: 1, accepted: []) != nil)
+        gate.earlierLeftOutInlinableBodies = true
+        #expect(gate.evaluate(now).first?.message.hasPrefix("--baseline-report: 1 mutants") == true)
+        #expect(gate.decided(results: [now.results[1]], pending: 1, accepted: []) == nil)
+        // In a file that the earlier run did not examine (a new file), the gaps of @inlinable bodies are new as well
+        now.results[1].mutant.file = "New.swift"
+        #expect(gate.evaluate(now).first?.message.hasPrefix("--baseline-report: 2 mutants") == true)
+    }
+
     /// The mutants that an interrupted run did not get to are not "detected before".
     @Test func mutantsThatTheEarlierRunDidNotJudgeAreNotNewGaps() throws {
         var interrupted = report([(.killed, "A.swift"), (.survived, "A.swift"), (.runnerError, "A.swift"), (.accepted, "A.swift"), (.notActivated, "A.swift")])

@@ -72,6 +72,36 @@ public enum Instrumenter {
 
     public static func switchCall(_ id: Int) -> String { "\(helperTypeName).isOn(\(id))" }
 
+    /// The switch of a mutant: through the exported type in the body of an `@inlinable` declaration.
+    static func switchCall(_ mutant: Mutant) -> String { "\(helperName(of: mutant)).isOn(\(mutant.id))" }
+
+    static func helperName(of mutant: Mutant) -> String {
+        mutant.inlinable == true ? exportedTypeName(file: mutant.file) : helperTypeName
+    }
+
+    /// The name of the type through which the bodies of `@inlinable` declarations of a file reach its helper.
+    ///
+    /// Such a body is compiled into other modules, so it may name only declarations that are public or
+    /// `@usableFromInline`, and the helper is `fileprivate`. The type is `@usableFromInline internal`, and its
+    /// functions only call the helper of the file: they are not `@inlinable`, so their bodies stay in the module, and
+    /// another module that compiles such a body calls them, which reads the same switches as the module's own code.
+    /// Its name is the file's own (an internal name is seen by every file of the module).
+    public static func exportedTypeName(file: String) -> String {
+        "\(helperTypeName)Exported_\(EnvironmentNames.token(forWorkDirectory: file))"
+    }
+
+    /// The exported type (`exportedTypeName(file:)`), appended after the helper when a file has such mutants.
+    static func exportedHelperSource(file: String) -> String {
+        let p = helperTypeName
+        return [
+            "@usableFromInline nonisolated internal enum \(exportedTypeName(file: file)) {",
+            "    @usableFromInline static func isOn(_ id: Int) -> Bool { \(p).isOn(id) }",
+            "    @usableFromInline static func observe<T>(_ value: T, _ id: Int, _ mutated: @autoclosure () -> T) -> T { \(p).observe(value, id, mutated()) }",
+            "}",
+            "",
+        ].joined(separator: "\n")
+    }
+
     /// Returns the text with the mutants embedded. Returns the original text unchanged if there are no mutants.
     public static func instrument(source: String, mutants: [Mutant], names: EnvironmentNames = EnvironmentNames(), observing: Set<Int> = []) -> String {
         instrumentWithBranches(source: source, mutants: mutants, names: names, observing: observing).text
@@ -104,6 +134,9 @@ public enum Instrumenter {
         // By bytes ("\r\n" is one `Character`, not "\n"); a file that ends without a line break gets its own kind
         if let last = out.last, last != UInt8(ascii: "\n"), last != UInt8(ascii: "\r") { result += Self.usesCRLF(source) ? "\r\n" : "\n" }
         result += helperSource(names: names)
+        if let inlinable = mutants.first(where: { $0.inlinable == true }) {
+            result += exportedHelperSource(file: inlinable.file)
+        }
         return (result, branches, copies)
     }
 
@@ -358,7 +391,7 @@ public enum Instrumenter {
             precondition(node.mutants.count == 1, "a statement mutant must not share its range with other mutants")
             if statement.operator.replacesStatement {
                 // Statement replacement: `if __xcmutate.isOn(ID) { mutated version } else { original statement }`
-                out.append(contentsOf: Array("if \(switchCall(statement.id)) { ".utf8))
+                out.append(contentsOf: Array("if \(switchCall(statement)) { ".utf8))
                 let start = out.count
                 out.append(contentsOf: Array(statement.mutatedExpression.utf8))
                 branches[statement.id] = ByteRange(start: start, end: out.count)
@@ -373,21 +406,21 @@ public enum Instrumenter {
                 var cursor = node.range.start
                 for offset in (statement.guardOffsets ?? []).sorted() {
                     out.append(contentsOf: bytes[cursor..<offset])
-                    out.append(contentsOf: Array(" where !\(switchCall(statement.id))".utf8))
+                    out.append(contentsOf: Array(" where !\(switchCall(statement))".utf8))
                     cursor = offset
                 }
                 out.append(contentsOf: bytes[cursor..<node.range.end])
                 return
             }
             // Statement removal / emptying the body: `if !__xcmutate.isOn(ID) { statement }` (no newline is added)
-            out.append(contentsOf: Array("if !\(switchCall(statement.id)) { ".utf8))
+            out.append(contentsOf: Array("if !\(switchCall(statement)) { ".utf8))
             render(range: node.range, children: node.children, bytes: bytes, observing: observing, into: &out, branches: &branches, copies: &copies)
             out.append(contentsOf: Array(" }".utf8))
             return
         }
         out.append(contentsOf: Array("(".utf8))
         for mutant in node.mutants {
-            out.append(contentsOf: Array("\(switchCall(mutant.id)) ? (".utf8))
+            out.append(contentsOf: Array("\(switchCall(mutant)) ? (".utf8))
             let start = out.count
             out.append(contentsOf: Array(mutant.mutatedExpression.utf8))
             branches[mutant.id] = ByteRange(start: start, end: out.count)
@@ -402,7 +435,7 @@ public enum Instrumenter {
             out.append(contentsOf: Array("))".utf8))
             return
         }
-        for _ in observed { out.append(contentsOf: Array("\(helperTypeName).observe(".utf8)) }
+        for mutant in observed { out.append(contentsOf: Array("\(helperName(of: mutant)).observe(".utf8)) }
         render(range: node.range, children: node.children, bytes: bytes, observing: observing, into: &out, branches: &branches, copies: &copies)
         for mutant in observed.reversed() {
             out.append(contentsOf: Array(", \(mutant.id), ".utf8))

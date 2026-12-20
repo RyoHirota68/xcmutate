@@ -137,8 +137,9 @@ enum ExclusionRules {
         if ancestor.is(TypeSyntax.self) {
             return .typeContext
         }
-        if ancestor.is(DeclSyntax.self), isEmittedIntoClients(ancestor) {
-            return .inlinableBody
+        if ancestor.is(DeclSyntax.self), let emission = clientEmission(ancestor) {
+            // An `@inlinable` body names the helper through the file's exported type; the others are left out
+            if emission != .inlinable { return .inlinableBody }
         }
         return nil
     }
@@ -176,14 +177,40 @@ enum ExclusionRules {
     /// `@inlinable`, `@_alwaysEmitIntoClient`, `@_transparent`, `@backDeployed`, `@export(implementation)` (the new
     /// spelling of `@_alwaysEmitIntoClient`), and `@inline(always)` on a declaration that other modules can see
     /// (it implies `@inlinable` there; `@inline(__always)` and declarations that are not public are not affected).
-    static func isEmittedIntoClients(_ node: Syntax) -> Bool {
-        guard let withAttributes = node.asProtocol(WithAttributesSyntax.self) else { return false }
+    static func isEmittedIntoClients(_ node: Syntax) -> Bool { clientEmission(node) != nil }
+
+    /// How other modules get the body of a declaration.
+    enum ClientEmission {
+        /// `@inlinable`, or `@inline(always)` on a declaration that other modules see (it implies `@inlinable`): the
+        /// module also compiles the body for itself, and other modules may compile it into their code.
+        case inlinable
+        /// `@_alwaysEmitIntoClient`, `@export(implementation)`, `@_transparent`, `@backDeployed`: not mutated.
+        case other
+    }
+
+    /// nil when the body of the declaration stays in its module. `other` when it has one of the attributes of
+    /// `ClientEmission.other`, also together with `@inlinable`.
+    static func clientEmission(_ node: Syntax) -> ClientEmission? {
+        guard let withAttributes = node.asProtocol(WithAttributesSyntax.self) else { return nil }
+        var result: ClientEmission?
         for element in withAttributes.attributes {
             guard case let .attribute(attribute) = element, let name = attribute.attributeName.as(IdentifierTypeSyntax.self)?.name.text else { continue }
-            if inlinableAttributes.contains(name) { return true }
             let arguments = attribute.arguments?.trimmedDescription.filter { !$0.isWhitespace } ?? ""
-            if name == "export", arguments == "implementation" { return true }
-            if name == "inline", arguments == "always", isVisibleToOtherModules(node) { return true }
+            if name == "inlinable" || (name == "inline" && arguments == "always" && isVisibleToOtherModules(node)) {
+                result = result ?? .inlinable
+            } else if inlinableAttributes.contains(name) || (name == "export" && arguments == "implementation") {
+                return .other
+            }
+        }
+        return result
+    }
+
+    /// Whether a node is inside the body of an `@inlinable` declaration (`ClientEmission.inlinable`).
+    static func isInInlinableBody(_ node: Syntax) -> Bool {
+        var current = node.parent
+        while let ancestor = current {
+            if ancestor.is(DeclSyntax.self), clientEmission(ancestor) == .inlinable { return true }
+            current = ancestor.parent
         }
         return false
     }

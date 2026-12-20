@@ -124,7 +124,7 @@ A candidate at one of these positions is not turned into a mutant. It is kept in
 | `key-path` / `inout-argument` | Inside key paths; `&x` |
 | `deinit` | The body of `deinit` |
 | `operator-declaration` | `precedencegroup` / `operator` declarations |
-| `inlinable-body` | Bodies that are compiled into other modules and so cannot refer to the file-private helper: `@inlinable`, `@_alwaysEmitIntoClient`, `@export(implementation)`, `@_transparent`, `@backDeployed`, and `@inline(always)` on a declaration that other modules see (`public`, `open`, `package`, also through a `public extension`) |
+| `inlinable-body` | Bodies that exist only in the modules that use them, or that are always inlined: `@_alwaysEmitIntoClient`, `@export(implementation)`, `@_transparent`, `@backDeployed`. The bodies of `@inlinable` declarations, and of `@inline(always)` ones that other modules see (`public`, `open`, `package`, also through a `public extension`), are mutated: their switches call the helper through a `@usableFromInline` type ([how-it-works.md](how-it-works.md#one-build-for-all-mutants-mutant-schemata)) |
 | `public-default-argument` | Default arguments of `public` functions (they are compiled into the caller) |
 | `frozen-property-initializer` | Initial values of stored properties of `@frozen` types |
 | `arid-call` / `arid-argument` | Inside calls that are never mutated; arguments such as `animated: true` |

@@ -1,0 +1,18 @@
+{
+  "comment": "The bodies of @inlinable declarations of a library (Ranges) and of a module that uses it (Client), with tests that see the library only through Client. With optimization these bodies are compiled into the other modules, which then call the switches through the exported type of each file. Each verdict is that of a copy with the one change written into the source, with and without optimization. Survivors: in clamped, `<` -> `<=` (at the lower bound both return it) and `lower` -> `0` (the tests clamp at 0); `isEmpty` is not tested; the swapped count counts the values outside the window, as many as inside in the test. The `@_alwaysEmitIntoClient` property is left out (inlinable-body).",
+  "statuses": {
+    "Window.contains(_:)::operand-removal": ["Killed", "Killed"],
+    "Window.contains(_:)::boundary": ["Killed", "Killed"],
+    "Window.contains(_:)::logical-connector": "Killed",
+    "Window.clamped(_:)::condition-constant": ["Killed", "Killed"],
+    "Window.clamped(_:)::boundary": ["Survived", "Killed"],
+    "Window.clamped(_:)::return-value": ["Survived", "Killed", "Killed"],
+    "Window.isEmpty::boundary": "Survived",
+    "Window.count(in:)::ternary-swap": "Survived",
+    "Window.middle::ternary-swap": "Killed",
+    "describe(_:)::ternary-swap": "Killed",
+    "Grades.passed(_:)::return-negation": "Killed",
+    "Grades.label(_:)::return-value": "Killed"
+  },
+  "noWarnings": ["skippedFile"]
+}

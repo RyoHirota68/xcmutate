@@ -110,10 +110,10 @@ struct StatementTests {
             "6:initializer-delegation", "7:initializer-delegation", "8:deinit", "11:never-returning",
             "12:implicit-return", "14:implicit-return", "16:arid-call", "17:arid-call", "18:arid-call", "19:arid-call",
             "20:synchronization", "21:synchronization", "22:synchronization", "23:never-returning", "24:never-returning",
-            "25:never-returning", "27:never-returning", "28:inlinable-body", "30:disabled-by-comment",
+            "25:never-returning", "27:never-returning", "30:disabled-by-comment",
         ])
-        // guard の else 節の最後ではない文は候補。
-        #expect(r.mutants.map(\.original) == ["v.removeFromSuperview()"])
+        // guard の else 節の最後ではない文は候補。The statement of the @inlinable function is one as well.
+        #expect(r.mutants.map { "\($0.start.line):\($0.original)" } == ["25:v.removeFromSuperview()", "28:v.removeFromSuperview()"])
     }
 
     @Test func guardElseLastStatementIsExcluded() {
