@@ -376,6 +376,16 @@ struct InitAndTimingTests {
         #expect(facts.testsToRun == ["AppTests/CartTests"])
         recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
         #expect(recommendation.run["onlyTesting"] as? [String] == ["AppTests/CartTests"] && recommendation.reasons.contains { $0.hasPrefix("onlyTesting: given to init") })
+        // UI test targets that --skip-testing leaves out need no onlyTesting, which would keep "impact" from being used
+        var skipped = Self.facts()
+        skipped.unitTargets = ["AppTests"]
+        skipped.uiTargets = ["AppUITests"]
+        #expect(ProjectSetup.recommend(facts: skipped, plain: Self.trial(seconds: 10), fast: nil, fastOptions: []).reasons.contains { $0.contains("init --skip-testing with each UI test target") })
+        skipped.skipTesting = ["AppUITests"]
+        #expect(skipped.testsToRun.isEmpty)
+        let withoutOnly = ProjectSetup.recommend(facts: skipped, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
+        #expect(withoutOnly.run["onlyTesting"] == nil && withoutOnly.run["skipTesting"] as? [String] == ["AppUITests"])
+        #expect(!withoutOnly.reasons.contains { $0.contains("is refused with onlyTesting") })
         // run refuses selectTests "impact" with onlyTesting: the comment of the pr profile does not offer it alone
         #expect(recommendation.reasons.contains { $0.contains("is refused with onlyTesting in `run`: to use it, leave tests out with skipTesting instead") })
         // Without them, nothing is written

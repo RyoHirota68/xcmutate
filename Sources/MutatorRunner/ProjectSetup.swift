@@ -99,8 +99,12 @@ public enum ProjectSetup {
         public var skipTesting: [String] = []
 
         /// The tests that the trials and later runs take: those given to init, else the unit-test targets when the
-        /// scheme also has UI test targets (not supported), else all of them.
-        public var testsToRun: [String] { !onlyTesting.isEmpty ? onlyTesting : uiTargets.isEmpty ? [] : unitTargets }
+        /// scheme also has UI test targets (not supported) that `--skip-testing` does not all leave out, else all of
+        /// them.
+        public var testsToRun: [String] {
+            if !onlyTesting.isEmpty { return onlyTesting }
+            return uiTargets.allSatisfy { skipTesting.contains($0) } ? [] : unitTargets
+        }
 
         public static func == (a: Facts, b: Facts) -> Bool {
             a.container.kind == b.container.kind && a.container.path == b.container.path && a.scheme == b.scheme && a.destination == b.destination
@@ -199,7 +203,7 @@ public enum ProjectSetup {
         if !facts.onlyTesting.isEmpty {
             run["onlyTesting"] = facts.onlyTesting
             note("onlyTesting", "given to init, and used for its trials")
-        } else if !facts.uiTargets.isEmpty {
+        } else if !facts.testsToRun.isEmpty {
             run["onlyTesting"] = facts.unitTargets
             note("onlyTesting", "the unit-test targets; UI test targets (\(facts.uiTargets.joined(separator: ", "))) are not supported and are left out")
         }
@@ -236,7 +240,7 @@ public enum ProjectSetup {
         // `run` refuses selectTests "impact" with onlyTesting, which `run` here holds then
         let impactHint = facts.testsToRun.isEmpty
             ? "\"impact\" with the nightly map makes the selection smaller; see docs/usage.md"
-            : "\"impact\" with the nightly map makes the selection smaller, but it chooses the tests itself and is refused with onlyTesting in `run`: to use it, leave tests out with skipTesting instead; see docs/usage.md"
+            : "\"impact\" with the nightly map makes the selection smaller, but it chooses the tests itself and is refused with onlyTesting in `run`: to use it, leave tests out with skipTesting instead\(facts.onlyTesting.isEmpty ? " (init --skip-testing with each UI test target writes no onlyTesting)" : ""); see docs/usage.md"
         var prWhy: [String: String] = ["selectTests": "each mutant runs the suites that reached it, and a survivor is rechecked against all tests (\(impactHint))"]
         var nightly: [String: Any] = ["selectTests": "reach", "writeImpactMap": facts.impactMap.path, "timeLimit": "3h"]
         var nightlyWhy: [String: String] = [
