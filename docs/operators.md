@@ -1,6 +1,6 @@
 # Mutation operators
 
-An operator is one kind of mechanical change. There are 30; 19 are on by default. Which ones are on follows a rule applied to measurements on public packages ([below](#the-rule)). Turn operators off with `disabledOperators` / `--disable-operator` and the off-by-default ones on with `enabledOperators` / `--enable-operator` ([configuration.md](configuration.md)).
+An operator is one kind of mechanical change. There are 31; 19 are on by default. Which ones are on follows a rule applied to measurements on public packages ([below](#the-rule)). Turn operators off with `disabledOperators` / `--disable-operator` and the off-by-default ones on with `enabledOperators` / `--enable-operator` ([configuration.md](configuration.md)).
 
 ## Operators that are on by default
 
@@ -41,6 +41,7 @@ An operator is one kind of mechanical change. There are 30; 19 are on by default
 | `collection-method` | A method of a collection or a string becomes its counterpart: `first` ↔ `last` (also with `where:`), `prefix(n)` ↔ `suffix(n)`, `dropFirst` ↔ `dropLast`, `hasPrefix` ↔ `hasSuffix`, `min()` ↔ `max()`, `allSatisfy` ↔ `contains(where:)`. Or a `filter`, `sorted` or `reversed()` call is removed, and its receiver is used as it is. See [Collection and string methods](#collection-and-string-methods) | New, so it starts off. On Muter's sample projects it made 10 mutants, all compiled and reached: 7 detected, 2 gaps, 1 equivalent. Fewer than the 20 reached mutants that the rule asks for |
 | `bitwise` | `&` ↔ `\|`, `<<` ↔ `>>`, `&<<` ↔ `&>>`, and `~x` → `x`. Not made for a shift by a literal zero, when both operands are number literals (a constant such as `1 << 3`), or for a protocol composition in the place of an expression (`(Service & Logging).self`). See [Bit operations](#bit-operations) | New, so it starts off. On real code it made 71 mutants, none failed to compile; of 51 reached, 49 were detected and 2 were equivalent (3.9%) |
 | `bitwise-assignment` | `&=` ↔ `\|=`, `<<=` ↔ `>>=`, `&<<=` ↔ `&>>=`, replaced as a statement (as `compound-assignment` is) | New, so it starts off. On real code it made 20 mutants, none failed to compile; all 15 reached were detected. Fewer than the 20 reached mutants that the rule asks for |
+| `argument-removal` | One labeled argument of a call is removed, so that the parameter's default value is used (`Request(url: u, timeout: 5)` → `Request(url: u)`). Only for calls of functions, initializers and enum cases that the project declares, and only when the parameter has a default value. See [Argument removal](#argument-removal) | New, so it starts off. On real code it made 76 mutants, none failed to compile; of 8 reached, 2 were detected and 6 survived as gaps, none equivalent. Fewer than the 20 reached mutants that the rule asks for |
 
 ### The rule
 
@@ -113,6 +114,39 @@ These are not made:
 The equivalent ones are an ASCII check in swift-http-types (`$0 & 0x80 == 0` → `|`), whose slower path gives the same result. Most mutants detected in swift-collections made a precondition of the collection fail (counted as Crash). The packages have no `bitwise-assignment` mutant.
 
 The forms that are not made, from the same runs: 54 replacements by `^` (39 reached, 16 survived; at least 14 of these equivalent, and the other 2 could not be settled by reading the code) and 114 replacements of an overflow operator (106 reached, all survived and equivalent). The constants that are now left alone made 10 mutants, all flags of option sets in BonMot and Expression: 5 detected and 5 gaps.
+
+## Argument removal
+
+`argument-removal` finds tests that never check what a setting changes: a call passes a value for a parameter that has a default, and no test notices when the default is used instead.
+
+Syntax does not show which declaration a call names, so the call is matched by name with the declarations of the project. A function or an enum case is matched by its name. An initializer is matched by the name of its type (`Request(…)`, `Request.init(…)`), and the memberwise initializer of a struct counts, with the initial value of a `var` as its default (`nil` for a `var` of type `T?` without one). A struct with a macro, a property wrapper or `#if` among its stored properties is left alone, its extensions included: the tool does not know what initializers the compiler writes for it. An argument is removed only when exactly one declaration of that name has parameters with all the labels left after the removal, and that declaration has a default value for the argument's label and takes the call as it is written. So, among the declarations that the tool knows, the call names the same one before and after the removal. It is not removed:
+
+- when another declaration of the name could take the call after the removal (`Disk.save(at:data:)` next to a `Store.save(at:data: [UInt8]? = nil)`, `f(a:b:)` next to `f(a:c:)`, or two overloads that differ only in the type of the parameter): the call may come to name another one, and the removal would not compile or would mean another call;
+- when the only such declaration cannot take the call as it is (a labeled parameter without a default that the call does not pass): the call names a declaration that the tool does not know, such as an inherited initializer;
+- in an initializer of a class with a superclass or without a designated initializer of its own, of an actor without an initializer of its own, of an enum with a raw type (`init?(rawValue:)`), or of a type that conforms to a protocol of the project with an initializer in an extension (directly, through the protocols it inherits, through a type alias or a composition that the tool cannot follow, or through a protocol of another module when the project extends one of those with an initializer, as `extension Decodable { init(data:) }` does for `Codable`): the shorter call could name the initializer that it inherits;
+- when the type of the parameter names a generic parameter of the declaration or of its type (also through a type alias of the type, and in an extension) (`default fallback: T? = nil`): the argument may be what fixes it;
+- when an unlabeled argument follows it, the call has a trailing closure, or the call gives a label twice: the other arguments could move onto other parameters;
+- when the argument is the text of the default value (`retries: 0` where the default is `0`): nothing would change;
+- when the default is filled in by the compiler from the place of the call (`#file`, `#line`, `#isolation`) or from the type (`as type: T.Type = T.self`): the removal would leave the same value;
+- in calls of functions that the project does not declare (Foundation, SwiftUI, other packages): their defaults cannot be read, and most such removals do not compile;
+- for declarations in an extension of a type that the project does not declare (`extension UIColor { convenience init(red:green:blue:alpha: = 1) }`): the call may name a declaration of that other module;
+- in an implicit member and in a chain that starts with one (`.init(…)`, `.preset(size: 2)`, `.primary.sized(2)`): its type is not written, and in the parentheses of the switch it may no longer take it from the context;
+- for unlabeled arguments, trailing closures, `self.init` and calls through `super`, arid calls and arid labels such as `animated:`.
+
+The tool reads the parameter lists from every Swift file of the repository, and only when the operator is on. A declaration in a file of the test side (one that imports a test framework, or one in a folder named like a test target that holds such a file: the rule that keeps files from being mutated) only keeps an argument from being removed: the code under test cannot see it. Declarations of other targets of the same repository count like those of the code under test. Files that git ignores (code that a build step generates) are not read, so their declarations are not known either. Declarations of other modules are not known: when a project declaration and one of another module (a method of the same name, an initializer of a type of another module) could both take the call, a removal can make it name the other one, or not compile.
+
+The mutant replaces the whole call. When the call is a statement of its own whose result is discarded and `side-effect-removal` removes that statement, the removal of an argument has the same range and is left out (`same-range-as-statement`). Calls inside expressions and declarations (`let policy = RetryPolicy(attempts: 5)`) are not affected.
+
+**Measured on 2026-12-21**, with the operator on and the default operators off. The runs of NetNewsWire leave out the suites that stub the network, which time out on a runner of GitHub Actions. The runs used an earlier revision of the operator, which made more mutants; the table counts the mutants that the operator makes now (`xcmutate list`), with the outcome that each of them had in those runs. The rules added since only take mutants away:
+
+| Code | Mutants | Did not compile | Reached | Detected | Survived (equivalent) |
+|------|--------:|----------------:|--------:|---------:|----------------------:|
+| The seven packages of the [operator campaign](#the-rule) | 6 | 0 | 6 | 1 | 5 (0) |
+| The `Account` module of the NetNewsWire app (macOS, SwiftPM) | 70 | 0 | 2 | 1 | 1 (0) |
+
+The survivors on SwiftyJSON are gaps: no test sets the maximal depth of nesting for the output (`maxObjectDepth`, removed in the first call and in the recursion) or checks the writing options that `rawString` passes on. On NetNewsWire, a message of the Feedly account was never checked with more than one status sent (`plural: "statuses"` removed). The earlier revision also made one equivalent mutant there (the interval of a save queue, which the tests cannot observe) and two detected ones on HTTPTypes and Expression that the operator no longer makes. Most of the module's mutants were not reached because its tests exercise the sync services through the suites that were left out.
+
+The same runs tried two wider forms. Calls that the project does not declare: 767 of 871 such mutants on NetNewsWire (88%) and 265 of 369 on the seven packages (72%) did not compile. Without the conditions on the other declarations of the name: 15 of 303 did not compile (5%).
 
 ## Statement removal
 

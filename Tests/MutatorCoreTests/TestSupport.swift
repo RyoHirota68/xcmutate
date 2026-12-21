@@ -8,12 +8,12 @@ import Testing
 let basicOperatorOptions = GeneratorOptions(operators: Set(MutationOperator.allCases).subtracting(
     [.conditionNegation, .returnNegation, .operandRemoval, .arithmetic, .nilCoalescingDefault, .minMax,
      .emptyBody, .compoundAssignment, .switchCaseRemoval, .tryOptionalNil, .conditionConstant, .guardRemoval,
-     .returnCase, .implicitReturnValue, .closureStatementRemoval, .collectionMethod, .bitwise, .bitwiseAssignment]))
+     .returnCase, .implicitReturnValue, .closureStatementRemoval, .collectionMethod, .bitwise, .bitwiseAssignment, .argumentRemoval]))
 
 /// The operators for conditions and operands as well (without those that are off by default); the others are named by each test.
 let defaultOperatorOptions = GeneratorOptions(operators: Set(MutationOperator.allCases).subtracting([.nilCoalescingDefault, .arithmetic]).subtracting(
     [.emptyBody, .compoundAssignment, .switchCaseRemoval, .tryOptionalNil, .conditionConstant, .guardRemoval,
-     .returnCase, .implicitReturnValue, .closureStatementRemoval, .collectionMethod, .bitwise, .bitwiseAssignment]))
+     .returnCase, .implicitReturnValue, .closureStatementRemoval, .collectionMethod, .bitwise, .bitwiseAssignment, .argumentRemoval]))
 
 /// Only return-case, implicit-return-value and closure-statement-removal.
 let returnAndClosureOptions = GeneratorOptions(operators: [.returnCase, .implicitReturnValue, .closureStatementRemoval])

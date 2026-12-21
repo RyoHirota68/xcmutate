@@ -109,8 +109,9 @@ struct FixtureExpectationTests {
         let allFiles = try swiftFiles(under: expected.sourceRoots)
         let allSources = try allFiles.map { try String(contentsOf: fixtureRoot.appendingPathComponent($0), encoding: .utf8) }
         let operatorDeclarations = OperatorDeclarations.extract(from: allSources)
-        // As in `run`: functions that do not return, result builders and members named as the methods of collection-method
-        let projectDeclarations = ProjectDeclarations.scan(sources: allSources, memberNames: true)
+        // As in `run`: functions that do not return, result builders, members named as the methods of collection-method,
+        // and the parameter lists of argument-removal
+        let projectDeclarations = ProjectDeclarations.scan(sources: allSources, memberNames: true, parameterLists: true)
         for file in allFiles {
             let source = try String(contentsOf: fixtureRoot.appendingPathComponent(file), encoding: .utf8)
             let markers = markers(in: source)

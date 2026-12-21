@@ -6,6 +6,7 @@ aridCalls:
 
 # Operators that are off by default, turned on to check them
 enabledOperators:
+  - argument-removal
   - arithmetic
   - bitwise
   - bitwise-assignment

@@ -247,7 +247,11 @@ import Testing
                 bytes.insert(contentsOf: Array(function.overload.utf8), at: function.start)
             }
             let withOverloads = identities(String(decoding: bytes, as: UTF8.self))
-            for (key, identity) in original { #expect(withOverloads[key] == identity, "an overload added before a function changed \(key) in \(path)") }
+            // (argument-removal leaves a call alone once another declaration could take it, so its mutants of calls of
+            // that name may disappear; none may change)
+            for (key, identity) in original where withOverloads[key] != nil || !key.contains("::argument-removal::") {
+                #expect(withOverloads[key] == identity, "an overload added before a function changed \(key) in \(path)")
+            }
 
             // Two neighbouring members swapped, in every type that has two
             var swapped = Array(source.utf8)

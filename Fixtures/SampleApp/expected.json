@@ -4061,6 +4061,72 @@
       ]
     },
     {
+      "id": "AR",
+      "section": "11",
+      "title": "argument-removal: a labeled argument removed, so that the parameter's default value is used",
+      "file": "SampleApp/Operators/ArgumentRemovalCases.swift",
+      "mutants": [
+        {
+          "marker": "AR1-checked",
+          "operator": "argument-removal",
+          "expected": "Killed"
+        },
+        {
+          "marker": "AR1-checked",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        },
+        {
+          "marker": "AR2-gap",
+          "operator": "argument-removal",
+          "original": "attempts: 2",
+          "expected": "Killed"
+        },
+        {
+          "marker": "AR2-gap",
+          "operator": "argument-removal",
+          "original": "delay: 9.0",
+          "expected": "Survived",
+          "note": "The test does not check the delay"
+        },
+        {
+          "marker": "AR2-gap",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        },
+        {
+          "marker": "AR3-same",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        },
+        {
+          "marker": "AR4-external",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "AR4-external",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        },
+        {
+          "marker": "AR5-overload",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "AR5-overload",
+          "operator": "side-effect-removal",
+          "expected": "Ignored",
+          "reason": "implicit-return"
+        }
+      ]
+    },
+    {
       "id": "U1",
       "section": "11",
       "title": "ユニットテストのターゲットが2つ: ターゲット A のテストだけが検出する",

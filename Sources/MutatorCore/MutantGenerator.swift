@@ -63,6 +63,11 @@ public struct MutantGenerator: Sendable {
         options.neverReturningNames.formUnion(declarations.neverReturningNames)
         options.resultBuilderNames.formUnion(declarations.resultBuilderNames)
         options.projectMemberNames.formUnion(declarations.memberNames)
+        if options.operators.contains(.argumentRemoval) {
+            let parameterLists = ParameterListFinder()
+            parameterLists.walk(foldedFile)
+            options.projectParameterLists.merge(parameterLists.lists) { $0.union($1) }
+        }
 
         let collector = CandidateCollector(options: options, viewMode: .sourceAccurate)
         collector.walk(foldedFile)
@@ -80,8 +85,11 @@ public struct MutantGenerator: Sendable {
         collectionMethods.walk(foldedFile)
         let bitwise = BitwiseOperatorCollector(options: options)
         bitwise.walk(foldedFile)
+        let argumentRemovals = ArgumentRemovalOperatorCollector(options: options)
+        argumentRemovals.walk(foldedFile)
         let candidates = (collector.candidates + statements.candidates + extra.candidates + conditionsAndOperands.candidates + bodiesAndConditions.candidates
-                          + returnsAndClosures.candidates + collectionMethods.candidates + bitwise.candidates)
+                          + returnsAndClosures.candidates + collectionMethods.candidates + bitwise.candidates
+                          + argumentRemovals.candidates)
             .sorted { $0.point.start < $1.point.start }
 
         var mutants: [Mutant] = []

@@ -2093,21 +2093,41 @@ struct Clean: ParsableCommand {
 
 enum OperatorDeclarationSources {
     /// The Swift files tracked by git under root (plus files passed on the command line), as text.
-    static func sources(root: URL, extraFiles: [String]) -> [String] {
+    static func sources(root: URL, extraFiles: [String]) -> [String] { files(root: root, extraFiles: extraFiles).map(\.text) }
+
+    /// The same files with their paths.
+    static func files(root: URL, extraFiles: [String]) -> [(path: String, text: String)] {
         var paths = Set(extraFiles.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
         if let listing = try? GitDiff.git(["-C", root.path, "ls-files", "-z", "-co", "--exclude-standard", "--", "*.swift"]) {
             for line in listing.split(separator: "\0") where !line.isEmpty {
                 paths.insert(root.appendingPathComponent(String(line)).standardizedFileURL.path)
             }
         }
-        return paths.sorted().compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+        return paths.sorted().compactMap { path in (try? String(contentsOfFile: path, encoding: .utf8)).map { (path, $0) } }
     }
 
     /// Collects what the generator needs from the other files of the project: operator declarations, the names of
-    /// functions that do not return, the names of result builder types, and members named as the methods of `collection-method`.
+    /// functions that do not return, the names of result builder types, members named as the methods of `collection-method`,
+    /// and the parameter lists that `argument-removal` matches calls with.
     static func apply(to options: inout GeneratorOptions, root: URL, extraFiles: [String]) {
-        let sources = sources(root: root, extraFiles: extraFiles)
+        let files = files(root: root, extraFiles: extraFiles)
+        let sources = files.map(\.text)
         options.extraOperatorDeclarations = OperatorDeclarations.extract(from: sources)
-        ProjectDeclarations.scan(sources: sources, memberNames: options.operators.contains(.collectionMethod)).apply(to: &options)
+        ProjectDeclarations.scan(sources: sources, memberNames: options.operators.contains(.collectionMethod),
+                                 parameterLists: options.operators.contains(.argumentRemoval),
+                                 testSources: options.operators.contains(.argumentRemoval) ? testSide(files, root: root) : [])
+            .apply(to: &options)
+    }
+
+    /// The indices of the files of the test side, as `FileSelector` tells them: a file that imports a test framework,
+    /// or one in a folder named like a test target that holds such a file.
+    static func testSide(_ files: [(path: String, text: String)], root: URL) -> Set<Int> {
+        let prefix = root.standardizedFileURL.path + "/"
+        let relative = files.map { $0.path.hasPrefix(prefix) ? String($0.path.dropFirst(prefix.count)) : $0.path }
+        let importing = Set(files.indices.filter { TestImports.importsTestFramework(files[$0].text) })
+        let directories = Set(importing.compactMap { FileSelector.conventionalTestDirectory(of: relative[$0]) })
+        return Set(files.indices.filter { index in
+            importing.contains(index) || FileSelector.conventionalTestDirectory(of: relative[index]).map(directories.contains) == true
+        })
     }
 }
