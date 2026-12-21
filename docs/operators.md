@@ -111,7 +111,7 @@ These are not made:
 
 The equivalent ones are an ASCII check in swift-http-types (`$0 & 0x80 == 0` → `|`), whose slower path gives the same result. Most mutants detected in swift-collections made a precondition of the collection fail (counted as Crash). The packages have no `bitwise-assignment` mutant.
 
-The forms that are not made, from the same runs: 54 replacements by `^` (39 reached, 16 survived; at least 14 of these equivalent, and the other 2 could not be settled by reading the code) and 114 replacements of an overflow operator (106 reached, all survived and equivalent). The constants that are now left alone made 10 mutants, all on option sets of BonMot and Expression.
+The forms that are not made, from the same runs: 54 replacements by `^` (39 reached, 16 survived; at least 14 of these equivalent, and the other 2 could not be settled by reading the code) and 114 replacements of an overflow operator (106 reached, all survived and equivalent). The constants that are now left alone made 10 mutants, all flags of option sets in BonMot and Expression: 5 detected and 5 gaps.
 
 ## Statement removal
 
