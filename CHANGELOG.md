@@ -18,6 +18,10 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 - On macOS, `--runner swiftpm` runs the XCTest tests in one process and reads the result of each test from XCTest's own lines, read strictly, instead of starting a process for every test with `--parallel`. On a 3-core GitHub runner, 1,066 of SwiftFormat's tests took 30 s instead of 416 s. A mutant whose run's lines do not tell what ran, for example because a test printed lines like XCTest's own or called `exit`, gets RunnerError with the reason. When the run without mutants cannot be read, or an XCTest test fails in it only in one process, that run and all later runs use `--parallel` as before, and the run says so. `--select-tests reach` and `--test-arg --parallel` keep `--parallel`; on Linux, where `--parallel` was faster, nothing changes ([usage.md](docs/usage.md#running-the-tests-with-swift-test)).
 
+### Fixed
+
+- `docs/reports.md` said that RunnerError and NotActivated mutants appear as `Ignored` in the `stryker` and `html` reports. They appear as `RuntimeError`, as they always have. The page now also says that the `stryker` report validates against mutation-testing-report-schema 3.9.0.
+
 ## [0.21.0] - 2026-12-21
 
 ### Changed

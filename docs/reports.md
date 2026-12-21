@@ -203,8 +203,11 @@ It is known for mutants whose value always differs (`==` ↔ `!=`, a removed `!`
 | Survived | `Survived` |
 | NotReached | `NoCoverage` |
 | CompileError | `CompileError` |
-| RunnerError, NotActivated, Accepted, ignored candidates | `Ignored` (not in the score; the reason is in `statusReason`) |
+| RunnerError, NotActivated | `RuntimeError` (could not be run; not in the score; the status and its detail are in `statusReason`) |
+| Accepted, ignored candidates | `Ignored` (not in the score; the reason is in `statusReason`) |
 | Not run because of an interrupt | `Pending` |
+
+Every status of the schema can occur, and the report validates against [mutation-testing-report-schema](https://github.com/stryker-mutator/mutation-testing-elements/tree/master/packages/report-schema) 3.9.0: on 2026-12-21 a report with each of the statuses above, and the report of a run of `Fixtures/LogicKit` (`--runner swiftpm`), were validated with Ajv against the JSON Schema of that package. Any tool that reads the schema can read the report, the [Stryker Dashboard](https://stryker-mutator.io/docs/General/dashboard/) included. Uploading it to the dashboard needs an account and an API key of the dashboard, and has not been tried.
 
 ## The progress file
 
