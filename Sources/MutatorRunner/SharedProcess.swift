@@ -232,11 +232,19 @@ enum SharedProcess {
         guard let toolchain = toolchainTarget(platform: version.platform, minimumOS: version.minimumOS, architecture: architecture) else {
             throw Unavailable("test bundles for the platform \(version.platform) are not supported")
         }
-        func xcrun(_ arguments: [String]) throws -> String {
-            try xcrunOutput(["--sdk", toolchain.sdk] + arguments).get().trimmingCharacters(in: .whitespacesAndNewlines)
+        // The log of a call has its standard error too, where a first call of a job may write warnings: the path is
+        // the last line, and it must be a directory
+        func xcrunDirectory(_ arguments: [String]) throws -> String {
+            let output = try xcrunOutput(["--sdk", toolchain.sdk] + arguments).get()
+            let path = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty } ?? ""
+            var isDirectory: ObjCBool = false
+            guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                throw Unavailable("xcrun --sdk \(toolchain.sdk) \(arguments.joined(separator: " ")) printed no directory")
+            }
+            return path
         }
-        let sdkPath = try xcrun(["--show-sdk-path"])
-        let platformPath = try xcrun(["--show-sdk-platform-path"])
+        let sdkPath = try xcrunDirectory(["--show-sdk-path"])
+        let platformPath = try xcrunDirectory(["--show-sdk-platform-path"])
 
         let name = SharedProcessDriverSource.className
         let source = SharedProcessDriverSource.source
