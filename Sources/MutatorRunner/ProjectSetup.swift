@@ -28,6 +28,9 @@ public enum ProjectSetup {
         public var workDir: String?
         /// `--prepare`: run in the copy before each trial's build, and written into `run`.
         public var prepare: String?
+        /// `--only-testing`, `--skip-testing`: the tests of the trials, written into `run`.
+        public var onlyTesting: [String] = []
+        public var skipTesting: [String] = []
         public var dryRun = false
         public var yes = false
         public var force = false
@@ -91,6 +94,13 @@ public enum ProjectSetup {
         public var packageCache: String?
         public var workDir: String?
         public var prepare: String?
+        /// `--only-testing`, `--skip-testing` given to init.
+        public var onlyTesting: [String] = []
+        public var skipTesting: [String] = []
+
+        /// The tests that the trials and later runs take: those given to init, else the unit-test targets when the
+        /// scheme also has UI test targets (not supported), else all of them.
+        public var testsToRun: [String] { !onlyTesting.isEmpty ? onlyTesting : uiTargets.isEmpty ? [] : unitTargets }
 
         public static func == (a: Facts, b: Facts) -> Bool {
             a.container.kind == b.container.kind && a.container.path == b.container.path && a.scheme == b.scheme && a.destination == b.destination
@@ -98,6 +108,7 @@ public enum ProjectSetup {
                 && a.appHosted == b.appHosted && a.randomOrder == b.randomOrder && a.defaultBranch == b.defaultBranch && a.cores == b.cores && a.memoryGB == b.memoryGB
                 && a.fileDestination == b.fileDestination && a.workerPrivacyProblem == b.workerPrivacyProblem && a.impactMap == b.impactMap
                 && a.buildArguments == b.buildArguments && a.packageCache == b.packageCache && a.workDir == b.workDir && a.prepare == b.prepare
+                && a.onlyTesting == b.onlyTesting && a.skipTesting == b.skipTesting
         }
 
         public init(container: (kind: String, path: String), scheme: String, destination: String, isSimulator: Bool) {
@@ -185,9 +196,16 @@ public enum ProjectSetup {
             run["prepare"] = prepare
             note("prepare", "given to init, and run in the copy of the project before each build of the trials")
         }
-        if !facts.uiTargets.isEmpty {
+        if !facts.onlyTesting.isEmpty {
+            run["onlyTesting"] = facts.onlyTesting
+            note("onlyTesting", "given to init, and used for its trials")
+        } else if !facts.uiTargets.isEmpty {
             run["onlyTesting"] = facts.unitTargets
             note("onlyTesting", "the unit-test targets; UI test targets (\(facts.uiTargets.joined(separator: ", "))) are not supported and are left out")
+        }
+        if !facts.skipTesting.isEmpty {
+            run["skipTesting"] = facts.skipTesting
+            note("skipTesting", "given to init, and used for its trials")
         }
         if facts.configurations.count > 1 {
             run["onlyTestConfiguration"] = [facts.configurations[0]]
@@ -722,7 +740,8 @@ public enum ProjectSetup {
                          "--scheme", facts.scheme, "--destination", facts.destination, "--max-mutants", String(options.sample),
                          "--no-caffeinate", "--work-dir", work.appendingPathComponent("work-\(label)").path, "--config", work.appendingPathComponent("config.json").path,
                          "--reporter", "json", "--json-output", report.path]
-        for target in facts.uiTargets.isEmpty ? [] : facts.unitTargets { arguments += ["--only-testing", target] }
+        for test in facts.testsToRun { arguments += ["--only-testing", test] }
+        for test in facts.skipTesting { arguments += ["--skip-testing", test] }
         if facts.configurations.count > 1 { arguments += ["--only-test-configuration", facts.configurations[0]] }
         for argument in options.buildArguments { arguments.append("--build-arg=\(argument)") }
         if let cache = options.packageCache { arguments += ["--package-cache", resolved(cache, options).path] }
@@ -790,7 +809,7 @@ public enum ProjectSetup {
         case "build":
             text += "\n  The discovery build passed in the checkout. The trial builds a copy that holds what git tracks and the untracked files that git does not ignore, with the mutants embedded; the log above has the errors"
         case "baseline":
-            text += "\n  The tests must pass without mutants before mutants can be judged. Fix or leave out the failing tests and run init again"
+            text += "\n  The tests must pass without mutants before mutants can be judged. Fix the failing tests, or leave them out with --skip-testing <target>/<class> (repeatable; init writes it into `run`), and run init again. A test that passes under `swift test` but fails here may read an environment variable such as CI: xcodebuild passes the variables of its environment to the tests only when they are prefixed with TEST_RUNNER_, and then without the prefix (TEST_RUNNER_CI=1 gives them CI=1)"
             if let simulator {
                 text += ". A test that passes on \(simulator) but fails here may depend on the state of that simulator (a login, stored data, a permission that simctl cannot give): the trials run on a new one"
             }
@@ -916,6 +935,8 @@ public enum ProjectSetup {
         facts.defaultBranch = defaultBranch(root: options.root)
         facts.buildArguments = options.buildArguments
         facts.prepare = options.prepare
+        facts.onlyTesting = options.onlyTesting
+        facts.skipTesting = options.skipTesting
         facts.packageCache = options.packageCache.map { forFile($0, options) }
         facts.workDir = options.workDir.map { forFile($0, options) }
         facts.impactMap = impactMapPath(root: options.root) { WorkDirectoryGuard.gitIgnores($0, in: options.root) }

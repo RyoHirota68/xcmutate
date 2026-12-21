@@ -1817,6 +1817,10 @@ struct InitCommand: ParsableCommand {
     var workDir: String?
     @Option(help: "Shell command run in the copy of the project before each trial's build, as with run (for files that git ignores, such as generated sources). Written into `run`.")
     var prepare: String?
+    @Option(help: "Run only these tests in the trials (repeatable; as with run, for example a target or <target>/<class>). Written into `run`. Default: all, or the unit-test targets when the scheme has UI test targets.")
+    var onlyTesting: [String] = []
+    @Option(help: "Do not run these tests in the trials (repeatable; as with run), for example tests that fail without mutants. Written into `run`.")
+    var skipTesting: [String] = []
     @Option(help: "Mutants in each trial.")
     var sample: Int = 10
     @Flag(help: "Print the file instead of writing it.")
@@ -1853,6 +1857,8 @@ struct InitCommand: ParsableCommand {
         options.packageCache = packageCache
         options.workDir = workDir
         options.prepare = prepare
+        options.onlyTesting = onlyTesting
+        options.skipTesting = skipTesting
         options.workspace = workspace
         options.project = project
         options.package = package
