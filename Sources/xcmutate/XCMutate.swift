@@ -1815,7 +1815,7 @@ struct InitCommand: ParsableCommand {
     var packageCache: String?
     @Option(help: "Work directory for the trials, written into `run` for later runs. Default: the trials work in the temporary directory, and runs in their default work directory.")
     var workDir: String?
-    @Option(help: "Shell command run in the copy of the project before each trial's build, as with run (for files that git ignores, such as generated sources). Written into `run`.")
+    @Option(help: "Shell command run in a copy of the project before the discovery build and before each trial's build, as with run (for files that git ignores, such as generated sources); the discovery build then builds that copy instead of the checkout. Written into `run`.")
     var prepare: String?
     @Option(help: "Run only these tests in the trials (repeatable; as with run, for example a target or <target>/<class>). Written into `run`. Default: all, or the unit-test targets when the scheme has UI test targets.")
     var onlyTesting: [String] = []

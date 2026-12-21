@@ -578,7 +578,9 @@ public enum ProjectSetup {
         container.kind == "package" ? [] : ["-\(container.kind)", container.path]
     }
 
-    static func scheme(_ options: Options, container: (kind: String, path: String)) throws -> String {
+    /// - Parameter rootName: the name of the checkout's root, which a package's scheme is named after (the root of
+    ///   `options` may be a copy).
+    static func scheme(_ options: Options, container: (kind: String, path: String), rootName: String? = nil) throws -> String {
         if let scheme = options.scheme { return scheme }
         let cwd = container.kind == "package" ? options.root.appendingPathComponent(container.path).path : options.root.path
         // `-list` resolves the packages of a package or workspace into DerivedData and takes no -derivedDataPath; the
@@ -601,7 +603,7 @@ public enum ProjectSetup {
         let schemes = body?["schemes"] as? [String] ?? []
         guard !schemes.isEmpty else { throw Failure(phase: "discovery", "`xcodebuild -list` lists no scheme for the \(place); name one with --scheme (a scheme that is not shared may be missing from a fresh checkout: share it in Xcode's Manage Schemes)") }
         if schemes.count == 1 { return schemes[0] }
-        let name = URL(fileURLWithPath: container.path == "." ? options.root.lastPathComponent : container.path).deletingPathExtension().lastPathComponent
+        let name = URL(fileURLWithPath: container.path == "." ? rootName ?? options.root.lastPathComponent : container.path).deletingPathExtension().lastPathComponent
         let preferred = schemes.first { $0 == name } ?? schemes.first { $0 == "\(name)-Package" }
         if let preferred, options.yes { return preferred }
         throw Failure(phase: "discovery", "the \(place) has the schemes \(schemes.joined(separator: ", ")); name one with --scheme\(preferred.map { " (with --yes, \($0) is taken)" } ?? "")")
@@ -629,8 +631,10 @@ public enum ProjectSetup {
     }
 
     /// Builds for testing (into `derivedData`) and reads the `.xctestrun` file: configurations, targets, the host, the order.
-    static func inspectBuild(_ options: Options, facts: inout Facts, derivedData: URL, log: URL) throws {
-        let cwd = facts.container.kind == "package" ? options.root.appendingPathComponent(facts.container.path).path : options.root.path
+    /// - Parameter root: where the build runs: the checkout, or with --prepare the copy made by `preparedCopy`.
+    /// - Parameter container: the container as the build there names it (an absolute path leads into the copy).
+    static func inspectBuild(_ options: Options, facts: inout Facts, root: URL, container: (kind: String, path: String), derivedData: URL, log: URL) throws {
+        let cwd = container.kind == "package" ? root.appendingPathComponent(container.path).path : root.path
         // The package cache goes where a run puts it: DerivedData's own SourcePackages
         if let cache = options.packageCache {
             let target = derivedData.appendingPathComponent("SourcePackages")
@@ -638,7 +642,7 @@ public enum ProjectSetup {
             let copy = try Subprocess.run(["/bin/cp", "-cR", resolved(cache, options).path, target.path], logPath: log.path)
             guard copy.status == 0 else { throw Failure(phase: "build", "the package cache \(cache) could not be copied (log: \(log.path))") }
         }
-        var arguments = ["/usr/bin/xcrun", "xcodebuild", "build-for-testing"] + containerArguments(facts.container)
+        var arguments = ["/usr/bin/xcrun", "xcodebuild", "build-for-testing"] + containerArguments(container)
         arguments += ["-scheme", facts.scheme, "-destination", facts.destination, "-derivedDataPath", derivedData.path, "COMPILER_INDEX_STORE_ENABLE=NO"]
         arguments += options.buildArguments
         let outcome = try Subprocess.run(arguments, cwd: cwd, logPath: log.path, timeout: 3600)
@@ -693,12 +697,50 @@ public enum ProjectSetup {
         return nil
     }
 
+    /// A copy of the project as a run makes it (what git tracks and the untracked files that git does not ignore, from
+    /// the top of the repository), with the `--prepare` command run in it as a run runs it: in `root` inside the copy,
+    /// with the original directory in `XCMUTATE_ORIGINAL_ROOT`. The copy is `<directory>/discovery`, its log
+    /// `<directory>/discovery-prepare.log`; when the command fails, the copy is removed and the log stays.
+    static func preparedCopy(_ options: Options, command: String, directory: URL) throws -> RunLayout {
+        let top = (try? Subprocess.capture(["/usr/bin/git", "-C", options.root.path, "rev-parse", "--show-toplevel"], timeout: 60))
+            .flatMap { $0.status == 0 ? $0.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
+        let layout = RunLayout(root: options.root, copyRoot: top.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) },
+                               workDirectory: directory.appendingPathComponent("discovery"))
+        do {
+            _ = try WorkCopy.create(from: layout.copyRoot, to: layout.sourceDirectory)
+        } catch {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent("discovery"))
+            throw Failure(phase: "prepare", "the copy of the project for the discovery build could not be made: \(error)")
+        }
+        let log = directory.appendingPathComponent("discovery-prepare.log")
+        let outcome = try Subprocess.run(["/bin/sh", "-c", command], cwd: layout.rootInCopy.path,
+                                         environment: [RunSession.originalRootEnvironmentVariable: options.root.path], logPath: log.path, timeout: 3600)
+        guard outcome.status == 0, !outcome.timedOut else {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent("discovery"))
+            let tail = ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").suffix(8).map { "\n    " + String($0.prefix(400)) }.joined()
+            throw Failure(phase: "prepare", "the --prepare command \(outcome.timedOut ? "did not end within an hour" : "failed with status \(outcome.status)") in the copy of the project for the discovery build (the trials and later runs run it the same way: in the copy, with the original directory in \(RunSession.originalRootEnvironmentVariable))\(tail.isEmpty ? "" : ". The last lines of its output:" + tail)\n  log: \(log.path)")
+        }
+        return layout
+    }
+
+    /// A path of a workspace, project or package given to init, for the copy of `layout`: an absolute path inside the
+    /// copied repository leads into the copy; a relative one is relative to the root either way.
+    static func inCopy(_ path: String, layout: RunLayout) -> String {
+        guard path.hasPrefix("/") else { return path }
+        // Compared in canonical form, so that a path through a symbolic link or with `..` names the same place
+        let given = CanonicalPath.of(URL(fileURLWithPath: path))
+        let top = CanonicalPath.of(layout.copyRoot)
+        if given == top { return layout.sourceDirectory.path }
+        if given.hasPrefix(top + "/") { return layout.sourceDirectory.path + String(given.dropFirst(top.count)) }
+        return path
+    }
+
     /// The message for a discovery build that failed: where it ran and with what, the error lines of the log, and what
     /// to do when the cause is a known one. The log stays where the message says.
     static func buildFailure(log: String, logPath: String, facts: Facts, timedOut: Bool = false) -> String {
         let what = "build-for-testing of the \(facts.container.kind) \(facts.container.path), scheme \(facts.scheme), destination \(facts.destination)"
         let errors = RunSession.buildErrorLines(inLog: log)
-        var text = "\(what) failed\(timedOut ? " (it did not end within an hour)" : ""). This build runs in the checkout itself, before any trial"
+        var text = "\(what) failed\(timedOut ? " (it did not end within an hour)" : ""). \(facts.prepare == nil ? "This build runs in the checkout itself, before any trial" : "This build runs in a copy of the project after the --prepare command, as the trials do, before any trial")"
         if errors.isEmpty {
             let tail = log.split(separator: "\n").suffix(8).map { "\n    " + String($0.prefix(400)) }.joined()
             text += "; the log names no error (a script phase, linking or signing may have failed)\(tail.isEmpty ? "" : ". Its last lines:" + tail)"
@@ -707,7 +749,11 @@ public enum ProjectSetup {
         }
         if let missing = RunSession.missingFileLine(inLog: log) {
             text += "\n  A file was not found: \(missing)"
-            text += "\n  The file is missing in the checkout too. Create it as the project's own setup does (run its generator, copy its local configuration), then run init again. The trials and later runs build a copy that leaves out what git ignores: if the file is ignored, give init --prepare '<command>' as well, which creates it in the copy and is written into `run`"
+            if facts.prepare != nil {
+                text += "\n  The file is missing in the copy after the --prepare command. Make the command create it: it runs in the copy, which leaves out what git ignores, with the original directory in \(RunSession.originalRootEnvironmentVariable) (for example to copy a file from there, or to run the generator)"
+            } else {
+                text += "\n  The file is missing in the checkout too. Create it as the project's own setup does (run its generator, copy its local configuration), then run init again. The trials and later runs build a copy that leaves out what git ignores: if the file is ignored, give init --prepare '<command>' as well, which creates it in the copy and is written into `run`"
+            }
         } else if let cause = RunSession.knownBuildCause(errors: errors, destination: facts.destination, destinationSource: "the command line", githubActions: false) {
             text += "\n  " + cause
         }
@@ -847,9 +893,9 @@ public enum ProjectSetup {
         }
         switch stage {
         case "build" where trial.stopped?.contains("A file was not found") == true:
-            text += "\n  The discovery build passed in the checkout, so the file is there but not in the copy: git ignores it, or it is outside the repository. Run init again with --prepare '<command that creates it>' (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator). init runs it in the copy before each trial's build and writes it into `run` as `prepare`, so later runs use it too"
+            text += facts.prepare != nil ? "\n  The discovery build passed in a copy after the --prepare command; the trial's copy did not find the file. The log above names it" : "\n  The discovery build passed in the checkout, so the file is there but not in the copy: git ignores it, or it is outside the repository. Run init again with --prepare '<command that creates it>' (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator). init runs it in the copy before each trial's build and writes it into `run` as `prepare`, so later runs use it too"
         case "build":
-            text += "\n  The discovery build passed in the checkout. The trial builds a copy that holds what git tracks and the untracked files that git does not ignore, with the mutants embedded; the log above has the errors"
+            text += "\n  The discovery build passed \(facts.prepare == nil ? "in the checkout" : "in a copy after the --prepare command"). The trial builds a copy that holds what git tracks and the untracked files that git does not ignore, with the mutants embedded; the log above has the errors"
         case "baseline":
             text += "\n  The tests must pass without mutants before mutants can be judged. Fix the failing tests, or leave them out with --skip-testing <target>/<class> (repeatable; init writes it into `run`), and run init again. A test that passes under `swift test` but fails here may read an environment variable such as CI: xcodebuild passes the variables of its environment to the tests only when they are prefixed with TEST_RUNNER_, and then without the prefix (TEST_RUNNER_CI=1 gives them CI=1)"
             if let simulator {
@@ -864,11 +910,12 @@ public enum ProjectSetup {
     }
 
     /// The measured times so far, one line each: what was measured on this Mac, apart from the estimate.
-    static func timingLines(discovery: Double?, build: Double?, trials: [(name: String, trial: Trial)]) -> [String] {
+    static func timingLines(discovery: Double?, prepare: Double? = nil, build: Double?, buildInCopy: Bool = false, trials: [(name: String, trial: Trial)]) -> [String] {
         func seconds(_ value: Double) -> String { value < 10 ? String(format: "%.1f s", value) : String(format: "%.0f s", value) }
         var lines: [String] = []
+        if let prepare { lines.append("copy and --prepare command for the discovery build: \(seconds(prepare))") }
         if let discovery { lines.append("finding the project, the scheme and the destination: \(seconds(discovery))") }
-        if let build { lines.append("discovery build (build-for-testing in the checkout): \(seconds(build))") }
+        if let build { lines.append("discovery build (build-for-testing \(buildInCopy ? "in a copy, with --prepare" : "in the checkout")): \(seconds(build))") }
         for (name, trial) in trials {
             guard let wall = trial.wallSeconds else { continue }
             var parts: [String] = []
@@ -947,19 +994,85 @@ public enum ProjectSetup {
         for name in (try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? [] where !name.hasSuffix(".log") && !name.hasSuffix("-logs") {
             try? FileManager.default.removeItem(at: work.appendingPathComponent(name))
         }
+        // Nothing to keep (init stopped before anything wrote a log)
+        if ((try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? []).isEmpty { try? FileManager.default.removeItem(at: work) }
     }
 
     /// Runs `init`. Returns the exit code: 0 written (or shown with --dry-run), 1 the file exists and differs (shown;
     /// --force writes), 2 the project could not be tried.
     public static func perform(_ options: Options, say: (String) -> Void) throws -> Int32 {
         let started = Date()
-        let container = try container(options)
-        let scheme = try scheme(options, container: container)
         if let workDir = options.workDir,
            let refusal = WorkDirectoryGuard.refusal(directory: resolved(workDir, options), root: options.root, copyRoot: nil,
                                                     ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: options.root) }) {
             throw Failure(phase: "setup", refusal.description)
         }
+        // Init's work: in the work directory given, else in the temporary directory
+        let base = options.workDir.map { resolved($0, options) } ?? FileManager.default.temporaryDirectory
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        // The work directory given is the runs' too: marked as the tool's own and locked, as a run does (so that
+        // `clean` or a run does not remove it under the trials)
+        var workLock: WorkDirectoryLock?
+        if options.workDir != nil {
+            do {
+                workLock = try WorkDirectoryLock.acquire(base, purpose: "init")
+            } catch let busy as WorkDirectoryLock.Busy {
+                throw Failure(phase: "setup", busy.description)
+            }
+            WorkDirectoryInfo.write(to: base, root: options.root)
+        }
+        defer { workLock?.release() }
+        removeOrphanWork(in: base)
+        let removed = SimulatorWorkers.removeOrphans()
+        if !removed.isEmpty { say("removed \(removed.count) simulators left by earlier runs of \(ToolInfo.name): \(removed.joined(separator: ", "))") }
+        let work = base.appendingPathComponent("\(workPrefix)\(getpid())")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        var succeeded = false
+        var keepTrialLogs = false
+        // After a failure only the logs that the messages name are kept; the next init removes them
+        defer { cleanUp(work, keepLogs: !succeeded || keepTrialLogs) }
+        var created: String?
+        defer { if let created { SimulatorWorkers.delete(created) } }
+        /// A full disk, said as such: it shows as a command, a build or a trial that fails, or a file not written.
+        func diskFull(_ error: Error, logs: [String] = []) -> Failure? {
+            guard saysDiskFull("\(error)") || logs.contains(where: { saysDiskFull($0, errorLinesOnly: true) }) else { return nil }
+            let used = WorkDirectoryInfo.formatSize(WorkDirectoryInfo.size(of: work, timeout: 60))
+            return Failure(phase: "disk", "the disk is full (No space left on device; \(freeSpace(at: work).map { "\($0) free" } ?? "free space unknown") on the volume of \(base.path)). init needs room for a build and two work copies of the project (\(used) when it stopped; removed now). Free some space, or give --work-dir on a volume with more room. What failed: \(error)")
+        }
+
+        // With --prepare, what the command creates (a generated project, sources that git ignores) may be missing in
+        // the checkout: the project, its schemes and the discovery build are read from a copy of the project after the
+        // command, as each trial makes one. The copy is removed after the discovery build.
+        var discovery = options
+        var buildContainer: (kind: String, path: String)?
+        var prepareSeconds: Double?
+        let discoveryCopy = work.appendingPathComponent("discovery")
+        defer { try? FileManager.default.removeItem(at: discoveryCopy) }
+        var layout: RunLayout?
+        if let command = options.prepare {
+            say("running the --prepare command in a copy of the project...")
+            let prepareStarted = Date()
+            do {
+                layout = try preparedCopy(options, command: command, directory: work)
+            } catch {
+                let log = (try? String(contentsOf: work.appendingPathComponent("discovery-prepare.log"), encoding: .utf8)) ?? ""
+                throw diskFull(error, logs: [log]) ?? error
+            }
+            prepareSeconds = Date().timeIntervalSince(prepareStarted)
+            if let layout {
+                discovery.root = layout.rootInCopy
+                discovery.workspace = options.workspace.map { inCopy($0, layout: layout) }
+                discovery.project = options.project.map { inCopy($0, layout: layout) }
+                discovery.package = options.package.map { inCopy($0, layout: layout) }
+            }
+        }
+        var container = try container(discovery)
+        let scheme = try scheme(discovery, container: container, rootName: options.root.lastPathComponent)
+        if layout != nil { buildContainer = container }
+        // The file names the container as given (or as found, relative to the root)
+        if let workspace = options.workspace, container.kind == "workspace" { container.path = workspace }
+        if let project = options.project, container.kind == "project" { container.path = project }
+        if let package = options.package, container.kind == "package" { container.path = package }
         var destination = options.destination
         var isSimulator = destination.map { !$0.contains("platform=macOS") } ?? false
         if destination == nil {
@@ -998,38 +1111,11 @@ public enum ProjectSetup {
         mutationSettings["profiles"] = nil
         let sample = try sampleFiles(options, exclude: mutationSettings["exclude"] as? [String] ?? [])
 
-        // Init's work: in the work directory given, else in the temporary directory
-        let base = options.workDir.map { resolved($0, options) } ?? FileManager.default.temporaryDirectory
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        // The work directory given is the runs' too: marked as the tool's own and locked, as a run does (so that
-        // `clean` or a run does not remove it under the trials)
-        var workLock: WorkDirectoryLock?
-        if options.workDir != nil {
-            do {
-                workLock = try WorkDirectoryLock.acquire(base, purpose: "init")
-            } catch let busy as WorkDirectoryLock.Busy {
-                throw Failure(phase: "setup", busy.description)
-            }
-            WorkDirectoryInfo.write(to: base, root: options.root)
-        }
-        defer { workLock?.release() }
-        removeOrphanWork(in: base)
-        let removed = SimulatorWorkers.removeOrphans()
-        if !removed.isEmpty { say("removed \(removed.count) simulators left by earlier runs of \(ToolInfo.name): \(removed.joined(separator: ", "))") }
-        let work = base.appendingPathComponent("\(workPrefix)\(getpid())")
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        var succeeded = false
-        var keepTrialLogs = false
-        // After a failure only the logs that the messages name are kept; the next init removes them
-        defer { cleanUp(work, keepLogs: !succeeded || keepTrialLogs) }
-        var created: String?
-        defer { if let created { SimulatorWorkers.delete(created) } }
-        // What was measured, printed at the end (or when init stops) apart from the estimate
-        let discoverySeconds = Date().timeIntervalSince(started)
+        let discoverySeconds = Date().timeIntervalSince(started) - (prepareSeconds ?? 0)
         var buildSeconds: Double?
         var trials: [(name: String, trial: Trial)] = []
         func sayTimings() {
-            let lines = timingLines(discovery: discoverySeconds, build: buildSeconds, trials: trials)
+            let lines = timingLines(discovery: discoverySeconds, prepare: prepareSeconds, build: buildSeconds, buildInCopy: options.prepare != nil, trials: trials)
             guard !lines.isEmpty else { return }
             say("time measured on this Mac:")
             for line in lines { say("  " + line) }
@@ -1039,7 +1125,10 @@ public enum ProjectSetup {
             let buildStarted = Date()
             do {
                 defer { buildSeconds = Date().timeIntervalSince(buildStarted) }
-                try inspectBuild(options, facts: &facts, derivedData: work.appendingPathComponent("DerivedData"), log: work.appendingPathComponent("build.log"))
+                // The copy is not needed after this build (the trials make their own)
+                defer { try? FileManager.default.removeItem(at: discoveryCopy) }
+                try inspectBuild(options, facts: &facts, root: discovery.root, container: buildContainer ?? facts.container,
+                                 derivedData: work.appendingPathComponent("DerivedData"), log: work.appendingPathComponent("build.log"))
             }
             if let problem = testSelectionProblem(facts) { throw Failure(phase: "discovery", problem) }
             say("unit-test targets: \(facts.unitTargets.joined(separator: ", "))\(facts.uiTargets.isEmpty ? "" : "; UI test targets left out: \(facts.uiTargets.joined(separator: ", "))")\(facts.configurations.count > 1 ? "; test-plan configurations: \(facts.configurations.joined(separator: ", "))" : "")")
@@ -1133,10 +1222,7 @@ public enum ProjectSetup {
             // The build's log is xcodebuild's; of the trials' logs only the lines that report errors are read
             let build = (try? String(contentsOf: work.appendingPathComponent("build.log"), encoding: .utf8)) ?? ""
             let trials = ["plain.log", "fast.log"].compactMap { try? String(contentsOf: work.appendingPathComponent($0), encoding: .utf8) }
-            if saysDiskFull("\(error)") || saysDiskFull(build, errorLinesOnly: true) || trials.contains(where: { saysDiskFull($0, errorLinesOnly: true) }) {
-                let used = WorkDirectoryInfo.formatSize(WorkDirectoryInfo.size(of: work, timeout: 60))
-                throw Failure(phase: "disk", "the disk is full (No space left on device; \(freeSpace(at: work).map { "\($0) free" } ?? "free space unknown") on the volume of \(base.path)). init needs room for a build and two work copies of the project (\(used) when it stopped; removed now). Free some space, or give --work-dir on a volume with more room. What failed: \(error)")
-            }
+            if let full = diskFull(error, logs: [build] + trials) { throw full }
             throw error
         }
     }

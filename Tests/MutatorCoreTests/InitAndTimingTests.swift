@@ -289,6 +289,68 @@ struct InitAndTimingTests {
         #expect(missing.contains("A file was not found: /r/App/Generated.swift") && missing.contains("missing in the checkout too") && missing.contains("--prepare"))
         let silent = ProjectSetup.buildFailure(log: "PhaseScriptExecution Lint\n** TEST BUILD FAILED **\n", logPath: "/w/build.log", facts: Self.facts())
         #expect(silent.contains("the log names no error") && silent.contains("** TEST BUILD FAILED **"))
+        // With --prepare the build ran in a copy after the command: the file is the command's to create
+        var prepared = Self.facts()
+        prepared.prepare = "./generate.sh"
+        let inCopy = ProjectSetup.buildFailure(log: "/r/App/Generated.swift: error: Build input file cannot be found: '/r/App/Generated.swift'\n", logPath: "/w/build.log", facts: prepared)
+        #expect(inCopy.contains("This build runs in a copy of the project after the --prepare command") && inCopy.contains("missing in the copy after the --prepare command. Make the command create it"))
+        #expect(!inCopy.contains("in the checkout"))
+    }
+
+    /// #136: with --prepare, the discovery build builds a copy of the project after the command, as the trials do:
+    /// a file that git ignores and that the command creates is there, the command gets the original directory, and the
+    /// checkout is not touched. A command that fails stops init with its log.
+    @Test func theDiscoveryBuildWithPrepareBuildsACopyAfterTheCommand() throws {
+        try withTemporaryDirectory { directory in
+            let root = directory.appendingPathComponent("repo")
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("App"), withIntermediateDirectories: true)
+            try "Generated.swift\n".write(to: root.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+            try "let a = 1\n".write(to: root.appendingPathComponent("App/A.swift"), atomically: true, encoding: .utf8)
+            try "local\n".write(to: root.appendingPathComponent("Local.txt"), atomically: true, encoding: .utf8)
+            for arguments in [["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base"]] {
+                #expect(try Subprocess.capture(["/usr/bin/git", "-C", root.path] + arguments).status == 0)
+            }
+            let options = ProjectSetup.Options(root: root, configFile: root.appendingPathComponent("xcmutate.yml"), executable: "x", cwd: root)
+            let work = directory.appendingPathComponent("work")
+            let layout = try ProjectSetup.preparedCopy(options, command: #"echo "let g = 1" > App/Generated.swift && cp "$XCMUTATE_ORIGINAL_ROOT/Local.txt" Copied.txt"#, directory: work)
+            let copy = layout.rootInCopy
+            #expect(FileManager.default.fileExists(atPath: copy.appendingPathComponent("App/Generated.swift").path))
+            #expect((try? String(contentsOf: copy.appendingPathComponent("Copied.txt"), encoding: .utf8)) == "local\n")
+            #expect(FileManager.default.fileExists(atPath: copy.appendingPathComponent("App/A.swift").path))
+            #expect(copy.path.hasPrefix(work.path))
+            // The checkout is as it was
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("App/Generated.swift").path))
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Copied.txt").path))
+            // A root below the top of the repository: the command runs in the root inside the copy, as in the trials
+            let ios = root.appendingPathComponent("App")
+            let sub = ProjectSetup.Options(root: ios, configFile: ios.appendingPathComponent("xcmutate.yml"), executable: "x", cwd: ios)
+            let subLayout = try ProjectSetup.preparedCopy(sub, command: #"pwd -P > here.txt; ls "$XCMUTATE_ORIGINAL_ROOT" > original.txt"#, directory: directory.appendingPathComponent("work-sub"))
+            let subCopy = subLayout.rootInCopy
+            #expect(subCopy.lastPathComponent == "App" && FileManager.default.fileExists(atPath: subCopy.appendingPathComponent("A.swift").path))
+            #expect((try? String(contentsOf: subCopy.appendingPathComponent("here.txt"), encoding: .utf8))?.hasSuffix("/App\n") == true)
+            #expect((try? String(contentsOf: subCopy.appendingPathComponent("original.txt"), encoding: .utf8)) == "A.swift\n")
+            // An absolute path anywhere in the repository leads into the copy, also with a root below its top; others stay
+            #expect(ProjectSetup.inCopy(root.path + "/App.xcodeproj", layout: layout) == copy.path + "/App.xcodeproj")
+            #expect(ProjectSetup.inCopy(root.path + "/Shared.xcworkspace", layout: subLayout) == subLayout.sourceDirectory.path + "/Shared.xcworkspace")
+            #expect(ProjectSetup.inCopy("App.xcodeproj", layout: layout) == "App.xcodeproj")
+            // Spelled through a symbolic link or with `..`
+            let link = directory.appendingPathComponent("link")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+            #expect(ProjectSetup.inCopy(link.path + "/App.xcodeproj", layout: layout) == copy.path + "/App.xcodeproj")
+            #expect(ProjectSetup.inCopy(root.path + "/App/../App.xcodeproj", layout: layout) == copy.path + "/App.xcodeproj")
+            #expect(ProjectSetup.inCopy("/elsewhere/App.xcodeproj", layout: layout) == "/elsewhere/App.xcodeproj")
+            do {
+                _ = try ProjectSetup.preparedCopy(options, command: "echo cannot generate; exit 3", directory: work)
+                Issue.record("a failing --prepare command did not stop init")
+            } catch {
+                let text = "\(error)"
+                #expect(text.hasPrefix("[prepare] the --prepare command failed with status 3 in the copy of the project for the discovery build"))
+                #expect(text.contains("cannot generate") && text.contains("discovery-prepare.log"))
+                // The copy is removed; the log stays
+                #expect(!FileManager.default.fileExists(atPath: work.appendingPathComponent("discovery").path))
+                #expect(FileManager.default.fileExists(atPath: work.appendingPathComponent("discovery-prepare.log").path))
+            }
+        }
     }
 
     /// A trial that stops names its phase and the stage of the run, shows what the run said with the logs that init
@@ -337,6 +399,8 @@ struct InitAndTimingTests {
         var stopped = ProjectSetup.Trial(exitCode: 2)
         stopped.wallSeconds = 12
         stopped.stopped = "[build] x"
+        #expect(ProjectSetup.timingLines(discovery: nil, prepare: 12, build: 95, buildInCopy: true, trials: [])
+                == ["copy and --prepare command for the discovery build: 12 s", "discovery build (build-for-testing in a copy, with --prepare): 95 s"])
         let lines = ProjectSetup.timingLines(discovery: 3.2, build: 95, trials: [("trial 1 (one process per mutant)", plain), ("trial 2 (--shared-process)", stopped), ("not run", ProjectSetup.Trial(exitCode: -1))])
         #expect(lines == [
             "finding the project, the scheme and the destination: 3.2 s",
