@@ -6,6 +6,7 @@
 #   scripts/verify-regressions.sh              # all fixtures
 #   scripts/verify-regressions.sh StateLeak    # one of them
 #
+# XCMUTATE_BIN=<path> uses that build of the tool instead of building it (CI builds it once for all fixtures).
 # Work directories and reports go to .build/regression (removed with `xcmutate clean --work-dir` at the end).
 set -uo pipefail
 # A run without a --shared-process option decides by itself whether to use shared processes (auto, the default). This
