@@ -73,7 +73,10 @@ jobs:
       - name: Build
         run: swift build --product xcmutate
       - name: Run the fixture
-        run: scripts/verify-regressions.sh "${{ matrix.fixture }}"
+        env:
+          # A directory name, through the environment rather than into the script's text
+          FIXTURE: ${{ matrix.fixture }}
+        run: scripts/verify-regressions.sh "$FIXTURE"
       - name: Keep the reports and logs
         if: always()
         uses: actions/upload-artifact@v7
