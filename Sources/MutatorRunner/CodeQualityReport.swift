@@ -10,7 +10,8 @@ import MutatorCore
 ///
 /// GitLab compares the findings with those of the latest pipeline of the target branch and shows which are new and
 /// which are resolved, by `fingerprint`: here a hash of the stable key, so that a mutant keeps it from run to run and
-/// two mutants never share it. A run that did not examine everything has no way to say so in this format: its missing
+/// two mutants never share it. A report of the target branch must cover what the merge request's run covers, or the
+/// findings outside the run look resolved (docs/ci.md says not to publish one). A run that did not examine everything has no way to say so in this format: its missing
 /// mutants would look resolved. `complete` tells the caller, which warns (the same conditions as the SARIF report).
 public struct CodeQualityReport {
     public struct Finding: Encodable, Equatable {
