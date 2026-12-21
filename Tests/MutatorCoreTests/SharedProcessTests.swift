@@ -317,12 +317,17 @@ struct SharedProcessTests {
     }
 
     @Test func anXcrunCallOfTheDriverBuildSaysWhyItGaveNothing() throws {
-        #expect(SharedProcess.xcrunOutput(["--find", "xcmutate-no-such-tool"]) == .failure(SharedProcess.Unavailable("xcrun --find xcmutate-no-such-tool failed")))
-        let path = try SharedProcess.xcrunOutput(["--find", "vtool"]).get()
+        let deadline = Date().addingTimeInterval(SharedProcess.xcrunTimeout)
+        #expect(SharedProcess.xcrunOutput(["--find", "xcmutate-no-such-tool"], deadline: deadline)
+            == .failure(SharedProcess.Unavailable("xcrun --find xcmutate-no-such-tool failed")))
+        let path = try SharedProcess.xcrunOutput(["--find", "vtool"], deadline: deadline).get()
         #expect(path.hasSuffix("vtool\n"))
         #expect(throws: SharedProcess.Unavailable("the platform of /nonexistent/binary could not be read: xcrun vtool -show-build /nonexistent/binary failed")) {
-            try SharedProcess.buildVersionFromVtool(binary: "/nonexistent/binary")
+            try SharedProcess.buildVersionFromVtool(binary: "/nonexistent/binary", deadline: deadline)
         }
+        // The calls share one budget: none is started after it is spent
+        #expect(SharedProcess.xcrunOutput(["--find", "vtool"], deadline: Date().addingTimeInterval(-1))
+            == .failure(SharedProcess.Unavailable("xcrun --find vtool was not started: the xcrun calls of the driver build took \(Int(SharedProcess.xcrunTimeout)) s")))
     }
     #endif
 
