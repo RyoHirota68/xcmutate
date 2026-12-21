@@ -15,6 +15,8 @@ public enum ProjectSetup {
         public var package: String?
         public var scheme: String?
         public var destination: String?
+        /// `--runner`: nil for the default, `xcodebuild` on macOS and `swiftpm` elsewhere (there is no `xcodebuild`).
+        public var runner: TestRunner?
         public var configFile: URL
         /// The JSON file of an earlier version at the root, which init moves into `configFile` (`targets`).
         public var legacyConfig: URL?
@@ -114,6 +116,12 @@ public enum ProjectSetup {
             return uiTargets.allSatisfy { skipTesting.contains($0) } ? [] : unitTargets
         }
 
+        /// `swiftpm`: the package is built and tested with SwiftPM (`--runner swiftpm`); no scheme and no destination.
+        public var runner: TestRunner = .xcodebuild
+        /// Linux: no shared processes and no `--select-tests reach` (they need Xcode's `xctest` agent, and the lines
+        /// that XCTest writes there).
+        public var onLinux = false
+
         public static func == (a: Facts, b: Facts) -> Bool {
             a.container.kind == b.container.kind && a.container.path == b.container.path && a.scheme == b.scheme && a.destination == b.destination
                 && a.isSimulator == b.isSimulator && a.configurations == b.configurations && a.unitTargets == b.unitTargets && a.uiTargets == b.uiTargets
@@ -121,6 +129,7 @@ public enum ProjectSetup {
                 && a.fileDestination == b.fileDestination && a.workerPrivacyProblem == b.workerPrivacyProblem && a.impactMap == b.impactMap
                 && a.buildArguments == b.buildArguments && a.packageCache == b.packageCache && a.workDir == b.workDir && a.prepare == b.prepare
                 && a.onlyTesting == b.onlyTesting && a.skipTesting == b.skipTesting
+                && a.runner == b.runner && a.onLinux == b.onLinux
         }
 
         public init(container: (kind: String, path: String), scheme: String, destination: String, isSimulator: Bool) {
@@ -176,7 +185,9 @@ public enum ProjectSetup {
 
     /// The configuration for these facts and trials (a pure function: the choices and their reasons).
     public static func recommend(facts: Facts, plain: Trial, fast: Trial?, fastOptions: [String]) -> Recommendation {
-        var run: [String: Any] = [facts.container.kind: facts.container.path, "scheme": facts.scheme, "destination": facts.fileDestination ?? facts.destination]
+        let swiftpm = facts.runner == .swiftpm
+        var run: [String: Any] = swiftpm ? [facts.container.kind: facts.container.path, "runner": TestRunner.swiftpm.rawValue]
+            : [facts.container.kind: facts.container.path, "scheme": facts.scheme, "destination": facts.fileDestination ?? facts.destination]
         var why: [String: String] = [:]
         var reasons: [String] = []
         func note(_ key: String, _ text: String) {
@@ -184,8 +195,15 @@ public enum ProjectSetup {
             reasons.append("\(key): \(text)")
         }
         note(facts.container.kind, "the \(facts.container.kind) found at the top of the repository")
-        note("scheme", "the scheme used for the trials")
-        if !facts.isSimulator {
+        if swiftpm {
+            note("runner", facts.onLinux ? "SwiftPM builds and tests the package (swift build, swift test): there is no xcodebuild on Linux"
+                : "SwiftPM builds and tests the package (swift build, swift test), as given to init")
+        } else {
+            note("scheme", "the scheme used for the trials")
+        }
+        if swiftpm {
+            // No destination: the tests run on this machine
+        } else if !facts.isSimulator {
             note("destination", "the tests run on macOS")
         } else if facts.fileDestination != nil {
             note("destination", "the simulator used for the trials, by its name and OS version, so that the file works on another Mac with a simulator of that name (its UDID is \(facts.destination.replacingOccurrences(of: "id=", with: "")) on this Mac only)")
@@ -226,7 +244,8 @@ public enum ProjectSetup {
         // The faster modes: only when the sample gave the same verdicts with them
         var shared = false
         var restore = false
-        var fastReason = "no trial of the faster modes was possible"
+        var fastReason = facts.onLinux ? "shared processes and --select-tests reach are not available on Linux, so there was no trial of them"
+            : "no trial of the faster modes was possible"
         if let fast {
             let common = Set(plain.statuses.keys).intersection(fast.statuses.keys)
             let differing = common.filter { plain.statuses[$0] != fast.statuses[$0] }.sorted()
@@ -256,6 +275,22 @@ public enum ProjectSetup {
             "writeImpactMap": "the map that pull requests can use with selectTests \"impact\" and impactMap; \(facts.impactMap.why)",
             "timeLimit": "a nightly run ends with a report even if it does not finish; set it below the job's timeout",
         ]
+        if swiftpm {
+            // `--select-tests impact` is not there yet with SwiftPM: no map that nothing could read
+            prWhy["selectTests"] = "each mutant runs the suites that reached it, and a survivor is rechecked against all tests"
+            nightly["writeImpactMap"] = nil
+            nightlyWhy["writeImpactMap"] = nil
+        }
+        if facts.onLinux {
+            // Neither the selection by reach nor the map that it writes works on Linux: every mutant runs all tests
+            pr["selectTests"] = nil
+            prWhy["selectTests"] = nil
+            nightly["selectTests"] = nil
+            nightly["writeImpactMap"] = nil
+            nightlyWhy["selectTests"] = nil
+            nightlyWhy["writeImpactMap"] = nil
+            prWhy["tests"] = "every mutant runs all tests: --select-tests reach is not available on Linux"
+        }
         if let branch = facts.defaultBranch {
             pr["since"] = branch
             prWhy["since"] = "the lines changed since the default branch"
@@ -553,16 +588,32 @@ public enum ProjectSetup {
 
     // MARK: Finding out
 
-    static func capture(_ arguments: [String], cwd: String? = nil, timeout: TimeInterval = 600) -> (status: Int32, output: String) {
-        (try? Subprocess.capture(arguments, cwd: cwd, timeout: timeout)) ?? (-1, "")
+    /// The output of a command. `launchError`: why it could not be started (the command does not exist, say);
+    /// `timedOut`: it was stopped after `timeout`.
+    static func capture(_ arguments: [String], cwd: String? = nil, timeout: TimeInterval = 600) -> (status: Int32, output: String, timedOut: Bool, launchError: String?) {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-init-\(UUID().uuidString).log").path
+        defer { try? FileManager.default.removeItem(atPath: log) }
+        do {
+            let outcome = try Subprocess.run(arguments, cwd: cwd, logPath: log, timeout: timeout)
+            return (outcome.status, (try? String(contentsOfFile: log, encoding: .utf8)) ?? "", outcome.timedOut, nil)
+        } catch {
+            return (-1, "", false, "\(error)")
+        }
     }
 
     /// The workspace, project or package at the root (or as given), and its scheme.
-    static func container(_ options: Options) throws -> (kind: String, path: String) {
+    static func container(_ options: Options, runner: TestRunner = .xcodebuild) throws -> (kind: String, path: String) {
         if let workspace = options.workspace { return ("workspace", workspace) }
         if let project = options.project { return ("project", project) }
         if let package = options.package { return ("package", package) }
         let items = (try? FileManager.default.contentsOfDirectory(atPath: options.root.path)) ?? []
+        // SwiftPM tests a package only: a workspace or project beside it does not count
+        if runner == .swiftpm {
+            guard items.contains("Package.swift") else {
+                throw Failure(phase: "discovery", "no Package.swift at the top of \(options.root.path); with \(runnerSource(options)) init sets up a Swift package: name its directory with --package")
+            }
+            return ("package", ".")
+        }
         let workspaces = items.filter { $0.hasSuffix(".xcworkspace") }.sorted()
         let projects = items.filter { $0.hasSuffix(".xcodeproj") }.sorted()
         if workspaces.count == 1 { return ("workspace", workspaces[0]) }
@@ -595,9 +646,7 @@ public enum ProjectSetup {
         let place = "\(container.kind) \(container.path)"
         guard listed.status == 0, let start = listed.output.firstIndex(of: "{"),
               let object = try? JSONSerialization.jsonObject(with: Data(listed.output[start...].utf8)) as? [String: Any] else {
-            let errors = RunSession.buildErrorLines(inLog: listed.output).suffix(3).map { "\n    " + String($0.prefix(400)) }.joined()
-            let said = listed.status == -1 ? " (it did not end within 5 minutes)" : errors.isEmpty ? " (exit code \(listed.status))" : ":\(errors)"
-            throw Failure(phase: "discovery", "`xcodebuild -list` did not list the schemes of the \(place)\(said)\n  Name the scheme with --scheme; `xcodebuild -list -json \(containerArguments(container).joined(separator: " "))` in \(cwd) shows the error again")
+            throw Failure(phase: "discovery", listFailure(listed, place: place, arguments: containerArguments(container), cwd: cwd))
         }
         let body = (object["workspace"] ?? object["project"]) as? [String: Any]
         let schemes = body?["schemes"] as? [String] ?? []
@@ -607,6 +656,42 @@ public enum ProjectSetup {
         let preferred = schemes.first { $0 == name } ?? schemes.first { $0 == "\(name)-Package" }
         if let preferred, options.yes { return preferred }
         throw Failure(phase: "discovery", "the \(place) has the schemes \(schemes.joined(separator: ", ")); name one with --scheme\(preferred.map { " (with --yes, \($0) is taken)" } ?? "")")
+    }
+
+    /// Why `xcodebuild -list` gave no schemes: it could not be started, it did not end in time, or it failed.
+    static func listFailure(_ listed: (status: Int32, output: String, timedOut: Bool, launchError: String?), place: String, arguments: [String], cwd: String) -> String {
+        if let launchError = listed.launchError {
+            return "`xcodebuild -list` could not be started to list the schemes of the \(place) (\(launchError)). Is Xcode installed, and does `xcode-select -p` name it? For a Swift package, init can use SwiftPM instead: --runner swiftpm"
+        }
+        let errors = RunSession.buildErrorLines(inLog: listed.output).suffix(3).map { "\n    " + String($0.prefix(400)) }.joined()
+        let said = listed.timedOut ? " (it did not end within 5 minutes)" : errors.isEmpty ? " (exit code \(listed.status))" : ":\(errors)"
+        return "`xcodebuild -list` did not list the schemes of the \(place)\(said)\n  Name the scheme with --scheme; `xcodebuild -list -json \(arguments.joined(separator: " "))` in \(cwd) shows the error again"
+    }
+
+    /// The runner of init: the one given, else `xcodebuild` on macOS and `swiftpm` elsewhere.
+    static func runner(_ options: Options) -> TestRunner {
+        if let runner = options.runner { return runner }
+        #if os(macOS)
+        return .xcodebuild
+        #else
+        return .swiftpm
+        #endif
+    }
+
+    /// How the runner was chosen, for messages.
+    static func runnerSource(_ options: Options) -> String {
+        options.runner != nil ? "--runner \(runner(options).rawValue)" : "SwiftPM (the only runner on Linux)"
+    }
+
+    /// Options that do not go with `--runner swiftpm`, and why; nil when there is none.
+    static func swiftPMRefusal(_ options: Options, onLinux: Bool) -> String? {
+        var refused: [String] = []
+        if options.workspace != nil || options.project != nil { refused.append("--workspace and --project (SwiftPM tests a package: --package)") }
+        if options.scheme != nil { refused.append("--scheme (SwiftPM has no schemes)") }
+        if let destination = options.destination, destination != "platform=macOS" || onLinux { refused.append("--destination (the tests run on this machine)") }
+        if options.packageCache != nil { refused.append("--package-cache (not yet with --runner swiftpm)") }
+        guard !refused.isEmpty else { return nil }
+        return "with \(runnerSource(options)), init does not take \(refused.joined(separator: ", "))\(onLinux && options.runner == nil ? "; on Linux there is no xcodebuild" : "")"
     }
 
     /// A booted iPhone simulator, or nil (then a message says how to boot one).
@@ -824,8 +909,9 @@ public enum ProjectSetup {
     /// One trial run of the tool on the sample.
     static func trial(_ options: Options, facts: Facts, files: [String], extra: [String], work: URL, label: String) -> Trial {
         let report = work.appendingPathComponent("\(label).json")
-        var arguments = [options.executable, "run", "--root", options.root.path, "--\(facts.container.kind)", facts.container.path,
-                         "--scheme", facts.scheme, "--destination", facts.destination, "--max-mutants", String(options.sample),
+        var arguments = [options.executable, "run", "--root", options.root.path, "--\(facts.container.kind)", facts.container.path]
+        arguments += facts.runner == .swiftpm ? ["--runner", TestRunner.swiftpm.rawValue] : ["--scheme", facts.scheme, "--destination", facts.destination]
+        arguments += ["--max-mutants", String(options.sample),
                          "--no-caffeinate", "--work-dir", work.appendingPathComponent("work-\(label)").path, "--config", work.appendingPathComponent("config.json").path,
                          "--reporter", "json", "--json-output", report.path]
         for test in facts.testsToRun { arguments += ["--only-testing", test] }
@@ -910,11 +996,11 @@ public enum ProjectSetup {
     }
 
     /// The measured times so far, one line each: what was measured on this Mac, apart from the estimate.
-    static func timingLines(discovery: Double?, prepare: Double? = nil, build: Double?, buildInCopy: Bool = false, trials: [(name: String, trial: Trial)]) -> [String] {
+    static func timingLines(discovery: Double?, prepare: Double? = nil, build: Double?, buildInCopy: Bool = false, trials: [(name: String, trial: Trial)], packageOnly: Bool = false) -> [String] {
         func seconds(_ value: Double) -> String { value < 10 ? String(format: "%.1f s", value) : String(format: "%.0f s", value) }
         var lines: [String] = []
         if let prepare { lines.append("copy and --prepare command for the discovery build: \(seconds(prepare))") }
-        if let discovery { lines.append("finding the project, the scheme and the destination: \(seconds(discovery))") }
+        if let discovery { lines.append("\(packageOnly ? "finding the package" : "finding the project, the scheme and the destination"): \(seconds(discovery))") }
         if let build { lines.append("discovery build (build-for-testing \(buildInCopy ? "in a copy, with --prepare" : "in the checkout")): \(seconds(build))") }
         for (name, trial) in trials {
             guard let wall = trial.wallSeconds else { continue }
@@ -1002,6 +1088,18 @@ public enum ProjectSetup {
     /// --force writes), 2 the project could not be tried.
     public static func perform(_ options: Options, say: (String) -> Void) throws -> Int32 {
         let started = Date()
+        let runner = runner(options)
+        #if os(macOS)
+        let onLinux = false
+        #else
+        let onLinux = true
+        #endif
+        if runner == .xcodebuild, onLinux {
+            throw Failure(phase: "discovery", "--runner xcodebuild needs Xcode, which Linux does not have; on Linux init sets up a Swift package with SwiftPM (leave out --runner)")
+        }
+        if runner == .swiftpm, let refusal = swiftPMRefusal(options, onLinux: onLinux) {
+            throw Failure(phase: "discovery", refusal)
+        }
         if let workDir = options.workDir,
            let refusal = WorkDirectoryGuard.refusal(directory: resolved(workDir, options), root: options.root, copyRoot: nil,
                                                     ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: options.root) }) {
@@ -1049,7 +1147,8 @@ public enum ProjectSetup {
         let discoveryCopy = work.appendingPathComponent("discovery")
         defer { try? FileManager.default.removeItem(at: discoveryCopy) }
         var layout: RunLayout?
-        if let command = options.prepare {
+        // SwiftPM has no discovery build: the trials run the command in their own copies
+        if runner == .xcodebuild, let command = options.prepare {
             say("running the --prepare command in a copy of the project...")
             let prepareStarted = Date()
             do {
@@ -1066,8 +1165,8 @@ public enum ProjectSetup {
                 discovery.package = options.package.map { inCopy($0, layout: layout) }
             }
         }
-        var container = try container(discovery)
-        let scheme = try scheme(discovery, container: container, rootName: options.root.lastPathComponent)
+        var container = try container(discovery, runner: runner)
+        let scheme = runner == .swiftpm ? "" : try scheme(discovery, container: container, rootName: options.root.lastPathComponent)
         if layout != nil { buildContainer = container }
         // The file names the container as given (or as found, relative to the root)
         if let workspace = options.workspace, container.kind == "workspace" { container.path = workspace }
@@ -1087,6 +1186,8 @@ public enum ProjectSetup {
             }
         }
         var facts = Facts(container: container, scheme: scheme, destination: destination ?? "platform=macOS", isSimulator: isSimulator)
+        facts.runner = runner
+        facts.onLinux = onLinux
         facts.defaultBranch = defaultBranch(root: options.root)
         facts.buildArguments = options.buildArguments
         facts.prepare = options.prepare
@@ -1115,23 +1216,28 @@ public enum ProjectSetup {
         var buildSeconds: Double?
         var trials: [(name: String, trial: Trial)] = []
         func sayTimings() {
-            let lines = timingLines(discovery: discoverySeconds, prepare: prepareSeconds, build: buildSeconds, buildInCopy: options.prepare != nil, trials: trials)
+            let lines = timingLines(discovery: discoverySeconds, prepare: prepareSeconds, build: buildSeconds, buildInCopy: options.prepare != nil, trials: trials, packageOnly: runner == .swiftpm)
             guard !lines.isEmpty else { return }
-            say("time measured on this Mac:")
+            say("time measured on this \(onLinux ? "machine" : "Mac"):")
             for line in lines { say("  " + line) }
         }
         do {
-            say("building for testing (\(container.kind) \(container.path), scheme \(scheme), destination \(facts.destination))...")
-            let buildStarted = Date()
-            do {
-                defer { buildSeconds = Date().timeIntervalSince(buildStarted) }
-                // The copy is not needed after this build (the trials make their own)
-                defer { try? FileManager.default.removeItem(at: discoveryCopy) }
-                try inspectBuild(options, facts: &facts, root: discovery.root, container: buildContainer ?? facts.container,
-                                 derivedData: work.appendingPathComponent("DerivedData"), log: work.appendingPathComponent("build.log"))
+            // With SwiftPM the first trial's build is the discovery: SwiftPM has no test plans, schemes or test hosts to read
+            if runner == .swiftpm {
+                say("SwiftPM builds and tests the package \(container.path) (--runner swiftpm)\(onLinux ? ", the only runner on Linux" : "")")
+            } else {
+                say("building for testing (\(container.kind) \(container.path), scheme \(scheme), destination \(facts.destination))...")
+                let buildStarted = Date()
+                do {
+                    defer { buildSeconds = Date().timeIntervalSince(buildStarted) }
+                    // The copy is not needed after this build (the trials make their own)
+                    defer { try? FileManager.default.removeItem(at: discoveryCopy) }
+                    try inspectBuild(options, facts: &facts, root: discovery.root, container: buildContainer ?? facts.container,
+                                     derivedData: work.appendingPathComponent("DerivedData"), log: work.appendingPathComponent("build.log"))
+                }
+                if let problem = testSelectionProblem(facts) { throw Failure(phase: "discovery", problem) }
+                say("unit-test targets: \(facts.unitTargets.joined(separator: ", "))\(facts.uiTargets.isEmpty ? "" : "; UI test targets left out: \(facts.uiTargets.joined(separator: ", "))")\(facts.configurations.count > 1 ? "; test-plan configurations: \(facts.configurations.joined(separator: ", "))" : "")")
             }
-            if let problem = testSelectionProblem(facts) { throw Failure(phase: "discovery", problem) }
-            say("unit-test targets: \(facts.unitTargets.joined(separator: ", "))\(facts.uiTargets.isEmpty ? "" : "; UI test targets left out: \(facts.uiTargets.joined(separator: ", "))")\(facts.configurations.count > 1 ? "; test-plan configurations: \(facts.configurations.joined(separator: ", "))" : "")")
 
             // The trials run on a simulator of their own (putting the keychain back must not touch the user's), with
             // the privacy settings of the user's simulator for the app, as the worker simulators of a run get them
@@ -1162,15 +1268,21 @@ public enum ProjectSetup {
                        plain.secondsPerMutant.map { String(format: ", %.1f s each", $0) } ?? ""))
             var fastOptions = ["--select-tests", "reach", "--shared-process"]
             if facts.isSimulator && facts.appHosted { fastOptions += ["--confirm-kills", "restore"] }
-            say("trial 2: the same mutants with \(fastOptions.joined(separator: " "))...")
-            let fast = trial(options, facts: trialFacts, files: sample.files, extra: fastOptions, work: work, label: "fast")
-            trials.append(("trial 2 (\(fastOptions.joined(separator: " ")))", fast))
-            if fast.exitCode != 0 && fast.exitCode != 3 {
+            var fast: Trial?
+            if onLinux {
+                say("no trial 2: shared processes and --select-tests reach are not available on Linux")
+            } else {
+                say("trial 2: the same mutants with \(fastOptions.joined(separator: " "))...")
+                let measured = trial(options, facts: trialFacts, files: sample.files, extra: fastOptions, work: work, label: "fast")
+                trials.append(("trial 2 (\(fastOptions.joined(separator: " ")))", measured))
+                fast = measured
+            }
+            if let fast, fast.exitCode != 0 && fast.exitCode != 3 {
                 // Not a reason to stop (one process per mutant is written), but what the run said is shown and its logs kept
                 let path = work.appendingPathComponent("fast.log").path
                 keepTrialLogs = true
                 say("  trial 2 did not complete (exit code \(fast.exitCode)), so the faster modes are not used. \(fast.stopped.map { "The run said:\n    " + $0.replacingOccurrences(of: "\n", with: "\n    ") + "\n  " } ?? "")Its output: \(path) (kept until the next init)")
-            } else {
+            } else if let fast {
                 say(fast.secondsPerMutant.map { String(format: "  %.1f s per mutant (without the runs without mutants at the start of shared processes, %.0f s)", $0, fast.startupSeconds) } ?? "  no time per mutant")
             }
 

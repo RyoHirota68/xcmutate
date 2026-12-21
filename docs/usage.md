@@ -91,6 +91,7 @@ profiles:
 |---|---|---|
 | `workspace / project / package` | [`--workspace / --project / --package`](#options) | string |
 | `scheme` | [`--scheme`](#options) | string |
+| `runner` | [`--runner`](#running-the-tests-with-swift-test) | `xcodebuild`, `swiftpm` |
 | `destination` | [`--destination`](#options) | string or list of strings |
 | `testPlan` | [`--test-plan`](#options) | string |
 | `onlyTesting / skipTesting` | [`--only-testing / --skip-testing`](#--only-testing) | string or list |
@@ -539,7 +540,10 @@ xcmutate init --destination 'platform=iOS Simulator,name=iPhone 17 Pro' --scheme
 xcmutate init --yes --dry-run                   # print the file; take defaults instead of stopping at open choices
 xcmutate init --path Sources/Cart               # take the sample of the trials from the files below Sources/Cart
 xcmutate init --skip-testing AppTests/FlakyTests   # leave out tests that fail without mutants (written into `run`)
+xcmutate init --runner swiftpm                  # a package, built and tested with SwiftPM (the default on Linux)
 ```
+
+With `--runner swiftpm`, and on Linux, where it is the only runner, `init` sets up a Swift package that is built and tested with SwiftPM ([Running the tests with swift test](#running-the-tests-with-swift-test)). It takes the `Package.swift` at the top of the repository, or the directory given with `--package`, and refuses `--workspace`, `--project`, `--scheme`, `--package-cache` and, on Linux, `--destination`. There is no scheme to find and no build in the checkout (step 2): the build of the first trial is the first build. The file gets `runner: swiftpm` and neither a scheme nor a destination, and no `writeImpactMap`, since `--select-tests impact` does not work with SwiftPM yet. On Linux there is no second trial, because shared processes and `--select-tests reach` are not available there: the file gets `sharedProcess: false`, the profiles have no `selectTests`, and every mutant runs all tests. `--only-testing` and `--skip-testing` go to the trials and into `run` as with `xcodebuild`; their target names are not checked first, since there is no build to read the targets from.
 
 1. It finds the workspace, project or package at the top of the repository and its scheme (with several schemes it stops and lists them, unless `--yes` takes the one named after the project), the default branch, and the cores and memory of the Mac.
 2. It builds for testing and reads the `.xctestrun` file: the unit-test targets (UI test targets are left out with `onlyTesting`, unless `--only-testing` was given or `--skip-testing` names every UI test target), the test-plan configurations (with several, the first is chosen with `onlyTestConfiguration`), whether the tests are hosted by an app, whether they run in random order.

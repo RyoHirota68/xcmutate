@@ -67,7 +67,7 @@ brew install RyoHirota68/tap/xcmutate
 
 ### Set up a project with init
 
-`xcmutate init` tries the project and writes the options for later runs into a config file. For an app, boot a simulator first and leave it running; for a Swift package, run `xcmutate init` alone in the package directory. Add `--scheme <name>` when the project has more than one scheme.
+`xcmutate init` tries the project and writes the options for later runs into a config file. For an app, boot a simulator first and leave it running; for a Swift package, run `xcmutate init` alone in the package directory (on Linux it tests the package with SwiftPM). Add `--scheme <name>` when the project has more than one scheme.
 
 ```bash
 xcrun simctl boot "iPhone 17 Pro"    # a simulator from xcrun simctl list devices available

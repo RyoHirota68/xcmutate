@@ -1803,6 +1803,8 @@ struct InitCommand: ParsableCommand {
     var scheme: String?
     @Option(help: "Destination (default: macOS for a package, the booted iOS simulator for a project).")
     var destination: String?
+    @Option(help: "What builds and runs the tests, as with run: xcodebuild (the default on macOS), or swiftpm for a Swift package (the default on Linux, which has no xcodebuild). With swiftpm, init tries `run --runner swiftpm` and writes `runner: swiftpm`; on Linux it makes no trial of shared processes or --select-tests reach, which Linux does not have.")
+    var runner: TestRunner?
     @Option(help: "Config file to write (default: <root>/\(MutatorConfig.defaultName)). A path ending in .json is written as JSON, with the reasons under `_why`.")
     var config: String?
     @Argument(help: "Swift files (relative to the current directory) that the trials mutate: the sample is taken from them. Default: the files below --path, or below the current directory when it is inside the repository, else the whole repository.")
@@ -1864,6 +1866,7 @@ struct InitCommand: ParsableCommand {
         options.package = package
         options.scheme = scheme
         options.destination = destination
+        options.runner = runner
         options.dryRun = dryRun
         options.yes = yes
         options.force = force

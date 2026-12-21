@@ -69,7 +69,7 @@ brew install RyoHirota68/tap/xcmutate
 
 ### init でプロジェクトを設定する
 
-`xcmutate init` はプロジェクトを試し、以降の実行で使うオプションを設定ファイルに書きます。アプリの場合は、先にシミュレータを起動して、起動したままにしておきます。Swift パッケージの場合は、パッケージのディレクトリで `xcmutate init` だけを実行します。スキームが複数あるプロジェクトでは `--scheme <名前>` を付けます。
+`xcmutate init` はプロジェクトを試し、以降の実行で使うオプションを設定ファイルに書きます。アプリの場合は、先にシミュレータを起動して、起動したままにしておきます。Swift パッケージの場合は、パッケージのディレクトリで `xcmutate init` だけを実行します（Linux では SwiftPM でパッケージをテストします）。スキームが複数あるプロジェクトでは `--scheme <名前>` を付けます。
 
 ```bash
 xcrun simctl boot "iPhone 17 Pro"    # シミュレータは xcrun simctl list devices available で分かる
