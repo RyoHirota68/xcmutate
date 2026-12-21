@@ -43,17 +43,19 @@ struct BitwiseOperatorTests {
         #expect(changes(source).isEmpty)
     }
 
-    @Test func doesNotShiftByZero() {
+    @Test func doesNotShiftByZeroOrMutateConstants() {
         let source = """
         struct Style: OptionSet {
             let rawValue: Int
             static let bold = Style(rawValue: 1 << 0)
             static let italic = Style(rawValue: 1 << 1)
-            static let wide = Style(rawValue: 1 << 0x0)
+            static let all = Style(rawValue: (1 << 2 | 1 << 3) & ~0)
+            static func shifted(_ flags: Int) -> Style { Style(rawValue: flags << 0x0 | flags << 1) }
         }
+        func describe() -> String { "\\(1 << 1 | 1 << 2)" }
 
         """
-        #expect(changes(source) == ["bitwise << -> >>"])
+        #expect(changes(source) == ["bitwise | -> &", "bitwise << -> >>"])
     }
 
     @Test func compoundAssignmentsAreReplacedAsStatements() {

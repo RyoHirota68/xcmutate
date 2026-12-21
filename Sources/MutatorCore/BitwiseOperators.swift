@@ -21,9 +21,12 @@ final class BitwiseOperatorCollector: SyntaxVisitor {
     override func visit(_ node: InfixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
         guard let token = node.operator.as(BinaryOperatorExprSyntax.self)?.operator else { return .visitChildren }
         let point = token.trimmedByteRange
-        // A shift by a literal zero leaves the value as it is in either direction (`1 << 0` in an option set)
+        // A shift by a literal zero leaves the value as it is in either direction (`flags << 0`)
         let shiftsByZero = token.text.contains("<") || token.text.contains(">") ? Self.isZero(node.rightOperand) : false
-        if options.operators.contains(.bitwise), let replacement = Self.binaryReplacements[token.text], !shiftsByZero {
+        // A constant made of number literals only (`1 << 3` in an option set), as for `arithmetic`: in a place
+        // without a context type the nested switches make the type checker give up (`"\(1 << 1 | 1 << 2)"`)
+        let isConstant = Self.isNumberLiteralsOnly(node.leftOperand) && Self.isNumberLiteralsOnly(node.rightOperand)
+        if options.operators.contains(.bitwise), let replacement = Self.binaryReplacements[token.text], !shiftsByZero, !isConstant {
             candidates.append(Candidate(
                 op: .bitwise, node: Syntax(node), region: node.trimmedByteRange, point: point,
                 edits: [Edit(range: point, text: replacement)], original: token.text, replacement: replacement))
@@ -38,15 +41,24 @@ final class BitwiseOperatorCollector: SyntaxVisitor {
         return .visitChildren
     }
 
-    // `~x` → `x`
+    // `~x` → `x`, but not `~0`
     override func visit(_ node: PrefixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
-        if options.operators.contains(.bitwise), node.operator.text == "~" {
+        if options.operators.contains(.bitwise), node.operator.text == "~", !Self.isNumberLiteralsOnly(node.expression) {
             let point = node.operator.trimmedByteRange
             candidates.append(Candidate(
                 op: .bitwise, node: Syntax(node), region: node.trimmedByteRange, point: point,
                 edits: [Edit(range: point, text: "")], original: "~", replacement: ""))
         }
         return .visitChildren
+    }
+
+    static func isNumberLiteralsOnly(_ expr: ExprSyntax) -> Bool {
+        expr.tokens(viewMode: .sourceAccurate).allSatisfy { token in
+            switch token.tokenKind {
+            case .integerLiteral, .binaryOperator, .leftParen, .rightParen, .prefixOperator: true
+            default: false
+            }
+        }
     }
 
     static func isZero(_ expr: ExprSyntax) -> Bool {
