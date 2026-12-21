@@ -102,6 +102,8 @@ jobs:
           name: xcmutate
           path: .build/debug/xcmutate
           if-no-files-found: error
+          # A re-run of all jobs uploads it again under the same name
+          overwrite: true
           # "Re-run failed jobs" does not run this job again: the fixture jobs of a later re-run still need the build
           retention-days: 7
 
@@ -154,6 +156,8 @@ jobs:
             .build/regression/*.json
             .build/regression/*.log
           if-no-files-found: ignore
+          # A re-run of the failed jobs uploads them again under the same name
+          overwrite: true
           retention-days: 14
 
   regressions:
