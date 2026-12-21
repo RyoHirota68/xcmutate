@@ -268,17 +268,26 @@ enum SharedProcess {
     /// | app | simulator | `simctl launch --console --terminate-running-process <udid> <bundle id>`, the driver library inserted |
     /// | app | macOS | the app's executable, the driver library inserted |
     ///
-    /// The process gets the environment and the arguments that the `.xctestrun` file holds for the unit. It does not
+    /// The process gets the environment that `xcodebuild` gives a test process, not the tool's own: from the tool's
+    /// environment only the variables in `variablesTestsInherit` (with the developer tools first in `PATH`, as
+    /// `xcodebuild` puts them) and those whose name starts with `TEST_RUNNER_`, without that prefix. On a simulator,
+    /// `simctl` hands on only what the tool names. Then the environment and the arguments that the `.xctestrun`
+    /// file holds for the unit. A variable such as `CI` that the tool's environment has and `xcodebuild` does not hand
+    /// on would let a test behave differently from the baseline (skip itself, for example). It does not
     /// get a test session of Xcode, so the first process started this way in a run is a control: the tests must pass
     /// in it, as many as in the baseline (`MutantExecutor`).
     struct DirectLaunch: Equatable {
         var arguments: [String]
         var environment: [String: String]
+        /// False on macOS: the host gets `environment` alone. `simctl` needs the tool's environment, and hands the
+        /// simulator's process only the variables named for it.
+        var inheritsEnvironment = true
         /// Bundle identifier to terminate on the simulator when the process cannot be stopped by its process ID.
         var simulatorApp: (udid: String, bundleIdentifier: String)?
 
         static func == (a: DirectLaunch, b: DirectLaunch) -> Bool {
-            a.arguments == b.arguments && a.environment == b.environment && a.simulatorApp?.udid == b.simulatorApp?.udid
+            a.arguments == b.arguments && a.environment == b.environment && a.inheritsEnvironment == b.inheritsEnvironment
+                && a.simulatorApp?.udid == b.simulatorApp?.udid
                 && a.simulatorApp?.bundleIdentifier == b.simulatorApp?.bundleIdentifier
         }
     }
@@ -415,13 +424,14 @@ enum SharedProcess {
     /// The command that starts the test host of `unit` with the driver, or the reason why the tool cannot start it.
     /// - Parameter session: environment of the driver and the helper (session directory, shared region, active mutant).
     /// - Parameter fileExists: whether a file exists; asked for the libraries that `__SIMRUNTIMEROOT__` names.
+    /// - Parameter caller: the tool's environment, of which a test process gets what `xcodebuild` would give it.
     static func directLaunch(unit: Target, driver: Driver, simulatorUDID: String?, placeholders: Placeholders,
-                             session: [String: String],
+                             session: [String: String], caller: [String: String] = ProcessInfo.processInfo.environment,
                              fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Result<DirectLaunch, Unavailable> {
         if !driver.isMacOS, simulatorUDID == nil {
             return .failure(Unavailable("the destination does not name a simulator by id"))
         }
-        var environment: [String: String] = [:]
+        var environment = testEnvironment(caller: caller, developerDirectory: placeholders.developerDirectory, isMacOS: driver.isMacOS)
         let simulator = driver.isMacOS ? nil : simulatorUDID
         for (key, value) in unit.environment {
             let expanded = placeholders.expand(value, host: unit.hostPath, simulatorUDID: simulator)
@@ -487,7 +497,28 @@ enum SharedProcess {
             // `simctl` hands the variables with this prefix to the process it starts
             environment = Dictionary(uniqueKeysWithValues: environment.map { ("SIMCTL_CHILD_" + $0.key, $0.value) })
         }
-        return .success(DirectLaunch(arguments: command, environment: environment, simulatorApp: simulatorApp))
+        return .success(DirectLaunch(arguments: command, environment: environment, inheritsEnvironment: !driver.isMacOS, simulatorApp: simulatorApp))
+    }
+
+    /// The variables of the tool's environment that `xcodebuild` hands to a test process on macOS (seen with Xcode 26
+    /// and 27). It hands on no other variable of its caller, apart from those named `TEST_RUNNER_<name>`.
+    static let variablesTestsInherit = ["HOME", "PATH", "SHELL", "TMPDIR", "USER", "__CF_USER_TEXT_ENCODING"]
+
+    /// What a test process gets from the tool's environment under `xcodebuild`: on macOS `variablesTestsInherit`, with
+    /// `<developer directory>/usr/bin` first in `PATH`; everywhere `TEST_RUNNER_<name>` as `<name>`.
+    static func testEnvironment(caller: [String: String], developerDirectory: String, isMacOS: Bool) -> [String: String] {
+        var environment: [String: String] = [:]
+        if isMacOS {
+            for name in variablesTestsInherit { environment[name] = caller[name] }
+            if !developerDirectory.isEmpty {
+                environment["PATH"] = developerDirectory + "/usr/bin" + (caller["PATH"].map { ":" + $0 } ?? "")
+            }
+        }
+        let prefix = "TEST_RUNNER_"
+        for (name, value) in caller where name.hasPrefix(prefix) && name.count > prefix.count {
+            environment[String(name.dropFirst(prefix.count))] = value
+        }
+        return environment
     }
 
     /// Writes a copy of the `.xctestrun` file that runs only the driver, in the test host of `target`.
@@ -1335,6 +1366,7 @@ enum SharedProcess {
 
         var arguments: [String]
         var processEnvironment: [String: String] = [:]
+        var inheritsEnvironment = true
         var simulatorApp: (udid: String, bundleIdentifier: String)?
         switch launcher {
         case .xcodebuild:
@@ -1353,6 +1385,7 @@ enum SharedProcess {
             case let .success(launch):
                 arguments = launch.arguments
                 processEnvironment = launch.environment
+                inheritsEnvironment = launch.inheritsEnvironment
                 simulatorApp = launch.simulatorApp
             }
         }
@@ -1363,7 +1396,8 @@ enum SharedProcess {
             try? launchDescription(arguments: arguments, environment: processEnvironment, unit: unit.target).write(to: launchRecord, atomically: true, encoding: .utf8)
         }
         let launchStarted = Date()
-        let process = try Subprocess.spawn(arguments, environment: processEnvironment, logPath: log.path)
+        let process = try Subprocess.spawn(arguments, environment: processEnvironment, logPath: log.path,
+                                           inheritsEnvironment: inheritsEnvironment)
         let start = Date()
         var offset: UInt64 = 0
         var buffer = Data()

@@ -160,7 +160,12 @@ run InlinableBodies one-process-per-mutant InlinableBodies
 run InlinableBodies shared-process InlinableBodies --shared-process
 run InlinableBodies optimized InlinableBodies --build-arg=SWIFT_OPTIMIZATION_LEVEL=-O
 
-for fixture in StateLeak SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies; do
+# A test process that the tool starts itself gets the environment that xcodebuild gives a test, not the tool's own:
+# with CI set, a test that skips itself on CI runs under xcodebuild and must run in a shared process too
+CI=true run ToolEnvironment one-process-per-mutant ToolEnvironment
+CI=true run ToolEnvironment shared-process ToolEnvironment --shared-process
+
+for fixture in StateLeak SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment; do
   if [ -z "$ONLY" ] || [ "$ONLY" = "$fixture" ]; then "$BIN" clean --work-dir "$OUT/work-$fixture" >/dev/null 2>&1 || true; fi
 done
 if [ "$failures" -gt 0 ]; then

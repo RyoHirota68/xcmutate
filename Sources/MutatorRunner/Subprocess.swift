@@ -258,7 +258,9 @@ enum Subprocess {
         return try body(&attributes)
     }
 
-    private static func start(_ arguments: [String], cwd: String?, environment: [String: String], logPath: String) throws -> pid_t {
+    /// - Parameter inheritsEnvironment: false: the process gets `environment` alone, not this process's environment as well.
+    private static func start(_ arguments: [String], cwd: String?, environment: [String: String], logPath: String,
+                              inheritsEnvironment: Bool = true) throws -> pid_t {
         var fileActions = newSpawnFileActions()
         posix_spawn_file_actions_init(&fileActions)
         defer { posix_spawn_file_actions_destroy(&fileActions) }
@@ -267,7 +269,7 @@ enum Subprocess {
         posix_spawn_file_actions_adddup2(&fileActions, 1, 2)
         if let cwd { posix_spawn_file_actions_addchdir_np(&fileActions, cwd) }
 
-        var env = ProcessInfo.processInfo.environment
+        var env = inheritsEnvironment ? ProcessInfo.processInfo.environment : [:]
         for (key, value) in environment { env[key] = value }
         let argv = arguments.map { strdup($0) } + [nil]
         let envp = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -414,8 +416,9 @@ enum Subprocess {
     }
 
     /// Starts a child process in its own process group and returns without waiting. The caller polls `RunningProcess`.
-    static func spawn(_ arguments: [String], cwd: String? = nil, environment: [String: String] = [:], logPath: String) throws -> RunningProcess {
-        RunningProcess(pid: try start(arguments, cwd: cwd, environment: environment, logPath: logPath))
+    static func spawn(_ arguments: [String], cwd: String? = nil, environment: [String: String] = [:], logPath: String,
+                      inheritsEnvironment: Bool = true) throws -> RunningProcess {
+        RunningProcess(pid: try start(arguments, cwd: cwd, environment: environment, logPath: logPath, inheritsEnvironment: inheritsEnvironment))
     }
 
     /// Returns the output as a string (for short commands).
