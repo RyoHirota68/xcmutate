@@ -12,9 +12,14 @@ set -uo pipefail
 # A run without a --shared-process option decides by itself whether to use shared processes (auto, the default). This
 # check expects one test process per mutant unless its arguments ask for shared processes or --launch-directly.
 one_process_unless_asked() { local a; for a in "$@"; do case "$a" in --shared-process*|--launch-directly) return 0 ;; esac; done; printf '%s\n' --shared-process off; }
+# XCMUTATE_BIN as an absolute path, taken before the cd below: the runs start it from the fixtures' directories
+BIN="${XCMUTATE_BIN:-}"
+if [ -n "$BIN" ]; then
+  [ -f "$BIN" ] && [ -x "$BIN" ] || { echo "XCMUTATE_BIN: $BIN is not an executable file"; exit 1; }
+  BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
+fi
 cd "$(dirname "$0")/.."
 REPO="$PWD"
-BIN="${XCMUTATE_BIN:-}"
 OUT="$REPO/.build/regression"
 ONLY="${1:-}"
 
