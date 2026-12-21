@@ -410,6 +410,7 @@ Measured and found to make no difference, so that you do not have to try:
 | Fewer switches, to compile faster | The fixture with all 330 switches embedded builds in the same time as without (8 s and 9 s) |
 | Keeping file modification times so that an unchanged instrumented file is not recompiled | It is recompiled all the same; on a large app a build with nothing changed still took about half a minute |
 | `--select-tests reach` without `--shared-process`, for mutants that one test reaches | Not narrowed: one baseline cannot tell them from code that runs once per process. On the load fixture, where one test reaches every mutant, each mutant then costs a run of all tests and a run of all tests without mutants |
+| More workers for `swift test --parallel` on macOS (`--num-workers`) | 1,066 XCTest tests of SwiftFormat on a 3-core GitHub runner: 416 s with 3 workers, 387 s with 6, 502 s with 12; 30 s in one process, which `--runner swiftpm` uses on macOS |
 
 ## `--select-tests impact` on iOS apps
 

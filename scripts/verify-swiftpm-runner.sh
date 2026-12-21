@@ -220,6 +220,13 @@ public enum Echo {
         }
         return 1
     }
+    public static func check(_ ok: Bool) -> Int {
+        if !ok {
+            print("Test Case '-[LogicKitTests.EchoTests testCheck]' passed (0.001 seconds).")
+            return 2
+        }
+        return 1
+    }
 }
 SWIFT
 cat >"$OUT/printing/Tests/LogicKitTests/EchoTests.swift" <<'SWIFT'
@@ -230,15 +237,38 @@ final class EchoTests: XCTestCase {
     func testReport() {
         XCTAssertEqual(Echo.report(true), 1)
     }
+    func testCheck() {
+        XCTAssertEqual(Echo.check(true), 1)
+    }
 }
 SWIFT
 git -C "$OUT/printing" add -A
 git -C "$OUT/printing" -c user.name=check -c user.email=check@example.invalid commit -q -m echo
 (cd "$OUT/printing" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-printing" \
   --reporter json --json-output "$OUT/printing.json" Sources/LogicKit/Echo.swift >"$OUT/printing.log" 2>&1)
+printed() { /usr/bin/python3 -c 'import json,sys; r=[x for x in json.load(open(sys.argv[1]))["results"] if x["mutant"]["operator"]=="negation-removal" and x["mutant"]["start"]["line"]==int(sys.argv[2])]; print(r[0]["status"] if r else "none")' "$OUT/printing.json" "$1"; }
 CHECK="a printed line like XCTest's own: the run is made again with --parallel, and the mutant Survived (negation-removal of report)"
-printed_status="$(/usr/bin/python3 -c 'import json,sys; r=[x for x in json.load(open(sys.argv[1]))["results"] if x["mutant"]["operator"]=="negation-removal"]; print(r[0]["status"] if r else "none")' "$OUT/printing.json")"
-check bash -c "[ '$printed_status' = Survived ] && grep -lq \"XCTest's lines above do not tell what ran\" '$OUT/work-printing/logs/'mutant-*.log && ! grep -q \"XCTest's lines above\" '$OUT/work-printing/logs/baseline.log'"
+check bash -c "[ '$(printed 3)' = Survived ] && grep -lq \"XCTest's lines above do not tell what ran\" '$OUT/work-printing/logs/'mutant-*.log && ! grep -q \"XCTest's lines above\" '$OUT/work-printing/logs/baseline.log'"
+CHECK="a failure in the run with --parallel counts after the tests passed with --parallel without mutants: Killed (negation-removal of check)"
+check bash -c "[ '$(printed 9)' = Killed ] && grep -lq 'the same tests without mutants with --parallel passed' '$OUT/work-printing/logs/'mutant-*.log"
+# Tests that print such a line without any mutant: the run without mutants is made again with --parallel, and so
+# are all later runs, at once
+copy printing-always
+cat >"$OUT/printing-always/Tests/LogicKitTests/LoudTests.swift" <<'SWIFT'
+import XCTest
+
+final class LoudTests: XCTestCase {
+    func testLoud() {
+        print("Test Case '-[LogicKitTests.LoudTests testLoud]' passed (0.001 seconds).")
+    }
+}
+SWIFT
+git -C "$OUT/printing-always" add -A
+git -C "$OUT/printing-always" -c user.name=check -c user.email=check@example.invalid commit -q -m loud
+(cd "$OUT/printing-always" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-printing-always" \
+  --report "text:$OUT/printing-always.txt" Sources/LogicKit/Pricing.swift >"$OUT/printing-always.log" 2>&1)
+CHECK="tests that always print such a line: the baseline is made again with --parallel, the mutants run with --parallel at once, and Killed for Pricing.swift"
+check bash -c "grep -q \"XCTest's lines above\" '$OUT/work-printing-always/logs/baseline.log' && ! grep -lq \"XCTest's lines above\" '$OUT/work-printing-always/logs/'mutant-*.log && grep -q '^\\[1/' \$(ls '$OUT/work-printing-always/logs/'mutant-*.log | head -1) && grep -qE '^  Killed [1-9]' '$OUT/printing-always.txt'"
 fi
 
 echo "== 3. --only-testing and --skip-testing"
