@@ -73,7 +73,8 @@ jobs:
 
   build:
     needs: fixtures
-    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'macos-latest' }}
+    # Skipped (nothing to run): a Linux runner, so that the job does not wait for a Mac
+    runs-on: ${{ needs.fixtures.outputs.run == 'true' && (inputs.runner || vars.CI_RUNNER || 'macos-latest') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - name: Not needed
@@ -107,7 +108,8 @@ jobs:
   fixture:
     needs: [fixtures, build]
     name: regression (${{ matrix.fixture }})
-    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'macos-latest' }}
+    # Skipped (nothing to run): a Linux runner, so that the job does not wait for a Mac
+    runs-on: ${{ needs.fixtures.outputs.run == 'true' && (inputs.runner || vars.CI_RUNNER || 'macos-latest') || 'ubuntu-latest' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
