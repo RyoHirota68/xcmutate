@@ -385,6 +385,15 @@ struct InitAndTimingTests {
         #expect(ProjectSetup.testSelectionProblem(named)?.hasPrefix("--skip-testing FileMiddlewareTests: the scheme App has no test target FileMiddlewareTests. The first part names the test target: AppTests, CoreTests, AppUITests") == true)
         named.skipTesting = ["AppTests/CartTests", "AppUITests"]
         #expect(ProjectSetup.testSelectionProblem(named) == nil)
+        // The targets the trials run, from which init reads whether the tests are app-hosted or in random order
+        #expect(named.selectedUnitTargets == ["AppTests", "CoreTests"])
+        var only = named
+        only.onlyTesting = ["CoreTests/ParserTests"]
+        only.skipTesting = []
+        #expect(only.selectedUnitTargets == ["CoreTests"])
+        only.onlyTesting = []
+        only.skipTesting = ["AppTests"]
+        #expect(only.selectedUnitTargets == ["CoreTests"])
         named.onlyTesting = ["AppUITests/LoginTests"]
         #expect(ProjectSetup.testSelectionProblem(named)?.contains("AppUITests is a UI test target") == true)
         named.onlyTesting = ["CoreTests"]

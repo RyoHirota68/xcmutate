@@ -98,6 +98,14 @@ public enum ProjectSetup {
         public var onlyTesting: [String] = []
         public var skipTesting: [String] = []
 
+        /// The unit-test targets that the trials run: those that `--only-testing` names (all without it), less those
+        /// that `--skip-testing` leaves out whole.
+        public var selectedUnitTargets: [String] {
+            func target(_ test: String) -> String { String(test.split(separator: "/", maxSplits: 1).first ?? "") }
+            let named = onlyTesting.isEmpty ? unitTargets : unitTargets.filter { unit in onlyTesting.contains { target($0) == unit } }
+            return named.filter { !skipTesting.contains($0) }
+        }
+
         /// The tests that the trials and later runs take: those given to init, else the unit-test targets when the
         /// scheme also has UI test targets (not supported) that `--skip-testing` does not all leave out, else all of
         /// them.
@@ -653,7 +661,13 @@ public enum ProjectSetup {
             var entries: [[String: Any]] = []
             for configuration in plist["TestConfigurations"] as? [[String: Any]] ?? [] { entries += configuration["TestTargets"] as? [[String: Any]] ?? [] }
             for (key, value) in plist where !key.hasPrefix("__") { if let entry = value as? [String: Any] { entries.append(entry) } }
-            let units = entries.filter { $0["IsUITestBundle"] as? Bool != true }
+            // Only the targets that the trials run: those that --only-testing and --skip-testing leave
+            let selected = Set(facts.selectedUnitTargets)
+            let units = entries.filter { entry in
+                guard entry["IsUITestBundle"] as? Bool != true else { return false }
+                let name = (entry["BlueprintName"] as? String) ?? (entry["ProductModuleName"] as? String) ?? ""
+                return selected.contains(name)
+            }
             facts.appHosted = units.contains { $0["IsAppHostedTestBundle"] as? Bool == true || ($0["TestHostPath"] as? String)?.hasSuffix(".app") == true }
             facts.randomOrder = units.contains { ($0["TestExecutionOrdering"] as? String)?.lowercased() == "random" }
         }
@@ -673,8 +687,7 @@ public enum ProjectSetup {
         if let ui = facts.onlyTesting.first(where: { facts.uiTargets.contains(target($0)) }) {
             return "--only-testing \(ui): \(target(ui)) is a UI test target, and UI tests are not supported. Name a unit-test target: \(facts.unitTargets.joined(separator: ", "))"
         }
-        let left = facts.onlyTesting.isEmpty ? facts.unitTargets : facts.unitTargets.filter { unit in facts.onlyTesting.contains { target($0) == unit } }
-        if left.allSatisfy({ facts.skipTesting.contains($0) }) {
+        if facts.selectedUnitTargets.isEmpty {
             return "--skip-testing leaves no unit-test target to run (\(facts.unitTargets.joined(separator: ", ")))"
         }
         return nil
