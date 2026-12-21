@@ -6,6 +6,10 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Added
+
+- Each release archive gets a build provenance attestation from the `Release` workflow (`actions/attest`), starting with the release after 0.21.0. `gh attestation verify <archive> --repo RyoHirota68/xcmutate --source-ref refs/tags/v<version>` shows that an archive was built by that workflow in its run on the tag, which a `.sha256` file beside it cannot show. Only the job that attests can sign, not the one that builds. The workflow checks every attestation that way before it publishes, and checks that a changed archive is refused ([install.md](docs/install.md#where-an-archive-was-built)).
+
 ## [0.21.0] - 2026-12-21
 
 ### Changed

@@ -94,6 +94,17 @@ The executable is signed ad hoc. It is not signed with a Developer ID and is not
 
 You can make the same archive yourself from a clone: `scripts/make-release.sh` builds it, checks it and prints its SHA-256.
 
+### Where an archive was built
+
+A `.sha256` file shows that a download is complete, not where it came from: it is published beside the archive, by the same hands. Releases after 0.21.0 also carry a build provenance attestation for each archive (the macOS archive and every Linux archive), signed by the run of the `Release` workflow that built it. With the [GitHub CLI](https://cli.github.com):
+
+```bash
+gh attestation verify "xcmutate-$VERSION-macos-universal.tar.gz" --repo RyoHirota68/xcmutate \
+  --signer-workflow RyoHirota68/xcmutate/.github/workflows/release.yml --source-ref "refs/tags/v$VERSION"
+```
+
+It passes only for the exact bytes that the workflow built in its run on the tag `v$VERSION`, and fails for an archive that differs by one byte. Keep `--source-ref`: without it, the command also accepts an archive of a trial run of the workflow on a branch. The same command checks a Linux archive. Releases up to 0.21.0 have no attestation, and the command finds none for them.
+
 ## Mint
 
 [Mint](https://github.com/yonaskolb/Mint) builds a Swift package's executable from a git reference, so it needs no release archive:
