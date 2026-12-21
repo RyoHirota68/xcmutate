@@ -100,7 +100,8 @@ jobs:
           name: xcmutate
           path: .build/debug/xcmutate
           if-no-files-found: error
-          retention-days: 1
+          # "Re-run failed jobs" does not run this job again: the fixture jobs of a later re-run still need the build
+          retention-days: 7
 
   fixture:
     needs: [fixtures, build]
