@@ -388,7 +388,7 @@ struct SwiftPMConsoleTests {
     """
 
     @Test func everyTestThatEndsOnceIsRead() {
-        guard case .complete(let cases) = SwiftPMResults.readConsole(Self.macOS(Self.twoPassed)) else { Issue.record("not complete"); return }
+        guard case .complete(let cases, _) = SwiftPMResults.readConsole(Self.macOS(Self.twoPassed)) else { Issue.record("not complete"); return }
         #expect(cases.map(\.identifier) == ["ATests/test1Pass()", "ATests/test2Pass()"])
         #expect(cases.allSatisfy { $0.failure == nil && !$0.skipped })
         // A failure with its message line, and Swift Testing's lines after XCTest's
@@ -399,7 +399,7 @@ struct SwiftPMConsoleTests {
         Tests/ProbeTests/ATests.swift:5: error: -[ProbeTests.ATests test2Fail] : XCTAssertEqual failed: ("1") is not equal to ("2") - probe failure
         Test Case '-[ProbeTests.ATests test2Fail]' failed (0.861 seconds).
         """, failures: 1) + "\n\u{25C7} Test run started.\n\u{2714} Test run with 2 tests in 0 suites passed after 0.001 seconds.\n"
-        guard case .complete(let read) = SwiftPMResults.readConsole(failed) else { Issue.record("not complete"); return }
+        guard case .complete(let read, _) = SwiftPMResults.readConsole(failed) else { Issue.record("not complete"); return }
         #expect(read.map { $0.failure != nil } == [false, true])
         // Linux writes the names without the module, and the time after "started"
         let linux = """
@@ -415,7 +415,7 @@ struct SwiftPMConsoleTests {
         Test Suite 'All tests' passed at 2026-12-21 01:47:01.088
         \t Executed 1 test, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
         """
-        guard case .complete(let onLinux) = SwiftPMResults.readConsole(linux) else { Issue.record("not complete"); return }
+        guard case .complete(let onLinux, _) = SwiftPMResults.readConsole(linux) else { Issue.record("not complete"); return }
         #expect(onLinux.map(\.identifier) == ["ATests/test1Pass()"])
         // A skipped test, counted among the executed ones
         let skipped = Self.macOS("""
@@ -423,10 +423,36 @@ struct SwiftPMConsoleTests {
         Tests/ProbeTests/ATests.swift:23: -[ProbeTests.ATests testSkip] : Test skipped - probe skip
         Test Case '-[ProbeTests.ATests testSkip]' skipped (0.001 seconds).
         """, executed: 1, skipped: 1)
-        guard case .complete(let skip) = SwiftPMResults.readConsole(skipped) else { Issue.record("not complete"); return }
+        guard case .complete(let skip, _) = SwiftPMResults.readConsole(skipped) else { Issue.record("not complete"); return }
         #expect(skip.map(\.skipped) == [true])
         // No XCTest line: the filter selected no XCTest test
-        #expect(SwiftPMResults.readConsole("\u{25C7} Test run started.\n\u{2714} Test run with 1 test in 0 suites passed after 0.001 seconds.\n") == .complete([]))
+        #expect(SwiftPMResults.readConsole("\u{25C7} Test run started.\n\u{2714} Test run with 1 test in 0 suites passed after 0.001 seconds.\n") == .complete([], outside: []))
+    }
+
+    @Test func aFailureOutsideTheTestsIsTheirSuites() throws {
+        // A failure in the class's setUp(): the suite fails, none of its tests does (Swift 6.4.2, macOS)
+        let log = """
+        Test Suite 'Selected tests' started at 2026-12-21 12:15:54.328.
+        Test Suite 'ProbeTests.xctest' started at 2026-12-21 12:15:54.328.
+        Test Suite 'DTests' started at 2026-12-21 12:15:54.328.
+        Tests/ProbeTests/ATests.swift:26: error: DTests : failed - probe class setUp
+        Test Case '-[ProbeTests.DTests testD1]' started.
+        Test Case '-[ProbeTests.DTests testD1]' passed (0.000 seconds).
+        Test Case '-[ProbeTests.DTests testD2]' started.
+        Test Case '-[ProbeTests.DTests testD2]' passed (0.000 seconds).
+        Test Suite 'DTests' failed at 2026-12-21 12:15:54.329.
+        \t Executed 2 tests, with 1 failure (0 unexpected) in 0.000 (0.001) seconds
+        Test Suite 'ProbeTests.xctest' failed at 2026-12-21 12:15:54.329.
+        \t Executed 2 tests, with 1 failure (0 unexpected) in 0.001 (0.001) seconds
+        Test Suite 'Selected tests' failed at 2026-12-21 12:15:54.329.
+        \t Executed 2 tests, with 1 failure (0 unexpected) in 0.001 (0.002) seconds
+        """
+        let reading = SwiftPMResults.readConsole(log)
+        guard case .complete(let cases, let outside) = reading else { Issue.record("not complete"); return }
+        #expect(cases.count == 2 && outside == ["DTests"])
+        let summary = try #require(SwiftPMResults.summary(console: reading, testing: URL(fileURLWithPath: "/nonexistent/t.xml"), log: log))
+        #expect(summary.failedTests == 1 && summary.totalTestCount == 2)
+        #expect(summary.failures.first?.test == "DTests" && summary.failures.first?.message == "outside its tests: failed - probe class setUp")
     }
 
     @Test func linesThatATestPrintsLikeXCTestsOwnMakeTheRunUnreadable() {
@@ -459,7 +485,8 @@ struct SwiftPMConsoleTests {
         """)))
         // Counts that do not match the tests read
         #expect(unreadable(Self.macOS(Self.twoPassed, executed: 3)))
-        #expect(unreadable(Self.macOS(Self.twoPassed, failures: 1)))
+        // A suite that passed with failures counted
+        #expect(unreadable(Self.macOS(Self.twoPassed).replacingOccurrences(of: "with 0 failures", with: "with 1 failure")))
     }
 
     @Test func aProcessThatEndsInTheMiddleIsACrashOnlyWithASignal() {

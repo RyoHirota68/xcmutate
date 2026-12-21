@@ -295,7 +295,8 @@ struct Xcode {
                                                run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
         let firstText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
         let separated = firstText + (firstText.isEmpty || firstText.hasSuffix("\n") ? "" : "\n")
-        guard !withMutant else {
+        // Only the first run without mutants (the baseline) decides the mode: the limits of the later runs come from it
+        guard !withMutant, state.firstRunWithoutMutants() else {
             try? (separated + "\(Self.unreadableNote) (\(reason)); no verdict without them\n").write(to: log, atomically: true, encoding: .utf8)
             return first
         }
@@ -384,11 +385,12 @@ struct Xcode {
             let first = try run(commands.first, log: log)
             guard !first.timedOut, !InterruptState.isInterrupted else { return first }
             let reading = SwiftPMResults.readConsole((try? String(contentsOf: log, encoding: .utf8)) ?? "")
+            let withMutant = variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) }
             if case .unreadable(let reason) = reading {
-                let withMutant = variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) }
                 return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first, reason: reason, timeoutOfRun: timeoutOfRun,
                                                          withMutant: withMutant, variables: variables, state: state, run: runParts)
             }
+            if !withMutant { _ = state.firstRunWithoutMutants() }
             let logText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
             if let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText) {
                 try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
@@ -607,13 +609,15 @@ enum RunnerErrorPatterns {
     }
 }
 
-/// What the runs of one work directory have learnt about XCTest's lines (`--runner swiftpm` on macOS): whether a run
-/// without mutants printed lines that could not be read. Then every later run uses `--parallel` at once.
+/// What the runs of one work directory have learnt about XCTest's lines (`--runner swiftpm` on macOS): whether the
+/// first run without mutants (the baseline) printed lines that could not be read. Then every later run uses
+/// `--parallel` at once.
 final class SwiftPMLineState: @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var states: [String: SwiftPMLineState] = [:]
     private let lock = NSLock()
     private var _parallelOnly = false
+    private var _withoutMutantsSeen = false
 
     static func of(_ derivedData: URL) -> SwiftPMLineState {
         lock.lock(); defer { lock.unlock() }
@@ -621,6 +625,13 @@ final class SwiftPMLineState: @unchecked Sendable {
         let state = SwiftPMLineState()
         states[derivedData.standardizedFileURL.path] = state
         return state
+    }
+
+    /// True for the first run without mutants of the work directory, false after it.
+    func firstRunWithoutMutants() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        defer { _withoutMutantsSeen = true }
+        return !_withoutMutantsSeen
     }
 
     var parallelOnly: Bool {
