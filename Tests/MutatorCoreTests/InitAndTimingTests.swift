@@ -376,9 +376,12 @@ struct InitAndTimingTests {
         #expect(facts.testsToRun == ["AppTests/CartTests"])
         recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
         #expect(recommendation.run["onlyTesting"] as? [String] == ["AppTests/CartTests"] && recommendation.reasons.contains { $0.hasPrefix("onlyTesting: given to init") })
+        // run refuses selectTests "impact" with onlyTesting: the comment of the pr profile does not offer it alone
+        #expect(recommendation.reasons.contains { $0.contains("is refused with onlyTesting in `run`: to use it, leave tests out with skipTesting instead") })
         // Without them, nothing is written
         let plain = ProjectSetup.recommend(facts: Self.facts(), plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
         #expect(plain.run["onlyTesting"] == nil && plain.run["skipTesting"] == nil)
+        #expect(!plain.reasons.contains { $0.contains("is refused with onlyTesting") } && plain.reasons.contains { $0.contains("makes the selection smaller; see docs/usage.md") })
         try withTemporaryDirectory { directory in
             let file = directory.appendingPathComponent("config.json")
             try #"{"run": {"onlyTesting": ["AppTests"], "skipTesting": ["AppTests/XCTUnwrapTests"]}}"#.write(to: file, atomically: true, encoding: .utf8)

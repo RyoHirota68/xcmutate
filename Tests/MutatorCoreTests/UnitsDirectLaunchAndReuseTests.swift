@@ -266,6 +266,15 @@ struct UnitsAndDirectLaunchTests {
             return
         }
         #expect(dyld.description.hasPrefix("TEST_RUNNER_DYLD_INSERT_LIBRARIES is set"))
+        // Under --runner swiftpm the baseline ran under swift test, which hands the tests its whole environment as it
+        // is: the process inherits the tool's, and TEST_RUNNER_<name> keeps its prefix (CI must reach it there too)
+        let swiftpm = try SharedProcess.directLaunch(unit: both, driver: Self.macDriver, simulatorUDID: nil, placeholders: Self.placeholders,
+                                                     session: ["XCMUTATE_SESSION": "/s/1"],
+                                                     caller: caller.merging(["TEST_RUNNER_DYLD_INSERT_LIBRARIES": "/l.dylib"]) { $1 },
+                                                     baselineBySwiftTest: true).get()
+        #expect(swiftpm.inheritsEnvironment)
+        #expect(swiftpm.environment["MODE"] == "scheme" && swiftpm.environment["HOME"] == nil && swiftpm.environment["PATH"] == nil)
+        #expect(swiftpm.environment["XCMUTATE_SESSION"] == "/s/1")
         // On a simulator simctl hands on only the variables named for the process, so simctl itself keeps the tool's
         unit.hostPath = "__PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/xctest"
         let onSimulator = try SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: "UDID",

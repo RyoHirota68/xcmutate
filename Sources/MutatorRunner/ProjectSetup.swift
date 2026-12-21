@@ -233,7 +233,11 @@ public enum ProjectSetup {
             }
         }
         var pr: [String: Any] = ["selectTests": "reach"]
-        var prWhy: [String: String] = ["selectTests": "each mutant runs the suites that reached it, and a survivor is rechecked against all tests (\"impact\" with the nightly map makes the selection smaller; see docs/usage.md)"]
+        // `run` refuses selectTests "impact" with onlyTesting, which `run` here holds then
+        let impactHint = facts.testsToRun.isEmpty
+            ? "\"impact\" with the nightly map makes the selection smaller; see docs/usage.md"
+            : "\"impact\" with the nightly map makes the selection smaller, but it chooses the tests itself and is refused with onlyTesting in `run`: to use it, leave tests out with skipTesting instead; see docs/usage.md"
+        var prWhy: [String: String] = ["selectTests": "each mutant runs the suites that reached it, and a survivor is rechecked against all tests (\(impactHint))"]
         var nightly: [String: Any] = ["selectTests": "reach", "writeImpactMap": facts.impactMap.path, "timeLimit": "3h"]
         var nightlyWhy: [String: String] = [
             "selectTests": "as for pull requests",
