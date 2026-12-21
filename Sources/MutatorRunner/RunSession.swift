@@ -760,8 +760,12 @@ public final class RunSession {
                 .map { ShellWord.command($0) }.joined(separator: " && ")
             var message = "the run without mutants did not end within \(Self.formatDuration(config.baselineTimeout)), the limit of the baseline"
                 + (reached.map { "; \($0)" } ?? "") + ". Command (with the tool's environment variables): \(commands)"
-            if runXcode.options.runner == .swiftpm {
-                message += ". With --runner swiftpm, XCTest runs with --parallel, which starts a process for every test: a large XCTest suite can take many times as long as a plain `swift test`. Narrow the tests with --only-testing"
+            let rerun = (try? String(contentsOf: baselineLog, encoding: .utf8))?.contains(Xcode.parallelRerunNote) ?? false
+            if runXcode.options.runner == .swiftpm, config.selectTestsByReach || rerun || !Xcode.readsXCTestLines {
+                message += ". XCTest ran with --parallel"
+                    + (config.selectTestsByReach ? " (--select-tests reach records one test at a time)"
+                        : rerun ? " (its lines in one process could not be read, see the log)" : "")
+                    + ", which starts a process for every test: a large XCTest suite can take many times as long as a plain `swift test`. Narrow the tests with --only-testing"
             }
             throw RunError.stage("baseline", message, log: baselineLog.path)
         }

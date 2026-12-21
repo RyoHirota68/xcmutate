@@ -358,3 +358,145 @@ struct SwiftPMUnjudgedExitTests {
         #expect(killed.detail?.contains("printed last") == false)
     }
 }
+
+/// `--runner swiftpm` without `--parallel`: XCTest's lines in the log of one process, as `swift test` wrote them with
+/// Swift 6.4.2 on macOS and Swift 6.3.3 on Linux (a probe package; dates shortened).
+@Suite("--runner swiftpm: XCTest's lines in one process")
+struct SwiftPMConsoleTests {
+    static func macOS(_ body: String, failures: Int = 0, executed: Int = 2, skipped: Int = 0) -> String {
+        let counts = "\t Executed \(executed) test\(executed == 1 ? "" : "s"), with \(skipped > 0 ? "\(skipped) test\(skipped == 1 ? "" : "s") skipped and " : "")\(failures) failure\(failures == 1 ? "" : "s") (0 unexpected) in 0.001 (0.002) seconds"
+        let result = failures > 0 ? "failed" : "passed"
+        return """
+        Test Suite 'All tests' started at 2026-12-21 10:19:05.741.
+        Test Suite 'ProbeTests.xctest' started at 2026-12-21 10:19:05.741.
+        Test Suite 'ATests' started at 2026-12-21 10:19:05.742.
+        \(body)
+        Test Suite 'ATests' \(result) at 2026-12-21 10:19:05.744.
+        \(counts)
+        Test Suite 'ProbeTests.xctest' \(result) at 2026-12-21 10:19:05.744.
+        \(counts)
+        Test Suite 'All tests' \(result) at 2026-12-21 10:19:05.744.
+        \(counts)
+        """
+    }
+
+    static let twoPassed = """
+    Test Case '-[ProbeTests.ATests test1Pass]' started.
+    Test Case '-[ProbeTests.ATests test1Pass]' passed (0.000 seconds).
+    Test Case '-[ProbeTests.ATests test2Pass]' started.
+    Test Case '-[ProbeTests.ATests test2Pass]' passed (0.000 seconds).
+    """
+
+    @Test func everyTestThatEndsOnceIsRead() {
+        guard case .complete(let cases) = SwiftPMResults.readConsole(Self.macOS(Self.twoPassed)) else { Issue.record("not complete"); return }
+        #expect(cases.map(\.identifier) == ["ATests/test1Pass()", "ATests/test2Pass()"])
+        #expect(cases.allSatisfy { $0.failure == nil && !$0.skipped })
+        // A failure with its message line, and Swift Testing's lines after XCTest's
+        let failed = Self.macOS("""
+        Test Case '-[ProbeTests.ATests test1Pass]' started.
+        Test Case '-[ProbeTests.ATests test1Pass]' passed (0.000 seconds).
+        Test Case '-[ProbeTests.ATests test2Fail]' started.
+        Tests/ProbeTests/ATests.swift:5: error: -[ProbeTests.ATests test2Fail] : XCTAssertEqual failed: ("1") is not equal to ("2") - probe failure
+        Test Case '-[ProbeTests.ATests test2Fail]' failed (0.861 seconds).
+        """, failures: 1) + "\n\u{25C7} Test run started.\n\u{2714} Test run with 2 tests in 0 suites passed after 0.001 seconds.\n"
+        guard case .complete(let read) = SwiftPMResults.readConsole(failed) else { Issue.record("not complete"); return }
+        #expect(read.map { $0.failure != nil } == [false, true])
+        // Linux writes the names without the module, and the time after "started"
+        let linux = """
+        Test Suite 'All tests' started at 2026-12-21 01:47:01.086
+        Test Suite 'ProbePackageTests.xctest' started at 2026-12-21 01:47:01.087
+        Test Suite 'ATests' started at 2026-12-21 01:47:01.087
+        Test Case 'ATests.test1Pass' started at 2026-12-21 01:47:01.087
+        Test Case 'ATests.test1Pass' passed (0.0 seconds)
+        Test Suite 'ATests' passed at 2026-12-21 01:47:01.088
+        \t Executed 1 test, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+        Test Suite 'ProbePackageTests.xctest' passed at 2026-12-21 01:47:01.088
+        \t Executed 1 test, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+        Test Suite 'All tests' passed at 2026-12-21 01:47:01.088
+        \t Executed 1 test, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+        """
+        guard case .complete(let onLinux) = SwiftPMResults.readConsole(linux) else { Issue.record("not complete"); return }
+        #expect(onLinux.map(\.identifier) == ["ATests/test1Pass()"])
+        // A skipped test, counted among the executed ones
+        let skipped = Self.macOS("""
+        Test Case '-[ProbeTests.ATests testSkip]' started.
+        Tests/ProbeTests/ATests.swift:23: -[ProbeTests.ATests testSkip] : Test skipped - probe skip
+        Test Case '-[ProbeTests.ATests testSkip]' skipped (0.001 seconds).
+        """, executed: 1, skipped: 1)
+        guard case .complete(let skip) = SwiftPMResults.readConsole(skipped) else { Issue.record("not complete"); return }
+        #expect(skip.map(\.skipped) == [true])
+        // No XCTest line: the filter selected no XCTest test
+        #expect(SwiftPMResults.readConsole("\u{25C7} Test run started.\n\u{2714} Test run with 1 test in 0 suites passed after 0.001 seconds.\n") == .complete([]))
+    }
+
+    @Test func linesThatATestPrintsLikeXCTestsOwnMakeTheRunUnreadable() {
+        func unreadable(_ log: String) -> Bool { if case .unreadable = SwiftPMResults.readConsole(log) { true } else { false } }
+        // Another test's end, written to standard error while a test runs (macOS: in place)
+        #expect(unreadable(Self.macOS("""
+        Test Case '-[ProbeTests.ATests test1Pass]' started.
+        Test Case '-[ProbeTests.ATests test2Pass]' failed (0.001 seconds).
+        Test Case '-[ProbeTests.ATests test1Pass]' passed (0.000 seconds).
+        Test Case '-[ProbeTests.ATests test2Pass]' started.
+        Test Case '-[ProbeTests.ATests test2Pass]' passed (0.000 seconds).
+        """)))
+        // Its own end, followed by XCTest's
+        #expect(unreadable(Self.macOS("""
+        Test Case '-[ProbeTests.ATests test1Pass]' started.
+        Test Case '-[ProbeTests.ATests test1Pass]' failed (0.001 seconds).
+        Test Case '-[ProbeTests.ATests test1Pass]' passed (0.000 seconds).
+        Test Case '-[ProbeTests.ATests test2Pass]' started.
+        Test Case '-[ProbeTests.ATests test2Pass]' passed (0.000 seconds).
+        """, failures: 0)))
+        // Printed to standard output and written when the process ended (macOS: after the last suite)
+        #expect(unreadable(Self.macOS(Self.twoPassed) + "\nTest Case '-[ProbeTests.ATests test1Pass]' failed (0.001 seconds).\n"))
+        // A line of counts that follows no suite
+        #expect(unreadable(Self.macOS("""
+        Test Case '-[ProbeTests.ATests test1Pass]' started.
+        Executed 3 tests, with 1 failure (0 unexpected) in 0.1 (0.1) seconds
+        Test Case '-[ProbeTests.ATests test1Pass]' passed (0.000 seconds).
+        Test Case '-[ProbeTests.ATests test2Pass]' started.
+        Test Case '-[ProbeTests.ATests test2Pass]' passed (0.000 seconds).
+        """)))
+        // Counts that do not match the tests read
+        #expect(unreadable(Self.macOS(Self.twoPassed, executed: 3)))
+        #expect(unreadable(Self.macOS(Self.twoPassed, failures: 1)))
+    }
+
+    @Test func aProcessThatEndsInTheMiddleIsACrashOnlyWithASignal() {
+        let cut = """
+        Test Suite 'All tests' started at 2026-12-21 10:19:05.741.
+        Test Suite 'ProbeTests.xctest' started at 2026-12-21 10:19:05.741.
+        Test Suite 'ATests' started at 2026-12-21 10:19:05.742.
+        Test Case '-[ProbeTests.ATests test1Pass]' started.
+        Test Case '-[ProbeTests.ATests test1Pass]' passed (0.000 seconds).
+        Test Case '-[ProbeTests.ATests test5Crash]' started.
+        """
+        let signal = "error: Process '/usr/bin/xctest /tmp/p/.build/out/Products/Debug/ProbeTests.xctest' exited with unexpected signal code 5\nProbeTests/ATests.swift:14: Fatal error: probe crash\n"
+        guard case .crashed(let before, let open) = SwiftPMResults.readConsole(cut + "\n" + signal) else { Issue.record("not a crash"); return }
+        #expect(before.map(\.identifier) == ["ATests/test1Pass()"])
+        #expect(open?.identifier == "ATests/test5Crash()")
+        // The same lines without a signal: a test that called exit(0) or exit(1). Not read as passed or failed
+        if case .unreadable(let reason) = SwiftPMResults.readConsole(cut) {
+            #expect(reason.contains("ATests/test5Crash() was running"))
+        } else {
+            Issue.record("read")
+        }
+        // Swift Testing's crash is not XCTest's
+        let testing = "error: Process '/usr/bin/swiftpm-testing-helper --test-bundle-path /tmp/p/ProbeTests.xctest --testing-library swift-testing' exited with unexpected signal code 5\n"
+        if case .crashed = SwiftPMResults.readConsole(cut + "\n" + testing) { Issue.record("read as a crash of XCTest") }
+    }
+
+    @Test func theSummaryOfACrashNamesTheTestThatWasRunning() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-console-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let reading = SwiftPMResults.ConsoleReading.crashed([SwiftPMResults.Case(classname: "ProbeTests.ATests", name: "test1Pass", failure: nil, skipped: false)],
+                                                            open: SwiftPMResults.Case(classname: "ProbeTests.ATests", name: "test5Crash", failure: nil, skipped: false))
+        let log = "error: Process '/usr/bin/xctest /tmp/ProbeTests.xctest' exited with unexpected signal code 5\n"
+        let summary = try #require(SwiftPMResults.summary(console: reading, testing: dir.appendingPathComponent("tests-swift-testing.xml"), log: log))
+        #expect(summary.failures.map(\.test) == ["ATests/test5Crash()"])
+        #expect(summary.failures.first?.message.hasPrefix("crashed") == true)
+        #expect(summary.totalTestCount == 2 && summary.passedTests == 1)
+        #expect(SwiftPMResults.summary(console: .unreadable("x"), testing: dir.appendingPathComponent("t.xml"), log: "") == nil)
+    }
+}

@@ -243,15 +243,42 @@ struct Xcode {
             + options.skipTesting.flatMap { ["--skip", Self.swiftTestPattern(for: $0)] }
         let base = ["swift", "test", "--skip-build", "--scratch-path", scratchPath.path]
         func command(_ arguments: [String]) -> [String] { base + arguments + filters + options.extraTestArguments }
-        guard traced else { return (command(["--parallel", "--xunit-output", resultBundle.appendingPathComponent("tests.xml").path]), nil) }
+        guard traced else {
+            return (command((Self.readsXCTestLines ? [] : ["--parallel"]) + ["--xunit-output", resultBundle.appendingPathComponent("tests.xml").path]), nil)
+        }
         return (command(["--parallel", "--num-workers", "1", "--disable-swift-testing", "--xunit-output", resultBundle.appendingPathComponent("xctest.xml").path]),
                 command(["--no-parallel", "--disable-xctest", "--xunit-output", resultBundle.appendingPathComponent("swift-testing.xml").path]))
+    }
+
+    /// Whether a run of `swift test` runs XCTest in one process and reads its lines (macOS), rather than one process
+    /// per test with `--parallel` (Linux). On macOS each test process is started through `xctest` and takes long to
+    /// start: 1,066 tests of SwiftFormat took 30 s in one process and 416 s with `--parallel` on a 3-core runner. On
+    /// Linux the test processes start fast and run side by side: 517 tests of swift-argument-parser took 11 to 12 s in
+    /// one process and 3 to 4 s with `--parallel` on a 4-core runner.
+    static var readsXCTestLines: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// The start of the line that a log gets when XCTest's lines could not be read and the tests ran again with `--parallel`.
+    static let parallelRerunNote = "xcmutate: XCTest's lines above do not tell what ran"
+
+    /// The `swift test` command that runs XCTest with `--parallel`, one process per test, so that SwiftPM writes its
+    /// result file: for a run whose XCTest lines cannot be read (`SwiftPMResults.ConsoleReading.unreadable`).
+    private func swiftTestParallelArguments(resultBundle: URL) -> [String] {
+        let filters = options.onlyTesting.flatMap { ["--filter", Self.swiftTestPattern(for: $0)] }
+            + options.skipTesting.flatMap { ["--skip", Self.swiftTestPattern(for: $0)] }
+        return ["swift", "test", "--skip-build", "--scratch-path", scratchPath.path, "--parallel", "--xunit-output",
+                resultBundle.appendingPathComponent("parallel").appendingPathComponent("tests.xml").path] + filters + options.extraTestArguments
     }
 
     /// `swift test` with the switches of one run. The variables that `xcodebuild` passes on without their prefix
     /// `TEST_RUNNER_` are set as they are: `swift test` passes its environment to the test processes. The results are
     /// written as a summary into the result directory, where `TestSummary.load` reads them. Without the log watch of
-    /// `xcodebuild` runs (XCTest under `--parallel` writes no lines per test), only the limit of the whole run applies.
+    /// `xcodebuild` runs, only the limit of the whole run applies.
     private func swiftTest(environment: [String: String], resultBundle: URL, log: URL, timeout: TimeInterval?) throws -> ProcessOutcome {
         try FileManager.default.createDirectory(at: resultBundle, withIntermediateDirectories: true)
         var variables: [String: String] = [:]
@@ -291,6 +318,46 @@ struct Xcode {
             let text = [xctestLog, testingLog].compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
             try? text.write(to: log, atomically: true, encoding: .utf8)
             outcome = combined
+        } else if Self.readsXCTestLines {
+            // XCTest runs in one process, and its lines in the log give the result of each test. Swift Testing follows
+            // in a process of its own and writes its result file. When XCTest's lines cannot be read (a test printed
+            // lines like them, the process ended in the middle without a signal), the tests run again as before this
+            // reading existed, with --parallel, whose result files then decide
+            xctest = resultBundle.appendingPathComponent("tests.xml")
+            testing = SwiftPMResults.swiftTestingFile(for: xctest)
+            let first = try run(commands.first, log: log)
+            var reading: SwiftPMResults.ConsoleReading?
+            if !first.timedOut, !InterruptState.isInterrupted {
+                reading = SwiftPMResults.readConsole((try? String(contentsOf: log, encoding: .utf8)) ?? "")
+            }
+            if case .unreadable(let reason) = reading {
+                let parallel = resultBundle.appendingPathComponent("parallel")
+                try FileManager.default.createDirectory(at: parallel, withIntermediateDirectories: true)
+                let parallelLog = log.deletingPathExtension().appendingPathExtension("parallel.log")
+                var second = try run(swiftTestParallelArguments(resultBundle: resultBundle), log: parallelLog)
+                let firstText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+                let secondText = (try? String(contentsOf: parallelLog, encoding: .utf8)) ?? ""
+                let note = "\(Self.parallelRerunNote) (\(reason)); the tests run again with --parallel, whose result files decide\n"
+                try? (firstText + (firstText.hasSuffix("\n") ? "" : "\n") + note + secondText).write(to: log, atomically: true, encoding: .utf8)
+                second.duration += first.duration
+                outcome = second
+                let parallelXCTest = parallel.appendingPathComponent("tests.xml")
+                if !outcome.timedOut {
+                    let logText = secondText
+                    if let summary = SwiftPMResults.summary(xctest: parallelXCTest, testing: SwiftPMResults.swiftTestingFile(for: parallelXCTest), log: logText) {
+                        try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+                    }
+                }
+                return outcome
+            }
+            outcome = first
+            if let reading, !outcome.timedOut {
+                let logText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+                if let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText) {
+                    try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+                }
+            }
+            return outcome
         } else {
             xctest = resultBundle.appendingPathComponent("tests.xml")
             testing = SwiftPMResults.swiftTestingFile(for: xctest)

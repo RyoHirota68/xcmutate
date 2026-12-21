@@ -9,6 +9,8 @@
 #    does not compile (CompileError, removed by one rebuild), assertions that fail (Killed, with the assertion's
 #    message), survivors, and a library that ends the test process with exit(1) and no failed test (RunnerError,
 #    whose detail names swift test and says what the process printed last).
+# 2b. On macOS, where XCTest's lines give the results: a test that prints a line like XCTest's own makes the run
+#    unreadable, and the run with --parallel that follows decides (Survived, not Killed).
 #
 # 3. LogicKit with --only-testing (one suite) and with --skip-testing (that suite), with both runners: the same
 #    verdicts, and the counts of tests that the baseline ran.
@@ -204,6 +206,41 @@ if [[ -n "${LINUX:-}" ]]; then
 fi
 
 if [[ -z "${LINUX:-}" ]]; then
+if [[ -z "${LINUX:-}" ]]; then
+# On macOS XCTest runs in one process and its lines give the results. A line that a test prints like XCTest's own
+# (here a failure of the running test, followed by XCTest's own line that it passed) makes the run unreadable: the
+# tests run again with --parallel, whose result file decides. Read as they stand, the lines would say Killed
+echo "== 2b. A test that prints a line like XCTest's own"
+copy printing
+cat >"$OUT/printing/Sources/LogicKit/Echo.swift" <<'SWIFT'
+public enum Echo {
+    public static func report(_ ok: Bool) -> Int {
+        if !ok {
+            print("Test Case '-[LogicKitTests.EchoTests testReport]' failed (0.001 seconds).")
+        }
+        return 1
+    }
+}
+SWIFT
+cat >"$OUT/printing/Tests/LogicKitTests/EchoTests.swift" <<'SWIFT'
+import LogicKit
+import XCTest
+
+final class EchoTests: XCTestCase {
+    func testReport() {
+        XCTAssertEqual(Echo.report(true), 1)
+    }
+}
+SWIFT
+git -C "$OUT/printing" add -A
+git -C "$OUT/printing" -c user.name=check -c user.email=check@example.invalid commit -q -m echo
+(cd "$OUT/printing" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-printing" \
+  --reporter json --json-output "$OUT/printing.json" Sources/LogicKit/Echo.swift >"$OUT/printing.log" 2>&1)
+CHECK="a printed line like XCTest's own: the run is made again with --parallel, and the mutant Survived (negation-removal of report)"
+printed_status="$(/usr/bin/python3 -c 'import json,sys; r=[x for x in json.load(open(sys.argv[1]))["results"] if x["mutant"]["operator"]=="negation-removal"]; print(r[0]["status"] if r else "none")' "$OUT/printing.json")"
+check bash -c "[ '$printed_status' = Survived ] && grep -lq \"XCTest's lines above do not tell what ran\" '$OUT/work-printing/logs/'mutant-*.log && ! grep -q \"XCTest's lines above\" '$OUT/work-printing/logs/baseline.log'"
+fi
+
 echo "== 3. --only-testing and --skip-testing"
 for option in only skip; do
   (cd "$OUT/same" && "$BIN" run --shared-process off --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
