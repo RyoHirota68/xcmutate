@@ -27,9 +27,20 @@ final class BitwiseOperatorCollector: SyntaxVisitor {
         // without a context type the nested switches make the type checker give up (`"\(1 << 1 | 1 << 2)"`)
         let isConstant = Self.isNumberLiteralsOnly(node.leftOperand) && Self.isNumberLiteralsOnly(node.rightOperand)
         if options.operators.contains(.bitwise), let replacement = Self.binaryReplacements[token.text], !shiftsByZero, !isConstant {
+            var edits = [Edit(range: point, text: replacement)]
+            // `&` and `|` have different precedence, so replacing only the operator changes the shape of the tree
+            // (changing the outer one of `a | b | c` to `&` gives `a | (b & c)`). Wrap the operands in parentheses,
+            // as for `logical-connector`. The shifts share one precedence.
+            if token.text == "&" || token.text == "|" {
+                for operand in [node.leftOperand, node.rightOperand] where CandidateCollector.needsParentheses(operand) {
+                    let range = operand.trimmedByteRange
+                    edits.append(Edit(range: ByteRange(start: range.start, end: range.start), text: "("))
+                    edits.append(Edit(range: ByteRange(start: range.end, end: range.end), text: ")"))
+                }
+            }
             candidates.append(Candidate(
                 op: .bitwise, node: Syntax(node), region: node.trimmedByteRange, point: point,
-                edits: [Edit(range: point, text: replacement)], original: token.text, replacement: replacement))
+                edits: edits, original: token.text, replacement: replacement))
         }
         // A statement of its own, replaced as a statement (as `compound-assignment` is)
         if options.operators.contains(.bitwiseAssignment), let replacement = Self.compoundReplacements[token.text], !shiftsByZero,

@@ -43,6 +43,22 @@ struct BitwiseOperatorTests {
         #expect(changes(source).isEmpty)
     }
 
+    @Test func keepsTheShapeOfTheTree() {
+        // `|` binds less tightly than `&`: the outer `|` of `a | b | c` becomes `(a | b) & c`, not `a | (b & c)`
+        let source = """
+        func f(_ a: UInt8, _ b: UInt8, _ c: UInt8) -> UInt8 { a | b | c }
+        func g(_ a: UInt8, _ b: UInt8, _ c: UInt8) -> UInt8 { a | b & c }
+        func h(_ a: UInt8, _ n: UInt8, _ c: UInt8) -> UInt8 { a << n | c }
+
+        """
+        let result = generate(source, options: options)
+        let expressions = result.mutants.map(\.mutatedExpression)
+        #expect(expressions.contains("(a | b) & c"))
+        #expect(expressions.contains("a & (b & c)"))
+        #expect(expressions.contains("(a << n) & c"))
+        expectValidInstrumentation(process(source, options: options))
+    }
+
     @Test func doesNotShiftByZeroOrMutateConstants() {
         let source = """
         struct Style: OptionSet {
