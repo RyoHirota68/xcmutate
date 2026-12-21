@@ -163,7 +163,7 @@ A candidate at one of these positions is not turned into a mutant. It is kept in
 | `too-many-in-expression` | Beyond the limit per expression (default 12). The diff filter is applied first; within the limit, mutants are picked across operator kinds and from the innermost range outwards |
 | `cannot-flatten` | The mutated version cannot be put on one line (multi-line string literals) |
 | `disabled-by-comment` | A [disable comment](configuration.md#disable-comments) |
-| `excluded-declaration` | Inside a declaration whose name matches [`excludeDeclarations`](configuration.md#xcmutateconfigjson) of the config file |
+| `excluded-declaration` | Inside a declaration whose name matches [`excludeDeclarations`](configuration.md#xcmutateyml) of the config file |
 
 A file with a parse error is not mutated at all. The tool parses every branch of `#if`, so this includes a file that the compiler accepts because the text it cannot read is in a branch that is never compiled (`#if compiler(>=99)`), and a file that uses syntax newer than the swift-syntax version of the tool. Such a file is named on stderr and in every report (warning `skippedFile`), and a gate does not pass while one exists.
 
