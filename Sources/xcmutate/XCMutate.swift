@@ -820,7 +820,7 @@ struct VerdictOptions: ParsableArguments {
 
 /// `run`: the options under the heading "Reports and CI gates" of its help.
 struct ReportOptions: ParsableArguments {
-    @Option(help: "Report format (repeatable): text (the default), json, agent, markdown, html, stryker, sarif, xcode, github, comment. agent, xcode and github print to standard output (text then goes to standard error); the others write a file under <work-dir>/report/ unless --report gives a path.")
+    @Option(help: "Report format (repeatable): text (the default), json, agent, markdown, html, stryker, sarif, codequality, xcode, github, comment. agent, xcode and github print to standard output (text then goes to standard error); the others write a file under <work-dir>/report/ unless --report gives a path.")
     var reporter: [String] = ["text"]
 
     @Option(help: "Write a report to a path, as <format>:<path> (repeatable; '-' is standard output). Example: --report html:out/mutation.html")
@@ -1103,8 +1103,8 @@ struct Run: ParsableCommand {
         }
     }
 
-    static let formats = ["text", "json", "agent", "xcode", "github", "markdown", "html", "stryker", "comment", "sarif"]
-    static let defaultFileNames = ["json": "mutation.json", "markdown": "mutation.md", "html": "mutation.html", "stryker": "mutation-stryker.json", "comment": "mutation-comment.md", "sarif": "mutation.sarif"]
+    static let formats = ["text", "json", "agent", "xcode", "github", "markdown", "html", "stryker", "comment", "sarif", "codequality"]
+    static let defaultFileNames = ["json": "mutation.json", "markdown": "mutation.md", "html": "mutation.html", "stryker": "mutation-stryker.json", "comment": "mutation-comment.md", "sarif": "mutation.sarif", "codequality": "mutation-codequality.json"]
 
     /// Which format goes where. A nil path means standard output (text goes to standard error when another format uses standard output).
     func reportOutputs(workURL: URL, cwd: URL) throws -> [(format: String, path: URL?)] {
@@ -1575,6 +1575,15 @@ extension Run {
                 let workspace = ProcessInfo.processInfo.environment["GITHUB_WORKSPACE"]
                     ?? (try? GitDiff.git(["-C", rootURL.path, "rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
                 data = try SARIFReport(report: runReport, root: rootURL.path, workspace: workspace).json()
+            case "codequality":
+                // Paths from the top of the repository: GitLab's project directory, else the top of the git repository
+                let workspace = ProcessInfo.processInfo.environment["CI_PROJECT_DIR"]
+                    ?? (try? GitDiff.git(["-C", rootURL.path, "rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                let codeQuality = CodeQualityReport(report: runReport, root: rootURL.path, workspace: workspace)
+                if !codeQuality.complete {
+                    warn("the codequality report is of a run that did not examine every mutant it was asked to; GitLab would show the mutants that were not examined as resolved, so do not publish it as artifacts:reports:codequality")
+                }
+                data = try codeQuality.json()
             default: data = Data(XcodeReport.render(runReport).utf8)
             }
             if let path = output.path {
@@ -1667,7 +1676,7 @@ struct Merge: ParsableCommand {
     @Argument(help: "The JSON reports of the shards.")
     var reports: [String]
 
-    @Option(help: "Report format (repeatable): text (the default), json, agent, markdown, html, stryker, sarif, xcode, github, comment. agent, xcode and github print to standard output (text then goes to standard error); the others write a file under ./report/ unless --report gives a path.")
+    @Option(help: "Report format (repeatable): text (the default), json, agent, markdown, html, stryker, sarif, codequality, xcode, github, comment. agent, xcode and github print to standard output (text then goes to standard error); the others write a file under ./report/ unless --report gives a path.")
     var reporter: [String] = ["text"]
 
     @Option(help: "Write a report to a path, as <format>:<path> (repeatable; '-' is standard output).")

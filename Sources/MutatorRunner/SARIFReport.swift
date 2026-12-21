@@ -109,12 +109,10 @@ public struct SARIFReport: Encodable {
     ///     (`GITHUB_WORKSPACE`, or the top of the git repository that holds the root); nil, or one that does not hold
     ///     the root: the root.
     public init(report: RunReport, root: String? = nil, workspace: String?) {
-        let root = URL(fileURLWithPath: root ?? report.root).resolvingSymlinksInPath().path
-        let base = workspace.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }.flatMap { root == $0 || root.hasPrefix($0 + "/") ? $0 : nil } ?? root
+        let paths = RepositoryPaths(root: root ?? report.root, workspace: workspace)
+        let base = paths.base
         func uri(_ file: String) -> String {
-            let absolute = root + "/" + file
-            let relative = absolute.hasPrefix(base + "/") ? String(absolute.dropFirst(base.count + 1)) : file
-            return relative.split(separator: "/", omittingEmptySubsequences: false).map {
+            paths.relative(file).split(separator: "/", omittingEmptySubsequences: false).map {
                 String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? String($0)
             }.joined(separator: "/")
         }
@@ -172,6 +170,11 @@ public struct SARIFReport: Encodable {
             invocations: [Invocation(executionSuccessful: notes.isEmpty, toolExecutionNotifications: notifications)],
             results: results,
             properties: properties)]
+    }
+
+    /// The message of each result, by the stable key of its mutant (for the Code Quality report).
+    var messagesByKey: [String: String] {
+        Dictionary((runs.first?.results ?? []).map { ($0.properties.key, $0.message.text) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Whether the run examined everything it was asked to (`invocations[0].executionSuccessful`).

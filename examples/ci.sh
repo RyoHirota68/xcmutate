@@ -61,6 +61,10 @@ xcrun simctl bootstatus "$UDID" -b >/dev/null || { echo "the simulator $UDID did
 
 if [ -n "${WORKSPACE:-}" ]; then container=(--workspace "$WORKSPACE"); else container=(--project "${PROJECT:?set WORKSPACE or PROJECT}"); fi
 read -r -a gate <<< "${GATE---fail-on-survived}"
+# The report for GitLab's merge request widget, from the release that has it on (a release before it does not know
+# the format, and would stop)
+codequality=()
+if xcmutate run --help 2>/dev/null | grep -w codequality >/dev/null; then codequality=(--report "codequality:$REPORTS/mutation-codequality.json"); fi
 
 # 4. The run. --time-limit keeps it inside the job's limit; the reports are written in any case. The comment report is
 #    what examples/ci-services/post-comment.py posts on the change request
@@ -73,7 +77,7 @@ xcmutate run --since "$BASE" \
   --reporter text \
   --report "json:$REPORTS/mutation.json" --report "markdown:$REPORTS/mutation.md" --report "html:$REPORTS/mutation.html" \
   --report "comment:$REPORTS/mutation-comment.md" \
-  ${gate[@]+"${gate[@]}"}
+  ${codequality[@]+"${codequality[@]}"} ${gate[@]+"${gate[@]}"}
 status=$?
 
 # 5. What the exit code means for the job

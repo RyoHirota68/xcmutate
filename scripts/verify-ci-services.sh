@@ -9,7 +9,8 @@
 #
 # The caller prepares the simulator (boot it first). Everything goes to .build/ci-services-check/. The tool is built
 # from this checkout and put on the PATH, except for the GitLab job, which installs the release in XCMUTATE_VERSION
-# from GitHub as the example does (set XCMUTATE_VERSION=local to use the built tool there too).
+# from GitHub as the example does (set XCMUTATE_VERSION=local to use the built tool there too, which also checks the
+# codequality report when the release has no such format).
 set -uo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 <SIMULATOR-UDID> <checkout of xcmutate-action-test>"; exit 64; }
 UDID="$1"
@@ -134,6 +135,18 @@ check "GitLab: the run took the lines changed since the merge base, not main's l
 import json,sys; r=json.load(open(sys.argv[1])); files={x['mutant']['file'] for x in r['results']}
 sys.exit(0 if r['scope']=='diff' and files=={'App/Cart.swift'} and all(x['status'] in ('Survived','NotReached') for x in r['results']) else 1)" "$GL/mutation-report/mutation.json"
 check "GitLab: the artifacts are in mutation-report/" bash -c "ls '$GL/mutation-report' | sort | tr '\n' ' ' | grep -q 'mutation-comment.md mutation.html mutation.json mutation.md'"
+if [ -e "$GL/mutation-report/mutation-codequality.json" ] || [ "${XCMUTATE_VERSION:-}" = local ]; then
+check "GitLab: the Code Quality report that the job hands to GitLab has one finding per undetected mutant, with GitLab's fields" /usr/bin/python3 -I -c "
+import json,sys
+findings=json.load(open(sys.argv[1])); r=json.load(open(sys.argv[2])); job=open(sys.argv[3]).read()
+undetected=[x for x in r['results'] if x['status'] in ('Survived','NotReached')]
+ok=isinstance(findings,list) and len(findings)==len(undetected)>0 and len({f['fingerprint'] for f in findings})==len(findings)
+ok=ok and all(set(f)=={'description','check_name','fingerprint','severity','location'} and f['location']['path']=='App/Cart.swift' and isinstance(f['location']['lines']['begin'],int) and f['severity'] in ('major','minor') for f in findings)
+sys.exit(0 if ok and 'codequality: mutation-report/mutation-codequality.json' in job else 1)" "$GL/mutation-report/mutation-codequality.json" "$GL/mutation-report/mutation.json" "$ROOT/examples/ci-services/gitlab-ci.yml"
+else
+  # A release before the format: ci.sh leaves the report out rather than stop (XCMUTATE_VERSION=local checks the report)
+  echo "GitLab: the release of the example has no codequality report; ci.sh left it out (XCMUTATE_VERSION=local checks it)"
+fi
 gl_job after_script > "$OUT/gitlab-after.log" 2>&1
 gl_job after_script >> "$OUT/gitlab-after.log" 2>&1
 check "GitLab: the note is posted, then edited (not posted twice)" [ "$(requests /api/v4/)" = "GET /api/v4/projects/42/merge_requests/7/notes POST /api/v4/projects/42/merge_requests/7/notes GET /api/v4/projects/42/merge_requests/7/notes PUT /api/v4/projects/42/merge_requests/7/notes/100" ]
