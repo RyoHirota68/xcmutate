@@ -92,6 +92,15 @@ struct TestFilterCheckTests {
         #expect(Self.findings(only: ["CoreTests/Gone", "ServerTests/RouterTests/testGet()"], skip: ["CoreTests/Gone", "ServerTests/RouterTests"]).map(\.value) == ["ServerTests/RouterTests"])
     }
 
+    @Test("an --only-testing value that a narrower or otherwise written --skip-testing value overlaps is not reported")
+    func onlyOverlappedBySkip() {
+        let suites = Self.suites.filter { $0.identifier != "RouterTests" }
+        #expect(Self.findings(only: ["ServerTests/RouterTests"], skip: ["ServerTests/RouterTests/testGet()"], suites: suites).isEmpty)
+        #expect(Self.findings(only: ["ServerTests/RouterTests/testGet()"], skip: ["ServerTests/RouterTests/testGet"], suites: suites).isEmpty)
+        #expect(Self.findings(only: ["ServerTests/RouterTests"], skip: ["ServerUnitTests/RouterTests"], suites: suites,
+                              bundles: ["ServerUnitTests": "ServerTests"]).isEmpty)
+    }
+
     @Test("--only-testing values that the run replaced are not checked")
     func onlyReplaced() {
         #expect(Self.findings(only: nil).isEmpty)

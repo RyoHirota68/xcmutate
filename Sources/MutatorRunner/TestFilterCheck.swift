@@ -45,8 +45,19 @@ enum TestFilterCheck {
         let targetList = (targets ?? []).sorted()
         let named = targetList.prefix(8).joined(separator: ", ") + (targetList.count > 8 ? ", … (\(targetList.count) targets)" : "")
         var result: [Finding] = []
-        // A value that --skip-testing leaves out is not run, whether it exists or not
-        let leftOut = { (value: String) in skip.contains { value == $0 || value.hasPrefix($0 + "/") } }
+        // A value that a --skip-testing value overlaps (the same tests, a part of them or all of them) may have lost
+        // its tests to it: what ran says nothing of whether it exists
+        func normalized(_ value: String) -> String {
+            var parts = value.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            if let first = parts.first { parts[0] = bundles[first] ?? first }
+            if var last = parts.last, parts.count > 2, last.hasSuffix("()") { last.removeLast(2); parts[parts.count - 1] = last }
+            return parts.joined(separator: "/")
+        }
+        let skipped = skip.map(normalized)
+        let leftOut = { (value: String) in
+            let value = normalized(value)
+            return skipped.contains { value == $0 || value.hasPrefix($0 + "/") || $0.hasPrefix(value + "/") }
+        }
         for value in only ?? [] where !leftOut(value) {
             let parts = parts(of: value)
             if let known, !known.contains(parts.target) {
