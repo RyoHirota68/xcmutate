@@ -103,7 +103,7 @@ gh attestation verify "xcmutate-$VERSION-macos-universal.tar.gz" --repo RyoHirot
   --signer-workflow RyoHirota68/xcmutate/.github/workflows/release.yml
 ```
 
-It passes only for the exact bytes that the workflow built, and fails for an archive that differs by one byte. Its output names the commit that the archive was built from. The same command checks a Linux archive. Releases up to 0.21.0 have no attestation, and the command finds none for them.
+It passes only for the exact bytes that the workflow built, and fails for an archive that differs by one byte. The same command checks a Linux archive. Releases up to 0.21.0 have no attestation, and the command finds none for them.
 
 ## Mint
 
