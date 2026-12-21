@@ -10,7 +10,11 @@ public enum GitOwnership {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["git", "-C", path, "rev-parse", "--is-inside-work-tree"]
-        if let environment { process.environment = environment }
+        // git's messages in English, which is what they are read for
+        var environment = environment ?? ProcessInfo.processInfo.environment
+        environment["LC_ALL"] = "C"
+        environment["LANGUAGE"] = nil
+        process.environment = environment
         let errorPipe = Pipe()
         process.standardOutput = FileHandle.nullDevice
         process.standardError = errorPipe
@@ -24,13 +28,27 @@ public enum GitOwnership {
     /// The message for git's error output, when that output is a refusal for the owner; nil otherwise.
     /// - Parameter path: the directory that was given to git, used when the output names no repository.
     public static func refusal(gitError: String, path: String) -> String? {
-        guard gitError.contains("dubious ownership") else { return nil }
+        // "detected dubious ownership" since git 2.36; "unsafe repository ('<path>' is owned by someone else)" in 2.35.2
+        // to 2.35.x and in the backports of that fix to older versions
+        let words: String
+        if gitError.contains("dubious ownership") {
+            words = "detected dubious ownership"
+        } else if gitError.contains("is owned by someone else") {
+            words = "unsafe repository"
+        } else {
+            return nil
+        }
         let repository = repositoryPath(in: gitError) ?? path
-        return "git refuses the repository at \(repository) because it belongs to another user than the one running xcmutate (\"detected dubious ownership\"), which is common in a container job. Mark it as safe and run again: git config --global --add safe.directory \(shellQuoted(repository))"
+        return "git refuses the repository at \(repository) because it belongs to another user than the one running xcmutate (\"\(words)\"), which is common in a container job. Mark it as safe and run again: git config --global --add safe.directory \(shellQuoted(repository))"
     }
 
-    /// The path in git's line "detected dubious ownership in repository at '<path>'".
+    /// The path in git's line "detected dubious ownership in repository at '<path>'", or in the older
+    /// "unsafe repository ('<path>' is owned by someone else)".
     static func repositoryPath(in gitError: String) -> String? {
+        if let marker = gitError.range(of: "unsafe repository ('"),
+           let end = gitError[marker.upperBound...].range(of: "' is owned by someone else)"), end.lowerBound > marker.upperBound {
+            return String(gitError[marker.upperBound..<end.lowerBound])
+        }
         guard let marker = gitError.range(of: "in repository at '") else { return nil }
         // Up to the end of the line, whose last character closes the quote (the path may hold quotes itself)
         let line = gitError[marker.upperBound...].prefix { $0 != "\n" && $0 != "\r" }

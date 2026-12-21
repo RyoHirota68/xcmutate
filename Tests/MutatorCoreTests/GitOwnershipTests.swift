@@ -65,6 +65,11 @@ struct GitOwnershipTests {
         // Without the path in git's output, the directory given is the one named
         let short = GitOwnership.refusal(gitError: "fatal: detected dubious ownership in repository", path: "/__w/pkg/pkg")
         #expect(short?.hasSuffix("safe.directory /__w/pkg/pkg") == true)
+        // The words of git 2.35.2 to 2.35.x and of the backports of that fix
+        let older = GitOwnership.refusal(gitError: "fatal: unsafe repository ('/__w/pkg/pkg' is owned by someone else)\nTo add an exception for this directory, call:", path: "/__w/pkg/pkg/Sources")
+        #expect(older?.contains("at /__w/pkg/pkg because") == true)
+        #expect(older?.contains("(\"unsafe repository\")") == true)
+        #expect(older?.hasSuffix("safe.directory /__w/pkg/pkg") == true)
         #expect(GitOwnership.refusal(gitError: "fatal: not a git repository (or any of the parent directories): .git", path: "/x") == nil)
     }
 

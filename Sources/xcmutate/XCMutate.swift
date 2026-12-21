@@ -213,6 +213,8 @@ struct CommonOptions: ParsableArguments {
             do {
                 selection = try WorkCopyFiles.select(root: rootURL, patterns: try loadConfig(configURL).exclude ?? [])
             } catch let error as ValidationError {
+                // A failed git command, with git's own words: a refusal for the owner is said with its command
+                if let refusal = GitOwnership.refusal(at: rootURL.path) { throw ValidationError(refusal) }
                 throw error
             } catch {
                 throw GitDiff.notInRepository(rootURL.path, "so there is no list of tracked files to choose from. Name the Swift files as arguments.")
