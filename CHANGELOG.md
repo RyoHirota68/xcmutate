@@ -16,6 +16,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Changed
 
+- After a run without mutants that does not pass, the files and directories that appeared in the work copy since the baseline are removed before the next try, and the `stateLeak` warning names them. A test that crashed before removing a file it wrote there no longer makes every later run without mutants fail and the destination be dropped, with the remaining mutants RunnerError. Only new paths in the work copy are removed, and only with one worker; with several workers the `workerDropped` warning names them ([usage.md](docs/usage.md#failures-caused-by-state-left-behind)).
 - On macOS, `--runner swiftpm` runs the XCTest tests in one process and reads the result of each test from XCTest's own lines, read strictly, instead of starting a process for every test with `--parallel`. On a 3-core GitHub runner, 1,066 of SwiftFormat's tests took 30 s instead of 416 s. A mutant whose run's lines do not tell what ran, for example because a test printed lines like XCTest's own or called `exit`, gets RunnerError with the reason. When the run without mutants cannot be read, or an XCTest test fails in it only in one process, that run and all later runs use `--parallel` as before, and the run says so. `--select-tests reach` and `--test-arg --parallel` keep `--parallel`; on Linux, where `--parallel` was faster, nothing changes ([usage.md](docs/usage.md#running-the-tests-with-swift-test)).
 
 ### Fixed

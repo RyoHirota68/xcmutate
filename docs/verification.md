@@ -70,6 +70,7 @@ Reviews and adversarial tests of the tool found wrong results of the following k
 | Kind of problem | What went wrong before the fix | Reproduction |
 |---|---|---|
 | State left behind by a failing run | A file that one mutant's run left behind failed the next mutant's tests, which was reported as Killed | `StateLeak`, `LeftoverElsewhere` |
+| A file that a crashed test left in the work copy | Every run without mutants after it failed, the destination was dropped and the remaining mutants were RunnerError | `WorkCopyLeftover` |
 | State left inside a shared process | A singleton that one mutant no longer emptied failed the next mutant's tests | `SharedState` |
 | Workers on one Mac | Two test processes that ran side by side failed each other | `SharedState` with `--workers` |
 | Narrowed tests miss the detecting test | A mutant passed the suites that run its code, while a test of another suite would have failed on state left in the process: a false Survived | `StateAcrossSuites` |

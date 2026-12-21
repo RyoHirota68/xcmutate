@@ -1,0 +1,8 @@
+{
+  "comment": "The test of parse writes a marker file next to its source and removes it at its end. The mutant that returns nil crashes the test in between, so the file stays in the work copy, and from then on the test fails without mutants. The tool removes what appeared in the work copy since the baseline after a run without mutants fails; without that, the destination is given up after three such runs and both mutants are RunnerError.",
+  "statuses": {
+    "Reader.parse(_:)::return-value": "Crash",
+    "Reader.isLarge(_:)::boundary": "Survived"
+  },
+  "warnings": ["stateLeak"]
+}
