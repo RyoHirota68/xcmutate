@@ -429,6 +429,9 @@ struct SwiftPMConsoleTests {
         let glued = Self.macOS(Self.twoPassed.replacingOccurrences(of: "Test Case '-[ProbeTests.ATests test1Pass]' passed", with: "....Test Case '-[ProbeTests.ATests test1Pass]' passed"))
         guard case .complete(let afterDots, _) = SwiftPMResults.readConsole(glued) else { Issue.record("not complete"); return }
         #expect(afterDots.count == 2)
+        let gluedCounts = Self.macOS(Self.twoPassed).replacingOccurrences(of: "Test Suite 'ATests' passed at 2026-12-21 10:19:05.744.\n", with: "Test Suite 'ATests' passed at 2026-12-21 10:19:05.744.\nlog without a break")
+        guard case .complete(let beforeCounts, _) = SwiftPMResults.readConsole(gluedCounts) else { Issue.record("not complete"); return }
+        #expect(beforeCounts.count == 2)
         let gluedError = Self.macOS(Self.twoPassed.replacingOccurrences(of: "Test Case '-[ProbeTests.ATests test2Pass]' started.", with: "MyLib: error: not foundTest Case '-[ProbeTests.ATests test2Pass]' started."))
         guard case .complete(let afterError, _) = SwiftPMResults.readConsole(gluedError) else { Issue.record("not complete"); return }
         #expect(afterError.count == 2)
