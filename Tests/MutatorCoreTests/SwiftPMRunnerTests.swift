@@ -429,6 +429,17 @@ struct SwiftPMConsoleTests {
         let glued = Self.macOS(Self.twoPassed.replacingOccurrences(of: "Test Case '-[ProbeTests.ATests test1Pass]' passed", with: "....Test Case '-[ProbeTests.ATests test1Pass]' passed"))
         guard case .complete(let afterDots, _) = SwiftPMResults.readConsole(glued) else { Issue.record("not complete"); return }
         #expect(afterDots.count == 2)
+        // A performance test's measurement, and a failure whose message quotes XCTest's lines
+        let measured = Self.macOS("""
+        Test Case '-[ProbeTests.ATests test1Pass]' started.
+        Tests/ProbeTests/ATests.swift:9: Test Case '-[ProbeTests.ATests test1Pass]' measured [Time, seconds] average: 0.001, relative standard deviation: 10.000%, values: [0.001, 0.001], name: "Time"
+        Test Case '-[ProbeTests.ATests test1Pass]' passed (0.300 seconds).
+        Test Case '-[ProbeTests.ATests test2Pass]' started.
+        Tests/ProbeTests/ATests.swift:12: error: -[ProbeTests.ATests test2Pass] : XCTAssertEqual failed: ("Test Case '-[M.S t]' passed (0.1 seconds).") is not equal to ("Test Suite 'S' started")
+        Test Case '-[ProbeTests.ATests test2Pass]' failed (0.001 seconds).
+        """, failures: 1)
+        guard case .complete(let withMeasure, _) = SwiftPMResults.readConsole(measured) else { Issue.record("not complete"); return }
+        #expect(withMeasure.map { $0.failure != nil } == [false, true])
         // No XCTest line: the filter selected no XCTest test
         #expect(SwiftPMResults.readConsole("\u{25C7} Test run started.\n\u{2714} Test run with 1 test in 0 suites passed after 0.001 seconds.\n") == .complete([], outside: []))
     }

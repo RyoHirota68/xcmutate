@@ -224,7 +224,8 @@ enum SwiftPMResults {
         var lines: [Substring] = []
         for raw in log.split(separator: "\n", omittingEmptySubsequences: false) {
             var rest = raw
-            while let mark = [rest.range(of: "Test Case '"), rest.range(of: "Test Suite '")].compactMap({ $0 }).filter({ $0.lowerBound > rest.startIndex }).min(by: { $0.lowerBound < $1.lowerBound }) {
+            // XCTest's own line of an issue quotes what it likes (`<file>:<line>: error: -[…] : <message>`): not cut
+            while !rest.contains(": error: "), let mark = [rest.range(of: "Test Case '"), rest.range(of: "Test Suite '")].compactMap({ $0 }).filter({ $0.lowerBound > rest.startIndex }).min(by: { $0.lowerBound < $1.lowerBound }) {
                 lines.append(rest[..<mark.lowerBound])
                 rest = rest[mark.lowerBound...]
             }
@@ -285,6 +286,9 @@ enum SwiftPMResults {
             if event.hasPrefix("started") {
                 guard open == nil else { return .unreadable("a test started while another was running: \(line)") }
                 open = test
+            } else if event.hasPrefix("measured [") {
+                // A performance test's result (`<file>:<line>: Test Case '…' measured [Time, seconds] average: …`)
+                guard let running = open, running == test else { return .unreadable("a measurement of a test that was not running: \(line)") }
             } else if let result = ["passed (", "failed (", "skipped ("].first(where: { event.hasPrefix($0) }) {
                 guard var ended = open, ended == test else { return .unreadable("a test ended that was not running: \(line)") }
                 if result == "failed (" { ended.failure = "failure" }
