@@ -2,17 +2,23 @@ import Foundation
 import Testing
 
 /// docs/recipes.md names options and links to sections of the other documents. These tests check that every option
-/// it names is an option of the command it belongs to, and that the links of the pages that lead to it point at a
-/// file and a heading that exist.
+/// it names is an option of the command it belongs to, and that the links of every Markdown file point at a file and
+/// a heading that exist.
 @Suite struct DocumentationLinkTests {
-    /// The pages whose links are checked. The agent guide is compiled into the executable, so its links are full
+    /// Every Markdown file that git knows. The agent guide is compiled into the executable, so its links are full
     /// URLs of this repository, which are checked as paths in it.
-    static let pages = ["docs/recipes.md", "README.md", "README.ja.md", "docs/getting-started.md", "docs/agent-guide.md"]
+    static func pages() throws -> [String] {
+        let listed = try #require(runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "ls-files", "*.md"]))
+        #expect(listed.status == 0, "git ls-files: \(listed.output)")
+        return listed.output.split(separator: "\n").map(String.init)
+    }
     static let repositoryURL = "https://github.com/RyoHirota68/xcmutate/blob/main/"
 
     @Test func everyLinkPointsAtAFileAndAHeadingThatExist() throws {
         var problems: [String] = []
-        for page in Self.pages {
+        let pages = try Self.pages()
+        #expect(pages.contains("docs/recipes.md") && pages.contains("CONTRIBUTING.md"))
+        for page in pages {
             let text = try String(contentsOf: repositoryRoot.appendingPathComponent(page), encoding: .utf8)
             for link in Self.links(in: text) {
                 var target = link

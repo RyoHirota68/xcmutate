@@ -193,9 +193,11 @@ It fetches public packages at fixed commits into `.build/campaign` (nothing of t
 
 ## What to run for which change
 
+`scripts/checks-for-change.py` reads what a branch changed since it left `origin/main` and prints the checks of the rows below that apply, with the reason for each: those that CI runs anyway, those to run, and those that need something outside this repository. It leans towards more checks: a file under `Sources/` is also matched by the words of its changed lines (an option such as `--time-limit` shows up as `timeLimit`), and a file that only the general row matches is named, because the change may still belong to a narrower row. A unit test (`ChecksForChangeTests`) fails when the script and this table disagree, so a change to the table needs the same change in the script.
+
 | Change | Run |
 |--------|-----|
-| Documentation only | Check that relative links and anchors resolve |
+| Documentation only | Relative links and anchors must resolve; CI checks them in every Markdown file (`DocumentationLinkTests`) |
 | `Sources/`, `Tests/`, `scripts/` | `swift test` and the full fixture check. CI runs `scripts/verify-regressions.sh` (the check `regressions`); run the fixtures you work on locally |
 | Operators, embedding (what is mutated and how it is written) | Also `scripts/verify-generated-programs.sh` and `scripts/verify-public-corpus.sh` |
 | Verdicts, the journal, the stable key, gates | Also `scripts/self-mutation.sh` on the files you changed |
