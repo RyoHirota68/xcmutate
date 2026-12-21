@@ -243,22 +243,109 @@ struct Xcode {
             + options.skipTesting.flatMap { ["--skip", Self.swiftTestPattern(for: $0)] }
         let base = ["swift", "test", "--skip-build", "--scratch-path", scratchPath.path]
         func command(_ arguments: [String]) -> [String] { base + arguments + filters + options.extraTestArguments }
-        guard traced else { return (command(["--parallel", "--xunit-output", resultBundle.appendingPathComponent("tests.xml").path]), nil) }
+        guard traced else {
+            return (command((readsXCTestLines ? [] : ["--parallel"]) + ["--xunit-output", resultBundle.appendingPathComponent("tests.xml").path]), nil)
+        }
         return (command(["--parallel", "--num-workers", "1", "--disable-swift-testing", "--xunit-output", resultBundle.appendingPathComponent("xctest.xml").path]),
                 command(["--no-parallel", "--disable-xctest", "--xunit-output", resultBundle.appendingPathComponent("swift-testing.xml").path]))
+    }
+
+    /// Whether a run of `swift test` runs XCTest in one process and reads its lines (macOS), rather than one process
+    /// per test with `--parallel` (Linux). On macOS each test process is started through `xctest` and takes long to
+    /// start: 1,066 tests of SwiftFormat took 30 s in one process and 416 s with `--parallel` on a 3-core runner. On
+    /// Linux the test processes start fast and run side by side: 517 tests of swift-argument-parser took 11 to 12 s in
+    /// one process and 3 to 4 s with `--parallel` on a 4-core runner.
+    static var readsXCTestLines: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// The start of the line that a log gets when XCTest's lines in a run without mutants could not be read and the
+    /// tests ran again with `--parallel`.
+    static let parallelRerunNote = "xcmutate: the run without mutants in one process did not pass"
+    /// The start of the line that a log gets when XCTest's lines in a run with a mutant could not be read: RunnerError,
+    /// with this line (without `xcmutate: `) as its detail.
+    static let unreadableNote = "xcmutate: XCTest's lines do not tell what ran"
+    private static let unreadableReasonPrefix = "XCTest's lines do not tell what ran: "
+
+    /// The `swift test` command that runs XCTest with `--parallel`, one process per test, so that SwiftPM writes its
+    /// result file: for a run whose XCTest lines cannot be read (`SwiftPMResults.ConsoleReading.unreadable`).
+    private func swiftTestParallelArguments(resultBundle: URL) -> [String] {
+        let filters = options.onlyTesting.flatMap { ["--filter", Self.swiftTestPattern(for: $0)] }
+            + options.skipTesting.flatMap { ["--skip", Self.swiftTestPattern(for: $0)] }
+        return ["swift", "test", "--skip-build", "--scratch-path", scratchPath.path, "--parallel", "--xunit-output",
+                resultBundle.appendingPathComponent("parallel").appendingPathComponent("tests.xml").path] + filters + options.extraTestArguments
+    }
+
+    /// Whether this run reads XCTest's lines ([readsXCTestLines]): not when the arguments for `swift test` ask for
+    /// `--parallel` themselves, since XCTest then writes no line for a test that passes.
+    var readsXCTestLines: Bool {
+        Self.readsXCTestLines && !options.extraTestArguments.contains { $0 == "--parallel" || $0 == "--num-workers" || $0.hasPrefix("--num-workers=") }
+    }
+
+    /// After a run in one process whose XCTest lines could not be read. A run with a mutant gets no verdict: the line
+    /// that the log gets names the reason, and the result is RunnerError. Running it again with `--parallel` would need
+    /// a limit and a run without mutants of that mode of its own. A run without mutants shows that the project's tests
+    /// print such lines: it is made again with `--parallel` in the time it has left, whose result files decide, and
+    /// every later run of this work directory uses `--parallel` at once, as before XCTest's lines were read.
+    private func swiftTestAfterUnreadableLines(resultBundle: URL, log: URL, first: ProcessOutcome, reason: String, timeoutOfRun: TimeInterval?,
+                                               isBaseline: Bool, variables: [String: String], state: SwiftPMLineState,
+                                               run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
+        let firstText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        let separated = firstText + (firstText.isEmpty || firstText.hasSuffix("\n") ? "" : "\n")
+        // Only the first run without mutants (the baseline) decides the mode: the limits of the later runs come from it
+        guard isBaseline else {
+            // What the process printed last (a library that ends it with exit(1) says why) and the log, as for a run
+            // that ended with a nonzero status and no failed test
+            let printed = SwiftPMResults.lastOutput(firstText).map { "; it printed last: \"\($0)\"" } ?? ""
+            let why = reason.hasPrefix(Self.unreadableReasonPrefix) ? String(reason.dropFirst(Self.unreadableReasonPrefix.count)) : reason
+            try? (separated + "\(Self.unreadableNote) (\(why)); no verdict without them\(printed); log: \(log.path)\n")
+                .write(to: log, atomically: true, encoding: .utf8)
+            return first
+        }
+        state.parallelOnly = true
+        let left = timeoutOfRun.map { $0 - first.duration }
+        if let left, left <= 0 { return ProcessOutcome(status: -1, timedOut: true, duration: first.duration) }
+        // The record of the switches is made again by this run
+        if let trace = variables.first(where: { $0.key.hasPrefix(Instrumenter.traceEnvironmentVariable) && !$0.key.hasPrefix(Instrumenter.testTraceEnvironmentVariable) })?.value {
+            try? Data().write(to: URL(fileURLWithPath: trace))
+        }
+        var outcome = try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: .some(left), run: run)
+        let parallelText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        try? (separated + "\(Self.parallelRerunNote) (\(reason)): it runs again with --parallel, whose result files decide, and so do all later runs\n" + parallelText)
+            .write(to: log, atomically: true, encoding: .utf8)
+        outcome.duration += first.duration
+        return outcome
+    }
+
+    /// A run with `--parallel`: one process per XCTest test, and SwiftPM's result files decide.
+    private func swiftTestParallel(resultBundle: URL, log: URL, timeout: TimeInterval??, run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
+        let parallel = resultBundle.appendingPathComponent("parallel")
+        try FileManager.default.createDirectory(at: parallel, withIntermediateDirectories: true)
+        let outcome = try run(swiftTestParallelArguments(resultBundle: resultBundle), log, timeout)
+        guard !outcome.timedOut, !InterruptState.isInterrupted else { return outcome }
+        let xctest = parallel.appendingPathComponent("tests.xml")
+        let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        if let summary = SwiftPMResults.summary(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest), log: text) {
+            try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+        }
+        return outcome
     }
 
     /// `swift test` with the switches of one run. The variables that `xcodebuild` passes on without their prefix
     /// `TEST_RUNNER_` are set as they are: `swift test` passes its environment to the test processes. The results are
     /// written as a summary into the result directory, where `TestSummary.load` reads them. Without the log watch of
-    /// `xcodebuild` runs (XCTest under `--parallel` writes no lines per test), only the limit of the whole run applies.
-    private func swiftTest(environment: [String: String], resultBundle: URL, log: URL, timeout: TimeInterval?) throws -> ProcessOutcome {
+    /// `xcodebuild` runs, only the limit of the whole run applies.
+    private func swiftTest(environment: [String: String], resultBundle: URL, log: URL, timeout timeoutOfRun: TimeInterval?) throws -> ProcessOutcome {
         try FileManager.default.createDirectory(at: resultBundle, withIntermediateDirectories: true)
         var variables: [String: String] = [:]
         for (key, value) in environment { variables[key.hasPrefix("TEST_RUNNER_") ? String(key.dropFirst("TEST_RUNNER_".count)) : key] = value }
-        func run(_ command: [String], log: URL) throws -> ProcessOutcome {
+        func run(_ command: [String], log: URL, timeout: TimeInterval?? = nil) throws -> ProcessOutcome {
             let outcome = try Subprocess.run(command, cwd: options.workingDirectory,
-                                             environment: variables, logPath: log.path, timeout: timeout, stop: .immediate)
+                                             environment: variables, logPath: log.path, timeout: timeout ?? timeoutOfRun, stop: .immediate)
             // With --parallel, SwiftPM starts each XCTest process in a process group of its own, which stopping
             // `swift test` does not reach: a test that never ends would go on running. Every test process runs a bundle
             // from this worker's build directory, so its path tells them apart from anything else on the Mac
@@ -272,6 +359,12 @@ struct Xcode {
         let testing: URL
         let traced = variables.keys.contains(where: { $0.hasPrefix(Instrumenter.testTraceEnvironmentVariable) })
         let commands = swiftTestArguments(resultBundle: resultBundle, traced: traced)
+        // With --select-tests reach the run without mutants is traced and runs XCTest with --parallel, so it cannot show
+        // whether XCTest's lines can be read: every run of the work directory keeps --parallel
+        if traced, readsXCTestLines {
+            let state = SwiftPMLineState.of(derivedData)
+            if state.firstRunWithoutMutants() { state.parallelOnly = true }
+        }
         if traced, let second = commands.second {
             // The run that records which tests reach which switches (--select-tests reach): the trace must show one
             // test at a time. XCTest runs with --parallel (its result file needs it) on one worker, which starts the
@@ -291,6 +384,45 @@ struct Xcode {
             let text = [xctestLog, testingLog].compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
             try? text.write(to: log, atomically: true, encoding: .utf8)
             outcome = combined
+        } else if readsXCTestLines {
+            // XCTest runs in one process, and its lines in the log give the result of each test. Swift Testing follows
+            // in a process of its own and writes its result file. When XCTest's lines cannot be read (a test printed
+            // lines like them, the process ended in the middle without a signal), the tests run again with --parallel,
+            // whose result files then decide
+            xctest = resultBundle.appendingPathComponent("tests.xml")
+            testing = SwiftPMResults.swiftTestingFile(for: xctest)
+            let state = SwiftPMLineState.of(derivedData)
+            let runParts: ([String], URL, TimeInterval??) throws -> ProcessOutcome = { try run($0, log: $1, timeout: $2) }
+            if state.parallelOnly { return try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: nil, run: runParts) }
+            let first = try run(commands.first, log: log)
+            guard !first.timedOut, !InterruptState.isInterrupted else { return first }
+            let reading = SwiftPMResults.readConsole((try? String(contentsOf: log, encoding: .utf8)) ?? "")
+            let withMutant = variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) }
+            let isBaseline = !withMutant && state.firstRunWithoutMutants()
+            if case .unreadable(let reason) = reading {
+                return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first, reason: Self.unreadableReasonPrefix + reason,
+                                                         timeoutOfRun: timeoutOfRun, isBaseline: isBaseline, variables: variables, state: state, run: runParts)
+            }
+            let logText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText)
+            // Tests that pass with a process of their own and fail in one (state that one test leaves for another):
+            // the run without mutants is made again with --parallel, as before XCTest's lines were read
+            let xctestFailed: Bool = {
+                switch reading {
+                case .complete(let cases, let outside): return !outside.isEmpty || cases.contains { $0.failure != nil }
+                case .crashed: return true
+                case .unreadable: return false
+                }
+            }()
+            if isBaseline, xctestFailed {
+                return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first,
+                                                         reason: "\(summary?.failures.first.map { "\($0.test): \($0.message)" } ?? "status \(first.status)")",
+                                                         timeoutOfRun: timeoutOfRun, isBaseline: true, variables: variables, state: state, run: runParts)
+            }
+            if let summary {
+                try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+            }
+            return first
         } else {
             xctest = resultBundle.appendingPathComponent("tests.xml")
             testing = SwiftPMResults.swiftTestingFile(for: xctest)
@@ -496,6 +628,41 @@ enum RunnerErrorPatterns {
     ]
 
     static func match(in log: String) -> String? {
-        all.first { log.contains($0) }
+        // A run of --runner swiftpm whose XCTest lines could not be read (Xcode.unreadableNote)
+        if let line = log.split(separator: "\n").last(where: { $0.hasPrefix(Xcode.unreadableNote) }) {
+            return String(line.dropFirst("xcmutate: ".count))
+        }
+        return all.first { log.contains($0) }
+    }
+}
+
+/// What the runs of one work directory have learnt about XCTest's lines (`--runner swiftpm` on macOS): whether the
+/// first run without mutants (the baseline) printed lines that could not be read. Then every later run uses
+/// `--parallel` at once.
+final class SwiftPMLineState: @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var states: [String: SwiftPMLineState] = [:]
+    private let lock = NSLock()
+    private var _parallelOnly = false
+    private var _withoutMutantsSeen = false
+
+    static func of(_ derivedData: URL) -> SwiftPMLineState {
+        lock.lock(); defer { lock.unlock() }
+        if let state = states[derivedData.standardizedFileURL.path] { return state }
+        let state = SwiftPMLineState()
+        states[derivedData.standardizedFileURL.path] = state
+        return state
+    }
+
+    /// True for the first run without mutants of the work directory, false after it.
+    func firstRunWithoutMutants() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        defer { _withoutMutantsSeen = true }
+        return !_withoutMutantsSeen
+    }
+
+    var parallelOnly: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _parallelOnly }
+        set { lock.lock(); _parallelOnly = newValue; lock.unlock() }
     }
 }

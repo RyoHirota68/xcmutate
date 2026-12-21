@@ -70,7 +70,7 @@ enum SwiftPMResults {
             let command = line[open.upperBound..<close.lowerBound]
             // Swift Testing's process: `swiftpm-testing-helper … --testing-library swift-testing` (macOS), or the test
             // bundle with `--testing-library swift-testing` (Linux)
-            if command.contains("swift-testing") { testingCrashed = true; continue }
+            if command.contains("--testing-library swift-testing") { testingCrashed = true; continue }
             // An XCTest process names its test: `xctest -XCTest Module.Suite/test <bundle>` (macOS),
             // `<bundle> Module.Suite/test` (Linux)
             let words = command.split(separator: " ")
@@ -172,6 +172,162 @@ enum SwiftPMResults {
         return words.count > 300 ? String(words.prefix(299)) + "…" : words
     }
 
+    /// How XCTest's lines in the log of a run without `--parallel` read: one process ran the XCTest tests, and XCTest
+    /// wrote a line when each started and ended (`Test Case '-[Module.Suite test]' started.` on macOS,
+    /// `Test Case 'Suite.test' started at <time>` on Linux), a line when each suite started and ended, and after each
+    /// suite the number of tests it executed and their failures.
+    enum ConsoleReading: Equatable {
+        /// Every test that started ended once, in order, and the last suite's counts match the tests read. `outside`:
+        /// the suites that counted a failure that none of their tests had, such as one in the class's `setUp()`.
+        case complete([Case], outside: [String])
+        /// The XCTest process died from a signal (SwiftPM's `exited with unexpected signal code` line): the tests that
+        /// ended before, and the one that had started and not ended, if there was one.
+        case crashed([Case], open: Case?)
+        /// The lines do not tell what ran: a line about a test that was not the one running, an end without a start,
+        /// counts that do not match, a process that ended in the middle without a signal (`exit`), or an XCTest line
+        /// after the last suite ended. A test that prints lines like XCTest's own leads here, since XCTest's own line
+        /// follows as well. The run gives no evidence; the tool runs the tests again with `--parallel`.
+        case unreadable(String)
+    }
+
+    /// Reads XCTest's lines in the log of a run without `--parallel` ([ConsoleReading]). No XCTest line at all is a
+    /// complete run of no test: `swift test` starts no XCTest process when its filter selects no XCTest test.
+    static func readConsole(_ log: String) -> ConsoleReading {
+        var cases: [Case] = []
+        var outside: [String] = []
+        // The suites that are running, with the failures read before each started
+        var suites: [(name: String, failedBefore: Int)] = []
+        // The suite that ended last, with the failures read in it
+        var ended: (name: String, failedWithin: Int, failed: Bool)?
+        func failedSoFar() -> Int { cases.filter { $0.failure != nil }.count + outside.count }
+        var open: Case?
+        var started = false
+        var finished = false
+        // The suite that ended last, whose counts the next line gives
+        var countsDue = false
+        func name(_ quoted: Substring) -> Case? {
+            var text = String(quoted)
+            if text.hasPrefix("-["), text.hasSuffix("]") {
+                // macOS: -[Module.Suite test]
+                let parts = text.dropFirst(2).dropLast().split(separator: " ")
+                guard parts.count == 2 else { return nil }
+                return Case(classname: String(parts[0]), name: String(parts[1]), failure: nil, skipped: false)
+            }
+            // Linux: Suite.test
+            guard let dot = text.lastIndex(of: "."), dot != text.startIndex else { return nil }
+            let test = String(text[text.index(after: dot)...])
+            text = String(text[..<dot])
+            guard !test.isEmpty, !test.contains(" ") else { return nil }
+            return Case(classname: text, name: test, failure: nil, skipped: false)
+        }
+        // XCTest's lines after text that a test printed without a line break: from the start of each line of XCTest
+        var lines: [Substring] = []
+        for raw in log.split(separator: "\n", omittingEmptySubsequences: false) {
+            var rest = raw
+            // XCTest's own line of an issue quotes what it likes (`<file>:<line>: error: -[…] : <message>`): not cut
+            let isIssue = rest.range(of: #"^.+?:\d+: error: "#, options: .regularExpression) != nil
+            while !isIssue, let mark = [rest.range(of: "Test Case '"), rest.range(of: "Test Suite '"), rest.range(of: "\t Executed ")].compactMap({ $0 }).filter({ $0.lowerBound > rest.startIndex }).min(by: { $0.lowerBound < $1.lowerBound }) {
+                lines.append(rest[..<mark.lowerBound])
+                rest = rest[mark.lowerBound...]
+            }
+            lines.append(rest)
+        }
+        for raw in lines {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let isSuite = line.hasPrefix("Test Suite '")
+            let isCase = line.hasPrefix("Test Case '")
+            let isCounts = line.hasPrefix("Executed ") && executedCounts(line) != nil
+            guard isSuite || isCase || isCounts else { continue }
+            if finished { return .unreadable("an XCTest line after the last suite ended: \(line)") }
+            if isCounts {
+                guard countsDue, let counts = executedCounts(line) else { return .unreadable("counts that follow no suite: \(line)") }
+                countsDue = false
+                // A failure that none of the suite's tests had (the class's setUp() or tearDown())
+                if let ended, (counts.failures > 0) != ended.failed {
+                    return .unreadable("suite \(ended.name) ended \(ended.failed ? "failed" : "passed") with \(counts.failures) failures")
+                }
+                if counts.failures > 0, let ended, ended.failedWithin == 0 { outside.append(ended.name) }
+                if suites.isEmpty {
+                    finished = true
+                    let failed = failedSoFar()
+                    guard counts.executed == cases.count else {
+                        return .unreadable("XCTest counted \(counts.executed) tests and \(cases.count) ended")
+                    }
+                    guard (counts.failures == 0) == (failed == 0) else {
+                        return .unreadable("XCTest counted \(counts.failures) failures and \(failed) tests failed")
+                    }
+                }
+                continue
+            }
+            if countsDue { return .unreadable("no counts after a suite ended: \(line)") }
+            let prefix = isSuite ? "Test Suite '" : "Test Case '"
+            let rest = line.dropFirst(prefix.count)
+            guard let close = rest.range(of: "' ") else { return .unreadable("an XCTest line without its end: \(line)") }
+            let quoted = rest[..<close.lowerBound]
+            let event = rest[close.upperBound...]
+            if isSuite {
+                if event.hasPrefix("started") {
+                    if suites.isEmpty {
+                        if started { return .unreadable("a second run of the tests: \(line)") }
+                        started = true
+                    }
+                    if open != nil { return .unreadable("a suite started inside a test: \(line)") }
+                    suites.append((String(quoted), failedSoFar()))
+                } else if event.hasPrefix("passed") || event.hasPrefix("failed") {
+                    guard open == nil, let last = suites.last, last.name == String(quoted) else { return .unreadable("a suite ended that was not running: \(line)") }
+                    suites.removeLast()
+                    ended = (last.name, failedSoFar() - last.failedBefore, event.hasPrefix("failed"))
+                    countsDue = true
+                } else {
+                    return .unreadable("an XCTest line not understood: \(line)")
+                }
+                continue
+            }
+            guard !suites.isEmpty, let test = name(quoted) else { return .unreadable("a test outside the suites: \(line)") }
+            if event.hasPrefix("started") {
+                guard open == nil else { return .unreadable("a test started while another was running: \(line)") }
+                open = test
+            } else if event.hasPrefix("measured [") {
+                // A performance test's result (`<file>:<line>: Test Case '…' measured [Time, seconds] average: …`)
+                guard let running = open, running == test else { return .unreadable("a measurement of a test that was not running: \(line)") }
+            } else if let result = ["passed (", "failed (", "skipped ("].first(where: { event.hasPrefix($0) }) {
+                guard var ended = open, ended == test else { return .unreadable("a test ended that was not running: \(line)") }
+                if result == "failed (" { ended.failure = "failure" }
+                if result == "skipped (" { ended.skipped = true }
+                cases.append(ended)
+                open = nil
+            } else {
+                return .unreadable("an XCTest line not understood: \(line)")
+            }
+        }
+        if !started { return xctestCrashed(inLog: log) ? .crashed([], open: nil) : .complete([], outside: []) }
+        if finished { return .complete(cases, outside: outside) }
+        if xctestCrashed(inLog: log) { return .crashed(cases, open: open) }
+        return .unreadable(open.map { "the XCTest process ended while \($0.identifier) was running, without SwiftPM's line about a signal" }
+            ?? "the XCTest process ended before its last suite did, without SwiftPM's line about a signal")
+    }
+
+    /// The counts of XCTest's line after a suite: `Executed 9 tests, with 1 failure (0 unexpected) in …`, or
+    /// `Executed 3 tests, with 1 test skipped and 0 failures (0 unexpected) in …`.
+    static func executedCounts(_ line: String) -> (executed: Int, failures: Int)? {
+        let pattern = #"^Executed (\d+) tests?, with (?:\d+ tests? skipped and )?(\d+) failures? "#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+              let executed = Range(match.range(at: 1), in: line).flatMap({ Int(line[$0]) }),
+              let failures = Range(match.range(at: 2), in: line).flatMap({ Int(line[$0]) }) else { return nil }
+        return (executed, failures)
+    }
+
+    /// Whether SwiftPM says that an XCTest process died from a signal (its line names a command that is not Swift
+    /// Testing's).
+    static func xctestCrashed(inLog log: String) -> Bool {
+        log.split(separator: "\n").contains { line in
+            guard line.contains("error: Process '"), line.contains("signal"),
+                  let open = line.range(of: "error: Process '"), let close = line[open.upperBound...].range(of: "' ") else { return false }
+            return !line[open.upperBound..<close.lowerBound].contains("--testing-library swift-testing")
+        }
+    }
+
     /// The summary of one run, from its two result files and its log. Nil when neither file exists and the log shows
     /// no crash: the run gives no evidence (RunnerError).
     static func summary(xunit: URL, log: String) -> TestSummary? {
@@ -201,13 +357,42 @@ enum SwiftPMResults {
     }
 
     static func summary(xctest xctestFile: URL, testing testingFile: URL, log: String) -> TestSummary? {
-        let xctest = FileManager.default.contents(atPath: xctestFile.path).flatMap(cases)
+        summary(xctest: FileManager.default.contents(atPath: xctestFile.path).flatMap(cases), crashedXCTests: crashes(inLog: log).xctests,
+                testing: testingFile, log: log)
+    }
+
+    /// The summary of a run without `--parallel`, from XCTest's lines in its log and the result file of Swift Testing.
+    /// Nil when XCTest's lines cannot be read: that run gives no evidence.
+    static func summary(console: ConsoleReading, testing testingFile: URL, log: String) -> TestSummary? {
+        switch console {
+        case .complete(let cases, let outside):
+            guard var summary = summary(xctest: cases, crashedXCTests: [], testing: testingFile, log: log) else { return nil }
+            guard !outside.isEmpty else { return summary }
+            // XCTest's line for such a failure: `<file>:<line>: error: <Suite> : <message>`
+            for suite in outside {
+                let message = log.split(separator: "\n").lazy.compactMap { line -> String? in
+                    guard let range = line.range(of: ": error: \(suite) : ") else { return nil }
+                    return String(line[range.upperBound...])
+                }.first
+                summary.failures.append(TestSummary.Failure(test: suite, message: message.map { "outside its tests: \($0)" } ?? "a failure outside its tests"))
+            }
+            summary.failedTests = Set(summary.failures.map(\.test)).count
+            summary.result = "Failed"
+            return summary
+        case .crashed(let cases, let open):
+            // The test that was running when the process died; the tests after it did not run
+            return summary(xctest: cases, crashedXCTests: open.map { [$0.identifier] } ?? [], testing: testingFile, log: log)
+        case .unreadable: return nil
+        }
+    }
+
+    private static func summary(xctest: [Case]?, crashedXCTests: [String], testing testingFile: URL, log: String) -> TestSummary? {
         let testing = FileManager.default.contents(atPath: testingFile.path).flatMap(cases)
         let crash = crashes(inLog: log)
         guard xctest != nil || testing != nil || crash.crashed else { return nil }
         var all = (xctest ?? []) + (testing ?? [])
         var failures: [TestSummary.Failure] = []
-        for test in crash.xctests {
+        for test in crashedXCTests {
             failures.append(TestSummary.Failure(test: test, message: "crashed: the test process exited with an unexpected signal"))
             all.removeAll { $0.identifier == test && $0.failure != nil }
         }
@@ -226,7 +411,7 @@ enum SwiftPMResults {
         }
         let skipped = all.filter(\.skipped).count
         let failed = Set(failures.map(\.test)).count
-        let total = all.count + crash.xctests.count
+        let total = all.count + crashedXCTests.count
         return TestSummary(result: failures.isEmpty ? "Passed" : "Failed", totalTestCount: total,
                            passedTests: max(total - failed - skipped, 0), failedTests: failed, skippedTests: skipped,
                            expectedFailures: 0, failures: failures)

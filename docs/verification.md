@@ -29,7 +29,7 @@ A mutation testing tool can report *Survived* for a mutant that was never really
 
 [usage.md](usage.md#failures-caused-by-state-left-behind) describes the levels for each mode of running, and [usage.md](usage.md#selecting-tests) the test selection.
 
-Whether tests passed or failed is taken from the exit code of `xcodebuild`, the result bundle and the activation record. It is not read from log text. The log is read only to decide when to stop a run early and which test was running then ([reports.md](reports.md#how-a-verdict-is-reached)).
+Whether tests passed or failed is taken from the exit code of `xcodebuild`, the result bundle and the activation record. It is not read from log text. The log is read only to decide when to stop a run early and which test was running then ([reports.md](reports.md#how-a-verdict-is-reached)). With `--runner swiftpm` there is no result bundle: Swift Testing's results come from SwiftPM's result file, and XCTest's on Linux from SwiftPM's result file of `--parallel`, on macOS from XCTest's own lines in the log of its one process, read strictly; a mutant's run whose lines do not tell what ran gets no verdict ([usage.md](usage.md#running-the-tests-with-swift-test)).
 
 ## A fixture app with an expected result for every mutant
 

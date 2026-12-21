@@ -10,6 +10,10 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 - Each release archive gets a build provenance attestation from the `Release` workflow (`actions/attest`), starting with the release after 0.21.0. `gh attestation verify <archive> --repo RyoHirota68/xcmutate --source-ref refs/tags/v<version>` shows that an archive was built by that workflow in its run on the tag, which a `.sha256` file beside it cannot show. Only the job that attests can sign, not the one that builds. The workflow checks every attestation that way before it publishes, and checks that a changed archive is refused ([install.md](docs/install.md#where-an-archive-was-built)).
 
+### Changed
+
+- On macOS, `--runner swiftpm` runs the XCTest tests in one process and reads the result of each test from XCTest's own lines, read strictly, instead of starting a process for every test with `--parallel`. On a 3-core GitHub runner, 1,066 of SwiftFormat's tests took 30 s instead of 416 s. A mutant whose run's lines do not tell what ran, for example because a test printed lines like XCTest's own or called `exit`, gets RunnerError with the reason. When the run without mutants cannot be read, or an XCTest test fails in it only in one process, that run and all later runs use `--parallel` as before, and the run says so. `--select-tests reach` and `--test-arg --parallel` keep `--parallel`; on Linux, where `--parallel` was faster, nothing changes ([usage.md](docs/usage.md#running-the-tests-with-swift-test)).
+
 ## [0.21.0] - 2026-12-21
 
 ### Changed

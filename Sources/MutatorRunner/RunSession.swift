@@ -760,8 +760,12 @@ public final class RunSession {
                 .map { ShellWord.command($0) }.joined(separator: " && ")
             var message = "the run without mutants did not end within \(Self.formatDuration(config.baselineTimeout)), the limit of the baseline"
                 + (reached.map { "; \($0)" } ?? "") + ". Command (with the tool's environment variables): \(commands)"
-            if runXcode.options.runner == .swiftpm {
-                message += ". With --runner swiftpm, XCTest runs with --parallel, which starts a process for every test: a large XCTest suite can take many times as long as a plain `swift test`. Narrow the tests with --only-testing"
+            let rerun = (try? String(contentsOf: baselineLog, encoding: .utf8))?.contains(Xcode.parallelRerunNote) ?? false
+            if runXcode.options.runner == .swiftpm, config.selectTestsByReach || rerun || !runXcode.readsXCTestLines {
+                message += ". XCTest ran with --parallel"
+                    + (config.selectTestsByReach ? " (--select-tests reach records one test at a time)"
+                        : rerun ? " (it did not pass in one process, see the log)" : "")
+                    + ", which starts a process for every test: a large XCTest suite can take many times as long as a plain `swift test`. Narrow the tests with --only-testing"
             }
             throw RunError.stage("baseline", message, log: baselineLog.path)
         }
@@ -812,6 +816,11 @@ public final class RunSession {
             reached = Trace.read(baselineTrace).reached
         }
         let timeout = baselineOutcome.duration * config.timeoutFactor + config.timeoutConstant
+        if runXcode.options.runner == .swiftpm, let note = (try? String(contentsOf: baselineLog, encoding: .utf8))?
+            .split(separator: "\n").first(where: { $0.hasPrefix(Xcode.parallelRerunNote) }) {
+            // The tests of this project do not run in one process as they are: every run uses --parallel, as before
+            progress(String(note.dropFirst("xcmutate: ".count)) + " (\(baselineLog.path))")
+        }
         progress(String(format: "baseline passed: %d tests in %.1fs, %d of %d switches reached, timeout %.0fs",
                         summary.totalTestCount, baselineOutcome.duration, reached.intersection(active.map(\.id)).count, active.count, timeout))
         if reached.isEmpty {

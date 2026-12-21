@@ -9,6 +9,9 @@
 #    does not compile (CompileError, removed by one rebuild), assertions that fail (Killed, with the assertion's
 #    message), survivors, and a library that ends the test process with exit(1) and no failed test (RunnerError,
 #    whose detail names swift test and says what the process printed last).
+# 2b. On macOS, where XCTest's lines give the results: a test that prints a line like XCTest's own makes the run of a
+#    mutant unreadable (RunnerError, not Killed); tests that print such lines without mutants make the run without
+#    mutants and all later runs use --parallel; so do tests that pass only with a process of their own.
 #
 # 3. LogicKit with --only-testing (one suite) and with --skip-testing (that suite), with both runners: the same
 #    verdicts, and the counts of tests that the baseline ran.
@@ -204,6 +207,87 @@ if [[ -n "${LINUX:-}" ]]; then
 fi
 
 if [[ -z "${LINUX:-}" ]]; then
+if [[ -z "${LINUX:-}" ]]; then
+# On macOS XCTest runs in one process and its lines give the results. A line that a test prints like XCTest's own
+# (here a failure of the running test, followed by XCTest's own line that it passed) makes the run unreadable: no
+# verdict. Read as they stand, the lines would say Killed
+echo "== 2b. A test that prints a line like XCTest's own"
+copy printing
+cat >"$OUT/printing/Sources/LogicKit/Echo.swift" <<'SWIFT'
+public enum Echo {
+    public static func report(_ ok: Bool) -> Int {
+        if !ok {
+            print("Test Case '-[LogicKitTests.EchoTests testReport]' failed (0.001 seconds).")
+        }
+        return 1
+    }
+}
+SWIFT
+cat >"$OUT/printing/Tests/LogicKitTests/EchoTests.swift" <<'SWIFT'
+import LogicKit
+import XCTest
+
+final class EchoTests: XCTestCase {
+    func testReport() {
+        XCTAssertEqual(Echo.report(true), 1)
+    }
+}
+SWIFT
+git -C "$OUT/printing" add -A
+git -C "$OUT/printing" -c user.name=check -c user.email=check@example.invalid commit -q -m echo
+(cd "$OUT/printing" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-printing" \
+  --reporter json --json-output "$OUT/printing.json" Sources/LogicKit/Echo.swift >"$OUT/printing.log" 2>&1)
+CHECK="a printed line like XCTest's own: RunnerError, saying why (negation-removal of report), and Killed for return-value"
+check /usr/bin/python3 - "$OUT/printing.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["results"]
+def one(op):
+    m = [x for x in r if x["mutant"]["operator"] == op]
+    return m[0] if m else {"status": "none"}
+printed, value = one("negation-removal"), one("return-value")
+print("    " + printed["status"] + ": " + (printed.get("detail") or "")[:200])
+sys.exit(0 if printed["status"] == "RunnerError" and (printed.get("detail") or "").startswith("XCTest's lines do not tell what ran (")
+         and value["status"] == "Killed" else 1)
+PY
+# Tests that print such a line without any mutant: the run without mutants is made again with --parallel, and all
+# later runs use --parallel at once
+copy printing-always
+cat >"$OUT/printing-always/Tests/LogicKitTests/LoudTests.swift" <<'SWIFT'
+import XCTest
+
+final class LoudTests: XCTestCase {
+    func testLoud() {
+        print("Test Case '-[LogicKitTests.LoudTests testLoud]' passed (0.001 seconds).")
+    }
+}
+SWIFT
+git -C "$OUT/printing-always" add -A
+git -C "$OUT/printing-always" -c user.name=check -c user.email=check@example.invalid commit -q -m loud
+(cd "$OUT/printing-always" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-printing-always" \
+  --report "text:$OUT/printing-always.txt" Sources/LogicKit/Pricing.swift >"$OUT/printing-always.log" 2>&1)
+CHECK="tests that always print such a line: the baseline is made again with --parallel, the mutants run with --parallel at once, and Killed for Pricing.swift"
+check bash -c "grep -q \"the run without mutants in one process\" '$OUT/work-printing-always/logs/baseline.log' && ! grep -lq \"the run without mutants in one process\" '$OUT/work-printing-always/logs/'mutant-*.log && grep -q '^\\[1/' \$(ls '$OUT/work-printing-always/logs/'mutant-*.log | head -1) && grep -qE '^  Killed [1-9]' '$OUT/printing-always.txt'"
+# Tests that pass only with a process of their own: one leaves state that another does not expect. The run without
+# mutants fails in one process, runs again with --parallel and passes, and all later runs use --parallel
+copy isolated
+cat >"$OUT/isolated/Tests/LogicKitTests/IsolatedTests.swift" <<'SWIFT'
+import XCTest
+
+nonisolated(unsafe) var leftBehind = false
+
+final class IsolatedTests: XCTestCase {
+    func testA() { leftBehind = true }
+    func testB() { XCTAssertFalse(leftBehind) }
+}
+SWIFT
+git -C "$OUT/isolated" add -A
+git -C "$OUT/isolated" -c user.name=check -c user.email=check@example.invalid commit -q -m isolated
+(cd "$OUT/isolated" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-isolated" \
+  --report "text:$OUT/isolated.txt" Sources/LogicKit/Pricing.swift >"$OUT/isolated.log" 2>&1)
+CHECK="tests that pass only with a process of their own: the baseline runs again with --parallel and passes, and Killed for Pricing.swift"
+check bash -c "grep -q 'the run without mutants in one process did not pass (IsolatedTests/testB()' '$OUT/work-isolated/logs/baseline.log' && grep -qE '^  Killed [1-9]' '$OUT/isolated.txt'"
+fi
+
 echo "== 3. --only-testing and --skip-testing"
 for option in only skip; do
   (cd "$OUT/same" && "$BIN" run --shared-process off --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
