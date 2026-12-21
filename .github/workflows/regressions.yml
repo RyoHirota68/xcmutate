@@ -78,7 +78,8 @@ jobs:
     steps:
       - name: Not needed
         if: needs.fixtures.outputs.run != 'true'
-        run: echo "Not applicable: the pull request changes no file that can change a verdict (scripts/regression-scope.py)"
+        run: |
+          echo "Not applicable: the pull request changes no file that can change a verdict (scripts/regression-scope.py)"
       - uses: actions/checkout@v7
         if: needs.fixtures.outputs.run == 'true'
         with:
@@ -115,7 +116,8 @@ jobs:
     steps:
       - name: Not needed
         if: needs.fixtures.outputs.run != 'true'
-        run: echo "Not applicable: the pull request changes no file that can change a verdict (scripts/regression-scope.py)"
+        run: |
+          echo "Not applicable: the pull request changes no file that can change a verdict (scripts/regression-scope.py)"
       - uses: actions/checkout@v7
         if: needs.fixtures.outputs.run == 'true'
         with:
