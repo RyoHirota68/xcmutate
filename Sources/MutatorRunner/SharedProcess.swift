@@ -268,12 +268,11 @@ enum SharedProcess {
     /// | app | simulator | `simctl launch --console --terminate-running-process <udid> <bundle id>`, the driver library inserted |
     /// | app | macOS | the app's executable, the driver library inserted |
     ///
-    /// The process gets the environment that `xcodebuild` gives a test process, not the tool's own: from the tool's
-    /// environment only the variables in `variablesTestsInherit` (with the developer tools first in `PATH`, as
-    /// `xcodebuild` puts them) and those whose name starts with `TEST_RUNNER_`, without that prefix. On a simulator,
-    /// `simctl` hands on only what the tool names. Then the environment and the arguments that the `.xctestrun`
-    /// file holds for the unit. A variable such as `CI` that the tool's environment has and `xcodebuild` does not hand
-    /// on would let a test behave differently from the baseline (skip itself, for example). It does not
+    /// The process gets the environment that a test process gets under `xcodebuild`, not the tool's own
+    /// (`inheritedEnvironment`), then the environment and the arguments that the `.xctestrun` file holds for the
+    /// unit, then `TEST_RUNNER_<name>` of the tool's environment as `<name>`. A variable such as `CI` that the tool's
+    /// environment has and `xcodebuild` does not hand on would let a test behave differently from the baseline (skip
+    /// itself, for example). It does not
     /// get a test session of Xcode, so the first process started this way in a run is a control: the tests must pass
     /// in it, as many as in the baseline (`MutantExecutor`).
     struct DirectLaunch: Equatable {
@@ -431,7 +430,8 @@ enum SharedProcess {
         if !driver.isMacOS, simulatorUDID == nil {
             return .failure(Unavailable("the destination does not name a simulator by id"))
         }
-        var environment = testEnvironment(caller: caller, developerDirectory: placeholders.developerDirectory, isMacOS: driver.isMacOS)
+        var environment = inheritedEnvironment(caller: caller, developerDirectory: placeholders.developerDirectory, isMacOS: driver.isMacOS,
+                                               appBundleIdentifier: unit.isAppHosted ? unit.hostBundleIdentifier : nil)
         let simulator = driver.isMacOS ? nil : simulatorUDID
         for (key, value) in unit.environment {
             let expanded = placeholders.expand(value, host: unit.hostPath, simulatorUDID: simulator)
@@ -452,6 +452,8 @@ enum SharedProcess {
             }
             environment[key] = expanded
         }
+        // `xcodebuild` lets TEST_RUNNER_<name> win over the same variable of the scheme or the test plan
+        for (key, value) in testRunnerVariables(caller: caller) { environment[key] = value }
         let host = placeholders.expand(unit.hostPath, host: "", simulatorUDID: simulator)
         guard !host.isEmpty, !Placeholders.hasUnknown(host) else {
             return .failure(Unavailable("the test host of \(unit.blueprintName) is not known (\(unit.hostPath))"))
@@ -500,25 +502,48 @@ enum SharedProcess {
         return .success(DirectLaunch(arguments: command, environment: environment, inheritsEnvironment: !driver.isMacOS, simulatorApp: simulatorApp))
     }
 
-    /// The variables of the tool's environment that `xcodebuild` hands to a test process on macOS (seen with Xcode 26
-    /// and 27). It hands on no other variable of its caller, apart from those named `TEST_RUNNER_<name>`.
+    /// The variables of the tool's environment that `xcodebuild` hands to a test process on macOS (seen with Xcode 27.2):
+    /// to the `xctest` agent, which runs a test bundle without a host app, it hands these of its caller, with
+    /// `<developer directory>/usr/bin` first in `PATH`. It hands on no other variable of its caller, apart from those
+    /// named `TEST_RUNNER_<name>`.
     static let variablesTestsInherit = ["HOME", "PATH", "SHELL", "TMPDIR", "USER", "__CF_USER_TEXT_ENCODING"]
 
-    /// What a test process gets from the tool's environment under `xcodebuild`: on macOS `variablesTestsInherit`, with
-    /// `<developer directory>/usr/bin` first in `PATH`; everywhere `TEST_RUNNER_<name>` as `<name>`.
-    static func testEnvironment(caller: [String: String], developerDirectory: String, isMacOS: Bool) -> [String: String] {
+    /// A host app on macOS is opened by the system, not by `xcodebuild`: it gets the environment of the user's session,
+    /// whatever its caller's is, with `PATH` set to `appPath`. The tool takes these from its own environment, which in
+    /// a session of the user has the same values, and also leaves out what the system adds for an app alone
+    /// (`XPC_SERVICE_NAME`, `COMMAND_MODE` and the like), apart from `__CFBundleIdentifier`.
+    static let variablesAppsInherit = ["HOME", "LOGNAME", "SHELL", "SSH_AUTH_SOCK", "TMPDIR", "USER", "__CF_USER_TEXT_ENCODING"]
+    static let appPath = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+    /// What a test process gets from the tool's environment under `xcodebuild`, before the variables of the
+    /// `.xctestrun` file: on a simulator nothing (`simctl` hands on only what the tool names), on macOS
+    /// `variablesTestsInherit`, or for a host app `variablesAppsInherit`.
+    static func inheritedEnvironment(caller: [String: String], developerDirectory: String, isMacOS: Bool,
+                                     appBundleIdentifier: String?) -> [String: String] {
         var environment: [String: String] = [:]
-        if isMacOS {
+        guard isMacOS else { return environment }
+        if let appBundleIdentifier {
+            for name in variablesAppsInherit { environment[name] = caller[name] }
+            environment["PATH"] = appPath
+            if !appBundleIdentifier.isEmpty { environment["__CFBundleIdentifier"] = appBundleIdentifier }
+        } else {
             for name in variablesTestsInherit { environment[name] = caller[name] }
             if !developerDirectory.isEmpty {
                 environment["PATH"] = developerDirectory + "/usr/bin" + (caller["PATH"].map { ":" + $0 } ?? "")
             }
         }
-        let prefix = "TEST_RUNNER_"
-        for (name, value) in caller where name.hasPrefix(prefix) && name.count > prefix.count {
-            environment[String(name.dropFirst(prefix.count))] = value
-        }
         return environment
+    }
+
+    /// `TEST_RUNNER_<name>` of the tool's environment as `<name>`: `xcodebuild` hands these to every test process, over
+    /// the same variable of the scheme or the test plan.
+    static func testRunnerVariables(caller: [String: String]) -> [String: String] {
+        let prefix = "TEST_RUNNER_"
+        var variables: [String: String] = [:]
+        for (name, value) in caller where name.hasPrefix(prefix) && name.count > prefix.count {
+            variables[String(name.dropFirst(prefix.count))] = value
+        }
+        return variables
     }
 
     /// Writes a copy of the `.xctestrun` file that runs only the driver, in the test host of `target`.

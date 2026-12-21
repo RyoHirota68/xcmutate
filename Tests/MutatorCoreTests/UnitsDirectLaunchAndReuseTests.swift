@@ -245,6 +245,16 @@ struct UnitsAndDirectLaunchTests {
         #expect(launch.environment["HOME"] == "/home/u" && launch.environment["TMPDIR"] == "/t/" && launch.environment["USER"] == "u")
         #expect(launch.environment["MODE"] == "fast" && launch.environment["TEST_RUNNER_MODE"] == nil && launch.environment[""] == nil)
         #expect(launch.environment["FROM_SCHEME"] == "1" && launch.environment["XCMUTATE_SESSION"] == "/s/1")
+        // TEST_RUNNER_<name> wins over the variable of the scheme, as under xcodebuild
+        var both = unit
+        both.environment["MODE"] = "scheme"
+        #expect((try SharedProcess.directLaunch(unit: both, driver: Self.macDriver, simulatorUDID: nil, placeholders: Self.placeholders,
+                                                 session: [:], caller: caller).get()).environment["MODE"] == "fast")
+        // A host app on macOS is opened by the system: the variables of the user's session, PATH of the system
+        let appEnvironment = SharedProcess.inheritedEnvironment(caller: caller.merging(["LOGNAME": "u"]) { $1 }, developerDirectory: "/X/Contents/Developer",
+                                                                isMacOS: true, appBundleIdentifier: "dev.example.App")
+        #expect(appEnvironment["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin" && appEnvironment["LOGNAME"] == "u")
+        #expect(appEnvironment["__CFBundleIdentifier"] == "dev.example.App" && appEnvironment["CI"] == nil && appEnvironment["MODE"] == nil)
         // On a simulator simctl hands on only the variables named for the process, so simctl itself keeps the tool's
         unit.hostPath = "__PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/xctest"
         let onSimulator = try SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: "UDID",
