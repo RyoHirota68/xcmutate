@@ -16,6 +16,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Changed
 
+- The regression fixtures (`scripts/verify-regressions.sh`) run on GitHub Actions for every pull request, one job per fixture, and the job `regressions` is a required check of `main`. The script fails when it is given a fixture that it has no runs for.
 - On macOS, `--runner swiftpm` runs the XCTest tests in one process and reads the result of each test from XCTest's own lines, read strictly, instead of starting a process for every test with `--parallel`. On a 3-core GitHub runner, 1,066 of SwiftFormat's tests took 30 s instead of 416 s. A mutant whose run's lines do not tell what ran, for example because a test printed lines like XCTest's own or called `exit`, gets RunnerError with the reason. When the run without mutants cannot be read, or an XCTest test fails in it only in one process, that run and all later runs use `--parallel` as before, and the run says so. `--select-tests reach` and `--test-arg --parallel` keep `--parallel`; on Linux, where `--parallel` was faster, nothing changes ([usage.md](docs/usage.md#running-the-tests-with-swift-test)).
 
 ### Fixed
