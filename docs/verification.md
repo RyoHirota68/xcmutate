@@ -1,4 +1,4 @@
-# How the tool is verified
+# How the tool is verified 
 
 A wrong verdict of a mutation testing tool does not show in the score, so the verdicts have to be checked some other way. This page lists what the verdicts of xcmutate are checked against, what kinds of wrong results were found on the way, and what has not been verified. The mechanisms themselves are described in [how-it-works.md](how-it-works.md#self-checks).
 
