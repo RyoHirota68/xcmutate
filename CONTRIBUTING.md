@@ -195,6 +195,15 @@ It fetches public packages at fixed commits into `.build/campaign` (nothing of t
 
 `scripts/checks-for-change.py` reads what a branch changed since it left `origin/main` and prints the checks of the rows below that apply, with the reason for each: those that CI runs anyway, those to run, and those that need something outside this repository. It leans towards more checks: a file under `Sources/` is also matched by the words of its changed lines (an option such as `--time-limit` shows up as `timeLimit`), and a file that only the general row matches is named, because the change may still belong to a narrower row. A unit test (`ChecksForChangeTests`) fails when the script and this table disagree, so a change to the table needs the same change in the script.
 
+`scripts/run-checks.py <names>` runs checks by those names, one after another, with one build of the tool and one simulator of its own (`scripts/temp-simulator.sh`), and ends with a table of results. The workflow `.github/workflows/checks.yml` runs the same on a GitHub-hosted macOS runner, by hand, for a branch or commit that contains the script:
+
+```bash
+gh workflow run checks.yml -f ref=<branch> -f checks="$(scripts/checks-for-change.py --names)"
+gh run watch "$(gh run list --workflow checks.yml --limit 1 --json databaseId -q '.[0].databaseId')"
+```
+
+The job summary has a line of result for each check, which a pull request can quote; logs and reports are kept as an artifact for 14 days. All checks run in one job unless `-f jobs=2` or `3` spreads them: macOS jobs of an account run at most five at a time, shared with every pull request, so use more jobs only for checks that take hours.
+
 | Change | Run |
 |--------|-----|
 | Documentation only | Relative links and anchors must resolve; CI checks them in every Markdown file (`DocumentationLinkTests`) |

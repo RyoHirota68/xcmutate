@@ -1,0 +1,303 @@
+#!/usr/bin/python3
+"""Runs checks of CONTRIBUTING.md by name, one after the other, and prints a line of result for each.
+
+    scripts/run-checks.py [--udid <UDID>] <check>...      # e.g. scripts/run-checks.py $(scripts/checks-for-change.py --names)
+    scripts/run-checks.py --list                          # the names it knows
+    scripts/run-checks.py --plan <jobs> <check>...        # how .github/workflows/checks.yml spreads them over jobs (JSON)
+
+The names are those of scripts/checks-for-change.py. The tool is built once and its executable copied, so a build
+during a long check does not replace it. Checks that need a simulator share one: the one given with --udid, or one
+that scripts/temp-simulator.sh creates and deletes at the end. Each check writes its output to
+.build/checks/<check>.log; reports of the fixture, the units and Muter go to .build/checks/reports, where
+compare-reports finds the pairs of one process per mutant and --shared-process.
+
+At the end it prints a table: the check, passed or FAILED, the minutes, and the check's last line of result. On GitHub
+each row also goes to the job summary as soon as its check ends. Exits 1 if a check failed. A check that fails does not stop the ones after it.
+
+This runs long checks on this Mac: run one at a time, and prefer .github/workflows/checks.yml, which runs the same on
+a GitHub runner.
+"""
+
+import argparse
+import glob
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(REPO, ".build", "checks")
+REPORTS = os.path.join(OUT, "reports")
+
+
+def fixture(name, *options, env=None):
+    return dict(command=["scripts/verify-fixture.sh", "{udid}", *options],
+                env={"FIXTURE_REPORT": f"{REPORTS}/{name}.json", "FIXTURE_WORK": f"{OUT}/work-{name}", **(env or {})},
+                simulator=True, xcodegen=True)
+
+
+def units(name, *options):
+    return dict(command=["scripts/verify-fixture-units.sh", "{udid}", *options],
+                env={"UNITS_REPORT": f"{REPORTS}/{name}.json"}, simulator=True, xcodegen=True)
+
+
+# name: how to run it, and the minutes it takes on a GitHub runner (roughly; for spreading checks over jobs)
+CHECKS = {
+    "fixture": (fixture("fixture", "--select-tests", "reach", "--shared-process"), 20),
+    "fixture-one-process": (fixture("fixture-one-process"), 75),
+    "fixture-units": (units("fixture-units"), 15),
+    "fixture-units-shared": (units("fixture-units-shared", "--shared-process"), 15),
+    "fixture-crash-reports": (fixture("fixture-crash-reports", "--shared-process", "--remove-crash-reports"), 20),
+    "fixture-restore": (fixture("fixture-restore", "--confirm-kills", "restore"), 75),
+    "fixture-guards": (dict(command=["scripts/verify-fixture-guards.sh", "{udid}"], simulator=True, xcodegen=True), 70),
+    "generated-programs": (dict(command=["scripts/verify-generated-programs.sh"]), 10),
+    "public-corpus": (dict(command=["scripts/verify-public-corpus.sh"]), 10),
+    "self-mutation": (dict(command=["scripts/self-mutation.sh", "--since", "{base}"]), 120),
+    "muter": (dict(command=["scripts/verify-muter-fixtures.sh", "{udid}"], env={"MUTER_REPORTS": f"{REPORTS}/muter"},
+                   simulator=True), 40),
+    "muter-shared": (dict(command=["scripts/verify-muter-fixtures.sh", "{udid}"],
+                          env={"MUTER_REPORTS": f"{REPORTS}/muter-shared", "MUTER_RUN_ARGS": "--shared-process"},
+                          simulator=True), 40),
+    "compare-reports": (dict(command=None), 1),
+    "reuse": (dict(command=["scripts/verify-reuse.sh", "{udid}"], simulator=True, xcodegen=True), 30),
+    "swiftpm-runner": (dict(command=["scripts/verify-swiftpm-runner.sh"]), 15),
+    "time-limit": (dict(command=["scripts/verify-time-limit.sh"]), 15),
+    "impact": (dict(command=["scripts/verify-impact.sh"]), 10),
+    "test-scope": (dict(command=["scripts/verify-test-scope.sh"]), 5),
+    "init": (dict(command=["scripts/verify-init.sh"]), 10),
+    "init-fixture": (dict(command=None, simulator=True, xcodegen=True), 20),
+    "action": (dict(command=["scripts/verify-action.sh"]), 10),
+    "release": (dict(command=["scripts/make-release.sh"]), 15),
+}
+
+# Pairs that compare-reports compares: (one process per mutant, --shared-process); they stay in one job
+PAIRS = [("fixture-one-process", "fixture"), ("fixture-units", "fixture-units-shared"), ("muter", "muter-shared")]
+
+
+def plan(jobs, names):
+    """Groups of checks, at most `jobs`, each with about the same minutes. The two checks of a pair, and
+    compare-reports with them, stay in one group."""
+    units_of_work = []
+    left = [n for n in names if n != "compare-reports"]
+    for a, b in PAIRS:
+        if a in left and b in left:
+            left.remove(a)
+            left.remove(b)
+            group = [a, b] + (["compare-reports"] if "compare-reports" in names else [])
+            units_of_work.append(group)
+    units_of_work += [[n] for n in left]
+    if "compare-reports" in names and not any("compare-reports" in u for u in units_of_work):
+        units_of_work.append(["compare-reports"])
+    units_of_work.sort(key=lambda u: -sum(CHECKS[n][1] for n in u))
+    groups = [[] for _ in range(max(1, min(jobs, len(units_of_work))))]
+    for u in units_of_work:
+        min(groups, key=lambda g: sum(CHECKS[n][1] for n in g)).extend(u)
+    order = list(CHECKS)
+    result = []
+    for g in groups:
+        g[:] = sorted(set(g), key=order.index)   # compare-reports once, after the pairs
+        result.append({"checks": " ".join(g),
+                       "label": ", ".join(g) if len(", ".join(g)) <= 60 else f"{g[0]} and {len(g) - 1} more",
+                       "xcodegen": any(CHECKS[n][0].get("xcodegen") for n in g),
+                       "minutes": sum(CHECKS[n][1] for n in g)})
+    return result
+
+
+def last_result_line(log):
+    """The last line that reads like a result, or else the last line."""
+    try:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            lines = [l.rstrip() for l in f if l.strip()]
+    except OSError:
+        return ""
+    keys = ("passed", "matched", "FAILED", "failed", "finished with status", "error:")
+    for line in reversed(lines[-80:]):
+        if any(k in line for k in keys):
+            return line.strip()[:200]
+    return lines[-1].strip()[:200] if lines else ""
+
+
+def run_logged(name, command, env, log):
+    with open(log, "w") as f:
+        f.write(f"$ {' '.join(shlex.quote(c) for c in command)}\n")
+        f.flush()
+        return subprocess.run(command, cwd=REPO, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
+
+
+def muter_status(name, status):
+    """verify-muter-fixtures.sh ends with exit 0 whatever happened: a project that ended with another exit code than
+    expected is a line with UNEXPECTED in its summary, and the examples a line "examples: exit <n>"."""
+    summary = os.path.join(REPORTS, name, "summary.txt")
+    if status != 0:
+        return status, None
+    try:
+        with open(summary, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return 1, "no summary.txt"
+    bad = [l for l in lines if "UNEXPECTED" in l or (l.startswith("examples: exit ") and not l.startswith("examples: exit 0 "))]
+    if bad:
+        return 1, bad[0][:200]
+    return 0, f"{len(lines)} summary lines, none UNEXPECTED (regression snapshots: see {name}/summary.txt)"
+
+
+def is_run_report(path):
+    """A JSON report of xcmutate run (compare-reports.py reads its results), not another JSON file of a check."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return isinstance(json.load(f).get("results"), list)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def compare_reports(log, ran):
+    """compare-reports.py on each pair whose two reports this invocation wrote (`ran`: the checks that ran)."""
+    found, status = 0, 0
+    with open(log, "w") as f:
+        def compare(a, b):
+            nonlocal found, status
+            found += 1
+            f.write(f"== {os.path.relpath(a, REPORTS)} vs {os.path.relpath(b, REPORTS)}\n")
+            f.flush()
+            rc = subprocess.run([sys.executable, "scripts/compare-reports.py", a, b], cwd=REPO, stdout=f,
+                                stderr=subprocess.STDOUT).returncode
+            status = status or rc
+        for a, b in [("fixture-one-process", "fixture"), ("fixture-units", "fixture-units-shared")]:
+            pa, pb = f"{REPORTS}/{a}.json", f"{REPORTS}/{b}.json"
+            if a in ran and b in ran and os.path.exists(pa) and os.path.exists(pb):
+                compare(pa, pb)
+        if "muter" in ran and "muter-shared" in ran:
+            for pa in sorted(glob.glob(f"{REPORTS}/muter/**/*.json", recursive=True)):
+                pb = pa.replace(f"{REPORTS}/muter/", f"{REPORTS}/muter-shared/", 1)
+                if os.path.exists(pb) and is_run_report(pa) and is_run_report(pb):
+                    compare(pa, pb)
+        if found == 0:
+            f.write("compare-reports: no pair of reports (run a check of one process per mutant and its"
+                    " --shared-process twin first)\n")
+            return 1
+        f.write(f"compare-reports: {found} pair(s), {'all the same' if status == 0 else 'DIFFERENT verdicts'}\n")
+    return status
+
+
+def init_fixture(udid, env, log):
+    """xcmutate init on a copy of the fixture app with this simulator: it must write xcmutate.yml."""
+    work = os.path.join(OUT, "init-fixture")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    script = f"""set -euo pipefail
+git -C {shlex.quote(REPO)} archive HEAD Fixtures/SampleApp | tar -x -C {shlex.quote(work)} --strip-components 2
+cd {shlex.quote(work)}
+git init -q -b main && git add -A && git -c user.name=check -c user.email=check@example.invalid commit -qm base
+"$XCODEGEN" generate --quiet
+"$XCMUTATE_BIN" init --project SampleApp.xcodeproj --scheme SampleApp --destination id={udid} --yes \\
+  --prepare "$XCODEGEN generate --quiet"
+echo "== xcmutate.yml"; cat xcmutate.yml
+echo "init on the fixture app: passed"
+"""
+    return run_logged("init-fixture", ["/bin/bash", "-c", script], env, log)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--udid")
+    parser.add_argument("--base", default="origin/main", help="what self-mutation compares with (default origin/main)")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--plan", type=int, metavar="JOBS")
+    parser.add_argument("checks", nargs="*")
+    args = parser.parse_args()
+    if args.list:
+        print(" ".join(CHECKS))
+        return 0
+    names = []
+    for word in args.checks:
+        names += word.replace(",", " ").split()
+    unknown = [n for n in names if n not in CHECKS]
+    if unknown:
+        print(f"run-checks: unknown check(s): {' '.join(unknown)}; known: {' '.join(CHECKS)}", file=sys.stderr)
+        return 64
+    if not names:
+        print("run-checks: no checks given", file=sys.stderr)
+        return 64
+    names = [n for n in CHECKS if n in names]   # the order of CHECKS: the pairs before compare-reports
+    if args.plan is not None:
+        print(json.dumps(plan(args.plan, names)))
+        return 0
+
+    # Reports of an earlier invocation must not be compared with those of this one
+    for name in names:
+        for old in (f"{REPORTS}/{name}.json", f"{REPORTS}/{name}"):
+            if os.path.isdir(old):
+                shutil.rmtree(old)
+            elif os.path.exists(old):
+                os.remove(old)
+    os.makedirs(REPORTS, exist_ok=True)
+    env = dict(os.environ)
+    print("run-checks: building the tool", flush=True)
+    subprocess.run(["swift", "build", "--product", "xcmutate"], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+    binary = os.path.join(OUT, "xcmutate")
+    shutil.copy2(os.path.join(REPO, ".build", "debug", "xcmutate"), binary)
+    env["XCMUTATE_BIN"] = binary
+    if any(CHECKS[n][0].get("xcodegen") for n in names):
+        env["XCODEGEN"] = env.get("XCODEGEN") or shutil.which("xcodegen") or "/opt/homebrew/bin/xcodegen"
+        if not os.path.exists(env["XCODEGEN"]):
+            print("run-checks: these checks need XcodeGen (set XCODEGEN to its path)", file=sys.stderr)
+            return 1
+
+    udid, created = args.udid, False
+    if any(CHECKS[n][0].get("simulator") for n in names) and not udid:
+        udid = subprocess.run([os.path.join(REPO, "scripts", "temp-simulator.sh"), "create", "--label", "checks"],
+                              check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+        created = True
+
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    header = ["| Check | Result | Minutes | Last line of result |", "|---|---|---|---|"]
+
+    def row(name, status, minutes, line):
+        return (f"| `{name}` | {'passed' if status == 0 else f'**FAILED** (exit {status})'} | {minutes:.0f} | "
+                f"{line.replace('|', '/')} |")
+
+    # On GitHub each row goes to the job summary when its check ends, so that a job stopped by its time limit still
+    # shows the checks that finished
+    if summary:
+        with open(summary, "a") as f:
+            f.write("\n".join(header) + "\n")
+    results = []
+    ran = set()   # checks whose reports this invocation wrote
+    try:
+        for name in names:
+            spec = CHECKS[name][0]
+            log = os.path.join(OUT, f"{name}.log")
+            print(f"run-checks: {name} (log: {os.path.relpath(log, REPO)})", flush=True)
+            start = time.time()
+            if name == "compare-reports":
+                status = compare_reports(log, ran)
+            elif name == "init-fixture":
+                status = init_fixture(udid, env, log)
+            else:
+                command = [c.format(udid=udid, base=args.base) for c in spec["command"]]
+                status = run_logged(name, command, {**env, **spec.get("env", {})}, log)
+            minutes = (time.time() - start) / 60
+            line = last_result_line(log)
+            if name in ("muter", "muter-shared"):
+                status, judged = muter_status(name, status)
+                line = judged or line
+            ran.add(name)
+            results.append((name, status, minutes, line))
+            if summary:
+                with open(summary, "a") as f:
+                    f.write(row(name, status, minutes, line) + "\n")
+            print(f"run-checks: {name}: {'passed' if status == 0 else f'FAILED (exit {status})'}, "
+                  f"{minutes:.0f} min: {line}", flush=True)
+    finally:
+        if created:
+            subprocess.run([os.path.join(REPO, "scripts", "temp-simulator.sh"), "delete", udid])
+
+    print("\n" + "\n".join(header + [row(*r) for r in results]))
+    return 1 if any(status != 0 for _, status, _, _ in results) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

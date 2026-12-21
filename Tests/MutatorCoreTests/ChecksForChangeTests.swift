@@ -17,6 +17,18 @@ import Testing
         #expect(result.output.contains("rows of CONTRIBUTING.md, each with its rule"))
     }
 
+    /// Every check that the script can ask for is one that scripts/run-checks.py (and so checks.yml) can run.
+    @Test func runChecksKnowsTheSameChecks() throws {
+        let selected = try Self.run(["--list"])
+        let runnable = try #require(runProcess("/usr/bin/python3",
+                                               [repositoryRoot.appendingPathComponent("scripts/run-checks.py").path, "--list"]))
+        #expect(selected.status == 0 && runnable.status == 0)
+        let a = Set(selected.output.split(whereSeparator: \.isWhitespace).map(String.init))
+        let b = Set(runnable.output.split(whereSeparator: \.isWhitespace).map(String.init))
+        #expect(a.count > 15)
+        #expect(a == b, "only in checks-for-change.py: \(a.subtracting(b).sorted()); only in run-checks.py: \(b.subtracting(a).sorted())")
+    }
+
     @Test(arguments: [
         (["docs/usage.md"], ""),
         (["Sources/MutatorRunner/Reporters.swift"], "fixture"),
