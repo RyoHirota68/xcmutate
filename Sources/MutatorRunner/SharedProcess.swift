@@ -430,8 +430,12 @@ enum SharedProcess {
         if !driver.isMacOS, simulatorUDID == nil {
             return .failure(Unavailable("the destination does not name a simulator by id"))
         }
+        // How xcodebuild hands TEST_RUNNER_DYLD_* to a test process, next to the libraries of the scheme, is not known
+        if let name = caller.keys.sorted().first(where: { $0.hasPrefix("TEST_RUNNER_DYLD_") }) {
+            return .failure(Unavailable("\(name) is set, and how xcodebuild combines it with the libraries of the scheme is not known"))
+        }
         var environment = inheritedEnvironment(caller: caller, developerDirectory: placeholders.developerDirectory, isMacOS: driver.isMacOS,
-                                               appBundleIdentifier: unit.isAppHosted ? unit.hostBundleIdentifier : nil)
+                                               isAppHosted: unit.isAppHosted, appBundleIdentifier: unit.hostBundleIdentifier)
         let simulator = driver.isMacOS ? nil : simulatorUDID
         for (key, value) in unit.environment {
             let expanded = placeholders.expand(value, host: unit.hostPath, simulatorUDID: simulator)
@@ -519,13 +523,13 @@ enum SharedProcess {
     /// `.xctestrun` file: on a simulator nothing (`simctl` hands on only what the tool names), on macOS
     /// `variablesTestsInherit`, or for a host app `variablesAppsInherit`.
     static func inheritedEnvironment(caller: [String: String], developerDirectory: String, isMacOS: Bool,
-                                     appBundleIdentifier: String?) -> [String: String] {
+                                     isAppHosted: Bool, appBundleIdentifier: String?) -> [String: String] {
         var environment: [String: String] = [:]
         guard isMacOS else { return environment }
-        if let appBundleIdentifier {
+        if isAppHosted {
             for name in variablesAppsInherit { environment[name] = caller[name] }
             environment["PATH"] = appPath
-            if !appBundleIdentifier.isEmpty { environment["__CFBundleIdentifier"] = appBundleIdentifier }
+            if let appBundleIdentifier, !appBundleIdentifier.isEmpty { environment["__CFBundleIdentifier"] = appBundleIdentifier }
         } else {
             for name in variablesTestsInherit { environment[name] = caller[name] }
             if !developerDirectory.isEmpty {

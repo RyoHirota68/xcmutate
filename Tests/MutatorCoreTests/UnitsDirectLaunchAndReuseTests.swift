@@ -252,9 +252,20 @@ struct UnitsAndDirectLaunchTests {
                                                  session: [:], caller: caller).get()).environment["MODE"] == "fast")
         // A host app on macOS is opened by the system: the variables of the user's session, PATH of the system
         let appEnvironment = SharedProcess.inheritedEnvironment(caller: caller.merging(["LOGNAME": "u"]) { $1 }, developerDirectory: "/X/Contents/Developer",
-                                                                isMacOS: true, appBundleIdentifier: "dev.example.App")
+                                                                isMacOS: true, isAppHosted: true, appBundleIdentifier: "dev.example.App")
         #expect(appEnvironment["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin" && appEnvironment["LOGNAME"] == "u")
         #expect(appEnvironment["__CFBundleIdentifier"] == "dev.example.App" && appEnvironment["CI"] == nil && appEnvironment["MODE"] == nil)
+        // Also when the .xctestrun file does not name the app's identifier
+        let withoutIdentifier = SharedProcess.inheritedEnvironment(caller: caller, developerDirectory: "/X/Contents/Developer", isMacOS: true,
+                                                                   isAppHosted: true, appBundleIdentifier: nil)
+        #expect(withoutIdentifier["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin" && withoutIdentifier["__CFBundleIdentifier"] == nil)
+        // A library that TEST_RUNNER_ would insert: xcodebuild starts the host, since how it combines them is not known
+        guard case let .failure(dyld) = SharedProcess.directLaunch(unit: unit, driver: Self.macDriver, simulatorUDID: nil, placeholders: Self.placeholders,
+                                                                  session: [:], caller: caller.merging(["TEST_RUNNER_DYLD_INSERT_LIBRARIES": "/l.dylib"]) { $1 }) else {
+            Issue.record("started with TEST_RUNNER_DYLD_INSERT_LIBRARIES")
+            return
+        }
+        #expect(dyld.description.hasPrefix("TEST_RUNNER_DYLD_INSERT_LIBRARIES is set"))
         // On a simulator simctl hands on only the variables named for the process, so simctl itself keeps the tool's
         unit.hostPath = "__PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/xctest"
         let onSimulator = try SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: "UDID",
