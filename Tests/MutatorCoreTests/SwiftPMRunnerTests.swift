@@ -429,6 +429,9 @@ struct SwiftPMConsoleTests {
         let glued = Self.macOS(Self.twoPassed.replacingOccurrences(of: "Test Case '-[ProbeTests.ATests test1Pass]' passed", with: "....Test Case '-[ProbeTests.ATests test1Pass]' passed"))
         guard case .complete(let afterDots, _) = SwiftPMResults.readConsole(glued) else { Issue.record("not complete"); return }
         #expect(afterDots.count == 2)
+        let gluedError = Self.macOS(Self.twoPassed.replacingOccurrences(of: "Test Case '-[ProbeTests.ATests test2Pass]' started.", with: "MyLib: error: not foundTest Case '-[ProbeTests.ATests test2Pass]' started."))
+        guard case .complete(let afterError, _) = SwiftPMResults.readConsole(gluedError) else { Issue.record("not complete"); return }
+        #expect(afterError.count == 2)
         // A performance test's measurement, and a failure whose message quotes XCTest's lines
         let measured = Self.macOS("""
         Test Case '-[ProbeTests.ATests test1Pass]' started.

@@ -225,7 +225,8 @@ enum SwiftPMResults {
         for raw in log.split(separator: "\n", omittingEmptySubsequences: false) {
             var rest = raw
             // XCTest's own line of an issue quotes what it likes (`<file>:<line>: error: -[…] : <message>`): not cut
-            while !rest.contains(": error: "), let mark = [rest.range(of: "Test Case '"), rest.range(of: "Test Suite '")].compactMap({ $0 }).filter({ $0.lowerBound > rest.startIndex }).min(by: { $0.lowerBound < $1.lowerBound }) {
+            let isIssue = rest.range(of: #"^\S+:\d+: error: "#, options: .regularExpression) != nil
+            while !isIssue, let mark = [rest.range(of: "Test Case '"), rest.range(of: "Test Suite '")].compactMap({ $0 }).filter({ $0.lowerBound > rest.startIndex }).min(by: { $0.lowerBound < $1.lowerBound }) {
                 lines.append(rest[..<mark.lowerBound])
                 rest = rest[mark.lowerBound...]
             }
