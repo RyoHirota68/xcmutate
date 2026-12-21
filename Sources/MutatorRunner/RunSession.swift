@@ -773,9 +773,16 @@ public final class RunSession {
             let failures = baselineSummary?.failures.prefix(5).map { "\($0.test): \($0.message)" }.joined(separator: "\n    ") ?? ""
             throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)\(baselineOutcome.timedOut ? ", timed out" : ""))" + (failures.isEmpty ? "" : "\n    " + failures), log: baselineLog.path)
         }
+        // --only-testing / --skip-testing values that match no test: xcodebuild and swift test pass over them silently
+        let filterFindings = testFilterFindings(runXcode: runXcode, xctestrun: xctestrun, baselineBundle: baselineBundle, testCount: summary.totalTestCount)
         // A run with 0 tests is not treated as "passed" (e.g. when --select-tests auto or the --only-testing arguments match no test)
         guard summary.totalTestCount > 0 else {
-            throw RunError.stage("baseline", "no tests ran (check --only-testing / --select-tests / the test plan: the selection matched no test)", log: baselineLog.path)
+            let found = filterFindings.map { "\n    " + $0.message }.joined()
+            throw RunError.stage("baseline", "no tests ran (check --only-testing / --select-tests / the test plan: the selection matched no test)" + found, log: baselineLog.path)
+        }
+        for finding in filterFindings {
+            progress("warning: " + finding.message)
+            warnings.append(RunWarning(kind: "testFilterUnmatched", message: finding.message))
         }
         let evidence = BaselineEvidence(testCount: summary.totalTestCount, passedTests: summary.passedTests, skippedTests: summary.skippedTests)
         if config.resume, let earlier = journal.baseline {
@@ -1365,6 +1372,39 @@ public final class RunSession {
               let status = try? Subprocess.capture(["git", "-C", root.path, "status", "--porcelain"], timeout: 120), status.status == 0 else { return nil }
         return RunReport.Commit(sha: head.output.trimmingCharacters(in: .whitespacesAndNewlines),
                                 dirty: !status.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    /// What the baseline shows of `--only-testing` and `--skip-testing` values that match no test (`TestFilterCheck`).
+    /// `--only-testing` values are checked only when the baseline ran with them (`--select-tests impact` replaces them).
+    func testFilterFindings(runXcode: Xcode, xctestrun: URL, baselineBundle: URL, testCount: Int) -> [TestFilterCheck.Finding] {
+        let onlyValues = config.xcode.onlyTesting
+        let skipValues = config.xcode.skipTesting
+        guard !onlyValues.isEmpty || !skipValues.isEmpty else { return [] }
+        let applied = Set(runXcode.options.onlyTesting)
+        let only = onlyValues.allSatisfy(applied.contains) ? onlyValues : nil
+        let targets: [String]?
+        if runXcode.options.runner == .swiftpm {
+            // The .xctestrun of `--runner swiftpm` names the test products, which hold several test targets each
+            targets = TestFilterCheck.packageTestTargets(directory: runXcode.options.workingDirectory, scratchPath: runXcode.scratchPath)
+        } else {
+            let names = TestSelector.testTargets(xctestrun: xctestrun).map(\.name)
+            targets = names.isEmpty ? nil : names
+        }
+        var texts: [String]?
+        let root = config.root
+        let mentioned: (String) -> Bool = { name in
+            if texts == nil {
+                let paths = (try? WorkCopy.listFiles(root: root))?.filter { [".swift", ".m", ".mm"].contains(where: $0.hasSuffix) } ?? []
+                texts = paths.compactMap { try? String(contentsOf: root.appendingPathComponent($0), encoding: .utf8) }
+            }
+            // Without the sources nothing is known: say nothing
+            guard let texts, !texts.isEmpty else { return true }
+            return TestFilterCheck.mentioned(name, in: texts)
+        }
+        // No suite read from a baseline that ran tests says nothing; from one that ran none, that none ran
+        let loaded = TestSuiteInfo.load(baselineBundle)
+        let suites = testCount == 0 ? (loaded ?? []) : loaded.flatMap { $0.isEmpty ? nil : $0 }
+        return TestFilterCheck.findings(only: only, skip: skipValues, targets: targets, suites: suites, mentioned: mentioned)
     }
 
     /// `--select-tests impact`: the suites for the files changed since the map's commit, or why all tests run.

@@ -332,6 +332,8 @@ struct Xcode {
         if let summary = SwiftPMResults.summary(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest), log: text) {
             try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
         }
+        try? JSONEncoder().encode(SwiftPMResults.suites(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest)))
+            .write(to: resultBundle.appendingPathComponent(SwiftPMResults.suitesFileName))
         return outcome
     }
 
@@ -421,6 +423,12 @@ struct Xcode {
             }
             if let summary {
                 try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+            }
+            // (Only with the module in XCTest's names, as macOS writes them: -[Module.Suite test])
+            if case .complete(let cases, _) = reading, cases.allSatisfy({ $0.classname.contains(".") }) {
+                let testingCases = FileManager.default.contents(atPath: testing.path).flatMap(SwiftPMResults.cases) ?? []
+                try? JSONEncoder().encode(SwiftPMResults.suites(cases + testingCases))
+                    .write(to: resultBundle.appendingPathComponent(SwiftPMResults.suitesFileName))
             }
             return first
         } else {

@@ -338,20 +338,23 @@ enum SwiftPMResults {
     /// test bundle is the module, the suite the type of the XCTest class or Swift Testing suite. A Swift Testing
     /// function outside a suite is a suite of its own.
     static func suites(xctest: URL, testing: URL) -> [TestSuiteInfo] {
+        suites([xctest, testing].flatMap { FileManager.default.contents(atPath: $0.path).flatMap(cases) ?? [] })
+    }
+
+    /// The suites of these tests (XCTest's read from its lines, then Swift Testing's from its result file).
+    static func suites(_ all: [Case]) -> [TestSuiteInfo] {
         var order: [String] = []
         var byKey: [String: TestSuiteInfo] = [:]
-        for file in [xctest, testing] {
-            for c in FileManager.default.contents(atPath: file.path).flatMap(cases) ?? [] {
-                let parts = c.classname.split(separator: ".").map(String.init)
-                let bundle = parts.first ?? c.classname
-                let identifier = parts.count > 1 ? parts[1...].joined(separator: ".") : c.name
-                let key = bundle + "/" + identifier
-                if byKey[key] == nil { order.append(key); byKey[key] = TestSuiteInfo(bundle: bundle, name: identifier, identifier: identifier, testCount: 0, seconds: 0) }
-                guard var suite = byKey[key] else { continue }
-                suite.testCount += 1
-                if let seconds = c.seconds { suite.seconds = (suite.seconds ?? 0) + seconds }
-                byKey[key] = suite
-            }
+        for c in all {
+            let parts = c.classname.split(separator: ".").map(String.init)
+            let bundle = parts.first ?? c.classname
+            let identifier = parts.count > 1 ? parts[1...].joined(separator: ".") : c.name
+            let key = bundle + "/" + identifier
+            if byKey[key] == nil { order.append(key); byKey[key] = TestSuiteInfo(bundle: bundle, name: identifier, identifier: identifier, testCount: 0, seconds: 0) }
+            guard var suite = byKey[key] else { continue }
+            suite.testCount += 1
+            if let seconds = c.seconds { suite.seconds = (suite.seconds ?? 0) + seconds }
+            byKey[key] = suite
         }
         return order.compactMap { byKey[$0] }
     }
