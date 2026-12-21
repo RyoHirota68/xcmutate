@@ -546,6 +546,24 @@ struct InitAndTimingTests {
         #expect(failed.hasPrefix("`xcodebuild -list` did not list the schemes of the package . (exit code 74)"))
     }
 
+    /// With SwiftPM there is no build in the checkout: a trial whose build fails does not say that one passed.
+    @Test func aSwiftPMTrialThatDoesNotBuildDoesNotClaimADiscoveryBuild() {
+        var facts = ProjectSetup.Facts(container: ("package", "."), scheme: "", destination: "platform=macOS", isSimulator: false)
+        facts.runner = .swiftpm
+        var trial = ProjectSetup.Trial(exitCode: 1)
+        trial.stopped = "[build] the build failed"
+        let failed = ProjectSetup.trialFailure(trial, name: "trial 1 (one process per mutant)", facts: facts, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "/w/plain.log")
+        #expect(failed.description.contains("the trial run (package ., --runner swiftpm) stopped with exit code 1"))
+        #expect(failed.description.contains("this was the first build of the package") && !failed.description.contains("discovery build passed"))
+        trial.stopped = "[build] the build failed\n  A file was not found: Config.swift"
+        let missing = ProjectSetup.trialFailure(trial, name: "trial 1 (one process per mutant)", facts: facts, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "/w/plain.log")
+        #expect(missing.description.contains("--prepare") && !missing.description.contains("discovery build passed"))
+        facts.runner = .xcodebuild
+        facts.scheme = "App"
+        let xcode = ProjectSetup.trialFailure(trial, name: "trial 1 (one process per mutant)", facts: facts, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "/w/plain.log")
+        #expect(xcode.description.contains("The discovery build passed in the checkout"))
+    }
+
     /// With SwiftPM, options that only xcodebuild has are refused before anything runs; the package is found at the
     /// top even beside a project.
     @Test func swiftPMRefusesXcodeOptionsAndTakesThePackage() throws {

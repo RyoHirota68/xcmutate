@@ -970,7 +970,9 @@ public enum ProjectSetup {
     static func trialFailure(_ trial: Trial, name: String, facts: Facts, trialDestination: String, simulator: String?, output: String, outputPath: String) -> Failure {
         let stage = trial.stopped.flatMap(stage(ofStopped:)) ?? (trial.exitCode == ExitCodes.baselineFailed ? "baseline" : nil)
         let on = simulator.map { "a new simulator like \($0) (\(trialDestination)), made by init" } ?? "destination \(trialDestination)"
-        var text = "the trial run (scheme \(facts.scheme), \(on)) stopped with exit code \(trial.exitCode)"
+        let swiftpm = facts.runner == .swiftpm
+        var text = swiftpm ? "the trial run (package \(facts.container.path), --runner swiftpm) stopped with exit code \(trial.exitCode)"
+            : "the trial run (scheme \(facts.scheme), \(on)) stopped with exit code \(trial.exitCode)"
         if let stopped = trial.stopped {
             text += ". The run said:\n    " + stopped.replacingOccurrences(of: "\n", with: "\n    ")
         } else {
@@ -978,6 +980,10 @@ public enum ProjectSetup {
             text += tail.isEmpty ? "" : ". The last lines of its output:" + tail
         }
         switch stage {
+        case "build" where swiftpm && trial.stopped?.contains("A file was not found") == true:
+            text += "\n  With SwiftPM, init builds nothing in the checkout: this was the first build of the package. If the file is in the checkout, git ignores it or it is outside the repository, and the copy does not have it: run init again with --prepare '<command that creates it>' (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator). If it is missing in the checkout too, create it as the project's own setup does"
+        case "build" where swiftpm:
+            text += "\n  With SwiftPM, init builds nothing in the checkout: this was the first build of the package, in a copy that holds what git tracks and the untracked files that git does not ignore, with the mutants embedded. The log above has the errors; `swift build --build-tests` in the package directory shows whether the package builds without them"
         case "build" where trial.stopped?.contains("A file was not found") == true:
             text += facts.prepare != nil ? "\n  The discovery build passed in a copy after the --prepare command; the trial's copy did not find the file. The log above names it" : "\n  The discovery build passed in the checkout, so the file is there but not in the copy: git ignores it, or it is outside the repository. Run init again with --prepare '<command that creates it>' (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator). init runs it in the copy before each trial's build and writes it into `run` as `prepare`, so later runs use it too"
         case "build":
