@@ -1,0 +1,101 @@
+# Runs the regression fixtures (Fixtures/Regression, the reproductions of wrong verdicts) on a macOS runner for every
+# pull request and push to main: one job per fixture, `scripts/verify-regressions.sh <fixture>`. No simulator.
+#
+# The job `regressions` waits for all of them and fails if any did not pass. It is the required status check of main:
+# its name stays the same when fixtures are added, the names of the matrix jobs do not. There is no `paths` filter,
+# because a required check that does not run blocks the merge.
+#
+# Started by hand, `xcode` selects another Xcode of the runner (for example to compare its verdicts with the
+# default's).
+name: Regressions
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label (must provide an Xcode with Swift 6.3 or later)"
+        required: false
+        default: ""
+      xcode:
+        description: "Xcode version to select, e.g. 26.6 (empty: the runner's default)"
+        required: false
+        default: ""
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regressions-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fixtures:
+    # The fixtures, from the directory: a new one gets its job without a change here
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      names: ${{ steps.list.outputs.names }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: list
+        run: |
+          names="$(cd Fixtures/Regression && for d in */; do printf '%s\n' "${d%/}"; done | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')"
+          echo "fixtures: $names"
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+
+  fixture:
+    needs: fixtures
+    name: regression (${{ matrix.fixture }})
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'macos-latest' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: ${{ fromJSON(needs.fixtures.outputs.names) }}
+    env:
+      XCODE_VERSION: ${{ inputs.xcode || vars.CI_XCODE || '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        if: env.XCODE_VERSION != ''
+        run: sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: Build
+        run: swift build --product xcmutate
+      - name: Run the fixture
+        run: scripts/verify-regressions.sh "${{ matrix.fixture }}"
+      - name: Keep the reports and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: regression-${{ matrix.fixture }}
+          path: |
+            .build/regression/*.json
+            .build/regression/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  regressions:
+    # The required check: passes only when every fixture passed
+    needs: [fixtures, fixture]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All fixtures passed
+        env:
+          LIST: ${{ needs.fixtures.result }}
+          FIXTURES: ${{ needs.fixture.result }}
+        run: |
+          echo "listing the fixtures: $LIST; the fixtures: $FIXTURES"
+          [ "$LIST" = success ] && [ "$FIXTURES" = success ]

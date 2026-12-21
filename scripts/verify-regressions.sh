@@ -23,6 +23,7 @@ if [ -z "$BIN" ]; then
 fi
 mkdir -p "$OUT"
 failures=0
+runs=0
 
 # run <fixture> <label> <scheme> [options...]: one run of a fixture, checked against its expected.json
 # (or against the file named in EXPECTED, for a mode whose verdicts are known to differ)
@@ -31,6 +32,7 @@ run() {
   local fixture="$1" label="$2" scheme="$3"
   shift 3
   if [ -n "$ONLY" ] && [ "$ONLY" != "$fixture" ]; then return; fi
+  runs=$((runs + 1))
   local work="$OUT/work-$fixture" report="$OUT/$fixture-$label.json" log="$OUT/$fixture-$label.log"
   (cd "$REPO/Fixtures/Regression/$fixture" && "$BIN" run --root . --package . --scheme "$scheme" --destination 'platform=macOS' \
       --no-caffeinate --work-dir "$work" --reporter json --json-output "$report" $(one_process_unless_asked "$@") "$@") >"$log" 2>&1
@@ -163,6 +165,12 @@ run InlinableBodies optimized InlinableBodies --build-arg=SWIFT_OPTIMIZATION_LEV
 for fixture in StateLeak SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies; do
   if [ -z "$ONLY" ] || [ "$ONLY" = "$fixture" ]; then "$BIN" clean --work-dir "$OUT/work-$fixture" >/dev/null 2>&1 || true; fi
 done
+# A fixture that has no run here (a new directory not added above, or a misspelt name) must not pass unnoticed:
+# CI runs this script once per directory of Fixtures/Regression
+if [ "$runs" -eq 0 ]; then
+  echo "no run of ${ONLY:-any fixture}: add its runs to $0"
+  exit 1
+fi
 if [ "$failures" -gt 0 ]; then
   echo "$failures regression check(s) failed"
   exit 1
