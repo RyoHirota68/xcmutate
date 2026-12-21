@@ -37,6 +37,7 @@ struct WorkCopyLeftoversTests {
         }
         #expect(WorkCopyLeftovers.describe(["a", "b"]) == "a, b")
         #expect(WorkCopyLeftovers.describe(["a", "b", "c"], limit: 2) == "a, b and 1 more")
+        #expect(WorkCopyLeftovers.describe(["a", "b"], limit: 2) == "a, b")
     }
 
     /// A model of a project whose test leaves a file in the work copy when a mutant's run fails, and fails while
@@ -69,11 +70,21 @@ struct WorkCopyLeftoversTests {
     }
 
     private func run(workers count: Int, in directory: URL) throws -> (MutantExecutor, Leaving) {
+        let runner = Leaving(file: try workCopy(in: directory).appendingPathComponent("left.jpg"))
+        return (try run(runner, workers: count, in: directory), runner)
+    }
+
+    private func workCopy(in directory: URL) throws -> URL {
         let src = directory.appendingPathComponent("work/src")
-        try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
-        try Data("let a = 1".utf8).write(to: src.appendingPathComponent("A.swift"))
-        let leftovers = WorkCopyLeftovers.snapshot(src)
-        let runner = Leaving(file: src.appendingPathComponent("left.jpg"))
+        if !FileManager.default.fileExists(atPath: src.path) {
+            try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+            try Data("let a = 1".utf8).write(to: src.appendingPathComponent("A.swift"))
+        }
+        return src
+    }
+
+    private func run(_ runner: any MutantRunning, workers count: Int, mutants: Int = 3, in directory: URL) throws -> MutantExecutor {
+        let leftovers = WorkCopyLeftovers.snapshot(try workCopy(in: directory))
         let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
                                  extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
         let config = RunConfiguration(root: directory, files: [], changedLines: nil, onlyKeys: [], xcode: xcode, prepareCommand: nil,
@@ -84,12 +95,12 @@ struct WorkCopyLeftoversTests {
         let executor = MutantExecutor(
             inputs: .init(session: RunSession(config: config), config: config, journal: journal, xctestrun: directory.appendingPathComponent("none.xctestrun"),
                           xcode: invocation, evidence: BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0), selector: nil, timeout: 60,
-                          baselineTimeout: 60, shared: nil, switchCount: 3, confirmation: .auto, sharedDestination: count > 1, runner: runner,
+                          baselineTimeout: 60, shared: nil, switchCount: mutants, confirmation: .auto, sharedDestination: count > 1, runner: runner,
                           leftovers: leftovers),
             workers: (0..<count).map { MutantExecutor.Worker(index: $0, xcode: invocation) })
-        try executor.run(active: (0..<3).map { ConfigJournalAndReportTests.mutant($0) }, reached: [0, 1, 2])
+        try executor.run(active: (0..<mutants).map { ConfigJournalAndReportTests.mutant($0) }, reached: Set(0..<mutants))
         journal.close()
-        return (executor, runner)
+        return executor
     }
 
     /// One worker: the file is removed after the first run without mutants fails, the next one passes, and the
@@ -118,6 +129,61 @@ struct WorkCopyLeftoversTests {
             let dropped = executor.warnings.filter { $0.kind == "workerDropped" }
             #expect(!dropped.isEmpty)
             #expect(dropped.contains { $0.message.contains("since the baseline and are still there: left.jpg") }, "\(dropped.map(\.message))")
+            #expect(executor.warnings.contains { $0.kind == "stateLeak" && $0.message.contains("left.jpg (not removed: 2 workers use the work copy)") },
+                    "\(executor.warnings.map(\.message))")
+        }
+    }
+
+    /// A run that gives no result (RunnerError) is made once more; what that run left in the work copy is removed
+    /// before, so that the second run gives the mutant's result.
+    @Test func whatARunWithoutAResultLeftIsRemovedBeforeItIsMadeAgain() throws {
+        final class NoResultFirst: MutantRunning, @unchecked Sendable {
+            let file: URL
+            init(file: URL) { self.file = file }
+            func execute(_ mutant: Mutant, worker: Int, attempt: Int) throws -> (MutantObservation, log: String) {
+                let present = FileManager.default.fileExists(atPath: file.path)
+                // The first run fails without the switch being evaluated and leaves the file; a run that finds the
+                // file fails in the same way
+                if attempt == 1 { try Data().write(to: file) }
+                let failing = attempt == 1 || present
+                let summary = failing
+                    ? TestSummary(result: "Failed", totalTestCount: 3, passedTests: 2, failedTests: 1, skippedTests: 0, expectedFailures: 0,
+                                  failures: [.init(test: "T/t()", message: "failed")])
+                    : TestSummary(result: "Passed", totalTestCount: 3, passedTests: 3, failedTests: 0, skippedTests: 0, expectedFailures: 0, failures: [])
+                return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: failing ? 65 : 0, timedOut: false, summary: summary,
+                                          activated: !failing, runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
+            }
+            func control(worker: Int, only: [String]?) -> (passed: Bool, failed: [String], log: String, seconds: Double) { (true, [], "log", 0.1) }
+        }
+        try withTemporaryDirectory { directory in
+            let runner = NoResultFirst(file: try workCopy(in: directory).appendingPathComponent("left.db"))
+            let executor = try run(runner, workers: 1, mutants: 1, in: directory)
+            #expect(executor.results[0]?.status == .survived, "\(executor.results[0]?.detail ?? "")")
+        }
+    }
+
+    /// The tests keep failing without mutants although what they leave is removed each time: the destination is
+    /// given up, and the warning says what was removed between the runs.
+    @Test func theDroppedWarningNamesWhatWasRemovedBetweenTheRuns() throws {
+        final class AlwaysLeaving: MutantRunning, @unchecked Sendable {
+            let file: URL
+            init(file: URL) { self.file = file }
+            func execute(_ mutant: Mutant, worker: Int, attempt: Int) throws -> (MutantObservation, log: String) {
+                let summary = TestSummary(result: "Failed", totalTestCount: 3, passedTests: 2, failedTests: 1, skippedTests: 0, expectedFailures: 0,
+                                          failures: [.init(test: "T/t()", message: "failed")])
+                return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 65, timedOut: false, summary: summary, activated: true,
+                                          runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
+            }
+            func control(worker: Int, only: [String]?) -> (passed: Bool, failed: [String], log: String, seconds: Double) {
+                try? Data().write(to: file)
+                return (false, ["T/t()"], "log", 0.1)
+            }
+        }
+        try withTemporaryDirectory { directory in
+            let runner = AlwaysLeaving(file: try workCopy(in: directory).appendingPathComponent("cache.tmp"))
+            let executor = try run(runner, workers: 1, mutants: 2, in: directory)
+            let dropped = executor.warnings.first { $0.kind == "workerDropped" }
+            #expect(dropped?.message.contains("were removed between these runs: cache.tmp") == true, "\(dropped?.message ?? "none")")
         }
     }
 }
