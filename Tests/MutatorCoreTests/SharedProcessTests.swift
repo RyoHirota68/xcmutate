@@ -315,6 +315,15 @@ struct SharedProcessTests {
             }
         }
     }
+
+    @Test func anXcrunCallOfTheDriverBuildSaysWhyItGaveNothing() throws {
+        #expect(SharedProcess.xcrunOutput(["--find", "xcmutate-no-such-tool"]) == .failure(SharedProcess.Unavailable("xcrun --find xcmutate-no-such-tool failed")))
+        let path = try SharedProcess.xcrunOutput(["--find", "vtool"]).get()
+        #expect(path.hasSuffix("vtool\n"))
+        #expect(throws: SharedProcess.Unavailable("the platform of /nonexistent/binary could not be read: xcrun vtool -show-build /nonexistent/binary failed")) {
+            try SharedProcess.buildVersionFromVtool(binary: "/nonexistent/binary")
+        }
+    }
     #endif
 
     // MARK: The embedded helper in a shared process
