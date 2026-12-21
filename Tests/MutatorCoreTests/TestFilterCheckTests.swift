@@ -15,7 +15,7 @@ struct TestFilterCheckTests {
 
     static func findings(only: [String]? = [], skip: [String] = [], targets: [String]? = targets, suites: [TestSuiteInfo]? = suites,
                          bundles: [String: String] = [:], sources: [String] = ["final class FileMiddlewareTests: XCTestCase {}"]) -> [TestFilterCheck.Finding] {
-        TestFilterCheck.findings(only: only, skip: skip, targets: targets, suites: suites, bundles: bundles) { TestFilterCheck.mentioned($0, in: sources) }
+        TestFilterCheck.findings(only: only, skip: skip, targets: targets, suites: suites, bundles: bundles) { TestFilterCheck.mentioned($1, in: sources) }
     }
 
     @Test("a --skip-testing value that names a suite where the target belongs is reported, with the targets")
@@ -97,7 +97,7 @@ struct TestFilterCheckTests {
                                   sources: ["final class FileMiddlewareTests: XCTestCase {}", "final class RouterTests: XCTestCase {}"])
         #expect(found.map(\.value) == ["ServerTests/RouterTests", "ServerTests/FileMiddlewareTest"])
         #expect(found.first?.reason == "left no test out: the baseline ran the suite RouterTests of ServerTests")
-        #expect(found.last?.reason == "names no test: no source file of the project mentions FileMiddlewareTest")
+        #expect(found.last?.reason == "names no test: no source file of ServerTests mentions FileMiddlewareTest")
     }
 
     @Test("without the targets or the suites, only what is known is checked")

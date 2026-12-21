@@ -8,7 +8,7 @@ import Foundation
 /// - the first part of a value is not one of the run's test targets (when they are known);
 /// - an `--only-testing` value matches none of the suites that the baseline ran;
 /// - a `--skip-testing` value of the form `Target/Suite` matches a suite that the baseline ran, or its suite's name
-///   appears in no source file of the project.
+///   appears in no source file of a directory named after its target.
 ///
 /// A value whose test (`Target/Suite/test`) does not exist in a suite that does is not seen.
 enum TestFilterCheck {
@@ -29,9 +29,10 @@ enum TestFilterCheck {
     ///   - suites: the suites that the baseline ran (nil when not known; empty when no test ran).
     ///   - bundles: the target of each test bundle name that the suites may carry instead of the target's name
     ///     (`xcodebuild`: the product name of a test bundle).
-    ///   - mentioned: whether a name appears as a word in a source file of the project.
+    ///   - mentioned: whether a name appears as a word in a source file of a test target (true when the target's
+    ///     sources are not known).
     static func findings(only: [String]?, skip: [String], targets: [String]?, suites: [TestSuiteInfo]?, bundles: [String: String] = [:],
-                         mentioned: (String) -> Bool) -> [Finding] {
+                         mentioned: (_ target: String, _ name: String) -> Bool) -> [Finding] {
         let known = targets.flatMap { $0.isEmpty ? nil : Set($0) }
         let ran = suites?.map { suite in
             var suite = suite
@@ -63,9 +64,9 @@ enum TestFilterCheck {
             } else if let suite = parts.suite {
                 if parts.test == nil, let ran, ran.contains(where: { $0.bundle == parts.target && $0.identifier == suite }) {
                     result.append(Finding(option: "--skip-testing", value: value, reason: "left no test out: the baseline ran the suite \(suite) of \(parts.target)"))
-                } else if let name = suite.split(whereSeparator: { $0 == "." || $0 == "(" }).first.map(String.init), !name.isEmpty, !mentioned(name) {
+                } else if let name = suite.split(whereSeparator: { $0 == "." || $0 == "(" }).first.map(String.init), !name.isEmpty, !mentioned(parts.target, name) {
                     result.append(Finding(option: "--skip-testing", value: value,
-                                          reason: "names no test: no source file of the project mentions \(name)"))
+                                          reason: "names no test: no source file of \(parts.target) mentions \(name)"))
                 }
             }
         }

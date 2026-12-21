@@ -758,7 +758,8 @@ public final class RunSession {
         // suites of a baseline that was stopped or gave no summary are part of what would have run: then only the
         // targets are checked
         let filterFindings = testFilterFindings(runXcode: runXcode, xctestrun: xctestrun, baselineBundle: baselineBundle,
-                                                testCount: baselineSummary?.totalTestCount, suitesUsable: !baselineOutcome.timedOut && baselineSummary != nil)
+                                                testCount: baselineSummary?.totalTestCount, suitesUsable: !baselineOutcome.timedOut && baselineSummary != nil,
+                                                ranCleanly: baselineOutcome.status == 0)
         let filterNote = filterFindings.map { "\n    " + $0.message }.joined()
         if baselineOutcome.timedOut {
             // Not a failure of the tests: say how far it got, and what was run, so that it can be run by hand
@@ -1381,7 +1382,9 @@ public final class RunSession {
     /// What the baseline shows of `--only-testing` and `--skip-testing` values that match no test (`TestFilterCheck`).
     /// `--only-testing` values are checked only when the baseline ran with them (`--select-tests impact` replaces them).
     /// `suitesUsable`: false after a baseline that was stopped, whose result bundle holds part of what would have run.
-    func testFilterFindings(runXcode: Xcode, xctestrun: URL, baselineBundle: URL, testCount: Int?, suitesUsable: Bool = true) -> [TestFilterCheck.Finding] {
+    /// `ranCleanly`: whether the baseline ended with status 0; only then does a baseline without tests show that none
+    /// of the values selected a test (a test host that crashed at launch also runs none).
+    func testFilterFindings(runXcode: Xcode, xctestrun: URL, baselineBundle: URL, testCount: Int?, suitesUsable: Bool, ranCleanly: Bool) -> [TestFilterCheck.Finding] {
         let onlyValues = config.xcode.onlyTesting
         let skipValues = config.xcode.skipTesting
         guard !onlyValues.isEmpty || !skipValues.isEmpty else { return [] }
@@ -1390,27 +1393,31 @@ public final class RunSession {
         let targets: [String]?
         var bundles: [String: String] = [:]
         if runXcode.options.runner == .swiftpm {
-            // The .xctestrun of `--runner swiftpm` names the test products, which hold several test targets each
-            targets = TestFilterCheck.packageTestTargets(directory: runXcode.options.workingDirectory, scratchPath: runXcode.scratchPath)
+            // The .xctestrun of `--runner swiftpm` names the test products, which hold several test targets each.
+            // Arguments that choose another package for the build leave the targets unknown
+            let choosesPackage = runXcode.options.extraBuildArguments.contains { $0 == "--package-path" || $0.hasPrefix("--package-path=") }
+            targets = choosesPackage ? nil : TestFilterCheck.packageTestTargets(directory: runXcode.options.workingDirectory, scratchPath: runXcode.scratchPath)
         } else {
             let names = TestSelector.testTargets(xctestrun: xctestrun).map(\.name)
             targets = names.isEmpty ? nil : names
             bundles = TestFilterCheck.bundleTargets(xctestrun: xctestrun)
         }
-        var texts: [String]?
+        var paths: [String]?
         let root = config.root
-        let mentioned: (String) -> Bool = { name in
-            if texts == nil {
-                let paths = (try? WorkCopy.listFiles(root: root))?.filter { [".swift", ".m", ".mm"].contains(where: $0.hasSuffix) } ?? []
-                texts = paths.compactMap { try? String(contentsOf: root.appendingPathComponent($0), encoding: .utf8) }
+        let mentioned: (String, String) -> Bool = { target, name in
+            if paths == nil {
+                paths = (try? WorkCopy.listFiles(root: root))?.filter { [".swift", ".m", ".mm"].contains(where: $0.hasSuffix) } ?? []
             }
-            // Without the sources nothing is known: say nothing
-            guard let texts, !texts.isEmpty else { return true }
+            // Only the sources in a directory named after the target are known to be its own: a target whose sources
+            // are elsewhere (another directory, a submodule, generated files that git ignores) is not looked into
+            let own = (paths ?? []).filter { $0.split(separator: "/").dropLast().contains { String($0) == target } }
+            let texts = own.compactMap { try? String(contentsOf: root.appendingPathComponent($0), encoding: .utf8) }
+            guard !texts.isEmpty else { return true }
             return TestFilterCheck.mentioned(name, in: texts)
         }
-        // No suite read from a baseline that ran tests says nothing; from one that ran none, that none ran
+        // No suite read from a baseline that ran tests says nothing; from one that passed and ran none, that none ran
         let loaded = suitesUsable ? TestSuiteInfo.load(baselineBundle) : nil
-        let suites = !suitesUsable ? nil : testCount == 0 ? (loaded ?? []) : loaded.flatMap { $0.isEmpty ? nil : $0 }
+        let suites = !suitesUsable ? nil : testCount == 0 ? (ranCleanly ? (loaded ?? []) : nil) : loaded.flatMap { $0.isEmpty ? nil : $0 }
         return TestFilterCheck.findings(only: only, skip: skipValues, targets: targets, suites: suites, bundles: bundles, mentioned: mentioned)
     }
 
