@@ -1,0 +1,122 @@
+# Runs the long checks of CONTRIBUTING.md ("What to run for which change") for a branch or commit, by hand:
+#
+#   gh workflow run checks.yml -f ref=<branch> -f checks="$(scripts/checks-for-change.py --names)"
+#   gh workflow run checks.yml -f ref=<branch> -f checks="fixture reuse" -f jobs=2
+#
+# The names are those of scripts/checks-for-change.py and scripts/run-checks.py --list. The checks run with
+# scripts/run-checks.py of the ref, on a simulator that it creates on the runner; the job summary has a line of result
+# for each, and the logs and reports are kept as an artifact for 14 days.
+#
+# macOS jobs of an account run at most five at a time, and other pull requests need them too: by default all checks
+# run in one job. `jobs` (at most 3) spreads them over more jobs by their usual minutes; the two checks of a pair that
+# compare-reports compares stay in one job. This workflow is not a required check of main. Besides runs by hand, a
+# pull request that changes it or scripts/run-checks.py runs it once with test-scope and fixture, to show that it
+# works.
+name: Checks
+run-name: "Checks of ${{ inputs.ref || github.head_ref }}: ${{ inputs.checks || 'test-scope fixture' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit to check"
+        required: true
+      checks:
+        description: "Checks, separated by spaces (scripts/checks-for-change.py --names)"
+        required: true
+      jobs:
+        description: "Jobs to spread the checks over, 1 to 3"
+        required: false
+        default: "1"
+      runner:
+        description: "Runner label (empty: macos-latest, or the variable CI_RUNNER)"
+        required: false
+        default: ""
+      xcode:
+        description: "Xcode version to select, e.g. 26.6 (empty: the runner's default)"
+        required: false
+        default: ""
+  pull_request:
+    paths:
+      - ".github/workflows/checks.yml"
+      - "scripts/run-checks.py"
+      - "scripts/temp-simulator.sh"
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - id: plan
+        env:
+          CHECKS: ${{ inputs.checks || 'test-scope fixture' }}
+          JOBS: ${{ inputs.jobs || '1' }}
+        run: |
+          case "$JOBS" in 1|2|3) ;; *) echo "jobs must be 1, 2 or 3, not $JOBS"; exit 1 ;; esac
+          [ -f scripts/run-checks.py ] || { echo "the ref has no scripts/run-checks.py: rebase it on main"; exit 1; }
+          # shellcheck disable=SC2086
+          groups="$(python3 scripts/run-checks.py --plan "$JOBS" $CHECKS)"
+          echo "groups=$groups" >> "$GITHUB_OUTPUT"
+          python3 -c 'import json,sys
+          for i, g in enumerate(json.loads(sys.argv[1])):
+              print("job %d: %s (about %d min)" % (i + 1, g["checks"], g["minutes"]))
+              if g["minutes"] > 300: print("::warning::job %d needs about %d of its 350 minutes: run again with a higher jobs" % (i + 1, g["minutes"]))' "$groups"
+
+  checks:
+    needs: plan
+    name: checks (${{ matrix.group.label }})
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'macos-latest' }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.groups) }}
+    env:
+      XCODE_VERSION: ${{ inputs.xcode || '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          # self-mutation compares with origin/main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select Xcode
+        if: env.XCODE_VERSION != ''
+        run: sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          git log -1 --format='checking %H %s'
+
+      - name: Install XcodeGen
+        if: matrix.group.xcodegen
+        run: brew install xcodegen
+
+      - name: Run the checks
+        env:
+          CHECKS: ${{ matrix.group.checks }}
+        # shellcheck disable=SC2086
+        run: python3 scripts/run-checks.py $CHECKS
+
+      - name: Keep the logs and reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: checks-${{ strategy.job-index }}
+          path: |
+            .build/checks/*.log
+            .build/checks/reports/
+          if-no-files-found: ignore
+          retention-days: 14

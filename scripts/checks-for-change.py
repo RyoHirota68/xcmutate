@@ -19,7 +19,8 @@ because it may still belong to one of the narrower rows. Read the table for thos
 
 Output: the checks that CI runs anyway (no need to run them by hand), the checks to run, and the checks that need a
 person (a second repository, a measurement before and after). --names prints the second group only, separated by
-spaces, ready for `gh workflow run checks.yml -f checks="..."`.
+spaces, ready for `gh workflow run checks.yml -f checks="..."` or `scripts/run-checks.py`. --list prints every name
+that it can print there; scripts/run-checks.py --list must print the same (ChecksForChangeTests).
 """
 
 import argparse
@@ -289,9 +290,13 @@ def main():
     parser.add_argument("--files", nargs="+")
     parser.add_argument("--names", action="store_true")
     parser.add_argument("--check-table", action="store_true")
+    parser.add_argument("--list", action="store_true", help="the names of the checks to run (what --names can print)")
     args = parser.parse_args()
     if args.check_table:
         return check_table()
+    if args.list:
+        print(" ".join(c for c in CHECKS if CHECKS[c][1] == "run"))
+        return 0
 
     if args.files:
         paths, changed_lines = args.files, {}
