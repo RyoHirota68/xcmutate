@@ -376,6 +376,23 @@ struct InitAndTimingTests {
         #expect(facts.testsToRun == ["AppTests/CartTests"])
         recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
         #expect(recommendation.run["onlyTesting"] as? [String] == ["AppTests/CartTests"] && recommendation.reasons.contains { $0.hasPrefix("onlyTesting: given to init") })
+        // What the options name is read against the targets of the build
+        var named = Self.facts()
+        named.unitTargets = ["AppTests", "CoreTests"]
+        named.uiTargets = ["AppUITests"]
+        #expect(ProjectSetup.testSelectionProblem(named) == nil)
+        named.skipTesting = ["FileMiddlewareTests"]
+        #expect(ProjectSetup.testSelectionProblem(named)?.hasPrefix("--skip-testing FileMiddlewareTests: the scheme App has no test target FileMiddlewareTests. The first part names the test target: AppTests, CoreTests, AppUITests") == true)
+        named.skipTesting = ["AppTests/CartTests", "AppUITests"]
+        #expect(ProjectSetup.testSelectionProblem(named) == nil)
+        named.onlyTesting = ["AppUITests/LoginTests"]
+        #expect(ProjectSetup.testSelectionProblem(named)?.contains("AppUITests is a UI test target") == true)
+        named.onlyTesting = ["CoreTests"]
+        named.skipTesting = ["CoreTests"]
+        #expect(ProjectSetup.testSelectionProblem(named)?.hasPrefix("--skip-testing leaves no unit-test target to run") == true)
+        named.onlyTesting = []
+        named.skipTesting = ["AppTests", "CoreTests"]
+        #expect(ProjectSetup.testSelectionProblem(named)?.hasPrefix("--skip-testing leaves no unit-test target to run") == true)
         // UI test targets that --skip-testing leaves out need no onlyTesting, which would keep "impact" from being used
         var skipped = Self.facts()
         skipped.unitTargets = ["AppTests"]

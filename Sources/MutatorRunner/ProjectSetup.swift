@@ -659,6 +659,27 @@ public enum ProjectSetup {
         }
     }
 
+    /// What is wrong with the tests that `--only-testing` and `--skip-testing` name, read against the test targets of
+    /// the build (`<target>` or `<target>/<class>[/<method>]`, as with run): a target that the scheme does not have, a
+    /// UI test target to run (not supported), or no unit-test target left to run. Nil when they are fine.
+    static func testSelectionProblem(_ facts: Facts) -> String? {
+        let known = facts.unitTargets + facts.uiTargets
+        func target(_ test: String) -> String { String(test.split(separator: "/", maxSplits: 1).first ?? "") }
+        for (option, tests) in [("--only-testing", facts.onlyTesting), ("--skip-testing", facts.skipTesting)] {
+            if let unknown = tests.first(where: { !known.contains(target($0)) }) {
+                return "\(option) \(unknown): the scheme \(facts.scheme) has no test target \(target(unknown)). The first part names the test target: \(known.joined(separator: ", "))"
+            }
+        }
+        if let ui = facts.onlyTesting.first(where: { facts.uiTargets.contains(target($0)) }) {
+            return "--only-testing \(ui): \(target(ui)) is a UI test target, and UI tests are not supported. Name a unit-test target: \(facts.unitTargets.joined(separator: ", "))"
+        }
+        let left = facts.onlyTesting.isEmpty ? facts.unitTargets : facts.unitTargets.filter { unit in facts.onlyTesting.contains { target($0) == unit } }
+        if left.allSatisfy({ facts.skipTesting.contains($0) }) {
+            return "--skip-testing leaves no unit-test target to run (\(facts.unitTargets.joined(separator: ", ")))"
+        }
+        return nil
+    }
+
     /// The message for a discovery build that failed: where it ran and with what, the error lines of the log, and what
     /// to do when the cause is a known one. The log stays where the message says.
     static func buildFailure(log: String, logPath: String, facts: Facts, timedOut: Bool = false) -> String {
@@ -1007,6 +1028,7 @@ public enum ProjectSetup {
                 defer { buildSeconds = Date().timeIntervalSince(buildStarted) }
                 try inspectBuild(options, facts: &facts, derivedData: work.appendingPathComponent("DerivedData"), log: work.appendingPathComponent("build.log"))
             }
+            if let problem = testSelectionProblem(facts) { throw Failure(phase: "discovery", problem) }
             say("unit-test targets: \(facts.unitTargets.joined(separator: ", "))\(facts.uiTargets.isEmpty ? "" : "; UI test targets left out: \(facts.uiTargets.joined(separator: ", "))")\(facts.configurations.count > 1 ? "; test-plan configurations: \(facts.configurations.joined(separator: ", "))" : "")")
 
             // The trials run on a simulator of their own (putting the keychain back must not touch the user's), with
