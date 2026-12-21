@@ -30,9 +30,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its run in progress. Runs on main (pushes, runs started by hand) are not
+# cancelled: every commit of main gets its verdicts
 concurrency:
-  group: regressions-${{ github.ref }}
-  cancel-in-progress: true
+  group: regressions-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   XCODE_VERSION: ${{ inputs.xcode || vars.CI_XCODE || '' }}
