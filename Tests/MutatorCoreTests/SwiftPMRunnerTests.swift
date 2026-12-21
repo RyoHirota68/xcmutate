@@ -493,6 +493,8 @@ struct SwiftPMConsoleTests {
         """, failures: 0)))
         // Printed to standard output and written when the process ended (macOS: after the last suite)
         #expect(unreadable(Self.macOS(Self.twoPassed) + "\nTest Case '-[ProbeTests.ATests test1Pass]' failed (0.001 seconds).\n"))
+        // A test's own line that starts like the counts but is not: ignored
+        guard case .complete = SwiftPMResults.readConsole(Self.macOS(Self.twoPassed.replacingOccurrences(of: "Test Case '-[ProbeTests.ATests test2Pass]' started.", with: "Executed migration for test database\nTest Case '-[ProbeTests.ATests test2Pass]' started."))) else { Issue.record("not read"); return }
         // A line of counts that follows no suite
         #expect(unreadable(Self.macOS("""
         Test Case '-[ProbeTests.ATests test1Pass]' started.
@@ -522,10 +524,13 @@ struct SwiftPMConsoleTests {
         #expect(open?.identifier == "ATests/test5Crash()")
         // The same lines without a signal: a test that called exit(0) or exit(1). Not read as passed or failed
         if case .unreadable(let reason) = SwiftPMResults.readConsole(cut) {
-            #expect(reason.contains("ATests/test5Crash() was running"))
+            #expect(reason.contains("ATests/test5Crash() was running, without SwiftPM's line about a signal"))
         } else {
             Issue.record("read")
         }
+        // A package whose path holds "swift-testing" crashes in XCTest
+        let named = "error: Process '/usr/bin/xctest /tmp/swift-testing-extras/.build/out/Products/Debug/swift-testing-extrasPackageTests.xctest' exited with unexpected signal code 11\n"
+        if case .crashed = SwiftPMResults.readConsole(cut + "\n" + named) {} else { Issue.record("not read as a crash of XCTest") }
         // Swift Testing's crash is not XCTest's
         let testing = "error: Process '/usr/bin/swiftpm-testing-helper --test-bundle-path /tmp/p/ProbeTests.xctest --testing-library swift-testing' exited with unexpected signal code 5\n"
         if case .crashed = SwiftPMResults.readConsole(cut + "\n" + testing) { Issue.record("read as a crash of XCTest") }

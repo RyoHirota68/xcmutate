@@ -70,7 +70,7 @@ enum SwiftPMResults {
             let command = line[open.upperBound..<close.lowerBound]
             // Swift Testing's process: `swiftpm-testing-helper … --testing-library swift-testing` (macOS), or the test
             // bundle with `--testing-library swift-testing` (Linux)
-            if command.contains("swift-testing") { testingCrashed = true; continue }
+            if command.contains("--testing-library swift-testing") { testingCrashed = true; continue }
             // An XCTest process names its test: `xctest -XCTest Module.Suite/test <bundle>` (macOS),
             // `<bundle> Module.Suite/test` (Linux)
             let words = command.split(separator: " ")
@@ -225,7 +225,7 @@ enum SwiftPMResults {
         for raw in log.split(separator: "\n", omittingEmptySubsequences: false) {
             var rest = raw
             // XCTest's own line of an issue quotes what it likes (`<file>:<line>: error: -[…] : <message>`): not cut
-            let isIssue = rest.range(of: #"^\S+:\d+: error: "#, options: .regularExpression) != nil
+            let isIssue = rest.range(of: #"^.+?:\d+: error: "#, options: .regularExpression) != nil
             while !isIssue, let mark = [rest.range(of: "Test Case '"), rest.range(of: "Test Suite '")].compactMap({ $0 }).filter({ $0.lowerBound > rest.startIndex }).min(by: { $0.lowerBound < $1.lowerBound }) {
                 lines.append(rest[..<mark.lowerBound])
                 rest = rest[mark.lowerBound...]
@@ -236,7 +236,7 @@ enum SwiftPMResults {
             let line = raw.trimmingCharacters(in: .whitespaces)
             let isSuite = line.hasPrefix("Test Suite '")
             let isCase = line.hasPrefix("Test Case '")
-            let isCounts = line.hasPrefix("Executed ") && line.contains(" test")
+            let isCounts = line.hasPrefix("Executed ") && executedCounts(line) != nil
             guard isSuite || isCase || isCounts else { continue }
             if finished { return .unreadable("an XCTest line after the last suite ended: \(line)") }
             if isCounts {
@@ -303,8 +303,8 @@ enum SwiftPMResults {
         if !started { return xctestCrashed(inLog: log) ? .crashed([], open: nil) : .complete([], outside: []) }
         if finished { return .complete(cases, outside: outside) }
         if xctestCrashed(inLog: log) { return .crashed(cases, open: open) }
-        return .unreadable(open.map { "the XCTest process ended while \($0.identifier) was running, without a signal" }
-            ?? "the XCTest process ended before its last suite did, without a signal")
+        return .unreadable(open.map { "the XCTest process ended while \($0.identifier) was running, without SwiftPM's line about a signal" }
+            ?? "the XCTest process ended before its last suite did, without SwiftPM's line about a signal")
     }
 
     /// The counts of XCTest's line after a suite: `Executed 9 tests, with 1 failure (0 unexpected) in …`, or
@@ -324,7 +324,7 @@ enum SwiftPMResults {
         log.split(separator: "\n").contains { line in
             guard line.contains("error: Process '"), line.contains("signal"),
                   let open = line.range(of: "error: Process '"), let close = line[open.upperBound...].range(of: "' ") else { return false }
-            return !line[open.upperBound..<close.lowerBound].contains("swift-testing")
+            return !line[open.upperBound..<close.lowerBound].contains("--testing-library swift-testing")
         }
     }
 
