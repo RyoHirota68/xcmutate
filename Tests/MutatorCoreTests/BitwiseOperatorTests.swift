@@ -59,6 +59,23 @@ struct BitwiseOperatorTests {
         expectValidInstrumentation(process(source, options: options))
     }
 
+    @Test func leavesProtocolCompositionsAlone() {
+        let source = """
+        protocol Service {}
+        protocol Logging {}
+        func register(_ type: Any.Type) {}
+        func f(_ flags: UInt8) -> UInt8 {
+            register((Service & Logging).self)
+            register((Swift.Codable & Sendable & Logging).self)
+            let types: [Any.Type] = [(any Service & Logging).self]
+            _ = types
+            return flags & Self.mask
+        }
+
+        """
+        #expect(changes(source) == ["bitwise & -> |"])
+    }
+
     @Test func doesNotShiftByZeroOrMutateConstants() {
         let source = """
         struct Style: OptionSet {

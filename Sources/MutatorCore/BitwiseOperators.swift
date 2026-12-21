@@ -26,7 +26,11 @@ final class BitwiseOperatorCollector: SyntaxVisitor {
         // A constant made of number literals only (`1 << 3` in an option set), as for `arithmetic`: in a place
         // without a context type the nested switches make the type checker give up (`"\(1 << 1 | 1 << 2)"`)
         let isConstant = Self.isNumberLiteralsOnly(node.leftOperand) && Self.isNumberLiteralsOnly(node.rightOperand)
-        if options.operators.contains(.bitwise), let replacement = Self.binaryReplacements[token.text], !shiftsByZero, !isConstant {
+        // A protocol composition in the place of an expression (`(Service & Logging).self`), which the parser
+        // cannot tell from a value
+        let isComposition = token.text == "&" && Self.looksLikeType(node.leftOperand) && Self.looksLikeType(node.rightOperand)
+        if options.operators.contains(.bitwise), let replacement = Self.binaryReplacements[token.text], !shiftsByZero, !isConstant,
+           !isComposition {
             var edits = [Edit(range: point, text: replacement)]
             // `&` and `|` have different precedence, so replacing only the operator changes the shape of the tree
             // (changing the outer one of `a | b | c` to `&` gives `a | (b & c)`). Wrap the operands in parentheses,
@@ -61,6 +65,20 @@ final class BitwiseOperatorCollector: SyntaxVisitor {
                 edits: [Edit(range: point, text: "")], original: "~", replacement: ""))
         }
         return .visitChildren
+    }
+
+    /// A name that starts with a capital letter (`Codable`, `Module.Service`), or a type written as an expression
+    /// (`any Codable`).
+    static func looksLikeType(_ expr: ExprSyntax) -> Bool {
+        if expr.is(TypeExprSyntax.self) { return true }
+        if let reference = expr.as(DeclReferenceExprSyntax.self) { return reference.baseName.text.first?.isUppercase == true }
+        if let member = expr.as(MemberAccessExprSyntax.self) {
+            return member.declName.baseName.text.first?.isUppercase == true && (member.base.map(looksLikeType) ?? false)
+        }
+        if let infix = expr.as(InfixOperatorExprSyntax.self), infix.operator.as(BinaryOperatorExprSyntax.self)?.operator.text == "&" {
+            return looksLikeType(infix.leftOperand) && looksLikeType(infix.rightOperand)
+        }
+        return false
     }
 
     static func isNumberLiteralsOnly(_ expr: ExprSyntax) -> Bool {
