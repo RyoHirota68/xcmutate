@@ -407,7 +407,14 @@ struct Xcode {
             let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText)
             // Tests that pass with a process of their own and fail in one (state that one test leaves for another):
             // the run without mutants is made again with --parallel, as before XCTest's lines were read
-            if isBaseline, first.status != 0 || (summary?.failedTests ?? 1) > 0 {
+            let xctestFailed: Bool = {
+                switch reading {
+                case .complete(let cases, let outside): return !outside.isEmpty || cases.contains { $0.failure != nil }
+                case .crashed: return true
+                case .unreadable: return false
+                }
+            }()
+            if isBaseline, xctestFailed {
                 return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first,
                                                          reason: "\(summary?.failures.first.map { "\($0.test): \($0.message)" } ?? "status \(first.status)")",
                                                          timeoutOfRun: timeoutOfRun, isBaseline: true, variables: variables, state: state, run: runParts)

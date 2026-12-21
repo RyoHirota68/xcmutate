@@ -816,6 +816,11 @@ public final class RunSession {
             reached = Trace.read(baselineTrace).reached
         }
         let timeout = baselineOutcome.duration * config.timeoutFactor + config.timeoutConstant
+        if runXcode.options.runner == .swiftpm, let note = (try? String(contentsOf: baselineLog, encoding: .utf8))?
+            .split(separator: "\n").first(where: { $0.hasPrefix(Xcode.parallelRerunNote) }) {
+            // The tests of this project do not run in one process as they are: every run uses --parallel, as before
+            progress(String(note.dropFirst("xcmutate: ".count)) + " (\(baselineLog.path))")
+        }
         progress(String(format: "baseline passed: %d tests in %.1fs, %d of %d switches reached, timeout %.0fs",
                         summary.totalTestCount, baselineOutcome.duration, reached.intersection(active.map(\.id)).count, active.count, timeout))
         if reached.isEmpty {
