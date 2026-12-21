@@ -7,7 +7,7 @@ import Foundation
 ///
 /// - the first part of a value is not one of the run's test targets (when they are known);
 /// - an `--only-testing` value matches none of the suites that the baseline ran;
-/// - a `--skip-testing` value of the form `Target/Suite` matches a suite that the baseline ran.
+/// - a `--skip-testing` value of the form `Target` or `Target/Suite` matches a suite that the baseline ran.
 ///
 /// Not seen: a `--skip-testing` suite or test that does not exist in a target that does (the tests that were left out
 /// are not in the result, and the sources of a target are not known for certain), and a test (`Target/Suite/test`)
@@ -63,9 +63,10 @@ enum TestFilterCheck {
             if let known, !known.contains(parts.target) {
                 result.append(Finding(option: "--skip-testing", value: value,
                                       reason: "left no test out: \(parts.target) is not a test target of the run; the first part is the test target: \(named)"))
-            } else if let suite = parts.suite, parts.test == nil, let ran,
-                      ran.contains(where: { $0.bundle == (bundles[parts.target] ?? parts.target) && $0.identifier == suite }) {
-                result.append(Finding(option: "--skip-testing", value: value, reason: "left no test out: the baseline ran the suite \(suite) of \(parts.target)"))
+            } else if parts.test == nil, let ran, case let target = bundles[parts.target] ?? parts.target,
+                      ran.contains(where: { $0.bundle == target && (parts.suite == nil || $0.identifier == parts.suite) }) {
+                let what = parts.suite.map { "the suite \($0) of \(parts.target)" } ?? "tests of \(parts.target)"
+                result.append(Finding(option: "--skip-testing", value: value, reason: "left no test out: the baseline ran \(what)"))
             }
         }
         return result

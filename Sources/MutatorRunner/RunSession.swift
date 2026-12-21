@@ -1394,8 +1394,10 @@ public final class RunSession {
         var bundles: [String: String] = [:]
         if runXcode.options.runner == .swiftpm {
             // The .xctestrun of `--runner swiftpm` names the test products, which hold several test targets each.
-            // Arguments that choose another package for the build leave the targets unknown
-            let choosesPackage = runXcode.options.extraBuildArguments.contains { $0 == "--package-path" || $0.hasPrefix("--package-path=") }
+            // Arguments that choose another package for the build or the tests leave the targets unknown
+            let choosesPackage = (runXcode.options.extraBuildArguments + runXcode.options.extraTestArguments).contains { argument in
+                ["--package-path", "--chdir", "-C"].contains { argument == $0 || argument.hasPrefix($0 + "=") }
+            }
             targets = choosesPackage ? nil : TestFilterCheck.packageTestTargets(directory: runXcode.options.workingDirectory, scratchPath: runXcode.scratchPath)
         } else {
             let names = TestSelector.testTargets(xctestrun: xctestrun).map(\.name)

@@ -28,7 +28,7 @@ struct TestFilterCheckTests {
     @Test("values that name tests of the run are not reported")
     func matchingValues() {
         #expect(Self.findings(only: ["ServerTests", "ServerTests/RouterTests", "ServerTests/Outer", "CoreTests/freeFunction()", "ServerTests/RouterTests/testGet()"],
-                              skip: ["CoreTests", "ServerTests/SlowTests"]).isEmpty)
+                              skip: ["ServerTests/SlowTests"]).isEmpty)
     }
 
     @Test("an --only-testing value whose target or suite ran no test is reported")
@@ -95,6 +95,12 @@ struct TestFilterCheckTests {
     @Test("--only-testing values that the run replaced are not checked")
     func onlyReplaced() {
         #expect(Self.findings(only: nil).isEmpty)
+    }
+
+    @Test("a --skip-testing target whose tests still ran is reported, also by another name of its bundle")
+    func skipTargetThatRan() {
+        #expect(Self.findings(skip: ["ServerUnitTests"], bundles: ["ServerUnitTests": "ServerTests"]).map(\.reason)
+                == ["left no test out: the baseline ran tests of ServerUnitTests"])
     }
 
     @Test("a --skip-testing suite that still ran is reported; one that does not exist cannot be seen")
