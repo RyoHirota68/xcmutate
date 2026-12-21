@@ -171,6 +171,27 @@ enum SharedProcess {
         return (platform, minimumOS)
     }
 
+    /// How long `xcrun vtool` may take: the first `xcrun` call of a job fills the cache of `xcrun`, which took more than
+    /// 60 seconds on a busy runner.
+    static let vtoolTimeout: TimeInterval = 120
+
+    /// The platform from `vtool -show-build`, for a file that `MachOBuildVersion` cannot read.
+    static func buildVersionFromVtool(binary: String) throws -> (platform: String, minimumOS: String) {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-vtool-\(UUID().uuidString).log").path
+        defer { try? FileManager.default.removeItem(atPath: log) }
+        guard let outcome = try? Subprocess.run(["/usr/bin/xcrun", "vtool", "-show-build", binary], logPath: log, timeout: vtoolTimeout) else {
+            throw Unavailable("the platform of \(binary) could not be read: xcrun vtool could not be started")
+        }
+        if outcome.timedOut {
+            throw Unavailable("the platform of \(binary) could not be read: xcrun vtool -show-build did not finish in \(Int(vtoolTimeout)) s")
+        }
+        let output = (try? String(contentsOfFile: log, encoding: .utf8)) ?? ""
+        guard outcome.status == 0, let version = buildVersion(vtoolOutput: output) else {
+            throw Unavailable("the platform of \(binary) could not be read")
+        }
+        return version
+    }
+
     /// SDK name and target triple for compiling the driver so that it loads next to a test bundle of this platform.
     static func toolchainTarget(platform: String, minimumOS: String, architecture: String) -> (sdk: String, triple: String, isMacOS: Bool)? {
         switch platform {
@@ -195,13 +216,10 @@ enum SharedProcess {
         guard let binary = Bundle(path: target.bundlePath)?.executablePath else {
             throw Unavailable("the test bundle \(target.bundlePath) has no executable")
         }
-        guard let vtool = try? Subprocess.capture(["/usr/bin/xcrun", "vtool", "-show-build", binary], timeout: 60), vtool.status == 0,
-              let version = buildVersion(vtoolOutput: vtool.output) else {
-            throw Unavailable("the platform of \(binary) could not be read")
-        }
         var system = utsname()
         uname(&system)
         let architecture = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let version = try MachOBuildVersion.read(path: binary, architecture: architecture) ?? buildVersionFromVtool(binary: binary)
         guard let toolchain = toolchainTarget(platform: version.platform, minimumOS: version.minimumOS, architecture: architecture) else {
             throw Unavailable("test bundles for the platform \(version.platform) are not supported")
         }
