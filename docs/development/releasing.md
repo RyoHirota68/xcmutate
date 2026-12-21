@@ -16,7 +16,9 @@ Before it creates the release, the job `attest` attests the build provenance of 
 with `gh attestation verify`, as a user would ([install.md](../install.md#where-an-archive-was-built)). It is the only
 job that can sign; the job `build` that runs the unit tests and builds the archives cannot. It also checks that a
 changed archive is refused. A release must therefore run on its tag: a run started by hand is started on the tag
-(`gh workflow run release.yml --ref v<version>`), and a run on another ref stops. A dry run attests its own files too,
+(`gh workflow run release.yml --ref v<version>`), and a run on another ref stops. Every job checks out the commit
+that the provenance names, and a release is built on GitHub-hosted runners only: the input `runner` and `CI_RUNNER`
+can name a self-hosted runner for a dry run. A dry run attests its own files too,
 to check the job; they name a branch, and the job checks that they do not pass as the files of the release.
 
 Before that, the job `linux-archive` builds one Linux archive per toolchain with `scripts/make-linux-release.sh`, in
