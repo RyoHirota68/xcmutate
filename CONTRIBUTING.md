@@ -83,6 +83,16 @@ scripts/verify-fixture-units.sh <SIMULATOR-UDID> [--shared-process]  # two test-
 
 It runs every mutant with `xcmutate run` and compares each result with `expected.json`, together with the number of builds, the excluded files and the kinds of warnings. Every expectation must match, and no result may lack an expectation (the units script checks the `unitsExpected` fields). The scripts pass `--shared-process off` unless their arguments name a `--shared-process` option (or `--launch-directly`), so that their expectations stay those of one process per mutant. After a run with `--shared-process`, compare its report with that of one process per mutant using `scripts/compare-reports.py`: every verdict must be the same. You provide the simulator; `run` boots it if it is shut down and shuts it down again at the end. Booting it first (`xcrun simctl boot <UDID>`) keeps it running between runs. Everything it produces stays under `.build/`.
 
+A simulator of its own keeps a check away from simulators that other work uses. `scripts/temp-simulator.sh` makes one and removes it again:
+
+```bash
+udid="$(scripts/temp-simulator.sh create)"   # newest iOS runtime, an iPhone, booted, the fixture app's permissions granted
+scripts/verify-fixture.sh "$udid" --select-tests reach --shared-process
+scripts/temp-simulator.sh delete "$udid"
+```
+
+Its simulators are named `xcmutate-tmp-<label>-<random>` (the label defaults to the checkout's directory), and `delete` refuses any other simulator. `scripts/temp-simulator.sh list` shows them; `scripts/temp-simulator.sh delete-mine` deletes those that the checkout created and left behind (not while a check of the checkout still runs on one).
+
 Smaller steps, useful while working:
 
 ```bash
