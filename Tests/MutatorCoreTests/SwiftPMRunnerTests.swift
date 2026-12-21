@@ -425,6 +425,10 @@ struct SwiftPMConsoleTests {
         """, executed: 1, skipped: 1)
         guard case .complete(let skip, _) = SwiftPMResults.readConsole(skipped) else { Issue.record("not complete"); return }
         #expect(skip.map(\.skipped) == [true])
+        // A test's output without a line break before XCTest's line
+        let glued = Self.macOS(Self.twoPassed.replacingOccurrences(of: "Test Case '-[ProbeTests.ATests test1Pass]' passed", with: "....Test Case '-[ProbeTests.ATests test1Pass]' passed"))
+        guard case .complete(let afterDots, _) = SwiftPMResults.readConsole(glued) else { Issue.record("not complete"); return }
+        #expect(afterDots.count == 2)
         // No XCTest line: the filter selected no XCTest test
         #expect(SwiftPMResults.readConsole("\u{25C7} Test run started.\n\u{2714} Test run with 1 test in 0 suites passed after 0.001 seconds.\n") == .complete([], outside: []))
     }
@@ -511,6 +515,25 @@ struct SwiftPMConsoleTests {
         // Swift Testing's crash is not XCTest's
         let testing = "error: Process '/usr/bin/swiftpm-testing-helper --test-bundle-path /tmp/p/ProbeTests.xctest --testing-library swift-testing' exited with unexpected signal code 5\n"
         if case .crashed = SwiftPMResults.readConsole(cut + "\n" + testing) { Issue.record("read as a crash of XCTest") }
+    }
+
+    @Test func aCrashBetweenTestsIsACrash() throws {
+        let log = """
+        Test Suite 'All tests' started at 2026-12-21 10:19:05.741.
+        Test Suite 'ProbeTests.xctest' started at 2026-12-21 10:19:05.741.
+        Test Suite 'ATests' started at 2026-12-21 10:19:05.742.
+        Test Case '-[ProbeTests.ATests test1Pass]' started.
+        Test Case '-[ProbeTests.ATests test1Pass]' passed (0.000 seconds).
+        error: Process '/usr/bin/xctest /tmp/p/ProbeTests.xctest' exited with unexpected signal code 11
+        """
+        let reading = SwiftPMResults.readConsole(log)
+        #expect(reading == .crashed([SwiftPMResults.Case(classname: "ProbeTests.ATests", name: "test1Pass", failure: nil, skipped: false)], open: nil))
+        let summary = try #require(SwiftPMResults.summary(console: reading, testing: URL(fileURLWithPath: "/nonexistent/t.xml"), log: log))
+        #expect(summary.hasCrash && summary.failedTests == 1)
+        // Before the first line of XCTest
+        let early = "error: Process '/usr/bin/xctest /tmp/p/ProbeTests.xctest' exited with unexpected signal code 11\n"
+        #expect(SwiftPMResults.readConsole(early) == .crashed([], open: nil))
+        #expect(try #require(SwiftPMResults.summary(console: .crashed([], open: nil), testing: URL(fileURLWithPath: "/nonexistent/t.xml"), log: early)).hasCrash)
     }
 
     @Test func theSummaryOfACrashNamesTheTestThatWasRunning() throws {

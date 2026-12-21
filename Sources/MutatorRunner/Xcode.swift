@@ -297,7 +297,11 @@ struct Xcode {
         let separated = firstText + (firstText.isEmpty || firstText.hasSuffix("\n") ? "" : "\n")
         // Only the first run without mutants (the baseline) decides the mode: the limits of the later runs come from it
         guard !withMutant, state.firstRunWithoutMutants() else {
-            try? (separated + "\(Self.unreadableNote) (\(reason)); no verdict without them\n").write(to: log, atomically: true, encoding: .utf8)
+            // What the process printed last (a library that ends it with exit(1) says why) and the log, as for a run
+            // that ended with a nonzero status and no failed test
+            let printed = SwiftPMResults.lastOutput(firstText).map { "; it printed last: \"\($0)\"" } ?? ""
+            try? (separated + "\(Self.unreadableNote) (\(reason)); no verdict without them\(printed); log: \(log.path)\n")
+                .write(to: log, atomically: true, encoding: .utf8)
             return first
         }
         state.parallelOnly = true
@@ -353,6 +357,12 @@ struct Xcode {
         let testing: URL
         let traced = variables.keys.contains(where: { $0.hasPrefix(Instrumenter.testTraceEnvironmentVariable) })
         let commands = swiftTestArguments(resultBundle: resultBundle, traced: traced)
+        // With --select-tests reach the run without mutants is traced and runs XCTest with --parallel, so it cannot show
+        // whether XCTest's lines can be read: every run of the work directory keeps --parallel
+        if traced, readsXCTestLines {
+            let state = SwiftPMLineState.of(derivedData)
+            if state.firstRunWithoutMutants() { state.parallelOnly = true }
+        }
         if traced, let second = commands.second {
             // The run that records which tests reach which switches (--select-tests reach): the trace must show one
             // test at a time. XCTest runs with --parallel (its result file needs it) on one worker, which starts the

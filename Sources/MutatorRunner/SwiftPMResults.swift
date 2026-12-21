@@ -220,7 +220,17 @@ enum SwiftPMResults {
             guard !test.isEmpty, !test.contains(" ") else { return nil }
             return Case(classname: text, name: test, failure: nil, skipped: false)
         }
+        // XCTest's lines after text that a test printed without a line break: from the start of each line of XCTest
+        var lines: [Substring] = []
         for raw in log.split(separator: "\n", omittingEmptySubsequences: false) {
+            var rest = raw
+            while let mark = [rest.range(of: "Test Case '"), rest.range(of: "Test Suite '")].compactMap({ $0 }).filter({ $0.lowerBound > rest.startIndex }).min(by: { $0.lowerBound < $1.lowerBound }) {
+                lines.append(rest[..<mark.lowerBound])
+                rest = rest[mark.lowerBound...]
+            }
+            lines.append(rest)
+        }
+        for raw in lines {
             let line = raw.trimmingCharacters(in: .whitespaces)
             let isSuite = line.hasPrefix("Test Suite '")
             let isCase = line.hasPrefix("Test Case '")
@@ -285,7 +295,7 @@ enum SwiftPMResults {
                 return .unreadable("an XCTest line not understood: \(line)")
             }
         }
-        if !started { return .complete([], outside: []) }
+        if !started { return xctestCrashed(inLog: log) ? .crashed([], open: nil) : .complete([], outside: []) }
         if finished { return .complete(cases, outside: outside) }
         if xctestCrashed(inLog: log) { return .crashed(cases, open: open) }
         return .unreadable(open.map { "the XCTest process ended while \($0.identifier) was running, without a signal" }
