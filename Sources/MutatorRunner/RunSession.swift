@@ -1048,13 +1048,15 @@ public final class RunSession {
             launchDirectly = statistics
         }
 
+        // The work copy as the baseline left it: what tests leave there later can be found and removed
+        let leftovers = WorkCopyLeftovers.snapshot(layout.sourceDirectory)
         let executor = MutantExecutor(
             inputs: .init(session: self, config: config, journal: journal, xctestrun: xctestrun, xcode: runXcode, evidence: evidence,
                           selector: selector, timeout: workerTimeout, timeouts: timeouts, baselineTimeout: config.baselineTimeout, shared: sharedSetup, switchCount: nextID,
                           confirmation: config.confirmKills, restore: restore, sharedDestination: sharedDestination,
                           recheckSurvivors: config.recheckSurvivors && selector != nil,
                           sharedSessions: launchDirectly == nil,
-                          earlierKillers: reuseStore?.entries.mapValues { $0.killers.map(\.test) } ?? [:]),
+                          earlierKillers: reuseStore?.entries.mapValues { $0.killers.map(\.test) } ?? [:], leftovers: leftovers),
             workers: workers)
         let mutantPhaseStart = Date()
         RunProgress.begin("mutants", hint: { executor.progressHint() })

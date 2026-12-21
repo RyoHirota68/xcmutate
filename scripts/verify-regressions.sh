@@ -59,6 +59,9 @@ run StateLeak shared-process-to-the-end StateLeak --shared-process --no-stop-at-
 # --confirm-kills restore needs an iOS simulator: on macOS the runs without mutants are made as with auto, same verdicts
 run StateLeak restore-on-macos StateLeak --confirm-kills restore
 # State left in a shared process by a mutant whose tests pass; workers that share the Mac
+# A file that a crashed test leaves in the work copy: removed before the next run without mutants
+run WorkCopyLeftover one-process-per-mutant WorkCopyLeftover
+run WorkCopyLeftover shared-process WorkCopyLeftover --shared-process
 run SharedState one-process-per-mutant SharedState --skip-testing SharedStateTests/LockTests
 run SharedState shared-process SharedState --skip-testing SharedStateTests/LockTests --shared-process
 run SharedState workers SharedState --workers 3
@@ -165,7 +168,7 @@ run InlinableBodies optimized InlinableBodies --build-arg=SWIFT_OPTIMIZATION_LEV
 CI=true run ToolEnvironment one-process-per-mutant ToolEnvironment
 CI=true run ToolEnvironment shared-process ToolEnvironment --shared-process
 
-for fixture in StateLeak SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment; do
+for fixture in StateLeak WorkCopyLeftover SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment; do
   if [ -z "$ONLY" ] || [ "$ONLY" = "$fixture" ]; then "$BIN" clean --work-dir "$OUT/work-$fixture" >/dev/null 2>&1 || true; fi
 done
 if [ "$failures" -gt 0 ]; then

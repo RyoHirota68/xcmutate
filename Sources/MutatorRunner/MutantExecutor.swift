@@ -70,6 +70,9 @@ final class MutantExecutor: @unchecked Sendable {
         var sharedSessions = true
         /// `--reuse`: the tests that detected each mutant (by stable key) in the run that the store keeps.
         var earlierKillers: [String: [String]] = [:]
+        /// The files of the work copy after the baseline: what tests leave there later is removed after a run
+        /// without mutants that does not pass (one worker only), and named in the warnings.
+        var leftovers: WorkCopyLeftovers? = nil
     }
 
     private let inputs: Inputs
@@ -664,10 +667,11 @@ final class MutantExecutor: @unchecked Sendable {
         }
         // Either an earlier run left something behind, or these suites need the others. Once more (what was left is
         // often gone after one run); then after the whole selection has passed without mutants; then it is the suites
+        let removed = removeLeftovers()
         guard let again = run() else { return nil }
         if again.passed {
             // (A first run without a result is not evidence of state left behind: see `ensureClean`.)
-            locked { if !first.failed.isEmpty || inputs.runner != nil { warnStateLeft(worker, failed: first.failed, log: first.log) } }
+            locked { if !first.failed.isEmpty || inputs.runner != nil { warnStateLeft(worker, failed: first.failed, log: first.log, removed: removed) } }
             noteStanding(selected, true)
             return .aloneAfterCleaning
         }
@@ -675,7 +679,7 @@ final class MutantExecutor: @unchecked Sendable {
         guard ensureClean(worker, scope: .all) else { return nil }
         guard let second = run() else { return nil }
         if second.passed {
-            locked { if warnings.filter({ $0.kind == "stateLeak" }).count == leaksBefore, !first.failed.isEmpty || inputs.runner != nil { warnStateLeft(worker, failed: first.failed, log: first.log) } }
+            locked { if warnings.filter({ $0.kind == "stateLeak" }).count == leaksBefore, !first.failed.isEmpty || inputs.runner != nil { warnStateLeft(worker, failed: first.failed, log: first.log, removed: removed) } }
             noteStanding(selected, true)
             return .aloneAfterCleaning
         }
@@ -1372,22 +1376,46 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Call with the lock held. The tests failed once without mutants after a run that did not pass: says so, and
     /// names the mutant of that run.
-    private func warnStateLeft(_ worker: Worker, failed: [String], log: String) {
+    /// After a run without mutants that did not pass: removes what appeared in the work copy since the baseline, so
+    /// that the next run starts where the baseline passed. Only with one worker: with several, a test of another
+    /// worker may be writing there at this moment, and removing its files could fail it. The verdicts do not rest on
+    /// this: the next run without mutants still has to pass. Returns what was removed. Call without the lock held.
+    private func removeLeftovers() -> [String] {
+        guard let leftovers = inputs.leftovers, workers.count == 1 else { return [] }
+        let (removed, failed) = leftovers.removeAppeared()
+        if !removed.isEmpty { progress("removed what tests left in the work copy since the baseline: \(WorkCopyLeftovers.describe(removed))") }
+        if !failed.isEmpty { progress("could not remove what tests left in the work copy: \(WorkCopyLeftovers.describe(failed))") }
+        return removed
+    }
+
+    /// What appeared in the work copy since the baseline and is there now (nil: not known).
+    private func leftoversStillThere() -> [String]? { inputs.leftovers?.appeared() }
+
+    private func warnStateLeft(_ worker: Worker, failed: [String], log: String, removed: [String] = []) {
         let result = (failed: failed, log: log)
         let culprit = lastNotPassed[worker.index]
         let place = workers.count > 1 ? " on worker \(worker.index + 1) (\(worker.xcode.options.destination))" : ""
         let tests = result.failed.isEmpty ? "no result" : result.failed.prefix(3).joined(separator: ", ")
-        let message = "After the run of \(culprit.map { "mutant #\($0.id) (\($0.file):\($0.start.line), \($0.key))" } ?? "a mutant"), the tests failed once without mutants\(place) (\(tests)). That run left state behind (a file, UserDefaults, a database) that fails a test by itself. The tests were run again without mutants until they passed before the next mutant, so that this state is not counted as a detection; make the tests remove what they create, also when they fail. Log: \(result.log)"
+        var message = "After the run of \(culprit.map { "mutant #\($0.id) (\($0.file):\($0.start.line), \($0.key))" } ?? "a mutant"), the tests failed once without mutants\(place) (\(tests)). That run left state behind (a file, UserDefaults, a database) that fails a test by itself. The tests were run again without mutants until they passed before the next mutant, so that this state is not counted as a detection; make the tests remove what they create, also when they fail."
+        if !removed.isEmpty {
+            message += " Files that had appeared in the work copy since the baseline were removed before the next run: \(WorkCopyLeftovers.describe(removed))."
+        } else if let left = leftoversStillThere(), !left.isEmpty {
+            message += " Files that appeared in the work copy since the baseline: \(WorkCopyLeftovers.describe(left)) (not removed: \(workers.count) workers use the work copy)."
+        }
+        message += " Log: \(result.log)"
         progress("state left behind: " + message)
         warnings.append(RunWarning(kind: "stateLeak", message: message, key: culprit?.key))
     }
 
     /// The warning for a destination that is given up. The mutants are not the cause here (the tests fail without
     /// them, three times in a row), so the text says what the runs showed and where to look.
-    static func droppedMessage(who: String, destination: String, attempts: Int, notPassed: [String], logs: [String], screenshot: String?, isSimulator: Bool) -> String {
+    static func droppedMessage(who: String, destination: String, attempts: Int, notPassed: [String], logs: [String], screenshot: String?, isSimulator: Bool,
+                               leftovers: (removed: [String], still: [String]) = ([], [])) -> String {
         var message = "\(who) (\(destination)) was not used any further: the tests did not pass without mutants in \(attempts) runs in a row after a mutant's run"
         if !notPassed.isEmpty { message += " (" + notPassed.joined(separator: "; ") + ")" }
         message += ". The mutants that were left were not run (RunnerError) and are not in the score."
+        if !leftovers.removed.isEmpty { message += " Files that had appeared in the work copy since the baseline were removed between these runs: \(WorkCopyLeftovers.describe(leftovers.removed))." }
+        if !leftovers.still.isEmpty { message += " Files that appeared in the work copy since the baseline and are still there: \(WorkCopyLeftovers.describe(leftovers.still)); a test that finds them may be what fails." }
         message += logs.isEmpty ? " No log of these runs was kept." : " Logs: " + logs.joined(separator: ", ") + "."
         if let screenshot { message += " The simulator's screen at that moment: \(screenshot)." }
         if isSimulator {
@@ -1428,6 +1456,7 @@ final class MutantExecutor: @unchecked Sendable {
         var lastLog = ""
         var notPassed: [String] = []
         var logs: [String] = []
+        var removedBetween: [String] = []
         /// Suites failed by themselves without mutants: the next attempt runs every test (what was left behind may be
         /// something that only another suite removes).
         var widen = false
@@ -1458,9 +1487,13 @@ final class MutantExecutor: @unchecked Sendable {
             let result = control(worker, number: number, scope: scope)
             if InterruptState.isInterrupted { return false }
             lastLog = result.log
+            var removed: [String] = []
             if !result.passed {
                 notPassed.append("run \(notPassed.count + 1): " + Self.describe(failedControl: result))
                 if !result.log.isEmpty, !logs.contains(result.log) { logs.append(result.log) }
+                // What a test left in the work copy goes before the next try
+                removed = removeLeftovers()
+                removedBetween.append(contentsOf: removed)
             }
             let stop: Bool = locked {
                 controlSeconds += result.seconds
@@ -1477,7 +1510,7 @@ final class MutantExecutor: @unchecked Sendable {
                 // A run without a result (no test is known to have failed) is not evidence of state left behind: the
                 // destination was not ready (a host that was stopped a moment ago is still going down). It is run
                 // again like any other; the warning is for a test that failed
-                if attempt == 1, !healthCheck || controlsApply, !result.failed.isEmpty || inputs.runner != nil { warnStateLeft(worker, failed: result.failed, log: result.log) }
+                if attempt == 1, !healthCheck || controlsApply, !result.failed.isEmpty || inputs.runner != nil { warnStateLeft(worker, failed: result.failed, log: result.log, removed: removed) }
                 // Without a result, but directly after a mutant's run that did not pass: said as a possibility
                 else if attempt == 1, result.failed.isEmpty { warnPossibleStateLeft(worker, what: "a run of the tests without mutants", log: result.log) }
                 if let identifiers = scope.identifiers {
@@ -1494,13 +1527,15 @@ final class MutantExecutor: @unchecked Sendable {
         if locked({ dueControl(worker, wanted: wanted, forced: lastRunnerError[worker.index] != nil) }) == nil { return true }
         _ = lastLog
         let picture = screenshot(worker)
+        let still = leftoversStillThere() ?? []
         locked {
             droppedWorkers.insert(worker.index)
             liveWorkers.removeAll { $0 == worker.index }
             if parallelPhase { dropTimes[worker.index] = Date() }
             let message = Self.droppedMessage(who: workers.count > 1 ? "Worker \(worker.index + 1)" : "The destination", destination: worker.xcode.options.destination,
                                               attempts: attempts, notPassed: notPassed, logs: logs, screenshot: picture,
-                                              isSimulator: worker.xcode.options.destination.contains("Simulator") || picture != nil)
+                                              isSimulator: worker.xcode.options.destination.contains("Simulator") || picture != nil,
+                                              leftovers: (removedBetween, still))
             progress(message)
             warnings.append(RunWarning(kind: "workerDropped", message: message))
             // A RunnerError that this destination produced just before says nothing about the mutant: another worker runs it
@@ -2107,12 +2142,17 @@ final class MutantExecutor: @unchecked Sendable {
             repeat {
                 attempt += 1
                 tries += 1
+                // A RunnerError is run once more; what the first run left in the work copy goes first
+                if tries > 1 { _ = removeLeftovers() }
                 let cleanBefore = locked { ledgers[worker.index]?.isDirectlyAfterControl(of: scope) == true }
                 func once() throws -> (MutantObservation, log: String) {
                     var lost: String?
                     if stopEarly {
                         if let early = try runToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt, lost: &lost) { return early }
                         stopEarly = false
+                        // That run gave no answer; when its process crashed, what its tests left in the work copy
+                        // would fail the run under xcodebuild that follows, without the mutant
+                        _ = removeLeftovers()
                     }
                     let run = try inputs.runner?.execute(mutant, worker: worker.index, attempt: attempt)
                         ?? inputs.session.execute(mutant, xcode: runXcode, xctestrun: inputs.xctestrun, timeout: timeout(for: planned.selected), attempt: attempt,
