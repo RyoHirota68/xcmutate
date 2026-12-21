@@ -579,10 +579,12 @@ Read the "Show toolchain" step of a run. If a later image has a Swift older than
 
 ### What is not in CI
 
-`scripts/verify-fixture.sh <UDID>` runs all fixture expectations on an iOS simulator; `scripts/verify-muter-fixtures.sh` runs Muter's sample projects; `scripts/verify-regressions.sh`, `scripts/verify-action.sh` and `scripts/make-release.sh` run on macOS without a simulator. None of them is a workflow, on purpose:
+`scripts/verify-fixture.sh <UDID>` runs all fixture expectations on an iOS simulator; `scripts/verify-muter-fixtures.sh` runs Muter's sample projects; `scripts/verify-action.sh` and `scripts/make-release.sh` run on macOS without a simulator. None of them is a workflow, on purpose:
 
 - the first two need a simulator runtime, XcodeGen and, for the second, a network fetch, none of which has been tried on a hosted runner;
 - together they take the better part of an hour of macOS minutes per run;
 - several expectations depend on timing (timeouts, crashes), which is likely to behave differently on a loaded shared runner, and an unverified workflow that fails for such reasons would teach people to ignore it.
 
-They are run by hand before changes to `Sources/`, `scripts/`, `action/` or `Fixtures/` are merged; [CONTRIBUTING.md](../CONTRIBUTING.md) says when. Turning the macOS-only ones into a workflow is reasonable once someone has run them on a hosted runner and seen stable results.
+They are run by hand before changes to `Sources/`, `scripts/`, `action/` or `Fixtures/` are merged; [CONTRIBUTING.md](../CONTRIBUTING.md) says when. Turning the other macOS-only ones into a workflow is reasonable once someone has run them on a hosted runner and seen stable results, as was done for the regressions.
+
+`scripts/verify-regressions.sh` is the exception: `.github/workflows/regressions.yml` runs it for every pull request and push to `main`: the tool is built once, then one job per fixture runs it, and its job `regressions` is a required check of `main`. A pull request that changes only documentation, examples, the unit tests, the action or other workflows skips the runs and passes (`scripts/regression-scope.py`). On 2026-12-21 the 53 runs of the 11 fixtures gave the expected verdicts on `macos-latest` (Xcode 26.6) as they did on a Mac with Xcode 27.2; each job took 5 to 14 minutes.

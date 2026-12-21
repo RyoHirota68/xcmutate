@@ -6,14 +6,20 @@
 #   scripts/verify-regressions.sh              # all fixtures
 #   scripts/verify-regressions.sh StateLeak    # one of them
 #
+# XCMUTATE_BIN=<path> uses that build of the tool instead of building it (CI builds it once for all fixtures).
 # Work directories and reports go to .build/regression (removed with `xcmutate clean --work-dir` at the end).
 set -uo pipefail
 # A run without a --shared-process option decides by itself whether to use shared processes (auto, the default). This
 # check expects one test process per mutant unless its arguments ask for shared processes or --launch-directly.
 one_process_unless_asked() { local a; for a in "$@"; do case "$a" in --shared-process*|--launch-directly) return 0 ;; esac; done; printf '%s\n' --shared-process off; }
+# XCMUTATE_BIN as an absolute path, taken before the cd below: the runs start it from the fixtures' directories
+BIN="${XCMUTATE_BIN:-}"
+if [ -n "$BIN" ]; then
+  [ -f "$BIN" ] && [ -x "$BIN" ] || { echo "XCMUTATE_BIN: $BIN is not an executable file"; exit 1; }
+  BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
+fi
 cd "$(dirname "$0")/.."
 REPO="$PWD"
-BIN="${XCMUTATE_BIN:-}"
 OUT="$REPO/.build/regression"
 ONLY="${1:-}"
 
@@ -23,6 +29,7 @@ if [ -z "$BIN" ]; then
 fi
 mkdir -p "$OUT"
 failures=0
+runs=0
 
 # run <fixture> <label> <scheme> [options...]: one run of a fixture, checked against its expected.json
 # (or against the file named in EXPECTED, for a mode whose verdicts are known to differ)
@@ -31,6 +38,7 @@ run() {
   local fixture="$1" label="$2" scheme="$3"
   shift 3
   if [ -n "$ONLY" ] && [ "$ONLY" != "$fixture" ]; then return; fi
+  runs=$((runs + 1))
   local work="$OUT/work-$fixture" report="$OUT/$fixture-$label.json" log="$OUT/$fixture-$label.log"
   (cd "$REPO/Fixtures/Regression/$fixture" && "$BIN" run --root . --package . --scheme "$scheme" --destination 'platform=macOS' \
       --no-caffeinate --work-dir "$work" --reporter json --json-output "$report" $(one_process_unless_asked "$@") "$@") >"$log" 2>&1
@@ -49,8 +57,13 @@ run() {
   fi
 }
 
+# selected <fixture>: whether this invocation runs that fixture. A file that another fixture uses is removed only by an
+# invocation that runs that fixture: invocations for other fixtures may run at the same time (CI runs one per fixture)
+selected() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
+
 # A file that an interrupted earlier run of the fixture's tests may have left behind
-rm -f "${TMPDIR:-/tmp}/xcmutate-regression-state-leak.log" "${TMPDIR:-/tmp}/xcmutate-regression-shared.lock"
+if selected StateLeak; then rm -f "${TMPDIR:-/tmp}/xcmutate-regression-state-leak.log"; fi
+if selected SharedState; then rm -f "${TMPDIR:-/tmp}/xcmutate-regression-shared.lock"; fi
 
 # State left behind by one mutant's run must not kill the next mutant
 run StateLeak one-process-per-mutant StateLeak
@@ -97,7 +110,9 @@ EXPECTED=expected.json
 
 # What a mutant's run leaves behind is removed by another suite only: the suites of the next mutant fail by themselves
 # until every test has been run once.
-rm -f "${TMPDIR:-/tmp/}xcmutate-regression-leftover-elsewhere.marker" "${TMPDIR:-/tmp}/xcmutate-regression-leftover-elsewhere.marker"
+if selected LeftoverElsewhere; then
+  rm -f "${TMPDIR:-/tmp/}xcmutate-regression-leftover-elsewhere.marker" "${TMPDIR:-/tmp}/xcmutate-regression-leftover-elsewhere.marker"
+fi
 run LeftoverElsewhere one-process-per-mutant LeftoverElsewhere
 run LeftoverElsewhere reach LeftoverElsewhere --select-tests reach
 run LeftoverElsewhere reach-shared LeftoverElsewhere --select-tests reach --shared-process
@@ -171,6 +186,12 @@ CI=true run ToolEnvironment shared-process ToolEnvironment --shared-process
 for fixture in StateLeak WorkCopyLeftover SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment; do
   if [ -z "$ONLY" ] || [ "$ONLY" = "$fixture" ]; then "$BIN" clean --work-dir "$OUT/work-$fixture" >/dev/null 2>&1 || true; fi
 done
+# A fixture that has no run here (a new directory not added above, or a misspelt name) must not pass unnoticed:
+# CI runs this script once per directory of Fixtures/Regression
+if [ "$runs" -eq 0 ]; then
+  echo "no run of ${ONLY:-any fixture}: add its runs to $0"
+  exit 1
+fi
 if [ "$failures" -gt 0 ]; then
   echo "$failures regression check(s) failed"
   exit 1
