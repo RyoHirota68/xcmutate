@@ -363,7 +363,7 @@ Two more things can stop a first run on an app:
 - Files that git ignores (generated sources, local `.xcconfig` files) are not in the work copy. Create them with `--prepare` ([usage.md](usage.md#when-the-build-cannot-find-a-file)).
 - A permission dialog on a new simulator blocks the tests. Grant the permissions first ([usage.md](usage.md#run)).
 
-`init` meets the same two. Its build in the checkout can pass while its trials, which build a copy, do not find a file that git ignores: give `init` the same `--prepare`, which it writes into `xcmutate.yml` for later runs. Its trials run on a new simulator made like the booted one, with that simulator's permissions for the app. When `init` stops, the message starts with the phase in brackets (`[build]`, `[trial 1 (one process per mutant): baseline]`) and names the log to read ([usage.md](usage.md#when-init-stops)).
+`init` meets the same two. Its build in the checkout can pass while its trials, which build a copy, do not find a file that git ignores: give `init` the same `--prepare`, which it writes into `xcmutate.yml` for later runs. With `--prepare`, `init` runs it before its first build too, in a copy of the project as the trials do. Its trials run on a new simulator made like the booted one, with that simulator's permissions for the app. When `init` stops, the message starts with the phase in brackets (`[build]`, `[trial 1 (one process per mutant): baseline]`) and names the log to read ([usage.md](usage.md#when-init-stops)).
 
 ### The same run on GitHub Actions
 
