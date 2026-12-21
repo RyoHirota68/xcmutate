@@ -52,8 +52,13 @@ run() {
   fi
 }
 
+# selected <fixture>: whether this invocation runs that fixture. A file that another fixture uses is removed only by an
+# invocation that runs that fixture: invocations for other fixtures may run at the same time (CI runs one per fixture)
+selected() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
+
 # A file that an interrupted earlier run of the fixture's tests may have left behind
-rm -f "${TMPDIR:-/tmp}/xcmutate-regression-state-leak.log" "${TMPDIR:-/tmp}/xcmutate-regression-shared.lock"
+if selected StateLeak; then rm -f "${TMPDIR:-/tmp}/xcmutate-regression-state-leak.log"; fi
+if selected SharedState; then rm -f "${TMPDIR:-/tmp}/xcmutate-regression-shared.lock"; fi
 
 # State left behind by one mutant's run must not kill the next mutant
 run StateLeak one-process-per-mutant StateLeak
@@ -97,7 +102,9 @@ EXPECTED=expected.json
 
 # What a mutant's run leaves behind is removed by another suite only: the suites of the next mutant fail by themselves
 # until every test has been run once.
-rm -f "${TMPDIR:-/tmp/}xcmutate-regression-leftover-elsewhere.marker" "${TMPDIR:-/tmp}/xcmutate-regression-leftover-elsewhere.marker"
+if selected LeftoverElsewhere; then
+  rm -f "${TMPDIR:-/tmp/}xcmutate-regression-leftover-elsewhere.marker" "${TMPDIR:-/tmp}/xcmutate-regression-leftover-elsewhere.marker"
+fi
 run LeftoverElsewhere one-process-per-mutant LeftoverElsewhere
 run LeftoverElsewhere reach LeftoverElsewhere --select-tests reach
 run LeftoverElsewhere reach-shared LeftoverElsewhere --select-tests reach --shared-process
