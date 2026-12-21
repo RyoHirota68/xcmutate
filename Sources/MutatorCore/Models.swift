@@ -65,6 +65,9 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
     case bitwise = "bitwise"
     /// Compound assignments of the bitwise operators `&=` ↔ `|=`, `<<=` ↔ `>>=`, `&<<=` ↔ `&>>=`. Disabled by default
     case bitwiseAssignment = "bitwise-assignment"
+    /// Removes one labeled argument of a call whose parameter has a default value, when exactly one declaration of the
+    /// project matches the call (`Request(url: u, timeout: 5)` → `Request(url: u)`). Disabled by default
+    case argumentRemoval = "argument-removal"
 
     /// Operators not used by default (they can be enabled with `--enable-operator` / `enabledOperators` in the config file).
     ///
@@ -84,10 +87,11 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
     /// - `collection-method`: new; 10 reached mutants on Muter's sample projects so far, too few to switch it on
     ///   (docs/operators.md has the measurement)
     /// - `bitwise`, `bitwise-assignment`: new, so they start off (docs/operators.md has the measurement)
+    /// - `argument-removal`: new; 8 reached mutants on real code so far (docs/operators.md has the measurement)
     public static let disabledByDefault: Set<MutationOperator> = [.nilCoalescingDefault, .arithmetic, .compoundAssignment,
                                                                 .tryOptionalNil, .conditionRemoval,
                                                                 .returnCase, .implicitReturnValue, .closureStatementRemoval,
-                                                                .collectionMethod, .bitwise, .bitwiseAssignment]
+                                                                .collectionMethod, .bitwise, .bitwiseAssignment, .argumentRemoval]
 
     /// Operators that replace a statement with another statement (instrumented as `if isOn(ID) { mutated version } else { original statement }`)
     public var replacesStatement: Bool { self == .earlyReturn || self == .loopControl || self == .compoundAssignment || self == .bitwiseAssignment }
@@ -150,6 +154,8 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
             "The method is swapped for its counterpart (`first`/`last`, `prefix`/`suffix`, `hasPrefix`/`hasSuffix`, `min()`/`max()`, `allSatisfy`/`contains(where:)`) or the `filter`/`sorted`/`reversed()` call is skipped: use input whose two ends differ, or that the filter, the sort or the reversal changes, and assert on the result."
         case .bitwise, .bitwiseAssignment:
             "The bit operation is replaced (`&`/`|`, `<<`/`>>`) or a `~` is dropped: assert on the exact computed value, with operands for which the two differ (for `&`/`|`, a bit set in only one operand; for a shift, a value with set bits and a shift that is not 0)."
+        case .argumentRemoval:
+            "The argument is left out, so the parameter's default value is used: assert on what the argument changes, with a value that differs from the default (a test that never checks the effect of this setting does not detect it)."
         case .guardRemoval:
             "The early exit of the `guard` never happens: add a case where the condition is false and assert on the result of the early exit (it must differ from what the rest of the function produces for that input)."
         }
@@ -380,6 +386,9 @@ public struct GeneratorOptions: Sendable {
     /// Names of the methods of `collection-method` that a type of the project declares as its own member
     /// (`var first: Step`, `func contains(where:)`). Calls of these names are not mutated: they may be the project's.
     public var projectMemberNames: Set<String> = []
+    /// The parameter lists of the functions, initializers and enum cases of the project, under the name a call uses
+    /// (`argument-removal`): the name of a function or a case, the name of a type for its initializers, and `init`.
+    public var projectParameterLists: [String: Set<[DeclaredParameter]>] = [:]
     /// Operators and precedence groups declared in other files (Swift text listing only `precedencegroup` / `operator` declarations).
     /// Lets expressions containing custom operators declared in other files of the same module be folded too (`OperatorDeclarations.extract`).
     public var extraOperatorDeclarations: String = ""

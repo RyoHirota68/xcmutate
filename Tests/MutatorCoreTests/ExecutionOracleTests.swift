@@ -139,6 +139,9 @@ struct ExecutionOracleTests {
         m <<= n &>> 1
         return "\\(m) \\((a | b) >> n) \\(a &<< n)"
     }
+    // argument-removal
+    func scaled(_ x: Int, by factor: Int = 2, offset: Int = 0) -> Int { x * factor + offset }
+    func scaleAll(_ x: Int) -> String { "\\(scaled(x, by: 3, offset: 1)) \\(scaled(x, offset: 5))" }
     for (a, b, items) in [(3, 1, [1, 2, 3]), (1, 3, [0, -1, 5]), (2, 2, []), (0, -1, [0]), (-2, 0, [4, -2])] {
         print(classify(a, b, items).joined(separator: ","))
     }
@@ -156,6 +159,7 @@ struct ExecutionOracleTests {
     print(box.total, box.first ?? -1, box.names(), box[0] ?? -1, box[5] ?? -1, box.collect(2))
     for (xs, s) in [([4, 1, 2, 6], "ab"), ([3, -2, 8], "ba"), ([], nil)] as [([Int], String?)] { print(ends(xs, s)) }
     for (a, b, n) in [(0b1100, 0b1010, 1), (0xF0, 0x0F, 3), (0, 0xFF, 0), (0xFF, 0x81, 2)] as [(UInt8, UInt8, UInt8)] { print(bits(a, b, n)) }
+    for x in [0, 1, 7] { print(scaleAll(x)) }
 
     """
 
@@ -199,7 +203,7 @@ struct ExecutionOracleTests {
         #expect(killedByOutput >= result.mutants.count / 2)
         #expect(result.mutants.contains { $0.isStatement })
         for op in [MutationOperator.emptyBody, .compoundAssignment, .switchCaseRemoval, .tryOptionalNil, .conditionConstant, .guardRemoval,
-                   .returnCase, .implicitReturnValue, .closureStatementRemoval, .collectionMethod, .bitwise, .bitwiseAssignment] {
+                   .returnCase, .implicitReturnValue, .closureStatementRemoval, .collectionMethod, .bitwise, .bitwiseAssignment, .argumentRemoval] {
             #expect(result.mutants.contains { $0.operator == op }, "no \(op.rawValue) mutant in the oracle program")
         }
 

@@ -9,16 +9,30 @@ import SwiftSyntax
 ///   not wrapped in `if`, which the builder may not accept.
 /// - Members of types (and extensions) that bear a name of `collection-method` (`var first: Step`): a call of that
 ///   name may be the project's own, which has no counterpart.
+/// - The parameter lists of functions, initializers and enum cases (`argument-removal`): which labels have a default value.
 public struct ProjectDeclarations: Sendable, Equatable {
     public var neverReturningNames: Set<String> = []
     public var resultBuilderNames: Set<String> = []
     public var memberNames: Set<String> = []
+    public var parameterLists: [String: Set<[DeclaredParameter]>] = [:]
 
     public init() {}
 
     /// `memberNames`: whether to look for the members of `collection-method` too (only when it is on: it opens more files).
-    public static func scan(sources: [String], memberNames: Bool = false) -> ProjectDeclarations {
+    /// `parameterLists`: whether to collect the parameter lists for `argument-removal` (only when it is on).
+    /// `testSources`: the indices of the sources that belong to tests. Code under test cannot see their
+    /// declarations, so they only ever keep an argument from being removed.
+    public static func scan(sources: [String], memberNames: Bool = false, parameterLists: Bool = false,
+                            testSources: Set<Int> = []) -> ProjectDeclarations {
         var result = ProjectDeclarations()
+        if parameterLists {
+            // Every file: a declaration without a default value matters as much as one with
+            for (index, source) in sources.enumerated() {
+                let finder = ParameterListFinder(inTests: testSources.contains(index))
+                finder.walk(Parser.parse(source: source))
+                result.parameterLists.merge(finder.lists) { $0.union($1) }
+            }
+        }
         for source in sources where source.contains("Never") || source.contains("resultBuilder")
             || (memberNames && ProjectDeclarationFinder.mayDeclareMember(source)) {
             let finder = ProjectDeclarationFinder(viewMode: .sourceAccurate)
@@ -35,6 +49,7 @@ public struct ProjectDeclarations: Sendable, Equatable {
         options.neverReturningNames.formUnion(neverReturningNames)
         options.resultBuilderNames.formUnion(resultBuilderNames)
         options.projectMemberNames.formUnion(memberNames)
+        options.projectParameterLists.merge(parameterLists) { $0.union($1) }
     }
 }
 
