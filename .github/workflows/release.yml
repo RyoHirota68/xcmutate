@@ -2,7 +2,8 @@
 # and updating the Homebrew formula.
 #
 # Starts on a tag v<version>, or by hand on an existing tag (gh workflow run release.yml --ref v<version>: the run must
-# be on the tag, whose name the attestations carry). NOT VERIFIED: this workflow has not completed on a GitHub runner yet. scripts/make-release.sh makes and checks the same archive on a Mac without GitHub.
+# be on the tag, whose name and commit the attestations carry, and on GitHub-hosted runners). scripts/make-release.sh
+# makes and checks the same macOS archive on a Mac without GitHub.
 #
 # A dry run (by hand, with dry_run, on a branch and without a tag) builds and checks every archive and creates no
 # release: `gh workflow run release.yml --ref <branch> -f dry_run=true`.
@@ -32,7 +33,7 @@ on:
         required: false
         default: false
       runner:
-        description: "Runner label (must provide an Xcode with Swift 6.3 or later)"
+        description: "Runner label (must provide an Xcode with Swift 6.3 or later; a self-hosted runner: dry runs only)"
         required: false
         default: ""
       xcode:
@@ -63,7 +64,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ !inputs.dry_run && (inputs.tag || github.ref_name) || github.sha }}
+          # The commit that the provenance names: a release runs on its tag, so this is the tag's commit
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Check out Linux example 8
         uses: actions/checkout@v7
@@ -101,7 +103,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG || github.sha }}
+          ref: ${{ github.sha }}   # the commit that the provenance names (the tag's, for a release)
           persist-credentials: false
 
       - name: Select Xcode
@@ -114,6 +116,7 @@ jobs:
           version="$(sed -n 's/.*static let version = "\(.*\)"/\1/p' Sources/MutatorRunner/ToolInfo.swift)"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "runner environment: $RUNNER_ENVIRONMENT"
           if [ -n "$DRY_RUN" ]; then echo "dry run of version $version: no tag, no release"; exit 0; fi
           if [ -z "$TAG" ]; then echo "::error::name the tag to release (the input tag), or start a dry run"; exit 1; fi
           if [ "v$version" != "$TAG" ]; then
@@ -123,6 +126,11 @@ jobs:
           # The attestations name the ref of the run as their source: a release runs on its tag, so that they name it
           if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
             echo "::error::the run is on $GITHUB_REF, not on the tag: start it on the tag (gh workflow run release.yml --ref $TAG)"
+            exit 1
+          fi
+          # The attestation is signed on a GitHub-hosted runner and says so: the archive must have been built on one too
+          if [ "$RUNNER_ENVIRONMENT" != "github-hosted" ]; then
+            echo "::error::a release is built on a GitHub-hosted runner, and this one is $RUNNER_ENVIRONMENT: a self-hosted runner (the input runner, CI_RUNNER) can build a dry run only"
             exit 1
           fi
 
@@ -228,7 +236,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - uses: actions/download-artifact@v7
