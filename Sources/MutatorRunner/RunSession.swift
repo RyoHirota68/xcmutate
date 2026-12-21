@@ -761,7 +761,7 @@ public final class RunSession {
             var message = "the run without mutants did not end within \(Self.formatDuration(config.baselineTimeout)), the limit of the baseline"
                 + (reached.map { "; \($0)" } ?? "") + ". Command (with the tool's environment variables): \(commands)"
             let rerun = (try? String(contentsOf: baselineLog, encoding: .utf8))?.contains(Xcode.parallelRerunNote) ?? false
-            if runXcode.options.runner == .swiftpm, config.selectTestsByReach || rerun || !Xcode.readsXCTestLines {
+            if runXcode.options.runner == .swiftpm, config.selectTestsByReach || rerun || !runXcode.readsXCTestLines {
                 message += ". XCTest ran with --parallel"
                     + (config.selectTestsByReach ? " (--select-tests reach records one test at a time)"
                         : rerun ? " (its lines in one process could not be read, see the log)" : "")

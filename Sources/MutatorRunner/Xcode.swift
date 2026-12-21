@@ -263,8 +263,12 @@ struct Xcode {
         #endif
     }
 
-    /// The start of the line that a log gets when XCTest's lines could not be read and the tests ran again with `--parallel`.
+    /// The start of the line that a log gets when XCTest's lines in a run without mutants could not be read and the
+    /// tests ran again with `--parallel`.
     static let parallelRerunNote = "xcmutate: XCTest's lines above do not tell what ran"
+    /// The start of the line that a log gets when XCTest's lines in a run with a mutant could not be read: RunnerError,
+    /// with this line (without `xcmutate: `) as its detail.
+    static let unreadableNote = "xcmutate: XCTest's lines do not tell what ran"
 
     /// The `swift test` command that runs XCTest with `--parallel`, one process per test, so that SwiftPM writes its
     /// result file: for a run whose XCTest lines cannot be read (`SwiftPMResults.ConsoleReading.unreadable`).
@@ -281,52 +285,46 @@ struct Xcode {
         Self.readsXCTestLines && !options.extraTestArguments.contains { $0 == "--parallel" || $0 == "--num-workers" || $0.hasPrefix("--num-workers=") }
     }
 
-    /// The run with `--parallel` after a run in one process whose XCTest lines could not be read, or instead of it once
-    /// a run without mutants could not be read. It gets the time that the run has left. Its result file decides; a
-    /// failure in it counts only after a run without mutants has passed with `--parallel` (tests that pass in one
-    /// process can fail in a process of their own), so one such run is made first if none has been.
-    private func swiftTestParallel(resultBundle: URL, log: URL, firstText: String, reason: String, spent: TimeInterval, timeoutOfRun: TimeInterval?,
-                                   withMutant: Bool, variables: [String: String], state: SwiftPMLineState,
-                                   run: ([String], URL, [String: String]?, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
-        let left = timeoutOfRun.map { $0 - spent }
-        if let left, left <= 0 { return ProcessOutcome(status: -1, timedOut: true, duration: spent) }
+    /// After a run in one process whose XCTest lines could not be read. A run with a mutant gets no verdict: the line
+    /// that the log gets names the reason, and the result is RunnerError. Running it again with `--parallel` would need
+    /// a limit and a run without mutants of that mode of its own. A run without mutants shows that the project's tests
+    /// print such lines: it is made again with `--parallel` in the time it has left, whose result files decide, and
+    /// every later run of this work directory uses `--parallel` at once, as before XCTest's lines were read.
+    private func swiftTestAfterUnreadableLines(resultBundle: URL, log: URL, first: ProcessOutcome, reason: String, timeoutOfRun: TimeInterval?,
+                                               withMutant: Bool, variables: [String: String], state: SwiftPMLineState,
+                                               run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
+        let firstText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        let separated = firstText + (firstText.isEmpty || firstText.hasSuffix("\n") ? "" : "\n")
+        guard !withMutant else {
+            try? (separated + "\(Self.unreadableNote) (\(reason)); no verdict without them\n").write(to: log, atomically: true, encoding: .utf8)
+            return first
+        }
+        state.parallelOnly = true
+        let left = timeoutOfRun.map { $0 - first.duration }
+        if let left, left <= 0 { return ProcessOutcome(status: -1, timedOut: true, duration: first.duration) }
+        // The record of the switches is made again by this run
+        if let trace = variables.first(where: { $0.key.hasPrefix(Instrumenter.traceEnvironmentVariable) && !$0.key.hasPrefix(Instrumenter.testTraceEnvironmentVariable) })?.value {
+            try? Data().write(to: URL(fileURLWithPath: trace))
+        }
+        var outcome = try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: .some(left), run: run)
+        let parallelText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        try? (separated + "\(Self.parallelRerunNote) (\(reason)); the tests run again with --parallel, whose result files decide, and so do all later runs\n" + parallelText)
+            .write(to: log, atomically: true, encoding: .utf8)
+        outcome.duration += first.duration
+        return outcome
+    }
+
+    /// A run with `--parallel`: one process per XCTest test, and SwiftPM's result files decide.
+    private func swiftTestParallel(resultBundle: URL, log: URL, timeout: TimeInterval??, run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
         let parallel = resultBundle.appendingPathComponent("parallel")
         try FileManager.default.createDirectory(at: parallel, withIntermediateDirectories: true)
-        // The record of the switch is made again by this run
-        if let trace = variables[Instrumenter.traceEnvironmentVariable] { try? Data().write(to: URL(fileURLWithPath: trace)) }
-        let parallelLog = log.deletingPathExtension().appendingPathExtension("parallel.log")
-        var outcome = try run(swiftTestParallelArguments(resultBundle: resultBundle), parallelLog, nil, .some(left))
-        let note = firstText.isEmpty ? "" : "\(Self.parallelRerunNote) (\(reason)); the tests run again with --parallel, whose result files decide\n"
-        var text = firstText + (firstText.isEmpty || firstText.hasSuffix("\n") ? "" : "\n") + note + ((try? String(contentsOf: parallelLog, encoding: .utf8)) ?? "")
-        defer { try? text.write(to: log, atomically: true, encoding: .utf8) }
-        outcome.duration += spent
+        let outcome = try run(swiftTestParallelArguments(resultBundle: resultBundle), log, timeout)
         guard !outcome.timedOut, !InterruptState.isInterrupted else { return outcome }
         let xctest = parallel.appendingPathComponent("tests.xml")
-        guard let summary = SwiftPMResults.summary(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest), log: text) else { return outcome }
-        let passed = outcome.status == 0 && summary.failedTests == 0
-        if !withMutant {
-            if passed { state.parallelControlPassed = true }
-        } else if !passed, !state.parallelControlPassed {
-            // Is a failure here the mutant's? Only if the tests pass with --parallel without mutants
-            let controlLog = log.deletingPathExtension().appendingPathExtension("parallel-control.log")
-            try FileManager.default.createDirectory(at: resultBundle.appendingPathComponent("control").appendingPathComponent("parallel"), withIntermediateDirectories: true)
-            let control = try run(swiftTestParallelArguments(resultBundle: resultBundle.appendingPathComponent("control")), controlLog,
-                                  variables.filter { !$0.key.hasPrefix(ToolNaming.environmentPrefix) },
-                                  .some(left.map { $0 - (outcome.duration - spent) }))
-            let controlText = (try? String(contentsOf: controlLog, encoding: .utf8)) ?? ""
-            let controlFile = resultBundle.appendingPathComponent("control").appendingPathComponent("parallel").appendingPathComponent("tests.xml")
-            let controlSummary = SwiftPMResults.summary(xctest: controlFile, testing: SwiftPMResults.swiftTestingFile(for: controlFile), log: controlText)
-            let controlPassed = !control.timedOut && control.status == 0 && controlSummary?.failedTests == 0
-            text += "xcmutate: the same tests without mutants with --parallel " + (controlPassed ? "passed" : "did not pass") + "\n" + controlText
-            outcome.duration += control.duration
-            if controlPassed {
-                state.parallelControlPassed = true
-            } else {
-                // No evidence that the failure is the mutant's: no summary, so the run gets no verdict
-                return outcome
-            }
+        let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        if let summary = SwiftPMResults.summary(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest), log: text) {
+            try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
         }
-        try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
         return outcome
     }
 
@@ -338,9 +336,9 @@ struct Xcode {
         try FileManager.default.createDirectory(at: resultBundle, withIntermediateDirectories: true)
         var variables: [String: String] = [:]
         for (key, value) in environment { variables[key.hasPrefix("TEST_RUNNER_") ? String(key.dropFirst("TEST_RUNNER_".count)) : key] = value }
-        func run(_ command: [String], log: URL, environment: [String: String]? = nil, timeout: TimeInterval?? = nil) throws -> ProcessOutcome {
+        func run(_ command: [String], log: URL, timeout: TimeInterval?? = nil) throws -> ProcessOutcome {
             let outcome = try Subprocess.run(command, cwd: options.workingDirectory,
-                                             environment: environment ?? variables, logPath: log.path, timeout: timeout ?? timeoutOfRun, stop: .immediate)
+                                             environment: variables, logPath: log.path, timeout: timeout ?? timeoutOfRun, stop: .immediate)
             // With --parallel, SwiftPM starts each XCTest process in a process group of its own, which stopping
             // `swift test` does not reach: a test that never ends would go on running. Every test process runs a bundle
             // from this worker's build directory, so its path tells them apart from anything else on the Mac
@@ -381,29 +379,21 @@ struct Xcode {
             xctest = resultBundle.appendingPathComponent("tests.xml")
             testing = SwiftPMResults.swiftTestingFile(for: xctest)
             let state = SwiftPMLineState.of(derivedData)
-            let withMutant = variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) }
-            var reason = "the tests without mutants printed lines that could not be read before"
-            var spent: TimeInterval = 0
-            var firstText = ""
-            if !state.parallelOnly {
-                let first = try run(commands.first, log: log)
-                guard !first.timedOut, !InterruptState.isInterrupted else { return first }
-                let reading = SwiftPMResults.readConsole((try? String(contentsOf: log, encoding: .utf8)) ?? "")
-                guard case .unreadable(let why) = reading else {
-                    let logText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-                    if let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText) {
-                        try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
-                    }
-                    return first
-                }
-                // The project's own tests print such lines: the later runs go to --parallel at once
-                if !withMutant { state.parallelOnly = true }
-                reason = why
-                spent = first.duration
-                firstText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            let runParts: ([String], URL, TimeInterval??) throws -> ProcessOutcome = { try run($0, log: $1, timeout: $2) }
+            if state.parallelOnly { return try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: nil, run: runParts) }
+            let first = try run(commands.first, log: log)
+            guard !first.timedOut, !InterruptState.isInterrupted else { return first }
+            let reading = SwiftPMResults.readConsole((try? String(contentsOf: log, encoding: .utf8)) ?? "")
+            if case .unreadable(let reason) = reading {
+                let withMutant = variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) }
+                return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first, reason: reason, timeoutOfRun: timeoutOfRun,
+                                                         withMutant: withMutant, variables: variables, state: state, run: runParts)
             }
-            return try swiftTestParallel(resultBundle: resultBundle, log: log, firstText: firstText, reason: reason, spent: spent,
-                                         timeoutOfRun: timeoutOfRun, withMutant: withMutant, variables: variables, state: state, run: run)
+            let logText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            if let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText) {
+                try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+            }
+            return first
         } else {
             xctest = resultBundle.appendingPathComponent("tests.xml")
             testing = SwiftPMResults.swiftTestingFile(for: xctest)
@@ -609,19 +599,21 @@ enum RunnerErrorPatterns {
     ]
 
     static func match(in log: String) -> String? {
-        all.first { log.contains($0) }
+        // A run of --runner swiftpm whose XCTest lines could not be read (Xcode.unreadableNote)
+        if let line = log.split(separator: "\n").last(where: { $0.hasPrefix(Xcode.unreadableNote) }) {
+            return String(line.dropFirst("xcmutate: ".count))
+        }
+        return all.first { log.contains($0) }
     }
 }
 
 /// What the runs of one work directory have learnt about XCTest's lines (`--runner swiftpm` on macOS): whether a run
-/// without mutants printed lines that could not be read (then every later run uses `--parallel` at once), and whether
-/// a run without mutants has passed with `--parallel`.
+/// without mutants printed lines that could not be read. Then every later run uses `--parallel` at once.
 final class SwiftPMLineState: @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var states: [String: SwiftPMLineState] = [:]
     private let lock = NSLock()
     private var _parallelOnly = false
-    private var _parallelControlPassed = false
 
     static func of(_ derivedData: URL) -> SwiftPMLineState {
         lock.lock(); defer { lock.unlock() }
@@ -634,10 +626,5 @@ final class SwiftPMLineState: @unchecked Sendable {
     var parallelOnly: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _parallelOnly }
         set { lock.lock(); _parallelOnly = newValue; lock.unlock() }
-    }
-
-    var parallelControlPassed: Bool {
-        get { lock.lock(); defer { lock.unlock() }; return _parallelControlPassed }
-        set { lock.lock(); _parallelControlPassed = newValue; lock.unlock() }
     }
 }
