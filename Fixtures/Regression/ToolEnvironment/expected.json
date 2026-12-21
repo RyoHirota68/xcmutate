@@ -1,0 +1,9 @@
+{
+  "comment": "A test process that the tool starts itself (shared processes, and the new process that confirms a survivor) gets the environment that xcodebuild gives a test process, not the tool's own. The script sets CI, which xcodebuild does not hand to the tests: SkippedOnCITests runs under xcodebuild and kills the return-value mutant of total, which EmptyTotalTests reaches without telling it apart. Given the tool's environment, the test skipped itself and the mutant was Survived. The mutants of describe are killed through the message of a failure that a test expects with an issue matcher: the matcher rejects the changed message. No test reaches the other return of describe.",
+  "statuses": {
+    "Labels.describe(_:)::condition-constant": "Killed",
+    "Labels.describe(_:)::equality-flip": "Killed",
+    "Labels.describe(_:)::return-value": ["Killed", "NotReached"],
+    "Labels.total(_:)::return-value": "Killed"
+  }
+}

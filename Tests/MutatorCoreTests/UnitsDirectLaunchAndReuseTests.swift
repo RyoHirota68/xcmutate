@@ -229,6 +229,52 @@ struct UnitsAndDirectLaunchTests {
         #expect((try? SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: "UDID", placeholders: Self.placeholders, session: [:]).get()) == nil)
     }
 
+    @Test func aTestProcessGetsTheEnvironmentThatXcodebuildGivesItNotTheTools() throws {
+        var unit = Self.target("LogicTests", configuration: nil)
+        unit.hostPath = "__PLATFORMS__/MacOSX.platform/Developer/Library/Xcode/Agents/xctest"
+        unit.environment = ["DYLD_LIBRARY_PATH": "__TESTROOT__/Debug", "FROM_SCHEME": "1"]
+        let caller = ["CI": "true", "GITHUB_ACTIONS": "true", "HOME": "/home/u", "PATH": "/usr/bin:/bin", "SHELL": "/bin/zsh",
+                      "TMPDIR": "/t/", "USER": "u", "__CF_USER_TEXT_ENCODING": "0x1F5:0x1:0xE", "TEST_RUNNER_MODE": "fast", "TEST_RUNNER_": "x"]
+        let launch = try SharedProcess.directLaunch(unit: unit, driver: Self.macDriver, simulatorUDID: nil, placeholders: Self.placeholders,
+                                                    session: ["XCMUTATE_SESSION": "/s/1"], caller: caller).get()
+        // xcodebuild hands a test only these variables of its caller, the developer tools first in PATH, and
+        // TEST_RUNNER_<name> as <name>; CI would let a test skip itself where it runs under xcodebuild
+        #expect(!launch.inheritsEnvironment)
+        #expect(launch.environment["CI"] == nil && launch.environment["GITHUB_ACTIONS"] == nil)
+        #expect(launch.environment["PATH"] == "/X/Contents/Developer/usr/bin:/usr/bin:/bin")
+        #expect(launch.environment["HOME"] == "/home/u" && launch.environment["TMPDIR"] == "/t/" && launch.environment["USER"] == "u")
+        #expect(launch.environment["MODE"] == "fast" && launch.environment["TEST_RUNNER_MODE"] == nil && launch.environment[""] == nil)
+        #expect(launch.environment["FROM_SCHEME"] == "1" && launch.environment["XCMUTATE_SESSION"] == "/s/1")
+        // TEST_RUNNER_<name> wins over the variable of the scheme, as under xcodebuild
+        var both = unit
+        both.environment["MODE"] = "scheme"
+        #expect((try SharedProcess.directLaunch(unit: both, driver: Self.macDriver, simulatorUDID: nil, placeholders: Self.placeholders,
+                                                 session: [:], caller: caller).get()).environment["MODE"] == "fast")
+        // A host app on macOS is opened by the system: the variables of the user's session, PATH of the system
+        let appEnvironment = SharedProcess.inheritedEnvironment(caller: caller.merging(["LOGNAME": "u"]) { $1 }, developerDirectory: "/X/Contents/Developer",
+                                                                isMacOS: true, isAppHosted: true, appBundleIdentifier: "dev.example.App")
+        #expect(appEnvironment["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin" && appEnvironment["LOGNAME"] == "u")
+        #expect(appEnvironment["__CFBundleIdentifier"] == "dev.example.App" && appEnvironment["CI"] == nil && appEnvironment["MODE"] == nil)
+        // Also when the .xctestrun file does not name the app's identifier
+        let withoutIdentifier = SharedProcess.inheritedEnvironment(caller: caller, developerDirectory: "/X/Contents/Developer", isMacOS: true,
+                                                                   isAppHosted: true, appBundleIdentifier: nil)
+        #expect(withoutIdentifier["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin" && withoutIdentifier["__CFBundleIdentifier"] == nil)
+        // A library that TEST_RUNNER_ would insert: xcodebuild starts the host, since how it combines them is not known
+        guard case let .failure(dyld) = SharedProcess.directLaunch(unit: unit, driver: Self.macDriver, simulatorUDID: nil, placeholders: Self.placeholders,
+                                                                  session: [:], caller: caller.merging(["TEST_RUNNER_DYLD_INSERT_LIBRARIES": "/l.dylib"]) { $1 }) else {
+            Issue.record("started with TEST_RUNNER_DYLD_INSERT_LIBRARIES")
+            return
+        }
+        #expect(dyld.description.hasPrefix("TEST_RUNNER_DYLD_INSERT_LIBRARIES is set"))
+        // On a simulator simctl hands on only the variables named for the process, so simctl itself keeps the tool's
+        unit.hostPath = "__PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/xctest"
+        let onSimulator = try SharedProcess.directLaunch(unit: unit, driver: Self.simulatorDriver, simulatorUDID: "UDID",
+                                                         placeholders: Self.placeholders, session: [:], caller: caller).get()
+        #expect(onSimulator.inheritsEnvironment)
+        #expect(onSimulator.environment["SIMCTL_CHILD_MODE"] == "fast")
+        #expect(onSimulator.environment["SIMCTL_CHILD_CI"] == nil && onSimulator.environment["SIMCTL_CHILD_HOME"] == nil)
+    }
+
     @Test func aBundleWithoutAHostAppRunsInTheXctestAgent() throws {
         var unit = Self.target("LogicTests", configuration: nil)
         unit.hostPath = "__PLATFORMS__/MacOSX.platform/Developer/Library/Xcode/Agents/xctest"
