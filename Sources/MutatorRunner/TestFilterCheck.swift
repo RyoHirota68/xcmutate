@@ -42,7 +42,7 @@ enum TestFilterCheck {
             if let known, !known.contains(parts.target) {
                 result.append(Finding(option: "--only-testing", value: value,
                                       reason: "selected no test: \(parts.target) is not a test target of the run; the first part is the test target: \(named)"))
-            } else if let ran, !ran.contains(where: { matches($0, target: parts.target, suite: parts.suite) }) {
+            } else if let ran, suitesKnown(of: parts.target, in: ran), !ran.contains(where: { matches($0, target: parts.target, suite: parts.suite) }) {
                 let what = parts.suite.map { "no suite \($0) of \(parts.target)" } ?? "no test of \(parts.target)"
                 result.append(Finding(option: "--only-testing", value: value, reason: "selected no test: \(what) ran in the baseline"))
             }
@@ -55,7 +55,7 @@ enum TestFilterCheck {
             } else if let suite = parts.suite {
                 if parts.test == nil, let ran, ran.contains(where: { $0.bundle == parts.target && $0.identifier == suite }) {
                     result.append(Finding(option: "--skip-testing", value: value, reason: "left no test out: the baseline ran the suite \(suite) of \(parts.target)"))
-                } else if let name = suite.split(separator: ".").first.map(String.init), !name.isEmpty, !mentioned(name) {
+                } else if let name = suite.split(whereSeparator: { $0 == "." || $0 == "(" }).first.map(String.init), !name.isEmpty, !mentioned(name) {
                     result.append(Finding(option: "--skip-testing", value: value,
                                           reason: "names no test: no source file of the project mentions \(name)"))
                 }
@@ -71,6 +71,16 @@ enum TestFilterCheck {
         return (parts.first ?? value, nonEmpty(1), nonEmpty(2))
     }
 
+    /// Whether the suites that ran tell which of them belong to a target: no test ran at all, or some suite was read
+    /// under the target's name and none without an identifier there (xcresulttool gives none to a Swift Testing
+    /// function outside a suite, or to a suite whose tests name different types). A test bundle whose product name
+    /// differs from its target's name appears under the former: then nothing is said of the target's suites.
+    static func suitesKnown(of target: String, in ran: [TestSuiteInfo]) -> Bool {
+        if ran.isEmpty { return true }
+        let own = ran.filter { $0.bundle == target }
+        return !own.isEmpty && !own.contains { $0.identifier.isEmpty }
+    }
+
     /// Whether a suite that ran belongs to `Target` or `Target/Suite`. A suite's identifier may go on after the name
     /// (a nested suite, `Outer.Inner`) or be a Swift Testing function outside a suite (`check()`).
     static func matches(_ ran: TestSuiteInfo, target: String, suite: String?) -> Bool {
@@ -81,8 +91,8 @@ enum TestFilterCheck {
         return identifier == suite || [".", "/", "("].contains { identifier.hasPrefix(suite + $0) }
     }
 
-    /// The test targets of a package, from `swift package describe` (their names and module names, as the test
-    /// identifiers of `swift test` use the latter). Nil when it cannot be read.
+    /// The test targets of a package, from `swift package describe`: their module names, which the test identifiers
+    /// of `swift test` start with (`Web_Tests` for a target `Web-Tests`). Nil when it cannot be read.
     static func packageTestTargets(directory: String?, scratchPath: URL) -> [String]? {
         guard let result = try? Subprocess.capture(["swift", "package", "--scratch-path", scratchPath.path, "describe", "--type", "json"],
                                                    cwd: directory, timeout: 120),
@@ -95,7 +105,7 @@ enum TestFilterCheck {
               let json = try? JSONSerialization.jsonObject(with: Data(output[start...end].utf8)) as? [String: Any],
               let targets = json["targets"] as? [[String: Any]] else { return nil }
         let names = targets.filter { $0["type"] as? String == "test" }
-            .flatMap { [$0["name"] as? String, $0["c99name"] as? String].compactMap { $0 } }
+            .compactMap { ($0["c99name"] as? String) ?? ($0["name"] as? String) }
         return names.isEmpty ? nil : Array(Set(names)).sorted()
     }
 

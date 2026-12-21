@@ -38,6 +38,18 @@ struct TestFilterCheckTests {
         #expect(found.last?.reason == "selected no test: no suite RoutrTests of ServerTests ran in the baseline")
     }
 
+    @Test("a target whose suites cannot be told apart, or that ran under another bundle name, is not checked by suite")
+    func suitesNotKnown() {
+        let suites = [TestSuiteInfo(bundle: "CoreTests", name: "", identifier: "", testCount: 1),
+                      TestSuiteInfo(bundle: "ServerUnitTests", name: "RouterTests", identifier: "RouterTests", testCount: 3)]
+        #expect(Self.findings(only: ["CoreTests/check()", "ServerTests/RouterTests"], suites: suites).isEmpty)
+    }
+
+    @Test("a --skip-testing value for a parameterized function is looked up by the function's name")
+    func skipParameterized() {
+        #expect(Self.findings(skip: ["CoreTests/check(value:)"], sources: ["@Test(arguments: [1]) func check(value: Int) {}"]).isEmpty)
+    }
+
     @Test("when no test ran, every --only-testing value selected none")
     func noTestRan() {
         #expect(Self.findings(only: ["ServerTests/Nope"], suites: []).map(\.reason) == ["selected no test: no suite Nope of ServerTests ran in the baseline"])
@@ -66,8 +78,8 @@ struct TestFilterCheckTests {
     @Test("without the targets or the suites, only what is known is checked")
     func unknownFacts() {
         #expect(Self.findings(only: ["Nothing"], skip: ["Nothing"], targets: nil, suites: nil).isEmpty)
-        // The suites alone tell of --only-testing
-        #expect(Self.findings(only: ["Nothing"], targets: nil).map(\.value) == ["Nothing"])
+        // The suites alone tell of a suite of a target that ran, not of a target that did not
+        #expect(Self.findings(only: ["Nothing", "ServerTests/Nope"], targets: nil).map(\.value) == ["ServerTests/Nope"])
     }
 
     @Test("the test targets of swift package describe, by name and module name")
@@ -80,7 +92,7 @@ struct TestFilterCheckTests {
           {"name": "CoreTests", "c99name": "CoreTests", "type": "test"}
         ]}
         """
-        #expect(TestFilterCheck.testTargets(describeOutput: output) == ["CoreTests", "Web-Tests", "Web_Tests"])
+        #expect(TestFilterCheck.testTargets(describeOutput: output) == ["CoreTests", "Web_Tests"])
         #expect(TestFilterCheck.testTargets(describeOutput: "error: no manifest") == nil)
     }
 
