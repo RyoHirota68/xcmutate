@@ -8,6 +8,10 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Added
 
+- A report in GitLab's Code Quality format, `--report codequality:<path>`, for `artifacts:reports:codequality`: GitLab lists the undetected mutants (Survived as `major`, NotReached as `minor`) in the merge request's widget on every tier, and tells new ones from resolved ones by a fingerprint taken from the stable key. The findings are those of the `sarif` report, with its messages and its paths from the top of the repository (`CI_PROJECT_DIR`). The format cannot say that a run was cut short, so the tool warns when it writes the report of such a run. `examples/ci.sh` writes it, and the GitLab example hands it to GitLab ([ci.md](docs/ci.md#gitlab-ci)).
+
+### Added
+
 - Each release archive gets a build provenance attestation from the `Release` workflow (`actions/attest`), starting with the release after 0.21.0. `gh attestation verify <archive> --repo RyoHirota68/xcmutate --source-ref refs/tags/v<version>` shows that an archive was built by that workflow in its run on the tag, which a `.sha256` file beside it cannot show. Only the job that attests can sign, not the one that builds. The workflow checks every attestation that way before it publishes, and checks that a changed archive is refused ([install.md](docs/install.md#where-an-archive-was-built)).
 
 ### Changed

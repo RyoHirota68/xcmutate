@@ -33,3 +33,6 @@ mutation-testing:
     expose_as: mutation report
     paths:
       - mutation-report/
+    # The undetected mutants in the merge request's widget (every tier), compared with the target branch's report
+    reports:
+      codequality: mutation-report/mutation-codequality.json
