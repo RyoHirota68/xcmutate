@@ -424,18 +424,24 @@ enum SharedProcess {
     /// - Parameter session: environment of the driver and the helper (session directory, shared region, active mutant).
     /// - Parameter fileExists: whether a file exists; asked for the libraries that `__SIMRUNTIMEROOT__` names.
     /// - Parameter caller: the tool's environment, of which a test process gets what `xcodebuild` would give it.
+    /// - Parameter baselineBySwiftTest: the baseline ran under `swift test` (`--runner swiftpm`), which hands the tests
+    ///   its whole environment as it is: the process then inherits the tool's environment, and `TEST_RUNNER_<name>`
+    ///   keeps its prefix.
     static func directLaunch(unit: Target, driver: Driver, simulatorUDID: String?, placeholders: Placeholders,
                              session: [String: String], caller: [String: String] = ProcessInfo.processInfo.environment,
+                             baselineBySwiftTest: Bool = false,
                              fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Result<DirectLaunch, Unavailable> {
         if !driver.isMacOS, simulatorUDID == nil {
             return .failure(Unavailable("the destination does not name a simulator by id"))
         }
         // How xcodebuild hands TEST_RUNNER_DYLD_* to a test process, next to the libraries of the scheme, is not known
-        if let name = caller.keys.sorted().first(where: { $0.hasPrefix("TEST_RUNNER_DYLD_") }) {
+        if !baselineBySwiftTest, let name = caller.keys.sorted().first(where: { $0.hasPrefix("TEST_RUNNER_DYLD_") }) {
             return .failure(Unavailable("\(name) is set, and how xcodebuild combines it with the libraries of the scheme is not known"))
         }
-        var environment = inheritedEnvironment(caller: caller, developerDirectory: placeholders.developerDirectory, isMacOS: driver.isMacOS,
-                                               isAppHosted: unit.isAppHosted, appBundleIdentifier: unit.hostBundleIdentifier)
+        let inherits = !driver.isMacOS || baselineBySwiftTest
+        var environment = baselineBySwiftTest ? [:]
+            : inheritedEnvironment(caller: caller, developerDirectory: placeholders.developerDirectory, isMacOS: driver.isMacOS,
+                                   isAppHosted: unit.isAppHosted, appBundleIdentifier: unit.hostBundleIdentifier)
         let simulator = driver.isMacOS ? nil : simulatorUDID
         for (key, value) in unit.environment {
             let expanded = placeholders.expand(value, host: unit.hostPath, simulatorUDID: simulator)
@@ -457,7 +463,9 @@ enum SharedProcess {
             environment[key] = expanded
         }
         // `xcodebuild` lets TEST_RUNNER_<name> win over the same variable of the scheme or the test plan
-        for (key, value) in testRunnerVariables(caller: caller) { environment[key] = value }
+        if !baselineBySwiftTest {
+            for (key, value) in testRunnerVariables(caller: caller) { environment[key] = value }
+        }
         let host = placeholders.expand(unit.hostPath, host: "", simulatorUDID: simulator)
         guard !host.isEmpty, !Placeholders.hasUnknown(host) else {
             return .failure(Unavailable("the test host of \(unit.blueprintName) is not known (\(unit.hostPath))"))
@@ -503,7 +511,7 @@ enum SharedProcess {
             // `simctl` hands the variables with this prefix to the process it starts
             environment = Dictionary(uniqueKeysWithValues: environment.map { ("SIMCTL_CHILD_" + $0.key, $0.value) })
         }
-        return .success(DirectLaunch(arguments: command, environment: environment, inheritsEnvironment: !driver.isMacOS, simulatorApp: simulatorApp))
+        return .success(DirectLaunch(arguments: command, environment: environment, inheritsEnvironment: inherits, simulatorApp: simulatorApp))
     }
 
     /// The variables of the tool's environment that `xcodebuild` hands to a test process on macOS (seen with Xcode 27.2):
@@ -1407,7 +1415,8 @@ enum SharedProcess {
                          "-parallel-testing-enabled", "NO"]
             arguments += xcode.options.extraTestArguments
         case .direct:
-            switch directLaunch(unit: unit.target, driver: unit.driver, simulatorUDID: xcode.simulatorUDID, placeholders: setup.placeholders, session: environment) {
+            switch directLaunch(unit: unit.target, driver: unit.driver, simulatorUDID: xcode.simulatorUDID, placeholders: setup.placeholders, session: environment,
+                                baselineBySwiftTest: xcode.options.runner == .swiftpm) {
             case let .failure(reason):
                 result.unusable = reason.description
                 return result

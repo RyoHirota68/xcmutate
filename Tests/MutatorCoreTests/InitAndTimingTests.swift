@@ -315,6 +315,8 @@ struct InitAndTimingTests {
         baseline.stopped = "[baseline] tests fail with all mutants off (status 65)\n    AppTests.CartTests/testTotal\n  log: \(work)/plain-logs/baseline.log"
         let failed = "\(ProjectSetup.trialFailure(baseline, name: "trial 1 (one process per mutant)", facts: Self.facts(), trialDestination: "id=TRIAL", simulator: "iPhone 17", output: "", outputPath: "p.log"))"
         #expect(failed.hasPrefix("[trial 1 (one process per mutant): baseline]") && failed.contains("AppTests.CartTests/testTotal") && failed.contains("may depend on the state of that simulator"))
+        // The way to leave the failing tests out, and the environment that xcodebuild gives the tests
+        #expect(failed.contains("leave them out with --skip-testing <target>/<class>") && failed.contains("TEST_RUNNER_CI=1 gives them CI=1"))
         // No message from the run: the end of its output
         let other = "\(ProjectSetup.trialFailure(ProjectSetup.Trial(exitCode: 64), name: "trial 1 (one process per mutant)", facts: Self.facts(simulator: false), trialDestination: "platform=macOS", simulator: nil, output: "Error: Unknown option '--nope'\n", outputPath: "p.log"))"
         #expect(other.hasPrefix("[trial 1 (one process per mutant)] the trial run (scheme App, destination platform=macOS) stopped with exit code 64. The last lines of its output:\n    Error: Unknown option '--nope'"))
@@ -354,6 +356,73 @@ struct InitAndTimingTests {
             let file = directory.appendingPathComponent("config.json")
             try #"{"run": {"prepare": "cp \"$XCMUTATE_ORIGINAL_ROOT/Local.xcconfig\" ."}}"#.write(to: file, atomically: true, encoding: .utf8)
             #expect(try RunProfile.expand(configAt: file, profile: nil, given: ["run"]).arguments == ["--prepare", #"cp "$XCMUTATE_ORIGINAL_ROOT/Local.xcconfig" ."#])
+        }
+    }
+
+    /// --only-testing and --skip-testing given to init are the tests of its trials, are written into `run`, and the
+    /// config file hands them to run; --only-testing takes the place of the unit-test targets that init chooses when
+    /// the scheme has UI test targets.
+    @Test func theTestsGivenToInitAreWrittenAndRead() throws {
+        var facts = Self.facts()
+        #expect(facts.testsToRun.isEmpty)
+        facts.unitTargets = ["AppTests"]
+        facts.uiTargets = ["AppUITests"]
+        #expect(facts.testsToRun == ["AppTests"])
+        facts.skipTesting = ["AppTests/XCTUnwrapTests"]
+        var recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
+        #expect(recommendation.run["onlyTesting"] as? [String] == ["AppTests"] && recommendation.reasons.contains { $0.hasPrefix("onlyTesting: the unit-test targets") })
+        #expect(recommendation.run["skipTesting"] as? [String] == ["AppTests/XCTUnwrapTests"] && recommendation.reasons.contains { $0.hasPrefix("skipTesting: given to init") })
+        facts.onlyTesting = ["AppTests/CartTests"]
+        #expect(facts.testsToRun == ["AppTests/CartTests"])
+        recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
+        #expect(recommendation.run["onlyTesting"] as? [String] == ["AppTests/CartTests"] && recommendation.reasons.contains { $0.hasPrefix("onlyTesting: given to init") })
+        // What the options name is read against the targets of the build
+        var named = Self.facts()
+        named.unitTargets = ["AppTests", "CoreTests"]
+        named.uiTargets = ["AppUITests"]
+        #expect(ProjectSetup.testSelectionProblem(named) == nil)
+        named.skipTesting = ["FileMiddlewareTests"]
+        #expect(ProjectSetup.testSelectionProblem(named)?.hasPrefix("--skip-testing FileMiddlewareTests: the scheme App has no test target FileMiddlewareTests. The first part names the test target: AppTests, CoreTests, AppUITests") == true)
+        named.skipTesting = ["AppTests/CartTests", "AppUITests"]
+        #expect(ProjectSetup.testSelectionProblem(named) == nil)
+        // The targets the trials run, from which init reads whether the tests are app-hosted or in random order
+        #expect(named.selectedUnitTargets == ["AppTests", "CoreTests"])
+        var only = named
+        only.onlyTesting = ["CoreTests/ParserTests"]
+        only.skipTesting = []
+        #expect(only.selectedUnitTargets == ["CoreTests"])
+        only.onlyTesting = []
+        only.skipTesting = ["AppTests"]
+        #expect(only.selectedUnitTargets == ["CoreTests"])
+        named.onlyTesting = ["AppUITests/LoginTests"]
+        #expect(ProjectSetup.testSelectionProblem(named)?.contains("AppUITests is a UI test target") == true)
+        named.onlyTesting = ["CoreTests"]
+        named.skipTesting = ["CoreTests"]
+        #expect(ProjectSetup.testSelectionProblem(named)?.hasPrefix("--skip-testing leaves no unit-test target to run") == true)
+        named.onlyTesting = []
+        named.skipTesting = ["AppTests", "CoreTests"]
+        #expect(ProjectSetup.testSelectionProblem(named)?.hasPrefix("--skip-testing leaves no unit-test target to run") == true)
+        // UI test targets that --skip-testing leaves out need no onlyTesting, which would keep "impact" from being used
+        var skipped = Self.facts()
+        skipped.unitTargets = ["AppTests"]
+        skipped.uiTargets = ["AppUITests"]
+        #expect(ProjectSetup.recommend(facts: skipped, plain: Self.trial(seconds: 10), fast: nil, fastOptions: []).reasons.contains { $0.contains("init --skip-testing with each UI test target") })
+        skipped.skipTesting = ["AppUITests"]
+        #expect(skipped.testsToRun.isEmpty)
+        let withoutOnly = ProjectSetup.recommend(facts: skipped, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
+        #expect(withoutOnly.run["onlyTesting"] == nil && withoutOnly.run["skipTesting"] as? [String] == ["AppUITests"])
+        #expect(!withoutOnly.reasons.contains { $0.contains("is refused with onlyTesting") })
+        // run refuses selectTests "impact" with onlyTesting: the comment of the pr profile does not offer it alone
+        #expect(recommendation.reasons.contains { $0.contains("is refused with onlyTesting in `run`: to use it, leave tests out with skipTesting instead") })
+        // Without them, nothing is written
+        let plain = ProjectSetup.recommend(facts: Self.facts(), plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
+        #expect(plain.run["onlyTesting"] == nil && plain.run["skipTesting"] == nil)
+        #expect(!plain.reasons.contains { $0.contains("is refused with onlyTesting") } && plain.reasons.contains { $0.contains("makes the selection smaller; see docs/usage.md") })
+        try withTemporaryDirectory { directory in
+            let file = directory.appendingPathComponent("config.json")
+            try #"{"run": {"onlyTesting": ["AppTests"], "skipTesting": ["AppTests/XCTUnwrapTests"]}}"#.write(to: file, atomically: true, encoding: .utf8)
+            let arguments = try RunProfile.expand(configAt: file, profile: nil, given: ["run"]).arguments
+            #expect(arguments.contains("--only-testing") && arguments.contains("--skip-testing") && arguments.contains("AppTests/XCTUnwrapTests"))
         }
     }
 
