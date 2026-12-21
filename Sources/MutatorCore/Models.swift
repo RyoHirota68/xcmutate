@@ -61,6 +61,10 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
     /// Swaps a collection or string method for its counterpart (`first` ↔ `last`, `hasPrefix` ↔ `hasSuffix`, `min()` ↔ `max()` …),
     /// or removes `filter`, `sorted` and `reversed()`. Disabled by default
     case collectionMethod = "collection-method"
+    /// Bitwise operators `&` ↔ `|`, `<<` ↔ `>>`, `&<<` ↔ `&>>`, and `~x` → `x`. Disabled by default
+    case bitwise = "bitwise"
+    /// Compound assignments of the bitwise operators `&=` ↔ `|=`, `<<=` ↔ `>>=`, `&<<=` ↔ `&>>=`. Disabled by default
+    case bitwiseAssignment = "bitwise-assignment"
 
     /// Operators not used by default (they can be enabled with `--enable-operator` / `enabledOperators` in the config file).
     ///
@@ -79,13 +83,14 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
     ///   mutants each on real code so far (8, 19 and 4), which is not enough to switch them on
     /// - `collection-method`: new; 10 reached mutants on Muter's sample projects so far, too few to switch it on
     ///   (docs/operators.md has the measurement)
+    /// - `bitwise`, `bitwise-assignment`: new, so they start off (docs/operators.md has the measurement)
     public static let disabledByDefault: Set<MutationOperator> = [.nilCoalescingDefault, .arithmetic, .compoundAssignment,
                                                                 .tryOptionalNil, .conditionRemoval,
                                                                 .returnCase, .implicitReturnValue, .closureStatementRemoval,
-                                                                .collectionMethod]
+                                                                .collectionMethod, .bitwise, .bitwiseAssignment]
 
     /// Operators that replace a statement with another statement (instrumented as `if isOn(ID) { mutated version } else { original statement }`)
-    public var replacesStatement: Bool { self == .earlyReturn || self == .loopControl || self == .compoundAssignment }
+    public var replacesStatement: Bool { self == .earlyReturn || self == .loopControl || self == .compoundAssignment || self == .bitwiseAssignment }
 
     /// Operators that prevent a statement (or a sequence of statements) from running (instrumented as `if !isOn(ID) { original statement }`)
     public var removesStatement: Bool { self == .sideEffectRemoval || self == .emptyBody || self == .closureStatementRemoval }
@@ -143,6 +148,8 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
             "The body of the `if` never runs (its `else`, if any, always runs): add a case where the condition is true and assert on the effect of the body."
         case .collectionMethod:
             "The method is swapped for its counterpart (`first`/`last`, `prefix`/`suffix`, `hasPrefix`/`hasSuffix`, `min()`/`max()`, `allSatisfy`/`contains(where:)`) or the `filter`/`sorted`/`reversed()` call is skipped: use input whose two ends differ, or that the filter, the sort or the reversal changes, and assert on the result."
+        case .bitwise, .bitwiseAssignment:
+            "The bit operation is replaced (`&`/`|`, `<<`/`>>`) or a `~` is dropped: assert on the exact computed value, with operands for which the two differ (for `&`/`|`, a bit set in only one operand; for a shift, a value with set bits and a shift that is not 0)."
         case .guardRemoval:
             "The early exit of the `guard` never happens: add a case where the condition is false and assert on the result of the early exit (it must differ from what the rest of the function produces for that input)."
         }

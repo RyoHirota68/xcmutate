@@ -8,6 +8,7 @@ Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepa
 
 ### Added
 
+- Two new operators, off by default: `bitwise` (`&` ↔ `|`, `<<` ↔ `>>`, `&<<` ↔ `&>>`, and `~x` → `x`) and `bitwise-assignment` (`&=` ↔ `|=`, `<<=` ↔ `>>=`, `&<<=` ↔ `&>>=`). Replacements by `^` and of the overflow operators `&+`, `&-`, `&*` are not made: on the code measured they were mostly equivalent ([operators.md](docs/operators.md#bit-operations)).
 - A report in GitLab's Code Quality format, `--report codequality:<path>`, for `artifacts:reports:codequality`: GitLab lists the undetected mutants (Survived as `major`, NotReached as `minor`) in the merge request's widget on every tier, and tells new ones from resolved ones by a fingerprint taken from the stable key. The findings are those of the `sarif` report, with its messages and its paths from the top of the repository (`CI_PROJECT_DIR`). The format cannot say that a run was cut short, so the tool warns when it writes the report of such a run. `examples/ci.sh` writes it, and the GitLab example hands it to GitLab ([ci.md](docs/ci.md#gitlab-ci)).
 
 ### Added

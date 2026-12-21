@@ -1,6 +1,6 @@
 # Mutation operators
 
-An operator is one kind of mechanical change. There are 28; 19 are on by default. Which ones are on follows a rule applied to measurements on public packages ([below](#the-rule)). Turn operators off with `disabledOperators` / `--disable-operator` and the off-by-default ones on with `enabledOperators` / `--enable-operator` ([configuration.md](configuration.md)).
+An operator is one kind of mechanical change. There are 30; 19 are on by default. Which ones are on follows a rule applied to measurements on public packages ([below](#the-rule)). Turn operators off with `disabledOperators` / `--disable-operator` and the off-by-default ones on with `enabledOperators` / `--enable-operator` ([configuration.md](configuration.md)).
 
 ## Operators that are on by default
 
@@ -39,6 +39,8 @@ An operator is one kind of mechanical change. There are 28; 19 are on by default
 | `implicit-return-value` | The single expression of a body that returns a value (function, getter, subscript, closure with a declared return type) becomes another value by the declared type, as for `return-value`: Optional → `nil`, array or set → `[]`, dictionary → `[:]`, `String` → `""`, number → `0`. Not made when the expression is a literal (a constant), for `Bool` (`return-negation` covers it), for `try? f()`, or in a result builder | 32 mutants on real code, none failed to compile; of 19 reached, 17 detected, 1 gap, 1 equivalent. One short of the 20 reached mutants that the rule asks for |
 | `closure-statement-removal` | A call statement whose result is discarded, inside a closure that syntax shows not to be a result builder (see [Statement removal](#statement-removal)) | Only 6 mutants on real code (libraries have few such closures): 3 detected, 1 gap, 2 not reached |
 | `collection-method` | A method of a collection or a string becomes its counterpart: `first` ↔ `last` (also with `where:`), `prefix(n)` ↔ `suffix(n)`, `dropFirst` ↔ `dropLast`, `hasPrefix` ↔ `hasSuffix`, `min()` ↔ `max()`, `allSatisfy` ↔ `contains(where:)`. Or a `filter`, `sorted` or `reversed()` call is removed, and its receiver is used as it is. See [Collection and string methods](#collection-and-string-methods) | New, so it starts off. On Muter's sample projects it made 10 mutants, all compiled and reached: 7 detected, 2 gaps, 1 equivalent. Fewer than the 20 reached mutants that the rule asks for |
+| `bitwise` | `&` ↔ `\|`, `<<` ↔ `>>`, `&<<` ↔ `&>>`, and `~x` → `x`. Not made for a shift by a literal zero, when both operands are number literals (a constant such as `1 << 3`), or for a protocol composition in the place of an expression (`(Service & Logging).self`). See [Bit operations](#bit-operations) | New, so it starts off. On real code it made 71 mutants, none failed to compile; of 51 reached, 49 were detected and 2 were equivalent (3.9%) |
+| `bitwise-assignment` | `&=` ↔ `\|=`, `<<=` ↔ `>>=`, `&<<=` ↔ `&>>=`, replaced as a statement (as `compound-assignment` is) | New, so it starts off. On real code it made 20 mutants, none failed to compile; all 15 reached were detected. Fewer than the 20 reached mutants that the rule asks for |
 
 ### The rule
 
@@ -87,6 +89,30 @@ The tool reports such a mutant as CompileError, removes it and builds again ([us
 | The fixture (`Fixtures/SampleApp`, cases written for it) | 17 | 1 | 16 | 11 | 4 (1) |
 
 The survivors on BonMot were gaps: a feature lookup whose tests never ask for a feature the font lacks (`filter` removed), and a style stack that the tests never fill with more than one element (`last` → `first`). The equivalent one on FFCParserCombinator takes the first Unicode scalar of a character, and its tests use characters of one scalar (`first` → `last`). The one that did not compile in the fixture was written for that (`tags.sorted()` on a `Set`). Adding the operator changed no verdict of the other operators on these projects.
+
+## Bit operations
+
+`bitwise` finds tests that never check the exact value of a bit operation: a mask taken with `&` that is never tested with a bit outside it, flags combined with `|` that are never checked one by one, a shift whose direction no test notices. `bitwise-assignment` does the same for the compound assignments.
+
+These are not made:
+
+- a replacement by `^`. `a | b` and `a ^ b` differ only where both have a bit set, and code that sets a bit has usually just cleared it or checked that it is clear; `a & b` → `a ^ b` gives nothing that `a & b` → `a | b` does not;
+- the overflow operators `&+`, `&-`, `&*` and their assignments → `+`, `-`, `*`. They differ only when the value overflows, and the tests measured never made one overflow;
+- a shift by a literal zero (`flags << 0`), which is the same in either direction;
+- an expression whose operands are number literals only (`1 << 3`, `~0`): a constant, as for `arithmetic`, and in a place without a context type the nested switches make the type checker give up.
+- an `&` between two names that start with a capital letter (`(Service & Logging).self`): in the place of an expression, the parser cannot tell a protocol composition from a value.
+
+**Measured on 2026-12-21**, with the operators on and the default operators off, on the seven packages of the [operator campaign](#the-rule) and on three modules of swift-collections 1.3.0 (`BitCollections`, `HashTreeCollections`, `RopeModule`), which use bit operations throughout:
+
+| Code | Operator | Mutants | Did not compile | Reached | Detected | Survived (equivalent) |
+|------|----------|--------:|----------------:|--------:|---------:|----------------------:|
+| The seven packages | `bitwise` | 3 | 0 | 3 | 1 | 2 (2) |
+| swift-collections | `bitwise` | 68 | 0 | 48 | 48 | 0 |
+| swift-collections | `bitwise-assignment` | 20 | 0 | 15 | 15 | 0 |
+
+The equivalent ones are an ASCII check in swift-http-types (`$0 & 0x80 == 0` → `|`), whose slower path gives the same result. Most mutants detected in swift-collections made a precondition of the collection fail (counted as Crash). The packages have no `bitwise-assignment` mutant.
+
+The forms that are not made, from the same runs: 54 replacements by `^` (39 reached, 16 survived; at least 14 of these equivalent, and the other 2 could not be settled by reading the code) and 114 replacements of an overflow operator (106 reached, all survived and equivalent). The constants that are now left alone made 10 mutants, all flags of option sets in BonMot and Expression: 5 detected and 5 gaps.
 
 ## Statement removal
 

@@ -78,8 +78,10 @@ public struct MutantGenerator: Sendable {
         returnsAndClosures.walk(foldedFile)
         let collectionMethods = CollectionMethodOperatorCollector(options: options)
         collectionMethods.walk(foldedFile)
+        let bitwise = BitwiseOperatorCollector(options: options)
+        bitwise.walk(foldedFile)
         let candidates = (collector.candidates + statements.candidates + extra.candidates + conditionsAndOperands.candidates + bodiesAndConditions.candidates
-                          + returnsAndClosures.candidates + collectionMethods.candidates)
+                          + returnsAndClosures.candidates + collectionMethods.candidates + bitwise.candidates)
             .sorted { $0.point.start < $1.point.start }
 
         var mutants: [Mutant] = []
