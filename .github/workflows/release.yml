@@ -7,6 +7,9 @@
 # A dry run (by hand, with dry_run, on a branch and without a tag) builds and checks every archive and creates no
 # release: `gh workflow run release.yml --ref <branch> -f dry_run=true`.
 #
+# Every archive gets a build provenance attestation (actions/attest), which `gh attestation verify` checks; a dry run
+# attests and checks its own files the same way.
+#
 # The tap: when the repository variable HOMEBREW_TAP (<owner>/homebrew-<name>) and the secret HOMEBREW_TAP_TOKEN
 # (a token that may push to it) are both set, the formula is committed to Formula/xcmutate.rb of the tap. Without
 # them the formula is only attached to the release, to be copied by hand.
@@ -37,7 +40,7 @@ on:
         default: ""
 
 permissions:
-  contents: write            # to create the release and attach the archive
+  contents: read             # each job says what more it needs
 
 jobs:
   linux-archive:
@@ -78,6 +81,11 @@ jobs:
 
   release:
     needs: linux-archive
+    permissions:
+      contents: write          # to create the release and attach the archives
+      id-token: write          # actions/attest: the OIDC token that signs the provenance
+      attestations: write      # actions/attest: store the attestation with the repository
+      artifact-metadata: write # actions/attest: link the attestation to the files
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'macos-latest' }}
     timeout-minutes: 60
     env:
@@ -128,6 +136,37 @@ jobs:
             "xcmutate-$VERSION-linux-x86_64-swift6.3.tar.gz" "xcmutate-$VERSION-linux-x86_64-swift6.4.tar.gz"; do
             shasum -a 256 -c "$file.sha256"
           done
+
+      # Build provenance of every archive: signed by this workflow's run, bound to the digest of each file, so that
+      # `gh attestation verify <archive> --repo <owner>/xcmutate` shows where an archive was built and from which
+      # commit. Also in a dry run: an attestation names only the digests of that run's files, which no release has.
+      - name: Attest the build provenance of the archives
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            .build/release-artifacts/xcmutate-${{ env.VERSION }}-macos-universal.tar.gz
+            .build/release-artifacts/xcmutate-${{ env.VERSION }}-linux-x86_64.tar.gz
+            .build/release-artifacts/xcmutate-${{ env.VERSION }}-linux-x86_64-swift6.3.tar.gz
+            .build/release-artifacts/xcmutate-${{ env.VERSION }}-linux-x86_64-swift6.4.tar.gz
+
+      - name: Check the attestations as a user would
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          cd .build/release-artifacts
+          for file in "xcmutate-$VERSION-macos-universal.tar.gz" "xcmutate-$VERSION-linux-x86_64.tar.gz" \
+            "xcmutate-$VERSION-linux-x86_64-swift6.3.tar.gz" "xcmutate-$VERSION-linux-x86_64-swift6.4.tar.gz"; do
+            gh attestation verify "$file" --repo "$REPOSITORY" --signer-workflow "$REPOSITORY/.github/workflows/release.yml"
+            echo "$file: attestation verified"
+          done
+          # A changed file must not pass
+          cp "xcmutate-$VERSION-macos-universal.tar.gz" "$RUNNER_TEMP/changed.tar.gz"
+          printf x >> "$RUNNER_TEMP/changed.tar.gz"
+          if gh attestation verify "$RUNNER_TEMP/changed.tar.gz" --repo "$REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::a changed archive passed gh attestation verify"; exit 1
+          fi
+          echo "a changed archive was refused"
 
       - name: Create the release and attach the archive
         if: env.DRY_RUN == ''
