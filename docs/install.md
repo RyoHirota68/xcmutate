@@ -100,10 +100,10 @@ A `.sha256` file shows that a download is complete, not where it came from: it i
 
 ```bash
 gh attestation verify "xcmutate-$VERSION-macos-universal.tar.gz" --repo RyoHirota68/xcmutate \
-  --signer-workflow RyoHirota68/xcmutate/.github/workflows/release.yml
+  --signer-workflow RyoHirota68/xcmutate/.github/workflows/release.yml --source-ref "refs/tags/v$VERSION"
 ```
 
-It passes only for the exact bytes that the workflow built, and fails for an archive that differs by one byte. The same command checks a Linux archive. Releases up to 0.21.0 have no attestation, and the command finds none for them.
+It passes only for the exact bytes that the workflow built in its run on the tag `v$VERSION`, and fails for an archive that differs by one byte. Keep `--source-ref`: without it, the command also accepts an archive of a trial run of the workflow on a branch. The same command checks a Linux archive. Releases up to 0.21.0 have no attestation, and the command finds none for them.
 
 ## Mint
 

@@ -11,10 +11,13 @@ the universal archive with `scripts/make-release.sh`, and attaches nine files to
 6.3, under the name of 0.20.0), their `.sha256` files and the Homebrew formula `xcmutate.rb`. It takes about 15 to 20
 minutes.
 
-Before it creates the release, the workflow attests the build provenance of the four archives with `actions/attest`
-(signed by the run, bound to each file's digest) and checks each with `gh attestation verify`, as a user would
-([install.md](../install.md#where-an-archive-was-built)). It also checks that a changed archive is refused. A dry run
-attests its own files too: an attestation names only the digests of that run's archives, which no release carries.
+Before it creates the release, the job `attest` attests the build provenance of the four archives with
+`actions/attest` (signed by the run, bound to each file's digest, naming the tag as the source ref) and checks each
+with `gh attestation verify`, as a user would ([install.md](../install.md#where-an-archive-was-built)). It is the only
+job that can sign; the job `build` that runs the unit tests and builds the archives cannot. It also checks that a
+changed archive is refused. A release must therefore run on its tag: a run started by hand is started on the tag
+(`gh workflow run release.yml --ref v<version>`), and a run on another ref stops. A dry run attests its own files too,
+to check the job; they name a branch, and the job checks that they do not pass as the files of the release.
 
 Before that, the job `linux-archive` builds one Linux archive per toolchain with `scripts/make-linux-release.sh`, in
 the `swift:6.3` and in the `swift:6.4` container. Each installs its archive with the action's install step (which
@@ -50,8 +53,8 @@ calls.
    them. If something is wrong after the tag, make the next patch version.
 4. **The workflow.** `gh run list --limit 3`, `gh run watch <id>`. Then `gh release view v<version>`: the nine files.
    Download them and compare: `shasum -a 256 -c xcmutate-<version>-macos-universal.tar.gz.sha256` and the same for
-   the `.sha256` files of the three Linux archives, and `gh attestation verify <archive> --repo RyoHirota68/xcmutate`
-   for each of the four archives. If the workflow
+   the `.sha256` files of the three Linux archives, and `gh attestation verify <archive> --repo RyoHirota68/xcmutate
+   --source-ref refs/tags/v<version>` for each of the four archives. If the workflow
    fails, stop and find out why; do not move the tag.
 5. **The tap** (`RyoHirota68/homebrew-tap`). With the repository variable `HOMEBREW_TAP` and the secret
    `HOMEBREW_TAP_TOKEN` set, the workflow commits the formula itself. Otherwise put the `xcmutate.rb` of the release
