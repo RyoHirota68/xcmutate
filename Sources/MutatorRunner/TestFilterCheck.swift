@@ -7,10 +7,11 @@ import Foundation
 ///
 /// - the first part of a value is not one of the run's test targets (when they are known);
 /// - an `--only-testing` value matches none of the suites that the baseline ran;
-/// - a `--skip-testing` value of the form `Target/Suite` matches a suite that the baseline ran, or its suite's name
-///   appears in no source file of a directory named after its target.
+/// - a `--skip-testing` value of the form `Target/Suite` matches a suite that the baseline ran.
 ///
-/// A value whose test (`Target/Suite/test`) does not exist in a suite that does is not seen.
+/// Not seen: a `--skip-testing` suite or test that does not exist in a target that does (the tests that were left out
+/// are not in the result, and the sources of a target are not known for certain), and a test (`Target/Suite/test`)
+/// that does not exist in a suite that does.
 enum TestFilterCheck {
     /// One finding: the value, and what was seen.
     struct Finding: Equatable {
@@ -24,16 +25,16 @@ enum TestFilterCheck {
     /// - Parameters:
     ///   - only: the `--only-testing` values that the baseline ran with (nil when the run replaced them, so that
     ///     nothing can be said of them).
+    ///   - onlySuites: whether the suites that ran are all that the `--only-testing` values selected (not after a
+    ///     baseline that broke off, as when a test host crashes: the suites after it did not run).
     ///   - skip: the `--skip-testing` values.
     ///   - targets: every test target of the run, with or without the filters (nil when not known).
     ///   - suites: the suites that the baseline ran (nil when not known; empty when no test ran).
     ///   - bundles: the target of each test bundle name that the suites may carry instead of the target's name
-    ///     (`xcodebuild`: the product name of a test bundle).
-    ///   - mentioned: whether a name appears as a word in a source file of a test target (true when the target's
-    ///     sources are not known).
-    static func findings(only: [String]?, skip: [String], targets: [String]?, suites: [TestSuiteInfo]?, bundles: [String: String] = [:],
-                         mentioned: (_ target: String, _ name: String) -> Bool) -> [Finding] {
-        let known = targets.flatMap { $0.isEmpty ? nil : Set($0) }
+    ///     (`xcodebuild`: the product name of a test bundle). These names are not reported as unknown either.
+    static func findings(only: [String]?, onlySuites: Bool = true, skip: [String], targets: [String]?, suites: [TestSuiteInfo]?,
+                         bundles: [String: String] = [:]) -> [Finding] {
+        let known = targets.flatMap { $0.isEmpty ? nil : Set($0).union(bundles.keys) }
         let ran = suites?.map { suite in
             var suite = suite
             suite.bundle = bundles[suite.bundle] ?? suite.bundle
@@ -51,7 +52,8 @@ enum TestFilterCheck {
             if let known, !known.contains(parts.target) {
                 result.append(Finding(option: "--only-testing", value: value,
                                       reason: "selected no test: \(parts.target) is not a test target of the run; the first part is the test target: \(named)"))
-            } else if let ran, suitesKnown(of: parts.target, in: ran, complete: complete), !ran.contains(where: { matches($0, target: parts.target, suite: parts.suite) }) {
+            } else if onlySuites, let ran, case let target = bundles[parts.target] ?? parts.target,
+                      suitesKnown(of: target, in: ran, complete: complete), !ran.contains(where: { matches($0, target: target, suite: parts.suite) }) {
                 let what = parts.suite.map { "no suite \($0) of \(parts.target)" } ?? "no test of \(parts.target)"
                 result.append(Finding(option: "--only-testing", value: value, reason: "selected no test: \(what) ran in the baseline"))
             }
@@ -61,13 +63,9 @@ enum TestFilterCheck {
             if let known, !known.contains(parts.target) {
                 result.append(Finding(option: "--skip-testing", value: value,
                                       reason: "left no test out: \(parts.target) is not a test target of the run; the first part is the test target: \(named)"))
-            } else if let suite = parts.suite {
-                if parts.test == nil, let ran, ran.contains(where: { $0.bundle == parts.target && $0.identifier == suite }) {
-                    result.append(Finding(option: "--skip-testing", value: value, reason: "left no test out: the baseline ran the suite \(suite) of \(parts.target)"))
-                } else if let name = suite.split(whereSeparator: { $0 == "." || $0 == "(" }).first.map(String.init), !name.isEmpty, !mentioned(parts.target, name) {
-                    result.append(Finding(option: "--skip-testing", value: value,
-                                          reason: "names no test: no source file of \(parts.target) mentions \(name)"))
-                }
+            } else if let suite = parts.suite, parts.test == nil, let ran,
+                      ran.contains(where: { $0.bundle == (bundles[parts.target] ?? parts.target) && $0.identifier == suite }) {
+                result.append(Finding(option: "--skip-testing", value: value, reason: "left no test out: the baseline ran the suite \(suite) of \(parts.target)"))
             }
         }
         return result
@@ -141,11 +139,5 @@ enum TestFilterCheck {
         let names = targets.filter { $0["type"] as? String == "test" }
             .compactMap { ($0["c99name"] as? String) ?? ($0["name"] as? String) }
         return names.isEmpty ? nil : Array(Set(names)).sorted()
-    }
-
-    /// Whether `name` appears as a word (not inside a longer identifier) in one of the project's source files.
-    static func mentioned(_ name: String, in texts: [String]) -> Bool {
-        guard let pattern = try? NSRegularExpression(pattern: "(?<![A-Za-z0-9_])" + NSRegularExpression.escapedPattern(for: name) + "(?![A-Za-z0-9_])") else { return true }
-        return texts.contains { pattern.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
     }
 }

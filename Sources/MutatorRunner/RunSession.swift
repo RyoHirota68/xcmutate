@@ -1382,8 +1382,8 @@ public final class RunSession {
     /// What the baseline shows of `--only-testing` and `--skip-testing` values that match no test (`TestFilterCheck`).
     /// `--only-testing` values are checked only when the baseline ran with them (`--select-tests impact` replaces them).
     /// `suitesUsable`: false after a baseline that was stopped, whose result bundle holds part of what would have run.
-    /// `ranCleanly`: whether the baseline ended with status 0; only then does a baseline without tests show that none
-    /// of the values selected a test (a test host that crashed at launch also runs none).
+    /// `ranCleanly`: whether the baseline ended with status 0; only then do the suites that ran show what the
+    /// `--only-testing` values selected (a test host that crashed runs none of the suites after the crash).
     func testFilterFindings(runXcode: Xcode, xctestrun: URL, baselineBundle: URL, testCount: Int?, suitesUsable: Bool, ranCleanly: Bool) -> [TestFilterCheck.Finding] {
         let onlyValues = config.xcode.onlyTesting
         let skipValues = config.xcode.skipTesting
@@ -1402,23 +1402,10 @@ public final class RunSession {
             targets = names.isEmpty ? nil : names
             bundles = TestFilterCheck.bundleTargets(xctestrun: xctestrun)
         }
-        var paths: [String]?
-        let root = config.root
-        let mentioned: (String, String) -> Bool = { target, name in
-            if paths == nil {
-                paths = (try? WorkCopy.listFiles(root: root))?.filter { [".swift", ".m", ".mm"].contains(where: $0.hasSuffix) } ?? []
-            }
-            // Only the sources in a directory named after the target are known to be its own: a target whose sources
-            // are elsewhere (another directory, a submodule, generated files that git ignores) is not looked into
-            let own = (paths ?? []).filter { $0.split(separator: "/").dropLast().contains { String($0) == target } }
-            let texts = own.compactMap { try? String(contentsOf: root.appendingPathComponent($0), encoding: .utf8) }
-            guard !texts.isEmpty else { return true }
-            return TestFilterCheck.mentioned(name, in: texts)
-        }
         // No suite read from a baseline that ran tests says nothing; from one that passed and ran none, that none ran
         let loaded = suitesUsable ? TestSuiteInfo.load(baselineBundle) : nil
         let suites = !suitesUsable ? nil : testCount == 0 ? (ranCleanly ? (loaded ?? []) : nil) : loaded.flatMap { $0.isEmpty ? nil : $0 }
-        return TestFilterCheck.findings(only: only, skip: skipValues, targets: targets, suites: suites, bundles: bundles, mentioned: mentioned)
+        return TestFilterCheck.findings(only: only, onlySuites: ranCleanly, skip: skipValues, targets: targets, suites: suites, bundles: bundles)
     }
 
     /// `--select-tests impact`: the suites for the files changed since the map's commit, or why all tests run.

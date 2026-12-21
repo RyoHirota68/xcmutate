@@ -14,8 +14,8 @@ struct TestFilterCheckTests {
     ]
 
     static func findings(only: [String]? = [], skip: [String] = [], targets: [String]? = targets, suites: [TestSuiteInfo]? = suites,
-                         bundles: [String: String] = [:], sources: [String] = ["final class FileMiddlewareTests: XCTestCase {}"]) -> [TestFilterCheck.Finding] {
-        TestFilterCheck.findings(only: only, skip: skip, targets: targets, suites: suites, bundles: bundles) { TestFilterCheck.mentioned($1, in: sources) }
+                         bundles: [String: String] = [:], onlySuites: Bool = true) -> [TestFilterCheck.Finding] {
+        TestFilterCheck.findings(only: only, onlySuites: onlySuites, skip: skip, targets: targets, suites: suites, bundles: bundles)
     }
 
     @Test("a --skip-testing value that names a suite where the target belongs is reported, with the targets")
@@ -28,7 +28,7 @@ struct TestFilterCheckTests {
     @Test("values that name tests of the run are not reported")
     func matchingValues() {
         #expect(Self.findings(only: ["ServerTests", "ServerTests/RouterTests", "ServerTests/Outer", "CoreTests/freeFunction()", "ServerTests/RouterTests/testGet()"],
-                              skip: ["CoreTests", "ServerTests/SlowTests"], sources: ["struct SlowTests {}"]).isEmpty)
+                              skip: ["CoreTests", "ServerTests/SlowTests"]).isEmpty)
     }
 
     @Test("an --only-testing value whose target or suite ran no test is reported")
@@ -70,9 +70,16 @@ struct TestFilterCheckTests {
         #expect(TestFilterCheck.bundleTargets(xctestrun: url) == ["ServerUnitTests": "ServerTests"])
     }
 
-    @Test("a --skip-testing value for a parameterized function is looked up by the function's name")
-    func skipParameterized() {
-        #expect(Self.findings(skip: ["CoreTests/check(value:)"], sources: ["@Test(arguments: [1]) func check(value: Int) {}"]).isEmpty)
+    @Test("after a baseline that broke off, the --only-testing suites are not checked, the targets are")
+    func brokenBaseline() {
+        #expect(Self.findings(only: ["ServerTests/ZoneTests", "ServerTest"], onlySuites: false).map(\.value) == ["ServerTest"])
+    }
+
+    @Test("a test bundle's other name is accepted as the first part")
+    func moduleNameAsTarget() {
+        let suites = [TestSuiteInfo(bundle: "Web_Tests", name: "RouterTests", identifier: "RouterTests", testCount: 3)]
+        #expect(Self.findings(only: ["Web_Tests/RouterTests"], skip: ["Web_Tests/RouterTests"], targets: ["Web-Tests"], suites: suites,
+                              bundles: ["Web_Tests": "Web-Tests"]).map(\.reason) == ["left no test out: the baseline ran the suite RouterTests of Web_Tests"])
     }
 
     @Test("when no test ran, every --only-testing value selected none")
@@ -82,8 +89,7 @@ struct TestFilterCheckTests {
 
     @Test("an --only-testing value that --skip-testing leaves out is not reported")
     func onlyLeftOutBySkip() {
-        #expect(Self.findings(only: ["CoreTests/Gone", "ServerTests/RouterTests/testGet()"], skip: ["CoreTests/Gone", "ServerTests/RouterTests"],
-                              sources: ["Gone", "RouterTests"]).map(\.value) == ["ServerTests/RouterTests"])
+        #expect(Self.findings(only: ["CoreTests/Gone", "ServerTests/RouterTests/testGet()"], skip: ["CoreTests/Gone", "ServerTests/RouterTests"]).map(\.value) == ["ServerTests/RouterTests"])
     }
 
     @Test("--only-testing values that the run replaced are not checked")
@@ -91,13 +97,11 @@ struct TestFilterCheckTests {
         #expect(Self.findings(only: nil).isEmpty)
     }
 
-    @Test("a --skip-testing suite that still ran, or that no source mentions, is reported")
+    @Test("a --skip-testing suite that still ran is reported; one that does not exist cannot be seen")
     func skipSuite() {
-        let found = Self.findings(skip: ["ServerTests/RouterTests", "ServerTests/FileMiddlewareTest", "ServerTests/RouterTests/testGet"],
-                                  sources: ["final class FileMiddlewareTests: XCTestCase {}", "final class RouterTests: XCTestCase {}"])
-        #expect(found.map(\.value) == ["ServerTests/RouterTests", "ServerTests/FileMiddlewareTest"])
+        let found = Self.findings(skip: ["ServerTests/RouterTests", "ServerTests/FileMiddlewareTest", "ServerTests/RouterTests/testGet"])
+        #expect(found.map(\.value) == ["ServerTests/RouterTests"])
         #expect(found.first?.reason == "left no test out: the baseline ran the suite RouterTests of ServerTests")
-        #expect(found.last?.reason == "names no test: no source file of ServerTests mentions FileMiddlewareTest")
     }
 
     @Test("without the targets or the suites, only what is known is checked")
@@ -119,12 +123,6 @@ struct TestFilterCheckTests {
         """
         #expect(TestFilterCheck.testTargets(describeOutput: output) == ["CoreTests", "Web_Tests"])
         #expect(TestFilterCheck.testTargets(describeOutput: "error: no manifest") == nil)
-    }
-
-    @Test("a name is mentioned only as a whole word")
-    func mentionedAsWord() {
-        #expect(TestFilterCheck.mentioned("RouterTests", in: ["final class RouterTests: XCTestCase {}"]))
-        #expect(!TestFilterCheck.mentioned("RouterTests", in: ["final class RouterTestsBase {}", "let xRouterTests = 1"]))
     }
 
     @Test("the suites of XCTest's lines and Swift Testing's result file")
