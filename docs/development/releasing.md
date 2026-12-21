@@ -40,7 +40,8 @@ calls.
      (the examples that pin the action in `action.yml`, `docs/ci.md` and `examples/workflows/`, `docs/install.md`, the
      note at the top of both READMEs, sample output in the READMEs and `docs/getting-started.md`). Measurements made
      with an earlier version keep their version.
-2. **Checks.** `swift build && swift test`, `scripts/verify-regressions.sh`, `scripts/verify-action.sh`,
+2. **Checks.** `swift build && swift test`, the check `regressions` of the pull request (CI runs
+   `scripts/verify-regressions.sh` for each fixture), `scripts/verify-action.sh`,
    `scripts/verify-time-limit.sh`, `scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process` on a
    simulator of your own (464 of 464), and `scripts/make-release.sh`. Put the result lines in the pull request; merge it
    when CI has passed.

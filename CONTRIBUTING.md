@@ -130,8 +130,11 @@ On a copy of `Fixtures/LogicKit` (and of `Fixtures/SampleApp` when a simulator i
 ## Regressions found by reviews
 
 ```bash
-scripts/verify-regressions.sh            # about 10 minutes; macOS only, no simulator
+scripts/verify-regressions.sh StateLeak  # one fixture, while you work on it; macOS only, no simulator
+scripts/verify-regressions.sh            # all of them: an hour or more on a busy Mac
 ```
+
+CI runs them for every pull request (`.github/workflows/regressions.yml`): one job per directory of `Fixtures/Regression`, and the job `regressions`, which passes only when all of them passed and is a required check of `main`. A new fixture gets its job by itself; its runs go into `scripts/verify-regressions.sh`, which fails for a fixture that has none.
 
 `Fixtures/Regression` holds small Swift packages that reproduce wrong results found by reviews and adversarial tests of the tool ([docs/verification.md](docs/verification.md#reproductions-of-the-wrong-results-that-were-found)): a file that one mutant's run leaves behind (`StateLeak`), a singleton that a mutant no longer empties and workers that collide on one Mac (`SharedState`), code that was dropped from the run or stopped it (`Shapes`), a mutant that only a test of another suite detects (`StateAcrossSuites`), and a suite that passes only after another suite has run (`DependentSuites`). Each has an `expected.json`; the script runs them with one process per mutant, with `--shared-process` and with `--workers`, and compares. `--confirm-kills none` shows the wrong results again.
 
@@ -193,7 +196,7 @@ It fetches public packages at fixed commits into `.build/campaign` (nothing of t
 | Change | Run |
 |--------|-----|
 | Documentation only | Check that relative links and anchors resolve |
-| `Sources/`, `Tests/`, `scripts/` | `swift test`, the full fixture check and `scripts/verify-regressions.sh` |
+| `Sources/`, `Tests/`, `scripts/` | `swift test` and the full fixture check. CI runs `scripts/verify-regressions.sh` (the check `regressions`); run the fixtures you work on locally |
 | Operators, embedding (what is mutated and how it is written) | Also `scripts/verify-generated-programs.sh` and `scripts/verify-public-corpus.sh` |
 | Verdicts, the journal, the stable key, gates | Also `scripts/self-mutation.sh` on the files you changed |
 | Operators, embedding, verdicts, test selection | Also `scripts/verify-muter-fixtures.sh`, and say in the pull request what changed in its summary |
