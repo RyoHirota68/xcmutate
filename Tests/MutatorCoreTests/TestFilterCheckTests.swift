@@ -13,9 +13,9 @@ struct TestFilterCheckTests {
         TestSuiteInfo(bundle: "CoreTests", name: "freeFunction()", identifier: "freeFunction()", testCount: 1),
     ]
 
-    static func findings(only: [String]? = [], skip: [String] = [], targets: [String]? = targets,
-                         suites: [TestSuiteInfo]? = suites, sources: [String] = ["final class FileMiddlewareTests: XCTestCase {}"]) -> [TestFilterCheck.Finding] {
-        TestFilterCheck.findings(only: only, skip: skip, targets: targets, suites: suites) { TestFilterCheck.mentioned($0, in: sources) }
+    static func findings(only: [String]? = [], skip: [String] = [], targets: [String]? = targets, suites: [TestSuiteInfo]? = suites,
+                         bundles: [String: String] = [:], sources: [String] = ["final class FileMiddlewareTests: XCTestCase {}"]) -> [TestFilterCheck.Finding] {
+        TestFilterCheck.findings(only: only, skip: skip, targets: targets, suites: suites, bundles: bundles) { TestFilterCheck.mentioned($0, in: sources) }
     }
 
     @Test("a --skip-testing value that names a suite where the target belongs is reported, with the targets")
@@ -38,11 +38,36 @@ struct TestFilterCheckTests {
         #expect(found.last?.reason == "selected no test: no suite RoutrTests of ServerTests ran in the baseline")
     }
 
-    @Test("a target whose suites cannot be told apart, or that ran under another bundle name, is not checked by suite")
+    @Test("an --only-testing suite of a target of which no suite ran is reported")
+    func targetWithoutSuites() {
+        let suites = Self.suites.filter { $0.bundle == "CoreTests" }
+        #expect(Self.findings(only: ["ServerTests/RoutrTests", "CoreTests"], suites: suites).map(\.value) == ["ServerTests/RoutrTests"])
+    }
+
+    @Test("a test bundle named otherwise than its target counts for the target")
+    func bundleNames() {
+        let suites = [TestSuiteInfo(bundle: "ServerUnitTests", name: "RouterTests", identifier: "RouterTests", testCount: 3)]
+        #expect(Self.findings(only: ["ServerTests/RouterTests"], suites: suites, bundles: ["ServerUnitTests": "ServerTests"]).isEmpty)
+        // Without the mapping, a bundle that is no target leaves the targets without suites unknown
+        #expect(Self.findings(only: ["ServerTests/RouterTests"], suites: suites).isEmpty)
+    }
+
+    @Test("a target whose suites cannot be told apart is not checked by suite")
     func suitesNotKnown() {
-        let suites = [TestSuiteInfo(bundle: "CoreTests", name: "", identifier: "", testCount: 1),
-                      TestSuiteInfo(bundle: "ServerUnitTests", name: "RouterTests", identifier: "RouterTests", testCount: 3)]
-        #expect(Self.findings(only: ["CoreTests/check()", "ServerTests/RouterTests"], suites: suites).isEmpty)
+        let suites = [TestSuiteInfo(bundle: "CoreTests", name: "", identifier: "", testCount: 1)]
+        #expect(Self.findings(only: ["CoreTests/check()"], suites: suites).isEmpty)
+    }
+
+    @Test("the targets of test bundles named otherwise, from the .xctestrun file")
+    func bundleTargetsOfXctestrun() throws {
+        let plist: [String: Any] = ["TestConfigurations": [["TestTargets": [
+            ["BlueprintName": "ServerTests", "ProductModuleName": "ServerUnitTests", "TestBundlePath": "__TESTHOST__/PlugIns/ServerUnitTests.xctest"],
+            ["BlueprintName": "CoreTests", "ProductModuleName": "CoreTests", "TestBundlePath": "__TESTROOT__/Debug/CoreTests.xctest"],
+        ]]]]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-filters-\(UUID().uuidString).xctestrun")
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(TestFilterCheck.bundleTargets(xctestrun: url) == ["ServerUnitTests": "ServerTests"])
     }
 
     @Test("a --skip-testing value for a parameterized function is looked up by the function's name")

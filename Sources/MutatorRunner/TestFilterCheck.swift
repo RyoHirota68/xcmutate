@@ -27,11 +27,19 @@ enum TestFilterCheck {
     ///   - skip: the `--skip-testing` values.
     ///   - targets: every test target of the run, with or without the filters (nil when not known).
     ///   - suites: the suites that the baseline ran (nil when not known; empty when no test ran).
+    ///   - bundles: the target of each test bundle name that the suites may carry instead of the target's name
+    ///     (`xcodebuild`: the product name of a test bundle).
     ///   - mentioned: whether a name appears as a word in a source file of the project.
-    static func findings(only: [String]?, skip: [String], targets: [String]?, suites: [TestSuiteInfo]?,
+    static func findings(only: [String]?, skip: [String], targets: [String]?, suites: [TestSuiteInfo]?, bundles: [String: String] = [:],
                          mentioned: (String) -> Bool) -> [Finding] {
         let known = targets.flatMap { $0.isEmpty ? nil : Set($0) }
-        let ran = suites
+        let ran = suites?.map { suite in
+            var suite = suite
+            suite.bundle = bundles[suite.bundle] ?? suite.bundle
+            return suite
+        }
+        // Every suite that ran belongs to a known target: a target of which no suite ran ran no test
+        let complete = known.map { known in ran?.allSatisfy { known.contains($0.bundle) } ?? false } ?? false
         let targetList = (targets ?? []).sorted()
         let named = targetList.prefix(8).joined(separator: ", ") + (targetList.count > 8 ? ", … (\(targetList.count) targets)" : "")
         var result: [Finding] = []
@@ -42,7 +50,7 @@ enum TestFilterCheck {
             if let known, !known.contains(parts.target) {
                 result.append(Finding(option: "--only-testing", value: value,
                                       reason: "selected no test: \(parts.target) is not a test target of the run; the first part is the test target: \(named)"))
-            } else if let ran, suitesKnown(of: parts.target, in: ran), !ran.contains(where: { matches($0, target: parts.target, suite: parts.suite) }) {
+            } else if let ran, suitesKnown(of: parts.target, in: ran, complete: complete), !ran.contains(where: { matches($0, target: parts.target, suite: parts.suite) }) {
                 let what = parts.suite.map { "no suite \($0) of \(parts.target)" } ?? "no test of \(parts.target)"
                 result.append(Finding(option: "--only-testing", value: value, reason: "selected no test: \(what) ran in the baseline"))
             }
@@ -71,14 +79,39 @@ enum TestFilterCheck {
         return (parts.first ?? value, nonEmpty(1), nonEmpty(2))
     }
 
-    /// Whether the suites that ran tell which of them belong to a target: no test ran at all, or some suite was read
-    /// under the target's name and none without an identifier there (xcresulttool gives none to a Swift Testing
-    /// function outside a suite, or to a suite whose tests name different types). A test bundle whose product name
-    /// differs from its target's name appears under the former: then nothing is said of the target's suites.
-    static func suitesKnown(of target: String, in ran: [TestSuiteInfo]) -> Bool {
+    /// Whether the suites that ran tell which of them belong to a target: no test ran at all; or none of the target's
+    /// suites lacks an identifier (xcresulttool gives none to a Swift Testing function outside a suite, or to a suite
+    /// whose tests name different types) and either some ran under the target's name or every suite that ran is
+    /// known to belong to a target (`complete`), so that none ran of this one. A suite under a bundle name that is
+    /// neither a target nor mapped to one makes nothing be said of the targets without suites.
+    static func suitesKnown(of target: String, in ran: [TestSuiteInfo], complete: Bool) -> Bool {
         if ran.isEmpty { return true }
         let own = ran.filter { $0.bundle == target }
-        return !own.isEmpty && !own.contains { $0.identifier.isEmpty }
+        if own.contains(where: { $0.identifier.isEmpty }) { return false }
+        return !own.isEmpty || complete
+    }
+
+    /// `xcodebuild`: the target (`BlueprintName`) of each other name its test bundle goes by: the product module name
+    /// and the bundle's file name, which a result bundle may name its tests by.
+    static func bundleTargets(xctestrun: URL) -> [String: String] {
+        guard let data = try? Data(contentsOf: xctestrun),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return [:] }
+        var entries: [[String: Any]] = []
+        if let configurations = plist["TestConfigurations"] as? [[String: Any]] {
+            for c in configurations { entries += c["TestTargets"] as? [[String: Any]] ?? [] }
+        } else {
+            for (key, value) in plist where !key.hasPrefix("__") { if let t = value as? [String: Any] { entries.append(t) } }
+        }
+        var result: [String: String] = [:]
+        for entry in entries {
+            guard let target = entry["BlueprintName"] as? String else { continue }
+            var names = [entry["ProductModuleName"] as? String]
+            if let path = entry["TestBundlePath"] as? String {
+                names.append(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent)
+            }
+            for name in names.compactMap({ $0 }) where name != target { result[name] = target }
+        }
+        return result
     }
 
     /// Whether a suite that ran belongs to `Target` or `Target/Suite`. A suite's identifier may go on after the name
