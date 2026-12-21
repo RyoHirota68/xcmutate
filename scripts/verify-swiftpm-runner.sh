@@ -11,7 +11,7 @@
 #    whose detail names swift test and says what the process printed last).
 # 2b. On macOS, where XCTest's lines give the results: a test that prints a line like XCTest's own makes the run of a
 #    mutant unreadable (RunnerError, not Killed); tests that print such lines without mutants make the run without
-#    mutants and all later runs use --parallel.
+#    mutants and all later runs use --parallel; so do tests that pass only with a process of their own.
 #
 # 3. LogicKit with --only-testing (one suite) and with --skip-testing (that suite), with both runners: the same
 #    verdicts, and the counts of tests that the baseline ran.
@@ -266,7 +266,26 @@ git -C "$OUT/printing-always" -c user.name=check -c user.email=check@example.inv
 (cd "$OUT/printing-always" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-printing-always" \
   --report "text:$OUT/printing-always.txt" Sources/LogicKit/Pricing.swift >"$OUT/printing-always.log" 2>&1)
 CHECK="tests that always print such a line: the baseline is made again with --parallel, the mutants run with --parallel at once, and Killed for Pricing.swift"
-check bash -c "grep -q \"XCTest's lines above\" '$OUT/work-printing-always/logs/baseline.log' && ! grep -lq \"XCTest's lines above\" '$OUT/work-printing-always/logs/'mutant-*.log && grep -q '^\\[1/' \$(ls '$OUT/work-printing-always/logs/'mutant-*.log | head -1) && grep -qE '^  Killed [1-9]' '$OUT/printing-always.txt'"
+check bash -c "grep -q \"the run without mutants in one process\" '$OUT/work-printing-always/logs/baseline.log' && ! grep -lq \"the run without mutants in one process\" '$OUT/work-printing-always/logs/'mutant-*.log && grep -q '^\\[1/' \$(ls '$OUT/work-printing-always/logs/'mutant-*.log | head -1) && grep -qE '^  Killed [1-9]' '$OUT/printing-always.txt'"
+# Tests that pass only with a process of their own: one leaves state that another does not expect. The run without
+# mutants fails in one process, runs again with --parallel and passes, and all later runs use --parallel
+copy isolated
+cat >"$OUT/isolated/Tests/LogicKitTests/IsolatedTests.swift" <<'SWIFT'
+import XCTest
+
+nonisolated(unsafe) var leftBehind = false
+
+final class IsolatedTests: XCTestCase {
+    func testA() { leftBehind = true }
+    func testB() { XCTAssertFalse(leftBehind) }
+}
+SWIFT
+git -C "$OUT/isolated" add -A
+git -C "$OUT/isolated" -c user.name=check -c user.email=check@example.invalid commit -q -m isolated
+(cd "$OUT/isolated" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-isolated" \
+  --report "text:$OUT/isolated.txt" Sources/LogicKit/Pricing.swift >"$OUT/isolated.log" 2>&1)
+CHECK="tests that pass only with a process of their own: the baseline runs again with --parallel and passes, and Killed for Pricing.swift"
+check bash -c "grep -q 'the run without mutants in one process did not pass (IsolatedTests/testB()' '$OUT/work-isolated/logs/baseline.log' && grep -qE '^  Killed [1-9]' '$OUT/isolated.txt'"
 fi
 
 echo "== 3. --only-testing and --skip-testing"

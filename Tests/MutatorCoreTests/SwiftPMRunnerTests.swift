@@ -503,6 +503,26 @@ struct SwiftPMConsoleTests {
         Test Case '-[ProbeTests.ATests test2Pass]' started.
         Test Case '-[ProbeTests.ATests test2Pass]' passed (0.000 seconds).
         """)))
+        // A name that is not -[Module.Suite test]
+        #expect(unreadable(Self.macOS(Self.twoPassed.replacingOccurrences(of: "-[ProbeTests.ATests test1Pass]", with: "-[ProbeTests.ATests test1Pass extra]"))))
+        // A test that starts while another runs, and a suite that starts inside a test
+        #expect(unreadable(Self.macOS("""
+        Test Case '-[ProbeTests.ATests test1Pass]' started.
+        Test Case '-[ProbeTests.ATests test2Pass]' started.
+        Test Case '-[ProbeTests.ATests test2Pass]' passed (0.000 seconds).
+        Test Case '-[ProbeTests.ATests test1Pass]' passed (0.000 seconds).
+        """)))
+        #expect(unreadable(Self.macOS("""
+        Test Case '-[ProbeTests.ATests test1Pass]' started.
+        Test Suite 'Other' started at 2026-12-21 10:19:05.742.
+        Test Suite 'Other' passed at 2026-12-21 10:19:05.742.
+        \t Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+        Test Case '-[ProbeTests.ATests test1Pass]' passed (0.000 seconds).
+        Test Case '-[ProbeTests.ATests test2Pass]' started.
+        Test Case '-[ProbeTests.ATests test2Pass]' passed (0.000 seconds).
+        """)))
+        // A suite that ends without its counts
+        #expect(unreadable(Self.macOS(Self.twoPassed).replacingOccurrences(of: "Test Suite 'ATests' passed at 2026-12-21 10:19:05.744.\n\t Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds\n", with: "Test Suite 'ATests' passed at 2026-12-21 10:19:05.744.\n")))
         // Counts that do not match the tests read
         #expect(unreadable(Self.macOS(Self.twoPassed, executed: 3)))
         // A suite that passed with failures counted

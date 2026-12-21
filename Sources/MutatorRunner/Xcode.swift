@@ -265,10 +265,11 @@ struct Xcode {
 
     /// The start of the line that a log gets when XCTest's lines in a run without mutants could not be read and the
     /// tests ran again with `--parallel`.
-    static let parallelRerunNote = "xcmutate: XCTest's lines above do not tell what ran"
+    static let parallelRerunNote = "xcmutate: the run without mutants in one process did not pass"
     /// The start of the line that a log gets when XCTest's lines in a run with a mutant could not be read: RunnerError,
     /// with this line (without `xcmutate: `) as its detail.
     static let unreadableNote = "xcmutate: XCTest's lines do not tell what ran"
+    private static let unreadableReasonPrefix = "XCTest's lines do not tell what ran: "
 
     /// The `swift test` command that runs XCTest with `--parallel`, one process per test, so that SwiftPM writes its
     /// result file: for a run whose XCTest lines cannot be read (`SwiftPMResults.ConsoleReading.unreadable`).
@@ -291,16 +292,17 @@ struct Xcode {
     /// print such lines: it is made again with `--parallel` in the time it has left, whose result files decide, and
     /// every later run of this work directory uses `--parallel` at once, as before XCTest's lines were read.
     private func swiftTestAfterUnreadableLines(resultBundle: URL, log: URL, first: ProcessOutcome, reason: String, timeoutOfRun: TimeInterval?,
-                                               withMutant: Bool, variables: [String: String], state: SwiftPMLineState,
+                                               isBaseline: Bool, variables: [String: String], state: SwiftPMLineState,
                                                run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
         let firstText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
         let separated = firstText + (firstText.isEmpty || firstText.hasSuffix("\n") ? "" : "\n")
         // Only the first run without mutants (the baseline) decides the mode: the limits of the later runs come from it
-        guard !withMutant, state.firstRunWithoutMutants() else {
+        guard isBaseline else {
             // What the process printed last (a library that ends it with exit(1) says why) and the log, as for a run
             // that ended with a nonzero status and no failed test
             let printed = SwiftPMResults.lastOutput(firstText).map { "; it printed last: \"\($0)\"" } ?? ""
-            try? (separated + "\(Self.unreadableNote) (\(reason)); no verdict without them\(printed); log: \(log.path)\n")
+            let why = reason.hasPrefix(Self.unreadableReasonPrefix) ? String(reason.dropFirst(Self.unreadableReasonPrefix.count)) : reason
+            try? (separated + "\(Self.unreadableNote) (\(why)); no verdict without them\(printed); log: \(log.path)\n")
                 .write(to: log, atomically: true, encoding: .utf8)
             return first
         }
@@ -313,7 +315,7 @@ struct Xcode {
         }
         var outcome = try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: .some(left), run: run)
         let parallelText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-        try? (separated + "\(Self.parallelRerunNote) (\(reason)); the tests run again with --parallel, whose result files decide, and so do all later runs\n" + parallelText)
+        try? (separated + "\(Self.parallelRerunNote) (\(reason)): it runs again with --parallel, whose result files decide, and so do all later runs\n" + parallelText)
             .write(to: log, atomically: true, encoding: .utf8)
         outcome.duration += first.duration
         return outcome
@@ -396,13 +398,21 @@ struct Xcode {
             guard !first.timedOut, !InterruptState.isInterrupted else { return first }
             let reading = SwiftPMResults.readConsole((try? String(contentsOf: log, encoding: .utf8)) ?? "")
             let withMutant = variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) }
+            let isBaseline = !withMutant && state.firstRunWithoutMutants()
             if case .unreadable(let reason) = reading {
-                return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first, reason: reason, timeoutOfRun: timeoutOfRun,
-                                                         withMutant: withMutant, variables: variables, state: state, run: runParts)
+                return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first, reason: Self.unreadableReasonPrefix + reason,
+                                                         timeoutOfRun: timeoutOfRun, isBaseline: isBaseline, variables: variables, state: state, run: runParts)
             }
-            if !withMutant { _ = state.firstRunWithoutMutants() }
             let logText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-            if let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText) {
+            let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText)
+            // Tests that pass with a process of their own and fail in one (state that one test leaves for another):
+            // the run without mutants is made again with --parallel, as before XCTest's lines were read
+            if isBaseline, first.status != 0 || (summary?.failedTests ?? 1) > 0 {
+                return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first,
+                                                         reason: "\(summary?.failures.first.map { "\($0.test): \($0.message)" } ?? "status \(first.status)")",
+                                                         timeoutOfRun: timeoutOfRun, isBaseline: true, variables: variables, state: state, run: runParts)
+            }
+            if let summary {
                 try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
             }
             return first

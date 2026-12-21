@@ -764,7 +764,7 @@ public final class RunSession {
             if runXcode.options.runner == .swiftpm, config.selectTestsByReach || rerun || !runXcode.readsXCTestLines {
                 message += ". XCTest ran with --parallel"
                     + (config.selectTestsByReach ? " (--select-tests reach records one test at a time)"
-                        : rerun ? " (its lines in one process could not be read, see the log)" : "")
+                        : rerun ? " (it did not pass in one process, see the log)" : "")
                     + ", which starts a process for every test: a large XCTest suite can take many times as long as a plain `swift test`. Narrow the tests with --only-testing"
             }
             throw RunError.stage("baseline", message, log: baselineLog.path)
