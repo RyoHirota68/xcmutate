@@ -1,0 +1,58 @@
+import SwiftSyntax
+
+/// The operators `bitwise` and `bitwise-assignment`: `&` ↔ `|`, `<<` ↔ `>>` (and the masking shifts `&<<` ↔ `&>>`),
+/// a removed `~`, and the compound assignments of the same operators.
+///
+/// Measured on public packages (docs/operators.md): a replacement by `^` is often equivalent (`a | b` and `a ^ b`
+/// differ only where both have a bit set, and code that sets a bit has usually just checked that it is clear), and
+/// `&+` → `+` (with `&-`, `&*` and their assignments) differs only when the tests overflow. Neither is made.
+final class BitwiseOperatorCollector: SyntaxVisitor {
+    let options: GeneratorOptions
+    var candidates: [Candidate] = []
+
+    init(options: GeneratorOptions) {
+        self.options = options
+        super.init(viewMode: .sourceAccurate)
+    }
+
+    static let binaryReplacements = ["&": "|", "|": "&", "<<": ">>", ">>": "<<", "&<<": "&>>", "&>>": "&<<"]
+    static let compoundReplacements = ["&=": "|=", "|=": "&=", "<<=": ">>=", ">>=": "<<=", "&<<=": "&>>=", "&>>=": "&<<="]
+
+    override func visit(_ node: InfixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
+        guard let token = node.operator.as(BinaryOperatorExprSyntax.self)?.operator else { return .visitChildren }
+        let point = token.trimmedByteRange
+        // A shift by a literal zero leaves the value as it is in either direction (`1 << 0` in an option set)
+        let shiftsByZero = token.text.contains("<") || token.text.contains(">") ? Self.isZero(node.rightOperand) : false
+        if options.operators.contains(.bitwise), let replacement = Self.binaryReplacements[token.text], !shiftsByZero {
+            candidates.append(Candidate(
+                op: .bitwise, node: Syntax(node), region: node.trimmedByteRange, point: point,
+                edits: [Edit(range: point, text: replacement)], original: token.text, replacement: replacement))
+        }
+        // A statement of its own, replaced as a statement (as `compound-assignment` is)
+        if options.operators.contains(.bitwiseAssignment), let replacement = Self.compoundReplacements[token.text], !shiftsByZero,
+           node.parent?.is(CodeBlockItemSyntax.self) == true {
+            candidates.append(Candidate(
+                op: .bitwiseAssignment, node: Syntax(node), region: node.trimmedByteRange, point: point,
+                edits: [Edit(range: point, text: replacement)], original: token.text, replacement: replacement))
+        }
+        return .visitChildren
+    }
+
+    // `~x` → `x`
+    override func visit(_ node: PrefixOperatorExprSyntax) -> SyntaxVisitorContinueKind {
+        if options.operators.contains(.bitwise), node.operator.text == "~" {
+            let point = node.operator.trimmedByteRange
+            candidates.append(Candidate(
+                op: .bitwise, node: Syntax(node), region: node.trimmedByteRange, point: point,
+                edits: [Edit(range: point, text: "")], original: "~", replacement: ""))
+        }
+        return .visitChildren
+    }
+
+    static func isZero(_ expr: ExprSyntax) -> Bool {
+        guard let int = expr.as(IntegerLiteralExprSyntax.self) else { return false }
+        let digits = int.literal.text.filter { $0 != "_" }
+        if digits.hasPrefix("0x") || digits.hasPrefix("0b") || digits.hasPrefix("0o") { return digits.dropFirst(2).allSatisfy { $0 == "0" } }
+        return digits.allSatisfy { $0 == "0" }
+    }
+}

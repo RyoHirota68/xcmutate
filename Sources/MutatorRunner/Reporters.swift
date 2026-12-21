@@ -543,6 +543,7 @@ enum ReportText {
         case .conditionRemoval: return "Make only this condition false and check the outcome."
         case .normalizationRemoval: return "Try mixed case or extra whitespace and check the result."
         case .arithmetic, .compoundAssignment: return "Choose operands that distinguish the operations and check the value."
+        case .bitwise, .bitwiseAssignment: return "Choose operands whose bits distinguish the operations and check the value."
         case .nilCoalescingDefault: return "Pass nil and check the fallback value."
         case .minMax: return "Pass unequal values and check which one is returned."
         case .switchCaseRemoval: return "Exercise this case and check how it differs from the default."

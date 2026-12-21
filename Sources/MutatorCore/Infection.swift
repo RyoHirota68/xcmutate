@@ -33,6 +33,10 @@ public enum InfectionObservation {
         case .arithmetic, .compoundAssignment:
             // An operation that the original does not perform may overflow or divide by zero
             return nil
+        case .bitwise, .bitwiseAssignment:
+            // The mutated expression is an operation, or the operand of a removed `~`, which the original evaluates
+            // only inside that operation: there is nothing inert to compare
+            return nil
         case .logicalConnector:
             // `a && b` -> `a || b` evaluates `b` where the original skips it; a name can unwrap an implicitly
             // unwrapped optional or call a getter that traps

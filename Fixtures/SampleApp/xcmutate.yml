@@ -7,6 +7,8 @@ aridCalls:
 # Operators that are off by default, turned on to check them
 enabledOperators:
   - arithmetic
+  - bitwise
+  - bitwise-assignment
   - closure-statement-removal
   - collection-method
   - compound-assignment

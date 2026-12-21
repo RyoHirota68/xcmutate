@@ -3979,6 +3979,88 @@
       ]
     },
     {
+      "id": "BW",
+      "section": "11",
+      "title": "bitwise, bitwise-assignment: & ↔ |, << ↔ >>, a removed ~, and their compound assignments",
+      "file": "SampleApp/Operators/BitwiseCases.swift",
+      "noCandidates": [
+        "BW6-zero"
+      ],
+      "mutants": [
+        {
+          "marker": "BW1-and",
+          "operator": "bitwise",
+          "expected": "Killed"
+        },
+        {
+          "marker": "BW1-and",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "BW2-or",
+          "operator": "bitwise",
+          "expected": "Killed"
+        },
+        {
+          "marker": "BW2-or",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "BW3-shift",
+          "operator": "bitwise",
+          "expected": "Killed"
+        },
+        {
+          "marker": "BW3-shift",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "BW4-not",
+          "operator": "bitwise",
+          "expected": "Killed"
+        },
+        {
+          "marker": "BW4-and",
+          "operator": "bitwise",
+          "expected": "Killed"
+        },
+        {
+          "marker": "BW4-and",
+          "operator": "return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "BW5-gap",
+          "operator": "bitwise",
+          "expected": "Survived",
+          "note": "The test merges a value with itself, for which | and & agree"
+        },
+        {
+          "marker": "BW5-gap",
+          "operator": "implicit-return-value",
+          "expected": "Killed"
+        },
+        {
+          "marker": "BW7-shift",
+          "operator": "bitwise-assignment",
+          "expected": "Killed"
+        },
+        {
+          "marker": "BW7-or",
+          "operator": "bitwise-assignment",
+          "expected": "Killed"
+        },
+        {
+          "marker": "BW7-return",
+          "operator": "return-value",
+          "expected": "Killed"
+        }
+      ]
+    },
+    {
       "id": "U1",
       "section": "11",
       "title": "ユニットテストのターゲットが2つ: ターゲット A のテストだけが検出する",

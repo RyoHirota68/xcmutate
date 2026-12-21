@@ -1,6 +1,6 @@
 # Mutation operators
 
-An operator is one kind of mechanical change. There are 28; 19 are on by default. Which ones are on follows a rule applied to measurements on public packages ([below](#the-rule)). Turn operators off with `disabledOperators` / `--disable-operator` and the off-by-default ones on with `enabledOperators` / `--enable-operator` ([configuration.md](configuration.md)).
+An operator is one kind of mechanical change. There are 30; 19 are on by default. Which ones are on follows a rule applied to measurements on public packages ([below](#the-rule)). Turn operators off with `disabledOperators` / `--disable-operator` and the off-by-default ones on with `enabledOperators` / `--enable-operator` ([configuration.md](configuration.md)).
 
 ## Operators that are on by default
 

@@ -51,6 +51,7 @@ The kind of change is the operator name in the report (`boundary` above). [opera
 | `condition-negation`, `condition-constant`, `condition-removal`, `guard-removal` | A branch is taken when it should not be, or skipped | A test for each branch, including the early exit of a `guard` |
 | `negation-removal`, `boolean-literal`, `return-negation` | A Boolean is flipped | An assertion on the Boolean, or on what depends on it |
 | `arithmetic`, `compound-assignment` | `+` ↔ `-`, `*` ↔ `/` | An assertion on the computed value, with inputs for which the two operations differ (not 0 or 1) |
+| `bitwise`, `bitwise-assignment` | `&` ↔ `\|`, `<<` ↔ `>>`, or a `~` dropped | An assertion on the computed value, with operands for which the two operations differ: a bit set in only one operand, a shift that is not 0 |
 | `min-max` | `min` ↔ `max` | Inputs whose minimum and maximum differ, and an assertion on the result |
 | `return-value`, `implicit-return-value`, `return-case`, `nil-coalescing-default`, `try-optional-nil` | Another value is returned or used | An assertion on the returned value itself, not only that the call succeeds |
 | `side-effect-removal`, `closure-statement-removal`, `empty-body` | A call, or the whole body, does nothing | An assertion on the effect of the call: the state it changes, the value it stores, the call on a test double |
