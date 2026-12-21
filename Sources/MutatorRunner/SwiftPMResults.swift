@@ -307,6 +307,250 @@ enum SwiftPMResults {
             ?? "the XCTest process ended before its last suite did, without SwiftPM's line about a signal")
     }
 
+    /// The XCTest test processes of a run with `--parallel` that ended before their test did. SwiftPM records an XCTest
+    /// test by the status of its process alone: as passed when it exits with status 0, also when the test ended the
+    /// process with `exit(0)` in the middle, and as failed when it exits with another status (`exit(1)`), without any
+    /// line of XCTest that the test failed. With `-v` SwiftPM prints what every test process wrote, when all have
+    /// ended, in the order of its lines `[n/m] Testing Module.Suite/test`: the n-th output is that of the n-th test.
+    /// Each output begins with XCTest's line that its outermost suite started (`Test Suite 'Selected tests' started`),
+    /// and a process that ran to its end wrote the line that this suite passed or failed. The test is taken from
+    /// SwiftPM's line, as the result file names it, not from XCTest's lines, which name a class renamed with
+    /// `@objc(Name)` by that name and a nested class by its own name.
+    ///
+    /// `record`: the file that holds XCTest's lines of the processes from their first switch on, in the run that
+    /// records the tests of `--select-tests reach`. Then the outputs cannot be told apart, and only how many processes
+    /// ended is known.
+    struct ParallelEnds: Equatable {
+        /// The tests whose process did not end (`Module.Suite/test`, as SwiftPM names it), with what each printed last.
+        var unfinished: [Unfinished] = []
+        /// Why the ends cannot be read, if they cannot.
+        var unknown: String?
+        /// The tests whose process wrote that something failed (`Module.Suite/test`): XCTest's line of an issue
+        /// (`<file>:<line>: error: …`, also one outside the tests, in the class's `setUp()`), its outermost suite's line
+        /// that it failed, or a sanitizer's report. Known only when the outputs could be told apart.
+        var failedInOutput: Set<String> = []
+        /// Whether the outputs belong to named tests (SwiftPM's lines `[n/m] Testing <test>`).
+        var named = true
+
+        struct Unfinished: Equatable {
+            var specifier: String
+            var printed: String?
+            /// `Suite/test()`, as the verdicts name a test.
+            var identifier: String {
+                guard let slash = specifier.firstIndex(of: "/") else { return specifier }
+                return Case(classname: String(specifier[..<slash]), name: String(specifier[specifier.index(after: slash)...]), failure: nil, skipped: false).identifier
+            }
+        }
+    }
+
+    /// The lines of a `--parallel -v` run split into what each XCTest test process wrote and the rest.
+    private struct ParallelOutputs {
+        let lines: [Substring]
+        let recordLines: [Substring]
+        /// SwiftPM's lines, one when a test process has ended: `[3/9] Testing Module.Suite/test`
+        let specifiers: [String]
+        /// The outermost suite: the first that starts
+        let top: Substring?
+
+        init(log: String, record: String?) {
+            lines = log.split(separator: "\n", omittingEmptySubsequences: false)
+            recordLines = record?.split(separator: "\n", omittingEmptySubsequences: false) ?? []
+            let top = (lines + recordLines).lazy.compactMap(Self.suiteEvent).first(where: \.started)?.name
+            self.top = top
+            // SwiftPM writes them while the processes run, before it prints their outputs: a line like them in an
+            // output is a test's
+            let firstOutput = lines.firstIndex { Self.suiteEvent($0).map { $0.name == top && $0.started } ?? false } ?? lines.endIndex
+            let lines = lines
+            specifiers = lines[..<firstOutput].compactMap { line in
+                guard Self.isProgress(line), let close = line.range(of: "] Testing ") else { return nil }
+                return String(line[close.upperBound...])
+            }
+        }
+
+        /// XCTest's suite lines. SwiftPM joins what a process wrote to standard output and to standard error, and a
+        /// test's output that a full buffer wrote in the middle of a line can come right before XCTest's line: the
+        /// line is also found after such text.
+        static func suiteEvent(_ line: Substring) -> (name: Substring, started: Bool, ended: Bool)? {
+            guard let open = line.range(of: "Test Suite '") else { return nil }
+            // After other text, only XCTest's whole line counts: the suite, the event and its time, to the end of the line
+            if open.lowerBound != line.startIndex,
+               line[open.lowerBound...].range(of: #"^Test Suite '[^']*' (started|passed|failed) at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\.?$"#, options: .regularExpression) == nil {
+                return nil
+            }
+            let rest = line[open.upperBound...]
+            guard let close = rest.range(of: "' ") else { return nil }
+            let event = rest[close.upperBound...]
+            return (rest[..<close.lowerBound], event.hasPrefix("started at "), event.hasPrefix("passed at ") || event.hasPrefix("failed at "))
+        }
+
+        func isTopStart(_ line: Substring) -> Bool { Self.suiteEvent(line).map { $0.name == top && $0.started } ?? false }
+        func isTopEnd(_ line: Substring) -> Bool { Self.suiteEvent(line).map { $0.name == top && $0.ended } ?? false }
+
+        /// Swift Testing's own lines (`◇ Test run started.`, `✔ Test …`, `↳ Testing Library Version: …`) and SwiftPM's
+        /// closing note, after an output that ended: a test's own line like them, before its end, stays in its output
+        static func isAfterOutputs(_ line: Substring) -> Bool {
+            ["\u{25C7} Test ", "\u{2714} Test ", "\u{2718} Test ", "\u{21B3} Testing Library Version", "Note: Some test targets reported failures"].contains { line.hasPrefix($0) }
+        }
+
+        /// The output of each process (the indices of its lines), from its outermost suite's start line. Nil when they
+        /// do not come to `count`, or when one has more than one end line.
+        func outputs(count: Int) -> [[Int]]? {
+            guard top != nil else { return nil }
+            var result: [[Int]] = []
+            var closed = false
+            func ended(_ output: [Int]) -> Bool { output.contains { isTopEnd(lines[$0]) } }
+            for (index, line) in lines.enumerated() {
+                if isTopStart(line) {
+                    result.append([])
+                    closed = false
+                }
+                // Swift Testing's lines and SwiftPM's closing note follow the outputs of XCTest: not the last process's
+                if Self.isAfterOutputs(line), result.last.map(ended) ?? false { closed = true }
+                if !result.isEmpty, !closed { result[result.count - 1].append(index) }
+            }
+            guard result.count == count, result.allSatisfy({ $0.filter { isTopEnd(lines[$0]) }.count <= 1 }) else { return nil }
+            return result
+        }
+
+        /// SwiftPM's line when a test process has ended: `[3/9] Testing Module.Suite/test`
+        static func isProgress(_ line: Substring) -> Bool {
+            line.range(of: #"^\[\d+/\d+\] Testing [^ ]+$"#, options: .regularExpression) != nil
+        }
+    }
+
+    /// The log with only those of its lines about a process that died that can be SwiftPM's. With `--parallel` every
+    /// XCTest process runs one test, and SwiftPM's line names it (the result file lists it as failed), or names Swift
+    /// Testing's process (`--testing-library swift-testing`), whose result file is then cut off. With `-v` SwiftPM
+    /// prints what every test process wrote, also one that passed: a line like it about another process, about a test
+    /// that passed, or about Swift Testing's process whose result file is complete, is one that a test printed.
+    static func withoutCrashLinesOfPassedTests(_ log: String, cases: [Case], testing: URL) -> String {
+        let failed = Set(cases.filter { $0.failure != nil }.map(\.identifier))
+        let testingComplete = FileManager.default.contents(atPath: testing.path)
+            .map { String(decoding: $0, as: UTF8.self).contains("</testsuites>") } ?? false
+        return log.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
+            guard line.contains("error: Process '"), line.contains("signal") else { return true }
+            if line.contains("--testing-library swift-testing") { return !testingComplete }
+            let named = crashes(inLog: String(line)).xctests
+            return !named.isEmpty && named.allSatisfy(failed.contains)
+        }.joined(separator: "\n")
+    }
+
+    /// `tests`: the XCTest tests of the result file, one process each. Without SwiftPM's lines `[n/m]` (another kind of
+    /// progress output) the outputs are counted against them, and a test whose process did not end cannot be named.
+    static func parallelEnds(log: String, record: String? = nil, tests: Int? = nil) -> ParallelEnds {
+        let parsed = ParallelOutputs(log: log, record: record)
+        let lines = parsed.lines
+        let specifiers = parsed.specifiers
+        let named = !specifiers.isEmpty
+        let count = named ? specifiers.count : tests ?? 0
+        guard count > 0 else { return ParallelEnds(unknown: "SwiftPM wrote no line about the XCTest test processes") }
+        guard let top = parsed.top else {
+            return ParallelEnds(unknown: "SwiftPM printed no line of XCTest for the \(count) XCTest tests")
+        }
+        let suiteEvent = ParallelOutputs.suiteEvent
+        let isTopEnd = parsed.isTopEnd
+        // A test that prints XCTest's lines of the outermost suite makes the ends of the processes unknowable: its
+        // lines can stand for those of a process that ended in the middle
+        let starts = (lines + parsed.recordLines).filter(parsed.isTopStart).count
+        let ends = (lines + parsed.recordLines).filter(isTopEnd).count
+        guard starts <= count, ends <= count else {
+            return ParallelEnds(unknown: "a test printed XCTest's line of the outermost suite: \(starts) lines that it started and \(ends) that it ended for \(count) XCTest tests")
+        }
+        if record != nil {
+            guard ends < count else { return ParallelEnds(named: false) }
+            return ParallelEnds(unknown: "\(count - ends) of the \(count) XCTest test processes ended before their test did, and SwiftPM records such a test by the status of its process alone")
+        }
+        guard let indices = parsed.outputs(count: count) else {
+            return ParallelEnds(unknown: "SwiftPM printed the output of \(starts) XCTest test processes for \(count) tests")
+        }
+        let split = indices.map { $0.map { lines[$0] } }
+        guard named else {
+            let unfinished = split.filter { !$0.contains(where: isTopEnd) }.count
+            return unfinished == 0 ? ParallelEnds(named: false)
+                : ParallelEnds(unknown: "\(unfinished) of the \(count) XCTest test processes ended before their test did, and SwiftPM records such a test by the status of its process alone")
+        }
+        // XCTest's issue line names the test (`-[Module.Suite test]` on macOS, `Suite.test` on Linux) or its class (in
+        // the class's setUp()) before ` : `: a line like `input.swift:3: error: unknown option`, or a library's
+        // `settings.yml:3: error: key : bad` that names neither, is not one
+        let issue = try? NSRegularExpression(pattern: #"^.+?:\d+: error: (-\[[^\] ]+ ([^\] ]+)\]|([^ ]+)) : "#)
+        func reportsAFailure(_ line: Substring, of specifier: String) -> Bool {
+            if let event = suiteEvent(line), event.name == top, event.ended, line.contains("' failed at ") { return true }
+            if line.range(of: #"^==\d+==ERROR: \w*Sanitizer"#, options: .regularExpression) != nil
+                || line.range(of: #"^SUMMARY: \w*Sanitizer"#, options: .regularExpression) != nil { return true }
+            let text = String(line)
+            guard let slash = specifier.firstIndex(of: "/"), let match = issue?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return false }
+            let test = specifier[specifier.index(after: slash)...]
+            let suite = specifier[..<slash].split(separator: ".").last ?? ""
+            if let range = Range(match.range(at: 2), in: text) { return text[range] == test }
+            guard let range = Range(match.range(at: 3), in: text) else { return false }
+            let name = text[range]
+            let parts = name.split(separator: ".")
+            return name == suite || parts.last == suite || (parts.last == test && parts.dropLast().last == suite)
+        }
+        var result = ParallelEnds()
+        for (specifier, output) in zip(specifiers, split) {
+            if output.contains(where: { reportsAFailure($0, of: specifier) }) { result.failedInOutput.insert(specifier) }
+            if !output.contains(where: isTopEnd) {
+                result.unfinished.append(.init(specifier: specifier, printed: lastOutput(output.joined(separator: "\n"))))
+            }
+        }
+        return result
+    }
+
+    /// The summary of a run in which XCTest ran with `--parallel -v`, or why it gives no evidence. What decides comes
+    /// first: a crash (SwiftPM's line about a signal) and a failure that the test's process wrote
+    /// ([ParallelEnds.failedInOutput]; when the outputs cannot be told apart, XCTest's line of an issue of the test or
+    /// that it failed). A failure in the result file without such a line is the status of a process that ended in the
+    /// middle (`exit(1)`): neither a pass nor a failure. Then, for a run that would pass, every
+    /// XCTest test process must have run to its end ([parallelEnds]): a test whose process ended in the middle with
+    /// status 0 (`exit(0)`) is in the result file as passed.
+    static func parallelSummary(xctest xctestFile: URL, testing: URL, log: String, record: String? = nil) -> (summary: TestSummary?, noEvidence: (reason: String, printed: String?)?) {
+        guard var cases = FileManager.default.contents(atPath: xctestFile.path).flatMap(cases) else {
+            return (summary(xctest: xctestFile, testing: testing, log: log), nil)
+        }
+        // SwiftPM's lines about a process that died, not a line like them that a test printed
+        let crashLog = withoutCrashLinesOfPassedTests(log, cases: cases, testing: testing)
+        let crashed = crashes(inLog: crashLog).xctests
+        let ends = parallelEnds(log: log, record: record, tests: cases.count)
+        // A failure in the result file is evidence when its process wrote one ([ParallelEnds.failedInOutput]). When
+        // the outputs cannot be told apart, the result file decides, as before the outputs were read
+        // When the outputs cannot be told apart, a failure needs a line of XCTest that names the test
+        // In the traced run, XCTest's lines from the first switch on are in the record
+        let split = ends.unknown == nil && record == nil && ends.named
+        let lines = record.map { log + "\n" + $0 } ?? log
+        let messages = split ? [:] : failureMessages(inLog: lines).xctest
+        let failedLines: Set<String> = split ? [] : Set(lines.split(separator: "\n").compactMap { line -> String? in
+            guard line.hasPrefix("Test Case '"), let close = line.dropFirst(11).range(of: "' failed (") else { return nil }
+            let quoted = line[line.index(line.startIndex, offsetBy: 11)..<close.lowerBound]
+            if quoted.hasPrefix("-["), quoted.hasSuffix("]") {
+                let parts = quoted.dropFirst(2).dropLast().split(separator: " ")
+                return parts.count == 2 ? Case(classname: String(parts[0]), name: String(parts[1]), failure: nil, skipped: false).identifier : nil
+            }
+            guard let dot = quoted.lastIndex(of: ".") else { return nil }
+            return Case(classname: String(quoted[..<dot]), name: String(quoted[quoted.index(after: dot)...]), failure: nil, skipped: false).identifier
+        })
+        var withoutEvidence: [String] = []
+        for i in cases.indices where cases[i].failure != nil {
+            let test = cases[i].identifier
+            if crashed.contains(test) { continue }
+            if split ? ends.failedInOutput.contains("\(cases[i].classname)/\(cases[i].name)") : messages[test] != nil || failedLines.contains(test) { continue }
+            cases[i].failure = nil
+            withoutEvidence.append(test)
+        }
+        let result = summary(xctest: cases, crashedXCTests: crashed, testing: testing, log: log, crashLog: crashLog)
+        if let result, result.failedTests > 0 { return (result, nil) }
+        let unfinished = ends.unfinished.filter { !crashed.contains($0.identifier) }
+        if let first = unfinished.first {
+            let others = unfinished.count - 1
+            return (nil, ("the process of \(first.identifier)\(others > 0 ? " and \(others) more" : "") ended before the test did, without a signal, and SwiftPM records such a test by the status of its process alone", first.printed))
+        }
+        if let test = withoutEvidence.first {
+            return (nil, ("SwiftPM records \(test) as failed, and XCTest wrote no line that it failed: its process ended in the middle", nil))
+        }
+        if let unknown = ends.unknown, !cases.isEmpty { return (nil, (unknown, nil)) }
+        return (result, nil)
+    }
+
     /// The counts of XCTest's line after a suite: `Executed 9 tests, with 1 failure (0 unexpected) in …`, or
     /// `Executed 3 tests, with 1 test skipped and 0 failures (0 unexpected) in …`.
     static func executedCounts(_ line: String) -> (executed: Int, failures: Int)? {
@@ -389,9 +633,11 @@ enum SwiftPMResults {
         }
     }
 
-    private static func summary(xctest: [Case]?, crashedXCTests: [String], testing testingFile: URL, log: String) -> TestSummary? {
+    /// `crashLog`: the lines in which SwiftPM's lines about a process that died are read
+    /// (`withoutCrashLinesOfPassedTests`), if not all of `log`.
+    static func summary(xctest: [Case]?, crashedXCTests: [String], testing testingFile: URL, log: String, crashLog: String? = nil) -> TestSummary? {
         let testing = FileManager.default.contents(atPath: testingFile.path).flatMap(cases)
-        let crash = crashes(inLog: log)
+        let crash = crashes(inLog: crashLog ?? log)
         guard xctest != nil || testing != nil || crash.crashed else { return nil }
         var all = (xctest ?? []) + (testing ?? [])
         var failures: [TestSummary.Failure] = []
