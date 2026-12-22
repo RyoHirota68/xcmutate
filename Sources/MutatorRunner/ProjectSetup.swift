@@ -1382,8 +1382,17 @@ public enum ProjectSetup {
         var layout: RunLayout?
         // --package: xcodebuild would build a workspace or project beside Package.swift instead of the package. The
         // discovery runs in a copy without them, as a run builds (the checkout stays as it is)
-        let besidePackage = runner == .xcodebuild ? options.package.map { packageDirectory($0, root: options.root) }
-            .map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Package.swift").path) ? PackageContainers.beside(in: $0) : [] } ?? [] : []
+        // Only for a package that is the container (--workspace and --project win over it, as in a run) and inside the
+        // root, which a run requires and which the copy holds
+        let packageOnly = runner == .xcodebuild && options.workspace == nil && options.project == nil
+        let besidePackage: [String] = {
+            guard packageOnly, let package = options.package else { return [] }
+            let directory = CanonicalPath.of(packageDirectory(package, root: options.root))
+            let root = CanonicalPath.of(options.root)
+            guard directory == root || directory.hasPrefix(root + "/"),
+                  FileManager.default.fileExists(atPath: directory + "/Package.swift") else { return [] }
+            return PackageContainers.beside(in: URL(fileURLWithPath: directory))
+        }()
         if options.prepare != nil || !besidePackage.isEmpty {
             say(options.prepare != nil ? "running the --prepare command in a copy of the project..."
                 : "copying the project without \(besidePackage.joined(separator: ", ")) beside Package.swift, so that xcodebuild builds the package...")
@@ -1403,9 +1412,9 @@ public enum ProjectSetup {
             }
         }
         var removedBesidePackage: [String] = []
-        if runner == .xcodebuild, layout != nil, let package = discovery.package {
+        if packageOnly, let layout, let package = discovery.package {
             do {
-                removedBesidePackage = try PackageContainers.remove(in: packageDirectory(package, root: discovery.root))
+                removedBesidePackage = try PackageContainers.remove(in: packageDirectory(package, root: discovery.root), insideCopy: layout.sourceDirectory)
             } catch {
                 throw Failure(phase: "prepare", "the workspace or project beside Package.swift could not be removed from the copy of the project for the discovery build: \(error)")
             }

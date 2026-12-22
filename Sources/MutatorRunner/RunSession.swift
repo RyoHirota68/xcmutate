@@ -530,10 +530,11 @@ public final class RunSession {
         }
         // --package: xcodebuild builds a workspace or project that it finds in the package directory instead of the
         // package (it has no option that names a package), so those are removed from the copy, after the command
-        if config.xcode.runner == .xcodebuild, let directory = config.xcode.workingDirectory {
-            let removed = try PackageContainers.remove(in: URL(fileURLWithPath: directory))
-            if !removed.isEmpty {
-                progress("work copy: removed \(removed.joined(separator: ", ")) beside Package.swift in the copy, so that xcodebuild builds the package (--package)")
+        var removedBesidePackage: [String] = []
+        if config.xcode.runner == .xcodebuild, config.xcode.container.isEmpty, let directory = config.xcode.workingDirectory {
+            removedBesidePackage = try PackageContainers.remove(in: URL(fileURLWithPath: directory), insideCopy: layout.sourceDirectory)
+            if !removedBesidePackage.isEmpty {
+                progress("work copy: removed \(removedBesidePackage.joined(separator: ", ")) beside Package.swift in the copy, so that xcodebuild builds the package (--package)")
             }
         }
         durations.copySeconds = Date().timeIntervalSince(start)
@@ -630,7 +631,8 @@ public final class RunSession {
             if CompilerDiagnostic.errors(inLog: text).isEmpty {
                 throw RunError.stage("build", Self.buildFailureWithoutCompilerErrors(log: text, destination: config.xcode.destination,
                                                                                     destinationSource: Self.source(of: "destination", settings: config.settings),
-                                                                                    githubActions: DestinationAdvice.onGitHubActions)
+                                                                                    githubActions: DestinationAdvice.onGitHubActions,
+                                                                                    removedBesidePackage: removedBesidePackage)
                                      + missingFileHint(inLog: text), log: log.path)
             }
             // The diagnostics point neither at a mutant's line nor at a declaration containing a mutant (inside a macro expansion, another file, etc.): bisect to find them one by one
@@ -1661,12 +1663,18 @@ public final class RunSession {
     /// The message for a build that failed without a compiler error: what `xcodebuild` itself said, and, where the
     /// cause is a known one, what to do about it. (A guess such as "a script phase, linking or signing?" in place of
     /// the error line that is in the log sends the reader the wrong way.)
+    /// - Parameter removedBesidePackage: `--package`: the workspaces and projects that were removed from beside
+    ///   `Package.swift` in the copy. A scheme of theirs is not one of the package.
     static func buildFailureWithoutCompilerErrors(log: String, destination: String = "", destinationSource: String = "the command line",
-                                                  githubActions: Bool = false) -> String {
+                                                  githubActions: Bool = false, removedBesidePackage: [String] = []) -> String {
         let errors = buildErrorLines(inLog: log)
         let macros = untrustedMacroLines(inLog: log)
         let shown = shownErrorLines(errors, macros: macros).map { "\n    " + String($0.prefix(400)) }.joined()
-        let hint = knownBuildCause(errors: errors, destination: destination, destinationSource: destinationSource, githubActions: githubActions).map { "\n  " + $0 } ?? ""
+        var hint = knownBuildCause(errors: errors, destination: destination, destinationSource: destinationSource, githubActions: githubActions).map { "\n  " + $0 } ?? ""
+        if !removedBesidePackage.isEmpty, errors.contains(where: { $0.contains("does not contain a scheme named") }) {
+            let names = removedBesidePackage.joined(separator: ", ")
+            hint += "\n  With --package, \(ToolInfo.name) builds the package: it removed \(names) beside Package.swift from its copy, because xcodebuild would build those instead. `xcodebuild -list` in the checkout lists their schemes, not the package's. If the scheme is one of theirs, give --workspace or --project in place of --package (`package` in the config file); otherwise name a scheme of the package"
+        }
         if errors.isEmpty {
             return "build-for-testing failed and the log names no error (a script phase, linking or signing may have failed); see the end of the log"
         }

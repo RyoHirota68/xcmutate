@@ -938,10 +938,16 @@ struct InitAndTimingTests {
             try "x".write(to: directory.appendingPathComponent("Pkg.xcworkspace/contents.xcworkspacedata"), atomically: true, encoding: .utf8)
             #expect(PackageContainers.beside(in: directory) == ["Example.xcodeproj", "Pkg.xcworkspace"])
             // No Package.swift: nothing is removed
-            #expect(try PackageContainers.remove(in: directory) == [])
+            #expect(try PackageContainers.remove(in: directory, insideCopy: directory) == [])
             #expect(fm.fileExists(atPath: directory.appendingPathComponent("Pkg.xcworkspace").path))
             try "// swift-tools-version:5.9\n".write(to: directory.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
-            #expect(try PackageContainers.remove(in: directory) == ["Example.xcodeproj", "Pkg.xcworkspace"])
+            // A directory outside the copy, also one reached through a symbolic link inside it, is never touched
+            let copy = directory.appendingPathComponent("Sources")
+            #expect(try PackageContainers.remove(in: directory, insideCopy: copy) == [])
+            try fm.createSymbolicLink(at: copy.appendingPathComponent("Out"), withDestinationURL: directory)
+            #expect(try PackageContainers.remove(in: copy.appendingPathComponent("Out"), insideCopy: copy) == [])
+            #expect(PackageContainers.beside(in: directory) == ["Example.xcodeproj", "Pkg.xcworkspace"])
+            #expect(try PackageContainers.remove(in: directory, insideCopy: directory) == ["Example.xcodeproj", "Pkg.xcworkspace"])
             #expect(PackageContainers.beside(in: directory).isEmpty)
             // Only the top of the package directory: a project further down is not one that xcodebuild picks up there
             #expect(fm.fileExists(atPath: directory.appendingPathComponent("Example/App.xcodeproj").path))

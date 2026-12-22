@@ -112,6 +112,11 @@ struct RunnerTests {
         #expect(scheme.contains("Check --scheme"))
         #expect(scheme.contains("<name>-Package"))
         #expect(!scheme.contains("signing"))
+        #expect(!scheme.contains("With --package"))
+        // #185: a scheme of a workspace that was removed from beside the package: not a scheme of the package
+        let besidePackage = RunSession.buildFailureWithoutCompilerErrors(log: "xcodebuild: error: The workspace named \"Kit\" does not contain a scheme named \"KitApp\".\n", removedBesidePackage: ["Kit.xcworkspace"])
+        #expect(besidePackage.contains("it removed Kit.xcworkspace beside Package.swift from its copy") && besidePackage.contains("give --workspace or --project in place of --package"))
+        #expect(!RunSession.buildFailureWithoutCompilerErrors(log: "error: Signing for \"App\" requires a development team.\n", removedBesidePackage: ["Kit.xcworkspace"]).contains("With --package"))
         let signing = RunSession.buildFailureWithoutCompilerErrors(log: "error: Signing for \"App\" requires a development team. Select a development team in the Signing & Capabilities editor. (in target 'App')\n** TEST BUILD FAILED **\n")
         #expect(signing.contains("CODE_SIGNING_ALLOWED=NO"))
         // Without Xcode (only the Command Line Tools, or a developer directory that does not exist)
