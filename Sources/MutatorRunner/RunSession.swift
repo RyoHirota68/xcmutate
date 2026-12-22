@@ -575,6 +575,11 @@ public final class RunSession {
             // `observationErrors`) makes those mutants be built without it, and no mutant is blamed for such an error.
             // Errors in mutated branches are handled as always in the same step
             let failedText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            // Package macros that xcodebuild was not allowed to use stop every build whatever the mutants: no mutant is
+            // blamed for errors in the code that uses them, and no build is spent on finding one
+            if !Self.untrustedMacroLines(inLog: failedText).isEmpty {
+                throw RunError.stage("build", Self.buildFailureWithoutCompilerErrors(log: failedText), log: log.path)
+            }
             if !observing.isEmpty, let split = observationErrors(in: failedText, mutants: active) {
                 // At most two such rounds: then no mutant is compared any more, and the build goes on as without
                 if !split.located { observationRounds += 1 }
@@ -1551,12 +1556,26 @@ public final class RunSession {
     static func buildFailureWithoutCompilerErrors(log: String, destination: String = "", destinationSource: String = "the command line",
                                                   githubActions: Bool = false) -> String {
         let errors = buildErrorLines(inLog: log)
-        let shown = errors.suffix(5).map { "\n    " + String($0.prefix(400)) }.joined()
+        let macros = untrustedMacroLines(inLog: log)
+        let shown = shownErrorLines(errors, macros: macros).map { "\n    " + String($0.prefix(400)) }.joined()
         let hint = knownBuildCause(errors: errors, destination: destination, destinationSource: destinationSource, githubActions: githubActions).map { "\n  " + $0 } ?? ""
         if errors.isEmpty {
             return "build-for-testing failed and the log names no error (a script phase, linking or signing may have failed); see the end of the log"
         }
-        return "build-for-testing failed (no compiler error; nothing points to a mutant):\(shown)\(hint)"
+        let why = macros.isEmpty ? "no compiler error; nothing points to a mutant" : "package macros were not enabled; not caused by a mutant"
+        return "build-for-testing failed (\(why)):\(shown)\(hint)"
+    }
+
+    /// The five error lines that a message shows: the last ones of the log, or, when package macros were not allowed,
+    /// the lines about them first (the compiler's errors in the code that uses them follow from those).
+    static func shownErrorLines(_ errors: [String], macros: [String]) -> [String] {
+        macros.isEmpty ? Array(errors.suffix(5)) : Array((macros + errors.filter { !macros.contains($0) }).prefix(5))
+    }
+
+    /// The error lines of a build log that say that xcodebuild did not allow a package's macro ("Macro “…” from package
+    /// “…” must be enabled before it can be used"), each once.
+    static func untrustedMacroLines(inLog log: String) -> [String] {
+        buildErrorLines(inLog: log).filter { $0.contains("must be enabled before it can be used") && $0.contains("Macro") }
     }
 
     /// The lines of a build log that report an error (`xcodebuild: error:`, `error:`, `<file>: error: `), each once.
@@ -1569,14 +1588,21 @@ public final class RunSession {
         return errors
     }
 
-    /// What to do about a failed build whose error lines show a known cause (Xcode missing, an unknown scheme, packages
-    /// that could not be fetched, signing, a destination that names no device); nil when none is known.
-    static func knownBuildCause(errors: [String], destination: String, destinationSource: String, githubActions: Bool) -> String? {
+    /// What to do about a failed build whose error lines show a known cause (Xcode missing, an unknown scheme, package
+    /// macros that were not trusted, packages that could not be fetched, signing, a destination that names no device);
+    /// nil when none is known. `forInit` names init's way of passing an option, which init writes into `run`.
+    static func knownBuildCause(errors: [String], destination: String, destinationSource: String, githubActions: Bool, forInit: Bool = false) -> String? {
         let all = errors.joined(separator: "\n")
+        let macros = untrustedMacroLines(inLog: all)
         if all.contains("missing DEVELOPER_DIR") || all.contains("requires Xcode") || all.contains("unable to find utility \"xcodebuild\"") || all.contains("no developer tools were found") {
             return "Xcode was not found. \(ToolInfo.name) runs xcodebuild, so it needs the Xcode application (the Command Line Tools alone are not enough), selected with `sudo xcode-select -s /Applications/Xcode.app` or named in DEVELOPER_DIR. `xcode-select -p` shows what is selected."
         } else if all.contains("does not contain a scheme named") || all.contains("Scheme") && all.contains("is not currently configured") {
             return "Check --scheme. `xcodebuild -list` (in the package directory, or with -project / -workspace) shows the schemes; for a Swift package the scheme is the name of its one product, or <name>-Package when the package declares no product or several."
+        } else if !macros.isEmpty {
+            let how = forInit
+                ? "Give init --build-arg=-skipMacroValidation: it builds and runs its trials with it, and writes it into `run.buildArg`."
+                : "Pass --build-arg=-skipMacroValidation, or write `buildArg: -skipMacroValidation` into `run` of the config file."
+            return "xcodebuild refuses the macros of Swift packages that have not been trusted on this machine (in Xcode, with Trust & Enable). -skipMacroValidation builds them without that check, so it trusts every macro of the packages that the project depends on: use it for your own project's dependencies, as on a CI machine. " + how
         } else if all.contains("Could not resolve package dependencies") || all.contains("Authentication failed") || all.contains("could not read Username") {
             return "The Swift packages could not be fetched in the work copy. --package-cache <an existing SourcePackages directory> avoids fetching them again."
         } else if all.contains("requires a development team") || all.contains("No profiles for") || all.contains("Signing for") || all.contains("Code Signing Error") {

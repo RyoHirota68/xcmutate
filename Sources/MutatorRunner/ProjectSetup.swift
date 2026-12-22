@@ -830,16 +830,19 @@ public enum ProjectSetup {
             let tail = log.split(separator: "\n").suffix(8).map { "\n    " + String($0.prefix(400)) }.joined()
             text += "; the log names no error (a script phase, linking or signing may have failed)\(tail.isEmpty ? "" : ". Its last lines:" + tail)"
         } else {
-            text += ":" + errors.suffix(5).map { "\n    " + String($0.prefix(400)) }.joined()
+            text += ":" + RunSession.shownErrorLines(errors, macros: RunSession.untrustedMacroLines(inLog: log)).map { "\n    " + String($0.prefix(400)) }.joined()
         }
-        if let missing = RunSession.missingFileLine(inLog: log) {
+        if !RunSession.untrustedMacroLines(inLog: log).isEmpty, let cause = RunSession.knownBuildCause(errors: errors, destination: facts.destination, destinationSource: "the command line", githubActions: false, forInit: true) {
+            // Before a file that was not found: a macro that could not be used makes the compiler say that its plugin was not found
+            text += "\n  " + cause
+        } else if let missing = RunSession.missingFileLine(inLog: log) {
             text += "\n  A file was not found: \(missing)"
             if facts.prepare != nil {
                 text += "\n  The file is missing in the copy after the --prepare command. Make the command create it: it runs in the copy, which leaves out what git ignores, with the original directory in \(RunSession.originalRootEnvironmentVariable) (for example to copy a file from there, or to run the generator)"
             } else {
                 text += "\n  The file is missing in the checkout too. Create it as the project's own setup does (run its generator, copy its local configuration), then run init again. The trials and later runs build a copy that leaves out what git ignores: if the file is ignored, give init --prepare '<command>' as well, which creates it in the copy and is written into `run`"
             }
-        } else if let cause = RunSession.knownBuildCause(errors: errors, destination: facts.destination, destinationSource: "the command line", githubActions: false) {
+        } else if let cause = RunSession.knownBuildCause(errors: errors, destination: facts.destination, destinationSource: "the command line", githubActions: false, forInit: true) {
             text += "\n  " + cause
         }
         return text + "\n  log: \(logPath)"
