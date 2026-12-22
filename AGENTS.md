@@ -81,13 +81,13 @@ swift test --filter StableKeyTests           # one suite
 Often used, with their times on an idle Mac (a loaded one takes several times longer):
 
 ```bash
-scripts/verify-regressions.sh <fixture>       # one fixture of Fixtures/Regression; CI runs all of them (the check regressions)
+scripts/verify-regressions.sh <fixture>       # one fixture of Fixtures/Regression; all of them: regressions.yml on GitHub
 scripts/verify-action.sh                      # 2 to 5 minutes, macOS: the GitHub Action's steps outside GitHub
 scripts/verify-action-compare.sh              # 2 to 4 minutes, macOS: the action's test-only-pull-requests: compare
 scripts/verify-init.sh                        # about 4 minutes: xcmutate init
 scripts/verify-test-scope.sh                  # about 4 minutes
 scripts/verify-time-limit.sh                  # 15 to 20 minutes
-scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process   # about 10 minutes (15 to 16 on a GitHub runner); Fixtures/SampleApp, 516 expectations
+scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process   # about 10 minutes (15 to 16 on a GitHub runner); Fixtures/SampleApp, every expectation
 scripts/make-release.sh                       # builds and checks the universal archive; uploads nothing
 ```
 
@@ -106,8 +106,13 @@ Several agents or people often work on this repository on one Mac at the same ti
   everyone's. Look at `uptime` first; when the Mac is loaded, use `checks.yml` on GitHub instead.
 - Review the whole branch locally and fix what the review finds before pushing. Push once: every push to a pull
   request cancels its running CI and starts it again.
-- The regressions are the required check `regressions` of every pull request. Do not run all of them again locally or
-  in another workflow; run one fixture locally while working on it.
+- The regressions (`scripts/verify-regressions.sh`) are not part of CI. A pull request that changes what decides a
+  verdict (`Sources/MutatorCore/`, `Sources/MutatorRunner/`, `Sources/xcmutate/`, `Fixtures/Regression/`;
+  `scripts/checks-for-change.py` lists `regressions` for it) runs them on GitHub before the merge,
+  `gh workflow run regressions.yml --ref <branch>`, and the run must pass (the skill below finds the run). Do not run
+  all of them locally or in another workflow; run one fixture locally while working on it.
+- A job that fails with "The job was not acquired by Runner" never ran (no macOS runner was free): `gh run rerun <id>
+  --failed`.
 - `checks.yml` runs one macOS job unless asked for more, and macOS jobs of the account run at most five at a time:
   ask for `jobs=2` or `3` only for checks that take hours.
 - Stop only processes that you started (by their task or process id, or filtered by your worktree's path), never all

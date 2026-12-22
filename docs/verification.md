@@ -33,21 +33,21 @@ Whether tests passed or failed is taken from the exit code of `xcodebuild`, the 
 
 ## A fixture app with an expected result for every mutant
 
-`Fixtures/SampleApp` is an iOS app made of small cases. Each case was written to produce a known result, and `expected.json` records that result before the tool runs. There are 464 expectations:
+`Fixtures/SampleApp` is an iOS app made of small cases. Each case was written to produce a known result, and `expected.json` records that result before the tool runs. There are 526 expectations:
 
 | Expectation | Count |
 |---|---:|
-| Mutants with an expected verdict | 403 |
-| …Killed (crashes included) | 326 |
-| …Survived | 47 |
-| …NotReached | 24 |
+| Mutants with an expected verdict | 457 |
+| …Killed (crashes included) | 369 |
+| …Survived | 56 |
+| …NotReached | 25 |
 | …Timeout | 4 |
-| …CompileError | 2 |
-| Candidates that must be ignored, each with its reason | 61 |
+| …CompileError | 3 |
+| Candidates that must be ignored, each with its reason | 69 |
 
 `scripts/verify-fixture.sh` runs every mutant and compares each result with its expectation. It also compares the number of builds, the excluded files and the kinds of warnings. A result without an expectation fails the check.
 
-The check passes in each of these modes (464 of 464):
+The check passed in each of these modes when the fixture had 464 expectations (464 of 464). The cases added since then were checked with `--select-tests reach --shared-process` (516 of 516 on a GitHub runner on 2026-12-21, before the 10 expectations of the argument-removal operator were added):
 
 - one process per mutant (`--shared-process off`);
 - `--shared-process`;
@@ -59,7 +59,7 @@ A second fixture covers two unit-test targets in a test plan with two configurat
 
 ## The faster modes are compared with one process per mutant, mutant by mutant
 
-One process per mutant (`--shared-process off`, the default up to 0.20.0) gives every mutant a clean process. It is the reference. `scripts/compare-reports.py` compares the report of each faster mode with it, one mutant at a time. For the fixture, all 403 mutants have the same verdict in all four comparisons.
+One process per mutant (`--shared-process off`, the default up to 0.20.0) gives every mutant a clean process. It is the reference. `scripts/compare-reports.py` compares the report of each faster mode with it, one mutant at a time. For the fixture, all 403 mutants it had then have the same verdict in all four comparisons.
 
 The same comparison was made on the sample projects that ship with [Muter](https://github.com/muter-mutation-testing/muter) and on a large production iOS app (below).
 

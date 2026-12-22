@@ -153,7 +153,7 @@ A mutation testing tool can be wrong without anyone noticing. It can report a mu
 
 xcmutate therefore gives a verdict only with evidence. For a Survived it needs a record that the mutant was switched on while the tests ran, and a full test count. For a Killed it needs the same tests to have passed without mutants beforehand. Where a faster mode could give a different answer, it runs the mutant again in the slower way before it reports it. A mutant that it could not judge is reported as such and is not counted, and the run then ends with exit code 7.
 
-[docs/verification.md](docs/verification.md#what-each-verdict-needs) lists the exact conditions and the options that change them. The same page says what the verdicts are checked against (a fixture app with 464 expected results, among other things).
+[docs/verification.md](docs/verification.md#what-each-verdict-needs) lists the exact conditions and the options that change them. The same page says what the verdicts are checked against (a fixture app with more than 500 expected results, among other things).
 
 ## How fast it is
 

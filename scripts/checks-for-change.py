@@ -17,10 +17,11 @@ line of the diff contains one of its words (an option such as --time-limit shows
 selection leans towards more checks: a file that matches only the general rule for Sources/ is listed with a note,
 because it may still belong to one of the narrower rows. Read the table for those.
 
-Output: the checks that CI runs anyway (no need to run them by hand), the checks to run, and the checks that need a
-person (a second repository, a measurement before and after). --names prints the second group only, separated by
-spaces, ready for `gh workflow run checks.yml -f checks="..."` or `scripts/run-checks.py`. --list prints every name
-that it can print there; scripts/run-checks.py --list must print the same (ChecksForChangeTests).
+Output: the checks that CI runs anyway (no need to run them by hand), the checks to run, the workflows to start by
+hand before the merge (`regressions`: .github/workflows/regressions.yml, for a change to what decides a verdict), and
+the checks that need a person (a second repository, a measurement before and after). --names prints the second
+group only, separated by spaces, ready for `gh workflow run checks.yml -f checks="..."` or `scripts/run-checks.py`.
+--list prints every name that it can print there; scripts/run-checks.py --list must print the same (ChecksForChangeTests).
 """
 
 import argparse
@@ -33,10 +34,12 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # name: (command, how it runs). "ci": CI runs it on every pull request. "run": runs from this repository alone
-# (<UDID> is a simulator of your own). "manual": needs something else, which the command says.
+# (<UDID> is a simulator of your own). "merge": a workflow started by hand on GitHub, which must pass before the merge.
+# "manual": needs something else, which the command says.
 CHECKS = {
     "swift-test": ("swift build && swift test", "ci"),
-    "regressions": ("scripts/verify-regressions.sh", "ci"),
+    "regressions": ("gh workflow run regressions.yml --ref <branch> (scripts/verify-regressions.sh for each fixture,"
+                    " on GitHub's runners)", "merge"),
     "action-compare": ("scripts/verify-action-compare.sh", "ci"),
     "links": ("swift test --filter DocumentationLinkTests (the links of every Markdown file)", "ci"),
     "fixture": ("scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process", "run"),
@@ -110,13 +113,20 @@ RUN_ORDER = [
     "scripts/measure-load.sh", "scripts/make-load-fixture.sh",
 ]
 
+WHAT_DECIDES_A_VERDICT_ROW = ("What decides a verdict: `Sources/MutatorCore/`, `Sources/MutatorRunner/`,"
+                              " `Sources/xcmutate/` (its defaults), `Fixtures/Regression/`")
+
 # (first cell of the row, path patterns, words in changed lines of Sources/, checks)
 RULES = [
     ("Documentation only",
      ["*.md", "docs/*"], [], ["links"]),
     ("`Sources/`, `Tests/`, `scripts/`",
      [SOURCES, "Tests/*", "scripts/*", "Package.swift", "Package.resolved"], [],
-     ["swift-test", "fixture", "regressions"]),
+     ["swift-test", "fixture"]),
+    (WHAT_DECIDES_A_VERDICT_ROW,
+     ["Sources/MutatorCore/*", "Sources/MutatorRunner/*", "Sources/xcmutate/*", "Package.swift", "Package.resolved", "Fixtures/Regression/*",
+      "scripts/verify-regressions.sh", "scripts/check-regression.py", ".github/workflows/regressions.yml"], [],
+     ["regressions"]),
     ("Operators, embedding (what is mutated and how it is written)",
      OPERATORS_AND_EMBEDDING, [], ["generated-programs", "public-corpus"]),
     ("Verdicts, the journal, the stable key, gates",
@@ -178,9 +188,11 @@ RULES = [
 EXTRA_RULES = [
     ("a changed check of the guards", ["Fixtures/GuardCases/*", "scripts/verify-fixture-guards.sh",
                                        "scripts/make-guard-fixture.sh"], [], ["fixture-guards"]),
-    ("a changed regression fixture", ["Fixtures/Regression/*", "scripts/verify-regressions.sh",
-                                      "scripts/check-regression.py"], [], ["regressions"]),
 ]
+
+# Files of the rule above that cannot change a verdict: text generated from the documents, the version
+NOT_A_VERDICT = ["Sources/MutatorRunner/AgentGuideText.swift", "Sources/MutatorRunner/AgentSkillText.swift",
+                 "Sources/MutatorRunner/ToolInfo.swift"]
 
 # Rows of the table whose rule is the general one: a file only they match gets a note
 GENERAL_ROW = "`Sources/`, `Tests/`, `scripts/`"
@@ -197,7 +209,7 @@ def git(*args):
 
 def changed_lines_by_file(base, head):
     """Added and removed lines of the diff, per file (only for files under Sources/)."""
-    out = git("diff", "--unified=0", "--no-color", f"{base}...{head}", "--", "Sources")
+    out = git("diff", "--unified=0", "--no-color", "--no-renames", f"{base}...{head}", "--", "Sources")
     lines = {}
     current = None
     for line in out.splitlines():
@@ -219,6 +231,8 @@ def select(paths, changed_lines):
         rows = []
         for row, patterns, words, checks in RULES + EXTRA_RULES:
             reason = row if match(path, patterns) else None
+            if row == WHAT_DECIDES_A_VERDICT_ROW and match(path, NOT_A_VERDICT):
+                reason = None
             if not reason and words and path.startswith("Sources/"):
                 text = "\n".join(changed_lines.get(path, []))
                 # A word counts at the start of an identifier's part: "gate" in "gateFailed" or "scoreGate", not in
@@ -229,7 +243,8 @@ def select(paths, changed_lines):
                 rows.append(row)
                 for c in checks:
                     chosen.setdefault(c, []).append(f"{path} ({reason})")
-        if rows == [GENERAL_ROW] and match(path, NARROW_HINT_PATHS):
+        # The row of the regressions covers every file of those folders: it does not count as a narrower row
+        if [r for r in rows if r != WHAT_DECIDES_A_VERDICT_ROW] == [GENERAL_ROW] and match(path, NARROW_HINT_PATHS):
             only_general.append(path)
     return chosen, only_general
 
@@ -301,12 +316,14 @@ def main():
     if args.files:
         paths, changed_lines = args.files, {}
     else:
-        paths = [p for p in git("diff", "--name-only", f"{args.base}...{args.head}").splitlines() if p]
+        # --no-renames: a moved file counts under its old path as well as its new one
+        paths = [p for p in git("diff", "--name-only", "--no-renames", f"{args.base}...{args.head}").splitlines() if p]
         changed_lines = changed_lines_by_file(args.base, args.head)
     chosen, only_general = select(paths, changed_lines)
 
     order = list(CHECKS)
-    by_kind = {kind: [c for c in order if c in chosen and CHECKS[c][1] == kind] for kind in ("ci", "run", "manual")}
+    kinds = ("ci", "run", "merge", "manual")
+    by_kind = {kind: [c for c in order if c in chosen and CHECKS[c][1] == kind] for kind in kinds}
     if args.names:
         print(" ".join(by_kind["run"]))
         return 0
@@ -315,8 +332,9 @@ def main():
         return 0
     print(f"{len(paths)} changed file(s)")
     titles = {"ci": "CI runs these on the pull request:", "run": "Run these:",
+              "merge": "Start these on GitHub by hand; they must pass before the merge:",
               "manual": "These need something outside this repository:"}
-    for kind in ("ci", "run", "manual"):
+    for kind in kinds:
         if not by_kind[kind]:
             continue
         print(f"\n{titles[kind]}")
