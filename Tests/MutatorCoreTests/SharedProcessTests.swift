@@ -253,6 +253,84 @@ struct SharedProcessTests {
         #expect(SharedProcess.requestedConfigurations(["-only-test-configuration", "en", "-only-test-configuration:ja", "-quiet"]) == ["en", "ja"])
     }
 
+    /// A 64-bit Mach-O header followed by the given load commands.
+    static func thinMachO(cpuType: UInt32, commands: [[UInt32]]) -> Data {
+        func le(_ value: UInt32) -> [UInt8] { (0..<4).map { UInt8((value >> (8 * UInt32($0))) & 0xFF) } }
+        let body = commands.flatMap { $0.flatMap(le) }
+        let header: [UInt32] = [0xFEED_FACF, cpuType, 0, 8, UInt32(commands.count), UInt32(body.count), 0, 0]
+        return Data(header.flatMap(le) + body)
+    }
+
+    static func buildVersionCommand(platform: UInt32, minimumOS: UInt32) -> [UInt32] {
+        [0x32, 24, platform, minimumOS, 0x001B_0200, 0]
+    }
+
+    @Test func thePlatformIsReadFromTheLoadCommandsWithoutAProcess() throws {
+        let segment: [UInt32] = [0x19, 16, 0, 0] // another load command before LC_BUILD_VERSION
+        let simulator = Self.thinMachO(cpuType: 0x0100_000C, commands: [segment, Self.buildVersionCommand(platform: 7, minimumOS: 0x0012_0000)])
+        let version = try #require(MachOBuildVersion.parse(simulator, architecture: "arm64"))
+        #expect(version.platform == "IOSSIMULATOR")
+        #expect(version.minimumOS == "18.0")
+        #expect(MachOBuildVersion.parse(Self.thinMachO(cpuType: 0x0100_000C, commands: [Self.buildVersionCommand(platform: 1, minimumOS: 0x000E_0601)]),
+                                        architecture: "arm64")?.minimumOS == "14.6.1")
+        // A platform without a name in vtool's list keeps its number, and the driver is not built for it
+        #expect(MachOBuildVersion.parse(Self.thinMachO(cpuType: 0x0100_000C, commands: [Self.buildVersionCommand(platform: 99, minimumOS: 0x0001_0000)]),
+                                        architecture: "arm64")?.platform == "99")
+
+        // Universal: the slice of the machine's architecture, else the first
+        func be(_ value: UInt32) -> [UInt8] { (0..<4).reversed().map { UInt8((value >> (8 * UInt32($0))) & 0xFF) } }
+        let intel = Self.thinMachO(cpuType: 0x0100_0007, commands: [Self.buildVersionCommand(platform: 1, minimumOS: 0x000D_0000)])
+        let arm = Self.thinMachO(cpuType: 0x0100_000C, commands: [Self.buildVersionCommand(platform: 7, minimumOS: 0x0011_0000)])
+        let headerSize = 8 + 2 * 20
+        var fat = Data(be(0xCAFE_BABE) + be(2))
+        fat.append(contentsOf: be(0x0100_0007) + be(3) + be(UInt32(headerSize)) + be(UInt32(intel.count)) + be(0))
+        fat.append(contentsOf: be(0x0100_000C) + be(0) + be(UInt32(headerSize + intel.count)) + be(UInt32(arm.count)) + be(0))
+        fat.append(intel)
+        fat.append(arm)
+        #expect(MachOBuildVersion.parse(fat, architecture: "arm64")?.platform == "IOSSIMULATOR")
+        #expect(MachOBuildVersion.parse(fat, architecture: "x86_64")?.platform == "MACOS")
+        #expect(MachOBuildVersion.parse(fat, architecture: "riscv")?.minimumOS == "13.0")
+
+        // Nothing is guessed: no LC_BUILD_VERSION, a command that runs past the commands, a truncated file, another format
+        #expect(MachOBuildVersion.parse(Self.thinMachO(cpuType: 0x0100_000C, commands: [segment]), architecture: "arm64") == nil)
+        #expect(MachOBuildVersion.parse(Self.thinMachO(cpuType: 0x0100_000C, commands: [[0x32, 200, 7, 0x0012_0000, 0, 0]]), architecture: "arm64") == nil)
+        #expect(MachOBuildVersion.parse(simulator.prefix(40), architecture: "arm64") == nil)
+        #expect(MachOBuildVersion.parse(fat.prefix(30), architecture: "arm64") == nil)
+        #expect(MachOBuildVersion.parse(Data("#!/bin/sh\n".utf8), architecture: "arm64") == nil)
+        #expect(MachOBuildVersion.read(path: "/nonexistent/binary", architecture: "arm64") == nil)
+    }
+
+    #if os(macOS)
+    /// The same platform and minimum OS as `vtool -show-build` prints for real files.
+    @Test func theLoadCommandsGiveWhatVtoolPrints() throws {
+        var files = ["/usr/bin/true"]
+        if let executable = Bundle.main.executablePath { files.append(executable) }
+        for file in files {
+            let vtool = try Subprocess.capture(["/usr/bin/xcrun", "vtool", "-show-build", file], timeout: 120)
+            let fromVtool = try #require(SharedProcess.buildVersion(vtoolOutput: vtool.output), "\(file): \(vtool.output)")
+            for architecture in ["arm64", "x86_64"] {
+                let read = try #require(MachOBuildVersion.read(path: file, architecture: architecture), "\(file)")
+                #expect(read.platform == fromVtool.platform, "\(file)")
+                #expect(read.minimumOS == fromVtool.minimumOS, "\(file)")
+            }
+        }
+    }
+
+    @Test func anXcrunCallOfTheDriverBuildSaysWhyItGaveNothing() throws {
+        let deadline = Date().addingTimeInterval(SharedProcess.xcrunTimeout)
+        #expect(SharedProcess.xcrunOutput(["--find", "xcmutate-no-such-tool"], deadline: deadline)
+            == .failure(SharedProcess.Unavailable("xcrun --find xcmutate-no-such-tool failed")))
+        let path = try SharedProcess.xcrunOutput(["--find", "vtool"], deadline: deadline).get()
+        #expect(path.hasSuffix("vtool\n"))
+        #expect(throws: SharedProcess.Unavailable("the platform of /nonexistent/binary could not be read: xcrun vtool -show-build /nonexistent/binary failed")) {
+            try SharedProcess.buildVersionFromVtool(binary: "/nonexistent/binary", deadline: deadline)
+        }
+        // The calls share one budget: none is started after it is spent
+        #expect(SharedProcess.xcrunOutput(["--find", "vtool"], deadline: Date().addingTimeInterval(-1))
+            == .failure(SharedProcess.Unavailable("xcrun --find vtool was not started: the xcrun calls of the driver build took \(Int(SharedProcess.xcrunTimeout)) s")))
+    }
+    #endif
+
     // MARK: The embedded helper in a shared process
 
     /// A program with two switches is run with a shared region: the active mutant changes between calls without a new

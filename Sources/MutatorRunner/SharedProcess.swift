@@ -171,6 +171,42 @@ enum SharedProcess {
         return (platform, minimumOS)
     }
 
+    /// How long the `xcrun` calls of one driver build may take together (as the 60 + 120 + 120 s of the calls before).
+    /// They only look up the platform and the SDK, but the first `xcrun` call of a job fills the cache of `xcrun`, which
+    /// took more than 60 seconds on a busy runner (#158).
+    static let xcrunTimeout: TimeInterval = 300
+
+    /// Runs `xcrun` with `arguments` for the driver build, until `deadline`: its output, or why there is none (a timeout
+    /// is named as such).
+    static func xcrunOutput(_ arguments: [String], deadline: Date) -> Result<String, Unavailable> {
+        let command = "xcrun " + arguments.joined(separator: " ")
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-xcrun-\(UUID().uuidString).log").path
+        defer { try? FileManager.default.removeItem(atPath: log) }
+        let remaining = deadline.timeIntervalSinceNow
+        if remaining <= 0 { return .failure(Unavailable("\(command) was not started: the xcrun calls of the driver build took \(Int(xcrunTimeout)) s")) }
+        guard let outcome = try? Subprocess.run(["/usr/bin/xcrun"] + arguments, logPath: log, timeout: remaining) else {
+            return .failure(Unavailable("\(command) could not be started"))
+        }
+        if outcome.timedOut {
+            return .failure(Unavailable("\(command) did not finish within the \(Int(xcrunTimeout)) s of the xcrun calls of the driver build"))
+        }
+        guard outcome.status == 0 else { return .failure(Unavailable("\(command) failed")) }
+        return .success((try? String(contentsOfFile: log, encoding: .utf8)) ?? "")
+    }
+
+    /// The platform from `vtool -show-build`, for a file that `MachOBuildVersion` cannot read.
+    static func buildVersionFromVtool(binary: String, deadline: Date) throws -> (platform: String, minimumOS: String) {
+        let output: String
+        switch xcrunOutput(["vtool", "-show-build", binary], deadline: deadline) {
+        case .success(let text): output = text
+        case .failure(let problem): throw Unavailable("the platform of \(binary) could not be read: \(problem.description)")
+        }
+        guard let version = buildVersion(vtoolOutput: output) else {
+            throw Unavailable("the platform of \(binary) could not be read")
+        }
+        return version
+    }
+
     /// SDK name and target triple for compiling the driver so that it loads next to a test bundle of this platform.
     static func toolchainTarget(platform: String, minimumOS: String, architecture: String) -> (sdk: String, triple: String, isMacOS: Bool)? {
         switch platform {
@@ -195,24 +231,27 @@ enum SharedProcess {
         guard let binary = Bundle(path: target.bundlePath)?.executablePath else {
             throw Unavailable("the test bundle \(target.bundlePath) has no executable")
         }
-        guard let vtool = try? Subprocess.capture(["/usr/bin/xcrun", "vtool", "-show-build", binary], timeout: 60), vtool.status == 0,
-              let version = buildVersion(vtoolOutput: vtool.output) else {
-            throw Unavailable("the platform of \(binary) could not be read")
-        }
         var system = utsname()
         uname(&system)
         let architecture = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let deadline = Date().addingTimeInterval(xcrunTimeout)
+        let version = try MachOBuildVersion.read(path: binary, architecture: architecture) ?? buildVersionFromVtool(binary: binary, deadline: deadline)
         guard let toolchain = toolchainTarget(platform: version.platform, minimumOS: version.minimumOS, architecture: architecture) else {
             throw Unavailable("test bundles for the platform \(version.platform) are not supported")
         }
-        func xcrun(_ arguments: [String]) throws -> String {
-            guard let result = try? Subprocess.capture(["/usr/bin/xcrun", "--sdk", toolchain.sdk] + arguments, timeout: 120), result.status == 0 else {
-                throw Unavailable("xcrun --sdk \(toolchain.sdk) \(arguments.joined(separator: " ")) failed")
+        // The log of a call has its standard error too, where a first call of a job may write warnings: the path is
+        // the last line, and it must be a directory
+        func xcrunDirectory(_ arguments: [String]) throws -> String {
+            let output = try xcrunOutput(["--sdk", toolchain.sdk] + arguments, deadline: deadline).get()
+            let path = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty } ?? ""
+            var isDirectory: ObjCBool = false
+            guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                throw Unavailable("xcrun --sdk \(toolchain.sdk) \(arguments.joined(separator: " ")) printed no directory")
             }
-            return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            return path
         }
-        let sdkPath = try xcrun(["--show-sdk-path"])
-        let platformPath = try xcrun(["--show-sdk-platform-path"])
+        let sdkPath = try xcrunDirectory(["--show-sdk-path"])
+        let platformPath = try xcrunDirectory(["--show-sdk-platform-path"])
 
         let name = SharedProcessDriverSource.className
         let source = SharedProcessDriverSource.source
