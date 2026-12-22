@@ -955,14 +955,103 @@ public enum ProjectSetup {
     }
 
     /// What a run said when it stopped (`xcmutate: stopped: [stage] …` and the indented lines after it), from its output.
+    /// A long message is shortened by `shortenedStoppedLines(_:)`.
     static func stoppedMessage(inOutput output: String) -> String? {
         let lines = output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let prefix = "\(ToolInfo.name): stopped: "
         guard let start = lines.lastIndex(where: { $0.hasPrefix(prefix) }) else { return nil }
         // The message ends where the next line of the tool begins (the size of its work directory, which init removes)
-        let rest = lines[(start + 1)...].prefix { !$0.hasPrefix("\(ToolInfo.name): ") }.prefix(40)
-        let message = [String(lines[start].dropFirst(prefix.count))] + rest
+        let rest = Array(lines[(start + 1)...].prefix { !$0.hasPrefix("\(ToolInfo.name): ") })
+        let message = [String(lines[start].dropFirst(prefix.count))] + shortenedStoppedLines(rest)
         return message.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The lines after the first of a run's stopped message: all of them up to `limit` lines apart from the paths of
+    /// logs. A longer message (a failure whose assertion prints an expanded macro or a whole value) is cut to about
+    /// `limit` lines: the first line and the line that begins each failure or note, then the lines of the failures, one
+    /// of each in turn, each failure's in this order: the three after its start, those that a diff marks as differing
+    /// (`+` / `−`), the line before and after each run of them, the others. Each gap is marked with the number of lines left out. The `log:` and `output:` lines are always kept,
+    /// so that the paths in them can be rewritten to the logs that init keeps.
+    static func shortenedStoppedLines(_ lines: [String], limit: Int = 40) -> [String] {
+        // The run's own `  log: <path>` (`RunError`); a line of a failure's message such as `      log: [...]` starts after
+        // six spaces or more and is not one
+        func isPath(_ line: String) -> Bool {
+            ["  ", "    "].contains { indent in ["log: ", "output: "].contains { line.hasPrefix(indent + $0) } }
+        }
+        let body = lines.indices.filter { !isPath(lines[$0]) }
+        guard body.count > limit else { return lines }
+        // After the first line, the run's own lines start after exactly four spaces: a failure (`    <test>: <message>`), a
+        // compiler's error (`    /path/File.swift: error: …`), a note about an option (`    --only-testing …`). The further
+        // lines of a failure's message start after six or more (`RunSession.failureLines`)
+        func isStart(_ index: Int) -> Bool {
+            if index == body.first { return true }
+            let line = lines[index]
+            guard line.hasPrefix("    "), let first = line.dropFirst(4).first else { return false }
+            return first != " " && first != "\t"
+        }
+        let starts = body.filter(isStart)
+        let startSet = Set(starts)
+        // The lines of each failure after its start, up to the next start
+        var own: [Int: [Int]] = [:]
+        var owner: [Int: Int] = [:]
+        var current = body.first ?? 0
+        for index in body {
+            if startSet.contains(index) { current = index } else { own[current, default: []].append(index); owner[index] = current }
+        }
+        // A line that a diff marks: `+` or `−` (U+2212) first, as swift-custom-dump, swift-macro-testing and
+        // swift-snapshot-testing print them (the last without a space before text that has no indentation), or a hunk's
+        // `@@ `. An ASCII `-` alone or before a space only in a failure that has lines marked `+`: without them it is
+        // more often an item of a list or of `dump()`
+        func trimmed(_ index: Int) -> Substring { lines[index].drop { $0 == " " || $0 == "\t" } }
+        let marked = Set(body.filter { trimmed($0).hasPrefix("+") }.compactMap { owner[$0] })
+        func isDiff(_ index: Int) -> Bool {
+            let text = trimmed(index)
+            return text.hasPrefix("+") || text.hasPrefix("−") || text.hasPrefix("@@ ")
+                || (owner[index].map(marked.contains) == true && (text == "-" || text.hasPrefix("- ")))
+        }
+        let diffs = Set(body.filter(isDiff))
+        // The rest of the room is shared among the failures, one line of each in turn. Of a failure: the three lines after
+        // its start (the beginning of its message), the lines marked as differing, the line before and after each run of
+        // them, then its other lines in order
+        var queues: [ArraySlice<Int>] = starts.map { start in
+            let mine = own[start] ?? []
+            let opening = Array(mine.prefix(3))
+            let first = Set(opening)
+            let differing = mine.filter { diffs.contains($0) && !first.contains($0) }
+            let around = mine.filter { !diffs.contains($0) && !first.contains($0) && (diffs.contains($0 - 1) || diffs.contains($0 + 1)) }
+            let taken = first.union(differing).union(around)
+            return ArraySlice(opening + differing + around + mine.filter { !taken.contains($0) })
+        }
+        var kept = Set(starts.prefix(limit))
+        while kept.count < limit, queues.contains(where: { !$0.isEmpty }) {
+            for index in queues.indices where !queues[index].isEmpty && kept.count < limit {
+                kept.insert(queues[index].removeFirst())
+            }
+        }
+        func count(_ number: Int) -> String { "\(number) line\(number == 1 ? "" : "s")" }
+        var result: [String] = []
+        var gap: [String] = []
+        var leftOut = 0
+        func closeGap() {
+            // A single line takes no more room than the mark that would replace it
+            if gap.count == 1 { result += gap } else if !gap.isEmpty { result.append("    … \(count(gap.count)) left out"); leftOut += gap.count }
+            gap = []
+        }
+        for index in lines.indices {
+            if isPath(lines[index]) || kept.contains(index) {
+                closeGap()
+                result.append(lines[index])
+            } else {
+                gap.append(lines[index])
+            }
+        }
+        closeGap()
+        guard leftOut > 0 else { return result }
+        // Before the paths of the logs at the end, where they are read last
+        let note = "    (\(count(leftOut)) of the message left out: the output of the trial has all of them)"
+        let tail = result.reversed().prefix { isPath($0) || $0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+        result.insert(note, at: result.count - tail)
+        return result
     }
 
     /// The stage that a run's message names (`build` for `[build] …`).
