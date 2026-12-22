@@ -100,7 +100,8 @@ public enum ProjectSetup {
         public var workDir: String?
         public var prepare: String?
         /// `--package`: the workspaces and projects beside `Package.swift` that the copy of the discovery build was made
-        /// without, so that xcodebuild builds the package (a run removes them from its copy too).
+        /// without, so that xcodebuild builds the package: removed from it (a run removes them from its copy too), or
+        /// left out by git, which ignores them. Not empty: the discovery build ran in that copy.
         public var removedBesidePackage: [String] = []
         /// `--only-testing`, `--skip-testing` given to init.
         public var onlyTesting: [String] = []
@@ -1414,7 +1415,10 @@ public enum ProjectSetup {
         var removedBesidePackage: [String] = []
         if packageOnly, let layout, let package = discovery.package {
             do {
-                removedBesidePackage = try PackageContainers.remove(in: packageDirectory(package, root: discovery.root), insideCopy: layout.sourceDirectory)
+                // What the copy is without: what was removed, and what git left out of it (a generated project that git
+                // ignores), so that the messages say that the build ran in a copy
+                let removed = try PackageContainers.remove(in: packageDirectory(package, root: discovery.root), insideCopy: layout.sourceDirectory)
+                removedBesidePackage = Array(Set(removed + besidePackage)).sorted()
             } catch {
                 throw Failure(phase: "prepare", "the workspace or project beside Package.swift could not be removed from the copy of the project for the discovery build: \(error)")
             }
