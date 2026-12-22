@@ -206,7 +206,7 @@ Without the action: `--report sarif:<path>` ([reports.md](reports.md#report-form
 
 #### On Linux
 
-On a Linux runner the action runs a Swift package's tests with `swift test` (`--runner swiftpm`, [usage.md](usage.md#running-the-tests-with-swift-test)). Give `package` and leave `scheme`, `destination` and `simulator-permissions` empty; the action stops with an error otherwise. Run the job in the `swift:6.3` or `swift:6.4` container, the toolchain your package builds with: the release has a Linux executable for each, which starts only with the Swift runtime of its toolchain's images, and the action downloads the one of the container's `swift --version` ([install.md](install.md#on-linux)). The image has no `curl`, which the download needs:
+On a Linux runner the action runs a Swift package's tests with `swift test` (`--runner swiftpm`, [usage.md](usage.md#running-the-tests-with-swift-test)). Give `package` and leave `scheme`, `destination` and `simulator-permissions` empty; the action stops with an error otherwise. Run the job in the `swift:6.3` or `swift:6.4` container, the toolchain your package builds with: the release has a Linux executable for each, which starts only with the Swift runtime of its toolchain's images, and the action downloads the one of the container's `swift --version` ([install.md](install.md#on-linux)). The image has no `curl`, which the download needs. The checkout belongs to the runner's user, not to the container's, and git refuses such a repository until it is marked as safe; without the `safe.directory` line below the tool stops with git's cause and that command:
 
 ```yaml
 jobs:
