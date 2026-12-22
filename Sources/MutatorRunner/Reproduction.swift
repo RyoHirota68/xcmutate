@@ -160,7 +160,9 @@ enum ReproductionText {
             return "Not reached: the run without mutants ran \(selection(report.testSelection)), and none of them executed this code."
         }
         guard let tests = result.coveredBy, !tests.isEmpty else {
-            let how = report.testSelection?.mode == "reach" ? "" : " (`--select-tests reach` records it)"
+            let how = report.testSelection?.mode == "reach" ? ""
+                : report.testSelection?.reachUnavailable == true ? " (`--select-tests reach`, which records it, is not available on Linux)"
+                : " (`--select-tests reach` records it)"
             return "Which tests execute this code was not recorded in this run\(markdown ? how : how.replacingOccurrences(of: "`", with: ""))."
         }
         let names = tests.prefix(limit).map { markdown ? "`\($0)`" : $0 }.joined(separator: ", ")

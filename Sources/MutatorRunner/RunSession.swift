@@ -555,7 +555,7 @@ public final class RunSession {
             let log = logsDirectory.appendingPathComponent("build-\(buildIndex).log")
             let bundle = resultsDirectory.appendingPathComponent("build-\(buildIndex).xcresult")
             buildIndex += 1
-            RunProgress.begin("build", hint: { RunProgress.compiledFiles(inLog: log.path).map { "\($0) source files compiled so far" } })
+            RunProgress.begin("build", hint: { [swiftPM = config.xcode.runner == .swiftpm] in RunProgress.buildHint(inLog: log.path, swiftPM: swiftPM) })
             progress(label)
             let outcome = try xcode.buildForTesting(resultBundle: bundle, log: log)
             try stopIfInterrupted()
@@ -712,6 +712,12 @@ public final class RunSession {
             testSelection = RunReport.TestSelection(mode: manual ? "manual" : "all", fallback: false, onlyTesting: config.xcode.onlyTesting,
                                                     skipTesting: config.xcode.skipTesting.isEmpty ? nil : config.xcode.skipTesting, matches: [])
         }
+
+        #if !os(macOS)
+        // XCTest on Linux writes the lines that start and end a test to standard output: no record of which tests
+        // reach a switch can be made, and the reports must not suggest --select-tests reach
+        testSelection?.reachUnavailable = true
+        #endif
 
         // If the test plan has several configurations, the tests run in every configuration for each mutant (the time is multiplied by the number of configurations)
         let configurations = Xcode.testConfigurationNames(xctestrun: xctestrun)

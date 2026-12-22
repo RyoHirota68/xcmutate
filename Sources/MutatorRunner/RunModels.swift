@@ -562,6 +562,9 @@ public struct RunReport: Codable, Sendable {
         /// `impact`: the map's commit, the files changed since, how many suites were chosen (nil: the whole selection
         /// ran), suites that the map did not know, and why the whole selection ran.
         public var impact: Impact?
+        /// true: this run could not record which tests execute each mutant, because `--select-tests reach` is not
+        /// available where it ran (Linux). Absent otherwise.
+        public var reachUnavailable: Bool?
         public struct Impact: Codable, Sendable {
             public var commit: String
             public var changedFiles: [String]

@@ -155,6 +155,29 @@ public enum RunProgress {
 
     // MARK: What a log shows of a phase
 
+    /// What the log of a build shows of its progress, for the heartbeat: with xcodebuild the source files compiled so
+    /// far, with `swift build` (`--runner swiftpm`) the build steps of its last `[n / m]` line; nil when the log shows
+    /// none of these (SwiftPM writes no `[n / m]` line while it resolves and plans).
+    static func buildHint(inLog path: String, swiftPM: Bool) -> String? {
+        if swiftPM { return buildSteps(inLog: path).map { "\($0.done) of \($0.total) build steps done so far" } }
+        return compiledFiles(inLog: path).map { "\($0) source files compiled so far" }
+    }
+
+    /// The last `[n / m]` (or `[n/m]`) line of a `swift build` log: the steps done and all steps known at that time.
+    /// SwiftPM writes no `SwiftCompile` or `CompileC` lines, so `compiledFiles` counts nothing there.
+    static func buildSteps(inLog path: String) -> (done: Int, total: Int)? {
+        guard let text = tail(of: path, maxBytes: 64 << 20) else { return nil }
+        for line in text.split(whereSeparator: \.isNewline).reversed() where line.hasPrefix("[") {
+            guard let close = line.firstIndex(of: "]") else { continue }
+            let numbers = line[line.index(after: line.startIndex)..<close].split(separator: "/")
+            guard numbers.count == 2,
+                  let done = Int(numbers[0].trimmingCharacters(in: .whitespaces)),
+                  let total = Int(numbers[1].trimmingCharacters(in: .whitespaces)) else { continue }
+            return (done, total)
+        }
+        return nil
+    }
+
     /// Source files that a build log shows as compiled so far (`SwiftCompile normal arm64 <file>`, `CompileC <object> <file>`).
     static func compiledFiles(inLog path: String) -> Int? {
         guard let text = tail(of: path, maxBytes: 64 << 20) else { return nil }
