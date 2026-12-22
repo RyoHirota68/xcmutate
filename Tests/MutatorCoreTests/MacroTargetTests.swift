@@ -119,6 +119,15 @@ struct MacroTargetTests {
         #expect(agent.fixes["macroTarget"] == ReportText.macroTargetHint)
         #expect(AgentReport(report: ConfigJournalAndReportTests.report([(.survived, "A.swift")])).fixes["macroTarget"] == nil)
 
+        // The selection and infection still count
+        var narrowed = report
+        narrowed.testSelection = RunReport.TestSelection(mode: "all", fallback: false, onlyTesting: [], skipTesting: ["KitMacrosTests"], matches: [])
+        narrowed.results[1].infection = .infected
+        let narrowedText = TextReport.render(narrowed)
+        #expect(narrowedText.contains("    Check the test selection (it may leave out the macro-expansion tests), or add a macro-expansion test"))
+        #expect(narrowedText.contains("    A test input changes this value and no test fails: in the macro-expansion test that runs it, assert on the expansion"))
+        #expect(MacroTargets.nextStep(.survived, infection: .notInfected).hasPrefix("No test input changes this value. Add a macro-expansion test"))
+
         // The reports that give a next step per gap
         #expect(GitHubReport.render(report, workspace: nil).contains(MacroTargets.nextStep(.survived)))
         #expect(XcodeReport.render(report).contains(MacroTargets.nextStep(.notReached)))

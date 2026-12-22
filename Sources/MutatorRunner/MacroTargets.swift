@@ -84,10 +84,19 @@ public enum MacroTargets {
         return RunWarning(kind: "macroTarget", message: "\(mutantCount) mutant\(mutantCount == 1 ? " is" : "s are") in files of macro targets (\(list)). The compiler expands the macros of the code under test with a build of these targets in which every mutant is off, so a mutant there takes effect only in tests that run the macro implementation in the test process (macro-expansion tests such as assertMacro or assertMacroExpansion). Their verdicts say whether those tests detect the change, not whether the tests of the code that uses the macros would; and a change whose expansion would not compile is not reported as CompileError. See docs/limitations.md.")
     }
 
-    /// The next step for an undetected mutant of a macro target.
-    static func nextStep(_ status: MutantStatus) -> String {
-        status == .notReached
-            ? "Only macro-expansion tests run this code: add one (assertMacro, assertMacroExpansion) for the input that reaches it."
-            : "Add a macro-expansion test (assertMacro, assertMacroExpansion) whose expected expansion differs with this change."
+    /// The next step for an undetected mutant of a macro target: as for other mutants, with the macro-expansion tests
+    /// named as the tests to write (`restricted`: the run's tests were narrowed, which may have left them out).
+    static func nextStep(_ status: MutantStatus, infection: MutantResult.Infection? = nil, restricted: Bool = false) -> String {
+        if status == .notReached {
+            return restricted
+                ? "Check the test selection (it may leave out the macro-expansion tests), or add a macro-expansion test (assertMacro, assertMacroExpansion) that reaches this code."
+                : "Only macro-expansion tests run this code: add one (assertMacro, assertMacroExpansion) for the input that reaches it."
+        }
+        let add = "Add a macro-expansion test (assertMacro, assertMacroExpansion) whose expected expansion differs with this change."
+        switch infection {
+        case .infected: return "A test input changes this value and no test fails: in the macro-expansion test that runs it, assert on the expansion it leads to, or accept the mutant if no expansion can differ."
+        case .notInfected: return "No test input changes this value. " + add
+        case nil: return add
+        }
     }
 }

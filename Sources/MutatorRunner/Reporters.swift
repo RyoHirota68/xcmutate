@@ -518,7 +518,7 @@ enum ReportText {
     static func nextStep(_ result: MutantResult, _ report: RunReport) -> String {
         guard result.status.isUndetected else { return "" }
         if report.macroTargetFiles?[result.mutant.file] != nil, result.narrowedOnly != true {
-            return MacroTargets.nextStep(result.status)
+            return MacroTargets.nextStep(result.status, infection: result.infection, restricted: restricted(report))
         }
         if result.status == .notReached {
             return restricted(report)
