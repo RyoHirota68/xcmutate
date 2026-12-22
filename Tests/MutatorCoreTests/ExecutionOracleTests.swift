@@ -77,6 +77,18 @@ struct ExecutionOracleTests {
             total *= 2
         }
         func reset() { total = 0 }
+        // The only statement of a case: written as plain code, its removal leaves `break`; and a statement before
+        // another on its line, whose removal takes the `;` along
+        func tap(_ n: Int) {
+            switch n {
+            case 0:
+                reset()
+            case 2:
+                reset(); total += 5
+            default:
+                total += 1
+            }
+        }
         func parse(_ s: String) throws -> Int { guard let v = Int(s) else { throw Boom() }; return v }
         func read(_ s: String) -> Int {
             let v: Int? = try? parse(s)
@@ -111,6 +123,15 @@ struct ExecutionOracleTests {
         func collect(_ limit: Int) -> [Int] {
             var result: [Int] = []
             items.forEach { element in result.append(element) }
+            items.forEach { element in
+                switch element {
+                case 1:
+                    result.append(-1)
+                default:
+                    break
+                }
+                result.append(0)
+            }
             let take: (Int) -> Int? = { value in
                 guard value > 0 else { return nil }
                 result.append(value)
@@ -154,6 +175,7 @@ struct ExecutionOracleTests {
     }
     let acc = Acc()
     for s in ["0", "x", "1", "22"] { acc.bump(acc.read(s)); print(acc.total, acc.on, acc.grade()) }
+    for n in [1, 0, 2] { acc.tap(n); print(acc.total) }
     for (x, limit) in [(nil, 1), (-1, 1), (5, 3), (2, 3)] as [(Int?, Int)] { print(show(decide(x, limit))) }
     let box = Box(items: [3, 1])
     print(box.total, box.first ?? -1, box.names(), box[0] ?? -1, box[5] ?? -1, box.collect(2))
@@ -202,6 +224,10 @@ struct ExecutionOracleTests {
         // ほとんどのミュータントは出力を変える（スイッチが本当に効いている）。
         #expect(killedByOutput >= result.mutants.count / 2)
         #expect(result.mutants.contains { $0.isStatement })
+        // A removed statement that was the only one of its case is written as `break`, for both operators that remove one
+        for op in [MutationOperator.sideEffectRemoval, .closureStatementRemoval] {
+            #expect(result.mutants.contains { $0.operator == op && $0.replacement == "break" }, "no \(op.rawValue) of the only statement of a case")
+        }
         for op in [MutationOperator.emptyBody, .compoundAssignment, .switchCaseRemoval, .tryOptionalNil, .conditionConstant, .guardRemoval,
                    .returnCase, .implicitReturnValue, .closureStatementRemoval, .collectionMethod, .bitwise, .bitwiseAssignment, .argumentRemoval] {
             #expect(result.mutants.contains { $0.operator == op }, "no \(op.rawValue) mutant in the oracle program")

@@ -192,7 +192,7 @@ final class ReturnAndClosureOperatorCollector: SyntaxVisitor {
         candidates.append(Candidate(
             op: .closureStatementRemoval, node: Syntax(node), region: range, point: range,
             edits: [Edit(range: range, text: "")],
-            original: expr.trimmedDescription, replacement: ""))
+            original: expr.trimmedDescription, replacement: StatementCollector.writtenInPlace(of: node)))
         return .visitChildren
     }
 

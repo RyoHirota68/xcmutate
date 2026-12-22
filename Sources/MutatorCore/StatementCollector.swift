@@ -29,8 +29,18 @@ final class StatementCollector: SyntaxVisitor {
         candidates.append(Candidate(
             op: .sideEffectRemoval, node: Syntax(node), region: range, point: range,
             edits: [Edit(range: range, text: "")],
-            original: text, replacement: ""))
+            original: text, replacement: Self.writtenInPlace(of: node)))
         return .visitChildren
+    }
+
+    /// What a removed statement leaves in its place when the mutant is written as plain code (`apply`, `show`, the
+    /// reports): `break` when it is the only statement of a `case` or `default`, which must keep one; otherwise nothing.
+    /// The switch of a run skips the statement (`if !isOn(ID) { … }`), which in that `case` is what `break` does. The
+    /// edit (and so the mutated expression and the stable key) stays empty.
+    static func writtenInPlace(of node: CodeBlockItemSyntax) -> String {
+        guard let list = node.parent?.as(CodeBlockItemListSyntax.self), list.count == 1,
+              list.parent?.is(SwitchCaseSyntax.self) == true else { return "" }
+        return "break"
     }
 
     /// If the statement's expression is a "function call whose return value is discarded", returns that call.
