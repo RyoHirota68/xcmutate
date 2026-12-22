@@ -88,6 +88,26 @@ public enum InfectionObservation {
         Set(mutants.filter { mode(for: $0) == .compared }.map(\.id))
     }
 
+    /// The IDs of the mutants of one file whose values are compared. A mutant whose value is, as far as the file
+    /// shows, of a type that cannot be copied is left out (`NoncopyableValues`): the comparison takes a copyable value,
+    /// so it would not compile, and a value of such a type could not be compared exactly anyway.
+    public static func observable(_ mutants: [Mutant], source: String) -> Set<Int> {
+        let compared = observable(mutants)
+        guard !compared.isEmpty else { return compared }
+        return compared.subtracting(NoncopyableValues.mutants(mutants.filter { compared.contains($0.id) }, in: source))
+    }
+
+    /// As `observable(_:source:)`, for the mutants of several files and the sources of those files.
+    public static func observable(_ mutants: [Mutant], sources: [String: String]) -> Set<Int> {
+        Dictionary(grouping: mutants, by: \.file).reduce(into: Set<Int>()) { result, entry in
+            if let source = sources[entry.key] {
+                result.formUnion(observable(entry.value, source: source))
+            } else {
+                result.formUnion(observable(entry.value))
+            }
+        }
+    }
+
     /// Whether evaluating the expression once more can neither change state nor trap.
     static func isInert(_ text: String) -> Bool {
         guard let expression = parseExpression(text) else { return false }
