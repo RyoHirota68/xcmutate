@@ -365,6 +365,9 @@ struct ControlRunTests {
             project.suites = [0: "B", 1: "B", 2: "B"]
             project.behaviours = [0: .failsAndLeavesStateForB, 1: .passes, 2: .passes]
             let executor = try run(project, mutants: 3, in: directory)
+            // m0 leaves the state; B by itself ends without a result twice; every test removes it; B passes by itself:
+            // that is the first warning. m0 once more leaves it; before m1, B fails again and every test removes it:
+            // the warning of m0 gets that failure too
             #expect((0..<3).map { executor.results[$0]?.status } == [.killed, .survived, .survived])
             #expect(project.log == ["m0", "c:T/B", "c:T/B", "c", "c:T/B", "m0", "c:T/B", "c", "m1", "m2"])
             let leaks = executor.warnings.filter { $0.kind == "stateLeak" }
@@ -372,6 +375,7 @@ struct ControlRunTests {
             #expect(leaks.first?.message.contains("the tests failed once without mutants (no result)") == true)
             #expect(leaks.first?.message.contains("The tests failed once more without mutants after a run of this mutant (no result)") == true,
                     "\(leaks.map(\.message))")
+            #expect(!executor.warnings.contains { $0.kind == "workerDropped" || $0.kind == "dependentTests" })
         }
     }
 
