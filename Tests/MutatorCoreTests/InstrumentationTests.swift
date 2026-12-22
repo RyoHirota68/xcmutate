@@ -214,4 +214,43 @@ struct PortableHelperTests {
         let outside = String(helper[..<darwin.lowerBound]) + String(helper[end.upperBound...])
         #expect(!outside.contains("0x32AAABA7") && !outside.contains("Open(path, 10)"))
     }
+
+    /// The shape of #205: a mutated file that imports Foundation and calls the lock functions of the SDK itself. It
+    /// compiles for macOS and, when the SDK is installed, for the iOS Simulator, whose Foundation carries
+    /// `os_unfair_lock_lock` in its compiled module. Swift 6.2.3 stopped on the old helper there; later compilers
+    /// accept both, so this guards the shape rather than reproducing that crash.
+    @Test func aMutatedFileThatCallsTheSDKsLocksCompiles() throws {
+        guard swiftcAvailable else { return }
+        let result = process("""
+        import Foundation
+        final class Locks: @unchecked Sendable {
+            var mutex = pthread_mutex_t()
+            var unfair = os_unfair_lock()
+            init() { pthread_mutex_init(&mutex, nil) }
+            func both(_ a: Int, _ b: Int) -> Bool {
+                pthread_mutex_lock(&mutex); defer { pthread_mutex_unlock(&mutex) }
+                os_unfair_lock_lock(&unfair); defer { os_unfair_lock_unlock(&unfair) }
+                return a > b
+            }
+        }
+        """)
+        #expect(!result.mutants.isEmpty)
+        try withTemporaryDirectory { directory in
+            let file = directory.appendingPathComponent("Locks.swift")
+            try result.instrumented.write(to: file, atomically: true, encoding: .utf8)
+            var sdks = [("macosx", "arm64-apple-macos14")]
+            if runProcess("/usr/bin/xcrun", ["--sdk", "iphonesimulator", "--show-sdk-path"])?.status == 0 {
+                sdks.append(("iphonesimulator", "arm64-apple-ios17.0-simulator"))
+            }
+            for (sdk, target) in sdks {
+                for optimization in ["-Onone", "-O"] {
+                    let compile = try #require(runProcess("/usr/bin/xcrun", [
+                        "-sdk", sdk, "swiftc", "-swift-version", "6", optimization, "-target", target, "-parse-as-library",
+                        "-module-name", "Locks", "-c", file.path, "-o", directory.appendingPathComponent("Locks.o").path,
+                    ]))
+                    #expect(compile.status == 0, "\(sdk) \(optimization): \(compile.output)")
+                }
+            }
+        }
+    }
 }
