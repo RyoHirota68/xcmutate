@@ -499,6 +499,15 @@ public struct RunReport: Codable, Sendable {
     public struct Commit: Codable, Sendable {
         public var sha: String
         public var dirty: Bool
+        /// True when the config file that the run read (or another config file at the root) had uncommitted changes,
+        /// which `dirty` does not count: a checkout of the commit does not have the options the run read.
+        public var configChanged: Bool?
+
+        public init(sha: String, dirty: Bool, configChanged: Bool? = nil) {
+            self.sha = sha
+            self.dirty = dirty
+            self.configChanged = configChanged
+        }
     }
 
     public struct Excluded: Codable, Sendable {
