@@ -521,7 +521,7 @@ public final class RunSession {
 
         // 3. Instrumentation and build. Mutants that do not compile are removed and the build is repeated
         var active = selected
-        observing = config.recordInfection ? InfectionObservation.observable(selected) : []
+        observing = config.recordInfection ? InfectionObservation.observable(selected, sources: sources) : []
         var observationDropped = 0
         var observationRounds = 0
         // Those known from the previous record not to compile are removed from the start

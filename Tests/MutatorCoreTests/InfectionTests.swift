@@ -1,4 +1,6 @@
 import Foundation
+import SwiftParser
+import SwiftSyntax
 @testable import MutatorCore
 @testable import MutatorRunner
 import Testing
@@ -147,6 +149,280 @@ import Testing
             // `>` → `>=` at 9: never reached with 9
             let boundary = try id(.boundary, ">")
             #expect(infection.observed.contains(boundary) && !infection.infected.contains(boundary))
+        }
+    }
+
+    /// A program whose returned values cannot be copied (issue #171): `observe` takes a copyable value.
+    static let noncopyableProgram = """
+    enum Action: ~Copyable {
+        case wait
+        case resume(Int)
+        case finish
+        var name: String {
+            switch self {
+            case .wait: return "wait"
+            case .resume(let n): return "resume \\(n)"
+            case .finish: return "finish"
+            }
+        }
+    }
+    struct Machine: ~Copyable {
+        var count = 0
+        var done = false
+        func next() -> Action {
+            if done { return .finish }
+            if count > 2 { return .resume(count) }
+            return .wait
+        }
+        func maybe() -> Action? {
+            if count > 5 { return .finish }
+            return .none
+        }
+        var current: Action { done ? .finish : .wait }
+        var settled: Bool { done || count >= 9 }
+        func again() -> Self? {
+            if done { return nil }
+            return Machine(count: count + 1)
+        }
+    }
+    struct Slot<Value: ~Copyable>: ~Copyable {
+        var value: Value
+        var empty: Bool
+        func pick(_ other: borrowing Value) -> Bool { empty }
+    }
+    func find<T: ~Copyable>(_ flag: Bool, _ make: () -> T) -> T? {
+        if flag { return make() }
+        return nil
+    }
+    func count(_ n: Int) -> Int { n > 3 ? 3 : n }
+    let machine = Machine(count: 3)
+    print(machine.next().name, machine.maybe()?.name ?? "none", machine.current.name, machine.settled, count(4), machine.again()?.count ?? 0, find(true, { Action.wait })?.name ?? "none")
+
+    """
+
+    @Test func valuesOfTypesThatCannotBeCopiedAreNotCompared() throws {
+        let source = Self.noncopyableProgram
+        let ms = mutants(source)
+        let observed = InfectionObservation.observable(ms, source: source)
+        let byOriginal = { (text: String) in ms.filter { $0.originalExpression == text && InfectionObservation.mode(for: $0) == .compared } }
+        // Returned values of a type declared `~Copyable` in the file (also as `Self` in it), or of a generic parameter
+        // declared so
+        for text in [".finish", ".wait", ".none", "Machine(count: count + 1)", "make()"] {
+            let found = byOriginal(text)
+            #expect(!found.isEmpty, "\(text)")
+            #expect(found.allSatisfy { !observed.contains($0.id) }, "\(text)")
+        }
+        // Copyable values in the same file are still compared
+        for text in ["count > 2", "count >= 9", "n > 3 ? 3 : n", "\"wait\""] {
+            let found = byOriginal(text)
+            #expect(!found.isEmpty, "\(text)")
+            #expect(found.allSatisfy { observed.contains($0.id) }, "\(text)")
+        }
+        // Without `~Copyable` in the file, the same mutants as before
+        let plain = "enum Action { case wait, finish }\nfunc next(_ done: Bool) -> Action { if done { return .finish }; return .wait }\n"
+        let plainMutants = mutants(plain)
+        #expect(InfectionObservation.observable(plainMutants, source: plain) == InfectionObservation.observable(plainMutants))
+        #expect(!InfectionObservation.observable(plainMutants).isEmpty)
+    }
+
+    /// Names as Swift looks them up: a copyable type that shares its name, or is nested in a noncopyable one, keeps
+    /// the comparison; `if` and `switch` expressions and type aliases are followed.
+    static let scopedProgram = """
+    enum Action: ~Copyable {
+        case wait
+        case finish
+    }
+    typealias Handle = Action
+    struct Machine: ~Copyable {
+        typealias Flag = Bool
+        var c = 0
+        var done = false
+        var ready: Machine.Flag { c > 2 }
+        struct Snapshot {
+            var n = 0
+            func next() -> Self? {
+                if n > 3 { return nil }
+                return Snapshot(n: n + 1)
+            }
+        }
+        var current: Action {
+            if done { .finish } else { .wait }
+        }
+        var state: Action {
+            switch c {
+            case 0: .wait
+            default: .finish
+            }
+        }
+        func open() -> Handle? {
+            if done { return .none }
+            return Handle.wait
+        }
+    }
+    enum Store {
+        struct Value: ~Copyable {}
+    }
+    struct Cache<Value> {
+        var v: Value?
+        func get() -> Value? { return v }
+    }
+    enum Outer {
+        struct Token: ~Copyable {}
+    }
+    struct Token {
+        var id = 0
+        func copy() -> Token? { return self }
+    }
+    struct Box<T: ~Copyable>: ~Copyable {
+        var flag = true
+        func inner<U>(_ value: U?) -> U? { return value }
+        func check() -> Bool { inner(1) != nil }
+    }
+    let machine = Machine(c: 3)
+    print(machine.ready, machine.current.name, machine.state.name, machine.open()?.name ?? "none", Machine.Snapshot().next()?.n ?? 0, Cache(v: 2).get() ?? 0, Token().copy()?.id ?? 1, Box<Action>().check())
+    extension Action {
+        var name: String {
+            switch self {
+            case .wait: return "wait"
+            case .finish: return "finish"
+            }
+        }
+    }
+
+    """
+
+    @Test func namesFollowSwiftNameLookup() throws {
+        let source = Self.scopedProgram
+        let ms = mutants(source)
+        let observed = InfectionObservation.observable(ms, source: source)
+        let compared = ms.filter { InfectionObservation.mode(for: $0) == .compared }
+        func ids(_ text: String) -> [Int] { compared.filter { $0.originalExpression == text }.map(\.id) }
+        for text in ["c > 2", "Snapshot(n: n + 1)", "v", "value"] {
+            #expect(!ids(text).isEmpty, "\(text)")
+            #expect(ids(text).allSatisfy(observed.contains), "\(text)")
+        }
+        for text in ["Handle.wait"] {
+            #expect(!ids(text).isEmpty, "\(text)")
+            #expect(ids(text).allSatisfy { !observed.contains($0) }, "\(text)")
+        }
+        // No operator replaces a branch of an `if` or `switch` expression yet; its value is still the getter's
+        let tree = Parser.parse(source: source)
+        let declared = NoncopyableValues.DeclaredTypes(viewMode: .sourceAccurate)
+        declared.walk(tree)
+        func mayBeNoncopyable(_ text: String, after marker: String) throws -> Bool {
+            let bytes = Array(source.utf8)
+            let from = try #require(source.range(of: marker)).upperBound
+            let start = source.utf8.distance(from: source.startIndex, to: try #require(source.range(of: text, range: from..<source.endIndex)).lowerBound)
+            let range = ByteRange(start: start, end: start + text.utf8.count)
+            #expect(bytes.count >= range.end)
+            let finder = NoncopyableValues.ExpressionFinder(regions: [range])
+            finder.walk(tree)
+            let expression = try #require(finder.expressions[range], "\(text)")
+            let type = try #require(NoncopyableValues.returnType(of: expression), "\(text)")
+            return declared.mayBeNoncopyable(type, at: Syntax(expression))
+        }
+        #expect(try mayBeNoncopyable(".finish", after: "var current"))
+        #expect(try mayBeNoncopyable(".wait", after: "var current"))
+        #expect(try mayBeNoncopyable(".wait", after: "case 0:"))
+        #expect(try mayBeNoncopyable(".finish", after: "default:"))
+        #expect(try !mayBeNoncopyable("c > 2", after: "var ready"))
+    }
+
+    @Test func lookUpFollowsScopesConditionsAndWrappers() {
+        let source = """
+        enum Action: ~Copyable { case wait, finish }
+        typealias Handle = Action
+        enum State { case idle }
+        struct Parser {
+            var flag = true
+            func a() { struct State: ~Copyable {}; _ = State() }
+            func state() -> State? { if flag { return nil }; return State.idle }
+        }
+        struct Ring<Element: ~Copyable>: ~Copyable {
+            struct Indices {
+                typealias Element = Int
+                var i = 0
+                func next() -> Element? { if i > 3 { return nil }; return i }
+            }
+        }
+        struct Box<T: ~Copyable>: ~Copyable { var t: T }
+        extension Box: Copyable where T: Copyable {}
+        func makeBox(_ flag: Bool) -> Box<Int>? { if flag { return nil }; return Box(t: 1) }
+        func kind(_ flag: Bool) -> Action.Type? { if flag { return nil }; return Action.self }
+        struct Slot<T: ~Copyable>: ~Copyable {
+            var v: T?
+            func peek() -> T? where T: Copyable { return v }
+        }
+        enum T: ~Copyable {}
+        typealias Pair<T> = (T, Int)
+        func make(_ ok: Bool) -> Pair<Int>? { if ok { return nil }; return (1, 2) }
+        protocol Store {
+            associatedtype Value: ~Copyable
+            var cached: Value? { get }
+            var cachedAll: Value? { get }
+        }
+        extension Store {
+            func peek() -> Self.Value? { return cached }
+        }
+        extension Store where Value: ~Copyable {
+            func peekAll() -> Self.Value? { return cachedAll }
+        }
+        extension Box {
+            func rebox(_ f: Bool) -> Self? { if f { return nil }; return Box(t: t) }
+        }
+        struct Ref<P: ~Copyable> { var p: UnsafeMutablePointer<P> }
+        extension Ref where P: ~Copyable {
+            func again(_ f: Bool) -> Self? { if f { return nil }; return Ref(p: p) }
+        }
+        struct Ring2<Element: ~Copyable>: ~Copyable {
+            typealias Value = Element
+            var first: Value?
+        }
+        extension Ring2 {
+            func peek(_ f: Bool) -> Value? { if f { return nil }; return first }
+        }
+        struct FD: ~Copyable {
+            static func make(_ p: String) async throws -> FD? { nil }
+        }
+        func open(_ p: String) async throws -> FD? { if p.isEmpty { return nil }; return try await FD.make(p) }
+        extension Handle {
+            func again(_ flag: Bool) -> Self? { if flag { return nil }; return Handle.finish }
+        }
+
+        """
+        let ms = mutants(source)
+        let observed = InfectionObservation.observable(ms, source: source)
+        let compared = ms.filter { InfectionObservation.mode(for: $0) == .compared }
+        func ids(_ text: String) -> [Int] { compared.filter { $0.originalExpression == text }.map(\.id) }
+        // Copyable: a local type hides nothing outside its body, an inner alias hides an outer generic parameter,
+        // `Box<Int>` is `Copyable`, a metatype is, `where T: Copyable` undoes `~Copyable`, an alias's own parameter
+        // hides a type of the file, and in an extension the generic parameters and associated types are `Copyable`
+        // unless it says otherwise (also through an alias; a wrapper of a pointer is `Copyable` in any case)
+        for text in ["State.idle", "i", "Box(t: 1)", "Action.self", "v", "(1, 2)", "cached", "Box(t: t)", "Ref(p: p)", "first"] {
+            #expect(!ids(text).isEmpty, "\(text)")
+            #expect(ids(text).allSatisfy(observed.contains), "\(text)")
+        }
+        // Noncopyable: `Self.Value` where the extension says so, `Self` in an extension of an alias, and a value
+        // after `try await`
+        for text in ["cachedAll", "Handle.finish", "FD.make(p)"] {
+            #expect(!ids(text).isEmpty, "\(text)")
+            #expect(ids(text).allSatisfy { !observed.contains($0) }, "\(text)")
+        }
+    }
+
+    @Test(.enabled(if: swiftcAvailable), .timeLimit(.minutes(5)))
+    func aProgramWithValuesThatCannotBeCopiedBuildsWithTheComparisons() throws {
+        try withTemporaryDirectory { directory in
+            for (name, program, expected) in [("noncopyable", Self.noncopyableProgram, "resume 3 none wait false 3 4 wait\n"),
+                                              ("scoped", Self.scopedProgram, "true wait finish wait 1 2 0 true\n")] {
+                let result = FileProcessor(options: Self.allOperators, observeInfection: true).process(source: program, file: "main.swift", firstID: 0)
+                #expect(result.verification.isValid, "\(result.verification.problems)")
+                #expect(result.instrumented.contains(".observe("))
+                let build = try compileSwift(result.instrumented, in: directory, name: name)
+                try #require(build.status == 0, "\(build.output)")
+                let output = try #require(runProcess(build.executable, [], environment: [:])).output
+                #expect(output == expected, "\(name)")
+            }
         }
     }
 }

@@ -37,7 +37,7 @@ public struct FileProcessor: Sendable {
             m.id = firstID + index
             return m
         }
-        let observing = observeInfection ? InfectionObservation.observable(mutants) : []
+        let observing = observeInfection ? InfectionObservation.observable(mutants, source: source) : []
         var instrumented = Instrumenter.instrument(source: source, mutants: mutants, observing: observing)
         var verification = InstrumentationVerifier.verify(original: source, instrumented: instrumented, mutants: mutants)
         if !verification.isValid, !observing.isEmpty {
