@@ -110,6 +110,7 @@ Then read `complete`, `warnings`, `unevaluatedCount`, `interrupted` and `pending
 | `testSelectionFallback`, `reachSelectionUnavailable`, `sharedProcessUnavailable`, `directLaunchUnavailable` | A faster mode was not used. The run was slower; the results are valid |
 | `sampled`, `timeLimit` | The report covers part of the mutants. Say how many were left out. After `timeLimit`, `--resume` can run the rest ("Other situations" below) |
 | `unknownKey` | A key given to `--only` no longer exists, because the code it names changed (step 6) |
+| `testFilterUnmatched` | An `--only-testing` or `--skip-testing` value matched no test, so the run used other tests than you meant. Fix the value (the first part is the test target) and run again |
 | `noReach` | No test runs any of the changed code (or the test process could not write its record). Every gap is `notReached`. Check that the tests you selected are the ones for this code |
 | `excludedChangedFile`, `skippedFile` | A changed product file was not mutated. Report it; do not treat the file as covered |
 
