@@ -25,7 +25,9 @@
 # counts that xcodebuild gives on macOS: LogicKit, --only-testing and --skip-testing, the cases of step 2,
 # --workers 3, and the refusal of --shared-process and --select-tests reach, which are macOS only.
 #
-# Reports and logs go to .build/swiftpm-runner/.
+# Reports and logs go to .build/swiftpm-runner/; the cases of step 2 also keep the result files of every run of swift
+# test (work-kinds/results/). On Linux, when those cases do not give the expected results, the end of the log of each
+# run without a verdict is printed.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 REPO="$PWD"
@@ -166,7 +168,7 @@ import Testing
 SWIFT
 git -C "$OUT/kinds" add -A
 git -C "$OUT/kinds" -c user.name=check -c user.email=check@example.invalid commit -q -m edge
-(cd "$OUT/kinds" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-kinds" --enable-operator arithmetic \
+(cd "$OUT/kinds" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-kinds" --keep-results --enable-operator arithmetic \
   --enable-operator compound-assignment --timeout-constant 15 --reporter json --json-output "$OUT/kinds.json" \
   Sources/LogicKit/Edge.swift Sources/LogicKit/Exit.swift >"$OUT/kinds.log" 2>&1)
 CHECK="no test process of the run is left after the timeout"
@@ -201,9 +203,22 @@ check bash -c "[ '$killed_status' = Killed ] && grep -q 'XCTAssertEqual failed' 
 fi
 if [[ -n "${LINUX:-}" ]]; then
   CHECK="the cases with swift test: Killed 3, Crash 3, Timeout 1, CompileError 1, RunnerError 1 (the exit(1) case) (as on macOS)"
+  before="$failures"
   check bash -c "grep -q '\"Crash\" : 3' '$OUT/kinds.json' && grep -q '\"Killed\" : 3' '$OUT/kinds.json' && grep -q '\"Timeout\" : 1' '$OUT/kinds.json' && grep -q '\"CompileError\" : 1' '$OUT/kinds.json' && grep -q '\"RunnerError\" : 1' '$OUT/kinds.json' && grep -q 'swift test exited with status 1 and no test failures were recorded; it printed last' '$OUT/kinds.json'"
   echo "    $(tr -d '\n ' <"$OUT/kinds.json" | grep -o '"counts":{[^}]*}')"
   grep -o '"detail" : "[^"]*exited with status[^"]*' "$OUT/kinds.json" | sed 's/^/    /' | cut -c1-300
+  # A failure seen once in many runs (issue #161): the end of the log of each run of a mutant without a verdict, in
+  # the job's log, which lasts longer than an artifact
+  if [ "$failures" -gt "$before" ]; then
+    grep -o 'log: [^";]*mutant-[0-9][^";]*\.log' "$OUT/kinds.json" | sed -e 's/^log: //' -e 's#\\/#/#g' | sort -u | while read -r log; do
+      id="$(basename "$log" .log | sed -e 's/^mutant-//' -e 's/-run[0-9]*$//')"
+      for run in "$(dirname "$log")/mutant-$id.log" "$(dirname "$log")/mutant-$id"-run*.log; do
+        [ -f "$run" ] || continue
+        echo "    -- the last 150 lines of $run"
+        tail -n 150 "$run" | sed 's/^/      /'
+      done
+    done
+  fi
 fi
 
 if [[ -z "${LINUX:-}" ]]; then

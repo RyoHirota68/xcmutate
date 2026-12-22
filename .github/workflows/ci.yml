@@ -109,3 +109,20 @@ jobs:
 
       - name: --runner swiftpm on Linux
         run: scripts/verify-swiftpm-runner.sh
+
+      # A failure that a re-run does not repeat can be read only from what the failing run wrote: the reports, the
+      # output of each run of the tool, and the log and result files of each run of swift test (not the copies of the
+      # fixture or their build directories). Also when the job's time limit stopped it: a run that hangs is cancelled
+      - name: Keep the logs and reports
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: swiftpm-runner-linux-swift-${{ matrix.swift }}-attempt-${{ github.run_attempt }}
+          path: |
+            .build/swiftpm-runner/*.log
+            .build/swiftpm-runner/*.json
+            .build/swiftpm-runner/*.txt
+            .build/swiftpm-runner/work-*/logs/
+            .build/swiftpm-runner/work-*/results/
+          if-no-files-found: ignore
+          retention-days: 14
