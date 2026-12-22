@@ -9,7 +9,7 @@ public struct JSONReport: Encodable {
 
     enum CodingKeys: String, CodingKey {
         case version, keyVersion, inlinableBodies, tool, startedAt, finishedAt, commit, scope, score, reachedScore, scoreInterval, scoreChange, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
-             excluded, baseline, durations, testSelection, acceptance, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, reproduction, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
+             excluded, macroTargetFiles, baseline, durations, testSelection, acceptance, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, reproduction, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
              results, ignored, ignoredByReason, warnings
     }
 
@@ -36,6 +36,7 @@ public struct JSONReport: Encodable {
         try c.encode(report.declarationSummaries, forKey: .declarations)
         try c.encode(report.declarationsIncomplete, forKey: .declarationsIncomplete)
         try c.encode(report.excluded, forKey: .excluded)
+        try c.encodeIfPresent(report.macroTargetFiles, forKey: .macroTargetFiles)
         try c.encode(report.interrupted, forKey: .interrupted)
         try c.encodeIfPresent(report.timeLimitReached, forKey: .timeLimitReached)
         try c.encodeIfPresent(report.gateDecidedEarly, forKey: .gateDecidedEarly)
@@ -158,6 +159,9 @@ public struct AgentReport: Encodable {
         public var endLine: Int
         /// Source with line numbers (`  12| …`).
         public var source: String
+        /// The macro target of the file: only macro-expansion tests run this code (`fixes.macroTarget`). Absent for
+        /// other files.
+        public var macroTarget: String?
         public var gaps: [Gap]
     }
 
@@ -274,7 +278,9 @@ public struct AgentReport: Encodable {
                 let numbered = first > last ? "" : (first...last).map { n in
                     "\(String(n).leftPadded(5))| \(fileLines[n - 1])"
                 }.joined(separator: "\n")
-                grouped[scopeKey] = Scope(id: m.scope.id, file: m.file, startLine: start, endLine: end, source: numbered, gaps: [])
+                grouped[scopeKey] = Scope(id: m.scope.id, file: m.file, startLine: start, endLine: end, source: numbered,
+                                         macroTarget: report.macroTargetFiles?[m.file], gaps: [])
+                if report.macroTargetFiles?[m.file] != nil { fixes["macroTarget"] = ReportText.macroTargetHint }
                 order.append(scopeKey)
             }
             let mutated = m.operator.removesStatement ? "" : m.mutatedExpression
@@ -305,7 +311,7 @@ public struct AgentReport: Encodable {
         scopes = (unreached + rest).map { grouped[$0]! }
         // Hints only for the kinds of gap that the report holds (none when every mutant was detected)
         let kinds = Set(scopes.flatMap(\.gaps).map(\.gap))
-        fixes = fixes.filter { kinds.contains($0.key) || ["narrowedOnly", "infected", "notInfected"].contains($0.key) }
+        fixes = fixes.filter { kinds.contains($0.key) || ["narrowedOnly", "infected", "notInfected", "macroTarget"].contains($0.key) }
 
         var warnings = report.warnings
         let errors = report.results.filter { $0.status == .runnerError || $0.status == .notActivated }
@@ -431,7 +437,7 @@ public enum TextReport {
             out.append("Per file (score, among reached):")
             for f in scores {
                 func percent(_ value: Double?) -> String { value.map { String(format: "%.0f%%", $0 * 100) } ?? "-" }
-                out.append("  \(percent(f.score).leftPadded(4)) \(percent(f.reachedScore).leftPadded(4))  \(f.file) (detected \(f.detected), survived \(f.survived), not reached \(f.notReached))")
+                out.append("  \(percent(f.score).leftPadded(4)) \(percent(f.reachedScore).leftPadded(4))  \(f.file) (detected \(f.detected), survived \(f.survived), not reached \(f.notReached)\(f.macroTarget.map { "; macro target \($0): expansion tests only" } ?? ""))")
             }
         }
 
@@ -511,6 +517,9 @@ enum ReportText {
     /// Short versions of the operator obligations for the gaps displayed by human-readable reports.
     static func nextStep(_ result: MutantResult, _ report: RunReport) -> String {
         guard result.status.isUndetected else { return "" }
+        if report.macroTargetFiles?[result.mutant.file] != nil, result.narrowedOnly != true {
+            return MacroTargets.nextStep(result.status)
+        }
         if result.status == .notReached {
             return restricted(report)
                 ? "Check the test selection or add a test that reaches this code."
@@ -569,6 +578,9 @@ enum ReportText {
     /// What `MutantResult.infection` means, for the reports that explain.
     static let notInfectedHint = "The tests run this code, but never with an input for which the change gives a different value (checked by evaluating both versions in a run without mutants): add a test with such an input (the exact boundary, the operand that decides, the other case) and assert on the result. If no input can make the two values differ, the mutant is equivalent."
     static let infectedHint = "A test ran this code with an input for which the change gives a different value, and no test failed: nothing checks what depends on that value. Assert on the result it leads to (return value, state, output) in a test that runs it. If the different value cannot change any result, the mutant is equivalent."
+
+    /// What a gap in a file of a macro target means, for the reports that explain.
+    static let macroTargetHint = "This code is the implementation of a macro (a macro target of the package). The compiler expands the macros of the code under test with its own build of the target, in which the mutant is off: only tests that call the implementation in the test process (assertMacro, assertMacroExpansion) run the change. Add or extend such an expansion test, with an input that reaches this code and an expected expansion that differs with the change."
 
     /// What a Survived that rests on narrowed tests alone means, for the reports that explain.
     static let narrowedOnlyHint = "This mutant passed the tests that reach it and was not run against the other tests (--no-recheck-survivors). A test that does not run this code but reads state that such a test leaves behind may already detect it: before writing a test, run again without --no-recheck-survivors (or run all tests with the change applied by hand)."
@@ -798,7 +810,7 @@ public enum MarkdownReport {
             out.append("| File | Score (all) | Score (among reached) | Detected | Survived | Not reached |")
             out.append("|---|---|---|---|---|---|")
             for f in scores {
-                out.append("| `\(cell(f.file))` | \(ReportText.percent(f.score)) | \(ReportText.percent(f.reachedScore)) | \(f.detected) | \(f.survived) | \(f.notReached) |")
+                out.append("| `\(cell(f.file))`\(f.macroTarget.map { " (macro target `\(cell($0))`: expansion tests only)" } ?? "") | \(ReportText.percent(f.score)) | \(ReportText.percent(f.reachedScore)) | \(f.detected) | \(f.survived) | \(f.notReached) |")
             }
         }
 
@@ -1032,6 +1044,9 @@ public struct StrykerReport: Encodable {
             case .accepted: status = "Ignored"; reason = "accepted as equivalent (\(AcceptedFile.defaultName))"
             // RuntimeError, not Ignored: the display lists these apart from what was left out on purpose
             case .notActivated, .runnerError: status = "RuntimeError"; reason = "\(r.status.rawValue) (not run; not in the score): " + (r.detail ?? "")
+            }
+            if let target = report.macroTargetFiles?[m.file], r.status.isDetected || r.status.isUndetected {
+                reason = (reason.map { $0 + "; " } ?? "") + "macro target \(target): judged by the tests that run the macro implementation in the test process (macro-expansion tests), not by the compiler's expansions"
             }
             tests.formUnion(r.killedBy)
             add(m.file, MutantEntry(

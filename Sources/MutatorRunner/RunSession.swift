@@ -388,6 +388,12 @@ public final class RunSession {
             selected = selected.filter { ShardAssignment.share(of: $0.key, count: shard.count) == shard.index - 1 }
             progress("--shard \(shard.index)/\(shard.count): \(selected.count) of \(keys.count) mutants")
         }
+        // Files of macro targets: their mutants take effect only in macro-expansion tests, which every report says
+        let macroTargetFiles = MacroTargets.locate(files: Array(Set(selected.map(\.file))).sorted(), root: config.root)
+        if let warning = MacroTargets.warning(mutantCount: selected.filter { macroTargetFiles[$0.file] != nil }.count, files: macroTargetFiles) {
+            progress("warning: " + warning.message)
+            warnings.append(warning)
+        }
         durations.generationSeconds = Date().timeIntervalSince(start)
         progress("\(selected.count) mutant\(selected.count == 1 ? "" : "s") in \(config.files.count) file\(config.files.count == 1 ? "" : "s") (\(ignored.count) ignored)")
         let timeLimit = config.timeLimit.map { TimeLimit(seconds: $0, describedAs: config.timeLimitText ?? "\(Int($0))s") }
@@ -447,6 +453,7 @@ public final class RunSession {
             report.settings = config.settings
             report.reproduction = config.reproduction
             report.excluded = config.excluded
+            report.macroTargetFiles = macroTargetFiles.isEmpty ? nil : macroTargetFiles
             return report
         }
 
