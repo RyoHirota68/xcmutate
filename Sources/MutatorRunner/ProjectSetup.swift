@@ -158,6 +158,9 @@ public enum ProjectSetup {
         /// divided by the mutants that were run.
         public var secondsPerMutant: Double?
         public var warnings: [String: String] = [:]
+        /// The messages of the run's `testFilterUnmatched` warnings: an `--only-testing` or `--skip-testing` value that
+        /// selected or left out no test of the trial's baseline (one per value, which `warnings` would merge).
+        public var testFilterFindings: [String] = []
         public var restoredStates: Int?
         public var restoreFallbacks: Int?
         /// Measured: the wall-clock time of the whole trial (init's own clock), and from its report the copy, the
@@ -991,8 +994,22 @@ public enum ProjectSetup {
             text += facts.prepare != nil ? "\n  The discovery build passed in a copy after the --prepare command; the trial's copy did not find the file. The log above names it" : "\n  The discovery build passed in the checkout, so the file is there but not in the copy: git ignores it, or it is outside the repository. Run init again with --prepare '<command that creates it>' (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator). init runs it in the copy before each trial's build and writes it into `run` as `prepare`, so later runs use it too"
         case "build":
             text += "\n  The discovery build passed \(facts.prepare == nil ? "in the checkout" : "in a copy after the --prepare command"). The trial builds a copy that holds what git tracks and the untracked files that git does not ignore, with the mutants embedded; the log above has the errors"
+        case "baseline" where trial.stopped?.contains("no tests ran") == true:
+            // Not failing tests. A run of no test cannot tell a value that names no test from a test plan that leaves every
+            // test out, so the causes are listed and none is said to be the one
+            let given = facts.onlyTesting.map { "--only-testing \($0)" } + facts.skipTesting.map { "--skip-testing \($0)" }
+            let causes = (given.isEmpty ? [] : ["The values given to init (\(given.joined(separator: ", "))) may select no test (the run names above those it could tell)"])
+                + (swiftpm ? [] : ["the test plan or the scheme may leave every test out"]) + ["the targets hold no test"]
+            let listed = causes.joined(separator: ", or ")
+            // How to see which tests there are: SwiftPM lists them; under xcodebuild the targets are those of the .xctestrun file
+            let listing = swiftpm ? "`swift test list` shows the tests that SwiftPM finds" : "`xcodebuild test -enumerate-tests`, with the scheme \(facts.scheme) and a destination, lists the tests that it would run"
+            text += "\n  The trial ran no test\(facts.unitTargets.isEmpty ? "" : " of the unit-test targets (\(facts.unitTargets.joined(separator: ", ")))"). \(listed.prefix(1).uppercased() + listed.dropFirst()). \(listing.prefix(1).uppercased() + listing.dropFirst()). Run init again when tests are left that run"
         case "baseline":
-            text += "\n  The tests must pass without mutants before mutants can be judged. Fix the failing tests, or leave them out with --skip-testing <target>/<class> (repeatable; init writes it into `run`), and run init again. A test that passes under `swift test` but fails here may read an environment variable such as CI: xcodebuild passes the variables of its environment to the tests only when they are prefixed with TEST_RUNNER_, and then without the prefix (TEST_RUNNER_CI=1 gives them CI=1)"
+            text += "\n  The tests must pass without mutants before mutants can be judged. Fix the failing tests, or leave them out with --skip-testing <target>/<class> (repeatable; init writes it into `run`), and run init again"
+            // `swift test` gives the tests its whole environment; only xcodebuild filters it
+            if !swiftpm {
+                text += ". A test that passes under `swift test` but fails here may read an environment variable such as CI: xcodebuild passes the variables of its environment to the tests only when they are prefixed with TEST_RUNNER_, and then without the prefix (TEST_RUNNER_CI=1 gives them CI=1)"
+            }
             if let simulator {
                 text += ". A test that passes on \(simulator) but fails here may depend on the state of that simulator (a login, stored data, a permission that simctl cannot give): the trials run on a new one"
             }
@@ -1021,6 +1038,28 @@ public enum ProjectSetup {
             if trial.finalBaselineSeconds > 0 { parts.append("final baseline \(seconds(trial.finalBaselineSeconds))") }
             lines.append("\(name): \(seconds(wall))\(parts.isEmpty ? (trial.stopped != nil || trial.exitCode != 0 ? ", until it stopped" : "") : ": " + parts.joined(separator: ", "))")
         }
+        return lines
+    }
+
+    /// How a finding of the run begins for each value of --only-testing and --skip-testing that was given to init (not
+    /// the unit-test targets that init passes itself): `--only-testing <value> `.
+    static func givenFilterValues(_ facts: Facts) -> [String] {
+        facts.onlyTesting.map { "--only-testing \($0) " } + facts.skipTesting.map { "--skip-testing \($0) " }
+    }
+
+    /// The values of --only-testing and --skip-testing that matched no test in the baseline of trial 1. Those given to
+    /// init, which it writes into `run` as they are, come with the advice to correct them; a unit-test target that init
+    /// chose itself (`--only-testing` when the scheme has UI test targets) and that ran no test is only named.
+    /// Empty when every value matched.
+    static func testFilterLines(_ trial: Trial, facts: Facts) -> [String] {
+        let given = givenFilterValues(facts)
+        let (mine, chosen) = (trial.testFilterFindings.filter { m in given.contains { m.hasPrefix($0) } },
+                              trial.testFilterFindings.filter { m in !given.contains { m.hasPrefix($0) } })
+        var lines = mine.map { "  warning: " + $0 }
+        if !mine.isEmpty {
+            lines.append("  init writes these values into `run` as they are: correct them and run init again, or change them in the file afterwards")
+        }
+        lines += chosen.map { "  warning: \($0) (a test target that init chose; it is written into `run` with the others)" }
         return lines
     }
 
@@ -1058,6 +1097,7 @@ public enum ProjectSetup {
         }
         for warning in object["warnings"] as? [[String: Any]] ?? [] {
             if let kind = warning["kind"] as? String { trial.warnings[kind] = warning["message"] as? String ?? "" }
+            if warning["kind"] as? String == "testFilterUnmatched", let message = warning["message"] as? String { trial.testFilterFindings.append(message) }
         }
         return trial
     }
@@ -1276,6 +1316,7 @@ public enum ProjectSetup {
             }
             say(String(format: "  %d tests in %.0f s; %d mutants judged, %d run%@", plain.testCount, plain.baselineSeconds, plain.statuses.count, plain.executed,
                        plain.secondsPerMutant.map { String(format: ", %.1f s each", $0) } ?? ""))
+            for line in testFilterLines(plain, facts: facts) { say(line) }
             var fastOptions = ["--select-tests", "reach", "--shared-process"]
             if facts.isSimulator && facts.appHosted { fastOptions += ["--confirm-kills", "restore"] }
             var fast: Trial?
