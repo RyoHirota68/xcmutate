@@ -20,9 +20,9 @@ development, and that may be said.
 - **No force push** to `main`. Work on a branch and open a pull request.
 - **Do not grow the default DerivedData** (`~/Library/Developer/Xcode/DerivedData`): every `xcodebuild` gets an explicit
   `-derivedDataPath` under the work directory or `.build/` (the scripts do this).
-- **Simulators**: create the ones you need, grant permissions right after creating them
-  (`xcrun simctl privacy <UDID> grant all <bundle id>`), and delete them when done. Unless you are asked to, never boot,
-  shut down or delete a simulator you did not create.
+- **Simulators**: create the ones you need with `scripts/temp-simulator.sh create` (it grants the fixture app's
+  permissions and boots it), and delete them when done (`scripts/temp-simulator.sh delete <UDID>`). Unless you are
+  asked to, never boot, shut down or delete a simulator you did not create.
 - `brew install`, `brew tap` and `sudo` only when the user asks for them.
 - `ToolInfo.version` (`Sources/MutatorRunner/ToolInfo.swift`) changes only in a release. Work that is not released yet
   goes under `## [Unreleased]` at the top of `CHANGELOG.md`: one line per pull request for anything a user can
@@ -62,7 +62,7 @@ expression per line.
 
 ```bash
 swift build
-swift test                                   # 1 to 2 minutes, no simulator; lines "xcmutate: state left behind: …" are expected
+swift test                                   # about 2 minutes, no simulator; lines "xcmutate: state left behind: …" are expected
 swift test --filter StableKeyTests           # one suite
 ```
 
@@ -70,15 +70,24 @@ swift test --filter StableKeyTests           # one suite
   `.claude/skills/mutation-test-loop/SKILL.md`: after changing those, run `scripts/generate-agent-guide.py` (`--check`
   only compares).
 - Which checks a change needs: the table "What to run for which change" in [CONTRIBUTING.md](CONTRIBUTING.md#what-to-run-for-which-change).
-  The long ones do not run in CI; a pull request says which were run and quotes their result lines. Often used:
+  `scripts/checks-for-change.py` prints them for the branch, with the reason for each; a pull request says which were
+  run and quotes their result lines.
+- Run the long ones on a GitHub runner rather than on a shared Mac: `gh workflow run checks.yml -f ref=<branch>
+  -f checks="$(scripts/checks-for-change.py --names)"` when that list is not empty (one macOS job; the job summary
+  has a line of result per check; the skill below says how to find the run and when to ask for more jobs). Do not
+  write a temporary workflow for them. `scripts/run-checks.py <names>` runs the same locally.
+- The whole procedure for one change, in order: [.claude/skills/change-to-main/SKILL.md](.claude/skills/change-to-main/SKILL.md).
+
+Often used, with their times on an idle Mac (a loaded one takes several times longer):
 
 ```bash
-scripts/verify-regressions.sh                 # 15 to 25 minutes, macOS
+scripts/verify-regressions.sh <fixture>       # one fixture of Fixtures/Regression; CI runs all of them (the check regressions)
 scripts/verify-action.sh                      # 2 to 5 minutes, macOS: the GitHub Action's steps outside GitHub
 scripts/verify-action-compare.sh              # 2 to 4 minutes, macOS: the action's test-only-pull-requests: compare
 scripts/verify-init.sh                        # about 4 minutes: xcmutate init
+scripts/verify-test-scope.sh                  # about 4 minutes
 scripts/verify-time-limit.sh                  # 15 to 20 minutes
-scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process   # 5 to 10 minutes; Fixtures/SampleApp, 464 expectations
+scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process   # about 10 minutes (15 to 16 on a GitHub runner); Fixtures/SampleApp, 516 expectations
 scripts/make-release.sh                       # builds and checks the universal archive; uploads nothing
 ```
 
@@ -86,6 +95,23 @@ scripts/make-release.sh                       # builds and checks the universal 
 - Boot the simulator before `scripts/verify-fixture.sh`; otherwise every mutant boots and shuts it down.
 - Long checks are best started in the background with their output in a file; a foreground command may hit a time
   limit of the agent's shell.
+
+## Working in parallel
+
+Several agents or people often work on this repository on one Mac at the same time.
+
+- Each change has its own worktree and branch from `origin/main`
+  (`git worktree add -b <branch> <dir>/<branch> origin/main`); nobody switches branches in a shared clone.
+- At most one long check (a fixture, the units, Muter, `init`, `--time-limit`) runs on the Mac at a time, counting
+  everyone's. Look at `uptime` first; when the Mac is loaded, use `checks.yml` on GitHub instead.
+- Review the whole branch locally and fix what the review finds before pushing. Push once: every push to a pull
+  request cancels its running CI and starts it again.
+- The regressions are the required check `regressions` of every pull request. Do not run all of them again locally or
+  in another workflow; run one fixture locally while working on it.
+- `checks.yml` runs one macOS job unless asked for more, and macOS jobs of the account run at most five at a time:
+  ask for `jobs=2` or `3` only for checks that take hours.
+- Stop only processes that you started (by their task or process id, or filtered by your worktree's path), never all
+  processes of a script's name: other work runs the same scripts.
 
 ## How the code is organized
 
