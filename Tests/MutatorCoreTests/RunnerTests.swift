@@ -43,6 +43,19 @@ struct RunnerTests {
         #expect(Xcode(options: options, derivedData: URL(fileURLWithPath: "/tmp")).simulatorUDID == "ABC-123")
     }
 
+    /// `--runner swiftpm` uses no destination (on Linux the default `platform=macOS` would be wrong): messages name
+    /// `swift test` and the worker's build directory instead.
+    @Test func swiftPMRunsAreNotNamedByADestination() {
+        var options = XcodeOptions(container: [], scheme: nil, destination: "platform=macOS", testPlan: nil,
+                                   extraBuildArguments: [], extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+        #expect(Xcode(options: options, derivedData: URL(fileURLWithPath: "/tmp")).placeDescription == "platform=macOS")
+        options.runner = .swiftpm
+        var worker = Xcode(options: options, derivedData: URL(fileURLWithPath: "/tmp"))
+        #expect(worker.placeDescription == "swift test")
+        worker.scratchName = "SwiftPM-w1"
+        #expect(worker.placeDescription == "swift test, build directory SwiftPM-w1")
+    }
+
     @Test func subprocessTimeoutKillsProcessGroup() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("sub-\(UUID().uuidString).log").path
         defer { try? FileManager.default.removeItem(atPath: log) }

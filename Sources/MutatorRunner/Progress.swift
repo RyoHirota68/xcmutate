@@ -40,11 +40,15 @@ public enum RunProgress {
         lock.unlock()
     }
 
+    /// Why the run ends with the exit code it is about to throw (a gate that failed, a report that is incomplete, a
+    /// run that stopped), for `runEnd`'s `message`: set where the reason is printed.
+    nonisolated(unsafe) public static var exitReason: String?
+
     /// The end of the run: its exit code, then the file is closed.
     public static func finish(exitCode: Int32, message: String? = nil) {
         end()
         var fields: [String: Any] = ["exitCode": Int(exitCode)]
-        if let message { fields["message"] = message }
+        if let message = message ?? (exitCode == 0 ? nil : exitReason) { fields["message"] = message }
         write("runEnd", fields)
         lock.lock()
         try? file?.close()

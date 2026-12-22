@@ -23,12 +23,18 @@ import Testing
             case crashes
             /// The test host dies during the first run of this mutant only (something else stopped it).
             case crashesOnce
+            /// A test fails with this mutant on and leaves state that fails the next two runs without mutants.
+            case failsAndLeavesLastingState
+            /// The test host dies with this mutant on, every time, and leaves state that fails the next run without mutants.
+            case crashesAndLeavesState
         }
 
         let lock = NSLock()
         var behaviours: [Int: Behaviour] = [:]
         /// Per worker: state on the destination that fails one test of the next run, which then removes it.
         var leftover: [Int: Bool] = [:]
+        /// Per worker: how many more runs without mutants a lasting state fails.
+        var lasting: [Int: Int] = [:]
         /// Workers whose destination has stopped working: every run there is an infrastructure error.
         var broken: Set<Int> = []
         var running = 0
@@ -74,6 +80,13 @@ import Testing
                 failed = true
                 leftover[place(worker)] = true
             case .passesAndLeavesState: leftover[place(worker)] = true
+            case .failsAndLeavesLastingState:
+                failed = true
+                lasting[place(worker)] = 2
+            case .crashesAndLeavesState:
+                lasting[place(worker)] = 1
+                return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 65, timedOut: false, summary: summary(failed: true, crashed: true),
+                                          activated: true, runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
             case .failsWhenNotAlone: if !alone { failed = true }
             case .crashes, .crashesOnce:
                 if behaviours[mutant.id] == .crashes || crashedOnce.insert(mutant.id).inserted {
@@ -90,6 +103,10 @@ import Testing
             defer { lock.unlock() }
             log.append("c" + (worker == 0 ? "" : "@\(worker)"))
             if broken.contains(worker) { return (false, [], "log", 0.1) }
+            if let runs = lasting[place(worker)], runs > 0 {
+                lasting[place(worker)] = runs - 1
+                return (false, ["LeakTests/testAudit()"], "log-\(log.count)", 0.1)
+            }
             if leftover[place(worker)] == true {
                 leftover[place(worker)] = false
                 return (false, ["LeakTests/testAudit()"], "log", 0.1)
@@ -137,6 +154,32 @@ import Testing
             #expect(leaks.count == 1)
             #expect(leaks.first?.key == ConfigJournalAndReportTests.mutant(0).key)
             #expect(leaks.first?.message.contains("LeakTests/testAudit()") == true)
+        }
+    }
+
+    /// State that fails two runs without mutants in a row after the same mutant: one warning names the mutant.
+    @Test func stateThatFailsTwiceIsOneWarning() throws {
+        try withTemporaryDirectory { directory in
+            let model = Model()
+            model.behaviours = [0: .failsAndLeavesLastingState, 1: .passes]
+            let executor = try run(model, mutants: 2, in: directory)
+            let leaks = executor.warnings.filter { $0.kind == "stateLeak" }
+            #expect(leaks.count == 1)
+            #expect(leaks.first?.key == ConfigJournalAndReportTests.mutant(0).key)
+            #expect(statuses(executor) == [.killed, .survived])
+        }
+    }
+
+    /// A mutant that leaves state each time it runs, run again to confirm its kill: the tests fail without mutants
+    /// after each run. One warning names the mutant, and says that it happened once more, with the second log.
+    @Test func aMutantThatLeavesStateTwiceIsNamedOnce() throws {
+        try withTemporaryDirectory { directory in
+            let model = Model()
+            model.behaviours = [0: .crashesAndLeavesState, 1: .passes]
+            let executor = try run(model, mutants: 2, in: directory)
+            let leaks = executor.warnings.filter { $0.kind == "stateLeak" }
+            #expect(leaks.count == 1)
+            #expect(leaks.first?.message.contains("The tests failed once more without mutants after a run of this mutant") == true)
         }
     }
 

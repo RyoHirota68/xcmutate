@@ -30,6 +30,22 @@ import Testing
         return (process.terminationStatus, String(decoding: data, as: UTF8.self))
     }
 
+    /// `show` and `apply` name one mutant by its key: their usage has no files and no --since, which `list` has.
+    @Test(.enabled(if: Self.available)) func showAndApplyTakeNoFiles() throws {
+        try withTemporaryDirectory("xcmutate-cli") { directory in
+            for command in ["show", "apply"] {
+                let help = try run([command, "--help"], in: directory)
+                #expect(help.status == 0)
+                #expect(!help.output.contains("<files>"), "\(command) --help")
+                #expect(!help.output.contains("--since"), "\(command) --help")
+            }
+            #expect(try run(["list", "--help"], in: directory).output.contains("[<files> ...]"))
+            let extra = try run(["apply", "Sources/A.swift::f()::boundary::0", "Sources/A.swift"], in: directory)
+            #expect(extra.status == 64)
+            #expect(extra.output.contains("Unexpected argument 'Sources/A.swift'"))
+        }
+    }
+
     @discardableResult
     private func git(_ arguments: [String], in directory: URL) throws -> String {
         let result = try #require(runProcess("/usr/bin/git", ["-C", directory.path, "-c", "user.email=test@example.com", "-c", "user.name=Test",

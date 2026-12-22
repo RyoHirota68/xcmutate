@@ -117,6 +117,13 @@ inputs:
   artifact-name:
     description: "Name of the uploaded artifact with the reports. Empty: nothing is uploaded."
     default: mutation-report
+  warning-logs:
+    description: >-
+      true: the logs and screenshots that the report's warnings name (stateLeak, workerDropped and others) are copied
+      from the work directory into warning-logs/ of the report directory, so that the artifact holds them; at most
+      20 MB a file and 100 MB in all. They hold the output of the test runs, which GitHub does not mask in an
+      artifact as it masks tokens and other protected values in the job's log: on a public repository anyone can download them.
+    default: "false"
   annotations:
     description: "true: undetected mutants become warnings on their source lines."
     default: "true"
@@ -220,6 +227,7 @@ runs:
         INPUT_PACKAGE_CACHE: ${{ inputs.package-cache }}
         INPUT_REPORT_DIRECTORY: ${{ inputs.report-directory }}
         INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+        INPUT_WARNING_LOGS: ${{ inputs.warning-logs }}
         INPUT_PULL_REQUEST_COMMENT: ${{ inputs.pull-request-comment }}
       run: '"$GITHUB_ACTION_PATH/action/run.sh"'
 
@@ -245,4 +253,5 @@ runs:
       shell: bash
       env:
         EXIT_CODE: ${{ steps.run.outputs.exit-code }}
+        EXIT_REASON_FILE: ${{ steps.run.outputs.exit-reason-file }}
       run: '"$GITHUB_ACTION_PATH/action/result.sh"'

@@ -916,7 +916,7 @@ public final class RunSession {
         // file with a fixed name in the temporary directory). What is detected in such a run is not final.
         let sharedDestination = Set(destinations).count < destinations.count
         if sharedDestination {
-            let message = "\(destinations.count) workers run on one destination (\(config.xcode.destination)), so their test processes can disturb each other. " + (config.confirmKills == .none
+            let message = "\(destinations.count) workers run on one destination (\(config.xcode.runner == .swiftpm ? "swift test on this machine" : config.xcode.destination)), so their test processes can disturb each other. " + (config.confirmKills == .none
                 ? "With --confirm-kills none, a test that fails for that reason is reported as a detection."
                 : "Every mutant that is detected while they run side by side is run again alone at the end, and that run decides; --workers therefore saves time only on the mutants that survive.")
             progress(message)
@@ -1089,6 +1089,7 @@ public final class RunSession {
             }
         }
         resumedCount = executor.resumedCount
+        let warningsStart = warnings.count
         warnings += executor.warnings
         let warningsTaken = executor.warnings.count
         durations.mutantSeconds = executor.mutantSeconds
@@ -1159,6 +1160,10 @@ public final class RunSession {
                 interrupted = true
                 warnings.append(cutShort(" after the last mutant; all mutants were run, but the check for state left by earlier runs was not completed."))
             }
+            // Settling may add to a warning taken above (a stateLeak of the same mutant): those are taken again
+            if executor.warnings.count >= warningsTaken {
+                warnings.replaceSubrange(warningsStart..<(warningsStart + warningsTaken), with: executor.warnings.prefix(warningsTaken))
+            }
             warnings += executor.warnings.dropFirst(warningsTaken)
             let unsettledWorkers = executor.liveWorkers.sorted().filter { !settledWorkers.contains($0) }
             if !unsettledWorkers.isEmpty, !interrupted {
@@ -1175,7 +1180,7 @@ public final class RunSession {
                                                                                 log: finalLog, timeout: config.baselineTimeout)
                 durations.finalBaselineSeconds += finalOutcome.duration
                 let finalSummary = TestSummary.load(finalBundle)
-                let place = index == 0 ? "" : " on worker \(index + 1) (\(workers[index].xcode.options.destination))"
+                let place = index == 0 ? "" : " on worker \(index + 1) (\(workers[index].xcode.placeDescription))"
                 if InterruptState.isInterrupted {
                     interrupted = true
                     warnings.append(cutShort(" during the final baseline; all mutants were run, but the check for state left by earlier runs was not completed."))

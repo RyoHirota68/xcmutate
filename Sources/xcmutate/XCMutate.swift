@@ -138,10 +138,8 @@ func loadConfig(_ url: URL) throws -> MutatorConfig {
     }
 }
 
-struct CommonOptions: ParsableArguments {
-    @Option(help: "Only the mutants on lines changed since this git ref (for example origin/main). Uncommitted changes count.")
-    var since: String?
-
+/// The options that decide which mutants a file has: those of `show` and `apply`, which name one mutant by its key.
+struct MutationOptions: ParsableArguments {
     @Option(help: "Directory that file paths and stable keys are relative to, and where the config file is looked up (default: the git top-level directory of the current directory, as for run; the current directory outside git).")
     var root: String?
 
@@ -160,9 +158,6 @@ struct CommonOptions: ParsableArguments {
     @Option(help: "Config file (default: <root>/\(MutatorConfig.defaultName), or \(ConfigFile.jsonName) of versions up to 0.14). A path ending in .json is read as JSON, any other as YAML.")
     var config: String?
 
-    @Argument(help: "Swift files to look at. list: may be left out with --since (the changed files that run would mutate are taken).")
-    var files: [String] = []
-
     func generatorOptions() throws -> GeneratorOptions {
         let url = try configFile(given: config, root: rootURL, cwd: nil)
         return try loadConfig(url).generatorOptions(extraArid: arid, extraDisabled: disableOperator, maxSwitches: maxSwitchesPerExpression, extraEnabled: enableOperator)
@@ -178,6 +173,22 @@ struct CommonOptions: ParsableArguments {
         }
         return URL(fileURLWithPath: FileManager.default.currentDirectoryPath).standardizedFileURL
     }
+}
+
+/// The options of the commands that look at files: which files, and the options that decide their mutants.
+struct CommonOptions: ParsableArguments {
+    @Option(help: "Only the mutants on lines changed since this git ref (for example origin/main). Uncommitted changes count.")
+    var since: String?
+
+    @OptionGroup var mutation: MutationOptions
+
+    @Argument(help: "Swift files to look at. list: may be left out with --since (the changed files that run would mutate are taken).")
+    var files: [String] = []
+
+    var root: String? { mutation.root }
+    var config: String? { mutation.config }
+    var rootURL: URL { mutation.rootURL }
+    func generatorOptions() throws -> GeneratorOptions { try mutation.generatorOptions() }
 
     func relativePath(_ file: String) -> String {
         let path = Paths.canonical(URL(fileURLWithPath: file))
@@ -316,10 +327,7 @@ struct MutantLookup {
     var source: String
     var mutated: String
 
-    static func find(_ key: String, common: CommonOptions) throws -> MutantLookup {
-        guard common.since == nil, common.files.isEmpty else {
-            throw ValidationError("Give one stable key and no files or --since: the key names its file.")
-        }
+    static func find(_ key: String, common: MutationOptions) throws -> MutantLookup {
         guard let separator = key.range(of: "::"), !key[..<separator.lowerBound].isEmpty else {
             throw ValidationError("\(key) is not a stable key (`<file>::<declaration>::<operator>::<hash>`). Take the key from a report or from `\(ToolInfo.name) list --keys <file>`.")
         }
@@ -363,7 +371,7 @@ struct Show: ParsableCommand {
     @Argument(help: "Stable key of the mutant (from a report or `list --keys`).")
     var key: String
 
-    @OptionGroup var common: CommonOptions
+    @OptionGroup var common: MutationOptions
 
     func run() throws {
         let found = try MutantLookup.find(key, common: common)
@@ -390,7 +398,7 @@ struct Apply: ParsableCommand {
     @Argument(help: "Stable key of the mutant (from a report or `list --keys`).")
     var key: String
 
-    @OptionGroup var common: CommonOptions
+    @OptionGroup var common: MutationOptions
 
     func run() throws {
         let found = try MutantLookup.find(key, common: common)
@@ -1330,12 +1338,15 @@ struct Run: ParsableCommand {
                 for note in choice.notes { FileHandle.standardError.write(Data("\(ToolInfo.name): note: \(note)\n".utf8)) }
             } catch let error as WorkDirectoryInfo.AllInUse {
                 FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: [work-dir] \(error)\n".utf8))
+                RunProgress.exitReason = "stopped: [work-dir] \(error)"
                 throw ExitCode(ExitCodes.infrastructure)
             } catch let error as WorkDirectoryInfo.NothingToResume {
                 FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: [resume] \(error)\n".utf8))
+                RunProgress.exitReason = "stopped: [resume] \(error)"
                 throw ExitCode(ExitCodes.infrastructure)
             } catch let error as WorkDirectoryInfo.ResumeTargetInUse {
                 FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: [resume] \(error)\n".utf8))
+                RunProgress.exitReason = "stopped: [resume] \(error)"
                 throw ExitCode(ExitCodes.infrastructure)
             }
         }
@@ -1449,13 +1460,17 @@ struct Run: ParsableCommand {
         } catch RunError.interrupted {
             if InterruptState.timeLimitReached {
                 // Nothing to report: the time was up during the build or the baseline
-                FileHandle.standardError.write(Data("\(ToolInfo.name): the time limit (--time-limit \(timeLimit ?? "")) was reached before the first mutant was run; there is no report. The limit has to leave room for the build and the two runs of the tests without mutants.\n".utf8))
+                let message = "the time limit (--time-limit \(timeLimit ?? "")) was reached before the first mutant was run; there is no report. The limit has to leave room for the build and the two runs of the tests without mutants."
+                FileHandle.standardError.write(Data("\(ToolInfo.name): \(message)\n".utf8))
+                RunProgress.exitReason = message
                 throw ExitCode(ExitCodes.infrastructure)
             }
             FileHandle.standardError.write(Data("\(ToolInfo.name): \(RunError.interrupted)\n".utf8))
+            RunProgress.exitReason = "\(RunError.interrupted)"
             throw ExitCode(ExitCodes.interrupted)
         } catch let error as RunError {
             FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: \(error)\n".utf8))
+            RunProgress.exitReason = "stopped: \(error)"
             throw ExitCode(error.isBaselineFailure ? ExitCodes.baselineFailed : ExitCodes.infrastructure)
         }
 
@@ -1630,7 +1645,10 @@ extension Run {
         // Exit code
         // A run that --time-limit cut short ends like a run that finished: the limit is a budget, not a failure
         // A run cut short because the gate's result was decided ends with that result, like a run that finished
-        if runReport.interrupted, runReport.timeLimitReached != true, runReport.gateDecidedEarly != true { throw ExitCode(ExitCodes.interrupted) }
+        if runReport.interrupted, runReport.timeLimitReached != true, runReport.gateDecidedEarly != true {
+            RunProgress.exitReason = "the run was interrupted; the reports cover the mutants that finished"
+            throw ExitCode(ExitCodes.interrupted)
+        }
         // Files with undetected mutants that the earlier report did not examine. Two cases that must not be mixed up:
         // the file existed then and that run was limited to other files (not known to the baseline, not new), or it
         // did not exist then (new code: its gaps are new gaps). Which one is asked of git, at the commit of the
@@ -1665,7 +1683,10 @@ extension Run {
         for failure in failures {
             FileHandle.standardError.write(Data("\(ToolInfo.name): \(gate.isRequested ? "gate failed: " : "")\(failure.message)\n".utf8))
         }
-        if let first = failures.first { throw ExitCode(first.exitCode) }
+        if let first = failures.first {
+            RunProgress.exitReason = failures.filter { $0.exitCode == first.exitCode }.map(\.message).joined(separator: "\n")
+            throw ExitCode(first.exitCode)
+        }
     }
 }
 

@@ -222,7 +222,7 @@ Every line has `version` (currently 1), `event` and `time` (ISO 8601, UTC). With
 | `heartbeat` | Nothing has been printed for a minute; the same line goes to standard error (`build: still running after 3m00s (812 source files compiled so far)`) | `phase`, `seconds` (since the phase began), `hint` when something can be seen of its progress: the source files compiled so far, the tests that ended so far, the mutants that have a result, or how far a shared process is in its runs without mutants at the start |
 | `mutant` | A mutant has its result | `index` and `total` (as in `[3/33]`), `id`, `key`, `file`, `line`, `operator`, `status` (as in the JSON report), `seconds`, `how` (where the verdict came from, as in the line on standard error: `shared process 1`, `alone: …`, or empty), `remainingSeconds` and `remainingReliable` (the estimate of the time left; false when it is still partly a guess, printed as "roughly") |
 | `message` | Every line that the tool prints to standard error while it runs, warnings among them | `text` |
-| `runEnd` | The run is over, also when it stopped early | `exitCode` ([Gates and exit codes](#gates-and-exit-codes)); `message` for an error in the options (exit code 64) |
+| `runEnd` | The run is over, also when it stopped early | `exitCode` ([Gates and exit codes](#gates-and-exit-codes)); `message`, when the code is not 0: why (wrong options, the gates that failed, what made the report incomplete, why the run stopped) |
 
 A file that ends without `runEnd` belongs to a run that is still going, or to a process that was killed.
 

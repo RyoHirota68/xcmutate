@@ -33,6 +33,7 @@ mkdir -p "$REPORTS"
 for old in mutation.json mutation.md mutation.html mutation.sarif agent.json progress.jsonl comment.md comparison.json before.json; do
   if [[ -e "$REPORTS/$old" ]]; then rm -f "${REPORTS:?}/$old"; fi
 done
+if [[ -d "$REPORTS/warning-logs" ]]; then rm -rf "${REPORTS:?}/warning-logs"; fi
 arguments=(run)
 
 containers=0
@@ -152,6 +153,51 @@ if [[ -n "${INPUT_PACKAGE_CACHE:-}" && ! -d "$INPUT_PACKAGE_CACHE" && -d "${INPU
   cp -Rc "$INPUT_WORK_DIR/DerivedData/SourcePackages" "$INPUT_PACKAGE_CACHE" 2>/dev/null || cp -R "$INPUT_WORK_DIR/DerivedData/SourcePackages" "$INPUT_PACKAGE_CACHE" || true
 fi
 
+# The logs and screenshots that the warnings name are in the work directory, which is gone when the job ends: copied
+# into the report directory (warning-logs/, with their paths below the work directory), so that the artifact holds
+# them. At most 20 MB a file and 100 MB in all
+if [[ "${INPUT_WARNING_LOGS:-false}" != "true" ]]; then
+  if [[ -f "$REPORTS/mutation.json" && -n "${INPUT_WORK_DIR:-}" ]] && grep -qF "$INPUT_WORK_DIR/logs/" "$REPORTS/mutation.json"; then
+    echo "xcmutate: the warnings name logs in the work directory, which is gone when the job ends; the input warning-logs: true puts them into the artifact (read first what it says about the output of the tests)"
+  fi
+elif [[ -f "$REPORTS/mutation.json" && -n "${INPUT_WORK_DIR:-}" && -d "$INPUT_WORK_DIR" ]]; then
+  work="$(cd "$INPUT_WORK_DIR" && pwd -P)"
+  named="$(mktemp)"
+  if [[ ! -x /usr/bin/python3 && "$(uname -s)" == Linux ]]; then
+    swift - "$REPORTS/mutation.json" <<'SWIFT' >"$named" 2>/dev/null || true
+import Foundation
+let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments.last!))
+let report = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+for warning in report["warnings"] as? [[String: Any]] ?? [] { print(warning["message"] as? String ?? "") }
+SWIFT
+  else
+    /usr/bin/python3 - "$REPORTS/mutation.json" <<'PY' >"$named" 2>/dev/null || true
+import json, sys
+for warning in json.load(open(sys.argv[1], encoding="utf-8")).get("warnings", []):
+    print(warning.get("message", ""))
+PY
+  fi
+  total=0
+  copied=0
+  skipped=0
+  while IFS= read -r path; do
+    path="${path%.}"
+    for base in "$INPUT_WORK_DIR" "$work"; do
+      [[ "$path" == "$base"/* ]] || continue
+      relative="${path#"$base"/}"
+      [[ -f "$path" && "$relative" != *..* ]] || break
+      size=$(wc -c <"$path" | tr -d ' ')
+      if (( size > 20000000 || total + size > 100000000 )); then skipped=$((skipped + 1)); break; fi
+      mkdir -p "$REPORTS/warning-logs/$(dirname "$relative")"
+      cp "$path" "$REPORTS/warning-logs/$relative" && total=$((total + size)) && copied=$((copied + 1))
+      break
+    done
+  done < <(grep -oE '/[^ ,;:()"]+[.](log|png|txt)' "$named" | sort -u)
+  rm -f "$named"
+  if (( copied > 0 )); then echo "xcmutate: $copied files that the warnings name were copied to $REPORTS/warning-logs (paths below the work directory)"; fi
+  if (( skipped > 0 )); then echo "xcmutate: $skipped files that the warnings name were not copied (more than 20 MB, or 100 MB in all)"; fi
+fi
+
 if [[ -f "$REPORTS/mutation.md" && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then cat "$REPORTS/mutation.md" >>"$GITHUB_STEP_SUMMARY"; fi
 {
   echo "exit-code=$status"
@@ -180,6 +226,40 @@ print("score=" + ("" if score is None else f"{score:.4f}"))
 print("undetected=" + str(sum(1 for result in report.get("results", []) if result["status"] in ("Survived", "NotReached"))))
 PY
     fi
+  fi
+  # Why the run ended with its exit code, as the tool wrote it at the end of the progress file (earlier releases
+  # write it only for wrong options): for result.sh
+  progress="${XCMUTATE_COMPARISON_PROGRESS:-$REPORTS/progress.jsonl}"
+  reason_file="${RUNNER_TEMP:-$REPORTS}/xcmutate-exit-reason.txt"
+  rm -f "$reason_file"
+  if [[ "$status" != 0 && -f "$progress" ]]; then
+    if [[ ! -x /usr/bin/python3 && "$(uname -s)" == Linux ]]; then
+      swift - "$progress" "$reason_file" <<'SWIFT' >/dev/null 2>&1 || true
+import Foundation
+let arguments = CommandLine.arguments.suffix(2)
+let text = try String(contentsOfFile: arguments.first!, encoding: .utf8)
+var message = ""
+for line in text.split(separator: "\n") {
+    guard let event = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], event["event"] as? String == "runEnd" else { continue }
+    message = event["message"] as? String ?? ""
+}
+try message.write(toFile: arguments.last!, atomically: true, encoding: .utf8)
+SWIFT
+    else
+      /usr/bin/python3 - "$progress" "$reason_file" <<'PY' >/dev/null 2>&1 || true
+import json, sys
+message = ""
+for line in open(sys.argv[1], encoding="utf-8"):
+    try:
+        event = json.loads(line)
+    except ValueError:
+        continue
+    if event.get("event") == "runEnd":
+        message = event.get("message", "")
+open(sys.argv[2], "w", encoding="utf-8").write(message)
+PY
+    fi
+    if [[ -s "$reason_file" ]]; then echo "exit-reason-file=$reason_file"; fi
   fi
 } >>"$GITHUB_OUTPUT"
 exit 0
