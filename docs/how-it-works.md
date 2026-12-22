@@ -55,6 +55,8 @@ Design points, each of which answers a failure seen in practice:
 - One expression carries at most 12 switches by default.
 - The environment variable is read once per process; after that a switch costs an integer comparison. (With `--shared-process` the active mutant is read from a memory-mapped file at every evaluation instead; see below.)
 
+A macro target of a Swift package is instrumented like any other target, but the compiler runs its own build of it as a plugin when it expands macros, and that process does not see the switches' environment: every mutant is off in the expansions of the code under test. Only a test that calls the macro implementation in the test process (a macro-expansion test) runs a mutant there. The reports mark such files ([reports.md](reports.md#files-of-macro-targets)).
+
 To switch a mutant on for the tests, `run` puts `TEST_RUNNER_XCMUTATE_ACTIVE=<id>` into the environment of `xcodebuild`. `xcodebuild` strips the `TEST_RUNNER_` prefix and passes the variable to the test process, which for app-hosted unit tests is the host app on the simulator.
 
 ### Infection after the verdicts
