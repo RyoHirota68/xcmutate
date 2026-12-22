@@ -151,7 +151,8 @@ public struct RunDurations: Codable, Sendable {
         public var startupRunProcesses: Int
         /// Mutants run by themselves against all selected tests, other than rechecks: by reason, `launch` (a shared
         /// process found the switch evaluated before the tests started), `uneven` (evaluated unequally often in two runs),
-        /// `unnarrowed` (the tests that reach it are not known for certain), `selection` (no narrowing asked for).
+        /// `allSuites` (the suites of the tests that reach it are all the suites, so narrowing to them is the whole
+        /// selection), `unnarrowed` (the tests that reach it are not known for certain), `selection` (no narrowing asked for).
         public var wholeSelectionSeconds: Double
         public var wholeSelectionMutants: Int
         public var wholeSelectionReasons: [String: Int]
@@ -227,7 +228,7 @@ public struct RunDurations: Codable, Sendable {
             }
             // (Without narrowing, every mutant runs all tests: no reason to give)
             let reasons = wholeSelectionReasons.filter { $0.key != "selection" }.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { key, count -> String in
-                let words = ["launch": "evaluated before the tests", "uneven": "evaluated unequally often", "unnarrowed": "tests not known", "selection": "no narrowing"][key] ?? key
+                let words = ["launch": "evaluated before the tests", "uneven": "evaluated unequally often", "allSuites": "reached by every suite", "unnarrowed": "tests not known", "selection": "no narrowing"][key] ?? key
                 return "\(count) \(words)"
             }
             var parts: [(Double, String)] = [
@@ -552,6 +553,9 @@ public struct RunReport: Codable, Sendable {
         /// `reach`: the number of mutants run with narrowed tests, and the number run with everything because they could not be narrowed.
         public var narrowedMutants: Int?
         public var unnarrowedMutants: Int?
+        /// `reach`: of `unnarrowedMutants`, those that could not be narrowed because the suites of the tests that reach
+        /// them are all the suites of the selection (the tests that reach them are known: `coveredBy` in `results`).
+        public var allSuitesMutants: Int?
         /// `reach`: whether a mutant that survived its narrowed tests was run against the whole selection before it was
         /// reported (the default; false with `--no-recheck-survivors`).
         public var recheckSurvivors: Bool?

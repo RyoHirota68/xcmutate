@@ -100,6 +100,8 @@ final class MutantExecutor: @unchecked Sendable {
     private(set) var resumedCount = 0
     private(set) var narrowedCount = 0
     private(set) var unnarrowedCount = 0
+    /// Of `unnarrowedCount`: mutants whose reaching suites are all the suites of the selection.
+    private(set) var allSuitesCount = 0
     private(set) var executedCount = 0
     private(set) var mutantSeconds = 0.0
     private(set) var sharedKilled = 0
@@ -721,6 +723,14 @@ final class MutantExecutor: @unchecked Sendable {
         return (narrowed, BaselineEvidence(testCount: selection.testCount, passedTests: selection.testCount, skippedTests: 0), selection.onlyTesting)
     }
 
+    /// Why a mutant that no shared process sent back was run against the whole selection: `selection` (no narrowing
+    /// asked for), `allSuites` (its reaching suites are all suites) or `unnarrowed` (the tests that reach it are not
+    /// known for certain).
+    static func wholeSelectionReason(_ selector: ReachSelector?, _ id: Int) -> String {
+        guard let selector else { return "selection" }
+        return selector.narrowing(for: id) == .allSuites ? "allSuites" : "unnarrowed"
+    }
+
     /// An observation in the journal of the earlier run whose verdict is settled (a single RunnerError is run again).
     private func settled(_ mutant: Mutant) -> (observation: MutantObservation, attempts: Int)? {
         guard inputs.config.resume, let list = inputs.journal.observations[mutant.key], let last = list.last, last.id == mutant.id else { return nil }
@@ -759,7 +769,12 @@ final class MutantExecutor: @unchecked Sendable {
         result.sharedProcess = sharedProcess
         result.directLaunch = directLaunch
         if inputs.selector != nil, countSelection {
-            if selected == nil { unnarrowedCount += 1 } else { narrowedCount += 1 }
+            if selected == nil {
+                unnarrowedCount += 1
+                if inputs.selector?.narrowing(for: mutant.id) == .allSuites { allSuitesCount += 1 }
+            } else {
+                narrowedCount += 1
+            }
             result.selectedTests = selected
             result.coveredBy = inputs.selector?.reach.tests[mutant.id]
             // The verdict rests on the tests that reach the mutant alone: a pass that was not run against the others
@@ -2322,7 +2337,7 @@ final class MutantExecutor: @unchecked Sendable {
             } else if planned.selected == nil || ranFirst {
                 breakdown.wholeSelectionSeconds += outcome.duration
                 breakdown.wholeSelectionMutants += 1
-                let reason = sentBack[mutant.id] ?? (inputs.selector == nil ? "selection" : "unnarrowed")
+                let reason = sentBack[mutant.id] ?? Self.wholeSelectionReason(inputs.selector, mutant.id)
                 breakdown.wholeSelectionReasons[reason, default: 0] += 1
             } else {
                 breakdown.ownTestsSeconds += outcome.duration
