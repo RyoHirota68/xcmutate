@@ -584,7 +584,8 @@ enum ReportText {
     /// The rewrite in one line.
     static func change(_ m: Mutant) -> String {
         switch m.operator {
-        case .sideEffectRemoval, .closureStatementRemoval: "remove `\(oneLine(m.original))`"
+        case .sideEffectRemoval, .closureStatementRemoval:
+            m.replacement.isEmpty ? "remove `\(oneLine(m.original))`" : "replace `\(oneLine(m.original))` with `\(m.replacement)`"
         case .emptyBody: "empty the \(m.original)"
         case .switchCaseRemoval: "remove `\(oneLine(m.original))` (falls to default)"
         default: "`\(oneLine(m.original))` -> `\(oneLine(m.replacement))`"
@@ -1036,7 +1037,7 @@ public struct StrykerReport: Encodable {
             tests.formUnion(r.killedBy)
             add(m.file, MutantEntry(
                 id: m.key, mutatorName: m.operator.rawValue,
-                replacement: m.operator.removesStatement ? "" : m.mutatedExpression,
+                replacement: m.operator.removesStatement ? m.removedStatementReplacement : m.mutatedExpression,
                 description: ReportText.change(m),
                 location: Location(start: position(m.file, m.start), end: position(m.file, m.end)),
                 status: status, statusReason: reason, killedBy: r.killedBy.isEmpty ? nil : r.killedBy,

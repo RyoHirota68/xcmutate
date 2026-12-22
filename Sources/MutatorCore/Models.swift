@@ -269,6 +269,13 @@ public struct Mutant: Codable, Hashable, Sendable {
     /// Whether this is a statement-level mutant (statement removal, statement replacement, case removal).
     /// It is instrumented in a dedicated form rather than as a ternary expression switch. No other mutant can be stacked on the same range.
     public var isStatement: Bool { `operator`.removesStatement || `operator`.replacesStatement || `operator`.guardsCase }
+
+    /// For a mutant that removes a statement: the code that takes its place when the mutant is written as plain code.
+    /// `break` for the only statement of a `case` (a `case` must keep a statement), otherwise nothing. `empty-body`'s
+    /// `replacement` (`{}`) describes the body, not the text between its braces, so it leaves nothing.
+    public var removedStatementReplacement: String {
+        `operator` == .sideEffectRemoval || `operator` == .closureStatementRemoval ? replacement : ""
+    }
 }
 
 /// What a run is built for, as far as `#if os(…)`, `#if targetEnvironment(…)` and `#if canImport(UIKit / AppKit)` ask.

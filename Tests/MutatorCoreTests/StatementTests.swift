@@ -31,6 +31,50 @@ struct StatementTests {
         #expect(r.ignored.isEmpty)
     }
 
+    /// A `case` must keep a statement: the only one, removed, is written as `break` (what the switch of a run does when
+    /// it skips it), with the same stable key as before (the edit stays empty). Issue #170.
+    @Test func theOnlyStatementOfACaseIsWrittenAsBreak() throws {
+        let source = """
+        public final class Counter {
+            public var count = 0
+            public init() {}
+            public func bump() { count += 1 }
+            public func step(_ n: Int) -> Int {
+                while true {
+                    switch n {
+                    case 0:
+                        self.bump()
+                    case 1:
+                        bump(); bump()
+                    case 2:
+                        #if DEBUG
+                        bump()
+                        #endif
+                    case 3:
+                        if n > 0 { bump() }
+                    default:
+                        bump()
+                    }
+                    return n
+                }
+            }
+        }
+
+        """
+        let result = FileProcessor(options: GeneratorOptions(operators: [.sideEffectRemoval])).process(source: source, file: "Sources/P/P.swift", firstID: 0)
+        #expect(result.mutants.map { "\($0.start.line) \($0.replacement)" } == ["9 break", "11 ", "11 ", "14 ", "17 ", "19 break"])
+        let first = try #require(result.mutants.first)
+        #expect(first.key == "Sources/P/P.swift::Counter.step(_:)::side-effect-removal::ad88c00e8c5fd55e")
+        #expect(first.mutatedExpression.isEmpty)
+        let written = try #require(SingleMutation.apply(first, to: source))
+        #expect(written.contains("case 0:\n                break\n            case 1:"))
+        let last = try #require(result.mutants.last)
+        #expect(try #require(SingleMutation.apply(last, to: source)).contains("default:\n                break\n            }"))
+        // Two statements on one line: the first goes with its `;`, which alone would not compile
+        #expect(try #require(SingleMutation.apply(result.mutants[1], to: source)).contains("case 1:\n                 bump()\n"))
+        #expect(try #require(SingleMutation.apply(result.mutants[2], to: source)).contains("case 1:\n                bump(); \n"))
+    }
+
     @Test func embeddingWrapsStatementInIf() {
         let source = "func f(_ items: inout [Int], _ n: Int) {\n    items.append(n > 0 ? n : 0)\n}\n"
         let result = process(source)

@@ -1972,9 +1972,10 @@ struct Accept: ParsableCommand {
             for case let result as [String: Any] in results {
                 guard let m = result["mutant"] as? [String: Any], let key = m["key"] as? String,
                       let file = m["file"] as? String, let start = m["start"] as? [String: Any] else { continue }
-                let change = (m["operator"] as? String) == "side-effect-removal"
-                    ? "remove `\(m["original"] as? String ?? "")`"
-                    : "\(m["original"] as? String ?? "") -> \(m["replacement"] as? String ?? "")"
+                let original = m["original"] as? String ?? "", replacement = m["replacement"] as? String ?? ""
+                let removal = ["side-effect-removal", "closure-statement-removal"].contains(m["operator"] as? String ?? "")
+                let change = !removal ? "\(original) -> \(replacement)"
+                    : replacement.isEmpty ? "remove `\(original)`" : "replace `\(original)` with `\(replacement)`"
                 locations[key] = "\(file):\(start["line"] as? Int ?? 0):\(start["column"] as? Int ?? 0) \(change)"
                 statuses[key] = result["status"] as? String
             }

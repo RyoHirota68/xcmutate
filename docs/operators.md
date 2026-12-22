@@ -155,7 +155,7 @@ The same runs tried two wider forms. Calls that the project does not declare: 76
 - the closure contains a statement that the result-builder transform does not accept or that switches it off (`return`, `guard`, `while`, `repeat`, `defer`, `break`, `continue`), and has two or more statements; or
 - it is an argument of a call that is known to take a plain closure: `forEach`, `DispatchQueue.async` / `asyncAfter`, `addOperation`, `UIView.animate`, `performBatchUpdates`, `enumerateAttributes` and the like (a closure of one statement included, since these closures return nothing), or `Task`, `sync`, `withAnimation`, `performAndWait`, `addTask` (two or more statements only, because a single statement could be the closure's value).
 
-Everything else in a closure (`VStack { … }`, `map { transform($0) }`, a closure passed to your own function) is not a candidate. The rules below apply to both operators. Neither applies to:
+Everything else in a closure (`VStack { … }`, `map { transform($0) }`, a closure passed to your own function) is not a candidate. The rules below apply to both operators. When the statement is the only one of a `case` or `default`, which must keep a statement, `apply` writes `break` in its place and the reports say ``replace `…` with `break` `` instead of ``remove `…` ``: the run executes the same, a case that does nothing. Neither applies to:
 
 | Ignore reason | Statement |
 |---------------|-----------|

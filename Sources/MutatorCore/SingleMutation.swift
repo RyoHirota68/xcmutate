@@ -2,7 +2,8 @@
 /// and `xcmutate apply` writes.
 ///
 /// The rewrite replaces the mutant's `region` (UTF-8 bytes) with the code of its mutated branch: the
-/// `mutatedExpression` in parentheses for an expression, nothing for a removed statement, and the replacement statement
+/// `mutatedExpression` in parentheses for an expression, nothing for a removed statement and its `;` (`break` for the
+/// only statement of a `case`, which must keep one: its `replacement`), and the replacement statement
 /// or case for the operators that rewrite a statement or a `case`. The execution-oracle test checks that a program
 /// rewritten this way behaves as the embedded switch with the mutant on. The mutated code is on one line, as in the
 /// switch, so a mutant whose region spans several lines shortens the file.
@@ -15,8 +16,16 @@ public enum SingleMutation {
         let current = String(decoding: bytes[mutant.region.start..<mutant.region.end], as: UTF8.self)
         guard current == mutant.originalExpression else { return nil }
         let replacement = mutant.operator.replacesStatement || mutant.operator.guardsCase ? mutant.mutatedExpression
-            : mutant.isStatement ? "" : "(\(mutant.mutatedExpression))"
-        bytes.replaceSubrange(mutant.region.start..<mutant.region.end, with: Array(replacement.utf8))
+            : mutant.isStatement ? mutant.removedStatementReplacement : "(\(mutant.mutatedExpression))"
+        // A statement removed without a trailing `break` takes its `;` along: `a(); b()` without `a()` is `; b()`, which
+        // does not compile
+        var end = mutant.region.end
+        if replacement.isEmpty, mutant.operator == .sideEffectRemoval || mutant.operator == .closureStatementRemoval {
+            var next = end
+            while next < bytes.count, bytes[next] == UInt8(ascii: " ") || bytes[next] == UInt8(ascii: "\t") { next += 1 }
+            if next < bytes.count, bytes[next] == UInt8(ascii: ";") { end = next + 1 }
+        }
+        bytes.replaceSubrange(mutant.region.start..<end, with: Array(replacement.utf8))
         return String(decoding: bytes, as: UTF8.self)
     }
 
