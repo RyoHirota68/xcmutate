@@ -3,10 +3,13 @@ import XCTest
 @testable import StateLeak
 
 /// A test that cleans up at its end, and therefore not when it throws half-way: the run of the mutant in
-/// `Leak.parse` leaves the file behind, and the next run of the test fails on it (and removes it).
+/// `Leak.parse` leaves the file behind, and the next run of the test fails on it (and removes it). The file is in the
+/// folder that `XCMUTATE_REGRESSION_TMPDIR` names (scripts/verify-regressions.sh makes one for each of its runs), or else
+/// in the temporary folder.
 final class LeakTests: XCTestCase {
     func testParseWritesAuditLine() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-regression-state-leak.log")
+        let folder = ProcessInfo.processInfo.environment["XCMUTATE_REGRESSION_TMPDIR", default: NSTemporaryDirectory()]
+        let url = URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent("xcmutate-regression-state-leak.log")
         let line = Data("parsed\n".utf8)
         if let handle = try? FileHandle(forWritingTo: url) {
             handle.seekToEndOfFile()
