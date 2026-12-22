@@ -382,6 +382,16 @@ struct InitAndTimingTests {
         let inCopy = ProjectSetup.buildFailure(log: "/r/App/Generated.swift: error: Build input file cannot be found: '/r/App/Generated.swift'\n", logPath: "/w/build.log", facts: prepared)
         #expect(inCopy.contains("This build runs in a copy of the project after the --prepare command") && inCopy.contains("missing in the copy after the --prepare command. Make the command create it"))
         #expect(!inCopy.contains("in the checkout"))
+        // #185: --package with a workspace beside Package.swift: the build ran in a copy without it, and no command
+        // created anything there
+        var package = ProjectSetup.Facts(container: ("package", "."), scheme: "Pkg", destination: "platform=macOS", isSimulator: false)
+        package.removedBesidePackage = ["Pkg.xcworkspace"]
+        let withoutWorkspace = ProjectSetup.buildFailure(log: "/r/Sources/Generated.swift: error: Build input file cannot be found: '/r/Sources/Generated.swift'\n", logPath: "/w/build.log", facts: package)
+        #expect(withoutWorkspace.contains("This build runs in a copy of the project, without Pkg.xcworkspace beside Package.swift (xcodebuild would build those instead of the package), as the trials do"))
+        #expect(withoutWorkspace.contains("The file is missing in the copy, which leaves out what git ignores") && withoutWorkspace.contains("give init --prepare '<command>'"))
+        #expect(!withoutWorkspace.contains("in the checkout") && !withoutWorkspace.contains("after the --prepare command"))
+        package.prepare = "./generate.sh"
+        #expect(ProjectSetup.buildFailure(log: "", logPath: "/w/build.log", facts: package).contains("This build runs in a copy of the project after the --prepare command, without Pkg.xcworkspace beside Package.swift"))
         // #174: package macros that xcodebuild was not allowed to use: the option, given to init, which writes it into `run`
         let macros = ProjectSetup.buildFailure(log: Self.untrustedMacrosLog, logPath: "/w/build.log", facts: Self.facts())
         #expect(macros.contains("Macro “CasePathsMacros” from package “swift-case-paths” must be enabled before it can be used"))
@@ -429,6 +439,10 @@ struct InitAndTimingTests {
             // The checkout is as it was
             #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("App/Generated.swift").path))
             #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Copied.txt").path))
+            // Without a command, only the copy
+            let plainCopy = try ProjectSetup.preparedCopy(options, command: nil, directory: directory.appendingPathComponent("work-plain"))
+            #expect(FileManager.default.fileExists(atPath: plainCopy.rootInCopy.appendingPathComponent("App/A.swift").path))
+            #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("work-plain/discovery-prepare.log").path))
             // A root below the top of the repository: the command runs in the root inside the copy, as in the trials
             let ios = root.appendingPathComponent("App")
             let sub = ProjectSetup.Options(root: ios, configFile: ios.appendingPathComponent("xcmutate.yml"), executable: "x", cwd: ios)
@@ -621,6 +635,8 @@ struct InitAndTimingTests {
         stopped.stopped = "[build] x"
         #expect(ProjectSetup.timingLines(discovery: nil, prepare: 12, build: 95, buildInCopy: true, trials: [])
                 == ["copy and --prepare command for the discovery build: 12 s", "discovery build (build-for-testing in a copy, with --prepare): 95 s"])
+        #expect(ProjectSetup.timingLines(discovery: nil, prepare: 2, build: 30, buildInCopy: true, prepared: false, trials: [])
+                == ["copy for the discovery build: 2.0 s", "discovery build (build-for-testing in a copy): 30 s"])
         let lines = ProjectSetup.timingLines(discovery: 3.2, build: 95, trials: [("trial 1 (one process per mutant)", plain), ("trial 2 (--shared-process)", stopped), ("not run", ProjectSetup.Trial(exitCode: -1))])
         #expect(lines == [
             "finding the project, the scheme and the destination: 3.2 s",
@@ -909,5 +925,27 @@ struct InitAndTimingTests {
         do { let stalled = back.stalled(again, now: start.addingTimeInterval(61)); #expect(!stalled) }
         do { let stalled = back.stalled(again, now: start.addingTimeInterval(70)); #expect(!stalled) }
         do { let stalled = back.stalled(again, now: start.addingTimeInterval(71)); #expect(stalled) }
+    }
+
+    /// #185: xcodebuild builds a workspace or project in the package directory instead of the package; the copy of
+    /// --package is made without those at the top of the package directory, and only where there is a Package.swift.
+    @Test func theWorkspacesAndProjectsBesideAPackageAreRemovedFromTheCopy() throws {
+        try withTemporaryDirectory { directory in
+            let fm = FileManager.default
+            for path in ["Pkg.xcworkspace", "Example.xcodeproj", "Sources/Lib", "Example/App.xcodeproj"] {
+                try fm.createDirectory(at: directory.appendingPathComponent(path), withIntermediateDirectories: true)
+            }
+            try "x".write(to: directory.appendingPathComponent("Pkg.xcworkspace/contents.xcworkspacedata"), atomically: true, encoding: .utf8)
+            #expect(PackageContainers.beside(in: directory) == ["Example.xcodeproj", "Pkg.xcworkspace"])
+            // No Package.swift: nothing is removed
+            #expect(try PackageContainers.remove(in: directory) == [])
+            #expect(fm.fileExists(atPath: directory.appendingPathComponent("Pkg.xcworkspace").path))
+            try "// swift-tools-version:5.9\n".write(to: directory.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+            #expect(try PackageContainers.remove(in: directory) == ["Example.xcodeproj", "Pkg.xcworkspace"])
+            #expect(PackageContainers.beside(in: directory).isEmpty)
+            // Only the top of the package directory: a project further down is not one that xcodebuild picks up there
+            #expect(fm.fileExists(atPath: directory.appendingPathComponent("Example/App.xcodeproj").path))
+            #expect(fm.fileExists(atPath: directory.appendingPathComponent("Sources/Lib").path))
+        }
     }
 }

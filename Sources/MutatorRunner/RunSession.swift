@@ -528,6 +528,14 @@ public final class RunSession {
                 throw RunError.stage("prepare", "prepare command failed with status \(outcome.status)", log: log.path)
             }
         }
+        // --package: xcodebuild builds a workspace or project that it finds in the package directory instead of the
+        // package (it has no option that names a package), so those are removed from the copy, after the command
+        if config.xcode.runner == .xcodebuild, let directory = config.xcode.workingDirectory {
+            let removed = try PackageContainers.remove(in: URL(fileURLWithPath: directory))
+            if !removed.isEmpty {
+                progress("work copy: removed \(removed.joined(separator: ", ")) beside Package.swift in the copy, so that xcodebuild builds the package (--package)")
+            }
+        }
         durations.copySeconds = Date().timeIntervalSince(start)
         progress("work copy: \(copied) files at \(layout.sourceDirectory.path)")
 
