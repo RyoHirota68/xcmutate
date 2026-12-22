@@ -1001,9 +1001,15 @@ public enum ProjectSetup {
             let causes = (given.isEmpty ? [] : ["The values given to init (\(given.joined(separator: ", "))) may select no test (the run names above those it could tell)"])
                 + (swiftpm ? [] : ["the test plan or the scheme may leave every test out"]) + ["the targets hold no test"]
             let listed = causes.joined(separator: ", or ")
-            text += "\n  The trial ran no test\(facts.unitTargets.isEmpty ? "" : " of the unit-test targets (\(facts.unitTargets.joined(separator: ", ")))"). \(listed.prefix(1).uppercased() + listed.dropFirst()). Run init again when tests are left that run"
+            // How to see which tests there are: SwiftPM lists them; under xcodebuild the targets are those of the .xctestrun file
+            let listing = swiftpm ? "`swift test list` shows the tests that SwiftPM finds" : "`xcodebuild test -enumerate-tests`, with the scheme \(facts.scheme) and a destination, lists the tests that it would run"
+            text += "\n  The trial ran no test\(facts.unitTargets.isEmpty ? "" : " of the unit-test targets (\(facts.unitTargets.joined(separator: ", ")))"). \(listed.prefix(1).uppercased() + listed.dropFirst()). \(listing.prefix(1).uppercased() + listing.dropFirst()). Run init again when tests are left that run"
         case "baseline":
-            text += "\n  The tests must pass without mutants before mutants can be judged. Fix the failing tests, or leave them out with --skip-testing <target>/<class> (repeatable; init writes it into `run`), and run init again. A test that passes under `swift test` but fails here may read an environment variable such as CI: xcodebuild passes the variables of its environment to the tests only when they are prefixed with TEST_RUNNER_, and then without the prefix (TEST_RUNNER_CI=1 gives them CI=1)"
+            text += "\n  The tests must pass without mutants before mutants can be judged. Fix the failing tests, or leave them out with --skip-testing <target>/<class> (repeatable; init writes it into `run`), and run init again"
+            // `swift test` gives the tests its whole environment; only xcodebuild filters it
+            if !swiftpm {
+                text += ". A test that passes under `swift test` but fails here may read an environment variable such as CI: xcodebuild passes the variables of its environment to the tests only when they are prefixed with TEST_RUNNER_, and then without the prefix (TEST_RUNNER_CI=1 gives them CI=1)"
+            }
             if let simulator {
                 text += ". A test that passes on \(simulator) but fails here may depend on the state of that simulator (a login, stored data, a permission that simctl cannot give): the trials run on a new one"
             }

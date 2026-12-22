@@ -460,6 +460,14 @@ struct InitAndTimingTests {
         package.unitTargets = []
         let unnamed = "\(ProjectSetup.trialFailure(noTests, name: "trial 1 (one process per mutant)", facts: package, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "p.log"))"
         #expect(unnamed.contains("The trial ran no test. The targets hold no test") && !unnamed.contains("()"))
+        // How to list the tests, for each runner (#167)
+        #expect(unnamed.contains("`swift test list` shows the tests that SwiftPM finds") && !unnamed.contains("xcodebuild"))
+        #expect(unfiltered.contains("`xcodebuild test -enumerate-tests`, with the scheme App and a destination, lists the tests"))
+        // A failing baseline under swift test: no word on xcodebuild's environment, which swift test does not filter (#167)
+        var failing = ProjectSetup.Trial(exitCode: 6)
+        failing.stopped = "[baseline] tests fail with all mutants off (status 1)\n    LibTests.CartTests/testTotal"
+        let packageFailed = "\(ProjectSetup.trialFailure(failing, name: "trial 1 (one process per mutant)", facts: package, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "p.log"))"
+        #expect(packageFailed.contains("Fix the failing tests") && !packageFailed.contains("TEST_RUNNER_") && !packageFailed.contains("xcodebuild"))
         // No message from the run: the end of its output
         let other = "\(ProjectSetup.trialFailure(ProjectSetup.Trial(exitCode: 64), name: "trial 1 (one process per mutant)", facts: Self.facts(simulator: false), trialDestination: "platform=macOS", simulator: nil, output: "Error: Unknown option '--nope'\n", outputPath: "p.log"))"
         #expect(other.hasPrefix("[trial 1 (one process per mutant)] the trial run (scheme App, destination platform=macOS) stopped with exit code 64. The last lines of its output:\n    Error: Unknown option '--nope'"))
