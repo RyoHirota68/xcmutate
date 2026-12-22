@@ -25,12 +25,23 @@ import json
 import sys
 
 
+# Operators that remove a statement. After 0.21.0, the only statement of a `case` has the replacement `break` (the
+# statement that takes its place in the written code), where earlier versions had "": the same mutant
+REMOVALS = ("side-effect-removal", "closure-statement-removal")
+
+
+def replacement(mutant):
+    if mutant["operator"] in REMOVALS and mutant["replacement"] == "break":
+        return ""
+    return mutant["replacement"]
+
+
 def identity(mutant, by_position):
     if not by_position:
         return mutant["key"]
     return "{file}:{line}:{column} {operator} `{original}` -> `{replacement}`".format(
         file=mutant["file"], line=mutant["start"]["line"], column=mutant["start"]["column"], operator=mutant["operator"],
-        original=mutant["original"], replacement=mutant["replacement"])
+        original=mutant["original"], replacement=replacement(mutant))
 
 
 def outcome(status):

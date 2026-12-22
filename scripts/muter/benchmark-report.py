@@ -69,7 +69,9 @@ def xcmutate_mutants(report):
             "column": m["start"]["column"],
             "operator": m["operator"],
             "original": m["original"],
-            "replacement": m["replacement"],
+            # The only statement of a `case` has the replacement `break` (after 0.21.0); Muter's removal has ""
+            "replacement": "" if m["operator"] in ("side-effect-removal", "closure-statement-removal")
+            and m["replacement"] == "break" else m["replacement"],
             "status": r["status"],
             "rawStatus": r["status"],
         })
