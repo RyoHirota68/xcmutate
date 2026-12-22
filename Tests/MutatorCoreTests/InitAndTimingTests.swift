@@ -295,7 +295,28 @@ struct InitAndTimingTests {
         let inCopy = ProjectSetup.buildFailure(log: "/r/App/Generated.swift: error: Build input file cannot be found: '/r/App/Generated.swift'\n", logPath: "/w/build.log", facts: prepared)
         #expect(inCopy.contains("This build runs in a copy of the project after the --prepare command") && inCopy.contains("missing in the copy after the --prepare command. Make the command create it"))
         #expect(!inCopy.contains("in the checkout"))
+        // #174: package macros that xcodebuild was not allowed to use: the option, given to init, which writes it into `run`
+        let macros = ProjectSetup.buildFailure(log: Self.untrustedMacrosLog, logPath: "/w/build.log", facts: Self.facts())
+        #expect(macros.contains("Macro “CasePathsMacros” from package “swift-case-paths” must be enabled before it can be used"))
+        #expect(macros.contains("refuses the macros of Swift packages that have not been trusted") && macros.contains("trusts every macro"))
+        #expect(macros.contains("Give init --build-arg=-skipMacroValidation") && macros.contains("`run.buildArg`") && macros.hasSuffix("log: /w/build.log"))
+        // With the compiler's errors in the code that uses the macros (a plugin "not found"): the macros first, not a missing file
+        let withCompiler = ProjectSetup.buildFailure(log: Self.untrustedMacrosWithCompilerErrorsLog, logPath: "/w/build.log", facts: Self.facts())
+        #expect(withCompiler.contains("Give init --build-arg=-skipMacroValidation") && !withCompiler.contains("A file was not found"))
+        #expect(withCompiler.components(separatedBy: "\n")[1].contains("must be enabled before it can be used"))
     }
+
+    /// The lines of a build that stopped at untrusted package macros, as xcodebuild 26 prints them (#174).
+    static let untrustedMacrosLog = """
+        /w/SourcePackages/checkouts/swift-case-paths/Package@swift-6.1.swift:PACKAGE-TARGET:CasePathsMacros: error: Macro “CasePathsMacros” from package “swift-case-paths” must be enabled before it can be used
+        /w/SourcePackages/checkouts/swift-perception/Package.swift:PACKAGE-TARGET:PerceptionMacros: error: Macro “PerceptionMacros” from package “swift-perception” must be enabled before it can be used
+        ** TEST BUILD FAILED **
+
+        """
+
+    /// The same, with errors of the compiler in a file that uses one of the macros after more than five other errors.
+    static let untrustedMacrosWithCompilerErrorsLog = (1...6).map { "/w/App/Feature\($0).swift:3:2: error: external macro implementation type 'CasePathsMacros.CasePathableMacro' could not be found for macro 'CasePathable()'; plugin for module 'CasePathsMacros' not found\n" }.joined()
+        + untrustedMacrosLog
 
     /// #136: with --prepare, the discovery build builds a copy of the project after the command, as the trials do:
     /// a file that git ignores and that the command creates is there, the command gets the original directory, and the
