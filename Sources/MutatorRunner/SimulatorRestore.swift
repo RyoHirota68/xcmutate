@@ -147,7 +147,8 @@ final class SimulatorRestore: @unchecked Sendable {
             lock.lock()
             let expected = reference
             lock.unlock()
-            let differing = expected.keys.sorted().filter { expected[$0] != now[$0] }
+            // A value that could not be read says nothing about the state, so it never counts as unchanged
+            let differing = Set(expected.keys).union(now.keys).sorted().filter { expected[$0] != now[$0] || now[$0] == Self.unreadable }
             return differing.isEmpty ? nil : "what the copy does not cover differs from the snapshot: \(differing.joined(separator: ", "))"
         } catch {
             return "putting the copy back failed: \(error)"
@@ -198,7 +199,7 @@ final class SimulatorRestore: @unchecked Sendable {
             let file = device.appendingPathComponent(path)
             guard FileManager.default.fileExists(atPath: file.path) else { continue }
             // The first query that the database answers; the later ones are for a schema without what it needs
-            var value = "unreadable"
+            var value = Self.unreadable
             for query in queries {
                 guard let rows = try? Subprocess.capture(["/usr/bin/sqlite3", "-readonly", file.path, query], timeout: 30, ignoresInterrupt: true),
                       rows.status == 0 else { continue }
@@ -209,6 +210,9 @@ final class SimulatorRestore: @unchecked Sendable {
         }
         return print
     }
+
+    /// The value of a database that sqlite3 did not answer; `putBack` takes it as a difference.
+    static let unreadable = "unreadable"
 
     /// Calendar's records that a test can change. The items of subscribed calendars (EventKit's `.subscribed`
     /// source, store type 4) are left out: apps cannot write to them, and the system adds such a calendar of
