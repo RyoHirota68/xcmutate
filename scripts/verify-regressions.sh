@@ -57,13 +57,14 @@ run() {
   fi
 }
 
-# selected <fixture>: whether this invocation runs that fixture. A file that another fixture uses is removed only by an
-# invocation that runs that fixture: invocations for other fixtures may run at the same time (CI runs one per fixture)
-selected() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
-
-# A file that an interrupted earlier run of the fixture's tests may have left behind
-if selected StateLeak; then rm -f "${TMPDIR:-/tmp}/xcmutate-regression-state-leak.log"; fi
-if selected SharedState; then rm -f "${TMPDIR:-/tmp}/xcmutate-regression-shared.lock"; fi
+# The files that the tests of StateLeak, SharedState and LeftoverElsewhere leave or hold across test processes go to a
+# folder of this invocation's own, not to fixed names in the temporary folder: invocations at the same time (from two
+# clones or worktrees on one Mac) would otherwise meet in those files and fail. The tool hands TEST_RUNNER_<name> to
+# every test process as <name>, as xcodebuild does; the fixtures fall back to the temporary folder without it. A new
+# folder also leaves behind nothing of an interrupted earlier run.
+SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/xcmutate-regression.XXXXXX")" || { echo "mktemp failed"; exit 1; }
+trap 'rm -rf "$SCRATCH"' EXIT
+export TEST_RUNNER_XCMUTATE_REGRESSION_TMPDIR="$SCRATCH"
 
 # State left behind by one mutant's run must not kill the next mutant
 run StateLeak one-process-per-mutant StateLeak
@@ -110,9 +111,6 @@ EXPECTED=expected.json
 
 # What a mutant's run leaves behind is removed by another suite only: the suites of the next mutant fail by themselves
 # until every test has been run once.
-if selected LeftoverElsewhere; then
-  rm -f "${TMPDIR:-/tmp/}xcmutate-regression-leftover-elsewhere.marker" "${TMPDIR:-/tmp}/xcmutate-regression-leftover-elsewhere.marker"
-fi
 run LeftoverElsewhere one-process-per-mutant LeftoverElsewhere
 run LeftoverElsewhere reach LeftoverElsewhere --select-tests reach
 run LeftoverElsewhere reach-shared LeftoverElsewhere --select-tests reach --shared-process
