@@ -124,6 +124,7 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `package-cache` | A `SourcePackages` directory to seed the build with ([Caching](#caching)) | none |
 | `report-directory` | Where `mutation.json`, `mutation.md`, `mutation.html`, `mutation.sarif` (for [code scanning](#code-scanning-sarif)), `agent.json` (the report for coding agents, [agent-integration.md](agent-integration.md#3-the-agent-report)) and `progress.jsonl` (the progress of the run, [reports.md](reports.md#the-progress-file)) go; they are uploaded together | `mutation-report` |
 | `artifact-name` | Name of the uploaded artifact; empty for none | `mutation-report` |
+| `warning-logs` | `true`: the logs and screenshots that the warnings of the report name (`stateLeak`, `workerDropped` and others) are copied from the work directory, which is gone when the job ends, into `warning-logs/` of the report directory, with their paths below the work directory, so that the artifact holds them. At most 20 MB a file and 100 MB in all. They hold the output of the test runs, which GitHub does not mask in an artifact as it masks tokens and other protected values in the job's log; on a public repository anyone can download them. Without it, a run whose warnings name such files says so in the log of its step | `false` |
 | `annotations` | `true`: undetected mutants become warnings on their lines | `true` |
 | `pull-request-comment` | `true`: one comment on the pull request with the result, edited by later runs ([below](#a-comment-on-the-pull-request)). Needs `pull-requests: write` | `false` |
 | `token` | Token for downloading the release binary and for writing the comment | the workflow's token |
@@ -405,7 +406,7 @@ The example is a job for merge request pipelines (`rules: - if: $CI_PIPELINE_SOU
 | 64 | The options are wrong | Nothing |
 | 130 | Interrupted (the job was canceled) | Nothing |
 
-When several gates fail, the lowest of their codes is returned. A report is written for the codes 0, 3, 4, 5, 7 and 130.
+When several gates fail, the lowest of their codes is returned. A report is written for the codes 0, 3, 4, 5, 7 and 130. The action prints the tool's own reason (the `message` of `runEnd` in the progress file, [reports.md](reports.md#the-progress-file)) as error annotations after the line for the code: for 7, the kinds of mutants that were not run and the other things that were not examined.
 
 ### Keeping a run inside a time budget
 

@@ -180,6 +180,8 @@ final class MutantExecutor: @unchecked Sendable {
     private var ledgers: [Int: ControlLedger] = [0: ControlLedger()]
     /// Per worker: the mutant of the last run that did not pass (named when the tests then fail without mutants).
     private var lastNotPassed: [Int: Mutant] = [:]
+    /// How often `warnStateLeft` reported a failure (as a new warning or added to one).
+    private var stateLeakEvents = 0
     /// Per worker: the mutant whose run did not pass, when that was the last run on the destination (cleared by the
     /// next run that passes, with or without a mutant).
     private var justNotPassed: [Int: Mutant] = [:]
@@ -675,11 +677,11 @@ final class MutantExecutor: @unchecked Sendable {
             noteStanding(selected, true)
             return .aloneAfterCleaning
         }
-        let leaksBefore = locked { warnings.filter { $0.kind == "stateLeak" }.count }
+        let leaksBefore = locked { stateLeakEvents }
         guard ensureClean(worker, scope: .all) else { return nil }
         guard let second = run() else { return nil }
         if second.passed {
-            locked { if warnings.filter({ $0.kind == "stateLeak" }).count == leaksBefore, !first.failed.isEmpty || inputs.runner != nil { warnStateLeft(worker, failed: first.failed, log: first.log, removed: removed) } }
+            locked { if stateLeakEvents == leaksBefore, !first.failed.isEmpty || inputs.runner != nil { warnStateLeft(worker, failed: first.failed, log: first.log, removed: removed) } }
             noteStanding(selected, true)
             return .aloneAfterCleaning
         }
@@ -988,14 +990,14 @@ final class MutantExecutor: @unchecked Sendable {
         let session = inputs.session
         let log = session.logsDirectory.appendingPathComponent("worker-\(worker.index)-baseline.log")
         let bundle = session.resultsDirectory.appendingPathComponent("worker-\(worker.index)-baseline.xcresult")
-        progress("worker \(worker.index + 1): running the tests once without mutants on \(worker.xcode.options.destination)...")
+        progress("worker \(worker.index + 1): running the tests once without mutants on \(worker.xcode.placeDescription)...")
         guard let outcome = try? worker.xcode.testWithoutBuilding(xctestrun: inputs.xctestrun, environment: [:], resultBundle: bundle, log: log,
                                                                   timeout: inputs.baselineTimeout) else { return false }
         let summary = TestSummary.load(bundle)
         try? FileManager.default.removeItem(at: bundle)
         if InterruptState.isInterrupted { return false }
         guard outcome.status == 0, !outcome.timedOut, let summary, summary.failedTests == 0, summary.totalTestCount == inputs.evidence.testCount else {
-            let message = "worker \(worker.index + 1) (\(worker.xcode.options.destination)) was not used: the tests did not pass there without mutants, or \(summary?.totalTestCount ?? 0) tests ran instead of \(inputs.evidence.testCount). Log: \(log.path)"
+            let message = "worker \(worker.index + 1) (\(worker.xcode.placeDescription)) was not used: the tests did not pass there without mutants, or \(summary?.totalTestCount ?? 0) tests ran instead of \(inputs.evidence.testCount). Log: \(log.path)"
             progress(message)
             locked { warnings.append(RunWarning(kind: "workerDropped", message: message)) }
             return false
@@ -1394,8 +1396,21 @@ final class MutantExecutor: @unchecked Sendable {
     private func warnStateLeft(_ worker: Worker, failed: [String], log: String, removed: [String] = []) {
         let result = (failed: failed, log: log)
         let culprit = lastNotPassed[worker.index]
-        let place = workers.count > 1 ? " on worker \(worker.index + 1) (\(worker.xcode.options.destination))" : ""
+        let place = workers.count > 1 ? " on worker \(worker.index + 1) (\(worker.xcode.placeDescription))" : ""
         let tests = result.failed.isEmpty ? "no result" : result.failed.prefix(3).joined(separator: ", ")
+        // A mutant that a warning names already, whose run is the last one on this destination (its run was made
+        // again, as for a crash): that warning gets this failure too, rather than a second one like it. A failure after
+        // other runs is a warning of its own
+        stateLeakEvents += 1
+        if let culprit, justNotPassed[worker.index]?.key == culprit.key,
+           let index = warnings.lastIndex(where: { $0.kind == "stateLeak" && $0.key == culprit.key }) {
+            var again = " The tests failed once more without mutants after a run of this mutant\(place) (\(tests))."
+            if !removed.isEmpty { again += " Removed before the next run: \(WorkCopyLeftovers.describe(removed))." }
+            again += " Log: \(result.log)"
+            warnings[index].message += again
+            progress("state left behind, again:" + again)
+            return
+        }
         var message = "After the run of \(culprit.map { "mutant #\($0.id) (\($0.file):\($0.start.line), \($0.key))" } ?? "a mutant"), the tests failed once without mutants\(place) (\(tests)). That run left state behind (a file, UserDefaults, a database) that fails a test by itself. The tests were run again without mutants until they passed before the next mutant, so that this state is not counted as a detection; make the tests remove what they create, also when they fail."
         if !removed.isEmpty {
             message += " Files that had appeared in the work copy since the baseline were removed before the next run: \(WorkCopyLeftovers.describe(removed))."
@@ -1421,7 +1436,7 @@ final class MutantExecutor: @unchecked Sendable {
         if isSimulator {
             message += " What to check: whether a system dialog is on the simulator's screen (a permission request for the camera, notifications, the location or the like stops the tests whatever the mutant; grant it beforehand with `xcrun simctl privacy <UDID> grant <service> <bundle id>`), whether the simulator is still booted, and whether the tests pass there when run by hand."
         } else {
-            message += " What to check: whether the tests pass on this destination when run by hand, and what the logs say about the tests named above."
+            message += " What to check: whether the tests pass there when run by hand, and what the logs say about the tests named above."
         }
         return message
     }
@@ -1433,7 +1448,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// warning says it as a possibility, once per mutant; nothing is blamed and no verdict rests on it.
     private func warnPossibleStateLeft(_ worker: Worker, what: String, log: String) {
         guard inputs.runner == nil, let culprit = justNotPassed[worker.index], namedAsPossibleLeak.insert(culprit.id).inserted else { return }
-        let place = workers.count > 1 ? " on worker \(worker.index + 1) (\(worker.xcode.options.destination))" : ""
+        let place = workers.count > 1 ? " on worker \(worker.index + 1) (\(worker.xcode.placeDescription))" : ""
         let message = "Directly after the run of mutant #\(culprit.id) (\(culprit.file):\(culprit.start.line), \(culprit.key)), in which the tests did not pass, \(what) ended without a result\(place). The mutant's run may have left state behind that a new process does not clear: data of the app on disk (files, a database, settings), which a test of the next process then trips over. It may also be the destination (a host that had not gone down yet). The run was made again, so no verdict depends on it; if this warning comes often, make the tests set up and remove the data they use. Record: \(log.isEmpty ? "none" : log)"
         progress("possibly state left behind: " + message)
         warnings.append(RunWarning(kind: "possibleStateLeak", message: message, key: culprit.key))
@@ -1532,7 +1547,8 @@ final class MutantExecutor: @unchecked Sendable {
             droppedWorkers.insert(worker.index)
             liveWorkers.removeAll { $0 == worker.index }
             if parallelPhase { dropTimes[worker.index] = Date() }
-            let message = Self.droppedMessage(who: workers.count > 1 ? "Worker \(worker.index + 1)" : "The destination", destination: worker.xcode.options.destination,
+            let message = Self.droppedMessage(who: workers.count > 1 ? "Worker \(worker.index + 1)" : worker.xcode.options.runner == .swiftpm ? "This machine" : "The destination",
+                                              destination: worker.xcode.placeDescription,
                                               attempts: attempts, notPassed: notPassed, logs: logs, screenshot: picture,
                                               isSimulator: worker.xcode.options.destination.contains("Simulator") || picture != nil,
                                               leftovers: (removedBetween, still))

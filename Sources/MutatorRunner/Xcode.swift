@@ -56,6 +56,13 @@ struct Xcode {
     /// has one of its own, since SwiftPM locks its build directory while `swift test` runs; the build is made in
     /// `SwiftPM`, and the other workers test from clones of it (`cloneScratchPath(from:)`).
     var scratchName = "SwiftPM"
+
+    /// Where the tests run, as messages name it: the destination, or with `--runner swiftpm`, which does not use one,
+    /// `swift test` and the worker's build directory.
+    var placeDescription: String {
+        guard options.runner == .swiftpm else { return options.destination }
+        return scratchName == "SwiftPM" ? "swift test" : "swift test, build directory \(scratchName)"
+    }
     /// `--runner swiftpm`: SwiftPM's build directory (`--scratch-path`).
     var scratchPath: URL { derivedData.appendingPathComponent(scratchName) }
 
