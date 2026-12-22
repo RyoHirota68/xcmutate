@@ -41,7 +41,9 @@ scripts/checks-for-change.py            # what the branch changed since origin/m
 
 It prints three groups: what CI runs anyway, what to run, and what needs something outside this repository. It also
 names `Sources/` files that only the general row of the table matched: read the table in CONTRIBUTING.md for those,
-and add the checks of a narrower row when the change belongs to it. Never run fewer checks than it lists to save
+and add the checks of a narrower row when the change belongs to it. The long checks (fixture, Muter, self-mutation and
+the like) are listed only for files that can change a verdict or what a run does; a file whose diff changes only `//`
+comments and help or progress text gets none, and the script names it. Never run fewer checks than it lists to save
 time; if one cannot be run, the pull request says which and why.
 
 ## 4. Run the long checks on a GitHub runner
