@@ -187,7 +187,10 @@ public enum ProjectSetup {
     // MARK: Choosing
 
     /// The configuration for these facts and trials (a pure function: the choices and their reasons).
-    public static func recommend(facts: Facts, plain: Trial, fast: Trial?, fastOptions: [String]) -> Recommendation {
+    /// `reach`: trial 3, run for the estimate only when the faster modes are not written: one process per mutant with
+    /// `--select-tests reach`, as the profiles then run. Its verdicts decide nothing (trial 1, against all tests, is the
+    /// reference for trial 2).
+    public static func recommend(facts: Facts, plain: Trial, fast: Trial?, fastOptions: [String], reach: Trial? = nil) -> Recommendation {
         let swiftpm = facts.runner == .swiftpm
         var run: [String: Any] = swiftpm ? [facts.container.kind: facts.container.path, "runner": TestRunner.swiftpm.rawValue]
             : [facts.container.kind: facts.container.path, "scheme": facts.scheme, "destination": facts.fileDestination ?? facts.destination]
@@ -343,7 +346,19 @@ public enum ProjectSetup {
         run["_why"] = why
         for (key, text) in prWhy.sorted(by: { $0.key < $1.key }) where key != "_gateExamples" { reasons.append("pr.\(key): \(text)") }
         for (key, text) in nightlyWhy.sorted(by: { $0.key < $1.key }) { reasons.append("nightly.\(key): \(text)") }
-        let estimate = Self.estimate(plain: plain, fast: shared ? fast : nil, mutants: 50)
+        let estimate: String
+        if shared, let fast {
+            estimate = Self.estimate(plain: plain, fast: fast, mutants: 50, measuredWith: "the trial with \(fastOptions.joined(separator: " "))")
+        } else if let reach, completed(reach), reach.secondsPerMutant != nil {
+            estimate = Self.estimate(plain: reach, fast: nil, mutants: 50, measuredWith: "the trial with \(reachOptions.joined(separator: " ")), as the profiles run")
+        } else if facts.onLinux {
+            estimate = Self.estimate(plain: plain, fast: nil, mutants: 50, measuredWith: "the trial with --shared-process off, as the profiles run on Linux")
+        } else {
+            // Not measured as the profiles run: said, with the direction in which they differ
+            let why = reach.map { completed($0) ? "trial 3 with \(reachOptions.joined(separator: " ")) gave no time per mutant" : "trial 3 with \(reachOptions.joined(separator: " ")) did not complete (exit code \($0.exitCode))" }
+                ?? "there was no trial with --select-tests reach and one process per mutant"
+            estimate = Self.estimate(plain: plain, fast: nil, mutants: 50, measuredWith: "the trial with --shared-process off, every mutant against all tests, not as the profiles run: \(why); their selectTests: reach runs the suites that reached each mutant, which usually takes less")
+        }
         return Recommendation(run: run, profiles: ["pr": pr, "nightly": nightly], reasons: reasons, estimate: estimate)
     }
 
@@ -362,10 +377,20 @@ public enum ProjectSetup {
         return nil
     }
 
+    /// The options of trial 3: those of the profiles when the faster modes are not written.
+    static let reachOptions = ["--select-tests", "reach", "--shared-process", "off"]
+
+    /// Whether a trial ran to its report: exit code 0, or 3 (mutants survived), with a baseline that ran tests.
+    static func completed(_ trial: Trial) -> Bool {
+        (trial.exitCode == 0 || trial.exitCode == 3) && trial.testCount > 0
+    }
+
     /// What a run of `mutants` mutants would take after the build, from a trial: the time per mutant run, for the share
     /// of the sample's mutants that were run (the others are NotReached and cost nothing), plus what does not grow with
     /// the number of mutants (the baseline, the final baseline, the runs at the start of a shared process).
-    static func estimate(plain: Trial, fast: Trial?, mutants: Int) -> String {
+    /// `plain` is the trial of one process per mutant that the estimate comes from when `fast` is nil.
+    /// `measuredWith`: which trial it is, said in the text.
+    static func estimate(plain: Trial, fast: Trial?, mutants: Int, measuredWith: String) -> String {
         let trial = fast ?? plain
         guard let each = trial.secondsPerMutant else { return "no estimate: the trial gave no time per mutant" }
         let share = trial.mutants > 0 ? Double(trial.executed) / Double(trial.mutants) : 1
@@ -373,8 +398,8 @@ public enum ProjectSetup {
         let seconds = fixed + each * Double(mutants) * share
         let minutes = Int(seconds / 60 + 0.5)
         let span = seconds < 60 ? "under a minute" : "roughly \(minutes) minute\(minutes == 1 ? "" : "s")"
-        return String(format: "a pull request with %d mutants: %@ after the build (in the trial %d of %d mutants were run, %.1f s each; %.0f s do not depend on the number of mutants: the baseline, the final baseline%@)",
-                      mutants, span, trial.executed, trial.mutants, each, fixed, fast != nil ? ", the runs without mutants at the start of a shared process" : "")
+        return String(format: "a pull request with %d mutants: %@ after the build (measured in %@. In it %d of %d mutants were run, %.1f s each; %.0f s do not depend on the number of mutants: the baseline, the final baseline%@)",
+                      mutants, span, measuredWith, trial.executed, trial.mutants, each, fixed, fast != nil ? ", the runs without mutants at the start of a shared process" : "")
     }
 
     /// Where the nightly profile writes the impact map: never inside what git tracks (a map written there is a change of
@@ -1427,7 +1452,22 @@ public enum ProjectSetup {
                 say(fast.secondsPerMutant.map { String(format: "  %.1f s per mutant (without the runs without mutants at the start of shared processes, %.0f s)", $0, fast.startupSeconds) } ?? "  no time per mutant")
             }
 
-            let recommendation = recommend(facts: facts, plain: plain, fast: fast, fastOptions: fastOptions)
+            var recommendation = recommend(facts: facts, plain: plain, fast: fast, fastOptions: fastOptions)
+            // Without the faster modes the profiles run with --select-tests reach and one process per mutant, which
+            // neither trial measured: trial 3 measures it for the estimate. It decides nothing, so it does not stop init
+            if !onLinux, recommendation.run["sharedProcess"] as? Bool == false, plain.secondsPerMutant != nil {
+                say("trial 3, for the estimate only: the same mutants with \(reachOptions.joined(separator: " ")), as the profiles run...")
+                let reach = trial(options, facts: trialFacts, files: sample.files, extra: reachOptions, work: work, label: "reach")
+                trials.append(("trial 3 (\(reachOptions.joined(separator: " ")))", reach))
+                if !completed(reach) {
+                    let path = work.appendingPathComponent("reach.log").path
+                    keepTrialLogs = true
+                    say("  trial 3 did not complete (exit code \(reach.exitCode)), so the estimate is that of trial 1. \(reach.stopped.map { "The run said:\n    " + $0.replacingOccurrences(of: "\n", with: "\n    ") + "\n  " } ?? "")Its output: \(path) (kept until the next init)")
+                } else {
+                    say(reach.secondsPerMutant.map { String(format: "  %.1f s per mutant", $0) } ?? "  no time per mutant")
+                }
+                recommendation = recommend(facts: facts, plain: plain, fast: fast, fastOptions: fastOptions, reach: reach)
+            }
             for reason in recommendation.reasons { say("  " + reason) }
             sayTimings()
             say("estimate, not measured: \(recommendation.estimate)")
@@ -1474,7 +1514,7 @@ public enum ProjectSetup {
             // A full disk shows as a build that fails, a trial that does not complete or a file that cannot be written
             // The build's log is xcodebuild's; of the trials' logs only the lines that report errors are read
             let build = (try? String(contentsOf: work.appendingPathComponent("build.log"), encoding: .utf8)) ?? ""
-            let trials = ["plain.log", "fast.log"].compactMap { try? String(contentsOf: work.appendingPathComponent($0), encoding: .utf8) }
+            let trials = ["plain.log", "fast.log", "reach.log"].compactMap { try? String(contentsOf: work.appendingPathComponent($0), encoding: .utf8) }
             if let full = diskFull(error, logs: [build] + trials) { throw full }
             throw error
         }
