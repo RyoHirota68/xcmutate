@@ -801,8 +801,8 @@ public final class RunSession {
             throw RunError.stage("baseline", message + filterNote, log: baselineLog.path)
         }
         guard baselineOutcome.status == 0, !baselineOutcome.timedOut, let summary = baselineSummary, summary.failedTests == 0 else {
-            let failures = baselineSummary?.failures.prefix(5).map { "\($0.test): \($0.message)" }.joined(separator: "\n    ") ?? ""
-            throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)\(baselineOutcome.timedOut ? ", timed out" : ""))" + (failures.isEmpty ? "" : "\n    " + failures) + filterNote, log: baselineLog.path)
+            let failures = Self.failureLines(baselineSummary?.failures.prefix(5) ?? [])
+            throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)\(baselineOutcome.timedOut ? ", timed out" : ""))" + failures + filterNote, log: baselineLog.path)
         }
         // A run with 0 tests is not treated as "passed" (e.g. when --select-tests auto or the --only-testing arguments match no test)
         guard summary.totalTestCount > 0 else {
@@ -1618,6 +1618,17 @@ public final class RunSession {
     static func controlShareHint(controlSeconds: Double, mutantPhaseSeconds: Double, sharedProcess: Bool) -> String? {
         guard !sharedProcess, mutantPhaseSeconds > 0, controlSeconds / mutantPhaseSeconds >= 0.3 else { return nil }
         return String(format: "the runs without mutants took %.0f%% of the mutant phase: with one process per mutant, every run that does not pass is followed by one, so that state it left on the destination is not taken for a detection of the next mutant. With --shared-process these runs are made inside the test process (docs/speed.md).", controlSeconds / mutantPhaseSeconds * 100)
+    }
+
+    /// The failures of a stopped run's message, one line `    <test>: <message>` each. The further lines of a message
+    /// (an assertion that prints a diff or an expanded macro) get six spaces before them, so that only the run's own
+    /// lines start after exactly four: `init` tells a failure from a line of a message by that when it cuts a long one.
+    static func failureLines<S: Sequence>(_ failures: S) -> String where S.Element == TestSummary.Failure {
+        failures.map { failure in
+            let lines = failure.message.split(separator: "\n", omittingEmptySubsequences: false)
+            let message = ([lines.first.map(String.init) ?? ""] + lines.dropFirst().map { $0.isEmpty ? "" : "      " + $0 }).joined(separator: "\n")
+            return "\n    \(failure.test): \(message)"
+        }.joined()
     }
 
     static func formatDuration(_ seconds: Double) -> String {

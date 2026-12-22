@@ -474,6 +474,75 @@ struct InitAndTimingTests {
         #expect("\(ProjectSetup.Failure(phase: "discovery", "x"))" == "[discovery] x")
     }
 
+    /// A long message of a run that stopped (a baseline failure whose assertion prints a whole expanded macro, #181) is
+    /// cut around the lines that say what differed, not after its first 40 lines: the start of each failure, the lines
+    /// marked `+` / `−` with one line around them, the notes about options and the path of the log are kept, and each gap
+    /// says how many lines it left out.
+    @Test func aLongStoppedMessageKeepsTheDifferingLinesAndTheLog() throws {
+        let work = "/w/xcmutate-init-2"
+        // The failures as the run writes them: further lines of a message after six spaces. Lines of the messages that
+        // look like the run's own (`key: value`, a list of `dump()`) do not take the room of the differing lines
+        let context = (1...60).map { "  value\($0): \($0)" }
+        let expansion = (["failed - Expanded output (+) differed from expected output (−). Difference: …", "", "struct Expanded {"] + context
+            + ["  case .alert:", "−   return .alert(store.scope(\\.alert))", "+   return .alert(store._scope(\\.alert))", "  case .settings:"]
+            + context + ["}"]).joined(separator: "\n")
+        let snapshot = (["failed - Snapshot does not match reference."] + context + ["−Hello", "+World"] + context).joined(separator: "\n")
+        let dumped = (["XCTAssertEqual failed"] + (1...30).flatMap { ["- item \($0)", "  log: [\($0)]"] }).joined(separator: "\n")
+        let failures = RunSession.failureLines([
+            TestSummary.Failure(test: "MacroTests/testExpansion()", message: expansion),
+            TestSummary.Failure(test: "AppTests/`adds two numbers`()", message: dumped),
+            TestSummary.Failure(test: "testFree()", message: snapshot),
+            TestSummary.Failure(test: "AppTests (4242) encountered an error", message: "the host ended unexpectedly"),
+        ])
+        #expect(failures.hasPrefix("\n    MacroTests/testExpansion(): failed - Expanded output") && failures.contains("\n      struct Expanded {\n        value1: 1\n"))
+        #expect(failures.contains("\n      −Hello\n      +World\n") && failures.contains("Difference: …\n\n      struct"))
+        let output = ["xcmutate: running the tests without mutants...",
+                      "xcmutate: stopped: \(RunError.stage("baseline", "tests fail with all mutants off (status 65)" + failures + "\n    --only-testing MacroTests/Nope selected no test: no suite Nope of MacroTests ran in the baseline", log: "\(work)/work-plain/logs/baseline.log"))",
+                      "xcmutate: work directory \(work)/work-plain: 1.2 GB, kept for the next run"].joined(separator: "\n")
+        let message = try #require(ProjectSetup.stoppedMessage(inOutput: output))
+        let lines = message.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(lines.first == "[baseline] tests fail with all mutants off (status 65)")
+        #expect(lines.count < 60)
+        // The differing lines and the line around them, the start of each failure, the note and the log
+        for kept in ["    MacroTests/testExpansion(): failed - Expanded output (+) differed", "      struct Expanded {", "        case .alert:",
+                     "      −   return .alert(store.scope(", "      +   return .alert(store._scope(", "        case .settings:",
+                     "    AppTests/`adds two numbers`(): XCTAssertEqual failed", "    testFree(): failed - Snapshot", "      −Hello", "      +World",
+                     "    AppTests (4242) encountered an error", "    --only-testing MacroTests/Nope selected no test"] {
+            #expect(lines.contains { $0.hasPrefix(kept) }, "\(kept)")
+        }
+        #expect(message.hasSuffix("\n  log: \(work)/work-plain/logs/baseline.log"))
+        // Each gap is counted, and the counts add up to what the note says was left out
+        let gaps = lines.compactMap { line -> Int? in
+            guard line.hasPrefix("    … "), line.hasSuffix(" left out") else { return nil }
+            return Int(line.dropFirst(6).prefix { $0.isNumber })
+        }
+        #expect(gaps.count >= 2 && !lines.contains("        value30: 30") && !lines.contains("      - item 20") && !lines.contains("        log: [20]"))
+        #expect(lines.contains("    (\(gaps.reduce(0, +)) lines of the message left out: the output of the trial has all of them)"))
+        // The note comes last, before the path of the log
+        let note = try #require(lines.firstIndex { $0.hasPrefix("    (") })
+        #expect(lines[(note + 1)...].allSatisfy { $0.isEmpty || $0.hasPrefix("  log: ") })
+
+        // A message of many failures keeps the first ones, and still the log
+        let many = (1...70).map { "    AppTests.CartTests/test\($0): failed" }
+        let cut = try #require(ProjectSetup.stoppedMessage(inOutput: (["xcmutate: stopped: [baseline] tests fail with all mutants off (status 65)"] + many + ["  log: /w/b.log"]).joined(separator: "\n")))
+        #expect(cut.contains("test40: failed") && !cut.contains("test41: failed") && cut.contains("    … 30 lines left out") && cut.hasSuffix("  log: /w/b.log"))
+
+        // A failure without differing lines (a crash) shows its first lines, as many as there is room for
+        let crash = RunSession.failureLines([TestSummary.Failure(test: "AppTests/testCrash()", message: (["Crash: EXC_BAD_ACCESS"] + (1...200).map { "frame \($0)" }).joined(separator: "\n"))])
+        let crashCut = ProjectSetup.shortenedStoppedLines(crash.split(separator: "\n").map(String.init) + ["  log: /w/b.log"])
+        #expect(crashCut.contains("      frame 38") && !crashCut.contains("      frame 40") && crashCut.contains("    … 161 lines left out"))
+        // One failure with many differing lines leaves room for those of the next
+        let added = (["failed - Expanded output (+) differed"] + (1...100).map { "+ line \($0)" }).joined(separator: "\n")
+        let both = RunSession.failureLines([TestSummary.Failure(test: "MacroTests/testNew()", message: added),
+                                            TestSummary.Failure(test: "SnapshotTests/testText()", message: (["failed"] + context + ["−Hello", "+World"]).joined(separator: "\n"))])
+        let bothCut = ProjectSetup.shortenedStoppedLines(both.split(separator: "\n").map(String.init) + ["  log: /w/b.log"])
+        #expect(bothCut.contains("      −Hello") && bothCut.contains("      +World") && bothCut.contains("      + line 1") && bothCut.count < 50)
+
+        // A short message is kept whole
+        let short = ["    AppTests.CartTests/testTotal: failed"] + (1...38).map { "      line \($0)" } + ["  log: /w/b.log"]
+        #expect(ProjectSetup.shortenedStoppedLines(short) == short)
+    }
+
     /// The times printed are those measured: the discovery build apart from the builds of the trials in their copies,
     /// and each part of a trial from its report; the estimate for a pull request is printed apart from them.
     @Test func theMeasuredTimesSeparateTheDiscoveryBuildFromTheTrials() {
