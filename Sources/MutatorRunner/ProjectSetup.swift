@@ -377,8 +377,9 @@ public enum ProjectSetup {
                       mutants, span, trial.executed, trial.mutants, each, fixed, fast != nil ? ", the runs without mutants at the start of a shared process" : "")
     }
 
-    /// Where the nightly profile writes the impact map: never inside what git tracks (a map written there makes the
-    /// working tree dirty, and the next map is then filed under a commit that does not hold it), and not in a work
+    /// Where the nightly profile writes the impact map: never inside what git tracks (a map written there is a change of
+    /// the working tree for the runs that read it: `--select-tests impact` takes it for a changed file that is not Swift
+    /// and runs every test, and other runs count it as an uncommitted change), and not in a work
     /// directory (`clean` removes those). In `.build` when git ignores it; else beside the default work directories,
     /// named after the repository and a hash of its path (two checkouts of the same name do not share a map).
     static func impactMapPath(root: URL, ignoredByGit: (String) -> Bool) -> (path: String, why: String) {

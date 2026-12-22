@@ -1415,6 +1415,8 @@ struct Run: ParsableCommand {
         let acceptedURL = accepted.map { URL(fileURLWithPath: $0, relativeTo: cwd) } ?? rootURL.appendingPathComponent(AcceptedFile.defaultName)
         config.accepted = try AcceptedFile.load(acceptedURL)
         config.copyRoot = layout.copyRoot
+        config.configFile = configURL
+        config.progressFile = reports.progressFile.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL }
         config.resume = resume
         config.giveUpUnfinished = workChoice?.ownUnfinishedElsewhere ?? []
         config.settings = RunProfile.settings(of: profileExpansion)

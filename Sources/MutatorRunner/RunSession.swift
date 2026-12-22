@@ -15,6 +15,11 @@ public struct RunConfiguration: Sendable {
     /// Shell command run in the work copy before the build (XcodeGen, etc.).
     public var prepareCommand: String?
     public var workDirectory: URL
+    /// The config file that the run read (`--config`, or the one at the root), whether or not it exists. Its changes do
+    /// not make the working tree dirty (`RunSession.commit(of:ignoring:)`).
+    public var configFile: URL?
+    /// `--progress-file`, which the run writes from its start. Its changes do not make the working tree dirty either.
+    public var progressFile: URL?
     public var timeoutFactor: Double
     public var timeoutConstant: Double
     public var baselineTimeout: Double
@@ -418,7 +423,7 @@ public final class RunSession {
         var pending: [String] = []
         var resumedCount = 0
         var reuseSummary: RunReport.ReuseSummary?
-        let commit = Self.commit(of: config.root)
+        let commit = Self.commit(of: config.root, ignoring: ownPaths, configFiles: configPaths)?.commit
 
         // What the run after the verdicts learned about infection; nil until it passed (or with --no-record-infection)
         var infection: InfectionRecord?
@@ -825,13 +830,13 @@ public final class RunSession {
             let made = ReachSelector(reach: reach, suites: TestSuiteInfo.load(baselineBundle) ?? [], totalTestCount: summary.totalTestCount)
             selector = made
             if let mapURL = config.writeImpactMap {
-                if made.usable, let commit = Self.commit(of: config.root) {
+                if made.usable, let (commit, changes) = Self.commit(of: config.root, ignoring: ownPaths, configFiles: configPaths) {
                     let map = ImpactMap.make(reach: reach, suites: made.suites, mutants: active, commit: commit.sha, dirty: commit.dirty)
                     do {
                         try FileManager.default.createDirectory(at: mapURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try JSONEncoder.sortedPretty.encode(map).write(to: mapURL)
                         progress("impact map written: \(mapURL.path) (\(map.files.count) files, \(map.suites.count) suites, commit \(commit.sha.prefix(10))\(commit.dirty ? ", with uncommitted changes" : ""))")
-                        if commit.dirty { warnings.append(RunWarning(kind: "impactMapDirty", message: "The impact map was written from a working tree with uncommitted changes; it is filed under commit \(commit.sha.prefix(10)), which does not hold them.")) }
+                        if commit.dirty { warnings.append(RunWarning(kind: "impactMapDirty", message: "The impact map was written from a working tree with uncommitted changes (\(Self.listed(changes))); it is filed under commit \(commit.sha.prefix(10)), which does not hold them.")) }
                     } catch {
                         warnings.append(RunWarning(kind: "impactMapNotWritten", message: "The impact map could not be written to \(mapURL.path): \(error)"))
                     }
@@ -1396,12 +1401,81 @@ public final class RunSession {
         }
     }
 
-    /// The HEAD of the target repository and whether there are uncommitted changes.
-    static func commit(of root: URL) -> RunReport.Commit? {
-        guard let head = try? Subprocess.capture(["git", "-C", root.path, "rev-parse", "HEAD"], timeout: 60), head.status == 0,
-              let status = try? Subprocess.capture(["git", "-C", root.path, "status", "--porcelain"], timeout: 120), status.status == 0 else { return nil }
-        return RunReport.Commit(sha: head.output.trimmingCharacters(in: .whitespacesAndNewlines),
-                                dirty: !status.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    /// The HEAD of the target repository and whether there are uncommitted changes, with the paths of the changes that
+    /// count (relative to the top of the repository, as `git status` lists them: an untracked directory is one path, a
+    /// rename is `old -> new`). Changes to `configFiles` and under `ignoring` do not count (absolute paths; paths outside
+    /// the repository are left aside): the run reads its config file as its options, which the report records, and
+    /// `ignoring` is what the run writes (its work directory and output). Whether a config file has uncommitted changes is
+    /// recorded apart (`configChanged`): a checkout of the commit does not have them. Every other change counts, also
+    /// one to a file that does not look like part of the build (a Markdown file can be a resource that a test reads).
+    /// `environment`: added to git's (for the tests).
+    static func commit(of root: URL, ignoring: [String] = [], configFiles: [String] = [],
+                       environment: [String: String] = [:]) -> (commit: RunReport.Commit, changes: [String])? {
+        func git(_ arguments: [String], timeout: TimeInterval) -> String? {
+            // Pathspec magic (`:/`, `:(exclude)`) is read also when GIT_LITERAL_PATHSPECS is set in the environment;
+            // paths that are not ASCII are quoted (the output is read as UTF-8). Standard output alone: a warning of git
+            // on standard error is not a path
+            let command = ["/bin/sh", "-c", "exec \"$@\" 2>/dev/null", "sh", "git", "--no-literal-pathspecs", "-c", "core.quotepath=true",
+                           "-C", root.path] + arguments
+            guard let result = try? Subprocess.capture(command, environment: environment, timeout: timeout), result.status == 0 else { return nil }
+            return result.output
+        }
+        guard let head = git(["rev-parse", "HEAD"], timeout: 60),
+              let top = git(["rev-parse", "--show-toplevel"], timeout: 60)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        else { return nil }
+        let topURL = URL(fileURLWithPath: top)
+        let configs = pathsInside(top: topURL, configFiles)
+        let excluded = Set(configs + pathsInside(top: topURL, ignoring)).sorted().map { ":(top,exclude,literal)" + $0 }
+        guard let status = git(["status", "--porcelain", "--", ":/"] + excluded, timeout: 120) else { return nil }
+        var configChanged: Bool?
+        if !configs.isEmpty {
+            guard let configStatus = git(["status", "--porcelain", "--"] + configs.map { ":(top,literal)" + $0 }, timeout: 120) else { return nil }
+            if !changedPaths(porcelain: configStatus).isEmpty { configChanged = true }
+        }
+        let changes = changedPaths(porcelain: status)
+        return (RunReport.Commit(sha: head.trimmingCharacters(in: .whitespacesAndNewlines), dirty: !changes.isEmpty, configChanged: configChanged), changes)
+    }
+
+    /// The paths of `paths` (absolute) that are inside the repository whose top is `top`, relative to it. A path is
+    /// taken with its directory's symbolic links resolved (as git lists a symbolic link: by its own path) and with all
+    /// of them resolved (the file it points to).
+    static func pathsInside(top: URL, _ paths: [String]) -> [String] {
+        let topPath = CanonicalPath.of(top)
+        var inside: Set<String> = []
+        for path in paths {
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            guard url.path != "/" else { continue }
+            for form in [CanonicalPath.of(url.deletingLastPathComponent()) + "/" + url.lastPathComponent, CanonicalPath.of(url)]
+            where form.hasPrefix(topPath + "/") {
+                inside.insert(String(form.dropFirst(topPath.count + 1)))
+            }
+        }
+        return inside.sorted()
+    }
+
+    /// The paths of the lines of `git status --porcelain` (`commit(of:ignoring:configFiles:)`). A line that is not an
+    /// entry counts as one, to be safe.
+    static func changedPaths(porcelain: String) -> [String] {
+        porcelain.split(whereSeparator: \.isNewline).map { $0.count > 3 ? String($0.dropFirst(3)) : String($0) }
+    }
+
+    /// Up to three paths, and how many more there are.
+    static func listed(_ paths: [String]) -> String {
+        let shown = paths.prefix(3).joined(separator: ", ")
+        return paths.count > 3 ? "\(shown) and \(paths.count - 3) more" : shown
+    }
+
+    /// The config files of `commit(of:ignoring:configFiles:)`: the one that the run read, and the files of the config
+    /// file's names at the root (also the `xcmutate.config.json` that `init` removes when it writes `xcmutate.yml`).
+    var configPaths: [String] {
+        [config.configFile?.path].compactMap { $0 }
+            + [ConfigFile.yamlName, ConfigFile.yamlAlternativeName, ConfigFile.jsonName].map { config.root.appendingPathComponent($0).path }
+    }
+
+    /// The files that the run writes, whose changes do not make the working tree dirty (`commit(of:ignoring:configFiles:)`):
+    /// the work directory, the reports, `--progress-file`, `--history` and `--write-impact-map`.
+    var ownPaths: [String] {
+        [config.workDirectory.path, config.writeImpactMap?.path, config.progressFile?.path].compactMap { $0 } + config.fingerprintIgnoredPaths.sorted()
     }
 
     /// What the baseline shows of `--only-testing` and `--skip-testing` values that match no test (`TestFilterCheck`).

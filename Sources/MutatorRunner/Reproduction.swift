@@ -178,7 +178,7 @@ enum ReproductionText {
         case let .some(directory): place = "From the directory `\(directory)` of a checkout"
         case .none: place = "From the directory the run was started in, in a checkout"
         }
-        let commit = report.commit.map { " of the tested commit `\($0.sha.prefix(10))`\($0.dirty ? " (the run also had uncommitted changes)" : "")" } ?? " of the tested code"
+        let commit = report.commit.map { " of the tested commit `\($0.sha.prefix(10))`\($0.dirty ? " (the run also had uncommitted changes)" : $0.configChanged == true ? " (the run also read a config file with uncommitted changes, which the commit does not have)" : "")" } ?? " of the tested code"
         return "\(place)\(commit). A `pull_request` workflow tests GitHub's merge of the branch into its base; on the branch itself a key still matches while the code of its declaration is the same."
     }
 }

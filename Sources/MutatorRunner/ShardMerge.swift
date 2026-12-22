@@ -103,6 +103,7 @@ public enum ShardMerge {
         merged.startedAt = ordered.map(\.startedAt).min() ?? first.report.startedAt
         merged.finishedAt = ordered.map(\.finishedAt).max() ?? first.report.finishedAt
         if ordered.contains(where: { $0.commit?.dirty == true }) { merged.commit?.dirty = true }
+        if ordered.contains(where: { $0.commit?.configChanged == true }) { merged.commit?.configChanged = true }
         // A shard of a version that left the bodies of @inlinable declarations out does not have their mutants
         merged.inlinableBodies = ordered.allSatisfy { $0.inlinableBodies == true } ? true : nil
         merged.interrupted = ordered.contains { $0.interrupted }
