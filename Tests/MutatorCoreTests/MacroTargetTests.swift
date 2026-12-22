@@ -33,6 +33,12 @@ struct MacroTargetTests {
         ])
         // Not a macro target: a member named `macro` of something else, a name that is not a literal
         #expect(PackageManifest.macroTargets(inManifest: "let a = Foo.macro(name: \"X\"); let b = .macro(name: n)").isEmpty)
+        // `sources:` and `exclude:`; left out when one of them is not made of literals
+        #expect(PackageManifest.macroTargets(inManifest: """
+            .macro(name: "M", path: "Sources", sources: ["Macros", "Shared/Names.swift"], exclude: ["Macros/Old"])
+            .macro(name: "N", sources: names)
+            .macro(name: "O", exclude: ["a", other])
+            """) == [PackageManifest.MacroTarget(name: "M", path: "Sources", sources: ["Macros", "Shared/Names.swift"], exclude: ["Macros/Old"])])
     }
 
     @Test func filesAreMatchedToTheNearestPackage() throws {
@@ -63,6 +69,13 @@ struct MacroTargetTests {
                 "Packages/Kit/Plugins/Other/Other.swift": "OtherMacros",
                 "Packages/Kit/Source/OldMacros/Old.swift": "OldMacros",
             ])
+            // Another target in the same directory, told apart by `sources:`
+            try write("Shared/Package.swift", """
+                .macro(name: "M", path: "Sources", sources: ["Macros"], exclude: ["Macros/Old"])
+                .target(name: "Lib", path: "Sources", sources: ["Lib"])
+                """)
+            #expect(MacroTargets.locate(files: ["Shared/Sources/Macros/M.swift", "Shared/Sources/Macros/Old/O.swift", "Shared/Sources/Lib/L.swift", "Shared/Sources/MacrosX/X.swift"], root: root)
+                    == ["Shared/Sources/Macros/M.swift": "M"])
             // A package at the root
             try write("Package.swift", ".macro(name: \"RootMacros\")")
             #expect(MacroTargets.locate(files: ["Sources/RootMacros/M.swift", "Sources/Root/R.swift"], root: root) == ["Sources/RootMacros/M.swift": "RootMacros"])
@@ -89,6 +102,7 @@ struct MacroTargetTests {
         #expect(text.contains("Sources/Kit/Kit.swift (detected 0, survived 1, not reached 0)\n"))
         #expect(text.contains("    " + MacroTargets.nextStep(.survived)))
         #expect(text.contains("    " + MacroTargets.nextStep(.notReached)))
+        #expect(MacroTargets.nextStep(.notReached).contains("usually only on the host platform"))
         #expect(text.contains("[macroTarget] 3 mutants are in files of macro targets"))
 
         let markdown = MarkdownReport.render(report)

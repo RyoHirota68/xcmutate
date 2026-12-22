@@ -14,7 +14,7 @@ public enum MacroTargets {
     public static func locate(files: [String], root: URL) -> [String: String] {
         let fm = FileManager.default
         var packageOf: [String: String?] = [:]
-        var targetsOf: [String: [(directory: String, name: String)]] = [:]
+        var targetsOf: [String: [Target]] = [:]
 
         /// The directory (relative to `root`, "" for the root) of the package that holds `directory`.
         func package(containing directory: String) -> String? {
@@ -31,20 +31,22 @@ public enum MacroTargets {
             return found
         }
 
-        func targets(of packageDirectory: String) -> [(directory: String, name: String)] {
+        func targets(of packageDirectory: String) -> [Target] {
             if let known = targetsOf[packageDirectory] { return known }
             let url = root.appendingPathComponent(packageDirectory)
             let manifests = ((try? fm.contentsOfDirectory(atPath: url.path)) ?? [])
                 .filter { $0 == "Package.swift" || ($0.hasPrefix("Package@swift-") && $0.hasSuffix(".swift")) }
                 .sorted()
-            var result: [(directory: String, name: String)] = []
+            var result: [Target] = []
             for manifest in manifests {
                 guard let source = try? String(contentsOf: url.appendingPathComponent(manifest), encoding: .utf8) else { continue }
                 for target in PackageManifest.macroTargets(inManifest: source) {
                     let directories = target.path.map { [$0] } ?? PackageManifest.defaultSourceDirectories.map { "\($0)/\(target.name)" }
                     for directory in directories {
                         let joined = normalized(packageDirectory.isEmpty ? directory : packageDirectory + "/" + directory)
-                        if !joined.isEmpty, !result.contains(where: { $0.directory == joined }) { result.append((joined, target.name)) }
+                        guard !result.contains(where: { $0.directory == joined }) else { continue }
+                        func under(_ paths: [String]) -> [String] { paths.map { normalized(joined + "/" + $0) } }
+                        result.append(Target(name: target.name, directory: joined, sources: target.sources.map(under), exclude: under(target.exclude)))
                     }
                 }
             }
@@ -55,11 +57,25 @@ public enum MacroTargets {
         var found: [String: String] = [:]
         for file in files {
             guard let packageDirectory = package(containing: parent(of: file)) else { continue }
-            if let target = targets(of: packageDirectory).first(where: { file.hasPrefix($0.directory + "/") }) {
+            if let target = targets(of: packageDirectory).first(where: { $0.holds(file) }) {
                 found[file] = target.name
             }
         }
         return found
+    }
+
+    /// A macro target with its paths relative to the root.
+    struct Target {
+        var name: String
+        var directory: String
+        /// `sources:`: only these files and directories; nil: everything in `directory`.
+        var sources: [String]?
+        var exclude: [String]
+
+        func holds(_ file: String) -> Bool {
+            func within(_ path: String) -> Bool { path.isEmpty || file == path || file.hasPrefix(path + "/") }
+            return within(directory) && (sources?.contains(where: within) ?? true) && !exclude.contains(where: within)
+        }
     }
 
     static func parent(of path: String) -> String {
@@ -81,7 +97,7 @@ public enum MacroTargets {
         guard mutantCount > 0, !files.isEmpty else { return nil }
         let byTarget = Dictionary(grouping: files.keys.sorted(), by: { files[$0]! })
         let list = byTarget.keys.sorted().map { "\($0): \(byTarget[$0]!.joined(separator: ", "))" }.joined(separator: "; ")
-        return RunWarning(kind: "macroTarget", message: "\(mutantCount) mutant\(mutantCount == 1 ? " is" : "s are") in files of macro targets (\(list)). The compiler expands the macros of the code under test with a build of these targets in which every mutant is off, so a mutant there takes effect only in tests that run the macro implementation in the test process (macro-expansion tests such as assertMacro or assertMacroExpansion). Their verdicts say whether those tests detect the change, not whether the tests of the code that uses the macros would; and a change whose expansion would not compile is not reported as CompileError. See docs/limitations.md.")
+        return RunWarning(kind: "macroTarget", message: "\(mutantCount) mutant\(mutantCount == 1 ? " is" : "s are") in files of macro targets (\(list)). The compiler expands the macros of the code under test with a build of these targets in which every mutant is off, so a mutant there takes effect only in tests that run the macro implementation in the test process (macro-expansion tests such as assertMacro or assertMacroExpansion). Their verdicts say whether those tests detect the change, not whether the tests of the code that uses the macros would; and a change whose expansion would not compile is not reported as CompileError. Expansion tests usually run only on the host platform (macOS) and skip themselves on a simulator, where these mutants are then NotReached. See docs/limitations.md.")
     }
 
     /// The next step for an undetected mutant of a macro target: as for other mutants, with the macro-expansion tests
@@ -90,7 +106,7 @@ public enum MacroTargets {
         if status == .notReached {
             return restricted
                 ? "Check the test selection (it may leave out the macro-expansion tests), or add a macro-expansion test (assertMacro, assertMacroExpansion) that reaches this code."
-                : "Only macro-expansion tests run this code: add one (assertMacro, assertMacroExpansion) for the input that reaches it."
+                : "Only macro-expansion tests run this code, and usually only on the host platform (a template's tests skip themselves elsewhere): run them on macOS, or add one (assertMacro, assertMacroExpansion) for the input that reaches it."
         }
         let add = "Add a macro-expansion test (assertMacro, assertMacroExpansion) whose expected expansion differs with this change."
         switch infection {
