@@ -99,6 +99,10 @@ public enum ProjectSetup {
         public var packageCache: String?
         public var workDir: String?
         public var prepare: String?
+        /// `--package`: the workspaces and projects beside `Package.swift` that the copy of the discovery build was made
+        /// without, so that xcodebuild builds the package: removed from it (a run removes them from its copy too), or
+        /// left out by git, which ignores them. Not empty: the discovery build ran in that copy.
+        public var removedBesidePackage: [String] = []
         /// `--only-testing`, `--skip-testing` given to init.
         public var onlyTesting: [String] = []
         public var skipTesting: [String] = []
@@ -131,6 +135,7 @@ public enum ProjectSetup {
                 && a.appHosted == b.appHosted && a.randomOrder == b.randomOrder && a.defaultBranch == b.defaultBranch && a.cores == b.cores && a.memoryGB == b.memoryGB
                 && a.fileDestination == b.fileDestination && a.workerPrivacyProblem == b.workerPrivacyProblem && a.impactMap == b.impactMap
                 && a.buildArguments == b.buildArguments && a.packageCache == b.packageCache && a.workDir == b.workDir && a.prepare == b.prepare
+                && a.removedBesidePackage == b.removedBesidePackage
                 && a.onlyTesting == b.onlyTesting && a.skipTesting == b.skipTesting
                 && a.runner == b.runner && a.onLinux == b.onLinux
         }
@@ -668,12 +673,19 @@ public enum ProjectSetup {
         if let scheme = options.scheme { return (scheme, []) }
         let schemes = try listSchemes(root: options.root, container: container)
         let place = "\(container.kind) \(container.path)"
-        guard !schemes.isEmpty else { throw Failure(phase: "discovery", "`xcodebuild -list` lists no scheme for the \(place); name one with --scheme (a scheme that is not shared may be missing from a fresh checkout: share it in Xcode's Manage Schemes)") }
+        guard !schemes.isEmpty else { throw Failure(phase: "discovery", "`xcodebuild -list` lists no scheme for the \(place); name one with --scheme (a scheme that is not shared may be missing from a fresh checkout: share it in Xcode's Manage Schemes)\(packageHint(root: options.root, container: container))") }
         if schemes.count == 1 { return (schemes[0], schemes) }
         let name = URL(fileURLWithPath: container.path == "." ? rootName ?? options.root.lastPathComponent : container.path).deletingPathExtension().lastPathComponent
         let preferred = preferredScheme(schemes, name: name, kind: container.kind)
         if let preferred, options.yes { return (preferred, schemes) }
         throw Failure(phase: "discovery", "the \(place) has the schemes \(schemes.joined(separator: ", ")); name one with --scheme\(preferred.map { " (with --yes, \($0) is taken)" } ?? "")")
+    }
+
+    /// A workspace or project with a `Package.swift` beside it at `root`: that `--package .` sets up the package. A
+    /// workspace that refers to a project no longer there lists no scheme, while the package beside it builds.
+    static func packageHint(root: URL, container: (kind: String, path: String)) -> String {
+        guard container.kind != "package", FileManager.default.fileExists(atPath: root.appendingPathComponent("Package.swift").path) else { return "" }
+        return "\n  There is a Package.swift beside it: to set up the package instead, give --package . (\(ToolInfo.name) then builds the package in a copy without the workspaces and projects beside it)"
     }
 
     /// The schemes that `xcodebuild -list` gives for the container under `root`.
@@ -690,7 +702,7 @@ public enum ProjectSetup {
                              cwd: cwd, timeout: 300)
         guard listed.status == 0, let start = listed.output.firstIndex(of: "{"),
               let object = try? JSONSerialization.jsonObject(with: Data(listed.output[start...].utf8)) as? [String: Any] else {
-            throw Failure(phase: "discovery", listFailure(listed, place: "\(container.kind) \(container.path)", arguments: containerArguments(container), cwd: cwd))
+            throw Failure(phase: "discovery", listFailure(listed, place: "\(container.kind) \(container.path)", arguments: containerArguments(container), cwd: cwd) + packageHint(root: root, container: container))
         }
         let body = (object["workspace"] ?? object["project"]) as? [String: Any]
         return body?["schemes"] as? [String] ?? []
@@ -855,8 +867,9 @@ public enum ProjectSetup {
     /// A copy of the project as a run makes it (what git tracks and the untracked files that git does not ignore, from
     /// the top of the repository), with the `--prepare` command run in it as a run runs it: in `root` inside the copy,
     /// with the original directory in `XCMUTATE_ORIGINAL_ROOT`. The copy is `<directory>/discovery`, its log
-    /// `<directory>/discovery-prepare.log`; when the command fails, the copy is removed and the log stays.
-    static func preparedCopy(_ options: Options, command: String, directory: URL) throws -> RunLayout {
+    /// `<directory>/discovery-prepare.log`; when the command fails, the copy is removed and the log stays. Without a
+    /// command, only the copy is made.
+    static func preparedCopy(_ options: Options, command: String?, directory: URL) throws -> RunLayout {
         let top = (try? Subprocess.capture(["/usr/bin/git", "-C", options.root.path, "rev-parse", "--show-toplevel"], timeout: 60))
             .flatMap { $0.status == 0 ? $0.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
         let layout = RunLayout(root: options.root, copyRoot: top.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) },
@@ -867,6 +880,7 @@ public enum ProjectSetup {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent("discovery"))
             throw Failure(phase: "prepare", "the copy of the project for the discovery build could not be made: \(error)")
         }
+        guard let command else { return layout }
         let log = directory.appendingPathComponent("discovery-prepare.log")
         let outcome = try Subprocess.run(["/bin/sh", "-c", command], cwd: layout.rootInCopy.path,
                                          environment: [RunSession.originalRootEnvironmentVariable: options.root.path], logPath: log.path, timeout: 3600)
@@ -876,6 +890,11 @@ public enum ProjectSetup {
             throw Failure(phase: "prepare", "the --prepare command \(outcome.timedOut ? "did not end within an hour" : "failed with status \(outcome.status)") in the copy of the project for the discovery build (the trials and later runs run it the same way: in the copy, with the original directory in \(RunSession.originalRootEnvironmentVariable))\(tail.isEmpty ? "" : ". The last lines of its output:" + tail)\n  log: \(log.path)")
         }
         return layout
+    }
+
+    /// The directory of a package given to init: an absolute path as it is, a relative one below `root`.
+    static func packageDirectory(_ path: String, root: URL) -> URL {
+        path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)
     }
 
     /// A path of a workspace, project or package given to init, for the copy of `layout`: an absolute path inside the
@@ -895,7 +914,10 @@ public enum ProjectSetup {
     static func buildFailure(log: String, logPath: String, facts: Facts, timedOut: Bool = false) -> String {
         let what = "build-for-testing of the \(facts.container.kind) \(facts.container.path), scheme \(facts.scheme), destination \(facts.destination)"
         let errors = RunSession.buildErrorLines(inLog: log)
-        var text = "\(what) failed\(timedOut ? " (it did not end within an hour)" : ""). \(facts.prepare == nil ? "This build runs in the checkout itself, before any trial" : "This build runs in a copy of the project after the --prepare command, as the trials do, before any trial")"
+        let removed = facts.removedBesidePackage.isEmpty ? "" : ", without \(facts.removedBesidePackage.joined(separator: ", ")) beside Package.swift (xcodebuild would build those instead of the package)"
+        let place = facts.prepare == nil && removed.isEmpty ? "This build runs in the checkout itself, before any trial"
+            : "This build runs in a copy of the project\(facts.prepare == nil ? "" : " after the --prepare command")\(removed), as the trials do, before any trial"
+        var text = "\(what) failed\(timedOut ? " (it did not end within an hour)" : ""). \(place)"
         if errors.isEmpty {
             let tail = log.split(separator: "\n").suffix(8).map { "\n    " + String($0.prefix(400)) }.joined()
             text += "; the log names no error (a script phase, linking or signing may have failed)\(tail.isEmpty ? "" : ". Its last lines:" + tail)"
@@ -907,7 +929,9 @@ public enum ProjectSetup {
             text += "\n  " + cause
         } else if let missing = RunSession.missingFileLine(inLog: log) {
             text += "\n  A file was not found: \(missing)"
-            if facts.prepare != nil {
+            if facts.prepare == nil, !facts.removedBesidePackage.isEmpty {
+                text += "\n  The file is missing in the copy, which leaves out what git ignores. If the checkout has it, give init --prepare '<command>' that creates it in the copy (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator); init writes it into `run` as `prepare`, so later runs use it too"
+            } else if facts.prepare != nil {
                 text += "\n  The file is missing in the copy after the --prepare command. Make the command create it: it runs in the copy, which leaves out what git ignores, with the original directory in \(RunSession.originalRootEnvironmentVariable) (for example to copy a file from there, or to run the generator)"
             } else {
                 text += "\n  The file is missing in the checkout too. Create it as the project's own setup does (run its generator, copy its local configuration), then run init again. The trials and later runs build a copy that leaves out what git ignores: if the file is ignored, give init --prepare '<command>' as well, which creates it in the copy and is written into `run`"
@@ -1150,9 +1174,9 @@ public enum ProjectSetup {
         case "build" where swiftpm:
             text += "\n  With SwiftPM, init builds nothing in the checkout: this was the first build of the package, in a copy that holds what git tracks and the untracked files that git does not ignore, with the mutants embedded. The log above has the errors; `swift build --build-tests` in the package directory shows whether the package builds without them"
         case "build" where trial.stopped?.contains("A file was not found") == true:
-            text += facts.prepare != nil ? "\n  The discovery build passed in a copy after the --prepare command; the trial's copy did not find the file. The log above names it" : "\n  The discovery build passed in the checkout, so the file is there but not in the copy: git ignores it, or it is outside the repository. Run init again with --prepare '<command that creates it>' (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator). init runs it in the copy before each trial's build and writes it into `run` as `prepare`, so later runs use it too"
+            text += facts.prepare != nil || !facts.removedBesidePackage.isEmpty ? "\n  The discovery build passed in a copy\(facts.prepare != nil ? " after the --prepare command" : "") too; the trial's copy did not find the file. The log above names it" : "\n  The discovery build passed in the checkout, so the file is there but not in the copy: git ignores it, or it is outside the repository. Run init again with --prepare '<command that creates it>' (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator). init runs it in the copy before each trial's build and writes it into `run` as `prepare`, so later runs use it too"
         case "build":
-            text += "\n  The discovery build passed \(facts.prepare == nil ? "in the checkout" : "in a copy after the --prepare command"). The trial builds a copy that holds what git tracks and the untracked files that git does not ignore, with the mutants embedded; the log above has the errors"
+            text += "\n  The discovery build passed \(facts.prepare != nil ? "in a copy after the --prepare command" : facts.removedBesidePackage.isEmpty ? "in the checkout" : "in a copy without \(facts.removedBesidePackage.joined(separator: ", "))"). The trial builds a copy that holds what git tracks and the untracked files that git does not ignore, with the mutants embedded; the log above has the errors"
         case "baseline" where trial.stopped?.contains("no tests ran") == true:
             // Not failing tests. A run of no test cannot tell a value that names no test from a test plan that leaves every
             // test out, so the causes are listed and none is said to be the one
@@ -1181,12 +1205,14 @@ public enum ProjectSetup {
     }
 
     /// The measured times so far, one line each: what was measured on this Mac, apart from the estimate.
-    static func timingLines(discovery: Double?, prepare: Double? = nil, build: Double?, buildInCopy: Bool = false, trials: [(name: String, trial: Trial)], packageOnly: Bool = false) -> [String] {
+    /// - Parameter prepared: whether the copy of the discovery build ran the --prepare command (without it, the copy
+    ///   leaves out a workspace or project beside the package).
+    static func timingLines(discovery: Double?, prepare: Double? = nil, build: Double?, buildInCopy: Bool = false, prepared: Bool = true, trials: [(name: String, trial: Trial)], packageOnly: Bool = false) -> [String] {
         func seconds(_ value: Double) -> String { value < 10 ? String(format: "%.1f s", value) : String(format: "%.0f s", value) }
         var lines: [String] = []
-        if let prepare { lines.append("copy and --prepare command \(packageOnly ? "to find the package" : "for the discovery build"): \(seconds(prepare))") }
+        if let prepare { lines.append("copy\(prepared ? " and --prepare command" : "") \(packageOnly ? "to find the package" : "for the discovery build"): \(seconds(prepare))") }
         if let discovery { lines.append("\(packageOnly ? "finding the package" : "finding the project, the scheme and the destination"): \(seconds(discovery))") }
-        if let build { lines.append("discovery build (build-for-testing \(buildInCopy ? "in a copy, with --prepare" : "in the checkout")): \(seconds(build))") }
+        if let build { lines.append("discovery build (build-for-testing \(buildInCopy ? prepared ? "in a copy, with --prepare" : "in a copy" : "in the checkout")): \(seconds(build))") }
         for (name, trial) in trials {
             guard let wall = trial.wallSeconds else { continue }
             var parts: [String] = []
@@ -1355,11 +1381,25 @@ public enum ProjectSetup {
         let discoveryCopy = work.appendingPathComponent("discovery")
         defer { try? FileManager.default.removeItem(at: discoveryCopy) }
         var layout: RunLayout?
-        if let command = options.prepare {
-            say("running the --prepare command in a copy of the project...")
+        // --package: xcodebuild would build a workspace or project beside Package.swift instead of the package. The
+        // discovery runs in a copy without them, as a run builds (the checkout stays as it is)
+        // Only for a package that is the container (--workspace and --project win over it, as in a run) and inside the
+        // root, which a run requires and which the copy holds
+        let packageOnly = runner == .xcodebuild && options.workspace == nil && options.project == nil
+        let besidePackage: [String] = {
+            guard packageOnly, let package = options.package else { return [] }
+            let directory = CanonicalPath.of(packageDirectory(package, root: options.root))
+            let root = CanonicalPath.of(options.root)
+            guard directory == root || directory.hasPrefix(root + "/"),
+                  FileManager.default.fileExists(atPath: directory + "/Package.swift") else { return [] }
+            return PackageContainers.beside(in: URL(fileURLWithPath: directory))
+        }()
+        if options.prepare != nil || !besidePackage.isEmpty {
+            say(options.prepare != nil ? "running the --prepare command in a copy of the project..."
+                : "copying the project without \(besidePackage.joined(separator: ", ")) beside Package.swift, so that xcodebuild builds the package...")
             let prepareStarted = Date()
             do {
-                layout = try preparedCopy(options, command: command, directory: work)
+                layout = try preparedCopy(options, command: options.prepare, directory: work)
             } catch {
                 let log = (try? String(contentsOf: work.appendingPathComponent("discovery-prepare.log"), encoding: .utf8)) ?? ""
                 throw diskFull(error, logs: [log]) ?? error
@@ -1370,6 +1410,17 @@ public enum ProjectSetup {
                 discovery.workspace = options.workspace.map { inCopy($0, layout: layout) }
                 discovery.project = options.project.map { inCopy($0, layout: layout) }
                 discovery.package = options.package.map { inCopy($0, layout: layout) }
+            }
+        }
+        var removedBesidePackage: [String] = []
+        if packageOnly, let layout, let package = discovery.package {
+            do {
+                // What the copy is without: what was removed, and what git left out of it (a generated project that git
+                // ignores), so that the messages say that the build ran in a copy
+                let removed = try PackageContainers.remove(in: packageDirectory(package, root: discovery.root), insideCopy: layout.sourceDirectory)
+                removedBesidePackage = Array(Set(removed + besidePackage)).sorted()
+            } catch {
+                throw Failure(phase: "prepare", "the workspace or project beside Package.swift could not be removed from the copy of the project for the discovery build: \(error)")
             }
         }
         var container = try container(discovery, runner: runner)
@@ -1401,6 +1452,7 @@ public enum ProjectSetup {
         facts.defaultBranch = defaultBranch(root: options.root)
         facts.buildArguments = options.buildArguments
         facts.prepare = options.prepare
+        facts.removedBesidePackage = removedBesidePackage
         facts.onlyTesting = options.onlyTesting
         facts.skipTesting = options.skipTesting
         facts.packageCache = options.packageCache.map { forFile($0, options) }
@@ -1426,7 +1478,7 @@ public enum ProjectSetup {
         var buildSeconds: Double?
         var trials: [(name: String, trial: Trial)] = []
         func sayTimings() {
-            let lines = timingLines(discovery: discoverySeconds, prepare: prepareSeconds, build: buildSeconds, buildInCopy: options.prepare != nil, trials: trials, packageOnly: runner == .swiftpm)
+            let lines = timingLines(discovery: discoverySeconds, prepare: prepareSeconds, build: buildSeconds, buildInCopy: layout != nil, prepared: options.prepare != nil, trials: trials, packageOnly: runner == .swiftpm)
             guard !lines.isEmpty else { return }
             say("time measured on this \(onLinux ? "machine" : "Mac"):")
             for line in lines { say("  " + line) }
