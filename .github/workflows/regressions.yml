@@ -1,105 +1,84 @@
-# Runs the regression fixtures (Fixtures/Regression, the reproductions of wrong verdicts) on a macOS runner for every
-# pull request and push to main: the tool is built once, then one job per fixture runs
-# `scripts/verify-regressions.sh <fixture>` with that build. No simulator.
+# Runs the regression fixtures (Fixtures/Regression, the reproductions of wrong verdicts) on GitHub-hosted macOS
+# runners, by hand only:
 #
-# The job `regressions` waits for all of them and fails if any did not pass. It is the required status check of main:
-# its name stays the same when fixtures are added, the names of the matrix jobs do not. There is no `paths` filter,
-# because a required check that does not run blocks the merge. Instead, a pull request that changes only files that
-# cannot change a verdict (documentation, examples, the unit tests, the action, other workflows) skips the runs inside
-# the jobs, which then pass; scripts/regression-scope.py decides. Pushes to main and runs started by hand always run.
+#   gh workflow run regressions.yml --ref <branch or tag>
+#   gh run list --workflow regressions.yml --json databaseId,headSha    # the run of the commit; then:
+#   gh run watch <id> --exit-status
 #
-# Started by hand, `xcode` selects another Xcode of the runner (for example to compare its verdicts with the
-# default's).
+# Pick the run by its commit (headSha), not as the newest run or by its title: an earlier run of the same branch may
+# be listed first. .claude/skills/change-to-main/SKILL.md has a script for it.
+#
+# --ref names both the version of this workflow and the code it checks: every job checks out the commit that the
+# branch or tag pointed to when the run started, also when the branch moves during the run.
+#
+# Run it on a pull request's branch before merging a change that can change verdicts (scripts/checks-for-change.py
+# lists `regressions` for it), and on the commit to be released before its tag (docs/development/releasing.md). For a
+# pull request from a fork, whose branch is not in this repository, CONTRIBUTING.md says how a maintainer runs it. It is
+# not a required check and does not run for pull requests or pushes: macOS runners are scarce, and a run takes one
+# for the build and one for each fixture.
+#
+# The tool is built once, then one job per fixture runs `scripts/verify-regressions.sh <fixture>` with that build; no
+# simulator. The job `regressions` waits for all of them and fails if any did not pass. A job that no runner took
+# ("The job was not acquired by Runner") failed for want of a runner, not because of a verdict:
+# `gh run rerun <id> --failed`. `runner` and `xcode` select another runner or another Xcode of the runner (for example
+# to compare its verdicts with the default's).
 name: Regressions
+run-name: "Regressions of ${{ github.ref_name }}"
 
 on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "Runner label (must provide an Xcode with Swift 6.3 or later)"
+        description: "Runner label with Swift 6.3 or later (empty: macos-latest, or the variable CI_RUNNER)"
         required: false
         default: ""
       xcode:
         description: "Xcode version to select, e.g. 26.6 (empty: the runner's default)"
         required: false
         default: ""
-  push:
-    branches: [main]
-  pull_request:
 
 permissions:
   contents: read
-
-# A new push to a pull request cancels its run in progress. Runs on main (pushes, runs started by hand) are not
-# cancelled: every commit of main gets its verdicts
-concurrency:
-  group: regressions-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   XCODE_VERSION: ${{ inputs.xcode || vars.CI_XCODE || '' }}
 
 jobs:
   fixtures:
-    # The fixtures, from the directory (a new one gets its job without a change here), and whether to run them
+    # The fixtures, from the directory (a new one gets its job without a change here)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       names: ${{ steps.list.outputs.names }}
-      run: ${{ steps.scope.outputs.run }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          # The merge commit of a pull request and its first parent, the base: the files that the pull request changes
-          # (--no-renames: a file moved out of Sources/ counts with its old path too)
-          fetch-depth: 2
       - id: list
         run: |
+          git log -1 --format='checking %H %s'
           names="$(cd Fixtures/Regression && for d in */; do printf '%s\n' "${d%/}"; done | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')"
           echo "fixtures: $names"
           echo "names=$names" >> "$GITHUB_OUTPUT"
-      - id: scope
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo "$EVENT: the fixtures run"
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          elif changed="$(git diff --name-only --no-renames HEAD^1 HEAD)"; then
-            printf '%s\n' "$changed" | python3 scripts/regression-scope.py >> "$GITHUB_OUTPUT"
-          else
-            echo "the changed files could not be listed: the fixtures run"
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
 
   build:
     needs: fixtures
-    # Skipped (nothing to run): a Linux runner, so that the job does not wait for a Mac
-    runs-on: ${{ needs.fixtures.outputs.run == 'true' && (inputs.runner || vars.CI_RUNNER || 'macos-latest') || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'macos-latest' }}
     timeout-minutes: 30
     steps:
-      - name: Not needed
-        if: needs.fixtures.outputs.run != 'true'
-        run: |
-          echo "Not applicable: the pull request changes no file that can change a verdict (scripts/regression-scope.py)"
       - uses: actions/checkout@v7
-        if: needs.fixtures.outputs.run == 'true'
         with:
           persist-credentials: false
       - name: Select Xcode
-        if: needs.fixtures.outputs.run == 'true' && env.XCODE_VERSION != ''
+        if: env.XCODE_VERSION != ''
         run: sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
       - name: Show toolchain
-        if: needs.fixtures.outputs.run == 'true'
         run: |
           xcodebuild -version
           swift --version
       - name: Build
-        if: needs.fixtures.outputs.run == 'true'
         run: swift build --product xcmutate
       - uses: actions/upload-artifact@v7
-        if: needs.fixtures.outputs.run == 'true'
         with:
           name: xcmutate
           path: .build/debug/xcmutate
@@ -112,37 +91,28 @@ jobs:
   fixture:
     needs: [fixtures, build]
     name: regression (${{ matrix.fixture }})
-    # Skipped (nothing to run): a Linux runner, so that the job does not wait for a Mac
-    runs-on: ${{ needs.fixtures.outputs.run == 'true' && (inputs.runner || vars.CI_RUNNER || 'macos-latest') || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'macos-latest' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         fixture: ${{ fromJSON(needs.fixtures.outputs.names) }}
     steps:
-      - name: Not needed
-        if: needs.fixtures.outputs.run != 'true'
-        run: |
-          echo "Not applicable: the pull request changes no file that can change a verdict (scripts/regression-scope.py)"
       - uses: actions/checkout@v7
-        if: needs.fixtures.outputs.run == 'true'
         with:
           persist-credentials: false
       - name: Select Xcode
-        if: needs.fixtures.outputs.run == 'true' && env.XCODE_VERSION != ''
+        if: env.XCODE_VERSION != ''
         run: sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
       - name: Show toolchain
-        if: needs.fixtures.outputs.run == 'true'
         run: |
           xcodebuild -version
           swift --version
       - uses: actions/download-artifact@v7
-        if: needs.fixtures.outputs.run == 'true'
         with:
           name: xcmutate
           path: .build/ci-tool
       - name: Run the fixture
-        if: needs.fixtures.outputs.run == 'true'
         env:
           # A directory name, through the environment rather than into the script's text
           FIXTURE: ${{ matrix.fixture }}
@@ -150,7 +120,7 @@ jobs:
           chmod +x .build/ci-tool/xcmutate
           XCMUTATE_BIN="$PWD/.build/ci-tool/xcmutate" scripts/verify-regressions.sh "$FIXTURE"
       - name: Keep the reports and logs
-        if: always() && needs.fixtures.outputs.run == 'true'
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: regression-${{ matrix.fixture }}
@@ -163,7 +133,7 @@ jobs:
           retention-days: 14
 
   regressions:
-    # The required check: passes only when every job before it passed (also when they found nothing to run)
+    # The result of the run in one job: passes only when every job before it passed
     needs: [fixtures, build, fixture]
     if: always()
     runs-on: ubuntu-latest
@@ -174,7 +144,6 @@ jobs:
           LIST: ${{ needs.fixtures.result }}
           BUILD: ${{ needs.build.result }}
           FIXTURES: ${{ needs.fixture.result }}
-          RAN: ${{ needs.fixtures.outputs.run }}
         run: |
-          echo "listing the fixtures: $LIST; build: $BUILD; the fixtures: $FIXTURES; run: $RAN"
+          echo "listing the fixtures: $LIST; build: $BUILD; the fixtures: $FIXTURES"
           [ "$LIST" = success ] && [ "$BUILD" = success ] && [ "$FIXTURES" = success ]

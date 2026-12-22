@@ -85,8 +85,9 @@ scripts/verify-fixture.sh "$udid" --select-tests reach --shared-process
 scripts/temp-simulator.sh delete "$udid"
 ```
 
-The regressions (`scripts/verify-regressions.sh`) are the required check `regressions` of every pull request: do not
-run all of them again elsewhere. While working on one fixture, `scripts/verify-regressions.sh <fixture>` locally.
+The regressions (`scripts/verify-regressions.sh`) run on GitHub before the merge, in step 7, when the change needs
+them. Do not run all of them locally or in another workflow. While working on one fixture,
+`scripts/verify-regressions.sh <fixture>` locally.
 
 ## 5. Review locally, and fix everything before pushing
 
@@ -116,10 +117,42 @@ gh pr checks <number> --watch --fail-fast       # in the background
 ```
 
 If a check fails, read its log (`gh run view <id> --log-failed`), fix the cause, review the fix, and push once more.
+A job that failed with "The job was not acquired by Runner" never ran: there was no macOS runner. Run it again
+(`gh run rerun <id> --failed`); it says nothing about the change.
+
+**Regressions (maintainer, or anyone in a fork with Actions enabled).** When `scripts/checks-for-change.py` lists
+`regressions` under "must pass before the merge" (a change to what decides a verdict: `Sources/MutatorCore/`,
+`Sources/MutatorRunner/`, `Sources/xcmutate/`, `Fixtures/Regression/`), run them on the pushed branch. They are not
+part of CI, which does not run them for pull requests:
+
+```bash
+sha="$(git rev-parse origin/<branch>)"            # the commit as pushed
+last="$(gh run list --workflow regressions.yml --limit 1 --json databaseId -q '.[0].databaseId // 0')"
+# Find the new run by its commit and an id above the last one: an earlier run of the branch may be listed first
+id=""
+gh workflow run regressions.yml --ref <branch> && for _ in $(seq 60); do
+  id="$(gh run list --workflow regressions.yml --event workflow_dispatch --json databaseId,headSha \
+        -q "[.[] | select(.headSha == \"$sha\" and .databaseId > $last)][0].databaseId // empty")"
+  [ -n "$id" ] && break; sleep 5
+done
+[ -n "$id" ] && gh run watch "$id" --exit-status  # in the background; about 15 minutes when runners are free
+
+No id after five minutes: the dispatch failed or ran another commit (the branch was not pushed, or was pushed
+again); look at `gh run list --workflow regressions.yml`.
+```
+
+The job `regressions` of that run must pass. Link the run in the pull request. After a later push that changes
+what decides a verdict, run them again. A pull request from a fork has no branch here: CONTRIBUTING.md
+("Regressions found by reviews") says how a maintainer runs them for it.
 
 ## 8. Merge (maintainer)
 
-When the required checks (`unit-tests`, `regressions`) have passed and the pull request says what was checked:
+When the required check `unit-tests` and the rest of CI have passed, the run of `regressions.yml` has passed if the
+change needs it (step 7), and the pull request says what was checked. Nothing runs the regressions on `main` after a
+merge, so check before it: if `main` took commits that change what decides a verdict after the commit the branch's
+run started from (`scripts/checks-for-change.py --base <the branch's merge base> --head origin/main` lists
+`regressions`), rebase and run the regressions again on the rebased branch. Two changes that each passed alone can
+fail together.
 
 ```bash
 git fetch -q && git rebase origin/main && git push --force-with-lease   # only if main moved since; then wait for CI again

@@ -45,4 +45,31 @@ import Testing
         #expect(result.status == 0, "\(result.output)")
         #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == expected, "\(files)")
     }
+
+    /// The regressions run on GitHub by hand before the merge of a change to what decides a verdict, and only then.
+    @Test(arguments: [
+        ("Sources/MutatorRunner/Judgement.swift", true),
+        ("Sources/MutatorCore/Instrumenter.swift", true),
+        ("Fixtures/Regression/StateLeak/expected.json", true),
+        ("scripts/verify-regressions.sh", true),
+        ("Package.resolved", true),
+        ("Sources/MutatorRunner/AgentGuideText.swift", false),
+        ("Sources/MutatorRunner/ToolInfo.swift", false),
+        ("Sources/xcmutate/XCMutate.swift", true),
+        ("Tests/MutatorCoreTests/StableKeyTests.swift", false),
+        ("docs/usage.md", false),
+    ])
+    func regressionsBeforeTheMerge(file: String, needed: Bool) throws {
+        let result = try Self.run(["--files", file])
+        #expect(result.status == 0, "\(result.output)")
+        #expect(result.output.contains("must pass before the merge") == needed, "\(result.output)")
+        #expect(result.output.contains("gh workflow run regressions.yml --ref") == needed, "\(file)")
+    }
+
+    /// A file under Sources/ that only the general row and the row of the regressions match still gets the note
+    /// that sends the author to the narrower rows.
+    @Test func theNoteForTheGeneralRowStays() throws {
+        let result = try Self.run(["--files", "Sources/MutatorRunner/Reporters.swift"])
+        #expect(result.output.contains("Only the general row of the table matched these files"), "\(result.output)")
+    }
 }

@@ -40,30 +40,36 @@ calls.
      (the examples that pin the action in `action.yml`, `docs/ci.md` and `examples/workflows/`, `docs/install.md`, the
      note at the top of both READMEs, sample output in the READMEs and `docs/getting-started.md`). Measurements made
      with an earlier version keep their version.
-2. **Checks.** `swift build && swift test`, the check `regressions` of the pull request (CI runs
-   `scripts/verify-regressions.sh` for each fixture), `scripts/verify-action.sh`,
+2. **Checks.** `swift build && swift test`, `scripts/verify-action.sh`,
    `scripts/verify-time-limit.sh`, `scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process` on a
-   simulator of your own (464 of 464), and `scripts/make-release.sh`. Put the result lines in the pull request; merge it
-   when CI has passed.
-3. **The tag.** On the merged `main`:
+   simulator of your own (every expectation, N of N), and `scripts/make-release.sh`. Put the result lines in the pull
+   request; merge it when CI has passed.
+3. **The regressions.** On the merged `main`, before the tag: `gh workflow run regressions.yml --ref main`
+   (`scripts/verify-regressions.sh` for each fixture on GitHub's runners; they do not run for pull requests). Its job
+   `regressions` must pass. Note the commit it checked (`gh run view <id> --json headSha`): the tag goes on that
+   commit. If it fails, stop the release and find the pull request that broke it: the run's log names the fixture,
+   the runs linked from the pull requests merged since the last release say which passed alone, and a run on a
+   branch at an older commit of `main` narrows it down. Merge the fix into `main` (its line in the CHANGELOG goes
+   under the new version) and run this step again.
+4. **The tag.** On the commit of step 3, the merged `main`:
 
    ```bash
    git switch main && git pull --ff-only
-   git tag v<version> && git push origin v<version>
+   git tag v<version> <the commit the regressions checked> && git push origin v<version>
    ```
 
    A tag that exists is never moved: the action and Homebrew download the archive of a tag, and a moved tag breaks
    them. If something is wrong after the tag, make the next patch version.
-4. **The workflow.** `gh run list --limit 3`, `gh run watch <id>`. Then `gh release view v<version>`: the nine files.
+5. **The workflow.** `gh run list --limit 3`, `gh run watch <id>`. Then `gh release view v<version>`: the nine files.
    Download them and compare: `shasum -a 256 -c xcmutate-<version>-macos-universal.tar.gz.sha256` and the same for
    the `.sha256` files of the three Linux archives, and `gh attestation verify <archive> --repo RyoHirota68/xcmutate
    --source-ref refs/tags/v<version>` for each of the four archives. If the workflow
    fails, stop and find out why; do not move the tag.
-5. **The tap** (`RyoHirota68/homebrew-tap`). With the repository variable `HOMEBREW_TAP` and the secret
+6. **The tap** (`RyoHirota68/homebrew-tap`). With the repository variable `HOMEBREW_TAP` and the secret
    `HOMEBREW_TAP_TOKEN` set, the workflow commits the formula itself. Otherwise put the `xcmutate.rb` of the release
    into `Formula/xcmutate.rb` of a clone of the tap, check that it names the archive of the tag and its SHA-256, commit
    it as `xcmutate <version>` and push.
-6. **Check with Homebrew.** If xcmutate from the tap is installed already, upgrade it and check:
+7. **Check with Homebrew.** If xcmutate from the tap is installed already, upgrade it and check:
 
    ```bash
    brew update && brew upgrade RyoHirota68/tap/xcmutate && brew test RyoHirota68/tap/xcmutate && xcmutate --version
@@ -78,5 +84,5 @@ calls.
    brew uninstall xcmutate && brew untap RyoHirota68/tap
    ```
 
-7. **After the release.** A new `## [Unreleased]` section at the top of `CHANGELOG.md` collects the next changes.
+8. **After the release.** A new `## [Unreleased]` section at the top of `CHANGELOG.md` collects the next changes.
    The release notes come from `CHANGELOG.md`.
