@@ -74,6 +74,31 @@ struct InitAndTimingTests {
         #expect(trial.statuses == ["a": "Killed", "b": "NotReached"])
     }
 
+    /// A value of --only-testing or --skip-testing that matched no test of trial 1 is shown, each one, because init
+    /// writes the values into `run`; other warnings are not.
+    @Test func filterValuesThatMatchedNoTestAreShown() {
+        let report: [String: Any] = [
+            "warnings": [
+                ["kind": "testFilterUnmatched", "message": "--skip-testing AppTests/Nope left no test out: no suite Nope of AppTests ran in the baseline"],
+                ["kind": "stateLeak", "message": "other"],
+                ["kind": "testFilterUnmatched", "message": "--only-testing AppTest selected no test: AppTest is not a test target of the run"],
+            ],
+        ]
+        let trial = ProjectSetup.read(report: report, into: ProjectSetup.Trial(exitCode: 0))
+        #expect(trial.testFilterFindings.count == 2)
+        var facts = Self.facts()
+        facts.skipTesting = ["AppTests/Nope"]
+        let lines = ProjectSetup.testFilterLines(trial, facts: facts)
+        #expect(lines.count == 3)
+        #expect(lines[0] == "  warning: --skip-testing AppTests/Nope left no test out: no suite Nope of AppTests ran in the baseline")
+        #expect(lines[1].contains("init writes these values into `run`"))
+        // A value that init chose itself (a unit-test target, beside UI test targets) is named, without the advice
+        #expect(lines[2] == "  warning: --only-testing AppTest selected no test: AppTest is not a test target of the run (a test target that init chose; it is written into `run` with the others)")
+        let chosenOnly = ProjectSetup.testFilterLines(trial, facts: Self.facts())
+        #expect(chosenOnly.count == 2 && !chosenOnly.contains { $0.contains("correct them") })
+        #expect(ProjectSetup.testFilterLines(ProjectSetup.Trial(exitCode: 0), facts: facts).isEmpty)
+    }
+
     /// The sample is taken near the code being worked on: the files given, the directory of --path, or the current
     /// directory below the root; tests are left out as a run leaves them out. Only at the root is it the whole repository.
     @Test func theSampleIsTakenFromTheFilesOrTheDirectoryGiven() throws {
@@ -400,6 +425,41 @@ struct InitAndTimingTests {
         #expect(failed.hasPrefix("[trial 1 (one process per mutant): baseline]") && failed.contains("AppTests.CartTests/testTotal") && failed.contains("may depend on the state of that simulator"))
         // The way to leave the failing tests out, and the environment that xcodebuild gives the tests
         #expect(failed.contains("leave them out with --skip-testing <target>/<class>") && failed.contains("TEST_RUNNER_CI=1 gives them CI=1"))
+        // A selection that matched no test: the values to correct, not failing tests
+        var empty = ProjectSetup.Trial(exitCode: 6)
+        empty.stopped = "[baseline] no tests ran (check --only-testing / --select-tests / the test plan: the selection matched no test)\n    --only-testing AppTests/Nope selected no test: no suite Nope of AppTests ran in the baseline"
+        var filtered = Self.facts(simulator: false)
+        filtered.onlyTesting = ["AppTests/Nope"]
+        let none = "\(ProjectSetup.trialFailure(empty, name: "trial 1 (one process per mutant)", facts: filtered, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "p.log"))"
+        #expect(none.contains("--only-testing AppTests/Nope selected no test") && none.contains("The values given to init (--only-testing AppTests/Nope) may select no test"))
+        #expect(!none.contains("Fix the failing tests"))
+        // No value given to init: the test plan or the targets, not values that the user did not give
+        var noTests = ProjectSetup.Trial(exitCode: 6)
+        noTests.stopped = "[baseline] no tests ran (check --only-testing / --select-tests / the test plan: the selection matched no test)"
+        var plainFacts = Self.facts(simulator: false)
+        plainFacts.unitTargets = ["AppTests"]
+        let unfiltered = "\(ProjectSetup.trialFailure(noTests, name: "trial 1 (one process per mutant)", facts: plainFacts, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "p.log"))"
+        #expect(unfiltered.contains("The trial ran no test of the unit-test targets (AppTests). The test plan"))
+        #expect(!unfiltered.contains("Correct the values") && !unfiltered.contains("Fix the failing tests"))
+        // Values given, but none of them named by the run: they may be the cause, among others, and are not said to be wrong
+        plainFacts.skipTesting = ["AppTests/CartTests"]
+        let skipped = "\(ProjectSetup.trialFailure(noTests, name: "trial 1 (one process per mutant)", facts: plainFacts, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "p.log"))"
+        #expect(skipped.contains("The values given to init (--skip-testing AppTests/CartTests) may select no test (the run names above those it could tell), or the test plan"))
+        #expect(!skipped.contains("Correct the values"))
+        // A value that init passed itself (a unit-test target beside UI test targets) is not the user's to correct
+        var chosen = ProjectSetup.Trial(exitCode: 6)
+        chosen.stopped = noTests.stopped! + "\n    --only-testing AppTests selected no test: no test of AppTests ran in the baseline"
+        let byInit = "\(ProjectSetup.trialFailure(chosen, name: "trial 1 (one process per mutant)", facts: Self.facts(simulator: false), trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "p.log"))"
+        #expect(!byInit.contains("values given to init") && byInit.contains("The test plan or the scheme may leave every test out"))
+        // A package under swift test has no test plan or scheme to blame
+        var package = Self.facts(simulator: false)
+        package.runner = .swiftpm
+        package.unitTargets = ["LibTests"]
+        let packaged = "\(ProjectSetup.trialFailure(noTests, name: "trial 1 (one process per mutant)", facts: package, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "p.log"))"
+        #expect(packaged.contains("The trial ran no test of the unit-test targets (LibTests). The targets hold no test") && !packaged.contains("scheme may leave"))
+        package.unitTargets = []
+        let unnamed = "\(ProjectSetup.trialFailure(noTests, name: "trial 1 (one process per mutant)", facts: package, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "p.log"))"
+        #expect(unnamed.contains("The trial ran no test. The targets hold no test") && !unnamed.contains("()"))
         // No message from the run: the end of its output
         let other = "\(ProjectSetup.trialFailure(ProjectSetup.Trial(exitCode: 64), name: "trial 1 (one process per mutant)", facts: Self.facts(simulator: false), trialDestination: "platform=macOS", simulator: nil, output: "Error: Unknown option '--nope'\n", outputPath: "p.log"))"
         #expect(other.hasPrefix("[trial 1 (one process per mutant)] the trial run (scheme App, destination platform=macOS) stopped with exit code 64. The last lines of its output:\n    Error: Unknown option '--nope'"))
