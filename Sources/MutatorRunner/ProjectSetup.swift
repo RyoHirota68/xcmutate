@@ -924,7 +924,8 @@ public enum ProjectSetup {
         } else {
             text += ":" + RunSession.shownErrorLines(errors, macros: RunSession.untrustedMacroLines(inLog: log)).map { "\n    " + String($0.prefix(400)) }.joined()
         }
-        if !RunSession.untrustedMacroLines(inLog: log).isEmpty, let cause = RunSession.knownBuildCause(errors: errors, destination: facts.destination, destinationSource: "the command line", githubActions: false, forInit: true) {
+        let cause = RunSession.knownBuildCause(errors: errors, destination: facts.destination, forInit: true)
+        if !RunSession.untrustedMacroLines(inLog: log).isEmpty, let cause {
             // Before a file that was not found: a macro that could not be used makes the compiler say that its plugin was not found
             text += "\n  " + cause
         } else if let missing = RunSession.missingFileLine(inLog: log) {
@@ -936,7 +937,7 @@ public enum ProjectSetup {
             } else {
                 text += "\n  The file is missing in the checkout too. Create it as the project's own setup does (run its generator, copy its local configuration), then run init again. The trials and later runs build a copy that leaves out what git ignores: if the file is ignored, give init --prepare '<command>' as well, which creates it in the copy and is written into `run`"
             }
-        } else if let cause = RunSession.knownBuildCause(errors: errors, destination: facts.destination, destinationSource: "the command line", githubActions: false, forInit: true) {
+        } else if let cause {
             text += "\n  " + cause
         }
         if log.contains(noTestActionLine) {

@@ -1717,7 +1717,8 @@ public final class RunSession {
     /// What to do about a failed build whose error lines show a known cause (Xcode missing, an unknown scheme, package
     /// macros that were not trusted, packages that could not be fetched, signing, a destination that names no device);
     /// nil when none is known. `forInit` names init's way of passing an option, which init writes into `run`.
-    static func knownBuildCause(errors: [String], destination: String, destinationSource: String, githubActions: Bool, forInit: Bool = false) -> String? {
+    static func knownBuildCause(errors: [String], destination: String, destinationSource: String = "the command line", githubActions: Bool = false,
+                                forInit: Bool = false) -> String? {
         let all = errors.joined(separator: "\n")
         let macros = untrustedMacroLines(inLog: all)
         if all.contains("missing DEVELOPER_DIR") || all.contains("requires Xcode") || all.contains("unable to find utility \"xcodebuild\"") || all.contains("no developer tools were found") {

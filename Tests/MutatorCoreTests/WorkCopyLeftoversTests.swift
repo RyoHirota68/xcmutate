@@ -129,7 +129,10 @@ struct WorkCopyLeftoversTests {
             let dropped = executor.warnings.filter { $0.kind == "workerDropped" }
             #expect(!dropped.isEmpty)
             #expect(dropped.contains { $0.message.contains("since the baseline and are still there: left.jpg") }, "\(dropped.map(\.message))")
-            #expect(executor.warnings.contains { $0.kind == "stateLeak" && $0.message.contains("left.jpg (not removed: 2 workers use the work copy)") },
+            // Each names its worker, and so does the warning about state left behind
+            #expect(dropped.allSatisfy { $0.message.hasPrefix("Worker 1 (platform=macOS)") || $0.message.hasPrefix("Worker 2 (platform=macOS)") },
+                    "\(dropped.map(\.message))")
+            #expect(executor.warnings.contains { $0.kind == "stateLeak" && $0.message.contains(" on worker ") && $0.message.contains("left.jpg (not removed: 2 workers use the work copy)") },
                     "\(executor.warnings.map(\.message))")
         }
     }

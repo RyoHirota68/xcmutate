@@ -401,6 +401,10 @@ struct InitAndTimingTests {
         let withCompiler = ProjectSetup.buildFailure(log: Self.untrustedMacrosWithCompilerErrorsLog, logPath: "/w/build.log", facts: Self.facts())
         #expect(withCompiler.contains("Give init --build-arg=-skipMacroValidation") && !withCompiler.contains("A file was not found"))
         #expect(withCompiler.components(separatedBy: "\n")[1].contains("must be enabled before it can be used"))
+        // Without macros, a missing file is named before another known cause (here signing), which may follow from it
+        let missingAndSigning = ProjectSetup.buildFailure(log: "/r/App/Generated.swift: error: Build input file cannot be found: '/r/App/Generated.swift'\nerror: Code Signing Error: no profile\n",
+                                                          logPath: "/w/build.log", facts: Self.facts())
+        #expect(missingAndSigning.contains("A file was not found: /r/App/Generated.swift") && !missingAndSigning.contains("Code signing failed"))
     }
 
     /// The lines of a build that stopped at untrusted package macros, as xcodebuild 26 prints them (#174).

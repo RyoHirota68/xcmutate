@@ -160,6 +160,20 @@ struct RunnerTests {
         #expect(unknown.contains("the log names no error"))
     }
 
+    /// The error lines that say a package's macro was not enabled are those with both "Macro" and "must be enabled
+    /// before it can be used"; a message shows them first, each once, then the other errors, five lines at most.
+    /// Without them it shows the last five errors.
+    @Test func theLinesAboutMacrosThatWereNotEnabledComeFirst() {
+        let macro1 = "/w/Package.swift:PACKAGE-TARGET:AMacros: error: Macro “AMacros” from package “a” must be enabled before it can be used"
+        let macro2 = "/w/Package.swift:PACKAGE-TARGET:BMacros: error: Macro “BMacros” from package “b” must be enabled before it can be used"
+        let log = [macro1, "error: Macro expansion of #warning failed", "error: Plugin “Lint” must be enabled before it can be used", macro2, macro1, "** TEST BUILD FAILED **"]
+            .joined(separator: "\n")
+        #expect(RunSession.untrustedMacroLines(inLog: log) == [macro1, macro2])
+        let errors = ["error: one", macro1, "error: two", macro2, "error: three", "error: four", "error: five"]
+        #expect(RunSession.shownErrorLines(errors, macros: [macro1, macro2]) == [macro1, macro2, "error: one", "error: two", "error: three"])
+        #expect(RunSession.shownErrorLines(errors, macros: []) == ["error: two", macro2, "error: three", "error: four", "error: five"])
+    }
+
     /// A scheme with several test plans: the file of this build is used, and the others are reported.
     @Test func theXctestrunOfThisBuildIsChosen() throws {
         try withTemporaryDirectory { directory in

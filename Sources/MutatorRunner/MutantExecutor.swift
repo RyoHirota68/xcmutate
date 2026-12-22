@@ -96,7 +96,8 @@ final class MutantExecutor: @unchecked Sendable {
     // State (guarded by `lock`)
     private(set) var results: [Int: MutantResult] = [:]
     private(set) var pending: [String] = []
-    private(set) var warnings: [RunWarning] = []
+    /// (Settable for the tests of `warnStateLeft`, which add a warning of another kind for a mutant.)
+    var warnings: [RunWarning] = []
     private(set) var resumedCount = 0
     private(set) var narrowedCount = 0
     private(set) var unnarrowedCount = 0
@@ -181,12 +182,13 @@ final class MutantExecutor: @unchecked Sendable {
     /// (The first destination starts right after the baseline.)
     private var ledgers: [Int: ControlLedger] = [0: ControlLedger()]
     /// Per worker: the mutant of the last run that did not pass (named when the tests then fail without mutants).
-    private var lastNotPassed: [Int: Mutant] = [:]
+    /// (Internal for the tests of `warnStateLeft`.)
+    var lastNotPassed: [Int: Mutant] = [:]
     /// How often `warnStateLeft` reported a failure (as a new warning or added to one).
     private var stateLeakEvents = 0
     /// Per worker: the mutant whose run did not pass, when that was the last run on the destination (cleared by the
-    /// next run that passes, with or without a mutant).
-    private var justNotPassed: [Int: Mutant] = [:]
+    /// next run that passes, with or without a mutant). (Internal for the tests of `warnStateLeft`.)
+    var justNotPassed: [Int: Mutant] = [:]
     /// The mutants already named in a `possibleStateLeak` warning.
     private var namedAsPossibleLeak: Set<Int> = []
     /// Per worker: the suites of the tests that failed in the last run that did not pass.
@@ -1395,8 +1397,6 @@ final class MutantExecutor: @unchecked Sendable {
         return inputs.runner != nil || inputs.selector?.testCount(of: all) != nil ? .only(all) : .all
     }
 
-    /// Call with the lock held. The tests failed once without mutants after a run that did not pass: says so, and
-    /// names the mutant of that run.
     /// After a run without mutants that did not pass: removes what appeared in the work copy since the baseline, so
     /// that the next run starts where the baseline passed. Only with one worker: with several, a test of another
     /// worker may be writing there at this moment, and removing its files could fail it. The verdicts do not rest on
@@ -1412,7 +1412,10 @@ final class MutantExecutor: @unchecked Sendable {
     /// What appeared in the work copy since the baseline and is there now (nil: not known).
     private func leftoversStillThere() -> [String]? { inputs.leftovers?.appeared() }
 
-    private func warnStateLeft(_ worker: Worker, failed: [String], log: String, removed: [String] = []) {
+    /// Call with the lock held. The tests failed without mutants after a run that did not pass: a `stateLeak` warning
+    /// that names the mutant of that run, or, when that mutant's run is still the last one on this destination and a
+    /// warning names it already, one more sentence in that warning. (Internal for its tests.)
+    func warnStateLeft(_ worker: Worker, failed: [String], log: String, removed: [String] = []) {
         let result = (failed: failed, log: log)
         let culprit = lastNotPassed[worker.index]
         let place = workers.count > 1 ? " on worker \(worker.index + 1) (\(worker.xcode.placeDescription))" : ""
