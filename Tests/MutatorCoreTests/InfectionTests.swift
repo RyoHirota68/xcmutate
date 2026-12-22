@@ -259,8 +259,8 @@ import Testing
             return Handle.wait
         }
     }
-    protocol Store {
-        associatedtype Value: ~Copyable
+    enum Store {
+        struct Value: ~Copyable {}
     }
     struct Cache<Value> {
         var v: Value?
