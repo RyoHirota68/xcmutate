@@ -213,19 +213,21 @@ final class SimulatorRestore: @unchecked Sendable {
     /// Calendar's records that a test can change. The items of subscribed calendars (EventKit's `.subscribed`
     /// source, store type 4) are left out: apps cannot write to them, and the system adds such a calendar of
     /// holidays to a new simulator a few minutes after its first boot and refreshes it later. The subscribed
-    /// calendars themselves are still counted, except that calendar of holidays, so that one an app removes (with
-    /// its items) is noticed.
+    /// calendars themselves are still counted (the calendar of holidays among them), so that one an app removes,
+    /// with its items, is noticed. A snapshot taken before the system added the calendar of holidays therefore
+    /// differs from every later state, and the tests are run instead of putting the copy back.
     static let calendarQuery = """
         select (select count(*) from CalendarItem where calendar_id not in \
         (select Calendar.ROWID from Calendar join Store on Store.ROWID = Calendar.store_id where Store.type = 4)) \
-        || ' ' || (select count(*) from Calendar join Store on Store.ROWID = Calendar.store_id \
-        where Store.type = 4 and coalesce(Calendar.external_id, '') != '__HolidayCalendar__')
+        || ' ' || (select count(*) from Calendar join Store on Store.ROWID = Calendar.store_id where Store.type = 4)
         """
 
     /// The App Groups of the apps that come with the simulator's runtime (`ApplicationType` System in
     /// `simctl listapps`) and of no other app, such as those of Shortcuts (`group.is.workflow.*`) and the TV app
-    /// (`group.tvappservices.container`): the system writes to them by itself. Looked up once; empty when simctl
-    /// does not answer, and then those groups stay in the fingerprint.
+    /// (`group.tvappservices.container`): the system writes to them by itself. The app under test cannot open them
+    /// (they are not among its App Groups); what it gives those apps through the system (Siri and Shortcuts
+    /// donations, for example) is not compared. Looked up once; empty when simctl does not answer, and then those
+    /// groups stay in the fingerprint.
     private var systemGroups: Set<String>?
 
     private func groupsOfSystemApps() -> Set<String> {

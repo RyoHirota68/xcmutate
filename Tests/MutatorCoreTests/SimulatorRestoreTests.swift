@@ -56,7 +56,7 @@ struct SimulatorRestoreTests {
 
     /// The calendar query on a database with the tables and columns it reads, as on an iOS 27.2 simulator: a local
     /// store (type 0), the birthdays' (5) and the subscribed calendars' (4).
-    @Test func calendarLeavesOutSubscribedItemsAndCountsSubscribedCalendars() throws {
+    @Test func calendarLeavesOutSubscribedItemsButCountsSubscribedCalendars() throws {
         let sqlite = "/usr/bin/sqlite3"
         guard FileManager.default.isExecutableFile(atPath: sqlite) else { return }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("restore-calendar-\(UUID().uuidString)")
@@ -78,24 +78,28 @@ struct SimulatorRestoreTests {
             """)
         #expect(try value() == "0 0")
 
-        // What the system does a few minutes after the first boot: the calendar of holidays, with its items
+        // What the system does a few minutes after the first boot: the calendar of holidays, with its items. The
+        // calendar counts; its items, which the system refreshes, do not
         _ = try run("""
             insert into Calendar values (10, 4, 'Holidays', '__HolidayCalendar__');
             insert into CalendarItem (calendar_id, summary) values (10, 'a'), (10, 'b'), (10, 'c');
             """)
-        #expect(try value() == "0 0")
+        #expect(try value() == "0 1")
         _ = try run("delete from CalendarItem where summary = 'a'")
-        #expect(try value() == "0 0")
+        #expect(try value() == "0 1")
 
         // What a test can do: an event in a calendar it may write to, in the birthdays' calendar, another subscribed
         // calendar, or removing an event
         _ = try run("insert into CalendarItem (calendar_id, summary) values (1, 'event')")
-        #expect(try value() == "1 0")
+        #expect(try value() == "1 1")
         _ = try run("insert into CalendarItem (calendar_id, summary) values (9, 'birthday')")
-        #expect(try value() == "2 0")
-        _ = try run("insert into Calendar values (11, 4, 'Subscribed', 'https://example.com/feed.ics')")
         #expect(try value() == "2 1")
+        _ = try run("insert into Calendar values (11, 4, 'Subscribed', 'https://example.com/feed.ics')")
+        #expect(try value() == "2 2")
         _ = try run("delete from CalendarItem where summary = 'event'")
+        #expect(try value() == "1 2")
+        // Removing the calendar of holidays (with its items, as EventKit does) is noticed too
+        _ = try run("delete from CalendarItem where calendar_id = 10; delete from Calendar where ROWID = 10")
         #expect(try value() == "1 1")
     }
 
