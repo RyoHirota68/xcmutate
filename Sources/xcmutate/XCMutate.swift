@@ -1832,7 +1832,7 @@ struct InitCommand: ParsableCommand {
     var project: String?
     @Option(help: "Swift package directory.")
     var package: String?
-    @Option(help: "Scheme (default: the only one, or with --yes the one named after the project).")
+    @Option(help: "Scheme (default: the only one, or with --yes the one named after the project; for a package, <name>-Package when there is one).")
     var scheme: String?
     @Option(help: "Destination (default: macOS for a package, the booted iOS simulator for a project).")
     var destination: String?

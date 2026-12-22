@@ -34,6 +34,35 @@ struct InitAndTimingTests {
     /// A faster mode that was slower in the trial is not chosen, even with the same verdicts (on an app the faster
     /// modes took 215.9 s against 140 s and were chosen); the runs without mutants at the start of a shared process
     /// do not count against it, because they are paid once per process.
+    @Test func aPackageWithSeveralProductsTakesItsPackageScheme() {
+        // A package with several products: only <name>-Package has the test targets
+        let schemes = ["Layout", "Layout-Dynamic", "Layout-Package"]
+        #expect(ProjectSetup.preferredScheme(schemes, name: "Layout", kind: "package") == "Layout-Package")
+        // One product and no <name>-Package: the product's scheme
+        #expect(ProjectSetup.preferredScheme(["Layout", "Helper"], name: "Layout", kind: "package") == "Layout")
+        // A workspace or project keeps the scheme named after it first
+        #expect(ProjectSetup.preferredScheme(["App", "App-Package"], name: "App", kind: "workspace") == "App")
+        #expect(ProjectSetup.preferredScheme(["App-Package", "Other"], name: "App", kind: "project") == "App-Package")
+        #expect(ProjectSetup.preferredScheme(["Other", "More"], name: "App", kind: "package") == nil)
+    }
+
+    @Test func aSchemeWithoutUnitTestsNamesTheOtherSchemes() {
+        var facts = ProjectSetup.Facts(container: ("package", "."), scheme: "Layout", destination: "platform=macOS", isSimulator: false)
+        facts.otherSchemes = ["Layout-Dynamic", "Layout-Package"]
+        let message = ProjectSetup.noUnitTestTargetMessage(facts)
+        #expect(message == "the scheme Layout has no unit-test target; the package also has the schemes Layout-Package, Layout-Dynamic. Name a scheme whose test action has unit tests with --scheme")
+        // UI tests are mentioned only when the scheme has UI test targets
+        #expect(!message.contains("UI test"))
+        facts.uiTargets = ["LayoutUITests"]
+        facts.otherSchemes = []
+        #expect(ProjectSetup.noUnitTestTargetMessage(facts) == "the scheme Layout has no unit-test target (only UI test targets: LayoutUITests; UI tests are not supported). Name a scheme whose test action has unit tests with --scheme")
+        // A build that fails because the scheme has no test action names the other schemes too
+        facts.otherSchemes = ["Layout-Package"]
+        let failed = ProjectSetup.buildFailure(log: "xcodebuild: error: Scheme Layout is not currently configured for the test action.\n", logPath: "/tmp/build.log", facts: facts)
+        #expect(failed.contains("\n  The scheme Layout has no test action; the package also has the schemes Layout-Package. Name a scheme whose test action has unit tests with --scheme"))
+        #expect(!ProjectSetup.buildFailure(log: "error: something else\n", logPath: "/tmp/build.log", facts: facts).contains("no test action"))
+    }
+
     @Test func aFasterModeThatWasSlowerInTheTrialIsNotChosen() {
         let plain = Self.trial(seconds: 140)
         let slower = ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: Self.trial(seconds: 215.9), fastOptions: Self.fastOptions)
