@@ -598,8 +598,8 @@ public final class RunSession {
             let failedText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
             // Package macros that xcodebuild was not allowed to use stop every build whatever the mutants: no mutant is
             // blamed for errors in the code that uses them, and no build is spent on finding one
-            if !Self.untrustedMacroLines(inLog: failedText).isEmpty {
-                throw RunError.stage("build", Self.buildFailureWithoutCompilerErrors(log: failedText), log: log.path)
+            if let message = Self.untrustedMacroStop(inLog: failedText) {
+                throw RunError.stage("build", message, log: log.path)
             }
             if !observing.isEmpty, let split = observationErrors(in: failedText, mutants: active) {
                 // At most two such rounds: then no mutant is compared any more, and the build goes on as without
@@ -957,9 +957,7 @@ public final class RunSession {
         // file with a fixed name in the temporary directory). What is detected in such a run is not final.
         let sharedDestination = Set(destinations).count < destinations.count
         if sharedDestination {
-            let message = "\(destinations.count) workers run on one destination (\(config.xcode.runner == .swiftpm ? "swift test on this machine" : config.xcode.destination)), so their test processes can disturb each other. " + (config.confirmKills == .none
-                ? "With --confirm-kills none, a test that fails for that reason is reported as a detection."
-                : "Every mutant that is detected while they run side by side is run again alone at the end, and that run decides; --workers therefore saves time only on the mutants that survive.")
+            let message = Self.sharedDestinationMessage(workers: destinations.count, xcode: config.xcode, confirmKills: config.confirmKills)
             progress(message)
             warnings.append(RunWarning(kind: "sharedDestination", message: message))
         }
@@ -1205,11 +1203,7 @@ public final class RunSession {
                 interrupted = true
                 warnings.append(cutShort(" after the last mutant; all mutants were run, but the check for state left by earlier runs was not completed."))
             }
-            // Settling may add to a warning taken above (a stateLeak of the same mutant): those are taken again
-            if executor.warnings.count >= warningsTaken {
-                warnings.replaceSubrange(warningsStart..<(warningsStart + warningsTaken), with: executor.warnings.prefix(warningsTaken))
-            }
-            warnings += executor.warnings.dropFirst(warningsTaken)
+            Self.takeSettlingWarnings(executor.warnings, into: &warnings, start: warningsStart, taken: warningsTaken)
             let unsettledWorkers = executor.liveWorkers.sorted().filter { !settledWorkers.contains($0) }
             if !unsettledWorkers.isEmpty, !interrupted {
                 RunProgress.begin("final baseline", hint: {
@@ -1225,7 +1219,7 @@ public final class RunSession {
                                                                                 log: finalLog, timeout: config.baselineTimeout)
                 durations.finalBaselineSeconds += finalOutcome.duration
                 let finalSummary = TestSummary.load(finalBundle)
-                let place = index == 0 ? "" : " on worker \(index + 1) (\(workers[index].xcode.placeDescription))"
+                let place = Self.finalBaselinePlace(worker: index, description: workers[index].xcode.placeDescription)
                 if InterruptState.isInterrupted {
                     interrupted = true
                     warnings.append(cutShort(" during the final baseline; all mutants were run, but the check for state left by earlier runs was not completed."))
@@ -1696,6 +1690,35 @@ public final class RunSession {
     /// the lines about them first (the compiler's errors in the code that uses them follow from those).
     static func shownErrorLines(_ errors: [String], macros: [String]) -> [String] {
         macros.isEmpty ? Array(errors.suffix(5)) : Array((macros + errors.filter { !macros.contains($0) }).prefix(5))
+    }
+
+    /// The message that stops the run when a build failed on package macros that xcodebuild was not allowed to use:
+    /// they stop every build whatever the mutants, so no mutant is blamed and no build is spent on finding one. nil:
+    /// the log names no such macro.
+    static func untrustedMacroStop(inLog log: String) -> String? {
+        untrustedMacroLines(inLog: log).isEmpty ? nil : buildFailureWithoutCompilerErrors(log: log)
+    }
+
+    /// The warning that several workers share one destination.
+    static func sharedDestinationMessage(workers: Int, xcode: XcodeOptions, confirmKills: KillConfirmation) -> String {
+        "\(workers) workers run on one destination (\(xcode.runner == .swiftpm ? "swift test on this machine" : xcode.destination)), so their test processes can disturb each other. " + (confirmKills == .none
+            ? "With --confirm-kills none, a test that fails for that reason is reported as a detection."
+            : "Every mutant that is detected while they run side by side is run again alone at the end, and that run decides; --workers therefore saves time only on the mutants that survive.")
+    }
+
+    /// The executor's warnings after the destinations were settled. The first `taken` of them were put into `warnings`
+    /// at `start` before; settling may have added to one of those (a stateLeak of the same mutant), so they are taken
+    /// again, and the warnings that settling added are appended.
+    static func takeSettlingWarnings(_ executorWarnings: [RunWarning], into warnings: inout [RunWarning], start: Int, taken: Int) {
+        if executorWarnings.count >= taken {
+            warnings.replaceSubrange(start..<(start + taken), with: executorWarnings.prefix(taken))
+        }
+        warnings += executorWarnings.dropFirst(taken)
+    }
+
+    /// Where the final baseline ran, for its warnings: nothing for the first worker, which is the run's destination.
+    static func finalBaselinePlace(worker index: Int, description: String) -> String {
+        index == 0 ? "" : " on worker \(index + 1) (\(description))"
     }
 
     /// The error lines of a build log that say that xcodebuild did not allow a package's macro ("Macro “…” from package

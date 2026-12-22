@@ -1644,10 +1644,8 @@ extension Run {
             for line in written { FileHandle.standardError.write(Data("\(ToolInfo.name): \(line)\n".utf8)) }
         }
 
-        // Exit code
-        // A run that --time-limit cut short ends like a run that finished: the limit is a budget, not a failure
-        // A run cut short because the gate's result was decided ends with that result, like a run that finished
-        if runReport.interrupted, runReport.timeLimitReached != true, runReport.gateDecidedEarly != true {
+        // Exit code (the decisions are in MutatorRunner, where unit tests reach them)
+        if runReport.endsAsInterrupted {
             RunProgress.exitReason = "the run was interrupted; the reports cover the mutants that finished"
             throw ExitCode(ExitCodes.interrupted)
         }
@@ -1685,9 +1683,9 @@ extension Run {
         for failure in failures {
             FileHandle.standardError.write(Data("\(ToolInfo.name): \(gate.isRequested ? "gate failed: " : "")\(failure.message)\n".utf8))
         }
-        if let first = failures.first {
-            RunProgress.exitReason = failures.filter { $0.exitCode == first.exitCode }.map(\.message).joined(separator: "\n")
-            throw ExitCode(first.exitCode)
+        if let exit = Gate.exit(of: failures) {
+            RunProgress.exitReason = exit.reason
+            throw ExitCode(exit.code)
         }
     }
 }
