@@ -1,0 +1,10 @@
+{
+  "comment": "The wrong result that the repeat prevents: with --confirm-kills none, the one failure of BTimingTests in the recheck counts as it is, and the mutant of the boundary is reported as Killed by a test that never runs its code.",
+  "statuses": {
+    "discount(for:)::condition-constant": "Killed",
+    "discount(for:)::boundary": "Killed",
+    "discount(for:)::return-value": "Killed"
+  },
+  "narrowedDetections": ["discount(for:)::condition-constant", "discount(for:)::return-value"],
+  "noWarnings": ["unconfirmedKill"]
+}

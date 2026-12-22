@@ -1,0 +1,13 @@
+{
+  "comment": "As expected.json, with the recheck under xcodebuild: only BTimingTests, a suite that does not reach the mutant, fails in it. The recheck is run once more after the tests have passed without mutants, passes, and the mutant is Survived with the warning unconfirmedKill (#182).",
+  "statuses": {
+    "discount(for:)::condition-constant": "Killed",
+    "discount(for:)::boundary": "Survived",
+    "discount(for:)::return-value": "Killed"
+  },
+  "narrowedDetections": ["discount(for:)::condition-constant", "discount(for:)::return-value"],
+  "warnings": ["unconfirmedKill"],
+  "details": {
+    "discount(for:)::boundary": ["only tests of suites that do not reach it failed (BTimingTests/testTheTimerFiresInTime()"]
+  }
+}

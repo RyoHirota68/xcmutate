@@ -1,0 +1,9 @@
+{
+  "comment": "The mutant of the boundary passes the suite that reaches it and is rechecked against every test. A test of another suite that does not always pass (BTimingTests, which never runs discount) fails in that recheck. With --shared-process the recheck is made first in a new process that the tool starts; it fails there, and the run under xcodebuild that decides passes. The other mutants are killed by the suite that reaches them.",
+  "statuses": {
+    "discount(for:)::condition-constant": "Killed",
+    "discount(for:)::boundary": "Survived",
+    "discount(for:)::return-value": "Killed"
+  },
+  "narrowedDetections": ["discount(for:)::condition-constant", "discount(for:)::return-value"]
+}

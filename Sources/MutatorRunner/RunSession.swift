@@ -1149,7 +1149,9 @@ public final class RunSession {
         }
         if resumedCount > 0 { progress("\(resumedCount) results taken from the journal of the earlier run") }
         if executor.recheckedSurvivors > 0 {
-            progress("recheck of survivors: \(executor.recheckedSurvivors) mutants that survived the tests that reach them were run against the whole selection; detected there: \(executor.recheckedDetected)")
+            let notRepeated = executor.recheckFailuresNotRepeated > 0
+                ? "; failed there only in suites that do not reach them and passed when run again after a passing run without mutants (Survived): \(executor.recheckFailuresNotRepeated)" : ""
+            progress("recheck of survivors: \(executor.recheckedSurvivors) mutants that survived the tests that reach them were run against the whole selection; detected there: \(executor.recheckedDetected)" + notRepeated)
         }
 
         if !interrupted { try? journal.recordFinished() }

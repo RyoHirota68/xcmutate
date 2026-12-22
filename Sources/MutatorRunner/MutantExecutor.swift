@@ -204,7 +204,11 @@ final class MutantExecutor: @unchecked Sendable {
     /// (the default with `--select-tests reach`), and how many of them the whole selection detected.
     private(set) var recheckedSurvivors = 0
     private(set) var recheckedDetected = 0
+    /// Rechecks that failed only in tests of suites that do not reach the mutant and passed when run again right after the tests
+    /// had passed without mutants (reported as Survived).
+    private(set) var recheckFailuresNotRepeated = 0
     private var rechecking: Set<Int> = []
+
     /// `--confirm-kills full`: mutants that their narrowed tests detected and that are run against the whole
     /// selection, how many got a result there, and how many of those passed.
     private var confirmingAgainstAll: Set<Int> = []
@@ -2247,9 +2251,14 @@ final class MutantExecutor: @unchecked Sendable {
         // A Crash is repeated in the same way whenever detections are confirmed: a test host that dies has many causes
         // besides the mutant (another process stopping the app on a shared simulator, a simulator being restarted),
         // crashes are few, and Crash is the one verdict that is given although the number of tests differs.
+        // A recheck of a survivor that failed only in suites that do not reach the mutant is repeated too: a test
+        // outside the reach can detect the mutant through state that a test of the reach leaves in the process, and
+        // that repeats; a test that does not always pass (one that measures time on a loaded machine) does not.
+        let outsideReach = locked { rechecking.contains(mutant.id) } && planned.selected == nil
+            && outcome.map { inputs.selector?.failedOnlyOutsideReach(of: mutant.id, failed: $0.killedBy) == true } == true
         let repeatAfterControl: Bool = {
             guard controlsApply, let first = outcome, first.status.isDetected else { return false }
-            return (inputs.confirmation == .all && !cleanAtRun) || first.status == .crash
+            return (inputs.confirmation == .all && !cleanAtRun) || first.status == .crash || outsideReach
         }()
         if repeatAfterControl, let first = outcome {
             guard ensureClean(worker, scope: scope) else {
@@ -2262,6 +2271,14 @@ final class MutantExecutor: @unchecked Sendable {
                 if let second = outcome {
                     if second.status.isDetected {
                         outcome?.detail = (second.detail.map { $0 + "; " } ?? "") + "confirmed: failed again right after the tests had passed without mutants"
+                    } else if second.status == .survived, outsideReach {
+                        unconfirmedKills += 1
+                        recheckFailuresNotRepeated += 1
+                        let tests = first.killedBy.prefix(3).joined(separator: ", ")
+                        let clean = inputs.restore != nil ? "the tests had passed without mutants or the destination had been put back (--confirm-kills restore)"
+                            : "the tests had passed without mutants"
+                        outcome?.detail = "passed the tests that reach it; against the whole selection, only tests of suites that do not reach it failed (\(tests); \(first.detail ?? first.status.rawValue)), and the run right after \(clean) passed: the failure was not the mutant's doing"
+                        warnings.append(RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) passed the tests that reach it, and in its run against the whole selection only tests of suites that do not reach it failed (\(tests)). Run again right after \(clean), it passed. It is reported as Survived; the failure came from a test that does not always pass, or from state that an earlier run left behind.", key: mutant.key))
                     } else if second.status == .survived, firstSuites(of: mutant.id).map({ planned.selected == $0.suites }) != true {
                         // (After a run of the suites run first, the mutant goes on to the run of all tests, which decides)
                         unconfirmedKills += 1
