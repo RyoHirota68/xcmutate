@@ -73,6 +73,9 @@ public enum ProjectSetup {
     public struct Facts: Equatable {
         public var container: (kind: String, path: String)
         public var scheme: String
+        /// The schemes that `xcodebuild -list` gave besides `scheme`, for a message that names another; empty when
+        /// `--scheme` named it (then nothing was listed).
+        public var otherSchemes: [String] = []
         public var destination: String
         public var isSimulator: Bool
         public var configurations: [String] = []
@@ -123,7 +126,7 @@ public enum ProjectSetup {
         public var onLinux = false
 
         public static func == (a: Facts, b: Facts) -> Bool {
-            a.container.kind == b.container.kind && a.container.path == b.container.path && a.scheme == b.scheme && a.destination == b.destination
+            a.container.kind == b.container.kind && a.container.path == b.container.path && a.scheme == b.scheme && a.otherSchemes == b.otherSchemes && a.destination == b.destination
                 && a.isSimulator == b.isSimulator && a.configurations == b.configurations && a.unitTargets == b.unitTargets && a.uiTargets == b.uiTargets
                 && a.appHosted == b.appHosted && a.randomOrder == b.randomOrder && a.defaultBranch == b.defaultBranch && a.cores == b.cores && a.memoryGB == b.memoryGB
                 && a.fileDestination == b.fileDestination && a.workerPrivacyProblem == b.workerPrivacyProblem && a.impactMap == b.impactMap
@@ -660,9 +663,22 @@ public enum ProjectSetup {
 
     /// - Parameter rootName: the name of the checkout's root, which a package's scheme is named after (the root of
     ///   `options` may be a copy).
-    static func scheme(_ options: Options, container: (kind: String, path: String), rootName: String? = nil) throws -> String {
-        if let scheme = options.scheme { return scheme }
-        let cwd = container.kind == "package" ? options.root.appendingPathComponent(container.path).path : options.root.path
+    /// - Returns: the scheme, and all the schemes that `xcodebuild -list` gave (none when `--scheme` names it).
+    static func scheme(_ options: Options, container: (kind: String, path: String), rootName: String? = nil) throws -> (name: String, listed: [String]) {
+        if let scheme = options.scheme { return (scheme, []) }
+        let schemes = try listSchemes(root: options.root, container: container)
+        let place = "\(container.kind) \(container.path)"
+        guard !schemes.isEmpty else { throw Failure(phase: "discovery", "`xcodebuild -list` lists no scheme for the \(place); name one with --scheme (a scheme that is not shared may be missing from a fresh checkout: share it in Xcode's Manage Schemes)") }
+        if schemes.count == 1 { return (schemes[0], schemes) }
+        let name = URL(fileURLWithPath: container.path == "." ? rootName ?? options.root.lastPathComponent : container.path).deletingPathExtension().lastPathComponent
+        let preferred = preferredScheme(schemes, name: name, kind: container.kind)
+        if let preferred, options.yes { return (preferred, schemes) }
+        throw Failure(phase: "discovery", "the \(place) has the schemes \(schemes.joined(separator: ", ")); name one with --scheme\(preferred.map { " (with --yes, \($0) is taken)" } ?? "")")
+    }
+
+    /// The schemes that `xcodebuild -list` gives for the container under `root`.
+    static func listSchemes(root: URL, container: (kind: String, path: String)) throws -> [String] {
+        let cwd = container.kind == "package" ? root.appendingPathComponent(container.path).path : root.path
         // `-list` resolves the packages of a package or workspace into DerivedData and takes no -derivedDataPath; the
         // user default IDECustomDerivedDataLocation keeps it out of the default DerivedData
         let derivedData = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-list-\(getpid())")
@@ -672,20 +688,38 @@ public enum ProjectSetup {
         }
         let listed = capture(["/usr/bin/xcrun", "xcodebuild", "-list", "-json"] + containerArguments(container) + ["-IDECustomDerivedDataLocation=\(derivedData.path)"],
                              cwd: cwd, timeout: 300)
-        let place = "\(container.kind) \(container.path)"
         guard listed.status == 0, let start = listed.output.firstIndex(of: "{"),
               let object = try? JSONSerialization.jsonObject(with: Data(listed.output[start...].utf8)) as? [String: Any] else {
-            throw Failure(phase: "discovery", listFailure(listed, place: place, arguments: containerArguments(container), cwd: cwd))
+            throw Failure(phase: "discovery", listFailure(listed, place: "\(container.kind) \(container.path)", arguments: containerArguments(container), cwd: cwd))
         }
         let body = (object["workspace"] ?? object["project"]) as? [String: Any]
-        let schemes = body?["schemes"] as? [String] ?? []
-        guard !schemes.isEmpty else { throw Failure(phase: "discovery", "`xcodebuild -list` lists no scheme for the \(place); name one with --scheme (a scheme that is not shared may be missing from a fresh checkout: share it in Xcode's Manage Schemes)") }
-        if schemes.count == 1 { return schemes[0] }
-        let name = URL(fileURLWithPath: container.path == "." ? rootName ?? options.root.lastPathComponent : container.path).deletingPathExtension().lastPathComponent
-        let preferred = schemes.first { $0 == name } ?? schemes.first { $0 == "\(name)-Package" }
-        if let preferred, options.yes { return preferred }
-        throw Failure(phase: "discovery", "the \(place) has the schemes \(schemes.joined(separator: ", ")); name one with --scheme\(preferred.map { " (with --yes, \($0) is taken)" } ?? "")")
+        return body?["schemes"] as? [String] ?? []
     }
+
+    /// The scheme that `--yes` takes among several, nil when none is named after the container. For a package,
+    /// `<name>-Package` comes first: Xcode makes it when the package declares several products (or none), and only it
+    /// holds the test targets; a product's own scheme has no test action. Otherwise the scheme named after the
+    /// workspace or project comes first.
+    static func preferredScheme(_ schemes: [String], name: String, kind: String) -> String? {
+        let candidates = kind == "package" ? ["\(name)-Package", name] : [name, "\(name)-Package"]
+        return candidates.first { schemes.contains($0) }
+    }
+
+    /// Why the scheme's build gave no unit-test target to run, and the schemes to try instead.
+    static func noUnitTestTargetMessage(_ facts: Facts) -> String {
+        let ui = facts.uiTargets.isEmpty ? "" : " (only UI test targets: \(facts.uiTargets.joined(separator: ", ")); UI tests are not supported)"
+        return "the scheme \(facts.scheme) has no unit-test target\(ui)\(otherSchemesHint(facts)). Name a scheme whose test action has unit tests with --scheme"
+    }
+
+    /// "; the package also has the schemes …", `<name>-Package` first (in a package it is the scheme with all the test
+    /// targets); empty when no other scheme is known.
+    static func otherSchemesHint(_ facts: Facts) -> String {
+        let others = facts.otherSchemes.filter { $0.hasSuffix("-Package") } + facts.otherSchemes.filter { !$0.hasSuffix("-Package") }
+        return others.isEmpty ? "" : "; the \(facts.container.kind) also has the schemes \(others.joined(separator: ", "))"
+    }
+
+    /// What xcodebuild says when the scheme has no test action ("Scheme X is not currently configured for the test action.").
+    static let noTestActionLine = "configured for the test action"
 
     /// Why `xcodebuild -list` gave no schemes: it could not be started, it did not end in time, or it failed.
     static func listFailure(_ listed: (status: Int32, output: String, timedOut: Bool, launchError: String?), place: String, arguments: [String], cwd: String) -> String {
@@ -760,20 +794,27 @@ public enum ProjectSetup {
         arguments += ["-scheme", facts.scheme, "-destination", facts.destination, "-derivedDataPath", derivedData.path, "COMPILER_INDEX_STORE_ENABLE=NO"]
         arguments += options.buildArguments
         let outcome = try Subprocess.run(arguments, cwd: cwd, logPath: log.path, timeout: 3600)
+        // A scheme named with --scheme was not listed: list the others when a message names them
+        func withOtherSchemes() -> Facts {
+            var named = facts
+            if options.scheme != nil, named.otherSchemes.isEmpty {
+                named.otherSchemes = ((try? listSchemes(root: root, container: container)) ?? []).filter { $0 != facts.scheme }
+            }
+            return named
+        }
         guard outcome.status == 0 else {
             let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-            throw Failure(phase: "build", buildFailure(log: text, logPath: log.path, facts: facts, timedOut: outcome.timedOut))
+            let named = text.contains(noTestActionLine) ? withOtherSchemes() : facts
+            throw Failure(phase: "build", buildFailure(log: text, logPath: log.path, facts: named, timedOut: outcome.timedOut))
         }
         let products = derivedData.appendingPathComponent("Build/Products")
         guard let xctestrun = ((try? FileManager.default.contentsOfDirectory(at: products, includingPropertiesForKeys: nil)) ?? []).first(where: { $0.pathExtension == "xctestrun" }) else {
-            throw Failure(phase: "build", "the build of scheme \(facts.scheme) wrote no .xctestrun file; does the scheme have a test action with test targets? (log: \(log.path))")
+            throw Failure(phase: "build", "the build of scheme \(facts.scheme) wrote no .xctestrun file; does the scheme have a test action with test targets?\(otherSchemesHint(withOtherSchemes())) (log: \(log.path))")
         }
         let targets = TestSelector.testTargets(xctestrun: xctestrun)
         facts.unitTargets = targets.filter { !$0.isUITest }.map(\.name)
         facts.uiTargets = targets.filter(\.isUITest).map(\.name)
-        guard !facts.unitTargets.isEmpty else {
-            throw Failure(phase: "build", "the scheme \(facts.scheme) has no unit-test target\(facts.uiTargets.isEmpty ? "" : " (only UI test targets: \(facts.uiTargets.joined(separator: ", ")))"); UI tests are not supported. Name a scheme whose test action has unit tests with --scheme")
-        }
+        guard !facts.unitTargets.isEmpty else { throw Failure(phase: "build", noUnitTestTargetMessage(withOtherSchemes())) }
         facts.configurations = Xcode.testConfigurationNames(xctestrun: xctestrun)
         if let data = try? Data(contentsOf: xctestrun), let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
             var entries: [[String: Any]] = []
@@ -873,6 +914,9 @@ public enum ProjectSetup {
             }
         } else if let cause = RunSession.knownBuildCause(errors: errors, destination: facts.destination, destinationSource: "the command line", githubActions: false, forInit: true) {
             text += "\n  " + cause
+        }
+        if log.contains(noTestActionLine) {
+            text += "\n  The scheme \(facts.scheme) has no test action\(otherSchemesHint(facts)). Name a scheme whose test action has unit tests with --scheme"
         }
         return text + "\n  log: \(logPath)"
     }
@@ -1329,7 +1373,7 @@ public enum ProjectSetup {
             }
         }
         var container = try container(discovery, runner: runner)
-        let scheme = runner == .swiftpm ? "" : try scheme(discovery, container: container, rootName: options.root.lastPathComponent)
+        let (scheme, listedSchemes) = runner == .swiftpm ? ("", []) : try scheme(discovery, container: container, rootName: options.root.lastPathComponent)
         if layout != nil { buildContainer = container }
         // SwiftPM has no discovery build: the copy was only for finding the package (the command may make it)
         if runner == .swiftpm { try? FileManager.default.removeItem(at: discoveryCopy) }
@@ -1351,6 +1395,7 @@ public enum ProjectSetup {
             }
         }
         var facts = Facts(container: container, scheme: scheme, destination: destination ?? "platform=macOS", isSimulator: isSimulator)
+        facts.otherSchemes = listedSchemes.filter { $0 != scheme }
         facts.runner = runner
         facts.onLinux = onLinux
         facts.defaultBranch = defaultBranch(root: options.root)
