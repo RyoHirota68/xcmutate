@@ -35,6 +35,21 @@ struct LimitsAndReportingTests {
         ])
     }
 
+    /// Where `--select-tests reach` is not available (Linux), the reports do not suggest it, and say why nothing was recorded.
+    @Test func noReachHintWhereReachIsNotAvailable() {
+        var report = ConfigJournalAndReportTests.report([(.survived, "App/Cart.swift")])
+        report.testSelection = RunReport.TestSelection(mode: "all", fallback: false, onlyTesting: [], matches: [])
+        report.testSelection?.reachUnavailable = true
+        let expected = "Which tests execute this code was not recorded in this run (--select-tests reach, which records it, is not available on Linux)."
+        #expect(ReproductionText.reach(report.results[0], report, markdown: false) == expected)
+        #expect(ReproductionText.reach(report.results[0], report, markdown: true) == "Which tests execute this code was not recorded in this run (`--select-tests reach`, which records it, is not available on Linux).")
+        #expect(GitHubReport.render(report, workspace: nil).contains(expected))
+        #expect(!CommentReport.render(report).contains("(`--select-tests reach` records it)"))
+        // The field is written to the JSON report and read back
+        let data = try? JSONEncoder().encode(report.testSelection)
+        #expect(data.flatMap { try? JSONDecoder().decode(RunReport.TestSelection.self, from: $0) }?.reachUnavailable == true)
+    }
+
     /// GitHub resolves `file` against the checkout; the root of a run can be a directory inside it.
     @Test func pathsAreRelativeToTheWorkspace() {
         let report = ConfigJournalAndReportTests.report([(.survived, "Sources/A.swift")], root: "/work/repo/Packages/Core")
@@ -528,6 +543,23 @@ struct LimitsAndReportingTests {
         Ld /dd/App normal
         """.write(to: build, atomically: true, encoding: .utf8)
         #expect(RunProgress.compiledFiles(inLog: build.path) == 3)
+        #expect(RunProgress.buildHint(inLog: build.path, swiftPM: false) == "3 source files compiled so far")
+        // swift build writes no SwiftCompile lines: its last [n / m] line (with or without spaces) gives the steps
+        let swiftBuild = directory.appendingPathComponent("swift-build.log")
+        try "Building for debugging...\n".write(to: swiftBuild, atomically: true, encoding: .utf8)
+        #expect(RunProgress.buildHint(inLog: swiftBuild.path, swiftPM: true) == nil)
+        try """
+        [0/1] Planning build
+        Building for debugging...
+        [12/2868] Compiling NIOCore ByteBuffer.swift
+        [2860 / 2868] VaporTests-product
+        warning: 'vapor': something
+        [Pre-planning 1 / 653]
+        [Computing dependencies]
+        """.write(to: swiftBuild, atomically: true, encoding: .utf8)
+        #expect(RunProgress.buildSteps(inLog: swiftBuild.path)! == (2860, 2868))
+        #expect(RunProgress.buildHint(inLog: swiftBuild.path, swiftPM: true) == "2860 of 2868 build steps done so far")
+        #expect(RunProgress.buildHint(inLog: directory.appendingPathComponent("none.log").path, swiftPM: true) == nil)
         let tests = directory.appendingPathComponent("baseline.log")
         try """
         Test Case '-[AppTests.CartTests testTotal]' started.
