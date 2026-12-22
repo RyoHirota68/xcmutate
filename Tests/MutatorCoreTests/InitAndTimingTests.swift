@@ -54,11 +54,44 @@ struct InitAndTimingTests {
     /// share of mutants that were run (50 mutants were estimated at 183 minutes; 33 took 22).
     @Test func theEstimateSeparatesFixedCostsFromTheCostPerMutant() {
         // 10 of 20 mutants run, 300 s of which 120 s at the start of the process: 18 s each; 60 + 60 + 120 s fixed
-        let estimate = ProjectSetup.estimate(plain: Self.trial(seconds: 400), fast: Self.trial(seconds: 300, startup: 120, executed: 10, mutants: 20), mutants: 50)
+        let estimate = ProjectSetup.estimate(plain: Self.trial(seconds: 400), fast: Self.trial(seconds: 300, startup: 120, executed: 10, mutants: 20), mutants: 50, measuredWith: "the trial with --select-tests reach --shared-process")
         // 240 + 18 × 50 × 0.5 = 690 s
         #expect(estimate.hasPrefix("a pull request with 50 mutants: roughly 12 minutes after the build"))
-        #expect(estimate.contains("10 of 20 mutants were run, 18.0 s each; 240 s do not depend on the number of mutants"))
-        #expect(ProjectSetup.estimate(plain: Self.trial(seconds: 0, executed: 0), fast: nil, mutants: 50).hasPrefix("no estimate"))
+        #expect(estimate.contains("(measured in the trial with --select-tests reach --shared-process. In it 10 of 20 mutants were run, 18.0 s each; 240 s do not depend on the number of mutants"))
+        #expect(ProjectSetup.estimate(plain: Self.trial(seconds: 0, executed: 0), fast: nil, mutants: 50, measuredWith: "").hasPrefix("no estimate"))
+    }
+
+    /// The estimate comes from a trial that ran as the written pr profile: trial 2 when the faster modes are written,
+    /// else trial 3 (one process per mutant with --select-tests reach). Before, it came from trial 1, every mutant
+    /// against all tests: on a project with about 1,500 tests it was twice the time that the written profile took.
+    /// Without trial 3 it says that it was measured against all tests, which the profiles do not do.
+    @Test func theEstimateComesFromATrialThatRunsAsTheWrittenProfile() {
+        #expect(ProjectSetup.reachOptions == ["--select-tests", "reach", "--shared-process", "off"])
+        var differing = Self.trial(seconds: 50)
+        differing.statuses["k0"] = "Survived"
+        let plain = Self.trial(seconds: 400, baseline: 70)
+        // Not written (other verdicts): from trial 3, its baseline included
+        let reach = Self.trial(seconds: 200, baseline: 60)
+        let notWritten = ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: differing, fastOptions: Self.fastOptions, reach: reach)
+        #expect(notWritten.run["sharedProcess"] as? Bool == false && notWritten.profiles["pr"]?["selectTests"] as? String == "reach")
+        #expect(notWritten.estimate.contains("(measured in the trial with --select-tests reach --shared-process off, as the profiles run. In it 10 of 10 mutants were run, 20.0 s each; 120 s do not depend"))
+        // The verdicts of trial 3 decide nothing
+        var otherVerdicts = reach
+        otherVerdicts.statuses["k1"] = "Survived"
+        #expect(ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: differing, fastOptions: Self.fastOptions, reach: otherVerdicts).reasons == notWritten.reasons)
+        // Trial 3 did not complete, or there was none: trial 1's, said to be against all tests
+        let failed = ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: differing, fastOptions: Self.fastOptions, reach: ProjectSetup.Trial(exitCode: 1))
+        #expect(failed.estimate.contains("(measured in the trial with --shared-process off, every mutant against all tests, not as the profiles run: trial 3 with --select-tests reach --shared-process off did not complete (exit code 1); their selectTests: reach runs the suites that reached each mutant, which usually takes less. In it 10 of 10 mutants were run, 40.0 s each;"))
+        #expect(ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: differing, fastOptions: Self.fastOptions).estimate.contains("not as the profiles run: there was no trial with --select-tests reach"))
+        // Written: trial 2's, whatever trial 3 gave
+        let written = ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: Self.trial(seconds: 50), fastOptions: Self.fastOptions, reach: reach)
+        #expect(written.profiles["pr"]?["sharedProcess"] as? String == "auto")
+        #expect(written.estimate.contains("(measured in the trial with --select-tests reach --shared-process. In it 10 of 10 mutants were run, 5.0 s each;"))
+        // On Linux the profiles run every mutant against all tests, as trial 1 did
+        var linuxFacts = Self.facts(simulator: false)
+        linuxFacts.onLinux = true
+        let linux = ProjectSetup.recommend(facts: linuxFacts, plain: plain, fast: nil, fastOptions: [])
+        #expect(linux.profiles["pr"]?["selectTests"] == nil && linux.estimate.contains("(measured in the trial with --shared-process off, as the profiles run on Linux. In it"))
     }
 
     /// The trial's numbers come from its JSON report: the runs at the start of shared processes are taken out of the
