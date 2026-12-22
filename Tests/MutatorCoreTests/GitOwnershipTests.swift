@@ -5,11 +5,33 @@ import Testing
 /// The cause that the tool gives when git refuses a repository for its owner.
 @Suite("A repository that git refuses for its owner")
 struct GitOwnershipTests {
-    /// git takes every repository as owned by someone else with this variable (one of its own test switches).
+    /// git takes every repository as owned by someone else with this variable (one of its own test switches). The
+    /// global and system config files are not read: a `safe.directory` there (`*` on some CI machines) would let git
+    /// accept the repository.
     static func refusingEnvironment() -> [String: String] {
         var environment = ProcessInfo.processInfo.environment
         environment["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1"
+        environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        environment["GIT_CONFIG_NOSYSTEM"] = "1"
         return environment
+    }
+
+    /// git's own error output in the refusing environment, to tell a git that does not refuse here (one without the
+    /// test switch) from a fault of the tool.
+    static func gitError(at path: String) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["git", "-C", path, "rev-parse", "--is-inside-work-tree"]
+        var environment = refusingEnvironment()
+        environment["LC_ALL"] = "C"
+        process.environment = environment
+        let pipe = Pipe()
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
     }
 
     static func makeRepository(in directory: URL) throws -> URL {
@@ -29,6 +51,12 @@ struct GitOwnershipTests {
             let repository = try Self.makeRepository(in: directory)
             // From a directory inside it, git names the top of the repository
             let inside = repository.appendingPathComponent("Sources").path
+            let output = try Self.gitError(at: inside)
+            guard output.contains("dubious ownership") || output.contains("is owned by someone else") else {
+                // This git does not refuse with the test switch: nothing to check here (gitsOutputIsRead… covers the reading)
+                print("git did not refuse the repository with GIT_TEST_ASSUME_DIFFERENT_OWNER; its output: \(output)")
+                return
+            }
             let message = try #require(GitOwnership.refusal(at: inside, environment: Self.refusingEnvironment()))
             #expect(message.contains("dubious ownership"))
             #expect(message.contains("git config --global --add safe.directory '"))
