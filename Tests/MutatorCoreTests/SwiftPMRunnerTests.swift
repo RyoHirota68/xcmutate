@@ -372,6 +372,65 @@ struct SwiftPMUnjudgedExitTests {
         #expect(killed.status == .killed)
         #expect(killed.detail?.contains("printed last") == false)
     }
+
+    /// The end of a run on Linux (Swift 6.4) in which a mutant removed the guard of a recursion's depth and a Swift
+    /// Testing test recursed without a bound: the test started and never ended, the rest passed, and `swift test`
+    /// exited with status 1 without SwiftPM's line about a signal and without Swift Testing's summary.
+    static let overflowLog = """
+    ◇ Test run started.
+    ↳ Testing Library Version: 6.4.4 (e8fb4ac7ece3c3e)
+    ◇ Suite "URL Encoded Form Tests" started.
+    ◇ Test "Test Heavily Nested Array Parsing" started.
+    ◇ Test "Test Custom Encode" started.
+    ◇ Test case passing 1 argument value → "a" to "Test Raw Enum" started.
+    ◇ Test "Test Raw Enum" started.
+    ◇ Test decodesFlags() started.
+    ✔ Test "Test Custom Encode" passed after 0.013 seconds.
+    ✔ Test "Test Raw Enum" passed after 0.013 seconds.
+    ✔ Test decodesFlags() passed after 0.013 seconds.
+    2026-12-22T03:11:58+0000 info: method=POST path=/json [Vapor] Request
+    ✔ Suite "Content Tests" passed after 0.038 seconds.
+    Note: Some test targets reported failures:
+      - VaporTests (Swift Testing)
+    """
+
+    @Test func theTestsThatStartedAndDidNotEndAreRead() {
+        #expect(SwiftPMResults.unfinishedSwiftTesting(inLog: Self.overflowLog) == ["\"Test Heavily Nested Array Parsing\""])
+        // Without a line that the process died from a signal, it is not a crash
+        #expect(SwiftPMResults.crashes(inLog: Self.overflowLog).crashed == false)
+        #expect(SwiftPMResults.crashes(inLog: Self.overflowLog).swiftTesting.isEmpty)
+        #expect(SwiftPMResults.unfinishedSwiftTesting(inLog: "◇ Test a() started.\n✘ Test a() failed after 0.001 seconds with 1 issue.\n").isEmpty)
+        #expect(SwiftPMResults.unfinishedSwiftTesting(inLog: Self.log) == ["makeNames_interpolations()"])
+        // Only before Swift Testing's summary: after it, the process ran to its end
+        #expect(SwiftPMResults.unfinishedSwiftTestingBeforeSummary(inLog: Self.overflowLog) == ["\"Test Heavily Nested Array Parsing\""])
+        #expect(SwiftPMResults.unfinishedSwiftTestingBeforeSummary(inLog: Self.overflowLog
+            + "\n\u{2718} Test run with 4 tests in 1 suite failed after 0.040 seconds with 1 issue.\n").isEmpty)
+        #expect(SwiftPMResults.unfinishedSwiftTestingBeforeSummary(inLog: Self.overflowLog
+            + "\n\u{2714} Test run with 4 tests in 1 suite passed after 0.040 seconds.\n").isEmpty)
+    }
+
+    /// The tests that were running when the process ended are named in the detail, which stays a RunnerError: exit(1)
+    /// in a test gives the same lines.
+    @Test func theDetailNamesTheSwiftTestingTestsThatDidNotEnd() {
+        var o = Self.observation(driver: "swift test")
+        o.lastOutput = SwiftPMResults.lastOutput(Self.overflowLog)
+        o.unfinishedSwiftTesting = SwiftPMResults.unfinishedSwiftTesting(inLog: Self.overflowLog)
+        let result = Judgement.classify(o, baseline: BaselineEvidence(testCount: 99, passedTests: 99, skippedTests: 0))
+        #expect(result.status == .runnerError)
+        #expect(result.killedBy.isEmpty)
+        #expect(result.detail == "swift test exited with status 1 and no test failures were recorded; the Swift Testing process ended during \"Test Heavily Nested Array Parsing\", without SwiftPM's line about a signal (as after exit() in the tested code, or a stack overflow on Linux); it printed last: \"2026-12-22T03:11:58+0000 info: method=POST path=/json [Vapor] Request\"; log: /work/logs/mutant-15-run2.log")
+        o.unfinishedSwiftTesting = ["a()", "b()", "c()"]
+        #expect(Judgement.classify(o, baseline: nil).detail?.contains("ended during a(), b() and c(), without") == true)
+        o.unfinishedSwiftTesting = (1...10).map { "t\($0)()" }
+        #expect(Judgement.classify(o, baseline: nil).detail?.contains("ended during t1(), t2(), t3(), t4(), t5(), t6(), t7(), t8(), t9() and t10(), without") == true)
+        o.unfinishedSwiftTesting = (1...13).map { "t\($0)()" }
+        #expect(Judgement.classify(o, baseline: nil).detail?.contains("ended during t1(), t2(), t3(), t4(), t5(), t6(), t7(), t8(), t9(), t10() and 3 more, without") == true)
+        // A failed test is evidence: Killed, and nothing about the tests that did not end
+        let failed = TestSummary(result: "Failed", totalTestCount: 99, passedTests: 98, failedTests: 1, skippedTests: 0, expectedFailures: 0,
+                                 failures: [TestSummary.Failure(test: "S/t()", message: "Expectation failed")])
+        o.summary = failed
+        #expect(Judgement.classify(o, baseline: nil).detail?.contains("ended during") == false)
+    }
 }
 
 /// `--runner swiftpm` without `--parallel`: XCTest's lines in the log of one process, as `swift test` wrote them with

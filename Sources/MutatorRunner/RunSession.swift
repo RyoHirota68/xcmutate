@@ -1979,6 +1979,10 @@ public final class RunSession {
         if !outcome.timedOut, outcome.status != 0, summary.map({ $0.failedTests == 0 }) ?? true {
             observation.lastOutput = SwiftPMResults.lastOutput(logText)
             observation.logPath = log.path
+            if xcode.options.runner == .swiftpm, !SwiftPMResults.crashes(inLog: logText).crashed {
+                let open = SwiftPMResults.unfinishedSwiftTestingBeforeSummary(inLog: logText)
+                if !open.isEmpty { observation.unfinishedSwiftTesting = open }
+            }
         }
         let running = outcome.runningAtStop.isEmpty ? "" : "; running then: " + outcome.runningAtStop.prefix(5).joined(separator: ", ")
         func seconds(_ value: Double?) -> String { value.map { String(format: "%.0f s", $0) } ?? "the limit" }

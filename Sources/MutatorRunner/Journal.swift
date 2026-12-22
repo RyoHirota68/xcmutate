@@ -72,6 +72,11 @@ public struct MutantObservation: Codable, Sendable, Equatable {
     /// and where its log is. Only said in the detail; the verdict does not read them.
     public var lastOutput: String?
     public var logPath: String?
+    /// For such a run with `swift test`: the Swift Testing tests that had started and not ended when its process
+    /// ended, when SwiftPM wrote no line that the process died from a signal and Swift Testing wrote no summary (`SwiftPMResults.unfinishedSwiftTestingBeforeSummary`).
+    /// A test that calls `exit` ends the process this way, and so did a stack overflow on Linux, so this is no
+    /// evidence of a crash: only said in the detail.
+    public var unfinishedSwiftTesting: [String]?
 
     /// What the run is compared with when the observation is read again; nil if the observation does not say.
     var recordedEvidence: BaselineEvidence? {

@@ -82,7 +82,15 @@ enum SwiftPMResults {
                 xctests.append("\(suite)/\(test)\(test.hasSuffix(")") ? "" : "()")")
             }
         }
-        // Swift Testing: started and never passed or failed
+        // Only Swift Testing's own crash says that its open test crashed: when an XCTest process dies, Swift Testing
+        // may be running side by side
+        return (crashed, xctests, testingCrashed ? unfinishedSwiftTesting(inLog: log) : [])
+    }
+
+    /// The Swift Testing tests that started and never passed or failed (`◇ Test … started.` without a `✔`/`✘` line of
+    /// the same test), by the name in those lines (`f()`, or a display name in quotes), in the order they started.
+    /// Swift Testing runs its tests side by side, so more than one can be open when its process ends.
+    static func unfinishedSwiftTesting(inLog log: String) -> [String] {
         var open: [String] = []
         for line in log.split(separator: "\n") {
             if line.hasPrefix("\u{25C7} Test "), line.hasSuffix(" started.") {
@@ -92,9 +100,17 @@ enum SwiftPMResults {
                 open.removeAll { $0 == ended }
             }
         }
-        // Only Swift Testing's own crash says that its open test crashed: when an XCTest process dies, Swift Testing
-        // may be running side by side
-        return (crashed, xctests, testingCrashed ? open : [])
+        return open
+    }
+
+    /// The tests of `unfinishedSwiftTesting(inLog:)` when Swift Testing's process ended before its summary
+    /// (`✔`/`✘ Test run with …`); empty when that line is there, since the process then ran to its end and a test left
+    /// open does not say where it stopped.
+    static func unfinishedSwiftTestingBeforeSummary(inLog log: String) -> [String] {
+        let summarized = log.split(separator: "\n").contains {
+            $0.hasPrefix("\u{2714} Test run with ") || $0.hasPrefix("\u{2718} Test run with ")
+        }
+        return summarized ? [] : unfinishedSwiftTesting(inLog: log)
     }
 
     private static func endedSwiftTestingTest(_ line: Substring) -> String? {
