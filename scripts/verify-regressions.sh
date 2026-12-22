@@ -99,6 +99,19 @@ EXPECTED=expected-narrowed.json
 run StateAcrossSuites reach-shared-no-recheck StateAcrossSuites --select-tests reach --shared-process --no-recheck-survivors
 EXPECTED=expected.json
 
+# A test of a suite that does not reach a mutant, and that does not always pass, fails in the recheck of a survivor (#182). Its failure
+# is repeated after the tests passed without mutants, passes, and the mutant is Survived; with --confirm-kills none
+# it is Killed by that test. The test fails the first time it runs with a mutant on: its marker goes before each run.
+flaky_marker() { rm -f "$SCRATCH/xcmutate-regression-flaky-outside-reach.marker"; }
+EXPECTED=expected-repeated.json
+flaky_marker; run FlakyOutsideReach reach FlakyOutsideReach --select-tests reach
+flaky_marker; run FlakyOutsideReach reach-shared-xcodebuild FlakyOutsideReach --select-tests reach --shared-process --no-direct-launch
+EXPECTED=expected.json
+flaky_marker; run FlakyOutsideReach reach-shared FlakyOutsideReach --select-tests reach --shared-process
+EXPECTED=expected-unconfirmed.json
+flaky_marker; run FlakyOutsideReach reach-unconfirmed FlakyOutsideReach --select-tests reach --confirm-kills none
+EXPECTED=expected.json
+
 # A suite that needs what another suite leaves in the process: it passes in a run of all tests and fails by itself.
 # Narrowed to it, a failure is not a detection.
 run DependentSuites reach DependentSuites --select-tests reach
@@ -181,7 +194,7 @@ run InlinableBodies optimized InlinableBodies --build-arg=SWIFT_OPTIMIZATION_LEV
 CI=true run ToolEnvironment one-process-per-mutant ToolEnvironment
 CI=true run ToolEnvironment shared-process ToolEnvironment --shared-process
 
-for fixture in StateLeak WorkCopyLeftover SharedState Shapes StateAcrossSuites DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment; do
+for fixture in StateLeak WorkCopyLeftover SharedState Shapes StateAcrossSuites FlakyOutsideReach DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment; do
   if [ -z "$ONLY" ] || [ "$ONLY" = "$fixture" ]; then "$BIN" clean --work-dir "$OUT/work-$fixture" >/dev/null 2>&1 || true; fi
 done
 # A fixture that has no run here (a new directory not added above, or a misspelt name) must not pass unnoticed:

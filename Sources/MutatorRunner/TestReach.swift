@@ -325,6 +325,25 @@ public struct ReachSelector: Sendable {
         return result.sorted()
     }
 
+    /// Whether every test that failed is in a suite none of whose tests reached switch `id` in the baseline. Compared
+    /// by suite, through the suites of the result bundle: the reach keeps names as the log printed them (for Swift
+    /// Testing, display names), a report as `Suite/test()`. False when nothing failed by name, or when a suite of the
+    /// reach or of a failed test does not mean exactly one suite (such a failure may be in the reach).
+    public func failedOnlyOutsideReach(of id: Int, failed: [String]) -> Bool {
+        guard !failed.isEmpty, let names = reach.suites[id], !names.isEmpty else { return false }
+        var reached: Set<String> = []
+        for name in names {
+            let matches = suites.filter { !$0.identifier.isEmpty && ($0.identifier == name || $0.name == name) }
+            guard matches.count == 1, let suite = matches.first else { return false }
+            reached.insert(suite.onlyTestingIdentifier)
+        }
+        return failed.allSatisfy { test in
+            guard test.contains("/") else { return false }
+            let suites = suiteIdentifiers(ofFailedTests: [test])
+            return suites.count == 1 && !reached.contains(suites[0])
+        }
+    }
+
     /// Number of tests in the suites with these `-only-testing:` identifiers; nil if one is not a known suite.
     public func testCount(of identifiers: [String]) -> Int? {
         var count = 0

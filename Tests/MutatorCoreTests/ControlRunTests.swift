@@ -62,7 +62,7 @@ struct ControlRunTests {
     /// A project with two suites of two tests each. Each mutant is reached by the tests of one suite. State that a
     /// run leaves on the destination fails one test of suite B the next time that test runs, which removes it.
     final class Project: MutantRunning, @unchecked Sendable {
-        enum Behaviour { case passes, fails, failsAndLeavesStateForB, hangs, failsOnlyWhenEveryTestRuns, startsSlowlyOnce, neverStarts, failsOnlyWhenNarrowed }
+        enum Behaviour { case passes, fails, failsAndLeavesStateForB, hangs, failsOnlyWhenEveryTestRuns, startsSlowlyOnce, neverStarts, failsOnlyWhenNarrowed, failsOnceWhenEveryTestRuns }
         /// How often each mutant was run.
         var runs: [Int: Int] = [:]
         let lock = NSLock()
@@ -81,6 +81,7 @@ struct ControlRunTests {
         var bAloneFailures = 0
         var log: [String] = []
         var journal: URL?
+        var flakedOnce: Set<Int> = []
 
         static let infos = [TestSuiteInfo(bundle: "T", name: "A", identifier: "A", testCount: 2, seconds: 1),
                             TestSuiteInfo(bundle: "T", name: "B", identifier: "B", testCount: 2, seconds: 2)]
@@ -109,8 +110,9 @@ struct ControlRunTests {
             // The run is narrowed to the mutant's suite; a mutant without one runs all four tests
             var suite = suites[mutant.id]
             runs[mutant.id, default: 0] += 1
-            // The second run of a mutant that survived its suite is the recheck: it is not narrowed
-            if recheck || fullConfirmation, runs[mutant.id] == 2 { suite = nil }
+            // The second run of a mutant that survived its suite is the recheck: it is not narrowed (nor is a repeat of it)
+            if recheck, runs[mutant.id, default: 0] >= 2 { suite = nil }
+            if fullConfirmation, runs[mutant.id] == 2 { suite = nil }
             if bNeedsA, suite == "B", bAloneFailures >= 3 { suite = nil }
             log.append("m\(mutant.id)" + (suite == nil && suites[mutant.id] != nil ? ":all" : ""))
             var failed: String?
@@ -123,6 +125,8 @@ struct ControlRunTests {
             case .passes: break
             case .fails: failed = "\(suite ?? "A")/one()"
             case .failsOnlyWhenEveryTestRuns: if suite == nil { failed = "B/one()" }
+            // A test of suite B that does not always pass (it measures time): it fails in the first run of every test
+            case .failsOnceWhenEveryTestRuns: if suite == nil, !flakedOnce.contains(mutant.id) { flakedOnce.insert(mutant.id); failed = "B/one()" }
             case .failsOnlyWhenNarrowed: if suite != nil { failed = "\(suite ?? "A")/one()" }
             case .failsAndLeavesStateForB:
                 failed = "\(suite ?? "A")/one()"
@@ -201,7 +205,9 @@ struct ControlRunTests {
             // The runs against every test come after all the narrowed runs. Every test is run without mutants before
             // the first of them (the run of mutant 2 did not pass) and again after the one that fails
             // (After mutant 2 failed its suite, the suite is run by itself once.)
-            #expect(project.log == ["m0", "m1", "m2", "c:T/A", "c", "m0:all", "c", "m1:all"])
+            // Mutant 0 failed only in a suite that does not reach it: it is run once more after a passing run without
+            // mutants, and fails again
+            #expect(project.log == ["m0", "m1", "m2", "c:T/A", "c", "m0:all", "c", "m0:all", "c", "m1:all"])
             #expect(executor.recheckedSurvivors == 2)
             // Mutants 0 and 1 got their verdict from every test; mutant 2 was killed by its own suite, and says so
             #expect((0..<3).map { executor.results[$0]?.narrowedOnly } == [nil, nil, true])
@@ -221,6 +227,70 @@ struct ControlRunTests {
             // … and both survivors say that they were not run against all tests; the mutant that was killed does not
             #expect((0..<3).map { narrowed.results[$0]?.narrowedOnly } == [true, true, true])
         }
+    }
+
+    /// A test of a suite that does not reach the mutant, and that does not always pass, fails in the recheck of a survivor. The run is
+    /// repeated after a passing run without mutants; it passes, and the mutant is Survived. A test of the reach that
+    /// fails in the recheck is a detection at once, and so is one outside the reach without the confirmation.
+    @Test func aRecheckThatFailsOnlyOutsideTheReachIsRepeated() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.recheck = true
+            project.suites = [0: "A", 1: "B"]
+            project.behaviours = [0: .failsOnceWhenEveryTestRuns, 1: .failsOnceWhenEveryTestRuns]
+            let executor = try run(project, mutants: 2, in: directory)
+            // Mutant 0 is reached by suite A: B/one() is outside its reach. Mutant 1 is reached by suite B: B/one()
+            // reaches it, and its failure is a detection
+            #expect((0..<2).map { executor.results[$0]?.status } == [.survived, .killed])
+            #expect(project.log == ["m0", "m1", "m0:all", "c", "m0:all", "m1:all"])
+            #expect(executor.recheckedSurvivors == 2)
+            #expect(executor.recheckedDetected == 1)
+            #expect(executor.recheckFailuresNotRepeated == 1)
+            #expect(executor.confirmationRuns == 1)
+            #expect(executor.unconfirmedKills == 1)
+            #expect(executor.results[0]?.detail?.contains("only tests of suites that do not reach it failed (B/one()") == true)
+            #expect(executor.results[0]?.attempts == 2)
+            #expect(executor.results[0]?.selectedTests == nil)
+            #expect(executor.warnings.filter { $0.kind == "unconfirmedKill" }.map(\.key) == [ConfigJournalAndReportTests.mutant(0).key])
+
+            // --confirm-kills none: the failure counts as it is
+            let plain = Project()
+            plain.recheck = true
+            plain.suites = project.suites
+            plain.behaviours = project.behaviours
+            let unconfirmed = try run(plain, mutants: 2, confirmation: .none, in: directory)
+            #expect((0..<2).map { unconfirmed.results[$0]?.status } == [.killed, .killed])
+            #expect(plain.log == ["m0", "m1", "m0:all", "m1:all"])
+        }
+    }
+
+    @Test func failuresOutsideTheReachAreToldBySuite() {
+        var reach = TestReach()
+        // Switch 0: reached by an XCTest suite; switch 1: by a Swift Testing suite with a display name, whose test the
+        // log names by its display name too
+        reach.suites = [0: ["ObservableTakeTest"], 1: ["Pricing"], 2: ["Unknown"]]
+        reach.tests = [0: ["ObservableTakeTest/testTake_Complete_After", "ObservableTakeTest/testTake_Zero"], 1: ["Pricing/Adds tax"], 2: ["Unknown/a"]]
+        let selector = ReachSelector(reach: reach, suites: [
+            TestSuiteInfo(bundle: "T", name: "ObservableTakeTest", identifier: "ObservableTakeTest", testCount: 2, seconds: 1),
+            TestSuiteInfo(bundle: "T", name: "ObservableThrottleTest", identifier: "ObservableThrottleTest", testCount: 1, seconds: 1),
+            TestSuiteInfo(bundle: "T", name: "Pricing", identifier: "PriceTests", testCount: 1, seconds: 1),
+        ], totalTestCount: 4)
+        #expect(selector.failedOnlyOutsideReach(of: 0, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
+        #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["ObservableTakeTest/testTake_Complete_After()"]))
+        // A test of a suite of the reach that did not itself reach the switch is not outside either
+        #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["ObservableTakeTest/testOther()"]))
+        // One failure in the reach is enough
+        #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()", "ObservableTakeTest/testTake_Zero()"]))
+        // The report names the Swift Testing test by its function, the reach by its display name: the same suite
+        #expect(!selector.failedOnlyOutsideReach(of: 1, failed: ["PriceTests/addsTax()"]))
+        #expect(selector.failedOnlyOutsideReach(of: 1, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
+        // Nothing to compare: not outside
+        #expect(!selector.failedOnlyOutsideReach(of: 0, failed: []))
+        #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["a test host crash"]))
+        #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["NotASuite/testA()"]))
+        #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["Module.ObservableThrottleTest/test_ThrottleTimeSpan()"]))
+        #expect(!selector.failedOnlyOutsideReach(of: 2, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
+        #expect(!selector.failedOnlyOutsideReach(of: 3, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
     }
 
     /// A suite that passes in a run of all tests and fails when it is run by itself (it needs what
