@@ -5,13 +5,116 @@ import Testing
 /// it names is an option of the command it belongs to, and that the links of every Markdown file point at a file and
 /// a heading that exist.
 @Suite struct DocumentationLinkTests {
-    /// Every Markdown file that git knows. The agent guide is compiled into the executable, so its links are full
+    /// Every Markdown file of the repository. The agent guide is compiled into the executable, so its links are full
     /// URLs of this repository, which are checked as paths in it.
-    static func pages() throws -> [String] {
-        let listed = try #require(runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "ls-files", "*.md"]))
-        #expect(listed.status == 0, "git ls-files: \(listed.output)")
-        return listed.output.split(separator: "\n").map(String.init)
+    ///
+    /// In a clone, the files that git knows, as a run's work copy takes them. A run of xcmutate on its own source
+    /// (scripts/self-mutation.sh) tests a copy of the files under the clone's `.build`, which has no `.git` and which the
+    /// clone ignores, so there the copy's directories are walked instead.
+    static func pages(in root: URL = repositoryRoot) throws -> [String] {
+        guard try gitKnows(root) else { return walkedPages(in: root) }
+        // The files that a run's work copy holds: those tracked and those untracked that are not ignored, without
+        // those deleted but still in git's index
+        return try gitFiles(in: root, "*.md")
+            .filter { FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path) }
     }
+
+    struct GitFailure: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    /// Whether `root` is in a git work tree that does not ignore it. False without git, outside any work tree, and in a
+    /// directory that the work tree around it ignores (a run's work copy under the clone's `.build`); any other error
+    /// of git is thrown, so that a clone where git fails is not quietly walked.
+    static func gitKnows(_ root: URL) throws -> Bool {
+        // In English, to recognize the message
+        let english = ["LC_ALL": "C"]
+        guard let top = runProcess("/usr/bin/git", ["-C", root.path, "rev-parse", "--show-toplevel"], environment: english)
+        else { return false }
+        if top.status != 0 {
+            if top.output.contains("not a git repository") { return false }
+            throw GitFailure(description: "git rev-parse --show-toplevel: \(top.output)")
+        }
+        let ignored = try #require(runProcess("/usr/bin/git", ["-C", root.path, "check-ignore", "-q", "."]))
+        switch ignored.status {
+        case 0: return false
+        case 1: return true
+        default: throw GitFailure(description: "git check-ignore: \(ignored.output)")
+        }
+    }
+
+    /// `git ls-files -co --exclude-standard` in `root`: the paths, relative to it, of the files tracked and of those
+    /// untracked that are not ignored. NUL-separated, so that names with other than ASCII letters are not quoted.
+    static func gitFiles(in root: URL, _ pathspecs: String...) throws -> [String] {
+        let arguments = ["-C", root.path, "ls-files", "-z", "-co", "--exclude-standard", "--"] + pathspecs
+        let listed = try #require(runProcess("/usr/bin/git", arguments))
+        try #require(listed.status == 0, "git ls-files: \(listed.output)")
+        return listed.output.split(separator: "\0").map(String.init)
+    }
+
+    /// Directories that hold build products and tools' state, not pages: those that `.gitignore` names.
+    static let skippedDirectories: Set<String> = [".git", ".build", ".swiftpm", "DerivedData", "xcuserdata"]
+
+    /// The `*.md` files under `root`, as paths relative to it, outside `skippedDirectories`. A link is listed under its
+    /// own name, as git lists it, and the directories it points at are not entered.
+    static func walkedPages(in root: URL) -> [String] {
+        guard let walker = FileManager.default.enumerator(atPath: root.path) else { return [] }
+        var pages: [String] = []
+        while let path = walker.nextObject() as? String {
+            if walker.fileAttributes?[.type] as? FileAttributeType == .typeDirectory {
+                if skippedDirectories.contains((path as NSString).lastPathComponent) { walker.skipDescendants() }
+                continue
+            }
+            if (path as NSString).pathExtension == "md" { pages.append(path) }
+        }
+        return pages.sorted()
+    }
+
+    /// A copy of the files that git knows, made the way a run's work copy is made (`git ls-files -co
+    /// --exclude-standard`), has the same pages when its directories are walked, also with build products beside them.
+    @Test(.enabled(if: (try? DocumentationLinkTests.gitKnows(repositoryRoot)) == true, "needs a git clone"))
+    func walkingACopyFindsThePagesThatGitLists() throws {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("doc-pages-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        // The Markdown files and a few others, so that the walk also passes directories without pages; like the work
+        // copy, without the files that are deleted but still in git's index
+        let files = try Self.gitFiles(in: repositoryRoot)
+            .filter { $0.hasSuffix(".md") || $0.hasSuffix(".swift") || $0.hasSuffix(".yml") }
+            .filter { FileManager.default.fileExists(atPath: repositoryRoot.appendingPathComponent($0).path) }
+        for file in files {
+            let target = copy.appendingPathComponent(file)
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: repositoryRoot.appendingPathComponent(file), to: target)
+        }
+        // What a build in the copy leaves behind, with pages of dependencies
+        for leftover in [".build/checkouts/swift-syntax/README.md", ".swiftpm/xcode/notes.md", "DerivedData/Logs/build.md"] {
+            let target = copy.appendingPathComponent(leftover)
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("# Not a page\n".utf8).write(to: target)
+        }
+        #expect(try !Self.gitKnows(copy))
+        let walked = try Self.pages(in: copy)
+        #expect(walked == files.filter { $0.hasSuffix(".md") }.sorted())
+        #expect(walked.contains("docs/recipes.md") && walked.contains(".github/PULL_REQUEST_TEMPLATE.md"))
+        #expect(walked == (try Self.pages()).sorted())
+    }
+
+    /// Names with other than ASCII letters, and a link, which is listed under its own name.
+    @Test func walkingListsNamesAsTheyAreAndLinksUnderTheirOwnName() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("doc-walk-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("docs/guías"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(".build/checkouts"), withIntermediateDirectories: true)
+        for page in ["docs/guías/über.md", "README.md", ".build/checkouts/README.md", "docs/notes.txt"] {
+            try Data("# Page\n".utf8).write(to: root.appendingPathComponent(page))
+        }
+        try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("CLAUDE.md").path,
+                                                   withDestinationPath: "README.md")
+        try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("linked").path,
+                                                   withDestinationPath: "docs")
+        #expect(Self.walkedPages(in: root) == ["CLAUDE.md", "README.md", "docs/guías/über.md"])
+    }
+
     static let repositoryURL = "https://github.com/RyoHirota68/xcmutate/blob/main/"
 
     @Test func everyLinkPointsAtAFileAndAHeadingThatExist() throws {
