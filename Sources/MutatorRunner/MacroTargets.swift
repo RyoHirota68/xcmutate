@@ -44,9 +44,11 @@ public enum MacroTargets {
                     let directories = target.path.map { [$0] } ?? PackageManifest.defaultSourceDirectories.map { "\($0)/\(target.name)" }
                     for directory in directories {
                         let joined = normalized(packageDirectory.isEmpty ? directory : packageDirectory + "/" + directory)
-                        guard !result.contains(where: { $0.directory == joined }) else { continue }
                         func under(_ paths: [String]) -> [String] { paths.map { normalized(joined + "/" + $0) } }
-                        result.append(Target(name: target.name, directory: joined, sources: target.sources.map(under), exclude: under(target.exclude)))
+                        let entry = Target(name: target.name, directory: joined, sources: target.sources.map(under), exclude: under(target.exclude))
+                        // The same target in another manifest variant is kept once; targets that share a directory and
+                        // tell their files apart with `sources:` are all kept
+                        if !result.contains(entry) { result.append(entry) }
                     }
                 }
             }
@@ -65,7 +67,7 @@ public enum MacroTargets {
     }
 
     /// A macro target with its paths relative to the root.
-    struct Target {
+    struct Target: Equatable {
         var name: String
         var directory: String
         /// `sources:`: only these files and directories; nil: everything in `directory`.

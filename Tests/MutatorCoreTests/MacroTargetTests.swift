@@ -71,11 +71,14 @@ struct MacroTargetTests {
             ])
             // Another target in the same directory, told apart by `sources:`
             try write("Shared/Package.swift", """
-                .macro(name: "M", path: "Sources", sources: ["Macros"], exclude: ["Macros/Old"])
-                .target(name: "Lib", path: "Sources", sources: ["Lib"])
+                let targets: [Target] = [
+                    .macro(name: "M", path: "Sources", sources: ["Macros"], exclude: ["Macros/Old"]),
+                    .target(name: "Lib", path: "Sources", sources: ["Lib"]),
+                    .macro(name: "M2", path: "Sources", sources: ["Macros2"]),
+                ]
                 """)
-            #expect(MacroTargets.locate(files: ["Shared/Sources/Macros/M.swift", "Shared/Sources/Macros/Old/O.swift", "Shared/Sources/Lib/L.swift", "Shared/Sources/MacrosX/X.swift"], root: root)
-                    == ["Shared/Sources/Macros/M.swift": "M"])
+            #expect(MacroTargets.locate(files: ["Shared/Sources/Macros/M.swift", "Shared/Sources/Macros/Old/O.swift", "Shared/Sources/Lib/L.swift", "Shared/Sources/MacrosX/X.swift", "Shared/Sources/Macros2/N.swift"], root: root)
+                    == ["Shared/Sources/Macros/M.swift": "M", "Shared/Sources/Macros2/N.swift": "M2"])
             // A package at the root
             try write("Package.swift", ".macro(name: \"RootMacros\")")
             #expect(MacroTargets.locate(files: ["Sources/RootMacros/M.swift", "Sources/Root/R.swift"], root: root) == ["Sources/RootMacros/M.swift": "RootMacros"])
