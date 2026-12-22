@@ -595,6 +595,7 @@ struct InitAndTimingTests {
             #expect(project.kind == "project" && project.path == "App.xcodeproj")
         }
         #expect(ProjectSetup.timingLines(discovery: 1.5, build: nil, trials: [], packageOnly: true) == ["finding the package: 1.5 s"])
+        #expect(ProjectSetup.timingLines(discovery: 1.5, prepare: 3, build: nil, trials: [], packageOnly: true) == ["copy and --prepare command to find the package: 3.0 s", "finding the package: 1.5 s"])
     }
 
     /// What an init that was killed left is removed by the next one; that of an init still running is not.

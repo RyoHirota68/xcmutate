@@ -1005,7 +1005,7 @@ public enum ProjectSetup {
     static func timingLines(discovery: Double?, prepare: Double? = nil, build: Double?, buildInCopy: Bool = false, trials: [(name: String, trial: Trial)], packageOnly: Bool = false) -> [String] {
         func seconds(_ value: Double) -> String { value < 10 ? String(format: "%.1f s", value) : String(format: "%.0f s", value) }
         var lines: [String] = []
-        if let prepare { lines.append("copy and --prepare command for the discovery build: \(seconds(prepare))") }
+        if let prepare { lines.append("copy and --prepare command \(packageOnly ? "to find the package" : "for the discovery build"): \(seconds(prepare))") }
         if let discovery { lines.append("\(packageOnly ? "finding the package" : "finding the project, the scheme and the destination"): \(seconds(discovery))") }
         if let build { lines.append("discovery build (build-for-testing \(buildInCopy ? "in a copy, with --prepare" : "in the checkout")): \(seconds(build))") }
         for (name, trial) in trials {
@@ -1153,8 +1153,7 @@ public enum ProjectSetup {
         let discoveryCopy = work.appendingPathComponent("discovery")
         defer { try? FileManager.default.removeItem(at: discoveryCopy) }
         var layout: RunLayout?
-        // SwiftPM has no discovery build: the trials run the command in their own copies
-        if runner == .xcodebuild, let command = options.prepare {
+        if let command = options.prepare {
             say("running the --prepare command in a copy of the project...")
             let prepareStarted = Date()
             do {
@@ -1174,6 +1173,8 @@ public enum ProjectSetup {
         var container = try container(discovery, runner: runner)
         let scheme = runner == .swiftpm ? "" : try scheme(discovery, container: container, rootName: options.root.lastPathComponent)
         if layout != nil { buildContainer = container }
+        // SwiftPM has no discovery build: the copy was only for finding the package (the command may make it)
+        if runner == .swiftpm { try? FileManager.default.removeItem(at: discoveryCopy) }
         // The file names the container as given (or as found, relative to the root)
         if let workspace = options.workspace, container.kind == "workspace" { container.path = workspace }
         if let project = options.project, container.kind == "project" { container.path = project }
