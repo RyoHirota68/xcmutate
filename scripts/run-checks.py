@@ -187,8 +187,13 @@ def init_fixture(udid, env, log):
     work = os.path.join(OUT, "init-fixture")
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
+    archive = work + ".tar"
+    # The archive goes to a file first: in a pipe, tar can stop before the archive's trailing padding, and git archive
+    # then ends with SIGPIPE, which pipefail reports as a failure (issue #198)
     script = f"""set -euo pipefail
-git -C {shlex.quote(REPO)} archive HEAD Fixtures/SampleApp | tar -x -C {shlex.quote(work)} --strip-components 2
+git -C {shlex.quote(REPO)} archive -o {shlex.quote(archive)} HEAD Fixtures/SampleApp
+tar -x -f {shlex.quote(archive)} -C {shlex.quote(work)} --strip-components 2
+rm -f {shlex.quote(archive)}
 cd {shlex.quote(work)}
 git init -q -b main && git add -A && git -c user.name=check -c user.email=check@example.invalid commit -qm base
 "$XCODEGEN" generate --quiet

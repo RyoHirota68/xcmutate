@@ -60,7 +60,11 @@ for app in "${apps[@]}"; do
       fi
       # The files that git knows, and the project generated from them (committed below with the sources, because
       # the work copy holds the files that git knows)
-      git -C "$repo" archive HEAD Fixtures/SampleApp | tar -x --strip-components 2
+      # Through a file, not a pipe: tar can stop before the archive's trailing padding, and git archive would then end
+      # with SIGPIPE, which pipefail counts as a failure
+      git -C "$repo" archive -o "$out/SampleApp.tar" HEAD Fixtures/SampleApp
+      tar -x -f "$out/SampleApp.tar" --strip-components 2
+      rm -f "$out/SampleApp.tar"
       "$xcodegen" generate --quiet
       # The UI tests are left out, as in scripts/verify-fixture.sh (impact takes no --only-testing)
       project=(--project SampleApp.xcodeproj --scheme SampleApp --skip-testing SampleAppUITests)
