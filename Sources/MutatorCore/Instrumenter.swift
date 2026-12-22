@@ -157,8 +157,8 @@ public enum Instrumenter {
     /// - **No import is added**: adding `import Foundation` would conflict in access level with the imports in other files of the same module
     ///   (`fileprivate import` vs. plain `import`, plain `import` vs. `internal import`) and cause the error
     ///   "ambiguous implicit access level for import of 'Foundation'". So the C functions used for reading the environment variable,
-    ///   appending to the file and locking (`getenv` `fopen` `fputs` `fflush`, and `os_unfair_lock_*` on Apple platforms or
-    ///   `pthread_mutex_*` on Linux, chosen with `#if canImport(Darwin)`) are
+    ///   appending to the file and locking (`getenv` `fopen` `fputs` `fflush` `pthread_mutex_*`; the mutex's static initializer and
+    ///   `O_APPEND` differ between Apple platforms and Linux and are chosen with `#if canImport(Darwin)`) are
     ///   declared with `@_silgen_name` and called (arguments and return values are only pointers and integers)
     /// - Recording (only when `XCMUTATE_TRACE` is set): the first time a switch is evaluated,
     ///   one line is appended: `R <ID>` (reached) or `A <ID>` (evaluated as active). Written only once per ID.
@@ -175,24 +175,29 @@ public enum Instrumenter {
             "@_silgen_name(\"fopen\") nonisolated fileprivate func \(p)Fopen(_ path: UnsafePointer<CChar>, _ mode: UnsafePointer<CChar>) -> OpaquePointer?",
             "@_silgen_name(\"fputs\") nonisolated fileprivate func \(p)Fputs(_ s: UnsafePointer<CChar>, _ file: OpaquePointer) -> Int32",
             "@_silgen_name(\"fflush\") nonisolated fileprivate func \(p)Fflush(_ file: OpaquePointer) -> Int32",
-            // The lock and the flag O_APPEND differ between Apple platforms and Linux (glibc, musl)
-            "#if canImport(Darwin)",
-            "@_silgen_name(\"os_unfair_lock_lock\") nonisolated fileprivate func \(p)Lock(_ lock: UnsafeMutableRawPointer)",
-            "@_silgen_name(\"os_unfair_lock_unlock\") nonisolated fileprivate func \(p)Unlock(_ lock: UnsafeMutableRawPointer)",
-            "nonisolated fileprivate func \(p)AppendFlag() -> Int32 { 8 }",
-            "nonisolated fileprivate func \(p)Acquire(_ lock: UnsafeMutableRawPointer) { \(p)Lock(lock) }",
-            "nonisolated fileprivate func \(p)Release(_ lock: UnsafeMutableRawPointer) { \(p)Unlock(lock) }",
-            "#else",
+            // The lock is a pthread_mutex everywhere. Not os_unfair_lock on Apple platforms: Foundation, os and
+            // Synchronization of some SDKs serialize `os_unfair_lock_lock` with its C type, and a declaration of
+            // the same name with another type stops the compiler (Xcode 26.2, iOS Simulator; #205). What differs
+            // between Apple platforms and Linux (glibc, musl) is the static initializer and the flag O_APPEND
             "@_silgen_name(\"pthread_mutex_lock\") nonisolated fileprivate func \(p)Lock(_ lock: UnsafeMutableRawPointer) -> Int32",
             "@_silgen_name(\"pthread_mutex_unlock\") nonisolated fileprivate func \(p)Unlock(_ lock: UnsafeMutableRawPointer) -> Int32",
+            "#if canImport(Darwin)",
+            "nonisolated fileprivate func \(p)AppendFlag() -> Int32 { 8 }",
+            "nonisolated fileprivate func \(p)LockSignature() -> Int { 0x32AAABA7 }",
+            "#else",
             "nonisolated fileprivate func \(p)AppendFlag() -> Int32 { 1024 }",
+            "nonisolated fileprivate func \(p)LockSignature() -> Int { 0 }",
+            "#endif",
             "nonisolated fileprivate func \(p)Acquire(_ lock: UnsafeMutableRawPointer) { _ = \(p)Lock(lock) }",
             "nonisolated fileprivate func \(p)Release(_ lock: UnsafeMutableRawPointer) { _ = \(p)Unlock(lock) }",
-            "#endif",
-            // Zeroed storage is an unlocked os_unfair_lock and a PTHREAD_MUTEX_INITIALIZER (pthread_mutex_t is 40 or 48 bytes)
+            // PTHREAD_MUTEX_INITIALIZER: zeroed storage on Linux (pthread_mutex_t is 40 or 48 bytes there); on Apple
+            // platforms the signature _PTHREAD_MUTEX_SIG_init in the first `long`, then zeros (64 bytes, 44 on
+            // arm64_32). A zeroed mutex on Apple platforms is not initialized: pthread_mutex_lock returns EINVAL
+            // without locking
             "nonisolated fileprivate func \(p)NewLock() -> UnsafeMutableRawPointer {",
             "    let lock = UnsafeMutableRawPointer.allocate(byteCount: 64, alignment: 16)",
             "    lock.initializeMemory(as: UInt8.self, repeating: 0, count: 64)",
+            "    lock.storeBytes(of: \(p)LockSignature(), as: Int.self)",
             "    return lock",
             "}",
             "@_silgen_name(\"open\") nonisolated fileprivate func \(p)Open(_ path: UnsafePointer<CChar>, _ flags: Int32) -> Int32",

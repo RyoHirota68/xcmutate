@@ -191,21 +191,27 @@ enum MixedSample {
     """
 }
 
-/// The embedded helper compiles on Linux too: the lock and O_APPEND are chosen per platform (built and run there in the
-/// swift:6.2 Docker image, see the pull request; this machine compiles only the Darwin branch).
+/// The embedded helper compiles on Linux too: the lock's initializer and O_APPEND are chosen per platform (built and
+/// run there in the swift:6.2 Docker image, see the pull request; this machine compiles only the Darwin branch).
 @Suite("The helper on other platforms")
 struct PortableHelperTests {
-    @Test func theLockAndTheAppendFlagArePerPlatform() {
+    @Test func theLockInitializerAndTheAppendFlagArePerPlatform() {
         let helper = Instrumenter.helperSource()
         let darwin = try? #require(helper.range(of: "#if canImport(Darwin)"))
         let other = try? #require(helper.range(of: "#else"))
         let end = try? #require(helper.range(of: "#endif"))
         guard let darwin, let other, let end else { return }
         let apple = String(helper[darwin.upperBound..<other.lowerBound]), linux = String(helper[other.upperBound..<end.lowerBound])
-        #expect(apple.contains("os_unfair_lock_lock") && apple.contains("{ 8 }"))
-        #expect(linux.contains("pthread_mutex_lock") && linux.contains("pthread_mutex_unlock") && linux.contains("{ 1024 }"))
-        // Nothing outside the branches names a function of one platform
+        // _PTHREAD_MUTEX_SIG_init of Apple's PTHREAD_MUTEX_INITIALIZER; zeroed storage is the initializer of glibc and musl
+        #expect(apple.contains("{ 0x32AAABA7 }") && apple.contains("{ 8 }"))
+        #expect(linux.contains("LockSignature() -> Int { 0 }") && linux.contains("{ 1024 }"))
+        // One lock for both: pthread_mutex. `os_unfair_lock_lock` is serialized with its C type in modules of some
+        // SDKs (Foundation, os, Synchronization), and a declaration of that name with another type stops the
+        // compiler that loads them (#205)
+        #expect(helper.contains("@_silgen_name(\"pthread_mutex_lock\")") && helper.contains("@_silgen_name(\"pthread_mutex_unlock\")"))
+        #expect(!helper.contains("os_unfair"))
+        // Nothing outside the branches is of one platform
         let outside = String(helper[..<darwin.lowerBound]) + String(helper[end.upperBound...])
-        #expect(!outside.contains("os_unfair") && !outside.contains("pthread") && !outside.contains("Open(path, 10)"))
+        #expect(!outside.contains("0x32AAABA7") && !outside.contains("Open(path, 10)"))
     }
 }
