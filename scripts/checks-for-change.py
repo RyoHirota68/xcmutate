@@ -4,6 +4,7 @@
     scripts/checks-for-change.py                    # the changes of HEAD since it left origin/main
     scripts/checks-for-change.py --base <ref>       # since it left <ref> (git diff <ref>...HEAD)
     scripts/checks-for-change.py --base A --head B  # what B changed since it left A
+    scripts/checks-for-change.py --diff-file <file> # the changes of a diff (- for standard input), e.g. gh pr diff
     scripts/checks-for-change.py --files a b ...    # for these paths (no diff: only the rules by path apply)
     scripts/checks-for-change.py --names            # only the names of the checks to run, on one line
     scripts/checks-for-change.py --check-table      # compare the rules below with the table of CONTRIBUTING.md
@@ -12,10 +13,24 @@ The rules below follow the rows of the table. Each rule names its row by the tex
 --check-table (run by `swift test`, in ChecksForChangeTests) fails when a row has no rule, a rule has no row, or a
 script or option that a row's second cell names is not in the command of one of its rule's checks.
 
-A rule applies when a changed path matches one of its patterns, or, for files under Sources/, when an added or removed
-line of the diff contains one of its words (an option such as --time-limit shows up as timeLimit in the code). The
-selection leans towards more checks: a file that matches only the general rule for Sources/ is listed with a note,
-because it may still belong to one of the narrower rows. Read the table for those.
+A rule applies when a changed path matches one of its patterns, or, for files under Sources/, when the code of an added
+or removed line of the diff contains one of its words (an option such as --time-limit shows up as timeLimit in the
+code). The code of a line is the line without its `//` comment and without the text of help and progress lines (see
+code_of), so a word there does not count.
+
+The long checks (LONG below: the fixture checks, Muter, the generated programs, the public corpus, self-mutation,
+measure-load) are for changes that can change a verdict or what a run does: the files of the rule "What a run does",
+the narrower rules that name them, and the narrower rules whose words the changed code has (code with those words gets
+the fixture check too). A file under Sources/ that
+none of these matches gets `swift test`, and is listed with a note, because the change may still belong to one of the
+narrower rows: read the table for those. A file under Sources/ whose diff changes only `//` comments and the text of
+help and progress lines cannot change a verdict: it gets no long check, but keeps the regressions of its folder and the
+short checks of its rules (by path, and by the words of the code of its changed lines, for checks that look for a
+message). The text of warnings and errors is code here: the tool also searches it, compares it and writes it into
+reports. Lines inside a multi-line literal or with a raw or regex literal, and every change of the files that write
+code into the project or the test host (WRITES_CODE), count as code. Which lines are inside a multi-line literal is read
+from the files before and after the change; with --diff-file, from the files of this checkout (for a file that is not
+there, every line with a comment or shown text counts as code).
 
 Output: the checks that CI runs anyway (no need to run them by hand), the checks to run, the workflows to start by
 hand before the merge (`regressions`: .github/workflows/regressions.yml, for a change to what decides a verdict), and
@@ -86,7 +101,6 @@ OPERATORS_AND_EMBEDDING = [
     "Sources/MutatorCore/ExclusionRules.swift", "Sources/MutatorCore/TestDeclarations.swift",
     "Sources/MutatorCore/Models.swift", "Sources/MutatorCore/ToolNaming.swift",
     "scripts/verify-generated-programs.sh", "scripts/verify-public-corpus.sh", "scripts/fuzz/*",
-    "Tests/*ExecutionOracle*", "Tests/*Operator*", "Tests/*Instrument*",
 ]
 VERDICT_WORDS = ["classify(", "Verdict", "stableKey", "StableKey", "gate", "Gate"]
 VERDICTS = [
@@ -113,6 +127,32 @@ RUN_ORDER = [
     "scripts/measure-load.sh", "scripts/make-load-fixture.sh",
 ]
 
+# What a run does, end to end: the files above, and those that choose the files and mutants of a run, make its work
+# copy, and read its options. A change to them gets the fixture check.
+RUN = sorted({p for p in OPERATORS_AND_EMBEDDING + VERDICTS + TEST_SELECTION + SHARED_PROCESSES + RUN_ORDER
+              if p.startswith("Sources/")} | {
+    "Sources/MutatorCore/DiffFilter.swift", "Sources/MutatorRunner/FileSelection.swift",
+    "Sources/MutatorRunner/WorkCopy.swift", "Sources/MutatorRunner/WorkCopyLeftovers.swift",
+    "Sources/MutatorRunner/WorkDirectories.swift", "Sources/MutatorRunner/WorkDirectoryGuard.swift",
+    "Sources/MutatorRunner/MachOBuildVersion.swift", "Sources/MutatorRunner/Platform.swift",
+    "Sources/MutatorRunner/Progress.swift",
+    "Sources/MutatorRunner/Config.swift", "Sources/MutatorRunner/ConfigFile.swift", "Sources/MutatorRunner/RunProfile.swift",
+    "Sources/MutatorRunner/RunModels.swift", "Sources/xcmutate/XCMutate.swift",
+})
+RUN_ROW = ("What a run does: operators, embedding, verdicts, test selection, the order of runs, test hosts, the files"
+           " and mutants of a run, its work copy and options, `Package.swift`")
+
+# The checks that take long on a runner (most of them a simulator and an hour or more): only for a change that can
+# change a verdict or what a run does, never for a change of messages or comments only
+LONG = {"fixture", "fixture-one-process", "fixture-units", "fixture-units-shared", "fixture-crash-reports",
+        "fixture-restore", "fixture-guards", "generated-programs", "public-corpus", "self-mutation", "muter",
+        "muter-shared", "compare-reports", "measure-load"}
+
+# The words of the narrower rules below whose checks are long: code with them gets the fixture check as well
+RUN_WORDS = (VERDICT_WORDS + ["selectTests", "TestSelection"]
+             + ["sharedProcess", "SharedProcess", "launchDirectly", "workers", "Workers", "testHost"]
+             + ["timeout", "Timeout", "control", "Control", "baseline", "Baseline"])
+
 WHAT_DECIDES_A_VERDICT_ROW = ("What decides a verdict: `Sources/MutatorCore/`, `Sources/MutatorRunner/`,"
                               " `Sources/xcmutate/` (its defaults), `Fixtures/Regression/`")
 
@@ -122,7 +162,9 @@ RULES = [
      ["*.md", "docs/*"], [], ["links"]),
     ("`Sources/`, `Tests/`, `scripts/`",
      [SOURCES, "Tests/*", "scripts/*", "Package.swift", "Package.resolved"], [],
-     ["swift-test", "fixture"]),
+     ["swift-test"]),
+    (RUN_ROW,
+     RUN + ["Package.swift", "Package.resolved"], RUN_WORDS, ["swift-test", "fixture"]),
     (WHAT_DECIDES_A_VERDICT_ROW,
      ["Sources/MutatorCore/*", "Sources/MutatorRunner/*", "Sources/xcmutate/*", "Package.swift", "Package.resolved", "Fixtures/Regression/*",
       "scripts/verify-regressions.sh", "scripts/check-regression.py", ".github/workflows/regressions.yml"], [],
@@ -141,7 +183,7 @@ RULES = [
       "compare-reports"]),
     ("The order of runs, the runs without mutants, timeouts (anything whose cost grows with the length of the tests)",
      RUN_ORDER, ["timeout", "Timeout", "control", "Control", "baseline", "Baseline"],
-     ["measure-load", "compare-reports"]),
+     ["measure-load"]),
     ("`--reuse`",
      ["Sources/MutatorRunner/Reuse.swift", "scripts/verify-reuse.sh", "Fixtures/LogicKit/*"], ["reuse", "Reuse"],
      ["reuse"]),
@@ -187,7 +229,15 @@ RULES = [
 # verify-fixture-guards.sh adds to the fixture.
 EXTRA_RULES = [
     ("a changed check of the guards", ["Fixtures/GuardCases/*", "scripts/verify-fixture-guards.sh",
-                                       "scripts/make-guard-fixture.sh"], [], ["fixture-guards"]),
+                                       "scripts/make-guard-fixture.sh", "scripts/check-regression.py"], [],
+     ["fixture-guards"]),
+    # The simulator of every check that needs one, with the permissions of the fixture app
+    ("a changed simulator of the checks", ["scripts/temp-simulator.sh"], [], ["fixture"]),
+    # The shortest pair of reports that compare-reports compares
+    ("a changed comparison of reports", ["scripts/compare-reports.py"], [],
+     ["fixture-units", "fixture-units-shared", "compare-reports", "reuse"]),
+    # verify-fixture-units.sh compares its results with compare-fixture.py --units
+    ("a changed comparison of the fixture's units", ["scripts/compare-fixture.py"], [], ["fixture-units"]),
 ]
 
 # Files of the rule above that cannot change a verdict: text generated from the documents, the version
@@ -196,6 +246,8 @@ NOT_A_VERDICT = ["Sources/MutatorRunner/AgentGuideText.swift", "Sources/MutatorR
 
 # Rows of the table whose rule is the general one: a file only they match gets a note
 GENERAL_ROW = "`Sources/`, `Tests/`, `scripts/`"
+# Rows that cover every file of a folder: they do not count as narrower rows for the note
+BROAD_ROWS = [GENERAL_ROW, WHAT_DECIDES_A_VERDICT_ROW]
 NARROW_HINT_PATHS = [SOURCES]
 
 
@@ -204,49 +256,204 @@ def match(path, patterns):
 
 
 def git(*args):
-    return subprocess.run(["git", "-C", REPO, *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", "-C", REPO, *args], check=True, capture_output=True, text=True,
+                          errors="replace").stdout
 
 
-def changed_lines_by_file(base, head):
-    """Added and removed lines of the diff, per file (only for files under Sources/)."""
-    out = git("diff", "--unified=0", "--no-color", "--no-renames", f"{base}...{head}", "--", "Sources")
-    lines = {}
-    current = None
-    for line in out.splitlines():
-        if line.startswith("+++ b/"):
-            current = line[6:]
-            lines.setdefault(current, [])
-        elif line.startswith("--- a/"):
-            lines.setdefault(line[6:], [])
-            current = line[6:]
-        elif current and line[:1] in "+-" and not line.startswith(("+++", "---")):
-            lines[current].append(line[1:])
+def diff_path(text):
+    """The path of a ---/+++ line's file name (a/x or b/x, maybe quoted by git); None for /dev/null."""
+    text = text.rstrip("\t")
+    if text.startswith('"') and text.endswith('"'):
+        text = text[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape").encode("latin-1").decode("utf-8")
+    return text[2:] if text[:2] in ("a/", "b/") else None
+
+
+def changes_by_file(diff):
+    """The changes of a diff, per file: a list of blocks, each the removed and the added lines of one run of + and -
+    lines, as (line number, text): the number in the file before for a removed line, after for an added one. A file
+    that the diff names without a block of lines (binary, mode only) has an empty list. Raises ValueError for a file
+    whose path cannot be read (a diff without the a/ and b/ prefixes) and for a diff that names no file."""
+    changes = {}
+    current, in_header, block, header, numbers = None, False, None, None, [0, 0]
+
+    def end_of_header():
+        if header and current is None:
+            raise ValueError(f"no path in: {header}")
+
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            end_of_header()
+            in_header, block, header = True, None, line
+            # Binary and mode changes have no ---/+++ lines: their paths are those of this line
+            quoted = r'"(?:[^"\\]|\\.)*"'
+            m = (re.match(rf"diff --git ({quoted}) ({quoted})$", line) or re.match(r"diff --git (a/\S+) (b/\S+)$", line)
+                 or re.match(r"diff --git (a/(.+)) (b/\2)$", line))
+            names = [diff_path(m.group(1)), diff_path(m.group(m.lastindex))] if m else [None]
+            current = names[-1]
+            for path in names:
+                if path:
+                    changes.setdefault(path, [])
+        elif in_header and line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
+            # A rename or copy without a change of content has no ---/+++ lines
+            path = line.split(" ", 2)[2]
+            path = diff_path("a/" + path) if not path.startswith('"') else diff_path('"a/' + path[1:])
+            if path:
+                current = path
+                changes.setdefault(path, [])
+        elif in_header and line.startswith(("--- ", "+++ ")):
+            path = diff_path(line[4:])
+            if path:
+                current = path
+                changes.setdefault(path, [])
+        elif line.startswith("@@"):
+            end_of_header()
+            in_header, block, header = False, None, None
+            m = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", line)
+            numbers = [int(m.group(1)), int(m.group(2))] if m else [0, 0]
+        elif current and not in_header and line.startswith(("+", "-")):
+            if block is None:
+                block = ([], [])
+                changes[current].append(block)
+            side = 0 if line[0] == "-" else 1
+            block[side].append((numbers[side], line[1:]))
+            numbers[side] += 1
+        elif not line.startswith("\\"):   # "\ No newline at end of file" belongs to the line before it
+            block = None   # a line of context ends a block
+            if line.startswith(" ") and not in_header:
+                numbers = [numbers[0] + 1, numbers[1] + 1]
+    end_of_header()
+    if not changes:
+        raise ValueError("no file in the diff (no diff --git line)")
+    return changes
+
+
+# The code before a string literal whose text is only shown: help text of an option or a command, a progress line
+SHOWN_ONLY = re.compile(r"(?:\bhelp:|\babstract:|\bdiscussion:|ArgumentHelp\(|\bprogress\()\s*$")
+# Files that write code into the project or the test host: every change of theirs is code
+WRITES_CODE = [p for p in OPERATORS_AND_EMBEDDING if p.startswith("Sources/")] + [
+    "Sources/MutatorRunner/SharedProcess*.swift"]
+
+
+def code_of(line):
+    """The code of a line of Swift: without its `//` comment and without the text of the string literals that are
+    passed straight to help text or a progress line (SHOWN_ONLY; their interpolations stay code). Any other literal is
+    code: in this tool, the text of a warning or an error is also searched, compared or written into reports. A line
+    with a multi-line, raw or regex literal counts as code as it is."""
+    s = line.strip()
+    if s.startswith("//"):
+        return ""
+    if '"""' in s or '#"' in s or "#/" in s:
+        return s
+    out, literals, interpolations, in_string, i = [], [], [], False, 0
+    while i < len(s):
+        c = s[i]
+        if in_string:
+            shown = literals[-1]
+            if c == "\\" and s[i + 1:i + 2] == "(":
+                out.append("\\(")
+                interpolations.append(0)
+                in_string = False
+                i += 2
+                continue
+            if c == '"':
+                out.append('"')
+                literals.pop()
+                in_string = False
+            elif not shown:
+                out.append(s[i:i + 2] if c == "\\" else c)
+            i += 2 if c == "\\" else 1
+            continue
+        if c == "/" and s[i + 1:i + 2] == "/":
+            break
+        if c == '"':
+            literals.append(bool(SHOWN_ONLY.search("".join(out))))
+            in_string = True
+        elif interpolations and c == "(":
+            interpolations[-1] += 1
+        elif interpolations and c == ")":
+            if interpolations[-1] == 0:
+                interpolations.pop()
+                in_string = True
+            else:
+                interpolations[-1] -= 1
+        out.append(c)
+        i += 1
+    return "".join(out).strip()
+
+
+def literal_lines(content):
+    """The numbers of the lines inside multi-line string literals of a Swift file (not those with the quotes); None
+    when the file is not known."""
+    if content is None:
+        return None
+    inside, lines = False, set()
+    for number, line in enumerate(content.splitlines(), start=1):
+        quotes = line.count('"""')
+        if inside and not quotes:
+            lines.add(number)
+        if quotes % 2:
+            inside = not inside
     return lines
 
 
-def select(paths, changed_lines):
+def changed_code(blocks, writes_code=False, inside=(set(), set())):
+    """(whether only comments and shown text changed, the code for the words of the rules). A block whose code is the
+    same in the same order before and after changed comments or shown text only, and the code of its lines counts for
+    the words (a short check may look for the message). For the other blocks, the lines of code that are not on both
+    sides count (all of the block's code when it only moved lines). In a file that writes code, and on a line with a
+    multi-line literal's quotes or inside one (`inside`: literal_lines of the file before and after; None: not known,
+    then every line that code_of would shorten), a line counts as code as it is, with its spaces."""
+    if not blocks:
+        return False, ""
+
+    def code(side, number, line):
+        lines = inside[side]
+        if writes_code or (number in lines if lines is not None else code_of(line) != line.strip()):
+            return "\0" + line   # as it is, with its spaces, and kept when blank
+        return code_of(line)
+
+    text, shown = [], []
+    for removed, added in blocks:
+        before = [c for c in (code(0, n, line) for n, line in removed) if c]
+        after = [c for c in (code(1, n, line) for n, line in added) if c]
+        if before == after:
+            shown += before + after   # its words still count: a short check may look for the message
+            continue
+        changed = [c for c in before if c not in after] + [c for c in after if c not in before]
+        text += changed or before + after
+    return not text, "\n".join(c.lstrip("\0") for c in text + shown)
+
+
+def select(paths, changes, contents=lambda path: (None, None)):
+    """`contents(path)`: the text of the file before and after the change (None when not known)."""
     chosen = {}   # check name -> reasons
-    only_general = []
+    only_general, messages_only = [], []
     for path in paths:
         rows = []
+        message_only, code = False, ""
+        if path.startswith("Sources/") and changes.get(path):
+            message_only, code = changed_code(changes[path], writes_code=match(path, WRITES_CODE),
+                                              inside=tuple(map(literal_lines, contents(path))))
+        if message_only:
+            messages_only.append(path)
         for row, patterns, words, checks in RULES + EXTRA_RULES:
             reason = row if match(path, patterns) else None
             if row == WHAT_DECIDES_A_VERDICT_ROW and match(path, NOT_A_VERDICT):
                 reason = None
-            if not reason and words and path.startswith("Sources/"):
-                text = "\n".join(changed_lines.get(path, []))
+            if not reason and words and code:
                 # A word counts at the start of an identifier's part: "gate" in "gateFailed" or "scoreGate", not in
                 # "delegate"
-                word = next((w for w in words if re.search(r"(?<![a-z])" + re.escape(w), text)), None)
+                word = next((w for w in words if re.search(r"(?<![a-z])" + re.escape(w), code)), None)
                 reason = word and f"{row}; a changed line has \"{word}\""
             if reason:
                 rows.append(row)
                 for c in checks:
+                    if message_only and c in LONG:
+                        continue
                     chosen.setdefault(c, []).append(f"{path} ({reason})")
-        # The row of the regressions covers every file of those folders: it does not count as a narrower row
-        if [r for r in rows if r != WHAT_DECIDES_A_VERDICT_ROW] == [GENERAL_ROW] and match(path, NARROW_HINT_PATHS):
+        if not message_only and set(rows) <= set(BROAD_ROWS) and match(path, NARROW_HINT_PATHS):
             only_general.append(path)
-    return chosen, only_general
+    return chosen, only_general, messages_only
 
 
 def table_rows(text):
@@ -303,6 +510,8 @@ def main():
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--files", nargs="+")
+    parser.add_argument("--diff-file", help="a diff to read instead of git's (- for standard input; best without"
+                                             " renames: git diff --no-renames)")
     parser.add_argument("--names", action="store_true")
     parser.add_argument("--check-table", action="store_true")
     parser.add_argument("--list", action="store_true", help="the names of the checks to run (what --names can print)")
@@ -313,13 +522,48 @@ def main():
         print(" ".join(c for c in CHECKS if CHECKS[c][1] == "run"))
         return 0
 
+    contents = None
     if args.files:
-        paths, changed_lines = args.files, {}
+        paths, changes = args.files, {}
+    elif args.diff_file:
+        if args.diff_file == "-":
+            diff = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+        else:
+            with open(args.diff_file, encoding="utf-8", errors="replace") as f:
+                diff = f.read()
+        try:
+            changes = changes_by_file(diff)
+        except ValueError as error:
+            print(f"checks-for-change: {error} (make the diff with git diff, with the a/ and b/ prefixes)",
+                  file=sys.stderr)
+            return 2
+        paths = list(changes)
+
+        def contents(path):
+            # The file of this checkout stands for both sides: where it differs, lines inside multi-line literals may
+            # be missed or taken for more
+            try:
+                with open(os.path.join(REPO, path), encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+                return text, text
+            except OSError:
+                return None, None
     else:
         # --no-renames: a moved file counts under its old path as well as its new one
-        paths = [p for p in git("diff", "--name-only", "--no-renames", f"{args.base}...{args.head}").splitlines() if p]
-        changed_lines = changed_lines_by_file(args.base, args.head)
-    chosen, only_general = select(paths, changed_lines)
+        paths = [p for p in git("diff", "--name-only", "-z", "--no-renames", f"{args.base}...{args.head}").split("\0")
+                 if p]
+        diff = git("diff", "--unified=0", "--no-color", "--no-renames", "--no-ext-diff", "--src-prefix=a/",
+                   "--dst-prefix=b/", f"{args.base}...{args.head}", "--", "Sources")
+        changes = changes_by_file(diff) if diff.strip() else {}
+        base = git("merge-base", args.base, args.head).strip()
+
+        def contents(path):
+            def show(ref):
+                result = subprocess.run(["git", "-C", REPO, "show", f"{ref}:{path}"], capture_output=True, text=True,
+                                        errors="replace")
+                return result.stdout if result.returncode == 0 else ""   # a file that is new or removed: no lines
+            return show(base), show(args.head)
+    chosen, only_general, messages_only = select(paths, changes, contents or (lambda path: (None, None)))
 
     order = list(CHECKS)
     kinds = ("ci", "run", "merge", "manual")
@@ -342,11 +586,17 @@ def main():
             command = CHECKS[c][0]
             if c == "self-mutation":
                 # The files that made the rule apply, by path or by a word of their changed lines
-                verdict_files = sorted({r.split(" (", 1)[0] for r in chosen[c]})
+                verdict_files = sorted({f for f in (r.split(" (", 1)[0] for r in chosen[c])
+                                        if f.startswith("Sources/") and f.endswith(".swift")})
                 command = "scripts/self-mutation.sh " + (" ".join(verdict_files) or "<the changed files>")
             print(f"  {c:22} {command}")
             reasons = chosen[c]
             print(f"  {'':22} because of {reasons[0]}" + (f" and {len(reasons) - 1} more" if len(reasons) > 1 else ""))
+    if messages_only:
+        print("\nOnly comments and the text of help and progress lines changed in these files: no long check is"
+              " listed for them:")
+        for p in messages_only:
+            print(f"  {p}")
     if only_general:
         print("\nOnly the general row of the table matched these files. If the change is about one of the narrower rows"
               " (verdicts, shared processes, timeouts, an option with its own script), add that row's checks:")

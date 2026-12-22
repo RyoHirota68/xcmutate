@@ -31,10 +31,23 @@ import Testing
 
     @Test(arguments: [
         (["docs/usage.md"], ""),
-        (["Sources/MutatorRunner/Reporters.swift"], "fixture"),
-        (["Sources/MutatorRunner/Reuse.swift"], "fixture reuse"),
+        // Files that can change neither a verdict nor what a run does: unit tests only (and CI)
+        (["Sources/MutatorRunner/Reporters.swift"], ""),
+        (["Tests/MutatorCoreTests/OperatorTests.swift"], ""),
+        (["scripts/run-checks.py"], ""),
+        (["CHANGELOG.md", ".github/workflows/ci.yml"], ""),
+        (["Sources/MutatorRunner/Reuse.swift"], "reuse"),
+        (["Sources/MutatorRunner/ProjectSetup.swift"], "init init-fixture"),
         (["Fixtures/SampleApp/SampleApp/Cases.swift"], "fixture"),
+        (["Sources/MutatorRunner/RunSession.swift"], "fixture"),
+        (["Sources/MutatorRunner/Progress.swift"], "fixture"),
+        (["scripts/compare-reports.py"], "fixture-units fixture-units-shared compare-reports reuse"),
+        (["scripts/temp-simulator.sh"], "fixture"),
+        (["Sources/xcmutate/XCMutate.swift"], "fixture"),
+        (["Package.resolved"], "fixture release"),
         (["Sources/MutatorCore/StableKey.swift"], "fixture self-mutation muter"),
+        (["Sources/MutatorRunner/Judgement.swift"], "fixture self-mutation muter"),
+        (["Sources/MutatorCore/Instrumenter.swift"], "fixture generated-programs public-corpus muter"),
         (["Sources/MutatorRunner/SharedProcess.swift"],
          "fixture fixture-one-process fixture-units fixture-units-shared muter muter-shared compare-reports"),
         (["action.yml"], "action"),
@@ -71,5 +84,136 @@ import Testing
     @Test func theNoteForTheGeneralRowStays() throws {
         let result = try Self.run(["--files", "Sources/MutatorRunner/Reporters.swift"])
         #expect(result.output.contains("Only the general row of the table matched these files"), "\(result.output)")
+    }
+
+    static func runOnDiff(_ diff: String, names: Bool = false) throws -> (status: Int32, output: String) {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("checks-for-change-\(UUID().uuidString).diff")
+        try diff.write(to: file, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: file) }
+        return try run((names ? ["--names"] : []) + ["--diff-file", file.path])
+    }
+
+    static func diff(_ path: String, removed: [String], added: [String]) -> String {
+        (["diff --git a/\(path) b/\(path)", "--- a/\(path)", "+++ b/\(path)", "@@ -10,\(removed.count) +10,\(added.count) @@"]
+            + removed.map { "-" + $0 } + added.map { "+" + $0 }).joined(separator: "\n") + "\n"
+    }
+
+    /// A change of comments and of the text of help and progress lines only, in a file that decides a verdict,
+    /// gets no long check and no check by the words of comments, but keeps the regressions of its folder.
+    @Test func aChangeOfCommentsAndShownTextOnlyGetsNoLongCheck() throws {
+        let diff = Self.diff("Sources/MutatorRunner/MutantExecutor.swift",
+                             removed: [#"        progress("the baseline ran \(count) tests") // the Verdict"#,
+                                       #"        @Option(help: "Seconds for one test") var limit: Int"#],
+                             added: ["        // The baseline: a Verdict needs it",
+                                     #"        progress("the baseline ran \(count) tests so far")"#,
+                                     #"        @Option(help: "Seconds that one test may take") var limit: Int"#])
+        let result = try Self.runOnDiff(diff)
+        #expect(result.status == 0, "\(result.output)")
+        #expect(result.output.contains("Only comments and the text of help and progress lines changed"), "\(result.output)")
+        #expect(!result.output.contains("Run these:"), "\(result.output)")
+        #expect(!result.output.contains("measure-load"), "\(result.output)")
+        #expect(result.output.contains("must pass before the merge"), "\(result.output)")
+    }
+
+    /// Such a change still gets the short checks whose words its code has: they may look for the message.
+    @Test func aChangeOfShownTextKeepsTheShortChecksOfItsWords() throws {
+        let result = try Self.runOnDiff(Self.diff("Sources/MutatorRunner/RunSession.swift",
+                                                  removed: [#"        if timeLimit != nil { progress("stopped at the limit") }"#],
+                                                  added: [#"        if timeLimit != nil { progress("stopped at the time limit") }"#]),
+                                        names: true)
+        #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == "time-limit", "\(result.output)")
+    }
+
+    /// A change of code in the same file, even one hidden in an interpolation or in the text of a warning, an error
+    /// or a value that is compared, gets the long checks of its rows.
+    @Test(arguments: [
+        (["        let n = tests.count"], ["        let n = tests.count - 1"]),
+        ([#"        progress("ran \(count) tests")"#], [#"        progress("ran \(count + 1) tests")"#]),
+        (["        let a = 1", "        let b = 2"], ["        let b = 2", "        let a = 1"]),
+        ([#"        if line.hasSuffix("encountered an error") { return message }"#],
+         [#"        if line.hasSuffix("encountered an error:") { return message }"#]),
+        ([#"        warnings.append(RunWarning(kind: "stateLeak", message: "the tests failed again"))"#],
+         [#"        warnings.append(RunWarning(kind: "stateLeak", message: "the tests failed once more"))"#]),
+        ([#"        launch.check(fallback: "no result") { progress("disabled") }"#],
+         [#"        launch.check(fallback: "no results") { progress("disabled") }"#]),
+    ])
+    func aChangeOfCodeGetsTheLongChecks(removed: [String], added: [String]) throws {
+        let result = try Self.runOnDiff(Self.diff("Sources/MutatorRunner/MutantExecutor.swift", removed: removed, added: added))
+        #expect(result.status == 0, "\(result.output)")
+        #expect(result.output.contains("fixture-one-process"), "\(result.output)")
+        #expect(result.output.contains("self-mutation"), "\(result.output)")
+        #expect(!result.output.contains("Only comments and the text of help and progress lines"), "\(result.output)")
+    }
+
+    /// The text of a string literal in a file that writes code into the project or the test host is code.
+    @Test func aStringOfAFileThatWritesCodeIsCode() throws {
+        let result = try Self.runOnDiff(Self.diff("Sources/MutatorCore/Instrumenter.swift",
+                                                  removed: [#"        let message = "-> Bool { \(p).isOn(id) }""#],
+                                                  added: [#"        let message = "-> Bool { !\(p).isOn(id) }""#]), names: true)
+        #expect(result.output.contains("fixture"), "\(result.output)")
+        #expect(result.output.contains("generated-programs"), "\(result.output)")
+    }
+
+    /// A diff whose paths cannot be read, or an empty one (gh pr diff that failed), is refused rather than read as no
+    /// change.
+    @Test(arguments: ["diff --git Sources/A.swift Sources/A.swift\n--- Sources/A.swift\n+++ Sources/A.swift\n@@ -1 +1 @@\n-a\n+b\n",
+                      "", "--- old/A.swift\n+++ new/A.swift\n@@ -1 +1 @@\n-a\n+b\n"])
+    func aDiffWithoutPathsIsRefused(diff: String) throws {
+        let result = try Self.runOnDiff(diff)
+        #expect(result.status == 2, "\(result.output)")
+    }
+
+    /// In a file whose lines cannot be read (not in this checkout), a line that may be inside a multi-line literal
+    /// counts as code, even when it looks like a comment or a progress line.
+    @Test func aLineOfAnUnknownFileIsCode() throws {
+        let result = try Self.runOnDiff(Self.diff("Sources/MutatorRunner/NotInThisCheckout.swift",
+                                                  removed: ["    see https://example.com/a"],
+                                                  added: ["    see https://example.com/b"]))
+        #expect(!result.output.contains("Only comments and the text of help and progress lines"), "\(result.output)")
+    }
+
+    /// The words of a changed progress line still count when another part of the file changed code.
+    @Test func theWordsOfShownTextCountNextToChangedCode() throws {
+        let path = "Sources/MutatorRunner/CodeQualityReport.swift"
+        let diff = Self.diff(path, removed: [#"        if timeLimit != nil { progress("stopped at the limit") }"#],
+                             added: [#"        if timeLimit != nil { progress("stopped at the time limit") }"#])
+            + "@@ -20 +20 @@\n-        let n = 1\n+        let n = 2\n"
+        let result = try Self.runOnDiff(diff, names: true)
+        #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == "time-limit", "\(result.output)")
+    }
+
+    /// A blank line added to a file that writes code is code, and a rename without a change of content is read.
+    @Test func blankLinesOfCodeAndRenamesCount() throws {
+        let blank = try Self.runOnDiff(Self.diff("Sources/MutatorCore/Instrumenter.swift", removed: [], added: [""]), names: true)
+        #expect(blank.output.contains("fixture"), "\(blank.output)")
+        let rename = try Self.runOnDiff("diff --git a/Sources/MutatorRunner/Old Name.swift b/Sources/MutatorRunner/New Name.swift\n"
+                                        + "similarity index 100%\nrename from Sources/MutatorRunner/Old Name.swift\n"
+                                        + "rename to Sources/MutatorRunner/New Name.swift\n")
+        #expect(rename.status == 0, "\(rename.output)")
+        #expect(rename.output.contains("2 changed file(s)"), "\(rename.output)")
+    }
+
+    /// A change of code with the words of a verdict, in a file that no row names, gets the fixture check as well.
+    @Test func codeWithTheWordsOfAVerdictGetsTheFixture() throws {
+        let result = try Self.runOnDiff(Self.diff("Sources/MutatorRunner/ShardMerge.swift",
+                                                  removed: ["        guard merged.gatePassed else { return }"],
+                                                  added: ["        guard !merged.gatePassed else { return }"]), names: true)
+        #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == "fixture self-mutation muter", "\(result.output)")
+    }
+
+    /// A file under Sources/ that no narrower row names gets unit tests and the note; a word in the code of its
+    /// changed lines still adds the short check of its row, and the same word in a message does not.
+    @Test func anUnlistedFileGetsTheUnitTestsAndItsShortChecks() throws {
+        let path = "Sources/MutatorRunner/CodeQualityReport.swift"
+        let plain = try Self.runOnDiff(Self.diff(path, removed: [], added: ["        if lines.isEmpty { return nil }"]))
+        #expect(plain.output.contains("swift-test"), "\(plain.output)")
+        #expect(!plain.output.contains("Run these:"), "\(plain.output)")
+        #expect(plain.output.contains("Only the general row of the table matched these files"), "\(plain.output)")
+        let word = try Self.runOnDiff(Self.diff(path, removed: [], added: ["        if config.runner == .swiftpm { return nil }"]),
+                                      names: true)
+        #expect(word.output.trimmingCharacters(in: .whitespacesAndNewlines) == "swiftpm-runner", "\(word.output)")
+        let message = try Self.runOnDiff(Self.diff(path, removed: [], added: [#"        progress("not with --runner swiftpm")"#]),
+                                         names: true)
+        #expect(message.output.trimmingCharacters(in: .whitespacesAndNewlines) == "", "\(message.output)")
     }
 }
