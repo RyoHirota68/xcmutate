@@ -490,6 +490,114 @@ struct InitAndTimingTests {
         }
     }
 
+    /// A package tested with SwiftPM: the file names the runner and no scheme or destination. On Linux, where neither
+    /// shared processes nor --select-tests reach exist, the profiles leave them out and say why; on macOS the
+    /// faster modes are chosen as for xcodebuild, without the impact map, which SwiftPM cannot use yet.
+    @Test func aPackageTestedWithSwiftPMIsWrittenWithItsRunner() throws {
+        var facts = ProjectSetup.Facts(container: ("package", "."), scheme: "", destination: "platform=macOS", isSimulator: false)
+        facts.runner = .swiftpm
+        facts.onLinux = true
+        facts.defaultBranch = "origin/main"
+        facts.impactMap = (".build/xcmutate/impact.json", "in .build, which git ignores")
+        let linux = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 20), fast: nil, fastOptions: Self.fastOptions)
+        #expect(linux.run["runner"] as? String == "swiftpm" && linux.run["package"] as? String == ".")
+        #expect(linux.run["scheme"] == nil && linux.run["destination"] == nil)
+        #expect(linux.reasons.contains { $0.hasPrefix("runner: SwiftPM builds and tests the package (swift build, swift test): there is no xcodebuild on Linux") })
+        #expect(linux.profiles["pr"]?["selectTests"] == nil && linux.profiles["nightly"]?["selectTests"] == nil)
+        #expect(linux.profiles["nightly"]?["writeImpactMap"] == nil && linux.profiles["nightly"]?["timeLimit"] as? String == "3h")
+        #expect(linux.profiles["pr"]?["since"] as? String == "origin/main")
+        #expect(linux.run["sharedProcess"] as? Bool == false)
+        #expect(linux.reasons.contains { $0 == "sharedProcess: one process per mutant (--shared-process off): shared processes and --select-tests reach are not available on Linux, so there was no trial of them" })
+        #expect(linux.reasons.contains { $0 == "pr.tests: every mutant runs all tests: --select-tests reach is not available on Linux" })
+        // Tests left out with --skip-testing are written as for xcodebuild; with no targets read from a build, no
+        // onlyTesting is chosen
+        facts.skipTesting = ["CoreTests/FlakyTests"]
+        let skipping = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 20), fast: nil, fastOptions: Self.fastOptions)
+        #expect(skipping.run["skipTesting"] as? [String] == ["CoreTests/FlakyTests"] && skipping.run["onlyTesting"] == nil)
+        facts.skipTesting = []
+
+        facts.onLinux = false
+        let mac = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 140), fast: Self.trial(seconds: 40), fastOptions: Self.fastOptions)
+        #expect(mac.run["runner"] as? String == "swiftpm" && mac.run["scheme"] == nil && mac.run["destination"] == nil)
+        #expect(mac.reasons.contains { $0.hasPrefix("runner: SwiftPM builds and tests the package (swift build, swift test), as given to init") })
+        #expect(mac.profiles["pr"]?["selectTests"] as? String == "reach" && mac.profiles["pr"]?["sharedProcess"] as? String == "auto")
+        #expect(mac.profiles["nightly"]?["writeImpactMap"] == nil)
+        #expect(!mac.reasons.contains { $0.contains("impact") })
+
+        // The file's key is the option of run
+        try withTemporaryDirectory { directory in
+            let file = directory.appendingPathComponent("config.json")
+            try #"{"run": {"package": ".", "runner": "swiftpm"}}"#.write(to: file, atomically: true, encoding: .utf8)
+            #expect(try RunProfile.expand(configAt: file, profile: nil, given: ["run"]).arguments == ["--package", ".", "--runner", "swiftpm"])
+        }
+    }
+
+    /// A command that cannot be started is said as such, not as one that did not end in time (on Linux, init said
+    /// that `xcodebuild -list` had not ended within 5 minutes, less than a second after it started).
+    @Test func aListThatCouldNotBeStartedIsNotATimeout() {
+        let missing = ProjectSetup.capture(["/nonexistent/xcodebuild", "-list"], timeout: 30)
+        #expect(missing.launchError != nil && !missing.timedOut)
+        let notStarted = ProjectSetup.listFailure(missing, place: "package .", arguments: [], cwd: "/repo")
+        #expect(notStarted.hasPrefix("`xcodebuild -list` could not be started to list the schemes of the package . ("))
+        #expect(notStarted.contains("--runner swiftpm") && !notStarted.contains("5 minutes"))
+        let late = ProjectSetup.listFailure((143, "", true, nil), place: "project App.xcodeproj", arguments: ["-project", "App.xcodeproj"], cwd: "/repo")
+        #expect(late.hasPrefix("`xcodebuild -list` did not list the schemes of the project App.xcodeproj (it did not end within 5 minutes)"))
+        let failed = ProjectSetup.listFailure((74, "", false, nil), place: "package .", arguments: [], cwd: "/repo")
+        #expect(failed.hasPrefix("`xcodebuild -list` did not list the schemes of the package . (exit code 74)"))
+    }
+
+    /// With SwiftPM there is no build in the checkout: a trial whose build fails does not say that one passed.
+    @Test func aSwiftPMTrialThatDoesNotBuildDoesNotClaimADiscoveryBuild() {
+        var facts = ProjectSetup.Facts(container: ("package", "."), scheme: "", destination: "platform=macOS", isSimulator: false)
+        facts.runner = .swiftpm
+        var trial = ProjectSetup.Trial(exitCode: 1)
+        trial.stopped = "[build] the build failed"
+        let failed = ProjectSetup.trialFailure(trial, name: "trial 1 (one process per mutant)", facts: facts, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "/w/plain.log")
+        #expect(failed.description.contains("the trial run (package ., --runner swiftpm) stopped with exit code 1"))
+        #expect(failed.description.contains("this was the first build of the package") && !failed.description.contains("discovery build passed"))
+        trial.stopped = "[build] the build failed\n  A file was not found: Config.swift"
+        let missing = ProjectSetup.trialFailure(trial, name: "trial 1 (one process per mutant)", facts: facts, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "/w/plain.log")
+        #expect(missing.description.contains("--prepare") && !missing.description.contains("discovery build passed"))
+        facts.runner = .xcodebuild
+        facts.scheme = "App"
+        let xcode = ProjectSetup.trialFailure(trial, name: "trial 1 (one process per mutant)", facts: facts, trialDestination: "platform=macOS", simulator: nil, output: "", outputPath: "/w/plain.log")
+        #expect(xcode.description.contains("The discovery build passed in the checkout"))
+    }
+
+    /// With SwiftPM, options that only xcodebuild has are refused before anything runs; the package is found at the
+    /// top even beside a project.
+    @Test func swiftPMRefusesXcodeOptionsAndTakesThePackage() throws {
+        try withTemporaryDirectory { directory in
+            var options = ProjectSetup.Options(root: directory, configFile: directory.appendingPathComponent("xcmutate.yml"), executable: "xcmutate", cwd: directory)
+            options.runner = .swiftpm
+            #expect(ProjectSetup.swiftPMRefusal(options, onLinux: false) == nil)
+            options.destination = "platform=macOS"
+            #expect(ProjectSetup.swiftPMRefusal(options, onLinux: false) == nil)
+            #expect(ProjectSetup.swiftPMRefusal(options, onLinux: true)?.contains("--destination (the tests run on this machine)") == true)
+            options.destination = nil
+            options.scheme = "App"
+            options.project = "App.xcodeproj"
+            #expect(ProjectSetup.swiftPMRefusal(options, onLinux: false) == "with --runner swiftpm, init does not take --workspace and --project (SwiftPM tests a package: --package), --scheme (SwiftPM has no schemes)")
+            options.runner = nil
+            options.scheme = nil
+            options.project = nil
+            options.packageCache = "cache"
+            #expect(ProjectSetup.swiftPMRefusal(options, onLinux: true) == "with SwiftPM (the only runner on Linux), init does not take --package-cache (not yet with --runner swiftpm); on Linux there is no xcodebuild")
+
+            options.packageCache = nil
+            options.runner = .swiftpm
+            try FileManager.default.createDirectory(at: directory.appendingPathComponent("App.xcodeproj"), withIntermediateDirectories: true)
+            #expect(throws: ProjectSetup.Failure.self) { try ProjectSetup.container(options, runner: .swiftpm) }
+            try Data().write(to: directory.appendingPathComponent("Package.swift"))
+            let package = try ProjectSetup.container(options, runner: .swiftpm)
+            #expect(package.kind == "package" && package.path == ".")
+            let project = try ProjectSetup.container(options)
+            #expect(project.kind == "project" && project.path == "App.xcodeproj")
+        }
+        #expect(ProjectSetup.timingLines(discovery: 1.5, build: nil, trials: [], packageOnly: true) == ["finding the package: 1.5 s"])
+        #expect(ProjectSetup.timingLines(discovery: 1.5, prepare: 3, build: nil, trials: [], packageOnly: true) == ["copy and --prepare command to find the package: 3.0 s", "finding the package: 1.5 s"])
+    }
+
     /// What an init that was killed left is removed by the next one; that of an init still running is not.
     @Test func theNextInitRemovesWhatAKilledOneLeft() throws {
         let finished = Process()

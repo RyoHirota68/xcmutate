@@ -38,6 +38,7 @@ public enum RunProfile {
         Key(name: "project", option: "--project", kind: .string),
         Key(name: "package", option: "--package", kind: .string),
         Key(name: "scheme", option: "--scheme", kind: .string),
+        Key(name: "runner", option: "--runner", kind: .string),
         Key(name: "destination", option: "--destination", kind: .strings),
         Key(name: "testPlan", option: "--test-plan", kind: .string),
         Key(name: "onlyTesting", option: "--only-testing", kind: .strings),
