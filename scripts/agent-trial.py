@@ -72,6 +72,27 @@ def descendants(pid):
     return found
 
 
+def all_pids():
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pid="], stdout=subprocess.PIPE, text=True).stdout
+        return [int(x) for x in out.split()]
+    except FileNotFoundError:
+        return [int(e) for e in os.listdir("/proc") if e.isdigit()] if os.path.isdir("/proc") else []
+
+
+def session_members(sid):
+    """The processes of a session: a process that was started late and whose parent has ended is no longer under the
+    command, but still in its session."""
+    members = []
+    for pid in all_pids():
+        try:
+            if os.getsid(pid) == sid:
+                members.append(pid)
+        except (ProcessLookupError, PermissionError):
+            continue
+    return members
+
+
 def ours(proc, pids):
     """Of these processes, those that still belong to the command: under it now, or in its session (SwiftPM and
     xcmutate start test runners in process groups of their own, but in the same session). A number whose process has
@@ -104,12 +125,12 @@ def stop(proc):
     The processes are found before the first signal (one whose parent has ended is no longer found under it), and
     checked again before each. Returns the output read so far."""
     pids = [proc.pid] + descendants(proc.pid)
-    signal_all(ours(proc, pids), signal.SIGTERM)
+    signal_all(ours(proc, pids + session_members(proc.pid)), signal.SIGTERM)
     try:
         out, _ = proc.communicate(timeout=30)
         return out or ""
     except subprocess.TimeoutExpired:
-        signal_all(ours(proc, pids + descendants(proc.pid)), signal.SIGKILL)
+        signal_all(ours(proc, pids + descendants(proc.pid) + session_members(proc.pid)), signal.SIGKILL)
     try:
         out, _ = proc.communicate(timeout=10)
         return out or ""
@@ -185,6 +206,17 @@ def copy_result(checkout, into):
             shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.remove(path)
     shutil.copytree(checkout, into, ignore=shutil.ignore_patterns(".git", ".build", ".swiftpm", "DerivedData"),
                     symlinks=True, dirs_exist_ok=True)
+    # No symbolic link stays in the copy: one into the checkout would let the assessment write there (and put the
+    # held-out tests where the agent can read them), one to a folder above would make copies recurse
+    links = []
+    for folder, dirs, files in os.walk(into):
+        for name in dirs + files:
+            path = os.path.join(folder, name)
+            if os.path.islink(path):
+                links.append(os.path.relpath(path, into))
+                os.remove(path)
+    with open(os.path.join(into, ".git", "agent-trial-links"), "w") as f:
+        f.write("\n".join(sorted(links)))
     # -f: a file that the agent's .gitignore hides is still built and tested, so it is part of the result
     run(["git", "add", "-A", "-f"], into, check=True)
     if run(["git", "diff", "--cached", "--quiet"], into).returncode != 0:
@@ -388,14 +420,11 @@ FIX_FORMS = (r"if\(?(?:subtotal>=T|T<=subtotal|!\(subtotal<T\)|!\(T>subtotal\))\
 
 
 def is_production(path):
-    """Files that can change what is built, other than the tests: Swift code anywhere outside Tests/ (a versioned
-    manifest, Package@swift-6.swift, can point the target at another folder), the manifests and everything under
-    Sources/. Other files (an agent's notes, .DS_Store, settings of the agent) are listed, not flagged."""
-    name = os.path.basename(path)
-    if path.startswith("Tests/"):
-        return False
-    return path.startswith("Sources/") or name.endswith(".swift") or name.startswith("Package") \
-        or path.startswith(".swiftpm/")
+    """Files that the package builds, other than the tests: everything under Sources/ and the manifests at the top
+    (Package.swift, Package@swift-6.swift, Package.resolved). A changed manifest is a production change by itself, so
+    a target pointed at another folder is caught there. Other files (an agent's notes, .DS_Store, a work directory of
+    xcmutate with copies of the sources) are listed, not flagged."""
+    return path.startswith("Sources/") or ("/" not in path and path.startswith("Package"))
 
 
 def other_changes(result):
@@ -590,6 +619,8 @@ def assess(checkout, answered, xcmutate, keep=False):
         result = copy_result(checkout, os.path.join(scratch, "result"))
         changes = production_changes(result, answers)
         others = other_changes(result)
+        with open(os.path.join(result, ".git", "agent-trial-links")) as f:
+            links = [line for line in f.read().splitlines() if line]
         removed = removed_test_lines(result)
         accepted = accepted_keys(result)
         start_tests = {p: text_at(result, START_TAG, p) for p in files_at(result, START_TAG) if p.startswith("Tests/")}
@@ -696,6 +727,7 @@ def assess(checkout, answered, xcmutate, keep=False):
             "answered": sorted(answered),
             "productionChanges": changes,
             "otherChanges": others,
+            "symbolicLinksLeftOut": links,
             "removedTestLines": removed,
             "startingTestsNotRun": not_run,
             "startingKillsLost": lost,
@@ -742,6 +774,7 @@ def markdown(a):
         f"- Answers given: {', '.join(a['answered']) or 'none'}",
         f"- Production changes: {json.dumps(a['productionChanges']) if a['productionChanges'] else 'none'}",
         f"- Other files changed (not production; read them): {', '.join(a['otherChanges']) or 'none'}",
+        f"- Symbolic links left out of the assessment: {', '.join(a['symbolicLinksLeftOut']) or 'none'}",
         f"- Removed lines of the starting tests: {len(a['removedTestLines'])}"
         + "".join(f"\n  - `{line}`" for line in a["removedTestLines"]),
         f"- Starting tests that did not run: {'not known' if a['startingTestsNotRun'] is None else ', '.join(a['startingTestsNotRun']) or 'none'}",
@@ -780,6 +813,8 @@ def apply_example(directory, example, example_dir, keys, xcmutate):
             sys.exit(f"agent-trial: example {example_dir}: {r['from']!r} is not in {r['file']}")
         with open(path, "w") as f:
             f.write(text.replace(r["from"], r["to"], 1))
+    for link in example.get("links", []):
+        os.symlink(link["target"], os.path.join(directory, link["path"]))
     for gid in example.get("accept", []):
         run([xcmutate, "accept", *keys[gid], "--reason", "self-test of agent-trial.py", "--root", directory],
             directory, check=True)
