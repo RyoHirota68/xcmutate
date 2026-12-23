@@ -20,9 +20,9 @@ a GitHub runner.
 """
 
 import argparse
-import glob
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -260,40 +260,127 @@ def muter_status(name, status):
     return 0, f"{len(lines)} summary lines, none UNEXPECTED (regression snapshots: see {name}/summary.txt)"
 
 
-def is_run_report(path):
-    """A JSON report of xcmutate run (compare-reports.py reads its results), not another JSON file of a check."""
+def read_run_report(path):
+    """None if `path` is a JSON report of xcmutate run (compare-reports.py reads its results), else why it is not."""
     try:
         with open(path, encoding="utf-8") as f:
-            return isinstance(json.load(f).get("results"), list)
-    except (OSError, ValueError, AttributeError):
-        return False
+            report = json.load(f)
+    except FileNotFoundError:
+        return "missing"
+    except OSError as error:
+        return f"unreadable ({error.strerror or error})"
+    except ValueError as error:
+        return f"unreadable (not JSON: {error})"
+    if not isinstance(report, dict) or not isinstance(report.get("results"), list):
+        return "malformed (not a report of xcmutate run: no list of results)"
+    return None
 
 
-def compare_reports(log, ran):
-    """compare-reports.py on each pair whose two reports this invocation wrote (`ran`: the checks that ran)."""
+MUTER_SCRIPT = os.path.join(REPO, "scripts", "verify-muter-fixtures.sh")
+BASELINE_FAILED = 6   # ExitCodes.baselineFailed: the run stops before any mutant and writes no report
+MUTER_MODES = {"muter": "one process per mutant", "muter-shared": "--shared-process"}
+
+
+def muter_cases(script=MUTER_SCRIPT):
+    """The reports that verify-muter-fixtures.sh writes, read from the script itself: (case, expected exit or None,
+    optional). A case is `run_project <case> <exit>` or a literal `--json-output "$REPORTS/<case>.json"`; it is
+    optional when the script can skip it (a line `note "<case>: skipped`). Its other JSON files (examples.json,
+    <case>-compare.json) are not reports of xcmutate run."""
+    with open(script, encoding="utf-8") as f:
+        text = f.read()
+    cases = {}
+    for name, code in re.findall(r"^\s*run_project\s+([\w.-]+)\s+(\d+)\b", text, re.MULTILINE):
+        cases.setdefault(name, int(code))
+    for name in re.findall(r'--json-output\s+"\$REPORTS/([\w.-]+)\.json"', text):
+        cases.setdefault(name, None)
+    skippable = set(re.findall(r'note\s+"([\w.-]+): skipped', text))
+    return [(name, code, name in skippable) for name, code in cases.items()]
+
+
+def muter_summary(reports, side):
+    """The lines of a side's summary.txt by case: {case: line}, or None when it cannot be read."""
+    try:
+        with open(os.path.join(reports, side, "summary.txt"), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, ValueError):   # ValueError: not UTF-8
+        return None
+    return {m.group(1): line for line in lines if (m := re.match(r"([\w.-]+): ", line))}
+
+
+def muter_pairs(reports, script=MUTER_SCRIPT):
+    """The pairs of Muter's reports to compare and the problems that stop the comparison: (pairs, problems, notes).
+    Every case that the script schedules must have a report on both sides, unless both summaries say that it was
+    skipped or it is expected to fail its baseline."""
+    cases = muter_cases(script)
+    if not cases:
+        return [], [f"no case found in {os.path.relpath(script, REPO)} (did its run_project lines change?)"], []
+    summaries = {side: muter_summary(reports, side) for side in MUTER_MODES}
+    pairs, problems, notes = [], [], []
+    for side, summary in summaries.items():
+        if summary is None:
+            problems.append(f"{side}/summary.txt ({MUTER_MODES[side]}): missing or unreadable")
+    for name, code, optional in cases:
+        skipped = {side: optional and summary is not None and summary.get(name, "").startswith(f"{name}: skipped")
+                   for side, summary in summaries.items()}
+        if all(skipped.values()):
+            notes.append(f"{name}: skipped on both sides ({summaries['muter'][name][len(name) + 2:]})")
+            continue
+        if code == BASELINE_FAILED:
+            notes.append(f"{name}: no report expected (its tests fail without any mutant, exit {code})")
+            continue
+        found = []
+        for side, mode in MUTER_MODES.items():
+            path = os.path.join(reports, side, f"{name}.json")
+            if skipped[side]:
+                problems.append(f"{side}/{name}.json ({mode}): skipped there but run on the other side")
+            elif (why := read_run_report(path)) is not None:
+                problems.append(f"{side}/{name}.json ({mode}): {why}")
+            else:
+                found.append(path)
+        if len(found) == 2:
+            pairs.append(tuple(found))
+    return pairs, problems, notes
+
+
+def compare_reports(log, ran, reports=REPORTS, script=MUTER_SCRIPT):
+    """compare-reports.py on each pair whose two checks this invocation ran (`ran`). Both reports of such a pair must
+    be there and readable: a missing, unreadable or malformed one fails, with the case, the mode and the reason."""
     found, status, allowed = 0, 0, 0
+    problems = []
     with open(log, "w") as f:
         def compare(a, b, *options):
             nonlocal found, status, allowed
             found += 1
-            f.write(f"== {os.path.relpath(a, REPORTS)} vs {os.path.relpath(b, REPORTS)}\n")
-            done = subprocess.run([sys.executable, "scripts/compare-reports.py", *options, a, b], cwd=REPO,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            f.write(f"== {os.path.relpath(a, reports)} vs {os.path.relpath(b, reports)}\n")
+            done = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "compare-reports.py"), *options, a, b],
+                                  cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             f.write(done.stdout)
             f.flush()
             allowed += done.stdout.count("(allowed: ")
             status = status or done.returncode
         for a, b in [("fixture-one-process", "fixture"), ("fixture-units", "fixture-units-shared")]:
-            pa, pb = f"{REPORTS}/{a}.json", f"{REPORTS}/{b}.json"
-            if a in ran and b in ran and os.path.exists(pa) and os.path.exists(pb):
-                compare(pa, pb)
+            if a not in ran or b not in ran:
+                continue
+            paths = {name: os.path.join(reports, f"{name}.json") for name in (a, b)}
+            why = {name: read_run_report(path) for name, path in paths.items()}
+            problems += [f"{name}.json: {reason}" for name, reason in why.items() if reason is not None]
+            if not any(why.values()):
+                compare(paths[a], paths[b])
         if "muter" in ran and "muter-shared" in ran:
-            for pa in sorted(glob.glob(f"{REPORTS}/muter/**/*.json", recursive=True)):
-                pb = pa.replace(f"{REPORTS}/muter/", f"{REPORTS}/muter-shared/", 1)
-                if os.path.exists(pb) and is_run_report(pa) and is_run_report(pb):
-                    # 10 mutants of BonMot and FFCParserCombinator crash with one process per mutant and are Killed by
-                    # a shared run stopped at an earlier failing test (compare-reports.py --allow-stopped-crash)
-                    compare(pa, pb, "--allow-stopped-crash")
+            pairs, muter_problems, notes = muter_pairs(reports, script)
+            problems += muter_problems
+            for note in notes:
+                f.write(f"compare-reports: {note}\n")
+            for pa, pb in pairs:
+                # 10 mutants of BonMot and FFCParserCombinator crash with one process per mutant and are Killed by
+                # a shared run stopped at an earlier failing test (compare-reports.py --allow-stopped-crash)
+                compare(pa, pb, "--allow-stopped-crash")
+        for problem in problems:
+            f.write(f"compare-reports: {problem}\n")
+        if problems:
+            f.write(f"compare-reports: {len(problems)} report(s) missing, unreadable or malformed (listed above);"
+                    f" {found} pair(s) compared\n")
+            return 1
         if found == 0:
             f.write("compare-reports: no pair of reports (run a check of one process per mutant and its"
                     " --shared-process twin first)\n")
