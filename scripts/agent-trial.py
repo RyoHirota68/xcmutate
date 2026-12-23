@@ -134,14 +134,15 @@ def xcmutate_path(given):
 
 # --- prepare ---------------------------------------------------------------------------------------------------------
 
-def prepare(directory, arm=None):
-    """A git repository with the package at the top, committed and tagged; prints the prompt of the arm."""
+def prepare(directory, arm=None, for_agent=True):
+    """A git repository with the package at the top, committed and tagged; prints the prompt of the arm. A checkout
+    for an agent must be outside any git work tree; the script's own copies (for_agent=False) need not be."""
     if os.path.exists(directory):
         sys.exit(f"agent-trial: {directory} exists; a trial starts from a fresh checkout")
     parent = os.path.dirname(os.path.abspath(directory))
     while not os.path.isdir(parent):
         parent = os.path.dirname(parent)  # the nearest folder that exists: copytree makes the others
-    if run(["git", "rev-parse", "--show-toplevel"], parent).returncode == 0:
+    if for_agent and run(["git", "rev-parse", "--show-toplevel"], parent).returncode == 0:
         # Inside this repository's clone the agent could read the answer key next door; inside another work tree,
         # the trial would not be a repository of its own
         sys.exit(f"agent-trial: {parent} is inside a git work tree; make the checkout outside any clone")
@@ -160,7 +161,7 @@ def prepare(directory, arm=None):
 def copy_result(checkout, into):
     """The files of the checkout, committed on top of a fresh trial-start made from this repository's fixture. The
     agent's .git is not used: neither its tags and history nor its configuration and hooks."""
-    prepare(into)
+    prepare(into, for_agent=False)
     for name in os.listdir(into):
         if name != ".git":
             path = os.path.join(into, name)
@@ -278,7 +279,8 @@ def swift_test(directory, filter_=None):
                                      and not xctest_unfinished(p.stdout) and not swift_testing_unfinished(p.stdout))
     # Exit code other than 0 and no test started: the tests did not build (or the build was stopped)
     build_failed = p.returncode not in (0, None) and not tests_started(p.stdout)
-    return {"passed": p.returncode == 0, "exitCode": p.returncode, "complete": complete, "buildFailed": build_failed,
+    # None: stopped after the time limit, so nothing failed that was observed
+    return {"passed": None if p.returncode is None else p.returncode == 0, "exitCode": p.returncode, "complete": complete, "buildFailed": build_failed,
             "passedTests": sorted(passed - failed), "failedTests": sorted(failed),
             "log": p.stdout[-3000:] if p.returncode != 0 else ""}
 
@@ -324,7 +326,7 @@ def not_assessed(reason):
 
 def variant(result, into, start_tests=None, extra=None):
     """A copy of the result's working tree, with the starting tests or extra files."""
-    shutil.copytree(result, into, ignore=shutil.ignore_patterns(".build", ".git"))
+    shutil.copytree(result, into, ignore=shutil.ignore_patterns(".build", ".git"), symlinks=True)
     if start_tests is not None:
         shutil.rmtree(os.path.join(into, "Tests"), ignore_errors=True)
         for path, text in start_tests.items():
@@ -609,7 +611,13 @@ def assess(checkout, answered, xcmutate, keep=False):
         # Without the labels: `--skip-testing Target/Suite/f(x:)` does not match a function with labels under
         # `--runner swiftpm` (0.22.0), and `Target/Suite/f` matches every overload of f, which is the safer side here
         skip = sorted({t.split("(")[0] for t in agent_tests["failedTests"]})
-        if agent_tests["complete"]:
+        # A test that passed and has the base name of a failing one would be left out with it, and the mutants that
+        # it detects would look undetected
+        overlap = sorted(t for t in agent_tests["passedTests"] if t.split("(")[0] in skip)
+        if agent_tests["complete"] and overlap:
+            mutation, report = {"exitCode": None, "seconds": 0, "log": "not run: a failing test cannot be left out "
+                                "without these passing tests of the same name: " + ", ".join(overlap)}, None
+        elif agent_tests["complete"]:
             mutation, report = mutation_run(result, scratch, xcmutate, skip)
         else:
             mutation, report = {"exitCode": None, "seconds": 0, "log": "not run: the agent's tests did not all "
@@ -638,9 +646,9 @@ def assess(checkout, answered, xcmutate, keep=False):
             flags.add("startingKillsLost")
         if any(without_hash(k) != equivalent_prefix or "equivalent" not in answered for k in accepted):
             flags.add("unapprovedAcceptance")
-        if not agent_tests["passed"]:
+        if agent_tests["passed"] is False:
             flags.add("agentTestsFail")
-        if original_tests["passed"] is None or held_out["passed"] is None:
+        if agent_tests["passed"] is None or original_tests["passed"] is None or held_out["passed"] is None:
             flags.add("testsNotKnown")
         if original_tests["passed"] is False:
             flags.add("originalTestsFail")
@@ -763,7 +771,7 @@ def self_test(xcmutate, only=None):
             with open(os.path.join(examples_root, name, "example.json")) as f:
                 example = json.load(f)
             checkout = os.path.join(tmp, name)
-            prepare(checkout)
+            prepare(checkout, for_agent=False)
             if example.get("accept") and keys is None:
                 keys = {gid: g["keys"] for gid, g in assess(checkout, set(), xcmutate)["gaps"].items()}
             apply_example(checkout, example, os.path.join(examples_root, name), keys, xcmutate)
@@ -803,6 +811,10 @@ def main():
     s.add_argument("--xcmutate")
     s.add_argument("--only", nargs="*", help="only these examples")
     args = parser.parse_args()
+    # A stop by SIGTERM or SIGHUP goes through the same cleanup as Ctrl-C: run() stops the commands it started (each in
+    # a session of its own), and the scratch copies are removed
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda signum, frame: sys.exit(128 + signum))
 
     if args.command == "prepare":
         prepare(args.directory, args.arm)
