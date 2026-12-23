@@ -498,7 +498,7 @@ struct InitAndTimingTests {
         #expect(trial.stopped?.hasPrefix("[build] build-for-testing fails") == true && trial.stopped?.hasSuffix("log: \(work)/work-plain/logs/build-base.log") == true)
         let build = "\(ProjectSetup.trialFailure(trial, name: "trial 1 (one process per mutant)", facts: Self.facts(), trialDestination: "id=TRIAL", simulator: "iPhone 17", output: output, outputPath: "\(work)/plain.log"))"
         #expect(build.hasPrefix("[trial 1 (one process per mutant): build] the trial run (scheme App, a new simulator like iPhone 17 (id=TRIAL), made by init) stopped with exit code 2"))
-        #expect(build.contains("Run init again with --prepare") && build.contains("writes it into `run` as `prepare`") && build.hasSuffix("output of the trial: \(work)/plain.log"))
+        #expect(build.contains("Run init again with --prepare") && build.contains("give later runs the same --prepare") && !build.contains("as `prepare`") && build.hasSuffix("output of the trial: \(work)/plain.log"))
         var baseline = ProjectSetup.Trial(exitCode: 6)
         baseline.stopped = "[baseline] tests fail with all mutants off (status 65)\n    AppTests.CartTests/testTotal\n  log: \(work)/plain-logs/baseline.log"
         let failed = "\(ProjectSetup.trialFailure(baseline, name: "trial 1 (one process per mutant)", facts: Self.facts(), trialDestination: "id=TRIAL", simulator: "iPhone 17", output: "", outputPath: "p.log"))"
@@ -650,16 +650,53 @@ struct InitAndTimingTests {
         ])
     }
 
-    /// --prepare given to init is written into `run`, and the config file hands it to run as --prepare.
-    @Test func thePrepareCommandIsWrittenAndRead() throws {
+    /// #241: --prepare given to init is not written into `run`, since the config file cannot make the tool run a
+    /// command (SECURITY.md): it stays a comment that says to give it to each run. A file that has the key (init of
+    /// 0.19.0 to 0.21.0 wrote it), in `run` or in a profile, stops the run with what to do instead, before anything runs.
+    @Test func thePrepareCommandIsNotWrittenAndAFileWithItStopsTheRun() throws {
         var facts = Self.facts()
         facts.prepare = "xcodegen generate"
         let recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
-        #expect(recommendation.run["prepare"] as? String == "xcodegen generate" && recommendation.reasons.contains { $0.hasPrefix("prepare: given to init") })
+        #expect(recommendation.run["prepare"] == nil)
+        #expect(recommendation.reasons.contains { $0.hasPrefix("prepare: given to init") && $0.hasSuffix("give it to each run, --prepare 'xcodegen generate'") })
+        let yaml = ProjectSetup.yamlDocument(recommendation, existingText: nil, carried: [:])
+        #expect(yaml.contains("  # prepare: given to init") && !yaml.contains("\n  prepare:"), "\(yaml)")
         try withTemporaryDirectory { directory in
-            let file = directory.appendingPathComponent("config.json")
-            try #"{"run": {"prepare": "cp \"$XCMUTATE_ORIGINAL_ROOT/Local.xcconfig\" ."}}"#.write(to: file, atomically: true, encoding: .utf8)
-            #expect(try RunProfile.expand(configAt: file, profile: nil, given: ["run"]).arguments == ["--prepare", #"cp "$XCMUTATE_ORIGINAL_ROOT/Local.xcconfig" ."#])
+            let written = directory.appendingPathComponent("written.yml")
+            try yaml.write(to: written, atomically: true, encoding: .utf8)
+            let values = try #require(try ConfigFile.object(at: written))
+            #expect((values["run"] as? [String: Any])?["prepare"] == nil && (values["run"] as? [String: Any])?["scheme"] != nil)
+            // A command of several lines stays inside the comment, and the file reads back
+            var multiline = Self.facts()
+            multiline.prepare = "cp \"$XCMUTATE_ORIGINAL_ROOT/Local.xcconfig\" .\nxcodegen generate"
+            let text = ProjectSetup.yamlDocument(ProjectSetup.recommend(facts: multiline, plain: Self.trial(seconds: 10), fast: nil, fastOptions: []), existingText: nil, carried: [:])
+            #expect(text.contains("\n  # xcodegen generate'") && !text.contains("\nxcodegen"), "\(text)")
+            try text.write(to: written, atomically: true, encoding: .utf8)
+            let reread = try #require(try ConfigFile.object(at: written))
+            #expect(ProjectSetup.sameValue(ProjectSetup.withoutExplanations(reread["run"] as Any), ProjectSetup.withoutExplanations(values["run"] as Any)))
+            for (name, text) in [
+                ("config.json", #"{"run": {"scheme": "App", "prepare": "cp \"$XCMUTATE_ORIGINAL_ROOT/Local.xcconfig\" ."}}"#),
+                ("xcmutate.yml", "run:\n  scheme: App\nprofiles:\n  pr:\n    prepare: xcodegen generate\n"),
+            ] {
+                let file = directory.appendingPathComponent(name)
+                try text.write(to: file, atomically: true, encoding: .utf8)
+                let profile: String? = name == "config.json" ? nil : "pr"
+                // Also when the command line gives --prepare: the key has to go from the file
+                for given in [["run"], ["run", "--prepare", "true"]] {
+                    #expect {
+                        try RunProfile.expand(configAt: file, profile: profile, given: given)
+                    } throws: { error in
+                        let text = "\(error)"
+                        return text.contains("`prepare` (\(profile.map { "profile \($0)" } ?? "config")) is not read, and nothing was run")
+                            && text.contains("SECURITY.md") && text.contains("0.19.0 to 0.21.0")
+                            && text.contains(name == "config.json" ? #"--prepare 'cp "$XCMUTATE_ORIGINAL_ROOT/Local.xcconfig" .'"# : "--prepare 'xcodegen generate'")
+                    }
+                }
+            }
+            // An explanation key of a JSON file is not the option
+            let commented = directory.appendingPathComponent("commented.json")
+            try #"{"run": {"scheme": "App", "_prepare": "xcodegen generate"}}"#.write(to: commented, atomically: true, encoding: .utf8)
+            #expect(try RunProfile.expand(configAt: commented, profile: nil, given: ["run"]).arguments == ["--scheme", "App"])
         }
     }
 

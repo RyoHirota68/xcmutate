@@ -28,7 +28,8 @@ public enum ProjectSetup {
         public var buildArguments: [String] = []
         public var packageCache: String?
         public var workDir: String?
-        /// `--prepare`: run in the copy before each trial's build, and written into `run`.
+        /// `--prepare`: run in the copy before each trial's build. Not written into `run`, which cannot hold a shell
+        /// command (SECURITY.md): init says to give it to `run`, and leaves it as a comment.
         public var prepare: String?
         /// `--only-testing`, `--skip-testing`: the tests of the trials, written into `run`.
         public var onlyTesting: [String] = []
@@ -98,6 +99,7 @@ public enum ProjectSetup {
         public var buildArguments: [String] = []
         public var packageCache: String?
         public var workDir: String?
+        /// `--prepare` given to init: said in a comment of `run`, not written as a key.
         public var prepare: String?
         /// `--package`: the workspaces and projects beside `Package.swift` that the copy of the discovery build was made
         /// without, so that xcodebuild builds the package: removed from it (a run removes them from its copy too), or
@@ -146,6 +148,11 @@ public enum ProjectSetup {
             self.destination = destination
             self.isSimulator = isSimulator
         }
+    }
+
+    /// `--prepare <command>` as words of a shell command line, for the messages that tell to give it to `run`.
+    static func prepareArguments(_ command: String) -> String {
+        "--prepare \(GitOwnership.shellQuoted(command))"
     }
 
     /// What one trial run on the sample gave.
@@ -237,8 +244,8 @@ public enum ProjectSetup {
             note("workDir", "given to init")
         }
         if let prepare = facts.prepare {
-            run["prepare"] = prepare
-            note("prepare", "given to init, and run in the copy of the project before each build of the trials")
+            // A comment only: the file cannot make the tool run a command, so `run` refuses the key
+            note("prepare", "given to init, and run in the copy of the project before each build of the trials. The config file cannot hold it (a file in the repository cannot make the tool run a command): give it to each run, \(Self.prepareArguments(prepare))")
         }
         if !facts.onlyTesting.isEmpty {
             run["onlyTesting"] = facts.onlyTesting
@@ -931,11 +938,11 @@ public enum ProjectSetup {
         } else if let missing = RunSession.missingFileLine(inLog: log) {
             text += "\n  A file was not found: \(missing)"
             if facts.prepare == nil, !facts.removedBesidePackage.isEmpty {
-                text += "\n  The file is missing in the copy, which leaves out what git ignores. If the checkout has it, give init --prepare '<command>' that creates it in the copy (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator); init writes it into `run` as `prepare`, so later runs use it too"
+                text += "\n  The file is missing in the copy, which leaves out what git ignores. If the checkout has it, give init --prepare '<command>' that creates it in the copy (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator); give later runs the same --prepare"
             } else if facts.prepare != nil {
                 text += "\n  The file is missing in the copy after the --prepare command. Make the command create it: it runs in the copy, which leaves out what git ignores, with the original directory in \(RunSession.originalRootEnvironmentVariable) (for example to copy a file from there, or to run the generator)"
             } else {
-                text += "\n  The file is missing in the checkout too. Create it as the project's own setup does (run its generator, copy its local configuration), then run init again. The trials and later runs build a copy that leaves out what git ignores: if the file is ignored, give init --prepare '<command>' as well, which creates it in the copy and is written into `run`"
+                text += "\n  The file is missing in the checkout too. Create it as the project's own setup does (run its generator, copy its local configuration), then run init again. The trials and later runs build a copy that leaves out what git ignores: if the file is ignored, give init --prepare '<command>' as well, which creates it in the copy, and give later runs the same --prepare"
             }
         } else if let cause {
             text += "\n  " + cause
@@ -1175,7 +1182,7 @@ public enum ProjectSetup {
         case "build" where swiftpm:
             text += "\n  With SwiftPM, init builds nothing in the checkout: this was the first build of the package, in a copy that holds what git tracks and the untracked files that git does not ignore, with the mutants embedded. The log above has the errors; `swift build --build-tests` in the package directory shows whether the package builds without them"
         case "build" where trial.stopped?.contains("A file was not found") == true:
-            text += facts.prepare != nil || !facts.removedBesidePackage.isEmpty ? "\n  The discovery build passed in a copy\(facts.prepare != nil ? " after the --prepare command" : "") too; the trial's copy did not find the file. The log above names it" : "\n  The discovery build passed in the checkout, so the file is there but not in the copy: git ignores it, or it is outside the repository. Run init again with --prepare '<command that creates it>' (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator). init runs it in the copy before each trial's build and writes it into `run` as `prepare`, so later runs use it too"
+            text += facts.prepare != nil || !facts.removedBesidePackage.isEmpty ? "\n  The discovery build passed in a copy\(facts.prepare != nil ? " after the --prepare command" : "") too; the trial's copy did not find the file. The log above names it" : "\n  The discovery build passed in the checkout, so the file is there but not in the copy: git ignores it, or it is outside the repository. Run init again with --prepare '<command that creates it>' (for example one that copies it from \"$\(RunSession.originalRootEnvironmentVariable)\" or runs the generator). init runs it in the copy before each trial's build; give later runs the same --prepare"
         case "build":
             text += "\n  The discovery build passed \(facts.prepare != nil ? "in a copy after the --prepare command" : facts.removedBesidePackage.isEmpty ? "in the checkout" : "in a copy without \(facts.removedBesidePackage.joined(separator: ", "))"). The trial builds a copy that holds what git tracks and the untracked files that git does not ignore, with the mutants embedded; the log above has the errors"
         case "baseline" where trial.stopped?.contains("no tests ran") == true:
@@ -1605,7 +1612,8 @@ public enum ProjectSetup {
                 say("removed \(old.path): its settings are in \(output.file.lastPathComponent) now")
             }
             if output.commentsLost { say("the comments of \(output.file.lastPathComponent) could not be kept: it was written anew from its values") }
-            say("written: \(output.file.path). Run: \(ToolInfo.name) run --profile pr (or --profile nightly). \(documentation)")
+            let prepare = options.prepare.map { " " + Self.prepareArguments($0) } ?? ""
+            say("written: \(output.file.path). Run: \(ToolInfo.name) run --profile pr\(prepare) (or --profile nightly\(prepare)). \(documentation)")
             return 0
         } catch {
             sayTimings()
