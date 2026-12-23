@@ -265,7 +265,11 @@ EXTRA_RULES = [
         (["scripts/self-mutation.sh"], ["self-mutation"]),
         (["Fixtures/muter/*", "scripts/verify-muter-fixtures.sh", "scripts/muter/*"], ["muter", "muter-shared"]),
         # The fixture's unit tests and test plans: one process per mutant reads them differently from shared processes
-        (["Fixtures/SampleApp/SampleAppUnit*", "Fixtures/SampleApp/*.xctestplan"], ["fixture-one-process"]),
+        (["Fixtures/SampleApp/SampleAppUnit*", "Fixtures/SampleApp/*.xctestplan", "Fixtures/SampleApp/expected.json",
+          "scripts/verify-fixture.sh", "scripts/build-fixture.sh", "scripts/compare-fixture.py"],
+         ["fixture-one-process", "compare-reports"]),
+        # How self-mutation runs and passes (its base, the file it falls back on) is decided in run-checks.py
+        (["scripts/run-checks.py"], ["self-mutation"]),
     ]
 ]
 

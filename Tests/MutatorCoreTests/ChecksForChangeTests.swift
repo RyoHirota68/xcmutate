@@ -34,7 +34,7 @@ import Testing
         // Files that can change neither a verdict nor what a run does: unit tests only (and CI)
         (["Sources/MutatorRunner/Reporters.swift"], ""),
         (["Tests/MutatorCoreTests/OperatorTests.swift"], ""),
-        (["scripts/run-checks.py"], ""),
+        (["scripts/run-checks.py"], "self-mutation"),
         (["CHANGELOG.md", ".github/workflows/ci.yml"], ""),
         (["Sources/MutatorRunner/Reuse.swift"], "reuse"),
         (["Sources/MutatorRunner/ProjectSetup.swift"], "init init-fixture"),
@@ -55,6 +55,7 @@ import Testing
         (["scripts/fuzz/corpus_check.py"], "public-corpus"),
         (["scripts/self-mutation.sh"], "self-mutation"),
         (["Fixtures/muter/README.md"], "muter muter-shared"),
+        (["Fixtures/SampleApp/expected.json"], "fixture fixture-one-process compare-reports"),
         (["Fixtures/SampleApp/SampleApp.xctestplan"], "fixture fixture-one-process fixture-units fixture-units-shared compare-reports"),
         (["changelog.d/210.md", "scripts/collect-changelog.py"], ""),
         (["action.yml"], "action"),
