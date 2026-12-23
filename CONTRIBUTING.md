@@ -294,7 +294,7 @@ commands for an agent.
 4. **Review, then push once.** Review the whole branch and fix what the review finds before pushing: each push to a
    pull request cancels its running CI and starts it again. Open the pull request with the template: what changes,
    why, the checks with their result lines (the long checks do not run in CI, so this is the only record), and
-   `Closes #<issue>`.
+   `Closes #<issue>`. Then watch CI, and fix what fails with one more push.
 5. **The regressions**, when the script lists `regressions` (a change to what decides a verdict). They must pass before the
    merge, on a pushed commit of the branch: `gh workflow run regressions.yml --ref <branch>`, and the pull request links the
    run. When no macOS runner is free, `scripts/verify-regressions.sh` (all fixtures, in a slot of

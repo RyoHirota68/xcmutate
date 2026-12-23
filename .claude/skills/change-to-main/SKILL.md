@@ -101,6 +101,10 @@ gh pr create --base main --title "<what it does>" --body-file <file>
 Follow `.github/pull_request_template.md`, with `Closes #<issue>`. Not a draft. The `pre-push` hook checks for
 private names, local paths and credentials: never skip it with `--no-verify`.
 
+Then watch CI (`gh pr checks <number> --watch --fail-fast`, in the background). If a check fails, read its log
+(`gh run view <id> --log-failed`), fix the cause, review the fix and push once more. A job that failed with "The job
+was not acquired by Runner" never ran (no runner was free): `gh run rerun <run id> --failed`.
+
 ## 5. The regressions (maintainer, or anyone in a fork with Actions enabled)
 
 When `scripts/checks-for-change.py` lists `regressions`, run them on the pushed commit:
@@ -128,7 +132,7 @@ scripts/heavy-slot.py acquire "<branch> regressions" && { scripts/verify-regress
 
 When they are run again is in [CONTRIBUTING.md](../../../CONTRIBUTING.md#from-a-branch-to-main) (step 5).
 
-## 6. Watch CI and merge (maintainer)
+## 6. Merge (maintainer)
 
 ```bash
 git fetch -q && git rebase origin/main          # if main moved since the push: run swift test again, then
@@ -136,10 +140,9 @@ git push --force-with-lease                     # (step 5 says when the regressi
 scripts/merge-when-ready.py <number>            # in the background, after step 5
 ```
 
-It waits for the required checks, runs again a job that failed with "The job was not acquired by Runner" (it never
-ran), and squash-merges. It stops with the reason when a check failed, the pull request conflicts with `main` or the
-merge is refused: read the log (`gh run view <id> --log-failed`), fix the cause, review the fix, rebase if needed,
-push once more and start it again. When that push changes what decides a verdict, run step 5 again before starting it. Do not write a loop of your own. Then check that the issue was closed
+It waits for the required checks, runs again a job that no runner took, and squash-merges. It stops with the reason
+when a check failed, the pull request conflicts with `main` or the merge is refused: fix it as in step 4, rebase if
+needed, push once more and start it again. When that push changes what decides a verdict, run step 5 again before starting it. Do not write a loop of your own. Then check that the issue was closed
 (`gh issue view <issue>`).
 
 ## 7. Clean up
