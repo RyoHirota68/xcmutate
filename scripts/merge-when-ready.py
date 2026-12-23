@@ -13,6 +13,13 @@ change to what decides a verdict needs the regressions again, CONTRIBUTING.md, "
 starts it again with the new head. A commit merged into the base branch meanwhile does not change the head and does
 not stop it.
 
+Started right after `git push`, GitHub can still report the previous head of the pull request for a few seconds. When
+the head it reports is an ancestor of the --head commit (GitHub's compare of the two says --head is ahead), or when the
+pull request's branch on GitHub already points at --head (a force-push after a rebase, which the pull request has not
+caught up with yet), the script reads the pull request again every 10 seconds for up to --head-wait seconds (default
+120) before it stops; it merges only once the head is the --head commit. Any other head (a push that --head does not
+contain, or --head not pushed yet) still stops it at once.
+
 The required checks are those of the branch protection of the pull request's base branch (when they cannot be read,
 the checks that `gh pr checks --required` reports), on that commit.
 
@@ -49,6 +56,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 
 NOT_ACQUIRED = "not acquired by Runner"
 POLICY_REFUSAL = "base branch policy prohibits the merge"
@@ -125,11 +133,15 @@ HEAD_SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 
 
 class Watcher:
-    def __init__(self, github, number, head, once=False):
+    def __init__(self, github, number, head, once=False, head_wait=120, head_poll=10):
         self.github = github
         self.number = number
         self.head = head        # the commit that the decision to merge was made for: no other is merged
         self.once = once
+        self.head_wait = head_wait  # seconds to wait for a push of --head to reach the pull request
+        self.head_poll = head_poll  # seconds between two looks while waiting for it
+        self.ancestors = {}     # head of the pull request -> whether it is an ancestor of --head
+        self.waited = set()     # heads of the pull request that a push of --head was waited for
         self.rerun = set()      # job ids already run again
         self.rerun_runs = set() # workflow runs in which a job was run again: no merge until they have ended
         self.skipped = set()    # job ids not run again because they are not required
@@ -144,6 +156,10 @@ class Watcher:
 
     def check_head(self, head):
         """Stops when the pull request's head is not the commit that the decision to merge was made for."""
+        if head != self.head and head in self.waited:
+            raise Stop(f"#{self.number}: its head is still {head}, not {self.head}, the commit given with --head, "
+                       f"after waiting {self.head_wait:g} seconds for the push; nothing is merged.\n  Look whether the "
+                       f"push of {self.head[:12]} went through (`git ls-remote origin`), then start the script again.")
         if head != self.head:
             raise Stop(f"#{self.number}: its head is {head}, not {self.head}, the commit given with --head; nothing "
                        f"is merged.\n  If {self.head[:12]} is not pushed yet, push it and start the script again. If "
@@ -151,10 +167,60 @@ class Watcher:
                        f"{self.head[:12]} {head[:12]}`; a change to what decides a verdict needs the regressions again), "
                        f"then start the script again with --head {head}.")
 
+    def view(self):
+        return self.github.json("pr", "view", str(self.number), "--repo", self.github.repo, "--json",
+                                "state,isDraft,mergeable,headRefOid,baseRefName,url,headRefName,headRepository,"
+                                "headRepositoryOwner")
+
+    def api_or_none(self, path):
+        """The answer of the API, or None when GitHub says it does not know the thing (HTTP 404 or 422); any other
+        failure, such as a 5xx or the rate limit, raises RuntimeError so that the poll is tried again."""
+        result = self.github.run("api", "-H", "Accept: application/vnd.github+json", path, check=False)
+        if result.returncode == 0:
+            return json.loads(result.stdout or "null")
+        message = (result.stderr or result.stdout).strip()
+        if re.search(r"HTTP (404|422)", message):
+            return None
+        raise RuntimeError(f"gh api {path}: {message}")
+
+    def is_ancestor(self, head):
+        """Whether `head` is an ancestor of the --head commit, by GitHub's compare (unknown commits are not)."""
+        if head not in self.ancestors:
+            data = self.api_or_none(f"repos/{self.github.repo}/compare/{head}...{self.head}?per_page=1")
+            self.ancestors[head] = (data or {}).get("status") == "ahead"
+        return self.ancestors[head]
+
+    def branch_head(self, pr):
+        """The commit that the pull request's branch points at on GitHub; None when it cannot be found."""
+        owner = (pr.get("headRepositoryOwner") or {}).get("login")
+        name = (pr.get("headRepository") or {}).get("name")
+        repo = f"{owner}/{name}" if owner and name else self.github.repo
+        if not pr.get("headRefName"):
+            return None
+        data = self.api_or_none(f"repos/{repo}/git/ref/heads/{urllib.parse.quote(pr['headRefName'], safe='/')}")
+        return ((data or {}).get("object") or {}).get("sha") if isinstance(data, dict) else None
+
+    def push_pending(self, pr):
+        """Whether the pull request's head is an older commit that a push of --head is replacing: an ancestor of
+        --head, or any commit while the branch on GitHub already points at --head (a force-push after a rebase)."""
+        return self.is_ancestor(pr["headRefOid"]) or self.branch_head(pr) == self.head
+
+    def wait_for_push(self, pr):
+        """Right after a push GitHub can still report the previous head: while a push of --head is on its way to
+        the pull request, reads it again for up to --head-wait seconds. Returns the last view of it."""
+        deadline = time.monotonic() + self.head_wait
+        while (pr["state"] == "OPEN" and pr["headRefOid"] != self.head and time.monotonic() < deadline
+               and self.push_pending(pr)):
+            self.waited.add(pr["headRefOid"])
+            self.say(f"#{self.number}: its head is still {pr['headRefOid'][:12]}, not {self.head[:12]}; waiting for "
+                     "the push to reach the pull request")
+            time.sleep(self.head_poll)
+            pr = self.view()
+        return pr
+
     def poll(self):
         """One look. Returns True when merged; raises Stop; returns False to wait."""
-        pr = self.github.json("pr", "view", str(self.number), "--repo", self.github.repo, "--json",
-                              "state,isDraft,mergeable,headRefOid,baseRefName,url")
+        pr = self.wait_for_push(self.view())
         if pr["state"] == "MERGED":
             if pr["headRefOid"] != self.head:
                 raise Stop(f"#{self.number} was merged by someone else at {pr['headRefOid']}, not at {self.head}, the "
@@ -301,6 +367,10 @@ def main():
     parser.add_argument("--interval", type=float, default=300, help="seconds between polls (default 300)")
     parser.add_argument("--max-hours", type=float, default=24, help="stop after this many hours (default 24)")
     parser.add_argument("--once", action="store_true", help="look once; exit 3 when it has to wait")
+    parser.add_argument("--head-wait", type=float, default=120, metavar="SECONDS",
+                        help="how long to wait for a push of --head to reach the pull request while its head is an "
+                             "ancestor of --head (default 120)")
+    parser.add_argument("--head-poll", type=float, default=10, help=argparse.SUPPRESS)
     parser.add_argument("--gh", default=os.environ.get("MERGE_WHEN_READY_GH", "gh"), help=argparse.SUPPRESS)
     options = parser.parse_args()
     options.head = options.head.lower()
@@ -308,6 +378,10 @@ def main():
         parser.error(f"--head {options.head}: give the full SHA of the commit (`git rev-parse HEAD`)")
     if options.interval < 60 and options.gh == "gh":
         parser.error("--interval below 60 seconds spends GitHub's API limit; keep it at 300")
+    if options.head_poll < 5 and options.gh == "gh":
+        parser.error("--head-poll below 5 seconds spends GitHub's API limit")
+    if options.head_wait < 0:
+        parser.error("--head-wait must not be negative")
 
     try:
         repo = options.repo or subprocess.run(
@@ -316,7 +390,8 @@ def main():
     except (subprocess.CalledProcessError, OSError) as error:
         print(f"merge-when-ready: cannot tell the repository ({error}); give --repo owner/name", file=sys.stderr)
         return 2
-    watcher = Watcher(GitHub(options.gh, repo), options.pr, options.head, once=options.once)
+    watcher = Watcher(GitHub(options.gh, repo), options.pr, options.head, once=options.once,
+                      head_wait=options.head_wait, head_poll=options.head_poll)
     deadline = time.time() + options.max_hours * 3600
     errors = 0
     while True:

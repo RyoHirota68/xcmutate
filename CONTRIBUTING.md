@@ -336,7 +336,9 @@ commands for an agent.
    reason on a failure or a conflict, and squash-merges and deletes the branch. When the head of the pull request is
    another commit (a push before or while it runs), it stops with both SHAs and merges nothing: look at what the push
    changed, apply step 5 to it (a later push that changes what decides a verdict needs a new run; a clean rebase or a
-   change that does not affect verdicts does not), and start it again with the new head.
+   change that does not affect verdicts does not), and start it again with the new head. Started right after the
+   push, it first waits up to two minutes while GitHub still reports the head from before the push (an ancestor of
+   `--head`, or any commit while the branch on GitHub already points at `--head`, as after a force-push).
 
 A release is a tag on `main`. It runs `unit-tests`, the regressions and the checks that take hours on its commit
 before the tag ([docs/development/releasing.md](docs/development/releasing.md)).

@@ -164,6 +164,7 @@ import Testing
     static let script = repositoryRoot.appendingPathComponent("scripts/merge-when-ready.py").path
     static let sha = "0123456789abcdef0123456789abcdef01234567"
     static let pushed = "fedcba9876543210fedcba9876543210fedcba98"
+    static let previous = "1111111111111111111111111111111111111111"
 
     static let fakeGH = #"""
     #!/usr/bin/python3
@@ -207,6 +208,18 @@ import Testing
             if "required" not in state:
                 print("HTTP 404", file=sys.stderr); sys.exit(1)
             out({"contexts": state["required"], "checks": [{"context": name} for name in state["required"]]})
+        match = re.search(r"/compare/([0-9a-f]+)\.\.\.([0-9a-f]+)", path)
+        if match:    # the status of the second commit against the first, by the first; unknown ones are not found
+            status = state.get("compare", {}).get(match.group(1))
+            if status is None:
+                print("HTTP 404: Not Found", file=sys.stderr); sys.exit(1)
+            if status == "error":
+                print("HTTP 502: Bad Gateway", file=sys.stderr); sys.exit(1)
+            out({"status": status})
+        if "/git/ref/heads/" in path:    # the branch on GitHub, when the state names its commit
+            if path != "repos/owner/repo/git/ref/heads/fix" or "branch_head" not in state:
+                print("HTTP 404: Not Found", file=sys.stderr); sys.exit(1)
+            out({"ref": "refs/heads/fix", "object": {"sha": state["branch_head"], "type": "commit"}})
         match = re.search(r"/check-runs/(\d+)/annotations$", path)
         if match:
             out(state.get("annotations", {}).get(match.group(1), []))
@@ -236,7 +249,8 @@ import Testing
 
     static func pullRequest(_ changes: [String: Any] = [:]) -> [String: Any] {
         ["state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "headRefOid": sha, "baseRefName": "main",
-         "url": "https://github.com/owner/repo/pull/5"].merging(changes) { $1 }
+         "url": "https://github.com/owner/repo/pull/5", "headRefName": "fix", "headRepository": ["name": "repo"],
+         "headRepositoryOwner": ["login": "owner"]].merging(changes) { $1 }
     }
 
     /// Runs the script once (or polling with no pause) against `state`, for the commit `head`; returns its result and
@@ -437,7 +451,9 @@ import Testing
             #expect(start.output.contains("If fedcba987654 is not pushed yet, push it"), "\(start.output)")
             #expect(start.output.contains("start the script again with --head \(Self.sha)"), "\(start.output)")
             #expect(Self.merges(start.calls).isEmpty)
-            #expect(!start.calls.contains { $0.first == "api" })
+            #expect(!start.calls.contains { call in
+                call.first == "api" && !["/compare/", "/git/ref/"].contains { call.last?.contains($0) == true }
+            })
 
             let same = try Self.run(state, options)
             #expect(same.status == 0, "\(same.output)")
@@ -451,6 +467,88 @@ import Testing
         #expect(pushed.output.contains("waiting for linux (swift 6.3) in progress"), "\(pushed.output)")
         #expect(pushed.output.contains("stopped: #5: its head is \(Self.pushed), not \(Self.sha)"), "\(pushed.output)")
         #expect(Self.merges(pushed.calls).isEmpty)
+    }
+
+    /// Started right after a push, GitHub can still report the previous head (#280): while that head is an ancestor of
+    /// --head, the script reads the pull request again and merges --head once it is the head.
+    @Test func waitsForAPushToReachThePullRequest() throws {
+        let state: [String: Any] = ["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed,
+                                    "heads": [Self.previous, Self.previous, Self.sha], "compare": [Self.previous: "ahead"]]
+        for options in [["--once"], ["--interval", "0"]] {
+            let result = try Self.run(state, options + ["--head-poll", "0"])
+            #expect(result.status == 0, "\(result.output)")
+            #expect(result.output.contains("its head is still 111111111111, not 0123456789ab; waiting for the push"),
+                    "\(result.output)")
+            #expect(result.calls.filter { $0.starts(with: ["pr", "view"]) }.count == 3)
+            #expect(result.calls.filter { $0.last?.contains("/compare/\(Self.previous)...\(Self.sha)") == true }.count == 1)
+            #expect(Self.merges(result.calls).only?.last == Self.sha)
+        }
+    }
+
+    /// The wait is bounded: when the head stays an ancestor of --head for --head-wait seconds, the script stops and
+    /// merges nothing.
+    @Test func stopsWhenThePushDoesNotArrive() throws {
+        let result = try Self.run(["pr": Self.pullRequest(["headRefOid": Self.previous]), "required": Self.required,
+                                   "check_runs": Self.linuxPassed, "compare": [Self.previous: "ahead"]],
+                                  ["--once", "--head-poll", "0.05", "--head-wait", "0.3"])
+        #expect(result.status == 1, "\(result.output)")
+        #expect(result.output.contains("its head is still \(Self.previous), not \(Self.sha)"), "\(result.output)")
+        #expect(result.output.contains("after waiting 0.3 seconds"), "\(result.output)")
+        #expect(result.calls.filter { $0.starts(with: ["pr", "view"]) }.count > 1)
+        #expect(Self.merges(result.calls).isEmpty)
+    }
+
+    /// After a rebase and a force-push, the previous head is not an ancestor of --head, but the branch on GitHub
+    /// already points at --head: the script waits for the pull request to catch up, and merges only --head.
+    @Test func waitsForAForcePushToReachThePullRequest() throws {
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed,
+                                   "heads": [Self.previous, Self.sha], "compare": [Self.previous: "diverged"],
+                                   "branch_head": Self.sha], ["--once", "--head-poll", "0"])
+        #expect(result.status == 0, "\(result.output)")
+        #expect(result.output.contains("waiting for the push"), "\(result.output)")
+        #expect(result.calls.contains { $0.last == "repos/owner/repo/git/ref/heads/fix" })
+        #expect(Self.merges(result.calls).only?.last == Self.sha)
+    }
+
+    /// A compare that fails for a passing reason (a 5xx, the rate limit) is not taken as "not an ancestor": the poll
+    /// fails, is tried again, and nothing is merged or stopped on a guess.
+    @Test func triesAFailedCompareAgain() throws {
+        let state: [String: Any] = ["pr": Self.pullRequest(["headRefOid": Self.previous]), "required": Self.required,
+                                    "check_runs": Self.linuxPassed, "compare": [Self.previous: "error"]]
+        let once = try Self.run(state, ["--head-poll", "0"] + ["--once"])
+        #expect(once.status == 1, "\(once.output)")
+        #expect(once.output.contains("could not read #5") && once.output.contains("HTTP 502"), "\(once.output)")
+        #expect(!once.output.contains("its head is"), "\(once.output)")
+        let polling = try Self.run(state, ["--head-poll", "0", "--interval", "0"])
+        #expect(polling.output.contains("five polls in a row failed"), "\(polling.output)")
+        #expect(polling.calls.filter { $0.last?.contains("/compare/") == true }.count == 5)
+        #expect(Self.merges(polling.calls).isEmpty)
+    }
+
+    /// A head that is not an ancestor of --head, while the branch on GitHub does not point at --head (another push, or
+    /// --head not pushed), stops the script at once, without waiting, as before (#254); so does one that replaces the
+    /// old head while it waits.
+    @Test(arguments: [("diverged", nil), ("behind", nil), (nil, nil), ("diverged", pushed)] as [(String?, String?)])
+    func stopsAtOnceWhenTheHeadIsNotAnAncestor(status: String?, branch: String?) throws {
+        var state: [String: Any] = ["pr": Self.pullRequest(["headRefOid": Self.previous]), "required": Self.required,
+                                    "check_runs": Self.linuxPassed, "compare": status.map { [Self.previous: $0] } ?? [:]]
+        state["branch_head"] = branch
+        let result = try Self.run(state, ["--interval", "0", "--head-poll", "0", "--head-wait", "60"])
+        #expect(result.status == 1, "\(result.output)")
+        #expect(result.output.contains("stopped: #5: its head is \(Self.previous), not \(Self.sha)"), "\(result.output)")
+        #expect(!result.output.contains("waiting for the push"), "\(result.output)")
+        #expect(result.calls.filter { $0.starts(with: ["pr", "view"]) }.count == 1)
+        #expect(Self.merges(result.calls).isEmpty)
+    }
+
+    @Test func stopsWhenAnotherCommitReplacesTheAncestorWhileWaiting() throws {
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed,
+                                   "heads": [Self.previous, Self.pushed, Self.sha], "compare": [Self.previous: "ahead"]],
+                                  ["--interval", "0", "--head-poll", "0", "--head-wait", "60"])
+        #expect(result.status == 1, "\(result.output)")
+        #expect(result.output.contains("stopped: #5: its head is \(Self.pushed), not \(Self.sha)"), "\(result.output)")
+        #expect(result.calls.filter { $0.starts(with: ["pr", "view"]) }.count == 2)
+        #expect(Self.merges(result.calls).isEmpty)
     }
 
     /// --head is required and must be a full SHA: an abbreviated one could name another commit later. Upper case
