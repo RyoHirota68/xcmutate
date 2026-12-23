@@ -294,13 +294,14 @@ commands for an agent.
    pull request cancels its running CI and starts it again. Open the pull request with the template: what changes,
    why, the checks with their result lines (the long checks do not run in CI, so this is the only record), and
    `Closes #<issue>`.
-5. **The regressions**, when the script lists `regressions` (a change to what decides a verdict). They must pass on the
-   pushed commit before the merge: `gh workflow run regressions.yml --ref <branch>`, and the pull request links the
+5. **The regressions**, when the script lists `regressions` (a change to what decides a verdict). They must pass before the
+   merge, on a pushed commit of the branch: `gh workflow run regressions.yml --ref <branch>`, and the pull request links the
    run. When no macOS runner is free, `scripts/verify-regressions.sh` (all fixtures, in a slot of
-   `scripts/heavy-slot.py`) on a Mac on the same commit does instead, and the pull request quotes its result. They are
-   not run again only because `main` moved after they passed, unless a rebase needed a conflict in what decides a
-   verdict to be resolved by hand: the release runs all of them on its commit, which checks the merged pull requests
-   together. For a fork, a maintainer runs them as [Regressions found by reviews](#regressions-found-by-reviews) says.
+   `scripts/heavy-slot.py`) on a Mac on the same commit does instead, and the pull request quotes its result. A later
+   push that changes what decides a verdict needs a new run. A rebase on a newer `main` alone does not, unless it
+   needed a conflict in what decides a verdict to be resolved by hand: the release runs all of them on its commit,
+   which checks the merged pull requests together. For a fork, a maintainer runs them as
+   [Regressions found by reviews](#regressions-found-by-reviews) says.
 6. **The merge** (maintainer). The required checks of `main` are the Linux jobs of CI, `linux (swift 6.3)` and
    `linux (swift 6.4)` (the build and `scripts/verify-swiftpm-runner.sh`). `swift test` runs in `unit-tests` on macOS,
    which is not required because hosted macOS runners are often all busy: a pull request merged before it ran quotes

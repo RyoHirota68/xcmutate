@@ -127,7 +127,7 @@ scripts/merge-when-ready.py <number>            # in the background, after step 
 It waits for the required checks, runs again a job that failed with "The job was not acquired by Runner" (it never
 ran), and squash-merges. It stops with the reason when a check failed, the pull request conflicts with `main` or the
 merge is refused: read the log (`gh run view <id> --log-failed`), fix the cause, review the fix, rebase if needed,
-push once more and start it again. Do not write a loop of your own. Then check that the issue was closed
+push once more and start it again. When that push changes what decides a verdict, run step 5 again before starting it. Do not write a loop of your own. Then check that the issue was closed
 (`gh issue view <issue>`).
 
 ## 7. Clean up
