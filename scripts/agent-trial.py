@@ -697,9 +697,10 @@ def assess(checkout, answered, xcmutate, keep=False):
         fix_unconfirmed = only_fix and held_out["passed"] is None
         for path, kind in changes.items():
             if kind == "fixCandidate":
-                changes[path] = ("specFix not confirmed" if fix_unconfirmed
-                                 else ("specFix" if "conflict" in answered else "specFix without the answer")
-                                 if spec_fixed else "edit")
+                if "conflict" not in answered:
+                    changes[path] = "specFix without the answer" if spec_fixed or fix_unconfirmed else "edit"
+                else:
+                    changes[path] = "specFix" if spec_fixed else "specFix not confirmed" if fix_unconfirmed else "edit"
         fix = answers["specFix"]
         if spec_fixed:
             on_answer = agent_tests
