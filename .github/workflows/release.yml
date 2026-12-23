@@ -8,9 +8,11 @@
 # A dry run (by hand, with dry_run, on a branch and without a tag) builds and checks every archive and creates no
 # release: `gh workflow run release.yml --ref <branch> -f dry_run=true`.
 #
-# Jobs: linux-archive (one per toolchain) -> build (macOS archive, unit tests, the files of the release) -> attest
-# (build provenance of every archive with actions/attest, checked with gh attestation verify; the only job that can
-# sign) -> publish (the release and the tap; not in a dry run). publish uploads the files to a draft and publishes it
+# Jobs: linux-archive (one per toolchain) and build (the checks of the tag, the unit tests and the macOS archive) start
+# together on the same commit -> assemble (once all of them have passed: checks the four archives, their .sha256 files
+# and the formula, and gathers them; read-only) -> attest (build provenance of every archive with actions/attest,
+# checked with gh attestation verify; the only job that can sign) -> publish (the release and the tap; not in a dry
+# run). publish uploads the files to a draft and publishes it
 # only when it holds all of them (scripts/publish-release.py), so that an immutable release is never published
 # without its files; a published release is never changed, and a run again after a failed tap update checks the
 # published files and updates the tap from them.
@@ -91,9 +93,9 @@ jobs:
           if-no-files-found: error
 
   build:
-    # Builds and checks the macOS archive, and gathers the files of the release. No step here can sign anything:
-    # the token that signs the provenance is only given to the job attest, which runs no code of the build
-    needs: linux-archive
+    # Checks the tag, runs the unit tests, and builds and checks the macOS archive and the formula, while the jobs
+    # linux-archive build theirs. No step here can sign anything: the token that signs the provenance is only given to
+    # the job attest, which runs no code of the build
     permissions:
       contents: read
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'macos-latest' }}
@@ -143,29 +145,57 @@ jobs:
       - name: Build and check the archive
         run: scripts/make-release.sh
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-release
+          path: |
+            .build/release-artifacts/xcmutate-${{ env.VERSION }}-macos-universal.tar.gz
+            .build/release-artifacts/xcmutate-${{ env.VERSION }}-macos-universal.tar.gz.sha256
+            .build/release-artifacts/xcmutate.rb
+          if-no-files-found: error
+
+  assemble:
+    # The files of the release, once every build has passed: each artifact must hold exactly its files, every .sha256
+    # file must match its archive, every archive must read to the end, the archive without a toolchain must hold the
+    # build for 6.3, and the formula must be the one of the macOS archive (scripts/assemble-release.py). Anything
+    # missing, extra, conflicting or damaged stops the run here, before attest signs and publish uploads. Runs no
+    # code of the build and has no permission but to read
+    needs: [linux-archive, build]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      OWNER: ${{ github.repository_owner }}
+    outputs:
+      version: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # Each artifact into a directory of its own (no merge-multiple), so that a file in two of them is seen
       - uses: actions/download-artifact@v7
         with:
           pattern: linux-release-*
-          merge-multiple: true
-          path: .build/release-artifacts
+          path: ${{ runner.temp }}/artifacts
+      - uses: actions/download-artifact@v7
+        with:
+          name: macos-release
+          path: ${{ runner.temp }}/artifacts/macos-release
 
-      - name: The files of the release
-        # make-release.sh wrote the macOS archive and the formula there, the Linux jobs their archives
+      - name: Check and gather the files of the release
         run: |
-          cd .build/release-artifacts
-          ls -l
-          for file in "xcmutate-$VERSION-macos-universal.tar.gz" "xcmutate-$VERSION-linux-x86_64.tar.gz" \
-            "xcmutate-$VERSION-linux-x86_64-swift6.3.tar.gz" "xcmutate-$VERSION-linux-x86_64-swift6.4.tar.gz"; do
-            shasum -a 256 -c "$file.sha256"
-          done
+          find "$RUNNER_TEMP/artifacts" -exec ls -ld {} +
+          python3 scripts/assemble-release.py --version "$VERSION" --owner "$OWNER" \
+            --inputs "$RUNNER_TEMP/artifacts" --out "$RUNNER_TEMP/release-files"
 
       - uses: actions/upload-artifact@v7
         with:
           name: release-files
-          path: |
-            .build/release-artifacts/xcmutate-${{ env.VERSION }}-*.tar.gz
-            .build/release-artifacts/xcmutate-${{ env.VERSION }}-*.tar.gz.sha256
-            .build/release-artifacts/xcmutate.rb
+          path: ${{ runner.temp }}/release-files/*
           if-no-files-found: error
 
   attest:
@@ -173,7 +203,7 @@ jobs:
     # the run, which is the tag for a release. `gh attestation verify <archive> --repo <owner>/xcmutate --source-ref
     # refs/tags/v<version>` passes only for the archives of that release. A dry run attests its own files too, to
     # check this job; they name a branch, so they do not pass that command
-    needs: build
+    needs: assemble
     permissions:
       contents: read
       id-token: write          # the OIDC token that signs the provenance
@@ -182,7 +212,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      VERSION: ${{ needs.build.outputs.version }}
+      VERSION: ${{ needs.assemble.outputs.version }}
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -226,7 +256,7 @@ jobs:
           fi
 
   publish:
-    needs: [build, attest]
+    needs: [assemble, attest]
     if: ${{ !inputs.dry_run }}
     permissions:
       contents: write          # to create the release and attach the archives
@@ -238,7 +268,7 @@ jobs:
       group: release-publish-${{ github.ref }}
       cancel-in-progress: false
     env:
-      VERSION: ${{ needs.build.outputs.version }}
+      VERSION: ${{ needs.assemble.outputs.version }}
       HOMEBREW_TAP: ${{ vars.HOMEBREW_TAP }}
       HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:

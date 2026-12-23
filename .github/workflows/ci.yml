@@ -71,8 +71,9 @@ jobs:
         run: python3 scripts/changed-gates.py --base "$BASE_SHA" --head "$HEAD_SHA" --github
 
   release-publish:
-    # The job publish of release.yml (scripts/publish-release.py) against a fake gh: the draft, the retries, and what
-    # must stop it before a release is published. No network, no GitHub account
+    # The jobs assemble and publish of release.yml: scripts/assemble-release.py on missing, extra, conflicting and
+    # damaged files, and scripts/publish-release.py against a fake gh (the draft, the retries, and what must stop it
+    # before a release is published). No network, no GitHub account
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -81,6 +82,8 @@ jobs:
           persist-credentials: false
       - name: scripts/verify-publish-release.py
         run: python3 scripts/verify-publish-release.py
+      - name: scripts/verify-assemble-release.py
+        run: python3 scripts/verify-assemble-release.py
 
   linux-archive:
     # The Linux release archives, one per toolchain, installed with the action's install step and run with its run
