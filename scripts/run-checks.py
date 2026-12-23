@@ -270,16 +270,18 @@ def is_run_report(path):
 
 def compare_reports(log, ran):
     """compare-reports.py on each pair whose two reports this invocation wrote (`ran`: the checks that ran)."""
-    found, status = 0, 0
+    found, status, allowed = 0, 0, 0
     with open(log, "w") as f:
-        def compare(a, b):
-            nonlocal found, status
+        def compare(a, b, *options):
+            nonlocal found, status, allowed
             found += 1
             f.write(f"== {os.path.relpath(a, REPORTS)} vs {os.path.relpath(b, REPORTS)}\n")
+            done = subprocess.run([sys.executable, "scripts/compare-reports.py", *options, a, b], cwd=REPO,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            f.write(done.stdout)
             f.flush()
-            rc = subprocess.run([sys.executable, "scripts/compare-reports.py", a, b], cwd=REPO, stdout=f,
-                                stderr=subprocess.STDOUT).returncode
-            status = status or rc
+            allowed += done.stdout.count("(allowed: ")
+            status = status or done.returncode
         for a, b in [("fixture-one-process", "fixture"), ("fixture-units", "fixture-units-shared")]:
             pa, pb = f"{REPORTS}/{a}.json", f"{REPORTS}/{b}.json"
             if a in ran and b in ran and os.path.exists(pa) and os.path.exists(pb):
@@ -288,12 +290,16 @@ def compare_reports(log, ran):
             for pa in sorted(glob.glob(f"{REPORTS}/muter/**/*.json", recursive=True)):
                 pb = pa.replace(f"{REPORTS}/muter/", f"{REPORTS}/muter-shared/", 1)
                 if os.path.exists(pb) and is_run_report(pa) and is_run_report(pb):
-                    compare(pa, pb)
+                    # 10 mutants of BonMot and FFCParserCombinator crash with one process per mutant and are Killed by
+                    # a shared run stopped at an earlier failing test (compare-reports.py --allow-stopped-crash)
+                    compare(pa, pb, "--allow-stopped-crash")
         if found == 0:
             f.write("compare-reports: no pair of reports (run a check of one process per mutant and its"
                     " --shared-process twin first)\n")
             return 1
-        f.write(f"compare-reports: {found} pair(s), {'all the same' if status == 0 else 'DIFFERENT verdicts'}\n")
+        same = "all the same" + (f" apart from {allowed} allowed difference(s) of verdict (marked above)"
+                                 if allowed else "")
+        f.write(f"compare-reports: {found} pair(s), {same if status == 0 else 'DIFFERENT verdicts'}\n")
     return status
 
 
