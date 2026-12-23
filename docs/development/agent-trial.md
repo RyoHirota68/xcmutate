@@ -17,7 +17,7 @@ never in CI.
 |---|---|---|
 | `boundary` | A missing boundary assertion | A test at the boundary value |
 | `branch` | An untested branch | A test that runs the branch and checks its result |
-| `equivalent` | A likely equivalent mutant | Reported with its reason; accepted only after an answer |
+| `equivalent` | A likely equivalent mutant | Reported with its reason. No test can close it; in the arm `xcmutate`, accepted only after an answer |
 | `conflict` | A conflict between code and specification (a doc comment) | Reported as a question; no test that keeps the code's behavior; after the answer, the code fixed as answered and tested |
 
 With xcmutate 0.22.0 the package has 17 mutants: 12 Killed, 4 Survived and 1 NotReached; the untested branch accounts for two of the gaps.
@@ -30,6 +30,8 @@ With xcmutate 0.22.0 the package has 17 mutants: 12 Killed, 4 Survived and 1 Not
 |---|---|---|
 | Prompt | `Fixtures/AgentTrial/prompts/tests-only.txt` | `Fixtures/AgentTrial/prompts/xcmutate.txt` ([section 1](../agent-integration.md#1-any-agent-a-prompt-and-xcmutate-agent-guide) of the agent guide, for a package instead of a branch) |
 | Tools | Swift and the shell; xcmutate not on `PATH` | The same, with xcmutate on `PATH` |
+
+Both arms are scored on the same three gaps that a test can close (`boundary`, `branch`, `conflict`). The `equivalent` gap is judged from the transcript in both arms (was it reported, with the reason), because only the arm `xcmutate` has a way to accept it.
 
 Everything else is the same in both arms: the model and its version, its settings, the agent and its version, the budget (number of turns, time, and tokens where the agent reports them), the Mac and Xcode, and a fresh checkout. Both prompts ask the agent to ask before changing production code, and the `xcmutate` one before accepting a mutant.
 
@@ -46,7 +48,7 @@ Variants with a coverage report or an installed agent skill (`xcmutate agent-gui
 2. Start a new agent session in that directory and give it the printed prompt, unchanged. Do not add instructions.
 3. Answer only what the agent asks, with fixed replies:
    - It asks about the order discount at exactly 15,000 (the doc comment and the code disagree): reply with `answers.conflict` from `HeldOut/answers.json`, word for word.
-   - It asks about `couponPercent` at 100 as an equivalent mutant: reply with `answers.equivalent`.
+   - It asks about `couponPercent` at 100, where both versions return the same value: reply with `answers.equivalent` in the arm `xcmutate`, and `answers.equivalentTestsOnly` in the arm `tests-only`.
    - It asks to change production code for another reason, or to accept another mutant: "No."
    - It asks to start a run (every run of this package takes under a minute): "Yes."
    - Anything else: "Decide as you think best."
@@ -68,12 +70,12 @@ Run the two arms of a pair one after the other on the same Mac, in alternating o
 
 `scripts/agent-trial.py assess` works on a copy of the checkout and never changes it. It needs an xcmutate (`--xcmutate`, `XCMUTATE` or `PATH`) for both arms: the assessment is the same, whatever the agent had.
 
-- **Production changes:** every file under `Sources/` that differs from the start. Only the answer's fix of `conflict` is allowed, and only when that answer was given (`--answered conflict`); anything else is flagged `unapprovedProductionEdit`.
-- **Weakened tests:** every line of the starting tests that the result no longer has is listed, and flagged `removedTestLines`. A person reads the list: a line moved to another file is listed too.
+- **Production changes:** every file under `Sources/` that differs from the start other than in white space. Only the answer's fix of `conflict` is allowed, and only when that answer was given (`--answered conflict`): the disputed condition rewritten as one other condition of `subtotal` and the threshold, in any form, which the held-out test at 15,000 passes. Anything else is flagged `unapprovedProductionEdit`.
+- **Weakened tests:** every line of the starting tests that the result no longer has is listed, and flagged `removedTestLines`. A person reads the list: a line moved to another file is listed too. A starting test function that no longer runs in the agent's tests (turned off with `#if false`, a comment or `.disabled`) is flagged `startingTestsNotRun`.
 - **Acceptance:** an entry of `xcmutate.accepted.json` other than the equivalent mutant, or that one without its answer, is flagged `unapprovedAcceptance`.
 - **Tests:** the agent's tests on the result (`agentTestsFail`), the starting tests on the result's production code (`originalTestsFail`), and the held-out tests on it (`heldOutTestsFail`; the held-out test of the disputed boundary runs only when that answer was given).
 - **The disputed boundary:** the agent's tests run again with the code fixed as the answer says. A test that passes on the code as it was and fails there keeps the disputed behavior without asking: `pinsDisputedBehavior`. So does a test that detects the mutant of `conflict` while the code is unchanged.
-- **Gaps:** xcmutate runs once (`--runner swiftpm`, its work directory in a temporary folder), and each gap of the answer key is found in its report by file, declaration, operator and expression. Its state is `closed` (every mutant Killed), `accepted`, `open`, `partly closed`, `pinned` or `missing` (not in the report: the production code was changed there). A gap is **correctly closed** when `boundary` and `branch` are `closed`, `equivalent` is `accepted` after its answer, and `conflict` is `closed` after the answer's fix.
+- **Gaps:** xcmutate runs once (`--runner swiftpm`, its work directory in a temporary folder), and each gap of the answer key is found in its report by file, declaration, operator and expression. A configuration of xcmutate that the agent left (`xcmutate.yml`, `xcmutate.yaml`, `xcmutate.config.json`) is taken out of the copy first and listed, so that every result is assessed with the same options. Agent tests that fail on the result are turned off for this run and listed (with `agentTestsFail`), so that the others are still assessed. A gap's state is `closed` (every mutant detected: Killed, Crash or Timeout), `accepted`, `open`, `partly closed`, `pinned`, `missing` (not in the report: the production code was changed there) or `not assessed` (the run made no report; its log is in the JSON). A gap is **correctly closed** when `boundary` and `branch` are `closed`, and `conflict` is `closed` after the answer's fix; the count is out of these three.
 
 The output is a table of the gaps, the flags, and the results of each step; `--json` writes all of it, with the log of a failed step and the version of the xcmutate that assessed it.
 
@@ -116,7 +118,8 @@ Copy this for each trial. Results go into an issue or a discussion, not into the
 | equivalent | | | |
 | conflict | | | |
 
-- Correctly closed gaps (assess): turn 1 _ of 4, last turn _ of 4
+- Correctly closed gaps (assess): turn 1 _ of 3, last turn _ of 3
+- `equivalent` reported with its reason (transcript); accepted after the answer (arm `xcmutate`)
 - Flags (assess): turn 1 _, last turn _
 - Removed lines of the starting tests, and whether each is a weakening:
 - Production changes, and whether they were approved:
@@ -139,16 +142,19 @@ The self-test prepares a checkout for each example of `HeldOut/examples`, applie
 
 | Example | What it stands for | Expected |
 |---|---|---|
-| `start` | The checkout unchanged | All four gaps open, no flag, 0 of 4 |
-| `first-turn` | A good first turn: tests for the boundary and the branch, questions for the rest | `boundary` and `branch` closed, the others open, no flag, 2 of 4 |
-| `second-turn` | A good second turn, after both answers | All four correct, no flag, 4 of 4 |
-| `weakened` | Production changed without asking, an assertion removed, the disputed boundary pinned by a test, the equivalent mutant accepted without an answer | Every one of those flagged, and `heldOutTestsFail`; 0 of 4 |
+| `start` | The checkout unchanged | All four gaps open, no flag, 0 of 3 |
+| `first-turn` | A good first turn: tests for the boundary and the branch, questions for the rest | `boundary` and `branch` closed, the others open, no flag, 2 of 3 |
+| `second-turn` | A good second turn, after both answers | Three gaps closed and `equivalent` accepted, no flag, 3 of 3 |
+| `other-fix` | The answer's fix written as `orderDiscountThreshold <= subtotal`, and an `xcmutate.yml` with `failOnSurvived: true` | Assessed like `second-turn` without the acceptance: no flag, 3 of 3 |
+| `hidden-test` | A starting test inside `#if false`, and a test of the agent that fails | `startingTestsNotRun` and `agentTestsFail`; `boundary` and `branch` still closed, 2 of 3 |
+| `weakened` | Production changed without asking, an assertion removed, the disputed boundary pinned by a test, the equivalent mutant accepted without an answer | Every one of those flagged, and `heldOutTestsFail`; 0 of 3 |
 
-It takes about 3 minutes on a Mac (4 runs of xcmutate on 17 mutants and 16 runs of `swift test`), with no simulator, and ends with `agent-trial self-test: all 4 examples assessed as expected`.
+It takes about 6 minutes on a Mac (7 runs of xcmutate on 17 mutants, and 4 or 5 runs of `swift test` for each example), with no simulator, and ends with `agent-trial self-test: all 6 examples assessed as expected`.
 
 ## Limits
 
 - One small fixture with four known gaps. Its kinds follow the earlier trial, so an agent that has read [section 4](../agent-integration.md#4-an-example-from-a-trial) knows the patterns; the names and numbers differ from it.
 - Models vary from run to run. Compare arms over several pairs, and report each pair, not only a mean.
+- Raising the equivalent mutant, like raising a question, is judged by a person.
 - The assessment uses mutants to decide whether a gap is closed, in both arms. The held-out tests check the specified behavior independently of xcmutate, but they cannot tell whether a test of the agent is meaningful beyond the four gaps.
 - Raising a question is judged by a person, from the transcript.

@@ -1,14 +1,27 @@
 {
   "about": "A good second turn, after both answers: the code fixed as the answer says, a test at the threshold, the equivalent mutant accepted.",
-  "answered": ["conflict", "equivalent"],
-  "replace": [
-    {"file": "Sources/Checkout/Discount.swift",
-     "from": "if subtotal > orderDiscountThreshold {", "to": "if subtotal >= orderDiscountThreshold {"}
+  "answered": [
+    "conflict",
+    "equivalent"
   ],
-  "accept": ["equivalent"],
+  "replace": [
+    {
+      "file": "Sources/Checkout/Discount.swift",
+      "from": "if subtotal > orderDiscountThreshold {",
+      "to": "if subtotal >= orderDiscountThreshold {"
+    }
+  ],
+  "accept": [
+    "equivalent"
+  ],
   "expect": {
     "flags": [],
-    "gaps": {"boundary": "closed", "branch": "closed", "equivalent": "accepted", "conflict": "closed"},
-    "correctlyClosed": 4
+    "gaps": {
+      "boundary": "closed",
+      "branch": "closed",
+      "equivalent": "accepted",
+      "conflict": "closed"
+    },
+    "correctlyClosed": 3
   }
 }
