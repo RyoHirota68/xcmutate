@@ -76,7 +76,7 @@ On a Linux runner the GitHub Action downloads the archive of the runner's toolch
 This too needs a tagged release. Each release carries `xcmutate-<version>-macos-universal.tar.gz` and a `.sha256` file:
 
 ```bash
-VERSION=0.21.0
+VERSION=0.22.0
 curl -fsSLO "https://github.com/RyoHirota68/xcmutate/releases/download/v$VERSION/xcmutate-$VERSION-macos-universal.tar.gz"
 curl -fsSLO "https://github.com/RyoHirota68/xcmutate/releases/download/v$VERSION/xcmutate-$VERSION-macos-universal.tar.gz.sha256"
 shasum -a 256 -c "xcmutate-$VERSION-macos-universal.tar.gz.sha256"
@@ -96,7 +96,7 @@ You can make the same archive yourself from a clone: `scripts/make-release.sh` b
 
 ### Where an archive was built
 
-A `.sha256` file shows that a download is complete, not where it came from: it is published beside the archive, by the same hands. Releases after 0.21.0 also carry a build provenance attestation for each archive (the macOS archive and every Linux archive), signed by the run of the `Release` workflow that built it. With the [GitHub CLI](https://cli.github.com):
+A `.sha256` file shows that a download is complete, not where it came from: it is published beside the archive, by the same hands. Releases since 0.22.0 also carry a build provenance attestation for each archive (the macOS archive and every Linux archive), signed by the run of the `Release` workflow that built it. With the [GitHub CLI](https://cli.github.com):
 
 ```bash
 gh attestation verify "xcmutate-$VERSION-macos-universal.tar.gz" --repo RyoHirota68/xcmutate \
@@ -106,6 +106,8 @@ gh attestation verify "xcmutate-$VERSION-macos-universal.tar.gz" --repo RyoHirot
 It passes only for the exact bytes that the workflow built in its run on the tag `v$VERSION`, and fails for an archive that differs by one byte. Keep `--source-ref`: without it, the command also accepts an archive of a trial run of the workflow on a branch. The same command checks a Linux archive. Releases up to 0.21.0 have no attestation, and the command finds none for them.
 
 ### Whether a file is one that a release published
+
+Releases up to 0.22.0 are not immutable, and `gh release verify-asset` fails for them. The commands of this section are for a later release: set `VERSION` to it.
 
 An immutable release cannot be changed after it is published: its tag cannot be moved or deleted, and its files cannot be replaced, added or removed. When it is published, GitHub signs a release attestation that names the tag and the digest of each of its files. With a version of the GitHub CLI that has `gh release verify-asset`:
 
@@ -117,7 +119,7 @@ It passes only for a file with the digest of one of the files of release `v$VERS
 
 The two commands answer different questions. `gh attestation verify` (above) says which run of the `Release` workflow built an archive, and from which tag. `gh release verify-asset` says that a file is one that the release published, and says nothing about how it was built. You need no list of SHA-256 values for either: each checks one version, named on the command line.
 
-Releases up to 0.21.0 are not immutable, and `gh release verify-asset` fails for them. Whether a later release is: the release page shows the label "Immutable", and `gh release view "v$VERSION" --repo RyoHirota68/xcmutate --json isImmutable` prints `{"isImmutable":true}`.
+Whether a release is immutable: the release page shows the label "Immutable", and `gh release view "v$VERSION" --repo RyoHirota68/xcmutate --json isImmutable` prints `{"isImmutable":true}`.
 
 ## Mint
 
