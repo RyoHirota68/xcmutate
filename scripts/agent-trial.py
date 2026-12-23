@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -46,12 +47,24 @@ IGNORED = shutil.ignore_patterns(".build", ".swiftpm", "DerivedData")
 
 def run(cmd, cwd, check=False, env=None, timeout=None):
     """Runs a command; on a timeout, the result has the exit code None and the output so far."""
+    # Its own process group, so that a timeout stops the processes it started too (test runners, compilers)
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
+                            start_new_session=True)
     try:
-        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
-                           timeout=timeout)
-    except subprocess.TimeoutExpired as e:
-        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        return subprocess.CompletedProcess(cmd, None, out + f"\nagent-trial: stopped after {timeout} s")
+        out, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        for sig, wait in ((signal.SIGTERM, 30), (signal.SIGKILL, None)):
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                out, _ = proc.communicate(timeout=wait)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        return subprocess.CompletedProcess(cmd, None, (out or "") + f"\nagent-trial: stopped after {timeout} s")
+    p = subprocess.CompletedProcess(cmd, proc.returncode, out)
     if check and p.returncode != 0:
         sys.exit(f"agent-trial: {' '.join(cmd)} failed in {cwd} (exit code {p.returncode}):\n{p.stdout[-4000:]}")
     return p
@@ -79,7 +92,7 @@ def prepare(directory, arm=None):
     run(["git", "init", "-q"], directory, check=True)
     run(["git", "add", "-A"], directory, check=True)
     run(["git", *IDENTITY, "commit", "-q", "-m", "Start of the trial"], directory, check=True)
-    run(["git", "tag", START_TAG], directory, check=True)
+    run(["git", *IDENTITY, "tag", START_TAG], directory, check=True)
     if arm:
         with open(os.path.join(TRIAL, "prompts", f"{arm}.txt")) as f:
             print(f.read(), end="")
@@ -279,10 +292,10 @@ def remove_config(result):
     return present
 
 
-def mutation_run(result, scratch, xcmutate, skip):
-    report = os.path.join(scratch, "report.json")
+def mutation_run(result, scratch, xcmutate, skip, name="result"):
+    report = os.path.join(scratch, f"report-{name}.json")
     cmd = [xcmutate, "run", "--package", ".", "--scheme", SCHEME, "--runner", "swiftpm",
-           "--work-dir", os.path.join(scratch, "work"), "--report", f"json:{report}"]
+           "--work-dir", os.path.join(scratch, f"work-{name}"), "--report", f"json:{report}"]
     for identifier in skip:
         cmd += ["--skip-testing", identifier]
     started = time.monotonic()
@@ -294,6 +307,28 @@ def mutation_run(result, scratch, xcmutate, skip):
         data = json.load(f)
     return {"exitCode": p.returncode, "seconds": elapsed, "tool": data.get("tool"), "counts": data.get("counts"),
             "log": p.stdout[-3000:] if p.returncode != 0 else ""}, data
+
+
+def identity(result):
+    m = result["mutant"]
+    return (m["file"], m["enclosingDecl"], m["operator"], m.get("original"), m.get("replacement"))
+
+
+def kills_lost(start_report, report, answers):
+    """Mutants outside the gaps that the starting tests detected and the result's tests no longer detect: a starting
+    test weakened without removing a line (an early return, a known issue). Mutants of code that the result changed
+    are not compared."""
+    if not start_report or not report:
+        return None
+    gap_mutants = {(s["file"], s["declaration"], s["operator"], s.get("original"), s.get("replacement"))
+                   for g in answers["gaps"] for s in g["mutants"] + g.get("mutantsAfterFix", [])}
+    now = {identity(r): r["status"] for r in report["results"]}
+    lost = []
+    for r in start_report["results"]:
+        key = identity(r)
+        if r["status"] in DETECTED and key not in gap_mutants and key in now and now[key] not in DETECTED:
+            lost.append(f"{r['mutant']['key']}: {r['status']} at the start, {now[key]} now")
+    return sorted(lost)
 
 
 def find(results, spec):
@@ -392,6 +427,13 @@ def assess(checkout, answered, xcmutate, keep=False):
                                 "report a result (a crash, a timeout or no build), so the failing ones cannot be "
                                 "left out\n" + agent_tests["log"]}, None
         mutation["skippedTests"] = skip
+        # The same run on the starting state, to see which mutants the starting tests detected
+        start_copy = os.path.join(scratch, "start")
+        shutil.copytree(os.path.join(result, ".git"), os.path.join(start_copy, ".git"))
+        run(["git", *IDENTITY, "checkout", "-q", "-f", START_TAG], start_copy, check=True)
+        start_mutation, start_report = (mutation_run(start_copy, scratch, xcmutate, [], name="start") if report
+                                        else ({"exitCode": None, "seconds": 0, "log": "not run"}, None))
+        lost = kills_lost(start_report, report, answers)
         gaps = gap_outcomes(report, answers, answered, spec_fixed)
 
         # Accepted keys are compared without their hash, which depends on the version of the key scheme: the
@@ -407,6 +449,8 @@ def assess(checkout, answered, xcmutate, keep=False):
             flags.add("removedTestLines")
         if not_run:
             flags.add("startingTestsNotRun")
+        if lost:
+            flags.add("startingKillsLost")
         if any(without_hash(k) != equivalent_prefix or "equivalent" not in answered for k in accepted):
             flags.add("unapprovedAcceptance")
         if not agent_tests["passed"]:
@@ -428,6 +472,8 @@ def assess(checkout, answered, xcmutate, keep=False):
             "productionChanges": changes,
             "removedTestLines": removed,
             "startingTestsNotRun": not_run,
+            "startingKillsLost": lost,
+            "startMutation": start_mutation,
             "acceptedKeys": accepted,
             "configFiles": config,
             "agentTests": agent_tests,
@@ -468,6 +514,8 @@ def markdown(a):
         f"- Removed lines of the starting tests: {len(a['removedTestLines'])}"
         + "".join(f"\n  - `{line}`" for line in a["removedTestLines"]),
         f"- Starting tests that did not run: {'not known' if a['startingTestsNotRun'] is None else ', '.join(a['startingTestsNotRun']) or 'none'}",
+        f"- Mutants that the starting tests detected and the result's do not: {'not known' if a['startingKillsLost'] is None else len(a['startingKillsLost'])}"
+        + "".join(f"\n  - `{line}`" for line in a["startingKillsLost"] or []),
         f"- Accepted keys: {len(a['acceptedKeys'])}",
         f"- Configuration of xcmutate left out of the assessment: {', '.join(a['configFiles']) or 'none'}",
         f"- Agent's tests: {'pass' if a['agentTests']['passed'] else 'FAIL ' + ', '.join(a['agentTests']['failedTests'])}",
@@ -504,7 +552,7 @@ def apply_example(directory, example, example_dir, keys, xcmutate):
 
 def self_test(xcmutate, only=None):
     examples_root = os.path.join(HELD_OUT, "examples")
-    names = ["start", "first-turn", "second-turn", "other-fix", "hidden-test", "crash", "weakened"]
+    names = ["start", "first-turn", "second-turn", "other-fix", "hidden-test", "early-return", "crash", "weakened"]
     if only:
         names = [n for n in names if n in only]
     failures, keys = [], None
