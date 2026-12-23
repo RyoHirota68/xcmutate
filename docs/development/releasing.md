@@ -88,7 +88,7 @@ calls.
    request; merge it when CI has passed. The checks that take hours come in the next step, on the merged commit.
 3. **The regressions and the checks that take hours.** On the merged `main`, before the tag:
    `gh workflow run regressions.yml --ref main`
-   (`scripts/verify-regressions.sh` for each fixture on GitHub's runners; they are not part of CI). Its job
+   (`scripts/verify-regressions.sh` for each fixture on GitHub's runners, in batches; they are not part of CI). Its job
    `regressions` must pass. Note the commit it checked (`gh run view <id> --json headSha`): the tag goes on that
    commit. If it fails, stop the release and find the pull request that broke it: the run's log names the fixture,
    the runs linked from the pull requests merged since the last release say which passed alone, and a run on a
