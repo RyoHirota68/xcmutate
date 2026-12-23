@@ -274,30 +274,53 @@ public struct ReachSelector: Sendable {
         usable = reach.reliable && !suites.isEmpty && suites.reduce(0) { $0 + $1.testCount } == totalTestCount
     }
 
+    /// What narrowing by reach makes of one mutant.
+    public enum Narrowing: Equatable, Sendable {
+        /// The `-only-testing:` identifiers of the suites that reach it, and the number of tests they hold.
+        case narrowed(onlyTesting: [String], testCount: Int)
+        /// The suites that reach it are all the suites there are: narrowing to them is the whole selection.
+        case allSuites
+        /// The tests that reach it are not known for certain: none reached it, the record cannot attribute it, or one
+        /// test alone evaluated it without the evidence that it is not code that runs once per process.
+        case unknown
+    }
+
     /// The `-only-testing:` identifiers and the number of tests they hold, or nil to run the whole selection.
     /// - Parameter evenlyEvaluated: a shared process has shown that the switch is evaluated equally often in two runs
     ///   of the tests in one process (the driver runs a mutant only then), so it is not code that runs once per process.
     public func selection(for id: Int, evenlyEvaluated: Bool = false) -> (onlyTesting: [String], testCount: Int)? {
-        guard usable, !reach.outside.contains(id), let names = reach.suites[id], !names.isEmpty else { return nil }
-        // A switch that exactly one test evaluated may be in code that runs once per process: the initial value of
-        // a `static let` or a global, a `lazy var` of an object that lives on, the `init` of a singleton and what
-        // it calls. The test that touched it first evaluated it; the tests that use the stored value did not, and
-        // they can be in other suites. Syntax cannot tell such code from code that one test calls, and neither can
-        // one run of the tests: without the evidence of a shared process, neither is narrowed.
-        guard evenlyEvaluated || (reach.tests[id]?.count ?? 0) > 1 else { return nil }
+        guard case let .narrowed(onlyTesting, testCount) = narrowing(for: id, evenlyEvaluated: evenlyEvaluated) else { return nil }
+        return (onlyTesting, testCount)
+    }
+
+    /// The narrowed selection of `selection(for:evenlyEvaluated:)`, or why there is none.
+    public func narrowing(for id: Int, evenlyEvaluated: Bool = false) -> Narrowing {
+        guard usable, !reach.outside.contains(id), let names = reach.suites[id], !names.isEmpty else { return .unknown }
         var chosen: [TestSuiteInfo] = []
         for name in names.sorted() {
             // A name must mean exactly one suite, with a usable identifier
             let matches = suites.filter { $0.name == name || $0.identifier == name }
             guard matches.count == 1, let suite = matches.first, !suite.identifier.isEmpty,
-                  suites.filter({ $0.bundle == suite.bundle && $0.identifier == suite.identifier }).count == 1 else { return nil }
+                  suites.filter({ $0.bundle == suite.bundle && $0.identifier == suite.identifier }).count == 1 else { return .unknown }
             chosen.append(suite)
         }
         // The suites that reach the mutant are all the suites there are: that is the whole selection, not a narrowed one
-        // (nothing to mark as resting on narrowed tests, and nothing to run again against "the whole selection")
+        // (nothing to mark as resting on narrowed tests, and nothing to run again against "the whole selection").
+        // Whatever else could have widened the selection, it cannot be wider than this.
+        if Set(chosen.map(\.onlyTestingIdentifier)) == Set(suites.map(\.onlyTestingIdentifier)) { return .allSuites }
+        // A switch that exactly one test evaluated may be in code that runs once per process: the initial value of
+        // a `static let` or a global, a `lazy var` of an object that lives on, the `init` of a singleton and what
+        // it calls. The test that touched it first evaluated it; the tests that use the stored value did not, and
+        // they can be in other suites. Syntax cannot tell such code from code that one test calls, and neither can
+        // one run of the tests: without the evidence of a shared process, neither is narrowed.
+        guard evenlyEvaluated || (reach.tests[id]?.count ?? 0) > 1 else { return .unknown }
         let count = chosen.reduce(0) { $0 + $1.testCount }
-        if Set(chosen.map(\.onlyTestingIdentifier)) == Set(suites.map(\.onlyTestingIdentifier)) { return nil }
-        return (chosen.map(\.onlyTestingIdentifier).sorted(), count)
+        return .narrowed(onlyTesting: chosen.map(\.onlyTestingIdentifier).sorted(), testCount: count)
+    }
+
+    /// Whether the selection has a single suite with a usable identifier: then no mutant can be narrowed.
+    public var hasOneSuite: Bool {
+        usable && suites.allSatisfy { !$0.identifier.isEmpty } && Set(suites.map(\.onlyTestingIdentifier)).count == 1
     }
 
     /// Seconds that each suite took in the baseline, by `-only-testing:` identifier; nil unless the time of every

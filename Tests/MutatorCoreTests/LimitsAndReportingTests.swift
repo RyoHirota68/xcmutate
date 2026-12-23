@@ -500,6 +500,10 @@ struct LimitsAndReportingTests {
         var stopped = plain
         stopped.wholeSelectionStopped = 4
         #expect(stopped.line.contains("mutants run alone against all tests 12s (6; 4 stopped at the first failing test)"))
+        // Every suite reaches them (#187): not taken for tests that are not known
+        var allSuites = plain
+        allSuites.wholeSelectionReasons = ["allSuites": 5, "unnarrowed": 1]
+        #expect(allSuites.line.contains("mutants run alone against all tests 12s (6: 5 reached by every suite, 1 tests not known)"))
     }
 
     /// A run of all selected tests that the driver stopped at its first failing test: Killed on the same conditions as

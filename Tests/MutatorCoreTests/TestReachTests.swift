@@ -201,6 +201,39 @@ struct TestReachTests {
         #expect(ReachSelector(reach: unreliable, suites: suites, totalTestCount: 5).selection(for: 1) == nil)
     }
 
+    /// A mutant that every suite reaches is run against the whole selection for that reason, not because its tests are
+    /// unknown: the time breakdown says which (#187).
+    @Test func aMutantThatEverySuiteReachesIsToldApartFromOneWhoseTestsAreUnknown() {
+        let reach = TestReach.parse(Self.trace)
+        let suites = TestSuiteInfo.parse(Self.tree)
+        // With the test outside any suite, the two suites that reach switch 2 are not all of them
+        let withFree = ReachSelector(reach: reach, suites: suites, totalTestCount: 5)
+        #expect(withFree.narrowing(for: 2) == .narrowed(onlyTesting: ["AppTests/CartTests", "AppTests/PriceTests"], testCount: 4))
+        #expect(!withFree.hasOneSuite)
+        let named = suites.filter { !$0.identifier.isEmpty }
+        let selector = ReachSelector(reach: reach, suites: named, totalTestCount: 4)
+        #expect(selector.usable)
+        #expect(selector.narrowing(for: 2) == .allSuites)
+        #expect(selector.selection(for: 2) == nil)
+        #expect(selector.narrowing(for: 1) == .narrowed(onlyTesting: ["AppTests/CartTests"], testCount: 2))
+        // One test, no evidence of a shared process; reached outside a test; never reached: not known
+        #expect(selector.narrowing(for: 3) == .unknown)
+        #expect(selector.narrowing(for: 5) == .unknown)
+        #expect(selector.narrowing(for: 42) == .unknown)
+        #expect(!selector.hasOneSuite)
+        #expect(MutantExecutor.wholeSelectionReason(selector, 2) == "allSuites")
+        #expect(MutantExecutor.wholeSelectionReason(selector, 3) == "unnarrowed")
+        #expect(MutantExecutor.wholeSelectionReason(nil, 2) == "selection")
+
+        // A single suite: every mutant that it reaches is reached by every suite, even one that one test evaluated
+        let cart = ReachSelector(reach: reach, suites: named.filter { $0.identifier == "CartTests" }, totalTestCount: 2)
+        #expect(cart.hasOneSuite)
+        #expect(cart.narrowing(for: 1) == .allSuites)
+        // Not attributed reliably: not known, and not a single suite either
+        #expect(!ReachSelector(reach: reach, suites: named, totalTestCount: 5).hasOneSuite)
+        #expect(ReachSelector(reach: reach, suites: named, totalTestCount: 5).narrowing(for: 2) == .unknown)
+    }
+
     /// The helper really writes the per-test trace: stderr goes into the file and a switch is recorded again
     /// after something else (a test boundary) was written.
     @Test(.enabled(if: ExecutionOracleTests.available))

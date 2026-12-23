@@ -873,6 +873,9 @@ public final class RunSession {
         }
         progress(String(format: "baseline passed: %d tests in %.1fs, %d of %d switches reached, timeout %.0fs",
                         summary.totalTestCount, baselineOutcome.duration, reached.intersection(active.map(\.id)).count, active.count, timeout))
+        if let selector, selector.hasOneSuite {
+            progress("--select-tests reach: the tests are a single suite, so no mutant can be run against fewer tests than all of them; the record still finds the mutants that no test reaches (NotReached)")
+        }
         if reached.isEmpty {
             let selectionNote = (testSelection?.mode ?? "all") == "all" ? "" : " The tests were limited (\(testSelection?.mode ?? "")): the tests that exercise this code may not be among those that ran."
             warnings.append(RunWarning(kind: "noReach", message: "No switch was reached in the baseline: none of the tests that ran executes the mutated code.\(selectionNote) If they do exercise it, check that the test process can write the trace file (\(baselineTrace.path))."))
@@ -1168,7 +1171,9 @@ public final class RunSession {
             if testSelection?.mode != "impact" { testSelection?.mode = "reach" }
             testSelection?.narrowedMutants = narrowedCount
             testSelection?.unnarrowedMutants = unnarrowedCount
-            progress("tests selected by reach for \(narrowedCount) mutants; \(unnarrowedCount) were run against the whole selection")
+            testSelection?.allSuitesMutants = executor.allSuitesCount
+            let allSuites = executor.allSuitesCount > 0 ? " (\(executor.allSuitesCount) of them because the suites that reach them are all the suites)" : ""
+            progress("tests selected by reach for \(narrowedCount) mutants; \(unnarrowedCount) were run against the whole selection\(allSuites)")
             testSelection?.recheckSurvivors = config.recheckSurvivors
             let narrowedOnly = executor.results.values.filter { $0.narrowedOnly == true && $0.status == .survived }.count
             testSelection?.detectedNarrowedOnly = executor.results.values.filter { $0.narrowedOnly == true && $0.status.isDetected }.count
