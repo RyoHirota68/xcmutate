@@ -91,8 +91,9 @@ def mutants_in_report():
 
 
 def run_self_mutation(base, env, log):
-    """(status, result line or None). Fails without running when the base cannot be read or contains HEAD (a run on
-    main without the previous release's tag as base would mutate nothing of the release)."""
+    """(status, result line or None). Fails without running when the base cannot be read, or contains HEAD while
+    Sources/ has no uncommitted change (a run on main without the previous release's tag as base would mutate nothing
+    of the release)."""
     def refuse(message):
         with open(log, "w") as f:
             f.write(message + "\n")
@@ -100,7 +101,10 @@ def run_self_mutation(base, env, log):
     if subprocess.run(["git", "-C", REPO, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"],
                       capture_output=True).returncode != 0:
         return refuse(f"self-mutation: no commit {base} to compare with (--base)")
-    if subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", "HEAD", base]).returncode == 0:
+    # --since also takes uncommitted changes: refuse only when there are none in Sources/ either
+    uncommitted = subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--", "Sources"], capture_output=True,
+                                 text=True).stdout.strip()
+    if not uncommitted and subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", "HEAD", base]).returncode == 0:
         return refuse(f"self-mutation: {base} already contains HEAD, so nothing changed since it; before a release,"
                       " give the previous release's tag (--base, or base of checks.yml)")
     if os.path.exists(SELF_MUTATION_REPORT):
