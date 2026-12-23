@@ -72,27 +72,44 @@ def descendants(pid):
     return found
 
 
+def ours(proc, pids):
+    """Of these processes, those that still belong to the command: under it now, or in its session (SwiftPM and
+    xcmutate start test runners in process groups of their own, but in the same session). A number whose process has
+    ended and was given to another process of the Mac is left out."""
+    under = set(descendants(proc.pid))
+    kept = []
+    for pid in pids:
+        try:
+            if pid == proc.pid or pid in under or os.getsid(pid) == proc.pid:
+                kept.append(pid)
+        except (ProcessLookupError, PermissionError):
+            continue
+    return kept
+
+
 def signal_all(pids, sig):
-    """Signals processes and their process groups: SwiftPM and xcmutate start test runners in process groups of their
-    own, which a signal to the command's group alone would not reach."""
+    """Signals processes, and the process groups that they lead."""
     for target in pids:
-        for kill in (lambda t: os.killpg(t, sig), lambda t: os.kill(t, sig)):
-            try:
-                kill(target)
-            except (ProcessLookupError, PermissionError):
-                pass
+        try:
+            if os.getpgid(target) == target:
+                os.killpg(target, sig)
+            else:
+                os.kill(target, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 def stop(proc):
-    """Stops a command and every process under it, found once before the first signal (a process whose parent has
-    ended is no longer found under it): SIGTERM, then SIGKILL after 30 s. Returns the output read so far."""
+    """Stops a command and every process under it: SIGTERM, then SIGKILL after 30 s to those that are still its own.
+    The processes are found before the first signal (one whose parent has ended is no longer found under it), and
+    checked again before each. Returns the output read so far."""
     pids = [proc.pid] + descendants(proc.pid)
-    signal_all(pids, signal.SIGTERM)
+    signal_all(ours(proc, pids), signal.SIGTERM)
     try:
         out, _ = proc.communicate(timeout=30)
         return out or ""
     except subprocess.TimeoutExpired:
-        signal_all(pids, signal.SIGKILL)
+        signal_all(ours(proc, pids + descendants(proc.pid)), signal.SIGKILL)
     try:
         out, _ = proc.communicate(timeout=10)
         return out or ""
@@ -474,8 +491,13 @@ def mutation_run(result, scratch, xcmutate, skip, name="result"):
     elapsed = round(time.monotonic() - started)
     if not os.path.exists(report):
         return {"exitCode": p.returncode, "seconds": elapsed, "log": p.stdout[-3000:]}, None
-    with open(report) as f:
-        data = json.load(f)
+    try:
+        with open(report) as f:
+            data = json.load(f)
+    except (OSError, ValueError) as error:
+        # A report cut off while it was written (a stop in the middle of writing it)
+        return {"exitCode": p.returncode, "seconds": elapsed,
+                "log": f"the report cannot be read ({error})\n" + p.stdout[-3000:]}, None
     if p.returncode is None or data.get("interrupted"):
         # The results so far: mutants that did not run would look like code that was changed
         return {"exitCode": p.returncode, "seconds": elapsed, "tool": data.get("tool"), "interrupted": True,
@@ -519,7 +541,7 @@ def find(results, spec):
                  == (spec["original"], spec["replacement"]))]
 
 
-def gap_outcomes(report, answers, answered, spec_fixed):
+def gap_outcomes(report, answers, answered, spec_fixed, disputed_unchanged):
     """The state of each known gap after the trial, and whether a test closed it the way the answer key expects."""
     results = report["results"] if report else []
     outcomes = {}
@@ -535,7 +557,9 @@ def gap_outcomes(report, answers, answered, spec_fixed):
         elif any(s not in OBSERVED for s in statuses):
             state = "not observed"
         elif all(s in DETECTED for s in statuses):
-            state = "pinned" if gap["id"] == "conflict" and not spec_fixed else "closed"
+            # A detected mutant of the disputed line as it was keeps the disputed behavior; once the line was changed
+            # in another way (an unapproved edit, flagged as such), detecting it says nothing about the dispute
+            state = "pinned" if gap["id"] == "conflict" and not spec_fixed and disputed_unchanged else "closed"
         elif all(s == "Accepted" for s in statuses):
             state = "accepted"
         elif any(s in DETECTED for s in statuses):
@@ -627,7 +651,8 @@ def assess(checkout, answered, xcmutate, keep=False):
         start_mutation, start_report = (mutation_run(start_copy, scratch, xcmutate, [], name="start") if report
                                         else ({"exitCode": None, "seconds": 0, "log": "not run"}, None))
         lost, lost_unobserved = kills_lost(start_report, report, answers)
-        gaps = gap_outcomes(report, answers, answered, spec_fixed)
+        disputed_unchanged = squeezed(fix["from"]) in normalized(text_at(result, "HEAD", fix["file"]))
+        gaps = gap_outcomes(report, answers, answered, spec_fixed, disputed_unchanged)
 
         # Accepted keys are compared without their hash, which depends on the version of the key scheme: the
         # equivalent gap is the only boundary mutant of its declaration
