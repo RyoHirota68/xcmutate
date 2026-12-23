@@ -70,12 +70,55 @@ final class SimulatorRestore: @unchecked Sendable {
         for row in rows {
             let fields = row.split(separator: " ", maxSplits: 2).map(String.init)
             guard fields.count == 3, Int32(fields[1]) == launchd, let pid = Int32(fields[0]),
-                  fields[2].hasSuffix("/cfprefsd") || fields[2].contains("/cfprefsd ") || fields[2].hasSuffix("/securityd") || fields[2].contains("/securityd ") else { continue }
+                  let daemon = Self.daemonName(fields[2]) else { continue }
             kill(pid, SIGTERM)
-            let deadline = Date().addingTimeInterval(10)
-            while kill(pid, 0) == 0, Date() < deadline { usleep(20_000) }
-            if kill(pid, 0) == 0 { throw Failure("a daemon of the simulator (pid \(pid)) did not stop") }
+            if Self.waitForExit(pid, seconds: 10) { continue }
+            // On a loaded machine a daemon may not get to end within 10 seconds. What it would still write is the state
+            // of the run before, which the copy replaces, so it is killed instead of giving up on the snapshot: only while
+            // the pid still names that daemon under the simulator's launchd, as the kernel tells (a `ps` may not answer in
+            // time on such a machine). Whatever the pid names, the copy is put back only once it has ended.
+            if let now = Self.processInfo(pid), now.ppid == launchd, now.name == daemon, !now.zombie { kill(pid, SIGKILL) }
+            // The reason names the daemon, not its pid, so that the warning `restoreFellBack` counts such cases together
+            if !Self.waitForExit(pid, seconds: 20) { throw Failure("a daemon of the simulator (\(daemon)) did not stop") }
         }
+    }
+
+    /// Waits until a process has ended: it is gone, or a zombie that only waits for launchd_sim to reap it (it writes
+    /// nothing more). True if it ended within `seconds`.
+    private static func waitForExit(_ pid: Int32, seconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while kill(pid, 0) == 0 {
+            if Date() >= deadline { return isZombie(pid) }
+            usleep(20_000)
+        }
+        return true
+    }
+
+    /// Only what shows that the process ended counts: the kernel names it a zombie, or the pid is gone.
+    private static func isZombie(_ pid: Int32) -> Bool {
+        if let info = processInfo(pid) { return info.zombie }
+        return kill(pid, 0) != 0 && errno == ESRCH
+    }
+
+    /// The parent, the name (`p_comm`, at most 16 bytes) and whether it is a zombie, of a process, from the kernel. Nil
+    /// when the pid names no process, or outside Darwin.
+    static func processInfo(_ pid: Int32) -> (ppid: Int32, name: String, zombie: Bool)? {
+        #if canImport(Darwin)
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_pid == pid else { return nil }
+        let name = withUnsafeBytes(of: info.kp_proc.p_comm) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
+        return (info.kp_eproc.e_ppid, name, Int32(info.kp_proc.p_stat) == SZOMB)
+        #else
+        return nil
+        #endif
+    }
+
+    /// The daemon that a command line of `ps` runs, `cfprefsd` or `securityd`, or nil. The path of a runtime may have
+    /// spaces (`…/iOS 27.2.simruntime/…/usr/sbin/cfprefsd daemon`), so the name is found by its slash, not by the first word.
+    static func daemonName(_ command: String) -> String? {
+        ["cfprefsd", "securityd"].first { command.hasSuffix("/\($0)") || command.contains("/\($0) ") }
     }
 
     private func copyContents(of source: URL, into destination: URL) throws {

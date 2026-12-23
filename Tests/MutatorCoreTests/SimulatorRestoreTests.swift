@@ -116,4 +116,23 @@ struct SimulatorRestoreTests {
         let outcome = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQuery], timeout: 30)
         #expect(outcome.status != 0)
     }
+
+    /// A daemon that did not end after SIGTERM is killed only while its pid still names it: its name is compared with
+    /// what the kernel gives (`p_comm`). The runtime's path may contain spaces.
+    @Test func daemonNameIsFoundInPathsWithSpaces() {
+        #expect(SimulatorRestore.daemonName("/Library/Runtimes/iOS 27.2.simruntime/Contents/Resources/RuntimeRoot/usr/sbin/cfprefsd daemon") == "cfprefsd")
+        #expect(SimulatorRestore.daemonName("/Library/Runtimes/iOS 27.2.simruntime/Contents/Resources/RuntimeRoot/usr/libexec/securityd") == "securityd")
+        #expect(SimulatorRestore.daemonName("/usr/libexec/securityd_helper") == nil)
+        #expect(SimulatorRestore.daemonName("/usr/sbin/notcfprefsd") == nil)
+    }
+
+    #if canImport(Darwin)
+    @Test func processInfoComesFromTheKernel() throws {
+        let me = try #require(SimulatorRestore.processInfo(getpid()))
+        #expect(me.ppid == getppid())
+        #expect(!me.zombie)
+        #expect(!me.name.isEmpty)
+        #expect(SimulatorRestore.processInfo(-1) == nil)
+    }
+    #endif
 }

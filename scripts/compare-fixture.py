@@ -17,6 +17,9 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+# `--confirm-kills restore`: the largest share of the runs without mutants that may fall back to the tests
+RESTORE_FALLBACK_SHARE = 0.02
+
 report = json.load(open(sys.argv[1]))
 fixture = Path(sys.argv[2])
 expected = json.load(open(fixture / "expected.json"))
@@ -99,6 +102,21 @@ if "sharedProcess" in report.get("durations", {}):
 for kind in warning_kinds:
     if not any(w["kind"] == kind for w in report.get("warnings", [])):
         mismatches.append(f"expected a warning of kind {kind}; got {[w['kind'] for w in report.get('warnings', [])]}")
+# `--confirm-kills restore`: a fallback runs the tests without mutants, as `auto` does, so it does not change a verdict.
+# A few under load are expected, when a simulator daemon did not stop in time; other reasons (a difference of the
+# fingerprint, a copy that could not be put back) or many fallbacks mean that the restore does not work.
+confirmation = report.get("durations", {}).get("confirmation") or {}
+restored, fallbacks = confirmation.get("restoredStates") or 0, confirmation.get("restoreFallbacks") or 0
+fell_back = next((w for w in report.get("warnings", []) if w["kind"] == "restoreFellBack"), None)
+reasons = fell_back["message"].split("instead: ", 1)[-1].split("; ") if fell_back else []
+# The message lists only the most frequent reasons, so their counts must add up to all the fallbacks
+counted = [re.match(r"(\d+)× (.*)", reason) for reason in reasons]
+if fallbacks and counted and all(m and "did not stop" in m.group(2) for m in counted) \
+        and sum(int(m.group(1)) for m in counted) == fallbacks \
+        and fallbacks <= RESTORE_FALLBACK_SHARE * (restored + fallbacks):
+    warning_kinds.append("restoreFellBack")
+    print(f"restore: {fallbacks} of {restored + fallbacks} runs without mutants fell back to the tests because a "
+          f"simulator daemon did not stop (allowed up to {RESTORE_FALLBACK_SHARE:.0%})")
 for w in report.get("warnings", []):
     if w["kind"] not in warning_kinds:
         mismatches.append(f'unexpected warning [{w["kind"]}] {w["message"][:200]}')
