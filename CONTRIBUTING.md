@@ -152,7 +152,7 @@ scripts/verify-regressions.sh            # all of them: an hour or more on a bus
 
 Runs from two clones or worktrees may go on at the same time. Files that a fixture's tests share between their test processes (a lock, a file left behind on purpose) go to a folder that each run of the script makes for itself and hands to the tests as `TEST_RUNNER_XCMUTATE_REGRESSION_TMPDIR`, so two runs do not meet there. Their work directories and reports are under `.build/regression` of each clone.
 
-The workflow `.github/workflows/regressions.yml` runs them all on GitHub's macOS runners, started by hand: `gh workflow run regressions.yml --ref <branch>`. The tool is built once, then one job per directory of `Fixtures/Regression` runs it, and the job `regressions` passes only when all of them passed. It does not run for pull requests or pushes and is not a required check, because macOS runners are scarce. A pull request that changes what decides a verdict (the row "What decides a verdict" of the table below; `scripts/checks-for-change.py` lists `regressions` for it) runs it before the merge and links the run, and a release runs it on the commit it tags ([docs/development/releasing.md](docs/development/releasing.md)). For a pull request from a fork, a maintainer fetches its head (`git fetch origin pull/<number>/head`, then `sha="$(git rev-parse FETCH_HEAD)"`), reads exactly that commit's change (`git diff origin/main..."$sha"`: the run executes it with this repository's permissions), pushes that commit to a branch of this repository (`git push origin "$sha":refs/heads/regressions/pr-<number>`), runs `gh workflow run regressions.yml --ref regressions/pr-<number>`, and deletes the branch afterwards. Never when the change touches `.github/`: the run would use its version of the workflow. A new fixture gets its job by itself; its runs go into `scripts/verify-regressions.sh`, which fails for a fixture that has none.
+The workflow `.github/workflows/regressions.yml` runs them all on GitHub's macOS runners, started by hand: `gh workflow run regressions.yml --ref <branch>`. The tool is built once, then one job per directory of `Fixtures/Regression` runs it, and the job `regressions` passes only when all of them passed. It does not run for pull requests or pushes and is not a required check, because macOS runners are scarce. When it runs is in [From a branch to `main`](#from-a-branch-to-main) (step 5) and [docs/development/releasing.md](docs/development/releasing.md). For a pull request from a fork, a maintainer fetches its head (`git fetch origin pull/<number>/head`, then `sha="$(git rev-parse FETCH_HEAD)"`), reads exactly that commit's change (`git diff origin/main..."$sha"`: the run executes it with this repository's permissions), pushes that commit to a branch of this repository (`git push origin "$sha":refs/heads/regressions/pr-<number>`), runs `gh workflow run regressions.yml --ref regressions/pr-<number>`, and deletes the branch afterwards. Never when the change touches `.github/`: the run would use its version of the workflow. A new fixture gets its job by itself; its runs go into `scripts/verify-regressions.sh`, which fails for a fixture that has none.
 
 `Fixtures/Regression` holds small Swift packages that reproduce wrong results found by reviews and adversarial tests of the tool ([docs/verification.md](docs/verification.md#reproductions-of-the-wrong-results-that-were-found)): a file that one mutant's run leaves behind (`StateLeak`), a singleton that a mutant no longer empties and workers that collide on one Mac (`SharedState`), code that was dropped from the run or stopped it (`Shapes`), a mutant that only a test of another suite detects (`StateAcrossSuites`), and a suite that passes only after another suite has run (`DependentSuites`). Each has an `expected.json`; the script runs them with one process per mutant, with `--shared-process` and with `--workers`, and compares. `--confirm-kills none` shows the wrong results again.
 
@@ -167,8 +167,8 @@ It copies the fixture, adds the cases of `Fixtures/GuardCases` (mutants that cra
 ## Options for CI, the action and the release archive
 
 ```bash
-scripts/verify-time-limit.sh     # about 8 minutes; macOS only: --time-limit, --resume after it, --max-mutants
-scripts/verify-action.sh         # about 5 minutes; macOS only: the steps of the GitHub Action, outside GitHub
+scripts/verify-time-limit.sh     # 15 to 20 minutes; macOS only: --time-limit, --resume after it, --max-mutants
+scripts/verify-action.sh         # 2 to 5 minutes; macOS only: the steps of the GitHub Action, outside GitHub
 scripts/verify-action-compare.sh # 2 to 4 minutes; macOS only: the action's test-only-pull-requests: compare
 scripts/make-release.sh          # about 10 minutes: builds the universal archive and checks it; uploads nothing
 ```
@@ -216,20 +216,24 @@ It fetches public packages at fixed commits into `.build/campaign` (nothing of t
 `scripts/run-checks.py <names>` runs checks by those names, one after another, with one build of the tool and one simulator (`scripts/temp-simulator.sh`: borrowed from the pool when it is on, else its own), and ends with a table of results. The workflow `.github/workflows/checks.yml` runs the same on a GitHub-hosted macOS runner, by hand, for a branch or commit that contains the script:
 
 ```bash
-gh workflow run checks.yml -f ref=<branch> -f checks="$(scripts/checks-for-change.py --names)"
-gh run watch "$(gh run list --workflow checks.yml --limit 1 --json databaseId -q '.[0].databaseId')"
+names="$(scripts/checks-for-change.py --names)"    # empty: nothing to run, do not dispatch
+gh workflow run checks.yml -f ref=<pushed commit> -f checks="$names"
 ```
 
-The job summary has a line of result for each check, which a pull request can quote; logs and reports are kept as an artifact for 14 days. All checks run in one job unless `-f jobs=2` or `3` spreads them: macOS jobs of an account run at most five at a time, shared with every pull request, so use more jobs only for checks that take hours.
+The run is titled "Checks of <ref>: <checks>". Others dispatch `checks.yml` too, and a branch may have an earlier run:
+name a commit as the ref and take the run with that title and an id above the last run before the dispatch, as
+[the change-to-main skill](.claude/skills/change-to-main/SKILL.md) does.
 
-On a Mac that several people or agents share, take a slot before a long check, in the same shell that runs it: `scripts/heavy-slot.py acquire "<who and what>" && { scripts/run-checks.py <names>; scripts/heavy-slot.py release; }`. `acquire` waits until one of the slots (`XCMUTATE_HEAVY_SLOTS`, default 4) is free and the load average is at most `XCMUTATE_HEAVY_MAX_LOAD` (default 60). A slot belongs to the shell that took it and is free again when that shell ends, also without `release`; `scripts/heavy-slot.py status` shows who holds what.
+The job summary has a line of result for each check, which a pull request can quote; logs and reports are kept as an artifact for 14 days. All checks run in one job, which stops after 350 minutes; the plan job prints the minutes of each job and warns above 300, and only then is it worth dispatching again with `-f jobs=2` or `3`: macOS jobs of an account run at most five at a time, shared with every pull request.
+
+On a Mac that several people or agents share, take a slot before a long check, in the same shell that runs it: `scripts/heavy-slot.py acquire "<who and what>" && { scripts/run-checks.py <names>; r=$?; scripts/heavy-slot.py release; (exit $r); }` (the last part keeps the checks' exit status). `acquire` waits until one of the slots (`XCMUTATE_HEAVY_SLOTS`, default 4) is free and the load average is at most `XCMUTATE_HEAVY_MAX_LOAD` (default 60). A slot belongs to the shell that took it and is free again when that shell ends, also without `release`; `scripts/heavy-slot.py status` shows who holds what.
 
 | Change | Run |
 |--------|-----|
 | Documentation only | Relative links and anchors must resolve; CI checks them in every Markdown file (`DocumentationLinkTests`) |
 | `Sources/`, `Tests/`, `scripts/` | `swift test` |
 | What a run does: operators, embedding, verdicts, test selection, the order of runs, test hosts, the files and mutants of a run, its work copy and options, `Package.swift` | `swift test` and the full fixture check (the script lists the files of `Sources/`) |
-| What decides a verdict: `Sources/MutatorCore/`, `Sources/MutatorRunner/`, `Sources/xcmutate/` (its defaults), `Fixtures/Regression/` | Before the merge, `gh workflow run regressions.yml --ref <branch>` on the pushed branch (a fork's: [above](#regressions-found-by-reviews)): `scripts/verify-regressions.sh` for each fixture on GitHub's runners. It must pass; the pull request links the run. Run the fixtures you work on locally |
+| What decides a verdict: `Sources/MutatorCore/`, `Sources/MutatorRunner/`, `Sources/xcmutate/` (its defaults), `Fixtures/Regression/` | Before the merge, `scripts/verify-regressions.sh` for every fixture: `gh workflow run regressions.yml --ref <branch>` on the pushed branch ([below](#from-a-branch-to-main), step 5). Run the fixtures you work on locally |
 | Operators, embedding (what is mutated and how it is written) | Before the release: `scripts/verify-generated-programs.sh` and `scripts/verify-public-corpus.sh` |
 | Verdicts, the journal, the stable key, gates | Before the release: `scripts/self-mutation.sh` on what changed since the last release |
 | Operators, embedding, verdicts, test selection | Before the release: `scripts/verify-muter-fixtures.sh`; the release pull request says what changed in its summary |
@@ -248,7 +252,7 @@ On a Mac that several people or agents share, take a slot before a long check, i
 | `scripts/make-release.sh`, `scripts/publish-release.py`, `packaging/`, `.github/workflows/release.yml`, `Package.swift` | `scripts/make-release.sh`, and `scripts/verify-publish-release.py` (CI runs it as well) |
 | `Fixtures/SampleApp` | `swift test` and the full fixture check |
 
-Neither long check runs in CI ([docs/ci.md](docs/ci.md) explains why), so please state in the pull request which ones you ran and the result line.
+The long checks do not run in CI ([docs/ci.md](docs/ci.md) explains why), so the pull request states which ones were run and their result lines.
 
 ### Before a release
 
@@ -270,24 +274,45 @@ scripts/run-checks.py --base v<previous version> $(scripts/checks-for-change.py 
 - **Do not report what was not measured.** If a change makes a verdict depend on something that is not observed (a log line, an assumption about timing), it needs a self-check that fails loudly instead.
 - Record decisions. When you decide against something after measuring, write the numbers down in the pull request, and in [docs/speed.md](docs/speed.md#what-does-not-help) when users would otherwise try the same thing.
 
-## How a change reaches `main` and a release
+## From a branch to `main`
 
-Development happens in this repository, also the maintainer's: every change goes through a branch and a pull request.
+Every change, the maintainer's too, goes through a branch and a pull request against `main`. This section is the
+order and the rules; [the change-to-main skill](.claude/skills/change-to-main/SKILL.md) gives the same steps as
+commands for an agent.
 
-1. Fork (or, for the maintainer, branch), make the change, and run the checks that [the table](#what-to-run-for-which-change) lists.
-2. Open a pull request against `main`. CI (`.github/workflows/ci.yml`) builds the tool and runs `swift test` on a
-   GitHub-hosted macOS runner (`unit-tests`); the long checks are not in CI, so the pull request quotes their result
-   lines. The required checks of `main` are the Linux jobs `linux (swift 6.3)` and `linux (swift 6.4)`: hosted macOS
-   runners are often all busy, so `unit-tests` is not required for a merge, and a pull request merged before it ran
-   quotes the result of `swift test` on a Mac. A release waits until `unit-tests` has passed on its commit.
-3. For anything a user can notice, add one file to `changelog.d/` in the same pull request: `changelog.d/<issue
-   number>.md` (or a short name when there is no issue) with the entry as it will stand in `CHANGELOG.md`, under its
-   heading (`### Added`, `### Changed`, `### Fixed`, ...). [changelog.d/README.md](changelog.d/README.md) shows the
-   shape. Do not edit `CHANGELOG.md`: CI fails when a pull request adds a line to its `## [Unreleased]` section. The
-   release collects the files into the new version's section with `scripts/collect-changelog.py`.
-4. The maintainer reviews and merges: `scripts/merge-when-ready.py <number>` waits for the required checks of the
-   pull request's head commit, runs again a job that no runner took, stops on a failure or a conflict, and then
-   squash-merges and deletes the branch. Releases are tags on `main` ([docs/development/releasing.md](docs/development/releasing.md)).
+1. **A branch** from the newest `main` (of a fork, for a contributor). When several changes are made on one Mac at the
+   same time, each gets its own worktree: `git worktree add -b <branch> <dir>/<branch> origin/main`.
+2. **The change**, with its tests, and with `docs/` and both READMEs when behavior, options or output change. For
+   anything a user can notice, one file `changelog.d/<issue number>.md` ([changelog.d/README.md](changelog.d/README.md)
+   shows its shape). `CHANGELOG.md` is not edited: CI fails when a pull request adds a line to its `## [Unreleased]`
+   section, and the release collects the files into the new version's section.
+3. **The checks.** `swift build && swift test`, then `scripts/checks-for-change.py`, which prints the rows of
+   [the table](#what-to-run-for-which-change) that apply. Run what it lists under "Run these" with
+   `scripts/run-checks.py` (on a Mac that others share, inside a slot of `scripts/heavy-slot.py`) or with the workflow
+   `checks.yml` on GitHub. What it lists under "The release runs these" is not run for a pull request
+   ([Before a release](#before-a-release)).
+4. **Review, then push once.** Review the whole branch and fix what the review finds before pushing: each push to a
+   pull request cancels its running CI and starts it again. Open the pull request with the template: what changes,
+   why, the checks with their result lines (the long checks do not run in CI, so this is the only record), and
+   `Closes #<issue>`. Then watch CI, and fix what fails with one more push.
+5. **The regressions**, when the script lists `regressions` (a change to what decides a verdict). They must pass before the
+   merge, on a pushed commit of the branch: `gh workflow run regressions.yml --ref <branch>`, and the pull request links the
+   run. When no macOS runner is free, `scripts/verify-regressions.sh` (all fixtures, in a slot of
+   `scripts/heavy-slot.py`) on a Mac on the same commit does instead, and the pull request quotes its result. A later
+   push that changes what decides a verdict needs a new run. A rebase on a newer `main` alone does not, unless it
+   needed a conflict in what decides a verdict to be resolved by hand: the release runs all of them on its commit,
+   which checks the merged pull requests together. For a fork, a maintainer runs them as
+   [Regressions found by reviews](#regressions-found-by-reviews) says.
+6. **The merge** (maintainer). The required checks of `main` are the Linux jobs of CI, `linux (swift 6.3)` and
+   `linux (swift 6.4)` (the build and `scripts/verify-swiftpm-runner.sh`). `swift test` runs in `unit-tests` on macOS,
+   which is not required because hosted macOS runners are often all busy: a pull request merged before it ran quotes
+   the result of `swift test` on a Mac, on the commit as rebased on `main`, and a failed `unit-tests` stops the merge.
+   After step 5, `scripts/merge-when-ready.py <number>` (in the background) waits for the required checks of the head
+   commit, runs again a job that no runner took, stops with the reason on a failure or a conflict, and squash-merges
+   and deletes the branch.
+
+A release is a tag on `main`. It runs `unit-tests`, the regressions and the checks that take hours on its commit
+before the tag ([docs/development/releasing.md](docs/development/releasing.md)).
 
 **Credit.** A contribution from outside keeps its author in the commits of the pull request. Its changelog entry
 ends with "Thanks to @<GitHub user name>." (the maintainer adds it when you have not).
