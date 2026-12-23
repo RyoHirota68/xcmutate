@@ -420,6 +420,10 @@ struct SwiftPMLinuxLinesTests {
         // The only running test has a display name without its function (no -v): it is the one that crashed
         let unnamed = "◇ Test \"Head of empty\" started.\n" + backtrace + Self.crashLine
         #expect(SwiftPMResults.crashes(inLog: unnamed).swiftTesting == ["\"Head of empty\""])
+        // Another test started and ended, and the backtrace does not show it: the only running test is still the one
+        // that crashed (#284)
+        let endedElsewhere = "◇ Test \"Head of empty\" started.\n◇ Test countUp() started.\n✔ Test countUp() passed after 0.1 seconds.\n" + backtrace + Self.crashLine
+        #expect(SwiftPMResults.crashes(inLog: endedElsewhere).swiftTesting == ["\"Head of empty\""])
     }
 
     @Test func oneEndOfATestNameOfTwoSuitesEndsOneOfThem() {

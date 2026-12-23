@@ -267,6 +267,8 @@ struct ConfigFileTests {
             var facts = InitAndTimingTests.facts(simulator: false)
             facts.defaultBranch = "origin/main"
             let mac = ProjectSetup.recommend(facts: facts, plain: InitAndTimingTests.trial(seconds: 10), fast: nil, fastOptions: [])
+            // The reason given for a macOS destination is macOS's, not the simulator's (#284)
+            #expect(mac.reasons.filter { $0.hasPrefix("destination: ") } == ["destination: the tests run on macOS"])
             try text.write(to: yaml, atomically: true, encoding: .utf8)
             let macText = try ProjectSetup.output(mac, target: yaml, legacy: nil).text
             #expect(!macText.contains("# The destination names a simulator") && macText.contains("# The config file of xcmutate.") && macText.contains("# ours"))
