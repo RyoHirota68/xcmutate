@@ -331,6 +331,36 @@ struct ArgumentRemovalInheritanceTests {
         #expect(changes(source).isEmpty)
     }
 
+    @Test func constraintsOfAGenericParameterWrittenInSeveralPlaces() {
+        let source = """
+        protocol Copyable {}
+        extension Copyable { func duplicate(deep: Bool = false) -> Any { self } }
+        final class Holder<T: NSObject> { func run(_ t: T) -> Any where T: Copyable { t.duplicate(deep: true) } }
+        protocol Pinned {}
+        extension Pinned { func pin(top: Bool = false) {} }
+        struct Box<T: NSView> {}
+        extension Box where T: Pinned { func fit(_ t: T) { t.pin(top: true) } }
+        protocol Host { associatedtype V: NSView }
+        protocol Tinted {}
+        extension Tinted { func tint(dark: Bool = false) {} }
+        extension Host where V: Tinted { func paint(_ v: V) { v.tint(dark: true) } }
+        enum Network { class Error: NSError {} }
+        extension Network { final class Failure: Error { func retry(soon: Bool = false) {} } }
+        func f(_ failure: Network.Failure) { failure.retry(soon: true) }
+
+        """
+        #expect(changes(source).isEmpty)
+        // The same shapes with a protocol of the project in place of the class: the removals are made
+        let kept = """
+        protocol Base {}
+        protocol Copyable {}
+        extension Copyable { func duplicate(deep: Bool = false) -> Any { 0 } }
+        final class Holder<T: Base> { func run(_ t: T) -> Any where T: Copyable { t.duplicate(deep: true) } }
+
+        """
+        #expect(changes(kept) == ["deep: true | t.duplicate()"])
+    }
+
     /// The module of another package, with a class and a protocol of its own.
     private static let otherModule = """
     open class Base {

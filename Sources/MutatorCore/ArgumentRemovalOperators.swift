@@ -226,6 +226,9 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
     /// is declared inside another declaration, and all after `test ` on the test side. `extended` marks a name that an
     /// extension of the code extends.
     static let typeKinds = "*type-kinds*"
+    /// The constraints of a generic parameter of a type or of an associated type, wherever they are written (the
+    /// clause of the type, a `where` clause of a method or of an extension): `Holder.T`, with one name as its type.
+    static let scopedConstraints = "*scoped-constraints*"
 
     /// Protocols of the standard library and of Apple's frameworks that often come first in the inheritance clause of
     /// a class: not a superclass. A method of the same name in an extension of a protocol of another module does not
@@ -275,6 +278,12 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
             func pairs(_ key: String) -> [(String, String)] { (lists[key] ?? []).compactMap(\.first).map { ($0.label, $0.type) } }
             for (name, type) in pairs(typeDeclarations) { superclasses[name, default: []].insert(type) }
             for (name, type) in pairs(selfConstraints) { constraints[name, default: []].insert(type) }
+            // `class Holder<T: NSObject>` with `func run(_ t: T) where T: Copyable`: a value of `T` is both
+            var scoped: [String: Set<String>] = [:]
+            for (key, type) in pairs(scopedConstraints) { scoped[key, default: []].insert(type) }
+            for group in scoped.values {
+                for name in group { constraints[name, default: []].formUnion(group.subtracting([name])) }
+            }
             for (name, type) in pairs(conformances) {
                 inheritors[type, default: []].insert(name)
                 conformsTo[name, default: []].insert(type)
@@ -380,7 +389,7 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
                 } else if let candidates = superclasses[name], name == type || projectClassesAndProtocols.contains(name) {
                     // The type itself, declared with the method or with the conformance, counts with its own clause
                     pending += candidates.filter { !$0.isEmpty }
-                } else if superclasses[name] != nil && !knownProtocols.contains(name) {
+                } else if superclasses[name] != nil {
                     // A name of the project or of the tests that is not unambiguously one of its classes or protocols:
                     // the clause, or an extension, may name a type of another module of the same name
                     return true
@@ -567,13 +576,15 @@ final class ParameterListFinder: SyntaxVisitor {
 
     override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
         add(ArgumentRemovalOperatorCollector.name(node.name), Self.parameters(node.signature.parameterClause, of: node))
-        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause)
+        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause,
+                                 scope: Self.owner(around: Syntax(node)).map(Self.scopeName), localClause: true)
         if let owner = Self.owner(around: Syntax(node)) { recordSelfConstraints(owner, node.genericWhereClause) }
         return .visitChildren
     }
 
     override func visit(_ node: InitializerDeclSyntax) -> SyntaxVisitorContinueKind {
-        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause)
+        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause,
+                                 scope: Self.owner(around: Syntax(node)).map(Self.scopeName), localClause: true)
         let list = Self.parameters(node.signature.parameterClause, of: node)
         var current = node.parent
         while let n = current {
@@ -720,7 +731,15 @@ final class ParameterListFinder: SyntaxVisitor {
             group += Self.bothNames(conformance.rightType)
         }
         recordTogether(group)
+        if let scope = Self.owner(around: Syntax(node)).map(Self.scopeName) {
+            for member in group { addPair(ArgumentRemovalOperatorCollector.scopedConstraints, scope + "." + node.name.text, member) }
+        }
         return .visitChildren
+    }
+
+    /// The name of a type for `scopedConstraints`: the last part of the name of an extended type.
+    static func scopeName(_ owner: String) -> String {
+        ArgumentRemovalOperatorCollector.InheritanceIndex.extendedName(owner) ?? owner
     }
 
     /// Records the constraints on `Self` of a where clause around the methods of a type (`where Self: NSObject`).
@@ -740,7 +759,10 @@ final class ParameterListFinder: SyntaxVisitor {
 
     /// Records the names that a generic parameter of a declaration must have together (`T: NSObject & P`, or
     /// `T: NSObject` with `where T: P`): a value of `T` is an instance of each of them.
-    private func recordGenericConstraints(_ clause: GenericParameterClauseSyntax?, _ whereClause: GenericWhereClauseSyntax?) {
+    /// `scope`: the type whose generic parameters and associated types a constraint that does not name a parameter of
+    /// `clause` (with `localClause`, the clause of a method) or that names one of the type's own may name.
+    private func recordGenericConstraints(_ clause: GenericParameterClauseSyntax?, _ whereClause: GenericWhereClauseSyntax?,
+                                          scope: String?, localClause: Bool) {
         var names: [String: [String]] = [:]
         for parameter in clause?.parameters ?? [] {
             if let inherited = parameter.inheritedType { names[parameter.name.text, default: []] += Self.bothNames(inherited) }
@@ -750,7 +772,13 @@ final class ParameterListFinder: SyntaxVisitor {
             guard case .conformanceRequirement(let conformance) = requirement.requirement else { continue }
             names[conformance.leftType.trimmedDescription, default: []] += Self.bothNames(conformance.rightType)
         }
-        for group in names.values { recordTogether(group) }
+        let local = localClause ? Set((clause?.parameters ?? []).map(\.name.text)) : []
+        for (parameter, group) in names {
+            recordTogether(group)
+            let name = parameter.hasPrefix("Self.") ? String(parameter.dropFirst(5)) : parameter
+            guard let scope, !local.contains(name) else { continue }
+            for member in group { addPair(ArgumentRemovalOperatorCollector.scopedConstraints, scope + "." + name, member) }
+        }
     }
 
     /// What a type inherits, by name; a composition or another type that has no name here counts as unknown.
@@ -792,7 +820,7 @@ final class ParameterListFinder: SyntaxVisitor {
             for member in Self.memberNames(inherited.type, qualifiedAsUnknown: true) { addPair(ArgumentRemovalOperatorCollector.typeDeclarations, name, member) }
         }
         recordSelfConstraints(name, node.genericWhereClause)
-        recordGenericConstraints(nil, node.genericWhereClause)
+        recordGenericConstraints(nil, node.genericWhereClause, scope: name, localClause: false)
         return .visitChildren
     }
 
@@ -806,7 +834,8 @@ final class ParameterListFinder: SyntaxVisitor {
         for member in node.inheritanceClause?.inheritedTypes.first.map({ Self.memberNames($0.type, qualifiedAsUnknown: true) }) ?? [] {
             addPair(ArgumentRemovalOperatorCollector.typeDeclarations, name, member)
         }
-        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause)
+        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause,
+                                 scope: ArgumentRemovalOperatorCollector.name(node.name), localClause: false)
         // Without a designated initializer in its body, a class may get an `init()` from the compiler
         let designated = node.memberBlock.members.contains {
             guard let initializer = $0.decl.as(InitializerDeclSyntax.self) else { return false }
@@ -821,7 +850,8 @@ final class ParameterListFinder: SyntaxVisitor {
         recordKind(node.name, node, "other")
         recordGenerics(node.name, node.genericParameterClause, node.memberBlock)
         recordConformances(ArgumentRemovalOperatorCollector.name(node.name), node.inheritanceClause)
-        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause)
+        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause,
+                                 scope: ArgumentRemovalOperatorCollector.name(node.name), localClause: false)
         // With a raw type the compiler writes `init?(rawValue:)`, which the tool does not list: treated as a class
         markInheritance(node.name, node.inheritanceClause, isClass: true)
         return .visitChildren
@@ -833,7 +863,8 @@ final class ParameterListFinder: SyntaxVisitor {
         recordGenerics(node.name, node.genericParameterClause, node.memberBlock)
         markInheritance(node.name, node.inheritanceClause, isClass: false)
         recordConformances(ArgumentRemovalOperatorCollector.name(node.name), node.inheritanceClause)
-        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause)
+        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause,
+                                 scope: ArgumentRemovalOperatorCollector.name(node.name), localClause: false)
         // Without an initializer in its body, an actor may get an `init()` from the compiler
         if !node.memberBlock.members.contains(where: { $0.decl.is(InitializerDeclSyntax.self) }) { markUnknownInitializers(node.name) }
         return .visitChildren
@@ -849,7 +880,7 @@ final class ParameterListFinder: SyntaxVisitor {
         recordConformances(name, node.inheritanceClause)
         recordSelfConstraints(name, node.genericWhereClause)
         // `extension Box where T: NSView & Pinned`, or `where T: NSView, T: Pinned`
-        recordGenericConstraints(nil, node.genericWhereClause)
+        recordGenericConstraints(nil, node.genericWhereClause, scope: Self.typeName(node.extendedType), localClause: false)
         if !inTests, let extended = Self.typeName(node.extendedType) { addPair(ArgumentRemovalOperatorCollector.typeKinds, extended, "extended") }
         return .visitChildren
     }
@@ -871,7 +902,8 @@ final class ParameterListFinder: SyntaxVisitor {
         recordGenerics(node.name, node.genericParameterClause, node.memberBlock)
         markInheritance(node.name, node.inheritanceClause, isClass: false)
         recordConformances(ArgumentRemovalOperatorCollector.name(node.name), node.inheritanceClause)
-        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause)
+        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause,
+                                 scope: ArgumentRemovalOperatorCollector.name(node.name), localClause: false)
         let members = node.memberBlock.members.map(\.decl)
         // A macro on the struct may write an initializer: the initializers of the struct are not known (the marker of a
         // class)
