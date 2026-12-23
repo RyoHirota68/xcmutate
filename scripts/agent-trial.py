@@ -38,6 +38,8 @@ SCHEME = "Checkout"
 # left in the checkout's .git
 IDENTITY = ["-c", "user.name=agent-trial", "-c", "user.email=agent-trial@example.invalid", "-c", "commit.gpgsign=false",
             "-c", "tag.gpgSign=false", "-c", f"core.hooksPath={os.devnull}"]
+GIT_LOCATION = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"}
 TEST_TARGET = "CheckoutTests"
 TEST_TIMEOUT = 600
 RUN_TIMEOUT = 1800
@@ -145,6 +147,10 @@ def stop(proc):
 def run(cmd, cwd, check=False, env=None, timeout=None):
     """Runs a command; on a timeout, it and every process under it are stopped (SIGTERM, then SIGKILL after 30 s),
     and the result has the exit code None and the output so far."""
+    if env is None:
+        # Without the variables that point git at another repository (set inside a git hook or `rebase --exec`):
+        # every git command here works on the folder it runs in
+        env = {k: v for k, v in os.environ.items() if k not in GIT_LOCATION}
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             encoding="utf-8", errors="replace", env=env, start_new_session=True)
     try:
