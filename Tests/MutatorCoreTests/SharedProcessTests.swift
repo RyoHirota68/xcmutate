@@ -376,6 +376,43 @@ struct SharedProcessTests {
         #expect(plain.output.contains("not more,not more,not more"))
     }
 
+    /// The helper's lock holds: threads that evaluate switches at the same time lose no count in the shared region
+    /// (on Apple platforms the lock is called through a function pointer that `dlsym` looked up).
+    @Test func theHelpersLockKeepsTheCountsOfConcurrentEvaluations() throws {
+        guard ExecutionOracleTests.available else { return }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shared-process-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let result = process("""
+        func classify(_ a: Int, _ b: Int) -> String { if a > b { return "more" } else { return "not more" } }
+        """)
+        let boundary = try #require(result.mutants.first { $0.operator == .boundary })
+        let main = """
+
+        @_silgen_name("open") func testOpen(_ path: UnsafePointer<CChar>, _ flags: Int32) -> Int32
+        @_silgen_name("mmap") func testMmap(_ a: UnsafeMutableRawPointer?, _ l: Int, _ p: Int32, _ f: Int32, _ fd: Int32, _ o: Int64) -> UnsafeMutableRawPointer?
+        let cells = testMmap(nil, 8 * 16, 3, 1, testOpen(CommandLine.arguments[1], 2), 0)!.assumingMemoryBound(to: Int.self)
+        cells[0] = \(boundary.id)
+        DispatchQueue.concurrentPerform(iterations: 8) { _ in
+            for _ in 0..<100_000 { _ = classify(2, 2) }
+        }
+        print(cells[1], cells[\(Instrumenter.sharedHeaderCount) + \(boundary.id)])
+        """
+        let source = dir.appendingPathComponent("main.swift")
+        try ("import Dispatch\n" + result.instrumented + main).write(to: source, atomically: true, encoding: .utf8)
+        let executable = dir.appendingPathComponent("program")
+        let compile = try #require(runProcess(ExecutionOracleTests.swiftc, ["swiftc", "-O", "-swift-version", "6", "-o", executable.path, source.path]))
+        #expect(compile.status == 0, "\(compile.output)")
+        let region = dir.appendingPathComponent("shared.bin")
+        var cells = [Int](repeating: 0, count: 16)
+        cells[0] = -1
+        cells[2] = 12
+        try cells.withUnsafeBytes { Data($0) }.write(to: region)
+        let run = try #require(runProcess(executable.path, [region.path], environment: [Instrumenter.sharedEnvironmentVariable: region.path]))
+        // classify evaluates the one switch of its `>` once a call, and it is the active one
+        #expect(run.output.trimmingCharacters(in: .whitespacesAndNewlines) == "800000 800000")
+    }
+
     // MARK: Worker simulators
 
     @Test func workerSimulatorNamesCarryTheOwningProcess() {

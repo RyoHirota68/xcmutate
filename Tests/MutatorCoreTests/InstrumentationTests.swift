@@ -191,21 +191,73 @@ enum MixedSample {
     """
 }
 
-/// The embedded helper compiles on Linux too: the lock and O_APPEND are chosen per platform (built and run there in the
-/// swift:6.2 Docker image, see the pull request; this machine compiles only the Darwin branch).
+/// The embedded helper compiles on Linux too: how the C functions are called, the lock and O_APPEND are chosen per
+/// platform (built and run there in the swift:6.2 Docker image, see the pull request; this machine compiles only the
+/// Darwin branch).
 @Suite("The helper on other platforms")
 struct PortableHelperTests {
-    @Test func theLockAndTheAppendFlagArePerPlatform() {
+    @Test func theCFunctionsTheLockAndTheAppendFlagArePerPlatform() {
         let helper = Instrumenter.helperSource()
         let darwin = try? #require(helper.range(of: "#if canImport(Darwin)"))
         let other = try? #require(helper.range(of: "#else"))
         let end = try? #require(helper.range(of: "#endif"))
         guard let darwin, let other, let end else { return }
         let apple = String(helper[darwin.upperBound..<other.lowerBound]), linux = String(helper[other.upperBound..<end.lowerBound])
-        #expect(apple.contains("os_unfair_lock_lock") && apple.contains("{ 8 }"))
-        #expect(linux.contains("pthread_mutex_lock") && linux.contains("pthread_mutex_unlock") && linux.contains("{ 1024 }"))
+        // Apple platforms: `dlopen` and `dlsym` are the functions declared with `@_silgen_name`; Swift 6.2 stops when a
+        // module also uses a function so declared with its C type, as Foundation does with `os_unfair_lock_lock` (#205)
+        let declared = apple.components(separatedBy: "@_silgen_name(").dropFirst().map { $0.prefix { $0 != ")" } }
+        #expect(declared == ["\"dlopen\"", "\"dlsym\""])
+        // in libSystem, not with RTLD_DEFAULT, which finds a function of the same name in the app first
+        #expect(apple.contains("Dlopen(\"/usr/lib/libSystem.B.dylib\", 0x11)"))
+        #expect(apple.contains("Symbol(\"os_unfair_lock_lock\"") && apple.contains("Symbol(\"os_unfair_lock_unlock\"") && apple.contains("{ 8 }"))
+        #expect(linux.contains("@_silgen_name(\"pthread_mutex_lock\")") && linux.contains("@_silgen_name(\"pthread_mutex_unlock\")") && linux.contains("{ 1024 }"))
+        // Every C function the helper calls is there for both
+        for function in ["getenv", "fopen", "fputs", "fflush", "open", "close", "dup2", "lseek", "write", "pread", "mmap"] {
+            #expect(apple.contains("Symbol(\"\(function)\"") && linux.contains("@_silgen_name(\"\(function)\")"), "\(function)")
+        }
         // Nothing outside the branches names a function of one platform
         let outside = String(helper[..<darwin.lowerBound]) + String(helper[end.upperBound...])
-        #expect(!outside.contains("os_unfair") && !outside.contains("pthread") && !outside.contains("Open(path, 10)"))
+        #expect(!outside.contains("@_silgen_name") && !outside.contains("os_unfair") && !outside.contains("pthread") && !outside.contains("Open(path, 10)"))
+    }
+
+    /// The shape of #205: a mutated file that imports Foundation and calls C functions that the helper calls too, with
+    /// their C types. It compiles for macOS and, when the SDK is installed, for the iOS Simulator, whose Foundation
+    /// carries `os_unfair_lock_lock` in its compiled module. Swift 6.2 (Xcode 26.0 to 26.3) stopped on the helper that
+    /// declared these functions with `@_silgen_name`; later compilers accept both, so on them this guards the shape
+    /// rather than reproducing that crash. Not `dlopen` or `dlsym`: the helper still declares those two, and Swift 6.2
+    /// stops on a file that calls them, or a module built whole (`-wmo`) that does.
+    @Test func aMutatedFileThatCallsTheSDKsLocksCompiles() throws {
+        guard swiftcAvailable else { return }
+        let result = process("""
+        import Foundation
+        final class Locks: @unchecked Sendable {
+            var mutex = pthread_mutex_t()
+            var unfair = os_unfair_lock()
+            init() { pthread_mutex_init(&mutex, nil) }
+            func both(_ a: Int, _ b: Int) -> Bool {
+                pthread_mutex_lock(&mutex); defer { pthread_mutex_unlock(&mutex) }
+                os_unfair_lock_lock(&unfair); defer { os_unfair_lock_unlock(&unfair) }
+                return a > b && getenv("HOME") != nil && write(2, "", 0) >= 0
+            }
+        }
+        """)
+        #expect(!result.mutants.isEmpty)
+        try withTemporaryDirectory { directory in
+            let file = directory.appendingPathComponent("Locks.swift")
+            try result.instrumented.write(to: file, atomically: true, encoding: .utf8)
+            var sdks = [("macosx", "arm64-apple-macos14")]
+            if runProcess("/usr/bin/xcrun", ["--sdk", "iphonesimulator", "--show-sdk-path"])?.status == 0 {
+                sdks.append(("iphonesimulator", "arm64-apple-ios17.0-simulator"))
+            }
+            for (sdk, target) in sdks {
+                for optimization in ["-Onone", "-O"] {
+                    let compile = try #require(runProcess("/usr/bin/xcrun", [
+                        "-sdk", sdk, "swiftc", "-swift-version", "6", optimization, "-target", target, "-parse-as-library",
+                        "-module-name", "Locks", "-c", file.path, "-o", directory.appendingPathComponent("Locks.o").path,
+                    ]))
+                    #expect(compile.status == 0, "\(sdk) \(optimization): \(compile.output)")
+                }
+            }
+        }
     }
 }

@@ -157,9 +157,10 @@ public enum Instrumenter {
     /// - **No import is added**: adding `import Foundation` would conflict in access level with the imports in other files of the same module
     ///   (`fileprivate import` vs. plain `import`, plain `import` vs. `internal import`) and cause the error
     ///   "ambiguous implicit access level for import of 'Foundation'". So the C functions used for reading the environment variable,
-    ///   appending to the file and locking (`getenv` `fopen` `fputs` `fflush`, and `os_unfair_lock_*` on Apple platforms or
-    ///   `pthread_mutex_*` on Linux, chosen with `#if canImport(Darwin)`) are
-    ///   declared with `@_silgen_name` and called (arguments and return values are only pointers and integers)
+    ///   appending to the file and locking (`getenv` `fopen` `fputs` `fflush` `open` `write`, `os_unfair_lock_*` on Apple platforms or
+    ///   `pthread_mutex_*` on Linux, and a few more) are called without their headers (arguments and return values are only
+    ///   pointers and integers): on Apple platforms through C function pointers that `dlsym` looks up in libSystem (`dlopen` and
+    ///   `dlsym` are the functions declared with `@_silgen_name` there), on Linux declared with `@_silgen_name` (`#if canImport(Darwin)` chooses)
     /// - Recording (only when `XCMUTATE_TRACE` is set): the first time a switch is evaluated,
     ///   one line is appended: `R <ID>` (reached) or `A <ID>` (evaluated as active). Written only once per ID.
     ///   When not recording, the extra cost is a single nil check of a `static let` determined at startup
@@ -171,36 +172,95 @@ public enum Instrumenter {
         let p = helperTypeName
         let lines = [
             helperMarker,
+            // The C functions. On Apple platforms only `dlopen` and `dlsym` are declared with `@_silgen_name`; the others
+            // are looked up with them once and called through C function pointers. Swift 6.2 (Xcode 26.0 to 26.3) stops
+            // when a module declares a C function with `@_silgen_name` under a Swift type and also uses it with its C
+            // type: from the module's own code, from inlinable code of a module it imports, or from the compiled
+            // Foundation, os and Synchronization of the SDK, which use `os_unfair_lock_lock` (#205). `dlopen` and `dlsym`
+            // are in none of the SDK's compiled modules (Xcode 26.2 to 27.2); Swift 6.2 still stops when the mutated
+            // file itself calls one of them, or a module built whole (`-wmo`) does. Linux keeps the declarations: its toolchains of 6.3 and later accept them. The
+            // lock is os_unfair_lock on Apple platforms and pthread_mutex on Linux, and the flag O_APPEND differs (glibc,
+            // musl)
+            "#if canImport(Darwin)",
+            // Looked up in libSystem, not with RTLD_DEFAULT, which would take a function of the same name that the app
+            // exports (a wrapper of `write`, say); the declarations were bound to libSystem and never did. RTLD_NOLOAD | RTLD_LAZY;
+            // RTLD_DEFAULT only if libSystem cannot be found under its path. dyld's interposing (the sanitizers) still
+            // applies to what `dlsym` returns
+            "@_silgen_name(\"dlopen\") nonisolated fileprivate func \(p)Dlopen(_ path: UnsafePointer<CChar>?, _ mode: Int32) -> UnsafeMutableRawPointer?",
+            "@_silgen_name(\"dlsym\") nonisolated fileprivate func \(p)Dlsym(_ handle: UnsafeMutableRawPointer?, _ symbol: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer?",
+            "nonisolated fileprivate func \(p)Symbol<T>(_ name: String, _ type: T.Type) -> T { unsafeBitCast(\(p)Dlsym(\(p)C.library, name)!, to: type) }",
+            // Every pointer is looked up at once, at the first call of any of them: that is the `getenv` of the first
+            // switch evaluated, before the helper takes any lock of its own, so that `dlopen` and `dlsym` (which take
+            // dyld's lock) never run while one of its locks is held. The lookup runs inside the `swift_once` of the first
+            // switch evaluated; dyld runs image initializers without holding what `dlopen(RTLD_NOLOAD)` and `dlsym` need
+            // (checked on macOS 27 and an iOS 27.2 simulator: neither waits while another thread's `dlopen` runs a slow
+            // initializer), so an initializer that calls mutated code cannot be waiting on that once while it waits on dyld
+            "nonisolated fileprivate struct \(p)Functions: @unchecked Sendable {",
+            "    let getenv = \(p)Symbol(\"getenv\", (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?).self)",
+            "    let fopen = \(p)Symbol(\"fopen\", (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> OpaquePointer?).self)",
+            "    let fputs = \(p)Symbol(\"fputs\", (@convention(c) (UnsafePointer<CChar>, OpaquePointer) -> Int32).self)",
+            "    let fflush = \(p)Symbol(\"fflush\", (@convention(c) (OpaquePointer) -> Int32).self)",
+            "    let open = \(p)Symbol(\"open\", (@convention(c) (UnsafePointer<CChar>, Int32) -> Int32).self)",
+            "    let close = \(p)Symbol(\"close\", (@convention(c) (Int32) -> Int32).self)",
+            "    let dup2 = \(p)Symbol(\"dup2\", (@convention(c) (Int32, Int32) -> Int32).self)",
+            "    let lseek = \(p)Symbol(\"lseek\", (@convention(c) (Int32, Int64, Int32) -> Int64).self)",
+            "    let write = \(p)Symbol(\"write\", (@convention(c) (Int32, UnsafeRawPointer, Int) -> Int).self)",
+            "    let pread = \(p)Symbol(\"pread\", (@convention(c) (Int32, UnsafeMutableRawPointer, Int, Int64) -> Int).self)",
+            "    let mmap = \(p)Symbol(\"mmap\", (@convention(c) (UnsafeMutableRawPointer?, Int, Int32, Int32, Int32, Int64) -> UnsafeMutableRawPointer?).self)",
+            "    let lock = \(p)Symbol(\"os_unfair_lock_lock\", (@convention(c) (UnsafeMutableRawPointer) -> Void).self)",
+            "    let unlock = \(p)Symbol(\"os_unfair_lock_unlock\", (@convention(c) (UnsafeMutableRawPointer) -> Void).self)",
+            "}",
+            "nonisolated fileprivate enum \(p)C {",
+            "    nonisolated(unsafe) static let library = \(p)Dlopen(\"/usr/lib/libSystem.B.dylib\", 0x11) ?? UnsafeMutableRawPointer(bitPattern: -2)",
+            "    static let functions = \(p)Functions()",
+            "}",
+            "nonisolated fileprivate func \(p)Getenv(_ name: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? { \(p)C.functions.getenv(name) }",
+            "nonisolated fileprivate func \(p)Fopen(_ path: UnsafePointer<CChar>, _ mode: UnsafePointer<CChar>) -> OpaquePointer? { \(p)C.functions.fopen(path, mode) }",
+            "nonisolated fileprivate func \(p)Fputs(_ s: UnsafePointer<CChar>, _ file: OpaquePointer) -> Int32 { \(p)C.functions.fputs(s, file) }",
+            "nonisolated fileprivate func \(p)Fflush(_ file: OpaquePointer) -> Int32 { \(p)C.functions.fflush(file) }",
+            "nonisolated fileprivate func \(p)Open(_ path: UnsafePointer<CChar>, _ flags: Int32) -> Int32 { \(p)C.functions.open(path, flags) }",
+            "nonisolated fileprivate func \(p)Close(_ fd: Int32) -> Int32 { \(p)C.functions.close(fd) }",
+            "nonisolated fileprivate func \(p)Dup2(_ from: Int32, _ to: Int32) -> Int32 { \(p)C.functions.dup2(from, to) }",
+            "nonisolated fileprivate func \(p)Lseek(_ fd: Int32, _ offset: Int64, _ whence: Int32) -> Int64 { \(p)C.functions.lseek(fd, offset, whence) }",
+            "nonisolated fileprivate func \(p)Write(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int { \(p)C.functions.write(fd, bytes, count) }",
+            "nonisolated fileprivate func \(p)Pread(_ fd: Int32, _ buffer: UnsafeMutableRawPointer, _ count: Int, _ offset: Int64) -> Int { \(p)C.functions.pread(fd, buffer, count, offset) }",
+            "nonisolated fileprivate func \(p)Mmap(_ address: UnsafeMutableRawPointer?, _ length: Int, _ protection: Int32, _ flags: Int32, _ fd: Int32, _ offset: Int64) -> UnsafeMutableRawPointer? { \(p)C.functions.mmap(address, length, protection, flags, fd, offset) }",
+            // The lock keeps the two function pointers, so that taking it reads no `static let`
+            "nonisolated fileprivate struct \(p)Lock {",
+            "    let storage = \(p)LockStorage()",
+            "    let acquire = \(p)C.functions.lock",
+            "    let release = \(p)C.functions.unlock",
+            "}",
+            "nonisolated fileprivate func \(p)Acquire(_ lock: \(p)Lock) { lock.acquire(lock.storage) }",
+            "nonisolated fileprivate func \(p)Release(_ lock: \(p)Lock) { lock.release(lock.storage) }",
+            "nonisolated fileprivate func \(p)AppendFlag() -> Int32 { 8 }",
+            "#else",
             "@_silgen_name(\"getenv\") nonisolated fileprivate func \(p)Getenv(_ name: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?",
             "@_silgen_name(\"fopen\") nonisolated fileprivate func \(p)Fopen(_ path: UnsafePointer<CChar>, _ mode: UnsafePointer<CChar>) -> OpaquePointer?",
             "@_silgen_name(\"fputs\") nonisolated fileprivate func \(p)Fputs(_ s: UnsafePointer<CChar>, _ file: OpaquePointer) -> Int32",
             "@_silgen_name(\"fflush\") nonisolated fileprivate func \(p)Fflush(_ file: OpaquePointer) -> Int32",
-            // The lock and the flag O_APPEND differ between Apple platforms and Linux (glibc, musl)
-            "#if canImport(Darwin)",
-            "@_silgen_name(\"os_unfair_lock_lock\") nonisolated fileprivate func \(p)Lock(_ lock: UnsafeMutableRawPointer)",
-            "@_silgen_name(\"os_unfair_lock_unlock\") nonisolated fileprivate func \(p)Unlock(_ lock: UnsafeMutableRawPointer)",
-            "nonisolated fileprivate func \(p)AppendFlag() -> Int32 { 8 }",
-            "nonisolated fileprivate func \(p)Acquire(_ lock: UnsafeMutableRawPointer) { \(p)Lock(lock) }",
-            "nonisolated fileprivate func \(p)Release(_ lock: UnsafeMutableRawPointer) { \(p)Unlock(lock) }",
-            "#else",
-            "@_silgen_name(\"pthread_mutex_lock\") nonisolated fileprivate func \(p)Lock(_ lock: UnsafeMutableRawPointer) -> Int32",
-            "@_silgen_name(\"pthread_mutex_unlock\") nonisolated fileprivate func \(p)Unlock(_ lock: UnsafeMutableRawPointer) -> Int32",
-            "nonisolated fileprivate func \(p)AppendFlag() -> Int32 { 1024 }",
-            "nonisolated fileprivate func \(p)Acquire(_ lock: UnsafeMutableRawPointer) { _ = \(p)Lock(lock) }",
-            "nonisolated fileprivate func \(p)Release(_ lock: UnsafeMutableRawPointer) { _ = \(p)Unlock(lock) }",
-            "#endif",
-            // Zeroed storage is an unlocked os_unfair_lock and a PTHREAD_MUTEX_INITIALIZER (pthread_mutex_t is 40 or 48 bytes)
-            "nonisolated fileprivate func \(p)NewLock() -> UnsafeMutableRawPointer {",
-            "    let lock = UnsafeMutableRawPointer.allocate(byteCount: 64, alignment: 16)",
-            "    lock.initializeMemory(as: UInt8.self, repeating: 0, count: 64)",
-            "    return lock",
-            "}",
             "@_silgen_name(\"open\") nonisolated fileprivate func \(p)Open(_ path: UnsafePointer<CChar>, _ flags: Int32) -> Int32",
+            "@_silgen_name(\"close\") nonisolated fileprivate func \(p)Close(_ fd: Int32) -> Int32",
             "@_silgen_name(\"dup2\") nonisolated fileprivate func \(p)Dup2(_ from: Int32, _ to: Int32) -> Int32",
             "@_silgen_name(\"lseek\") nonisolated fileprivate func \(p)Lseek(_ fd: Int32, _ offset: Int64, _ whence: Int32) -> Int64",
             "@_silgen_name(\"write\") nonisolated fileprivate func \(p)Write(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int",
             "@_silgen_name(\"pread\") nonisolated fileprivate func \(p)Pread(_ fd: Int32, _ buffer: UnsafeMutableRawPointer, _ count: Int, _ offset: Int64) -> Int",
             "@_silgen_name(\"mmap\") nonisolated fileprivate func \(p)Mmap(_ address: UnsafeMutableRawPointer?, _ length: Int, _ protection: Int32, _ flags: Int32, _ fd: Int32, _ offset: Int64) -> UnsafeMutableRawPointer?",
+            "@_silgen_name(\"pthread_mutex_lock\") nonisolated fileprivate func \(p)MutexLock(_ lock: UnsafeMutableRawPointer) -> Int32",
+            "@_silgen_name(\"pthread_mutex_unlock\") nonisolated fileprivate func \(p)MutexUnlock(_ lock: UnsafeMutableRawPointer) -> Int32",
+            "nonisolated fileprivate struct \(p)Lock {",
+            "    let storage = \(p)LockStorage()",
+            "}",
+            "nonisolated fileprivate func \(p)Acquire(_ lock: \(p)Lock) { _ = \(p)MutexLock(lock.storage) }",
+            "nonisolated fileprivate func \(p)Release(_ lock: \(p)Lock) { _ = \(p)MutexUnlock(lock.storage) }",
+            "nonisolated fileprivate func \(p)AppendFlag() -> Int32 { 1024 }",
+            "#endif",
+            // Zeroed storage is an unlocked os_unfair_lock and a PTHREAD_MUTEX_INITIALIZER of glibc and musl (pthread_mutex_t is 40 or 48 bytes there)
+            "nonisolated fileprivate func \(p)LockStorage() -> UnsafeMutableRawPointer {",
+            "    let lock = UnsafeMutableRawPointer.allocate(byteCount: 64, alignment: 16)",
+            "    lock.initializeMemory(as: UInt8.self, repeating: 0, count: 64)",
+            "    return lock",
+            "}",
             "nonisolated fileprivate enum \(p) {",
             "    static let shared: \(p)Shared? = \(p)Getenv(\"\(names.shared)\").flatMap { \(p)Shared(path: String(cString: $0)) }",
             "    static let active: Int = \(p)Getenv(\"\(names.active)\").flatMap { Int(String(cString: $0)) } ?? -1",
@@ -245,17 +305,16 @@ public enum Instrumenter {
             "    let mirror = Mirror(reflecting: v)",
             "    return mirror.displayStyle == .optional && mirror.children.isEmpty",
             "}",
-            "@_silgen_name(\"close\") nonisolated fileprivate func \(p)Close(_ fd: Int32) -> Int32",
             "nonisolated fileprivate final class \(p)Infection: @unchecked Sendable {",
             "    private let path: String",
-            "    private let lock: UnsafeMutableRawPointer",
+            "    private let lock: \(p)Lock",
             "    private var begun = Set<Int>()",
             "    private var equal = Set<Int>()",
             "    private var done = Set<Int>()",
             "    init?(path: String) {",
             "        guard !path.isEmpty else { return nil }",
             "        self.path = path",
-            "        lock = \(p)NewLock()",
+            "        lock = \(p)Lock()",
             "    }",
             // `E` is written before the first comparison, so that the file shows whether any comparison took place
             "    func wants(_ id: Int) -> Bool {",
@@ -287,14 +346,14 @@ public enum Instrumenter {
             "}",
             "nonisolated fileprivate final class \(p)Shared: @unchecked Sendable {",
             "    private let cells: UnsafeMutablePointer<Int>",
-            "    private let lock: UnsafeMutableRawPointer",
+            "    private let lock: \(p)Lock",
             "    init?(path: String) {",
             "        let descriptor = \(p)Open(path, 2)",
             "        guard descriptor >= 0 else { return nil }",
             "        let size = \(p)Lseek(descriptor, 0, 2)",
             "        guard size >= \(sharedHeaderCount * 8), let memory = \(p)Mmap(nil, Int(size), 3, 1, descriptor, 0), Int(bitPattern: memory) != -1 else { return nil }",
             "        cells = memory.assumingMemoryBound(to: Int.self)",
-            "        lock = \(p)NewLock()",
+            "        lock = \(p)Lock()",
             "    }",
             "    func evaluate(_ id: Int) -> Bool {",
             "        let on = cells[0] == id",
@@ -307,14 +366,14 @@ public enum Instrumenter {
             "}",
             "nonisolated fileprivate final class \(p)Trace: @unchecked Sendable {",
             "    private let file: OpaquePointer",
-            "    private let lock: UnsafeMutableRawPointer",
+            "    private let lock: \(p)Lock",
             "    private var seen = Set<Int>()",
             "    private var descriptor: Int32 = -1",
             "    private var size: Int64 = -1",
             "    init?(path: String) {",
             "        guard !path.isEmpty, let file = \(p)Fopen(path, \"a\") else { return nil }",
             "        self.file = file",
-            "        lock = \(p)NewLock()",
+            "        lock = \(p)Lock()",
             "        if \(p)Getenv(\"\(names.testTrace)\") != nil {",
             "            descriptor = \(p)Open(path, 2 | \(p)AppendFlag())",
             "            if descriptor >= 0 { _ = \(p)Dup2(descriptor, 2) }",

@@ -106,6 +106,31 @@ import Testing
         #expect(record.infected == [2, 4])
     }
 
+    #if canImport(Darwin)
+    /// On Apple platforms the helper looks its C functions up in libSystem: a function of the same name that the program
+    /// exports, here a `write` that writes nothing, is not taken (`dlsym` with RTLD_DEFAULT would find it first).
+    @Test(.enabled(if: swiftcAvailable), .timeLimit(.minutes(5)))
+    func theHelperCallsLibSystemsFunctionsAndNotTheAppsOwn() throws {
+        let program = """
+        @_cdecl("write") public func appWrite(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int { count }
+        func more(_ a: Int, _ b: Int) -> Bool { a > b }
+        print(more(2, 2))
+
+        """
+        try withTemporaryDirectory { directory in
+            let result = FileProcessor(options: Self.allOperators, observeInfection: true).process(source: program, file: "main.swift", firstID: 0)
+            let build = try compileSwift(result.instrumented, in: directory, name: "exportsWrite")
+            try #require(build.status == 0, "\(build.output)")
+            let record = directory.appendingPathComponent("infection").path
+            FileManager.default.createFile(atPath: record, contents: nil)
+            _ = try #require(runProcess(build.executable, [], environment: [Instrumenter.infectionEnvironmentVariable: record]))
+            let boundary = try #require(result.mutants.first { $0.operator == .boundary }).id
+            // `>` → `>=` with two equal values: compared, and different
+            #expect(InfectionRecord.parse(try String(contentsOfFile: record, encoding: .utf8)).infected.contains(boundary))
+        }
+    }
+    #endif
+
     @Test(.enabled(if: swiftcAvailable), .timeLimit(.minutes(5)))
     func aProgramRecordsInfectionWithoutChangingWhatItDoes() throws {
         let program = """
