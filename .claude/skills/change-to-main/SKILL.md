@@ -25,8 +25,11 @@ Work only there. Do not switch branches in the clone that other work uses.
 
 ## 2. Implement, with the unit tests
 
-- Read the code around the change and the documents it affects (`docs/`, both READMEs, `CHANGELOG.md`'s
-  `## [Unreleased]` for anything a user can notice).
+- Read the code around the change and the documents it affects (`docs/`, both READMEs).
+- For anything a user can notice, add `changelog.d/<issue number>.md` with the entry under its heading (`### Added`,
+  `### Changed`, `### Fixed` …; `changelog.d/README.md` shows the shape, links from the top of the repository). Do not
+  edit `CHANGELOG.md`: CI fails when its `## [Unreleased]` section gets a new line, and two pull requests that edit it
+  conflict. `scripts/collect-changelog.py --check` checks the file.
 - `swift build && swift test` (1 to 2 minutes, no simulator). Lines `xcmutate: state left behind: …` are expected;
   the last line says whether the tests passed.
 - After changing `docs/agent-guide.md` or `.claude/skills/mutation-test-loop/SKILL.md`, run
@@ -39,7 +42,11 @@ Work only there. Do not switch branches in the clone that other work uses.
 scripts/checks-for-change.py            # what the branch changed since origin/main, and the checks for it
 ```
 
-It prints three groups: what CI runs anyway, what to run, and what needs something outside this repository. It also
+It prints these groups: what CI runs anyway, what to run, what must pass on GitHub before the merge (the
+regressions), what the release runs, and what needs something outside this repository. The checks under "The release
+runs these" (self-mutation, Muter, the fixture with one process per mutant, the generated programs, the public corpus)
+are not run for the pull request, and `--names` leaves them out; a change to one of their scripts or fixtures gets
+that check under "Run these". It also
 names `Sources/` files that only the general row of the table matched: read the table in CONTRIBUTING.md for those,
 and add the checks of a narrower row when the change belongs to it. The long checks (fixture, Muter, self-mutation and
 the like) are listed only for files that can change a verdict or what a run does; a file whose diff changes only `//`
@@ -158,8 +165,10 @@ what decides a verdict, run them again. A pull request from a fork has no branch
 
 ## 8. Merge (maintainer)
 
-When the required checks (those of the branch protection of `main`) have passed and no other check of CI failed, the
-run of `regressions.yml` has passed if the change needs it (step 7), and the pull request says what was checked. Nothing runs the regressions on `main` after a
+When the required checks (those of the branch protection of `main`: `linux (swift 6.3)` and `linux (swift 6.4)`) have
+passed and no other check of CI failed (`unit-tests` on macOS may still wait for a runner: the pull request quotes
+`swift test` on a Mac instead, and the release runs it on its commit), the run of `regressions.yml` has passed if the
+change needs it (step 7), and the pull request says what was checked. Nothing runs the regressions on `main` after a
 merge, so check before it: if `main` took commits that change what decides a verdict after the commit the branch's
 run started from (`scripts/checks-for-change.py --base <the branch's merge base> --head origin/main` lists
 `regressions`), rebase and run the regressions again on the rebased branch. Two changes that each passed alone can

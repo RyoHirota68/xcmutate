@@ -1,7 +1,7 @@
 # Releasing
 
-How a version of xcmutate is published. The maintainer does this; contributors only add their line to the
-`## [Unreleased]` section of `CHANGELOG.md` in their pull request.
+How a version of xcmutate is published. The maintainer does this; contributors only add their entry as a file of
+`changelog.d/` in their pull request ([changelog.d/README.md](../../changelog.d/README.md)).
 
 A release is a version tag `v<x.y.z>` on `main`. The tag starts the `Release` workflow
 (`.github/workflows/release.yml`), which checks that the tag is the version of the sources, runs the unit tests, builds
@@ -35,7 +35,11 @@ calls.
 
 1. **A release pull request.** On a branch from `main`:
    - `ToolInfo.version` in `Sources/MutatorRunner/ToolInfo.swift`;
-   - the heading `## [Unreleased]` of `CHANGELOG.md` becomes `## [<version>] - <date of the tag>`;
+   - `scripts/collect-changelog.py --version <version> --date <date of the tag>`: it puts the entries of
+     `changelog.d/`, after the items of a `## [Unreleased]` section if `CHANGELOG.md` still has one, into
+     `## [<version>] - <date>` under their headings, and removes the files (`scripts/collect-changelog.py` alone
+     prints the section without changing anything). Read the section and edit its wording in `CHANGELOG.md` if
+     needed;
    - the places that name the version a user types or sees: `git grep -n '<previous version>' -- . ':!CHANGELOG.md'`
      (the examples that pin the action in `action.yml`, `docs/ci.md` and `examples/workflows/`, `docs/install.md`, the
      note at the top of both READMEs, sample output in the READMEs and `docs/getting-started.md`). Measurements made
@@ -43,14 +47,36 @@ calls.
 2. **Checks.** `swift build && swift test`, `scripts/verify-action.sh`,
    `scripts/verify-time-limit.sh`, `scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process` on a
    simulator of your own (every expectation, N of N), and `scripts/make-release.sh`. Put the result lines in the pull
-   request; merge it when CI has passed.
-3. **The regressions.** On the merged `main`, before the tag: `gh workflow run regressions.yml --ref main`
+   request; merge it when CI has passed. The checks that take hours come in the next step, on the merged commit.
+3. **The regressions and the checks that take hours.** On the merged `main`, before the tag:
+   `gh workflow run regressions.yml --ref main`
    (`scripts/verify-regressions.sh` for each fixture on GitHub's runners; they do not run for pull requests). Its job
    `regressions` must pass. Note the commit it checked (`gh run view <id> --json headSha`): the tag goes on that
    commit. If it fails, stop the release and find the pull request that broke it: the run's log names the fixture,
    the runs linked from the pull requests merged since the last release say which passed alone, and a run on a
-   branch at an older commit of `main` narrows it down. Merge the fix into `main` (its line in the CHANGELOG goes
-   under the new version) and run this step again.
+   branch at an older commit of `main` narrows it down. Merge the fix into `main` (its entry goes straight into the
+   new version's section of `CHANGELOG.md`, not into `changelog.d/`) and run this step again.
+
+   **The checks that take hours**, on the same commit, which pull requests do not run
+   ([CONTRIBUTING.md](../../CONTRIBUTING.md#before-a-release)): self-mutation on what changed since the last release,
+   the Muter fixtures both ways, the fixture with one process per mutant and with `--shared-process` with their
+   reports compared, the generated programs and the public corpus:
+
+   ```bash
+   gh workflow run checks.yml -f ref=<the commit> -f base=v<previous version> -f jobs=3 \
+     -f checks="$(scripts/checks-for-change.py --release-names)"
+   ```
+
+   (or `scripts/run-checks.py --base v<previous version> $(scripts/checks-for-change.py --release-names)` on a Mac
+   with a simulator runtime). Every check of the job summary must pass. If one fails, stop the release: the check's
+   log and the reports in the run's artifact say what differed, and `git log --oneline v<previous version>..<the
+   commit>` lists the pull requests to look among (those that changed the files the check is about first). Merge the
+   fix and run this step again, with the regressions.
+
+   **CI on the same commit.** Pull requests can be merged with only the Linux jobs, the required checks of `main`,
+   when no macOS runner is free; so every job of `ci.yml`, `unit-tests` on macOS among them, must have passed on the
+   commit of the tag: `gh run list --workflow ci.yml --commit <the commit>`, or `gh workflow run ci.yml --ref main`
+   when the run of the push is missing or was cancelled. If it fails, stop the release as above.
 4. **The tag.** On the commit of step 3, the merged `main`:
 
    ```bash
@@ -84,5 +110,5 @@ calls.
    brew uninstall xcmutate && brew untap RyoHirota68/tap
    ```
 
-8. **After the release.** A new `## [Unreleased]` section at the top of `CHANGELOG.md` collects the next changes.
-   The release notes come from `CHANGELOG.md`.
+8. **After the release.** The next changes are collected in `changelog.d/` until the next release; `CHANGELOG.md`
+   gets no new `## [Unreleased]` section. The release notes come from `CHANGELOG.md`.

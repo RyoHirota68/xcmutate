@@ -30,6 +30,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changelog:
+    # Changelog entries go into a file of changelog.d/ per pull request, not into CHANGELOG.md: two pull requests that
+    # edit the top of its ## [Unreleased] section conflict. The release collects the files (scripts/collect-changelog.py)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: No new line in the Unreleased section of CHANGELOG.md, and changelog.d/ holds entries
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/collect-changelog.py --check --base "$BASE_SHA"
+
   linux-archive:
     # The Linux release archives, one per toolchain, installed with the action's install step and run with its run
     # step on example 8, as release.yml does before it publishes a release

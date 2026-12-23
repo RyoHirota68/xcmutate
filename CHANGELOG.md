@@ -2,7 +2,7 @@
 
 Notable changes to xcmutate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor version may change options and report formats; such changes are listed under "Changed".
 
-<!-- Releasing: replace "Unreleased" in the heading of the version being released with the date of the tag (YYYY-MM-DD). New work goes into a "## [Unreleased]" section above the latest version. -->
+<!-- New work goes into a file of changelog.d/ (changelog.d/README.md), not into this file: the release collects those files, and the items of the "## [Unreleased]" section below if there is one, into the section of the new version with scripts/collect-changelog.py --version <x.y.z> --date <date of the tag>. -->
 
 ## [Unreleased]
 
