@@ -87,8 +87,37 @@ extension Array {
     var only: Element? { count == 1 ? first : nil }
 }
 
-/// `xcrun` is needed by the tests that compile with `swiftc`.
-let swiftcAvailable = FileManager.default.isExecutableFile(atPath: "/usr/bin/xcrun")
+/// How the tests that compile programs run `swiftc`: on macOS through `xcrun`, elsewhere the `swiftc` found on `PATH`
+/// (the toolchain that builds and runs the tests, as in the Linux jobs of CI). `nil` when there is none.
+let swiftcCommand: [String]? = {
+    #if canImport(Darwin)
+    return FileManager.default.isExecutableFile(atPath: "/usr/bin/xcrun") ? ["/usr/bin/xcrun", "swiftc"] : nil
+    #else
+    let directories = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
+    return directories.map { "\($0)/swiftc" }.first { FileManager.default.isExecutableFile(atPath: $0) }.map { [$0] }
+    #endif
+}()
+
+/// Whether the tests that compile programs with `swiftc` can run.
+let swiftcAvailable = swiftcCommand != nil
+
+/// Whether `xcrun` is there: the tests that compile for Apple's SDKs need it.
+let xcrunAvailable = FileManager.default.isExecutableFile(atPath: "/usr/bin/xcrun")
+
+/// Runs `swiftc` with `arguments` (`swiftcCommand`); `nil` when it cannot be started.
+func runSwiftc(_ arguments: [String], environment: [String: String]? = nil) -> (status: Int32, output: String)? {
+    guard let command = swiftcCommand else { return nil }
+    return runProcess(command[0], Array(command.dropFirst()) + arguments, environment: environment)
+}
+
+/// The file name of a shared library named `name`, as the platform's linker looks for it with `-l<name>`.
+func sharedLibraryFileName(_ name: String) -> String {
+    #if canImport(Darwin)
+    return "lib\(name).dylib"
+    #else
+    return "lib\(name).so"
+    #endif
+}
 
 /// The files that the tests write, in one directory of the test process below the temporary directory
 /// (`xcmutate-tests/<pid>`). It is removed when the process exits, and by the next test process when this one did not
@@ -130,6 +159,6 @@ func compileSwift(_ source: String, in directory: URL, name: String, arguments: 
     let file = directory.appendingPathComponent("\(name).swift")
     let executable = directory.appendingPathComponent(name).path
     try source.write(to: file, atomically: true, encoding: .utf8)
-    let result = try #require(runProcess("/usr/bin/xcrun", ["swiftc"] + arguments + ["-o", executable, file.path]))
+    let result = try #require(runSwiftc(arguments + ["-o", executable, file.path]))
     return (result.status, result.output, executable)
 }

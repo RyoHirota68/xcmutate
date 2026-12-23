@@ -97,17 +97,17 @@ struct InlinableBodiesTests {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let libraryFile = folder.appendingPathComponent("Ranges.swift")
                 try library.write(to: libraryFile, atomically: true, encoding: .utf8)
-                let compiled = try #require(runProcess("/usr/bin/xcrun", [
-                    "swiftc", "-O", "-swift-version", "6", "-parse-as-library", "-emit-library", "-emit-module", "-module-name", "Ranges",
+                let compiled = try #require(runSwiftc([
+                    "-O", "-swift-version", "6", "-parse-as-library", "-emit-library", "-emit-module", "-module-name", "Ranges",
                     "-emit-module-path", folder.appendingPathComponent("Ranges.swiftmodule").path,
-                    "-o", folder.appendingPathComponent("libRanges.dylib").path, libraryFile.path,
+                    "-o", folder.appendingPathComponent(sharedLibraryFileName("Ranges")).path, libraryFile.path,
                 ]))
                 try #require(compiled.status == 0, "\(compiled.output)")
                 let clientFile = folder.appendingPathComponent("main.swift")
                 try client.write(to: clientFile, atomically: true, encoding: .utf8)
                 let executable = folder.appendingPathComponent("client").path
-                let linked = try #require(runProcess("/usr/bin/xcrun", [
-                    "swiftc", "-O", "-swift-version", "6", "-I", folder.path, "-L", folder.path, "-lRanges",
+                let linked = try #require(runSwiftc([
+                    "-O", "-swift-version", "6", "-I", folder.path, "-L", folder.path, "-lRanges",
                     "-Xlinker", "-rpath", "-Xlinker", folder.path, "-o", executable, clientFile.path,
                 ]))
                 try #require(linked.status == 0, "\(linked.output)")

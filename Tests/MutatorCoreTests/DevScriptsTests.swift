@@ -11,13 +11,26 @@ import Testing
         ]))
     }
 
-    /// A process that runs until it is terminated: the owner of a slot.
+    /// A process that runs until it is stopped (`stop`): the owner of a slot. Its output goes nowhere: a process that
+    /// kept the test process's output open would keep `swift test` waiting until it ended.
     static func owner() throws -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sleep")
         process.arguments = ["600"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
         try process.run()
         return process
+    }
+
+    /// Stops owners and waits for them to end. With SIGKILL: in the Linux jobs of CI, SIGTERM (`terminate()`) did not
+    /// stop them, and each test waited until its `sleep` ended (`Process` does not reset the signal actions and mask
+    /// that a child takes over from the test process, as `Subprocess` does).
+    static func stop(_ processes: Process...) {
+        for process in processes {
+            kill(process.processIdentifier, SIGKILL)
+            process.waitUntilExit()
+        }
     }
 
     /// The PID of a process that has ended.
@@ -37,7 +50,7 @@ import Testing
         try withTemporaryDirectory { directory in
             let prefix = directory.appendingPathComponent("lock")
             let a = try Self.owner(), b = try Self.owner()
-            defer { a.terminate(); b.terminate() }
+            defer { Self.stop(a, b) }
             let first = try Self.run(prefix, ["acquire", "PR 1 fixture", "--no-wait", "--pid", "\(a.processIdentifier)"])
             #expect(first.status == 0 && first.output == prefix.path + "\n", "\(first.output)")
             let lines = Self.owner(of: prefix.path).split(separator: "\n")
@@ -60,7 +73,7 @@ import Testing
         try withTemporaryDirectory { directory in
             let prefix = directory.appendingPathComponent("lock")
             let a = try Self.owner(), b = try Self.owner()
-            defer { a.terminate(); b.terminate() }
+            defer { Self.stop(a, b) }
             let high = try Self.run(prefix, ["acquire", "x", "--no-wait", "--pid", "\(a.processIdentifier)"], maxLoad: "-1")
             #expect(high.status == 1 && high.output.contains("load average"), "\(high.output)")
             #expect(!FileManager.default.fileExists(atPath: prefix.path))
@@ -86,7 +99,7 @@ import Testing
             #expect(status.output.contains("\(prefix.path)2: free (owner ended): crashed"), "\(status.output)")
 
             let a = try Self.owner()
-            defer { a.terminate() }
+            defer { Self.stop(a) }
             let taken = try Self.run(prefix, ["acquire", "next", "--no-wait", "--pid", "\(a.processIdentifier)"])
             #expect(taken.status == 0 && taken.output == prefix.path + "2\n", "\(taken.output)")
             #expect(Self.owner(of: prefix.path + "2").hasPrefix("next "))
@@ -98,7 +111,7 @@ import Testing
         try withTemporaryDirectory { directory in
             let prefix = directory.appendingPathComponent("lock")
             let a = try Self.owner(), b = try Self.owner()
-            defer { a.terminate(); b.terminate() }
+            defer { Self.stop(a, b) }
             _ = try Self.run(prefix, ["acquire", "a", "--no-wait", "--pid", "\(a.processIdentifier)"])
             _ = try Self.run(prefix, ["acquire", "b", "--no-wait", "--pid", "\(b.processIdentifier)"])
             let released = try Self.run(prefix, ["release", "--pid", "\(b.processIdentifier)"])

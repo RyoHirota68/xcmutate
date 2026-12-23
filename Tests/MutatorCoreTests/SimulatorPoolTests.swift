@@ -116,7 +116,7 @@ import Testing
             let fake = try Fake(directory)
             _ = try fake.run(["pool", "start"])
             let a = try HeavySlotTests.owner(), b = try HeavySlotTests.owner(), c = try HeavySlotTests.owner()
-            defer { a.terminate(); b.terminate(); c.terminate() }
+            defer { HeavySlotTests.stop(a, b, c) }
             let first = try fake.run(["lend", "--pid", "\(a.processIdentifier)", "--no-wait"])
             let second = try fake.run(["lend", "--pid", "\(b.processIdentifier)", "--no-wait"])
             let one = try #require(fake.udid(first.output)), two = try #require(fake.udid(second.output))
@@ -151,7 +151,7 @@ import Testing
 
             _ = try fake.run(["pool", "start"])
             let a = try HeavySlotTests.owner()
-            defer { a.terminate() }
+            defer { HeavySlotTests.stop(a) }
             let old = try #require(fake.udid(try fake.run(["lend", "--pid", "\(a.processIdentifier)"], size: 1).output))
             _ = try fake.run(["return", old, "--pid", "\(a.processIdentifier)"], size: 1)
             let file = fake.pool.appendingPathComponent("\(old).json")
@@ -178,7 +178,7 @@ import Testing
                                                  environment: environment)?.output.trimmingCharacters(in: .whitespacesAndNewlines))
             try "\(orphan) xcmutate-tmp-pool-0000aa\n".write(to: fake.pool.appendingPathComponent("record"), atomically: true, encoding: .utf8)
             let a = try HeavySlotTests.owner()
-            defer { a.terminate() }
+            defer { HeavySlotTests.stop(a) }
             let lent = try fake.run(["lend", "--pid", "\(a.processIdentifier)"])
             #expect(lent.output.contains("never entered"), "\(lent.output)")
             #expect(fake.udid(lent.output) != orphan)
