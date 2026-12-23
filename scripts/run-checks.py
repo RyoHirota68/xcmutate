@@ -7,7 +7,8 @@
 
 The names are those of scripts/checks-for-change.py. The tool is built once and its executable copied, so a build
 during a long check does not replace it. Checks that need a simulator share one: the one given with --udid, or one
-that scripts/temp-simulator.sh creates and deletes at the end. Each check writes its output to
+that scripts/temp-simulator.sh lends from its pool of booted simulators when the pool is on (`temp-simulator.sh pool
+start`) and returns at the end, or else creates and deletes at the end. Each check writes its output to
 .build/checks/<check>.log; reports of the fixture, the units and Muter go to .build/checks/reports, where
 compare-reports finds the pairs of one process per mutant and --shared-process.
 
@@ -312,8 +313,8 @@ def main():
 
     udid, created = args.udid, False
     if any(CHECKS[n][0].get("simulator") for n in names) and not udid:
-        udid = subprocess.run([os.path.join(REPO, "scripts", "temp-simulator.sh"), "create", "--label", "checks"],
-                              check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+        udid = subprocess.run([os.path.join(REPO, "scripts", "temp-simulator.sh"), "get", "--label", "checks",
+                               "--pid", str(os.getpid())], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
         created = True
 
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -361,7 +362,7 @@ def main():
                   f"{minutes:.0f} min: {line}", flush=True)
     finally:
         if created:
-            subprocess.run([os.path.join(REPO, "scripts", "temp-simulator.sh"), "delete", udid])
+            subprocess.run([os.path.join(REPO, "scripts", "temp-simulator.sh"), "put", udid])
 
     print("\n" + "\n".join(header + [row(*r) for r in results]))
     return 1 if any(status != 0 for _, status, _, _ in results) else 0

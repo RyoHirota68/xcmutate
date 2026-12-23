@@ -97,9 +97,12 @@ scripts/heavy-slot.py status                      # who holds the slots
 For a single check by hand, make a simulator of your own, inside a slot as well:
 
 ```bash
-udid="$(scripts/temp-simulator.sh create)"
-scripts/verify-fixture.sh "$udid" --select-tests reach --shared-process
-scripts/temp-simulator.sh delete "$udid"
+# In one command: the simulator is lent only while this shell runs
+udid="$(scripts/temp-simulator.sh get --pid $$)" && {   # from the pool of booted simulators when it is on, else a new one
+  scripts/verify-fixture.sh "$udid" --select-tests reach --shared-process; result=$?
+  scripts/temp-simulator.sh put "$udid"                # back to the pool, or deleted
+  (exit $result)                                       # the check's status
+}
 ```
 
 The regressions (`scripts/verify-regressions.sh`) run on GitHub before the merge, in step 7, when the change needs

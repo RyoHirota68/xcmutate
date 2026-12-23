@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/verify-direct-workers.yml'
       - 'scripts/verify-direct-workers.sh'
+      - 'scripts/temp-simulator.sh'
+      - 'scripts/simulator-pool.py'
 
 permissions:
   contents: read

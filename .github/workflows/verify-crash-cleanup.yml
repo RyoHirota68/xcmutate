@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/verify-crash-cleanup.yml'
       - 'scripts/verify-crash-cleanup.sh'
+      - 'scripts/temp-simulator.sh'
+      - 'scripts/simulator-pool.py'
       - 'Sources/MutatorRunner/CrashReportCleanup.swift'
 
 permissions:

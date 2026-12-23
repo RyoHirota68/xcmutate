@@ -47,6 +47,7 @@ on:
       - ".github/workflows/checks.yml"
       - "scripts/run-checks.py"
       - "scripts/temp-simulator.sh"
+      - "scripts/simulator-pool.py"
 
 permissions:
   contents: read

@@ -93,6 +93,22 @@ scripts/temp-simulator.sh delete "$udid"
 
 Its simulators are named `xcmutate-tmp-<label>-<random>` (the label defaults to the checkout's directory), and `delete` refuses any other simulator. `scripts/temp-simulator.sh list` shows them; `scripts/temp-simulator.sh delete-mine` deletes those that the checkout created and left behind (not while a check of the checkout still runs on one).
 
+When several checks run on one Mac at the same time, each boot of a new simulator adds to the load of the others. `scripts/temp-simulator.sh` also keeps a pool of booted simulators that checks borrow and give back. It is off until `scripts/temp-simulator.sh pool start`; then `scripts/run-checks.py` and the scripts that used to create a simulator (`verify-crash-cleanup.sh`, `verify-direct-workers.sh`, `verify-ios-impact.sh`) borrow one, and without the pool they create and delete their own as before:
+
+```bash
+scripts/temp-simulator.sh pool start     # turn the pool on (simulators are made when first needed)
+# In one shell (an agent: in one command): lend one from the pool (or create one when the pool is off), check, give it back
+udid="$(scripts/temp-simulator.sh get --pid $$)" && {
+  scripts/verify-fixture.sh "$udid" --select-tests reach --shared-process; result=$?
+  scripts/temp-simulator.sh put "$udid"  # reset it and give it back, or delete it when it is not the pool's
+  (exit $result)                         # the check's status
+}
+scripts/temp-simulator.sh pool           # the pool's simulators and who holds them
+scripts/temp-simulator.sh drain          # delete the simulators no one holds; the pool is off once empty
+```
+
+The pool holds up to `XCMUTATE_SIM_POOL_SIZE` simulators (default 4, as many as `scripts/heavy-slot.py` has slots), named `xcmutate-tmp-pool-<random>`; when all are lent, `get` waits. A lent simulator belongs to a process (the caller, or `--pid`). When that process ends without giving it back, and no process has its UDID in its command line any more (a check that outlived its shell), the next borrower gets it after a reset. So `get`, the check and `put` run in one shell: a shell that ends after `get` gives the simulator away, and `put` from another process is refused while the simulator's holder runs. Giving one back resets it without a reboot: the apps installed since the pool created it are uninstalled with their data, and the privacy settings, the keychain and the pasteboard are reset. `put --erase` erases it instead. `scripts/simulator-pool.py` describes the rest.
+
 Smaller steps, useful while working:
 
 ```bash
@@ -197,7 +213,7 @@ It fetches public packages at fixed commits into `.build/campaign` (nothing of t
 
 `scripts/checks-for-change.py` reads what a branch changed since it left `origin/main` and prints the checks of the rows below that apply, with the reason for each: those that CI runs anyway, those to run, those that the release runs, and those that need something outside this repository. It leans towards more checks: a file under `Sources/` is also matched by the words in the code of its changed lines (an option such as `--time-limit` shows up as `timeLimit`; words in `//` comments and in the text of help and progress lines do not count), and a file that only the general row matches is named, because the change may still belong to a narrower row. The long checks (the fixture checks, Muter, the generated programs, the public corpus, self-mutation, the load measurement) take an hour or more on a runner and are listed only for a change that can change a verdict or what a run does: the files of the row "What a run does" and of the narrower rows. Those that take hours and measure the tool as a whole rather than one change (self-mutation, Muter both ways, the fixture with one process per mutant, the generated programs and the public corpus) are listed under their own heading: a pull request does not run them, and the release runs them once on its commit ([below](#before-a-release)). A pull request that changes the script or the fixture of one of them runs that one. A file under `Sources/` whose diff changes only `//` comments and the text of help and progress lines gets no long check: `swift test`, the regressions of its folder, and the short checks of the rows that apply. The text of warnings and errors counts as code, because the tool also searches it, compares it and writes it into reports; so do lines inside a multi-line literal or with a raw or regex literal, and every change of the files that write code into the project or the test host. The script's description has the details. A unit test (`ChecksForChangeTests`) fails when the script and this table disagree, so a change to the table needs the same change in the script.
 
-`scripts/run-checks.py <names>` runs checks by those names, one after another, with one build of the tool and one simulator of its own (`scripts/temp-simulator.sh`), and ends with a table of results. The workflow `.github/workflows/checks.yml` runs the same on a GitHub-hosted macOS runner, by hand, for a branch or commit that contains the script:
+`scripts/run-checks.py <names>` runs checks by those names, one after another, with one build of the tool and one simulator (`scripts/temp-simulator.sh`: borrowed from the pool when it is on, else its own), and ends with a table of results. The workflow `.github/workflows/checks.yml` runs the same on a GitHub-hosted macOS runner, by hand, for a branch or commit that contains the script:
 
 ```bash
 gh workflow run checks.yml -f ref=<branch> -f checks="$(scripts/checks-for-change.py --names)"
