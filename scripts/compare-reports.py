@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compares the verdicts of two JSON reports of `xcmutate run`, mutant by mutant (by stable key).
 
-    scripts/compare-reports.py [--by-position] [--detection-only] <reference.json> <other.json>
+    scripts/compare-reports.py [--by-position] [--detection-only | --allow-stopped-crash] <reference.json> <other.json>
 
 Used to check that a faster way of running (`--shared-process`, `--workers`, `--select-tests reach`)
 gives the same verdict for every mutant as one process per mutant does.
@@ -17,9 +17,14 @@ Two comparisons are printed, because they answer different questions:
 
 Exits with 1 if a mutant has a different verdict or exists in only one report. With `--detection-only`
 a difference that stays inside one outcome does not count (use it to compare runs made with different
-`--confirm-kills`). `killedBy` does not decide the exit code (a shared process reports at most 20
-failing tests, and narrowed tests name fewer); the script notes when the other report names a failing
-test that the reference does not.
+`--confirm-kills`). With `--allow-stopped-crash` only the difference that a shared process is known to
+make does not count: a Crash in the reference that is a Killed in the other report from a run stopped at
+its first failing test (`stoppedAtFirstFailure`). That run stopped at a test that failed an assertion
+before the test that crashes had run, so the mutant is detected either way; the mutant is still printed,
+marked "allowed". `scripts/run-checks.py` passes it for the pairs of Muter's projects, where 10 mutants
+of BonMot and FFCParserCombinator do this. `killedBy` does not decide the exit code (a shared process
+reports at most 20 failing tests, and narrowed tests name fewer); the script notes when the other report
+names a failing test that the reference does not.
 """
 import json
 import sys
@@ -64,8 +69,9 @@ def main():
     # mutants by file, position, operator and change instead
     by_position = "--by-position" in arguments
     detection_only = "--detection-only" in arguments
-    arguments = [a for a in arguments if a not in ("--by-position", "--detection-only")]
-    if len(arguments) != 2:
+    allow_stopped_crash = "--allow-stopped-crash" in arguments
+    arguments = [a for a in arguments if a not in ("--by-position", "--detection-only", "--allow-stopped-crash")]
+    if len(arguments) != 2 or (detection_only and allow_stopped_crash):
         print(__doc__, file=sys.stderr)
         return 64
     reference, a = load(arguments[0], by_position)
@@ -78,6 +84,8 @@ def main():
     common = len([k for k in a if k in b])
     other_outcome = [d for d in different if outcome(d[1]) != outcome(d[2])]
     other_kind = [d for d in different if outcome(d[1]) == outcome(d[2])]
+    stopped_crash = [d for d in other_kind if allow_stopped_crash and d[1] == "Crash" and d[2] == "Killed"
+                     and b[d[0]].get("stoppedAtFirstFailure") is True]
     print(f"{common - len(other_outcome)} of {len(a)} mutants have the same outcome in both reports (detected / not detected / not judged)")
     print(f"{common - len(different)} of {len(a)} mutants have the same verdict in both reports (the status as written)")
     for key in only_a:
@@ -87,7 +95,8 @@ def main():
     for key, first, second in other_outcome:
         print(f"  different outcome: {key}: {first} (reference) / {second}")
     for key, first, second in other_kind:
-        print(f"  same outcome ({outcome(first)}), another verdict: {key}: {first} (reference) / {second}")
+        allowed = " (allowed: stopped at its first failing test)" if (key, first, second) in stopped_crash else ""
+        print(f"  same outcome ({outcome(first)}), another verdict: {key}: {first} (reference) / {second}{allowed}")
     if extra_killers:
         print(f"  note: {len(extra_killers)} killed mutants name a failing test that the reference does not")
     for label, report in (("reference", reference), ("other", other)):
@@ -105,7 +114,7 @@ def main():
         print(line)
     if detection_only:
         return 1 if other_outcome or only_a or only_b else 0
-    return 1 if different or only_a or only_b else 0
+    return 1 if len(different) > len(stopped_crash) or only_a or only_b else 0
 
 
 if __name__ == "__main__":
