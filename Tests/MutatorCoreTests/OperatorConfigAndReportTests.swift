@@ -333,12 +333,15 @@ struct DisableCommentTests {
             let i = a > 7
             let j = a > 8 //\u{3000}xcmutate:disable-line
             let k = a > 9 ? "a > b" : "a"// xcmutate:disable-line
-            return b && c && d && e && g && h && i && j && !k.isEmpty
+            let m = a > 10 ? /* c */ "a" : "b"// xcmutate:disable-line
+            let n = a > 11 // see "x"// xcmutate:disable-line
+            let o = a > 12 ? "`" : "http://x"// xcmutate:disable-line
+            return b && c && d && e && g && h && i && j && !k.isEmpty && !m.isEmpty && n && !o.isEmpty
         }
 
         """
         let result = generate(source, options: GeneratorOptions(operators: [.boundary]))
-        #expect(result.ignored.map(\.start.line) == [3, 5, 7, 10, 11, 13, 15, 16, 17])
+        #expect(result.ignored.map(\.start.line) == [3, 5, 7, 10, 11, 13, 15, 16, 17, 18, 19, 20])
         #expect(result.mutants.isEmpty)
         #expect(result.warnings.isEmpty, "\(result.warnings)")
     }

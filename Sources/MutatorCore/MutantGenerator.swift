@@ -55,7 +55,7 @@ public struct MutantGenerator: Sendable {
 
         let bytes = Array(source.utf8)
         let converter = SourceLocationConverter(fileName: filePath, tree: foldedFile)
-        let disabled = DisableComments(source: source, commentLines: DisableComments.commentLines(in: foldedFile, converter: converter))
+        let disabled = DisableComments(source: source, comments: DisableComments.comments(in: foldedFile, converter: converter))
         // Declarations of this file that the rules below need, added to those of the other files of the project
         let declarations = ProjectDeclarationFinder(viewMode: .sourceAccurate)
         declarations.walk(foldedFile)
@@ -444,10 +444,11 @@ public struct DisableComments: Sendable {
     private var lines: [Int: Rule] = [:]
     public private(set) var warnings: [GenerationWarning] = []
 
-    /// The lines on which a comment holds the marker (`// xcmutate:…`). The same text in a string literal
-    /// (`let hint = "// xcmutate:disable"`) is not a directive.
-    static func commentLines(in tree: SourceFileSyntax, converter: SourceLocationConverter, marker: String = DisableComments.marker) -> Set<Int> {
-        var lines: Set<Int> = []
+    /// The text of each comment that holds the marker (`// xcmutate:…`), by line: a block comment over several lines
+    /// gives one piece per line. Only comment text is read, so the same text in a string literal
+    /// (`let hint = "// xcmutate:disable"`) and the code before a trailing comment play no part.
+    static func comments(in tree: SourceFileSyntax, converter: SourceLocationConverter, marker: String = DisableComments.marker) -> [Int: [Substring]] {
+        var comments: [Int: [Substring]] = [:]
         for token in tree.tokens(viewMode: .sourceAccurate) {
             var offset = token.position.utf8Offset
             func scan(_ trivia: Trivia) {
@@ -457,8 +458,8 @@ public struct DisableComments: Sendable {
                     case let .lineComment(text), let .blockComment(text), let .docLineComment(text), let .docBlockComment(text):
                         if text.contains(marker) {
                             let first = converter.location(for: AbsolutePosition(utf8Offset: offset)).line
-                            let last = converter.location(for: AbsolutePosition(utf8Offset: offset + max(length - 1, 0))).line
-                            lines.formUnion(first...max(first, last))
+                            let parts = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                            for (index, part) in parts.enumerated() { comments[first + index, default: []].append(part) }
                         }
                     default:
                         break
@@ -470,11 +471,21 @@ public struct DisableComments: Sendable {
             offset += token.trimmedLength.utf8Length
             scan(token.trailingTrivia)
         }
-        return lines
+        return comments
     }
 
-    /// - Parameter commentLines: when given, only these lines can hold a directive (`commentLines(in:converter:)`).
+    /// - Parameter commentLines: when given, only these lines can hold a directive, and each is read whole.
     public init(source: String, commentLines: Set<Int>? = nil) {
+        self.init(source: source, texts: { lineNumber, line in commentLines?.contains(lineNumber) == false ? [] : [line] })
+    }
+
+    /// - Parameter comments: the text of the comments on each line (`comments(in:converter:)`); only these can hold
+    ///   a directive.
+    init(source: String, comments: [Int: [Substring]]) {
+        self.init(source: source, texts: { lineNumber, _ in comments[lineNumber] ?? [] })
+    }
+
+    private init(source: String, texts: (Int, Substring) -> [Substring]) {
         var block = Rule()
         var next: Rule?
         var lineNumber = 0
@@ -488,7 +499,12 @@ public struct DisableComments: Sendable {
             var here = block
             if let pending = next { merge(&here, pending) }
             next = nil
-            if commentLines?.contains(lineNumber) != false, let directive = Self.parse(line, lineNumber: lineNumber, warnings: &warnings) {
+            // The first directive on the line counts, as before
+            var found: (kind: String, operators: Set<MutationOperator>, hadNames: Bool)?
+            for text in texts(lineNumber, line) where found == nil {
+                found = Self.parse(text, lineNumber: lineNumber, warnings: &warnings)
+            }
+            if let directive = found {
                 // If names were written but none of them is known, disable nothing
                 let rule = Rule(all: directive.operators.isEmpty && !directive.hadNames, operators: directive.operators)
                 switch directive.kind {
@@ -581,20 +597,13 @@ public struct DisableComments: Sendable {
         return stars > 0 && text.dropLast(stars).hasSuffix("/")
     }
 
-    static let quotes: Set<Character> = ["`", "\"", "'", "\u{201C}", "\u{2018}"]
-
-    /// Whether the marker is quoted: inside a code span of the comment (an odd number of backticks since the comment
-    /// began), or right after a backtick or a quotation mark, before an opener or not. Before an opener, only a quote
-    /// inside an earlier comment counts: in `"a > b"// xcmutate:disable-line` the quotation mark ends the code's
-    /// string literal, and the directive is real.
+    /// Whether the marker is quoted inside its comment (`before` is the comment's text before it): inside a code span
+    /// or a quotation (an odd number of backticks or of `"` before it), or right after an opening quotation mark
+    /// (`'`, `“`, `‘`), before an opener or not.
     private static func isQuoted(_ before: Substring) -> Bool {
-        let openers = [before.firstRange(of: "//"), before.firstRange(of: "/*")].compactMap { $0?.upperBound }
-        let comment = openers.min().map { before[$0...] } ?? before
-        if comment.filter({ $0 == "`" }).count % 2 == 1 { return true }
-        guard endsWithOpener(before) else { return before.last.map(quotes.contains) ?? false }
-        let head = before.dropLast(before.reversed().prefix { $0 == "/" || $0 == "*" }.count)
-        guard let last = head.last, quotes.contains(last) else { return false }
-        return head.contains("//") || head.contains("/*")
+        if before.filter({ $0 == "`" }).count % 2 == 1 || before.filter({ $0 == "\"" }).count % 2 == 1 { return true }
+        let head = endsWithOpener(before) ? trimmedEnd(before.dropLast(before.reversed().prefix { $0 == "/" || $0 == "*" }.count)) : before
+        return head.last.map { $0 == "'" || $0 == "\u{201C}" || $0 == "\u{2018}" } ?? false
     }
 
     public func isDisabled(line: Int, operator op: MutationOperator) -> Bool {
