@@ -535,7 +535,7 @@ struct LimitsAndReportingTests {
     @Test func aQuietPhaseSaysHowFarItHasGot() throws {
         #expect(RunProgress.heartbeatLine(phase: "build", elapsed: 482, hint: "1,204 source files compiled so far") == "build: still running after 8m02s (1,204 source files compiled so far)")
         #expect(RunProgress.heartbeatLine(phase: "baseline", elapsed: 59.6, hint: nil) == "baseline: still running after 1m00s")
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-progress-\(UUID().uuidString)")
+        let directory = Scratch.unique("xcmutate-progress")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let build = directory.appendingPathComponent("build.log")

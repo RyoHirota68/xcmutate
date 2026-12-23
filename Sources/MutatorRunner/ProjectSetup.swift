@@ -1297,8 +1297,13 @@ public enum ProjectSetup {
 
     // MARK: The command
 
-    /// The prefix of init's own work directories (`<prefix><pid>`), in the temporary directory or the `--work-dir`.
+    /// The prefix of init's own work directories (`<prefix><pid>`), in `temporaryBase` or the `--work-dir`.
     static let workPrefix = "\(ToolInfo.name)-init-"
+
+    /// Where init works without `--work-dir`: a directory of its own in the temporary directory, which is all that
+    /// `removeOrphanWork` lists. The temporary directory itself is shared by every tool of the user; listing it took
+    /// 18 s with 450,000 entries.
+    static var temporaryBase: URL { FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-init") }
 
     /// Removes the work directories of init processes that no longer exist (an init that was killed).
     static func removeOrphanWork(in base: URL) {
@@ -1347,8 +1352,8 @@ public enum ProjectSetup {
                                                     ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: options.root) }) {
             throw Failure(phase: "setup", refusal.description)
         }
-        // Init's work: in the work directory given, else in the temporary directory
-        let base = options.workDir.map { resolved($0, options) } ?? FileManager.default.temporaryDirectory
+        // Init's work: in the work directory given, else in a directory of its own in the temporary directory
+        let base = options.workDir.map { resolved($0, options) } ?? temporaryBase
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         // The work directory given is the runs' too: marked as the tool's own and locked, as a run does (so that
         // `clean` or a run does not remove it under the trials)
@@ -1370,7 +1375,11 @@ public enum ProjectSetup {
         var succeeded = false
         var keepTrialLogs = false
         // After a failure only the logs that the messages name are kept; the next init removes them
-        defer { cleanUp(work, keepLogs: !succeeded || keepTrialLogs) }
+        defer {
+            cleanUp(work, keepLogs: !succeeded || keepTrialLogs)
+            // The directory of its own, when nothing else is in it (rmdir: another init may be working there)
+            if options.workDir == nil { rmdir(base.path) }
+        }
         var created: String?
         defer { if let created { SimulatorWorkers.delete(created) } }
         /// A full disk, said as such: it shows as a command, a build or a trial that fails, or a file not written.

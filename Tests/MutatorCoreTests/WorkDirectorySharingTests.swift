@@ -7,8 +7,7 @@ import Testing
 @Suite struct WorkDirectorySharingTests {
     /// A scratch directory (symlinks resolved, so that paths compare equal) that is removed afterwards.
     private func withScratch(_ body: (URL) throws -> Void) throws {
-        let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("xcmutate-workdir-sharing-\(UUID().uuidString)")
+        let base = Scratch.unique("xcmutate-workdir-sharing")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: base) }
         try body(base)

@@ -389,7 +389,7 @@ struct FileSelectionTests {
 @Suite("Config, journal, judgement, gates and reports")
 struct ConfigJournalAndReportTests {
     func temporaryDirectory() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-s7-\(UUID().uuidString)")
+        let url = Scratch.unique("xcmutate-s7")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

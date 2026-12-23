@@ -8,7 +8,7 @@ import Testing
 @Suite("--runner swiftpm: reading swift test")
 struct SwiftPMRunnerTests {
     static func write(_ xctest: String?, _ testing: String?) throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-swiftpm-\(UUID().uuidString)")
+        let dir = Scratch.unique("xcmutate-swiftpm")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let xunit = dir.appendingPathComponent("tests.xml")
         if let xctest { try xctest.write(to: xunit, atomically: true, encoding: .utf8) }
@@ -205,7 +205,7 @@ struct SwiftPMReachTests {
     }
 
     @Test func suitesComeFromTheResultFiles() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-suites-\(UUID().uuidString)")
+        let dir = Scratch.unique("xcmutate-suites")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let xctest = dir.appendingPathComponent("xctest.xml"), testing = dir.appendingPathComponent("swift-testing.xml")
         try SwiftPMRunnerTests.passingXCTest.write(to: xctest, atomically: true, encoding: .utf8)
@@ -485,7 +485,7 @@ struct SwiftPMLinuxLinesTests {
     @Test func testProductsOfEachLayout() throws {
         let fm = FileManager.default
         func scratch(_ files: [String]) throws -> URL {
-            let root = fm.temporaryDirectory.appendingPathComponent("xcmutate-products-\(UUID().uuidString)")
+            let root = Scratch.unique("xcmutate-products")
             for file in files {
                 let url = root.appendingPathComponent(file)
                 try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -858,7 +858,7 @@ struct SwiftPMConsoleTests {
     }
 
     @Test func theSummaryOfACrashNamesTheTestThatWasRunning() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-console-\(UUID().uuidString)")
+        let dir = Scratch.unique("xcmutate-console")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let reading = SwiftPMResults.ConsoleReading.crashed([SwiftPMResults.Case(classname: "ProbeTests.ATests", name: "test1Pass", failure: nil, skipped: false)],
@@ -1153,7 +1153,7 @@ struct SwiftPMUnfinishedTests {
     /// `--test-arg --no-parallel` after the tool's `--parallel`: SwiftPM writes no result file for XCTest, and the
     /// outputs are not read (XCTest ran in one process)
     @Test func withoutXCTestsResultFileTheOutputsAreNotRead() throws {
-        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("absent-\(UUID().uuidString)/tests.xml")
+        let missing = Scratch.unique("absent", suffix: "/tests.xml")
         let log = "Test Suite 'All tests' started at 2026-12-22 08:30:00.000.\nTest Suite 'All tests' passed at 2026-12-22 08:30:00.100.\n\t Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds"
         #expect(SwiftPMResults.parallelSummary(xctest: missing, testing: SwiftPMResults.swiftTestingFile(for: missing), log: log).noEvidence == nil)
     }

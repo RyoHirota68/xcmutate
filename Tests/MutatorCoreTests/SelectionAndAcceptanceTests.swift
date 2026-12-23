@@ -60,7 +60,7 @@ struct SelectionAndAcceptanceTests {
     }
 
     @Test func acceptedFileRoundTrip() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("accepted-\(UUID().uuidString).json")
+        let url = Scratch.unique("accepted", suffix: ".json")
         defer { try? FileManager.default.removeItem(at: url) }
         #expect(try AcceptedFile.load(url).accepted.isEmpty)
         let file = AcceptedFile(accepted: [.init(key: "A.swift::f()::boundary::0011", reason: "equivalent", location: "A.swift:1:2 > -> >=", acceptedAt: "2026-11-20T00:00:00Z")])

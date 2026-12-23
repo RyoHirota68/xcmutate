@@ -198,7 +198,7 @@ struct ExecutionOracleTests {
 
     @Test(.enabled(if: available), .timeLimit(.minutes(10)))
     func switchesBehaveLikeSingleMutations() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-oracle-\(UUID().uuidString)")
+        let dir = Scratch.unique("xcmutate-oracle")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
