@@ -876,6 +876,17 @@ public enum MutantSample {
     /// a sample of a smaller limit is part of one of a larger limit.
     public static func choose(_ keys: [String], limit: Int) -> Set<String> {
         guard limit < keys.count else { return Set(keys) }
+        return Set(ordered(keys, limit: limit))
+    }
+
+    /// The keys that `choose` takes, in the order of their priorities: the order in which a sampled run with a time
+    /// limit runs them.
+    ///
+    /// The priorities of a file are evenly spaced, so this order alternates between the files in proportion to their
+    /// shares of the sample, and its first `k` keys are the sample of the limit `k`. A run that a time limit cuts short
+    /// has then examined mutants spread over the files instead of those of the first files alone. With a
+    /// `limit` of all keys or more, every key is returned, in the same order.
+    public static func ordered(_ keys: [String], limit: Int) -> [String] {
         func digest(_ text: String) -> [UInt8] { Array(SHA256.hash(data: Data(text.utf8))) }
         let byFile = Dictionary(grouping: Set(keys), by: { key in key.range(of: "::").map { String(key[..<$0.lowerBound]) } ?? key })
         var ordered: [(priority: Double, hash: String, key: String)] = []
@@ -892,6 +903,14 @@ public enum MutantSample {
             }
         }
         ordered.sort { ($0.priority, $0.hash, $0.key) < ($1.priority, $1.hash, $1.key) }
-        return Set(ordered.prefix(max(limit, 0)).map(\.key))
+        return ordered.prefix(max(limit, 0)).map(\.key)
+    }
+
+    /// `mutants` in the order of `ranks` (a key's place in `ordered`); mutants whose keys have no place keep their
+    /// order, after the others.
+    public static func inRunOrder(_ mutants: [Mutant], ranks: [String: Int]) -> [Mutant] {
+        mutants.enumerated()
+            .sorted { (ranks[$0.element.key] ?? Int.max, $0.offset) < (ranks[$1.element.key] ?? Int.max, $1.offset) }
+            .map(\.element)
     }
 }
