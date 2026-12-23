@@ -294,6 +294,43 @@ struct ArgumentRemovalInheritanceTests {
         #expect(changes(kept) == ["deep: true | i.reversed()"])
     }
 
+    @Test func conformancesInExtensionsAndConstraintsInOtherPlaces() {
+        let source = """
+        protocol Pageable {}
+        extension Pageable { func flip(deep: Bool = false) {} }
+        struct Items: Sequence { func makeIterator() -> IndexingIterator<[Int]> { [].makeIterator() } }
+        extension Items: Pageable {}
+        protocol Listed {}
+        extension Listed { func list(all: Bool = false) {} }
+        struct Rows: Listed {}
+        extension Rows: Collection {}
+        protocol Pinned {}
+        extension Pinned { func pin(top: Bool = false) {} }
+        func show(_ v: some NSView & Pinned) { v.pin(top: true) }
+        protocol Framed {}
+        extension Framed { func frame(inset: Bool = false) {} }
+        struct Box<T> {}
+        extension Box where T: NSView & Framed { func fit(_ t: T) { t.frame(inset: true) } }
+        protocol Tinted {}
+        extension Tinted { func tint(dark: Bool = false) {} }
+        protocol Holder { associatedtype View: NSView, Tinted }
+        protocol Sized {}
+        extension Sized { func resize(fit: Bool = false) {} }
+        class Operation {}
+        func run<T: Foundation.Operation & Sized>(_ t: T) { t.resize(fit: true) }
+        struct Make { init<T: NSView & Shaded>(_ t: T) { t.shade(dark: true) } }
+        protocol Shaded {}
+        extension Shaded { func shade(dark: Bool = false) {} }
+        func f(_ items: Items, _ rows: Rows, _ h: some Holder) {
+            items.flip(deep: true)
+            rows.list(all: true)
+        }
+        func g<H: Holder>(_ v: H.View) { v.tint(dark: true) }
+
+        """
+        #expect(changes(source).isEmpty)
+    }
+
     /// The module of another package, with a class and a protocol of its own.
     private static let otherModule = """
     open class Base {

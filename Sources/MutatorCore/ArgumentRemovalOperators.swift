@@ -262,6 +262,9 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
         var conformsTo: [String: Set<String>] = [:]
         var protocolNames: Set<String> = []
         var aliasNames: Set<String> = []
+        /// The names under which the extensions of a type are recorded (`extension:Items`, `extension:Outer.Items`),
+        /// by the last part of the name
+        var extensionsByName: [String: Set<String>] = [:]
         /// The types that the code of the project declares (a stub of the tests may have the name of a type of another
         /// module)
         var declaredTypes: Set<String>
@@ -292,22 +295,35 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
             // `typealias Base = Foundation.Operation`: not the project's `Operation`
             for (name, kind) in kinds where kind == "qualified alias" { aliases[name] = "" }
             aliasNames = Set(aliases.keys).union(aliasMembers.keys).union(nestedAliasMembers.keys)
+            for name in Set(conformsTo.keys).union(constraints.keys) where name.hasPrefix(extensionPrefix) {
+                if let last = Self.extendedName(name) { extensionsByName[last, default: []].insert(name) }
+            }
         }
 
         /// Whether a type, or a type below it (a subclass, a protocol that refines it, a type that conforms to it,
         /// also in an extension or through a type alias), may be a subclass of a class that the project does not
         /// declare: then the instances on which a method of the type is called may have methods of that class, which
         /// the tool does not know.
+        /// The last part of the name of the type that an extension extends (`extension:Outer.Items` → `Items`).
+        static func extendedName(_ name: String) -> String? {
+            guard name.hasPrefix(extensionPrefix) else { return nil }
+            return name.dropFirst(extensionPrefix.count).split(separator: ".").last.map(String.init)
+        }
+
+        /// A type and its extensions: what one adds (a conformance, a constraint) is the other's too.
+        func sameType(_ name: String) -> Set<String> {
+            if let extended = Self.extendedName(name) { return [extended] }
+            return extensionsByName[name] ?? []
+        }
+
         mutating func mayInheritMethods(_ owner: String) -> Bool {
             if let answer = answers[owner] { return answer }
-            var below: Set<String> = [owner]
             // An extension's methods are methods of the type it extends, and of the types below that type
-            if owner.hasPrefix(extensionPrefix), let last = owner.split(separator: ".").last.map(String.init) {
-                below.insert(String(last.dropFirst(last.hasPrefix(extensionPrefix) ? extensionPrefix.count : 0)))
-            }
-            var pending = Array(below)
+            var below: Set<String> = [owner]
+            var pending = [owner]
             while let name = pending.popLast() {
                 var next = inheritors[name] ?? []
+                next.formUnion(sameType(name))
                 // `typealias Alias = Owner` or `= Owner & Other`: an inheritance clause may name the alias
                 next.formUnion(aliases.filter { $0.value == name }.keys)
                 next.formUnion(aliasMembers.filter { $0.value.contains(name) }.keys)
@@ -326,12 +342,12 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
         /// `Sequence.reversed()`). A protocol of another module that the project's protocol refines does not do this,
         /// but it is not told apart here.
         func mayMeetProtocolOfOtherModule(_ owner: String, _ below: Set<String>) -> Bool {
-            let base = owner.split(separator: ".").last.map { String($0.dropFirst($0.hasPrefix(extensionPrefix) ? extensionPrefix.count : 0)) } ?? owner
-            guard protocolNames.contains(base) else { return false }
+            guard protocolNames.contains(Self.extendedName(owner) ?? owner) else { return false }
             var seen: Set<String> = []
             var pending = Array(below)
             while let name = pending.popLast() {
                 guard seen.insert(name).inserted else { continue }
+                pending += sameType(name)
                 for other in (conformsTo[name] ?? []).union(constraints[name] ?? []) {
                     guard projectClassesAndProtocols.contains(other) else { return true }
                     pending.append(other)
@@ -557,6 +573,7 @@ final class ParameterListFinder: SyntaxVisitor {
     }
 
     override func visit(_ node: InitializerDeclSyntax) -> SyntaxVisitorContinueKind {
+        recordGenericConstraints(node.genericParameterClause, node.genericWhereClause)
         let list = Self.parameters(node.signature.parameterClause, of: node)
         var current = node.parent
         while let n = current {
@@ -670,8 +687,40 @@ final class ParameterListFinder: SyntaxVisitor {
     /// Records what a type conforms to or inherits (see `ArgumentRemovalOperatorCollector.conformances`).
     private func recordConformances(_ name: String, _ clause: InheritanceClauseSyntax?) {
         for inherited in clause?.inheritedTypes ?? [] {
-            for member in Self.memberNames(inherited.type) { addPair(ArgumentRemovalOperatorCollector.conformances, name, member) }
+            for member in Self.bothNames(inherited.type) { addPair(ArgumentRemovalOperatorCollector.conformances, name, member) }
         }
+    }
+
+    /// The names of `memberNames`, and for a qualified name (`Foundation.Operation`) unknown as well: the last part
+    /// links it to a type of the project of that name, unknown keeps it from standing for that type.
+    static func bothNames(_ type: TypeSyntax) -> [String] {
+        Array(Set(memberNames(type)).union(memberNames(type, qualifiedAsUnknown: true))).sorted()
+    }
+
+    /// Records that a value has all the names of a group (a composition, the constraints of a generic parameter).
+    private func recordTogether(_ group: [String]) {
+        let names = Set(group)
+        guard names.count > 1 else { return }
+        for name in names { for other in names where other != name { addPair(ArgumentRemovalOperatorCollector.selfConstraints, name, other) } }
+    }
+
+    /// `some NSView & Pinned`, `any Sequence & Pageable`, a composition in a clause or a constraint: a value of it has
+    /// every name of it.
+    override func visit(_ node: CompositionTypeSyntax) -> SyntaxVisitorContinueKind {
+        recordTogether(node.elements.flatMap { Self.bothNames($0.type) })
+        return .visitChildren
+    }
+
+    /// `associatedtype View: NSView, Pinned`
+    override func visit(_ node: AssociatedTypeDeclSyntax) -> SyntaxVisitorContinueKind {
+        var group = (node.inheritanceClause?.inheritedTypes ?? []).flatMap { Self.bothNames($0.type) }
+        for requirement in node.genericWhereClause?.requirements ?? [] {
+            guard case .conformanceRequirement(let conformance) = requirement.requirement,
+                  conformance.leftType.trimmedDescription == node.name.text else { continue }
+            group += Self.bothNames(conformance.rightType)
+        }
+        recordTogether(group)
+        return .visitChildren
     }
 
     /// Records the constraints on `Self` of a where clause around the methods of a type (`where Self: NSObject`).
@@ -694,16 +743,14 @@ final class ParameterListFinder: SyntaxVisitor {
     private func recordGenericConstraints(_ clause: GenericParameterClauseSyntax?, _ whereClause: GenericWhereClauseSyntax?) {
         var names: [String: [String]] = [:]
         for parameter in clause?.parameters ?? [] {
-            if let inherited = parameter.inheritedType { names[parameter.name.text, default: []] += Self.memberNames(inherited) }
+            if let inherited = parameter.inheritedType { names[parameter.name.text, default: []] += Self.bothNames(inherited) }
         }
         let requirements = Array(whereClause?.requirements ?? []) + Array(clause?.genericWhereClause?.requirements ?? [])
         for requirement in requirements {
             guard case .conformanceRequirement(let conformance) = requirement.requirement else { continue }
-            names[conformance.leftType.trimmedDescription, default: []] += Self.memberNames(conformance.rightType)
+            names[conformance.leftType.trimmedDescription, default: []] += Self.bothNames(conformance.rightType)
         }
-        for group in names.values where group.count > 1 {
-            for name in group { for other in group where other != name { addPair(ArgumentRemovalOperatorCollector.selfConstraints, name, other) } }
-        }
+        for group in names.values { recordTogether(group) }
     }
 
     /// What a type inherits, by name; a composition or another type that has no name here counts as unknown.
@@ -745,6 +792,7 @@ final class ParameterListFinder: SyntaxVisitor {
             for member in Self.memberNames(inherited.type, qualifiedAsUnknown: true) { addPair(ArgumentRemovalOperatorCollector.typeDeclarations, name, member) }
         }
         recordSelfConstraints(name, node.genericWhereClause)
+        recordGenericConstraints(nil, node.genericWhereClause)
         return .visitChildren
     }
 
@@ -800,6 +848,8 @@ final class ParameterListFinder: SyntaxVisitor {
         let name = Self.extensionName(node.extendedType)
         recordConformances(name, node.inheritanceClause)
         recordSelfConstraints(name, node.genericWhereClause)
+        // `extension Box where T: NSView & Pinned`, or `where T: NSView, T: Pinned`
+        recordGenericConstraints(nil, node.genericWhereClause)
         if !inTests, let extended = Self.typeName(node.extendedType) { addPair(ArgumentRemovalOperatorCollector.typeKinds, extended, "extended") }
         return .visitChildren
     }
