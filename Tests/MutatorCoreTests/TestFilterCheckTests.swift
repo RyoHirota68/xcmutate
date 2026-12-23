@@ -64,7 +64,7 @@ struct TestFilterCheckTests {
             ["BlueprintName": "ServerTests", "ProductModuleName": "ServerUnitTests", "TestBundlePath": "__TESTHOST__/PlugIns/ServerUnitTests.xctest"],
             ["BlueprintName": "CoreTests", "ProductModuleName": "CoreTests", "TestBundlePath": "__TESTROOT__/Debug/CoreTests.xctest"],
         ]]]]
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-filters-\(UUID().uuidString).xctestrun")
+        let url = Scratch.unique("xcmutate-filters", suffix: ".xctestrun")
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         #expect(TestFilterCheck.bundleTargets(xctestrun: url) == ["ServerUnitTests": "ServerTests"])

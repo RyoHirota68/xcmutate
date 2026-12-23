@@ -337,7 +337,7 @@ struct SharedProcessTests {
     /// process, and evaluations are counted in the region.
     @Test func theHelperReadsTheActiveMutantFromTheSharedRegion() throws {
         guard ExecutionOracleTests.available else { return }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shared-process-\(UUID().uuidString)")
+        let dir = Scratch.unique("shared-process")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let original = """
@@ -380,7 +380,7 @@ struct SharedProcessTests {
     /// (on Apple platforms the lock is called through a function pointer that `dlsym` looked up).
     @Test func theHelpersLockKeepsTheCountsOfConcurrentEvaluations() throws {
         guard ExecutionOracleTests.available else { return }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shared-process-\(UUID().uuidString)")
+        let dir = Scratch.unique("shared-process")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let result = process("""

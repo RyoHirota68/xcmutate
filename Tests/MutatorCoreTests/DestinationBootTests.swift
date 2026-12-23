@@ -53,7 +53,7 @@ struct DestinationBootTests {
     }
 
     static func temporaryDirectory() -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("destination-boot-\(UUID().uuidString)")
+        let url = Scratch.unique("destination-boot")
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

@@ -114,7 +114,7 @@ import Testing
     }
 
     static func runOnDiff(_ diff: String, names: Bool = false) throws -> (status: Int32, output: String) {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("checks-for-change-\(UUID().uuidString).diff")
+        let file = Scratch.unique("checks-for-change", suffix: ".diff")
         try diff.write(to: file, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: file) }
         return try run((names ? ["--names"] : []) + ["--diff-file", file.path])

@@ -94,7 +94,7 @@ struct ScoreHistoryTests {
     }
 
     @Test func theFileIsAppendedToAndReadBack() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-history-\(UUID().uuidString)")
+        let directory = Scratch.unique("xcmutate-history")
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("sub/history.jsonl")
         let entry = ScoreHistory.entry(for: Self.report(killed: 6, survived: 4), targets: [])

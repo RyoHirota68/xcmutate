@@ -19,7 +19,7 @@ struct RunnerTests {
     }
 
     @Test func readsTraceFile() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("trace-\(UUID().uuidString)")
+        let url = Scratch.unique("trace")
         try "R 1\nR 2\nA 3\ngarbage\nR 4\n".write(to: url, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: url) }
         let trace = Trace.read(url)
@@ -57,7 +57,7 @@ struct RunnerTests {
     }
 
     @Test func subprocessTimeoutKillsProcessGroup() throws {
-        let log = FileManager.default.temporaryDirectory.appendingPathComponent("sub-\(UUID().uuidString).log").path
+        let log = Scratch.unique("sub", suffix: ".log").path
         defer { try? FileManager.default.removeItem(atPath: log) }
         // 子プロセスの孫（sleep）までグループごと止まること
         let outcome = try Subprocess.run(["/bin/sh", "-c", "sleep 30 & sleep 30; echo never"], logPath: log, timeout: 1)
@@ -72,7 +72,7 @@ struct RunnerTests {
 
     /// A child that ignores SIGTERM itself is killed after the grace period, or at once when nothing it writes is needed.
     @Test func aChildThatIgnoresSIGTERMIsKilled() throws {
-        let log = FileManager.default.temporaryDirectory.appendingPathComponent("sub-\(UUID().uuidString).log").path
+        let log = Scratch.unique("sub", suffix: ".log").path
         defer { try? FileManager.default.removeItem(atPath: log) }
         let stubborn = ["/bin/sh", "-c", "trap '' TERM; sleep 30 & wait"]
         let graceful = try Subprocess.run(stubborn, logPath: log, timeout: 0.5, stop: .graceful(seconds: 1))
@@ -89,7 +89,7 @@ struct RunnerTests {
     /// the signals ignored, which starts the test's command through the tool's own spawn is not possible), so the
     /// check is on the disposition that a child reports: `trap` lists nothing as ignored.
     @Test func childrenGetTheDefaultSignalActions() throws {
-        let log = FileManager.default.temporaryDirectory.appendingPathComponent("sub-\(UUID().uuidString).log").path
+        let log = Scratch.unique("sub", suffix: ".log").path
         defer { try? FileManager.default.removeItem(atPath: log) }
         // Ignore the signals in this process for the length of the spawn, as `InterruptHandler.install()` does
         let signals = [SIGTERM, SIGHUP]
@@ -209,7 +209,7 @@ struct RunnerTests {
 
     @Test func workCopyContainsOnlyTrackedAndUntrackedFiles() throws {
         let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent("wc-\(UUID().uuidString)")
+        let base = Scratch.unique("wc")
         let repo = base.appendingPathComponent("repo")
         try fm.createDirectory(at: repo.appendingPathComponent("Sources"), withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: base) }
@@ -230,7 +230,7 @@ struct RunnerTests {
 
     @Test func reportsAndScore() throws {
         let source = "func f(_ a: Int) -> Bool {\n    a > 0 && a < 9\n}\n"
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rep-\(UUID().uuidString)")
+        let dir = Scratch.unique("rep")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         try source.write(to: dir.appendingPathComponent("F.swift"), atomically: true, encoding: .utf8)

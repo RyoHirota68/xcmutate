@@ -90,10 +90,35 @@ extension Array {
 /// `xcrun` is needed by the tests that compile with `swiftc`.
 let swiftcAvailable = FileManager.default.isExecutableFile(atPath: "/usr/bin/xcrun")
 
+/// The files that the tests write, in one directory of the test process below the temporary directory
+/// (`xcmutate-tests/<pid>`). It is removed when the process exits, and by the next test process when this one did not
+/// exit (it was killed, or a test crashed), so that files a test does not remove itself do not pile up in the user's
+/// temporary directory: thousands of them made listing that directory take many seconds.
+enum Scratch {
+    static let parent = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("xcmutate-tests")
+
+    static let root: URL = {
+        let fm = FileManager.default
+        // Those of test processes that no longer exist
+        for name in (try? fm.contentsOfDirectory(atPath: parent.path)) ?? [] {
+            guard let pid = Int32(name), pid != getpid(), !(kill(pid, 0) == 0 || errno == EPERM) else { continue }
+            try? fm.removeItem(at: parent.appendingPathComponent(name))
+        }
+        let root = parent.appendingPathComponent(String(getpid()))
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        atexit { try? FileManager.default.removeItem(at: Scratch.root) }
+        return root
+    }()
+
+    /// A new path below `root`, `<name>-<UUID><suffix>`; nothing is created there.
+    static func unique(_ name: String, suffix: String = "") -> URL {
+        root.appendingPathComponent("\(name)-\(UUID().uuidString)\(suffix)")
+    }
+}
+
 /// Runs `body` with a new temporary directory and removes it afterwards.
 func withTemporaryDirectory<T>(_ prefix: String = "xcmutate-tests", _ body: (URL) throws -> T) throws -> T {
-    let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-        .appendingPathComponent("\(prefix)-\(UUID().uuidString)")
+    let directory = Scratch.unique(prefix)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     return try body(directory)

@@ -123,7 +123,7 @@ struct SimulatorRestoreTests {
     @Test func calendarLeavesOutSubscribedItemsButCountsSubscribedCalendars() throws {
         let sqlite = "/usr/bin/sqlite3"
         guard FileManager.default.isExecutableFile(atPath: sqlite) else { return }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("restore-calendar-\(UUID().uuidString)")
+        let directory = Scratch.unique("restore-calendar")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = directory.appendingPathComponent("Calendar.sqlitedb").path
@@ -172,7 +172,7 @@ struct SimulatorRestoreTests {
     @Test func calendarQueryFailsWithoutTheStoreTable() throws {
         let sqlite = "/usr/bin/sqlite3"
         guard FileManager.default.isExecutableFile(atPath: sqlite) else { return }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("restore-calendar-\(UUID().uuidString)")
+        let directory = Scratch.unique("restore-calendar")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = directory.appendingPathComponent("Calendar.sqlitedb").path

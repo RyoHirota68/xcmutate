@@ -238,7 +238,7 @@ struct TestReachTests {
     /// after something else (a test boundary) was written.
     @Test(.enabled(if: ExecutionOracleTests.available))
     func helperRecordsReachPerTest() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-s8-\(UUID().uuidString)")
+        let dir = Scratch.unique("xcmutate-s8")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let source = """
@@ -286,7 +286,7 @@ struct TestReachTests {
     /// once per test, not once per evaluation.
     @Test(.enabled(if: ExecutionOracleTests.available))
     func helpersOfSeveralFilesRecordOncePerTest() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-s8-\(UUID().uuidString)")
+        let dir = Scratch.unique("xcmutate-s8")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let main = """
@@ -340,7 +340,7 @@ struct TestReachTests {
     /// records was appended).
     @Test(.enabled(if: ExecutionOracleTests.available))
     func moreThan64KiBSinceTheLastLookRecordsAgain() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-trace64-\(UUID().uuidString)")
+        let dir = Scratch.unique("xcmutate-trace64")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let main = """

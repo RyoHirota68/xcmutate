@@ -13,7 +13,7 @@ import Testing
 
     /// A changelog and a changelog.d/ of their own in a temporary directory.
     struct Copy {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("collect-changelog-\(UUID().uuidString)")
+        let root = Scratch.unique("collect-changelog")
         var changelog: URL { root.appendingPathComponent("CHANGELOG.md") }
         var fragments: URL { root.appendingPathComponent("changelog.d") }
 
@@ -216,7 +216,7 @@ import Testing
 
     /// A line added to the Unreleased section is refused; the same section, or one removed by a release, is not.
     @Test func aNewLineInUnreleasedIsRefused() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("collect-changelog-base-\(UUID().uuidString).md")
+        let base = Scratch.unique("collect-changelog-base", suffix: ".md")
         try Self.changelog.write(to: base, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: base) }
         func check(_ text: String) throws -> (status: Int32, output: String) {

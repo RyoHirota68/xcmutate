@@ -8,7 +8,7 @@ import Testing
     /// A scratch directory, removed afterwards. Not resolved: the paths given to `ignoring` then go through the
     /// temporary directory's symbolic link, as a path given on the command line can.
     private func withScratch(_ body: (URL) throws -> Void) throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-tree-changes-\(UUID().uuidString)")
+        let base = Scratch.unique("xcmutate-tree-changes")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: base) }
         try body(base)

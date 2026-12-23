@@ -877,6 +877,10 @@ struct InitAndTimingTests {
 
     /// What an init that was killed left is removed by the next one; that of an init still running is not.
     @Test func theNextInitRemovesWhatAKilledOneLeft() throws {
+        // Without --work-dir, init works in a directory of its own, so that this lists that directory and not the
+        // whole temporary directory
+        #expect(ProjectSetup.temporaryBase.lastPathComponent == "xcmutate-init")
+        #expect(ProjectSetup.temporaryBase.deletingLastPathComponent().standardizedFileURL == FileManager.default.temporaryDirectory.standardizedFileURL)
         let finished = Process()
         finished.executableURL = URL(fileURLWithPath: "/usr/bin/true")
         try finished.run()
