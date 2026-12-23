@@ -7,7 +7,7 @@
 # AGENTS.md describes what the hook looks for
 ^secret: AGENTS\.md:[0-9]+:.*names from a list of private terms, local paths and addresses
 # The public name and its addresses (not for the search "address", which checks the author and the committer)
-^(private term|path or address|secret|identifier): .*RyoHirota68
+^(private term|path or address|identifier): .*RyoHirota68
 ^(private term|path or address): .*users\.noreply\.github\.com
 # Paths in descriptions of what the tool does, and in tests of path spellings
 ^path or address: Tests/MutatorCoreTests/WorkDirectoryTests\.swift:[0-9]+:.*/private/tmp
@@ -29,3 +29,15 @@
 ^secret: SECURITY\.md:
 # Where the examples for other CI services take the token of the comment from (a variable, no value)
 ^secret: (docs/ci\.md|examples/ci-services/[^:]+):[0-9]+:.*`?COMMENT_TOKEN`?,? (as )?a secret( environment variable)?\b
+# The tests of the hook outside a push: made-up paths and addresses in a repository of their own
+^path or address: Tests/MutatorCoreTests/AgentChecksTests\.swift:[0-9]+:.*(/Users/someone|someone@company\.co\.jp|me@corp\.com)
+# Descriptions of what the hook looks for, in the Stop hook, CI and their test
+^secret: (scripts/agent-stop-check\.sh|\.github/workflows/ci\.yml):[0-9]+:.*(addresses|paths),? and secrets
+^secret: scripts/agent-stop-check\.sh:[0-9]+:.*(search for secrets|\^\(secret: )
+^secret: scripts/agent-stop-check\.sh:[0-9]+:(.*XCMUTATE_SECRET_PLACES|label = re\.compile\(r"\^\(secret\|)
+# Dependabot signs its commits with GitHub's support address
+^path or address: commit [0-9a-f]+:[0-9]+:Signed-off-by: dependabot\[bot\] <support@github\.com>$
+# The tests of the searches outside a push talk about secrets and use made-up ones
+^secret: Tests/MutatorCoreTests/AgentChecksTests\.swift:[0-9]+:.*(made-up-value|[Ss]ecrets?\b|the password comes from|words such as "password"|TextOfSecretsOut|"ghp_" \+)
+# The release notes name the tap's token by its variable (no value)
+^secret: docs/development/releasing\.md:[0-9]+:.*`HOMEBREW_TAP` and the secret$

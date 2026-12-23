@@ -92,8 +92,9 @@ Run the checks again on the final commit if the review changed code that they ex
 
 ## 4. Review locally, then push once and open the pull request
 
-Review the whole branch (in Claude Code: `/code-review high`), fix what it finds, run the affected tests again, and
-review again until nothing is left. Then:
+Review the whole branch (in Claude Code: `/code-review high`, which follows [REVIEW.md](../../../REVIEW.md)), fix what
+it finds, run the affected tests again, and review again until nothing is left. `scripts/changed-gates.py` lists the
+changed files that decide whether a change passes; the pull request says why each changed. Then:
 
 ```bash
 git fetch -q && git rebase origin/main          # and run the unit tests again if main moved

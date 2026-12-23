@@ -13,17 +13,21 @@ development, and that may be said.
   targets, simulators or tickets, no local absolute paths, no e-mail addresses, in code, tests, fixtures, documents or
   commit messages. A problem found in a private project is reproduced with a fixture of this repository and described
   by its shape ("a large UIKit app with about 1,200 tests"). The `pre-push` hook ([below](#before-the-first-push))
-  checks every push for this.
+  checks every push for this, and CI's job `repository-checks` checks the commits of every pull request the same
+  way (without the list of private terms, which stays outside the repository).
 - **Commits** are made with your own GitHub account's name and address (if you do not want to publish an address,
   GitHub gives you a noreply one under Settings → Emails). Never commit under someone else's name.
   Messages in English, imperative mood, one logical change per commit.
-- **No force push** to `main`. Work on a branch and open a pull request.
+- **No force push** to `main`. Work on a branch and open a pull request: other worktrees and pull requests are based
+  on `main`, and the release checks the commits that reached it through pull requests.
 - **Do not grow the default DerivedData** (`~/Library/Developer/Xcode/DerivedData`): every `xcodebuild` gets an explicit
-  `-derivedDataPath` under the work directory or `.build/` (the scripts do this).
+  `-derivedDataPath` under the work directory or `.build/` (the scripts do this). The default one is shared with every
+  other project on the Mac, and builds of several sessions there interfere.
 - **Simulators**: use your own, from `scripts/temp-simulator.sh`: `create` and `delete`, or, when its pool is on,
   `get --pid $$`, the check and `put` in one command ([CONTRIBUTING.md](CONTRIBUTING.md#the-full-check)). Unless you
-  are asked to, never boot, shut down or delete a simulator you did not create.
-- `brew install`, `brew tap` and `sudo` only when the user asks for them.
+  are asked to, never boot, shut down or delete a simulator you did not create: another session's check may be
+  running on it.
+- `brew install`, `brew tap` and `sudo` only when the user asks for them: they change the Mac for everyone on it.
 - `ToolInfo.version` (`Sources/MutatorRunner/ToolInfo.swift`) changes only in a release, and `CHANGELOG.md` is not
   edited: a change a user can notice adds `changelog.d/<issue number>.md` ([changelog.d/README.md](changelog.d/README.md)).
 - **English documents** state facts with their conditions and avoid sales language, superlatives and filler (the tone
@@ -68,6 +72,16 @@ swift test --filter StableKeyTests           # one suite
 - `Sources/MutatorRunner/AgentGuideText.swift` and `AgentSkillText.swift` are generated from `docs/agent-guide.md` and
   `.claude/skills/mutation-test-loop/SKILL.md`: after changing those, run `scripts/generate-agent-guide.py` (`--check`
   only compares).
+- In Claude Code, `.claude/settings.json` runs `scripts/agent-stop-check.sh` when a turn ends. In each worktree in
+  which the session or its subagents edited a file, it repeats the pre-push searches on the commits and the
+  uncommitted changes since `origin/main`, and compares the generated texts, the table of checks and `changelog.d/`
+  when the branch changed them, in about a second. A session that only reads another one's worktree is not stopped.
+  When it reports a problem, fix it, or say which one cannot be fixed now and why; it blocks at most twice for the
+  same problems. CI's job `repository-checks` runs the same checks on the pull request, for sessions where the hook
+  does not run.
+- A review follows [REVIEW.md](REVIEW.md). When a change touches a file that decides whether a change passes (an
+  expected result of a fixture, a check script, a workflow, an assertion of a unit test; `scripts/changed-gates.py`
+  lists them), the pull request says why.
 - One change from its worktree to the merge: the steps and their rules are in
   [CONTRIBUTING.md, "From a branch to `main`"](CONTRIBUTING.md#from-a-branch-to-main), and
   [.claude/skills/change-to-main/SKILL.md](.claude/skills/change-to-main/SKILL.md) gives them as commands. Which checks

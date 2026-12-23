@@ -15,6 +15,7 @@ Closes #
 - [ ] `swift build` and `swift test` pass
 - [ ] The checks for this kind of change: <!-- which, and the result line of each -->
 - [ ] Not run, and why: <!-- for example: no simulator available -->
+- [ ] Files that decide whether a change passes: <!-- "none", or why each changed: expected results of fixtures, check scripts, workflows, rules, removed or changed assertions. scripts/changed-gates.py lists them, and CI's job repository-checks warns about them -->
 
 ## Does it change anything for existing users?
 

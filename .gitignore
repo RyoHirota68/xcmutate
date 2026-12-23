@@ -9,5 +9,7 @@ xcuserdata/
 __pycache__/
 *.pyc
 
-# Instructions for this machine only (see AGENTS.md)
+# Instructions for this machine only (see AGENTS.md), and files that Claude Code writes for one session or machine
 CLAUDE.local.md
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
