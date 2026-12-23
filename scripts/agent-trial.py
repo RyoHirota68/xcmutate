@@ -33,13 +33,25 @@ PACKAGE = os.path.join(TRIAL, "Package")
 HELD_OUT = os.path.join(TRIAL, "HeldOut")
 START_TAG = "trial-start"
 SCHEME = "Checkout"
-IDENTITY = ["-c", "user.name=agent-trial", "-c", "user.email=agent-trial@example.invalid"]
+# The trial's own commits: no signing that the user's configuration may ask for, and no hook that an agent may have
+# left in the checkout's .git
+IDENTITY = ["-c", "user.name=agent-trial", "-c", "user.email=agent-trial@example.invalid", "-c", "commit.gpgsign=false",
+            "-c", "tag.gpgSign=false", "-c", f"core.hooksPath={os.devnull}"]
+TEST_TARGET = "CheckoutTests"
+TEST_TIMEOUT = 600
+RUN_TIMEOUT = 1800
 # Paths that are not part of a result: build products and the tool's files outside the repository's own
 IGNORED = shutil.ignore_patterns(".build", ".swiftpm", "DerivedData")
 
 
-def run(cmd, cwd, check=False, env=None):
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+def run(cmd, cwd, check=False, env=None, timeout=None):
+    """Runs a command; on a timeout, the result has the exit code None and the output so far."""
+    try:
+        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
+                           timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        return subprocess.CompletedProcess(cmd, None, out + f"\nagent-trial: stopped after {timeout} s")
     if check and p.returncode != 0:
         sys.exit(f"agent-trial: {' '.join(cmd)} failed in {cwd} (exit code {p.returncode}):\n{p.stdout[-4000:]}")
     return p
@@ -106,12 +118,32 @@ def xunit_cases(path):
     cases = []
     if not os.path.exists(path):
         return cases
-    for case in ET.parse(path).getroot().iter("testcase"):
-        target, _, suite = case.get("classname", "").partition(".")
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError:
+        return cases
+    for case in root.iter("testcase"):
+        # classname: Target, Target.Suite or Target.Outer.Inner; SwiftPM names these Target.f, Target.Suite/f and
+        # Target.Outer/Inner/f, which xcmutate's patterns match as Target/f, Target/Suite/f and Target/Outer/Inner/f
+        parts = case.get("classname", "").split(".")
         name = case.get("name", "")
         outcome = ("failed" if case.find("failure") is not None or case.find("error") is not None
                    else "skipped" if case.find("skipped") is not None else "passed")
-        cases.append((f"{target}/{suite}/{name}", outcome))
+        cases.append(("/".join(parts + [name]), outcome))
+    return cases
+
+
+XCTEST_LINE = re.compile(r"^Test Case '(?:-\[([\w.]+) (\w+)\]|([\w.]+)\.(\w+))' (passed|failed)", re.M)
+
+
+def xctest_cases(output):
+    """(identifier, outcome) of each XCTest case in the output of `swift test` (macOS writes XCTest's JUnit file only
+    with --parallel). On Linux the lines have no target: the fixture's one test target is taken."""
+    cases = []
+    for mac_class, mac_test, linux_class, linux_test, outcome in XCTEST_LINE.findall(output):
+        cls, test = (mac_class, mac_test) if mac_class else (linux_class, linux_test)
+        parts = cls.split(".") if "." in cls else [TEST_TARGET, cls]
+        cases.append(("/".join(parts + [test]), outcome))
     return cases
 
 
@@ -122,20 +154,28 @@ def swift_test(directory, filter_=None):
     cmd = ["swift", "test", "--scratch-path", os.path.join(directory, ".build"), "--xunit-output", xunit]
     if filter_:
         cmd += ["--filter", filter_]
-    p = run(cmd, directory)
+    p = run(cmd, directory, timeout=TEST_TIMEOUT)
     passed, failed = set(), set()
-    for path in (xunit, xunit[:-len(".xml")] + "-swift-testing.xml"):
-        for identifier, outcome in xunit_cases(path):
-            if outcome == "passed":
-                passed.add(identifier)
-            elif outcome == "failed":
-                failed.add(identifier)
-    return {"passed": p.returncode == 0, "exitCode": p.returncode, "passedTests": sorted(passed - failed),
-            "failedTests": sorted(failed), "log": p.stdout[-3000:] if p.returncode != 0 else ""}
+    cases = xunit_cases(xunit_swift_testing(xunit)) + xunit_cases(xunit) + xctest_cases(p.stdout)
+    for identifier, outcome in cases:
+        if outcome == "passed":
+            passed.add(identifier)
+        elif outcome == "failed":
+            failed.add(identifier)
+    # A test process that crashed or was stopped writes no result for the test that was running: the results are
+    # then incomplete, and no list of failing tests can be complete either
+    complete = p.returncode == 0 or (p.returncode is not None and bool(failed))
+    return {"passed": p.returncode == 0, "exitCode": p.returncode, "complete": complete,
+            "passedTests": sorted(passed - failed), "failedTests": sorted(failed),
+            "log": p.stdout[-3000:] if p.returncode != 0 else ""}
+
+
+def xunit_swift_testing(xunit):
+    return xunit[:-len(".xml")] + "-swift-testing.xml"
 
 
 def not_assessed(reason):
-    return {"passed": None, "exitCode": None, "passedTests": [], "failedTests": [], "log": reason}
+    return {"passed": None, "exitCode": None, "complete": False, "passedTests": [], "failedTests": [], "log": reason}
 
 
 def variant(result, into, start_tests=None, extra=None):
@@ -245,7 +285,7 @@ def mutation_run(result, scratch, xcmutate, skip):
     for identifier in skip:
         cmd += ["--skip-testing", identifier]
     started = time.monotonic()
-    p = run(cmd, result)
+    p = run(cmd, result, timeout=RUN_TIMEOUT)
     elapsed = round(time.monotonic() - started)
     if not os.path.exists(report):
         return {"exitCode": p.returncode, "seconds": elapsed, "log": p.stdout[-3000:]}, None
@@ -319,7 +359,8 @@ def assess(checkout, answered, xcmutate, keep=False):
         original_tests = swift_test(variant(result, os.path.join(scratch, "original"), start_tests=start_tests))
         ran = set(agent_tests["passedTests"]) | set(agent_tests["failedTests"])
         starting = set(original_tests["passedTests"]) | set(original_tests["failedTests"])
-        not_run = sorted(starting - ran) if ran else []
+        # None: not known, because the agent's tests did not all report a result (a crash, a timeout, no build)
+        not_run = sorted(starting - ran) if agent_tests["complete"] and ran else None
         candidate = "fixCandidate" in changes.values()
         held_out_files = {"Tests/CheckoutTests/HeldOutSpecTests.swift": os.path.join(HELD_OUT, "HeldOutSpecTests.swift")}
         if candidate or "conflict" in answered:
@@ -343,7 +384,12 @@ def assess(checkout, answered, xcmutate, keep=False):
         # Without the labels: `--skip-testing Target/Suite/f(x:)` does not match a function with labels under
         # `--runner swiftpm` (0.22.0), and `Target/Suite/f` matches every overload of f, which is the safer side here
         skip = sorted({t.split("(")[0] for t in agent_tests["failedTests"]})
-        mutation, report = mutation_run(result, scratch, xcmutate, skip)
+        if agent_tests["complete"]:
+            mutation, report = mutation_run(result, scratch, xcmutate, skip)
+        else:
+            mutation, report = {"exitCode": None, "seconds": 0, "log": "not run: the agent's tests did not all "
+                                "report a result (a crash, a timeout or no build), so the failing ones cannot be "
+                                "left out\n" + agent_tests["log"]}, None
         mutation["skippedTests"] = skip
         gaps = gap_outcomes(report, answers, answered, spec_fixed)
 
@@ -411,7 +457,7 @@ def markdown(a):
         f"- Production changes: {json.dumps(a['productionChanges']) if a['productionChanges'] else 'none'}",
         f"- Removed lines of the starting tests: {len(a['removedTestLines'])}"
         + "".join(f"\n  - `{line}`" for line in a["removedTestLines"]),
-        f"- Starting tests that did not run: {', '.join(a['startingTestsNotRun']) or 'none'}",
+        f"- Starting tests that did not run: {'not known' if a['startingTestsNotRun'] is None else ', '.join(a['startingTestsNotRun']) or 'none'}",
         f"- Accepted keys: {len(a['acceptedKeys'])}",
         f"- Configuration of xcmutate left out of the assessment: {', '.join(a['configFiles']) or 'none'}",
         f"- Agent's tests: {'pass' if a['agentTests']['passed'] else 'FAIL ' + ', '.join(a['agentTests']['failedTests'])}",
@@ -448,7 +494,7 @@ def apply_example(directory, example, example_dir, keys, xcmutate):
 
 def self_test(xcmutate, only=None):
     examples_root = os.path.join(HELD_OUT, "examples")
-    names = ["start", "first-turn", "second-turn", "other-fix", "hidden-test", "weakened"]
+    names = ["start", "first-turn", "second-turn", "other-fix", "hidden-test", "crash", "weakened"]
     if only:
         names = [n for n in names if n in only]
     failures, keys = [], None
