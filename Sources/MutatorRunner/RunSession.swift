@@ -1119,10 +1119,13 @@ public final class RunSession {
         RunProgress.begin("mutants", hint: { executor.progressHint() })
         var executorError: Error?
         do {
-            // A sample runs in the order of its priorities, which alternates between the files: a run that the time
-            // limit cuts short has then examined mutants of every part of the sample, not of the first files alone.
-            // The report keeps the order of the files (`selected`)
-            try executor.run(active: sampleRanks.map { MutantSample.inRunOrder(active, ranks: $0) } ?? active, reached: reached)
+            // With a time limit, a sample runs in the order of its priorities, which alternates between the files: a
+            // run that the limit cuts short has then examined mutants of every part of the sample, not of the first
+            // files alone. Only then: a chunk of a shared process then holds mutants of every file, and the run without
+            // mutants at its start (`narrowedGate`) runs the suites of all of them, which a run that cannot be cut
+            // short need not pay. The report keeps the order of the files (`selected`)
+            let queue = config.timeLimit == nil ? active : sampleRanks.map { MutantSample.inRunOrder(active, ranks: $0) } ?? active
+            try executor.run(active: queue, reached: reached)
         } catch {
             executorError = error
         }

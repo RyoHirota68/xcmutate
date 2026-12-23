@@ -875,7 +875,8 @@ public enum MutantSample {
         return Set(ordered(keys, limit: limit))
     }
 
-    /// The keys that `choose` takes, in the order of their priorities: the order in which a sampled run runs them.
+    /// The keys that `choose` takes, in the order of their priorities: the order in which a sampled run with a time
+    /// limit runs them.
     ///
     /// The priorities of a file are evenly spaced, so this order alternates between the files in proportion to their
     /// shares of the sample, and its first `k` keys are the sample of the limit `k`. A run that a time limit cuts short

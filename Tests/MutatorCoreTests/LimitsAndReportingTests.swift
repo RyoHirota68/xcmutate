@@ -1107,7 +1107,7 @@ struct LimitsAndReportingTests {
         #expect(others.subtracting(grown).count <= 2)
     }
 
-    /// A sampled run runs its mutants in the order of their priorities: every prefix of that order is spread over the
+    /// A sampled run with a time limit runs its mutants in the order of their priorities: every prefix of that order is spread over the
     /// files like a sample of its length, so a run that a time limit cuts short has not examined the first files alone.
     @Test func theOrderOfASampleAlternatesBetweenTheFiles() {
         let sizes = ["A": 300, "B": 100, "C": 50, "D": 50]
@@ -1128,7 +1128,7 @@ struct LimitsAndReportingTests {
         #expect(Array(MutantSample.ordered(keys, limit: 500).prefix(100)) == order)
     }
 
-    /// The mutants of a sampled run are handed to the workers in that order; a mutant without a place keeps its order
+    /// The mutants of a sampled run with a time limit are handed to the workers in that order; a mutant without a place keeps its order
     /// after the others.
     @Test func theMutantsOfASampleRunInItsOrder() {
         let mutants = [("A", 0), ("A", 1), ("A", 2), ("B", 3), ("B", 4), ("C", 5)].map {
