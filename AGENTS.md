@@ -102,9 +102,11 @@ Several agents or people often work on this repository on one Mac at the same ti
   inside it ([CONTRIBUTING.md](CONTRIBUTING.md#what-to-run-for-which-change)). Do not write your own loop around
   `mkdir` for this. When the Mac is loaded, run the checks with `checks.yml` on GitHub; do not write a temporary
   workflow for them.
-- Merge with `scripts/merge-when-ready.py <number>` in the background, not with a loop of your own. It waits only for
-  the required checks: when `scripts/checks-for-change.py` lists `regressions`, they must have passed before it is
-  started ([CONTRIBUTING.md](CONTRIBUTING.md#from-a-branch-to-main), step 5).
+- Merge with `scripts/merge-when-ready.py <number> --head <SHA>` in the background, not with a loop of your own.
+  `--head` is the full SHA of the pushed commit that the checks were run on; the script merges only that commit and
+  stops when the pull request's head is another one. It waits only for the required checks: when
+  `scripts/checks-for-change.py` lists `regressions`, they must have passed before it is started
+  ([CONTRIBUTING.md](CONTRIBUTING.md#from-a-branch-to-main), steps 5 and 6).
 - Stop only processes that you started (by their task or process id, or filtered by your worktree's path), never all
   processes of a script's name: other work runs the same scripts.
 

@@ -142,14 +142,19 @@ When they are run again is in [CONTRIBUTING.md](../../../CONTRIBUTING.md#from-a-
 ```bash
 git fetch -q && git rebase origin/main          # if main moved since the push: run swift test again, then
 git push --force-with-lease                     # (step 5 says when the regressions run again)
-scripts/merge-when-ready.py <number>            # in the background, after step 5
+scripts/merge-when-ready.py <number> --head "$(git rev-parse HEAD)"    # in the background, after step 5
 ```
 
-It waits for the required checks, runs again a required job that no runner took (and then waits for its workflow
-run to end), and squash-merges. It stops with the reason
-when a check failed, the pull request conflicts with `main` or the merge is refused: fix it as in step 4, rebase if
-needed, push once more and start it again. When that push changes what decides a verdict, run step 5 again before starting it. Do not write a loop of your own. Then check that the issue was closed
-(`gh issue view <issue>`).
+`--head` names the pushed commit whose checks (and regressions, when step 5 applies) you judged enough; the script
+merges only that commit. It waits for the required checks, runs again a required job that no runner took (and then
+waits for its workflow run to end), and squash-merges. It stops with the reason when a check failed, the pull request
+conflicts with `main` or the merge is refused: fix it as in step 4, rebase if needed, push once more and start it again
+with the new head. It also stops, with both SHAs, when the head of the pull request is not the commit given with
+`--head` (a push before or while it ran). Before starting it again with the new head, look at what the push changed:
+when it changes what decides a verdict, run step 5 again first; a clean rebase (no conflict in what decides a verdict
+resolved by hand) or a change that does not affect verdicts does not need that
+([CONTRIBUTING.md](../../../CONTRIBUTING.md#from-a-branch-to-main), step 5). Do not write a loop of your own. Then check
+that the issue was closed (`gh issue view <issue>`).
 
 ## 7. Clean up
 
