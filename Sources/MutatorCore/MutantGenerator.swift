@@ -431,7 +431,8 @@ struct UnfoldableSequenceFinder {
 /// - `// xcmutate:disable-line [operator...]`: that line
 /// - `// xcmutate:disable [operator...]` to `// xcmutate:enable [operator...]`: the lines in between (inclusive)
 ///
-/// Writing operator names (such as `boundary`; separated by spaces or commas) disables only those operators. With no names, all are disabled.
+/// The marker must start the comment (or a line of a block comment); quoted inside a sentence or in backticks it is
+/// not a directive. Writing operator names (such as `boundary`; separated by spaces or commas) disables only those operators. With no names, all are disabled.
 /// A ` -- reason` may follow the names. An unknown name is not ignored but reported as a warning, and that directive disables nothing
 /// (so that a typo does not silently disable an unintended range).
 public struct DisableComments: Sendable {
@@ -509,7 +510,7 @@ public struct DisableComments: Sendable {
 
     private static func parse(_ line: Substring, lineNumber: Int, warnings: inout [GenerationWarning])
         -> (kind: String, operators: Set<MutationOperator>, hadNames: Bool)? {
-        guard let range = line.firstRange(of: marker) else { return nil }
+        guard let range = directiveRange(in: line) else { return nil }
         var rest = line[range.upperBound...]
         if let reason = rest.firstRange(of: "--") { rest = rest[..<reason.lowerBound] }
         if let close = rest.firstRange(of: "*/") { rest = rest[..<close.lowerBound] }
@@ -525,6 +526,28 @@ public struct DisableComments: Sendable {
             }
         }
         return (kind, operators, words.count > 1)
+    }
+
+    /// The first occurrence of the marker on the line that starts a comment: right after `//`, `///`, `/*` or `/**`
+    /// (spaces between them allowed), or at the start of a line inside a block comment (after an optional `*`).
+    /// The marker inside a sentence or in backticks (`` /// prints `xcmutate: stopped: …` ``), with or without the
+    /// opener, quotes the tool and directs nothing. A second `//` in a line comment starts a new one, so a directive can follow another tool's
+    /// (`// swiftlint:disable:this force_cast // xcmutate:disable-line`).
+    static func directiveRange(in line: Substring) -> Range<Substring.Index>? {
+        var searchStart = line.startIndex
+        while let range = line[searchStart...].firstRange(of: marker) {
+            var before = line[..<range.lowerBound]
+            while let last = before.last, last == " " || last == "\t" { before.removeLast() }
+            if before.allSatisfy({ $0 == " " || $0 == "\t" || $0 == "*" }) { return range }
+            if before.hasSuffix("//") || before.hasSuffix("/*") || before.hasSuffix("/**") {
+                // Not when the opener itself is quoted: `// xcmutate:disable-line` in backticks or quotation marks
+                let opener = before.reversed().prefix { $0 == "/" || $0 == "*" }.count
+                let quoted = before.dropLast(opener).last.map { $0 == "`" || $0 == "\"" } ?? false
+                if !quoted { return range }
+            }
+            searchStart = range.upperBound
+        }
+        return nil
     }
 
     public func isDisabled(line: Int, operator op: MutationOperator) -> Bool {
