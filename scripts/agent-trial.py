@@ -41,8 +41,11 @@ IDENTITY = ["-c", "user.name=agent-trial", "-c", "user.email=agent-trial@example
 TEST_TARGET = "CheckoutTests"
 TEST_TIMEOUT = 600
 RUN_TIMEOUT = 1800
-# Paths that are not part of a result: build products and the tool's files outside the repository's own
-IGNORED = shutil.ignore_patterns(".build", ".swiftpm", "DerivedData")
+def ignore_at_top(root, *names):
+    """An ignore function for copytree that leaves out these names at the top of root only: deeper down, SwiftPM still
+    builds a folder that happens to have one of these names."""
+    root = os.path.abspath(root)
+    return lambda folder, entries: set(names) & set(entries) if os.path.abspath(folder) == root else set()
 
 
 def children_of(pid):
@@ -179,12 +182,21 @@ def prepare(directory, arm=None, for_agent=True):
         sys.exit(f"agent-trial: {directory} exists; a trial starts from a fresh checkout")
     parent = os.path.dirname(os.path.abspath(directory))
     while not os.path.isdir(parent):
-        parent = os.path.dirname(parent)  # the nearest folder that exists: copytree makes the others
+        parent = os.path.dirname(parent)  # the nearest folder that exists: the copy makes the others
     if for_agent and run(["git", "rev-parse", "--show-toplevel"], parent).returncode == 0:
         # Inside this repository's clone the agent could read the answer key next door; inside another work tree,
         # the trial would not be a repository of its own
         sys.exit(f"agent-trial: {parent} is inside a git work tree; make the checkout outside any clone")
-    shutil.copytree(PACKAGE, directory, ignore=IGNORED)
+    # Only the files that git tracks: anything else in the fixture's folder of this clone (a configuration of xcmutate,
+    # a report, notes) must not reach an agent
+    tracked = run(["git", "ls-files", "-z", "--", os.path.relpath(PACKAGE, REPO)], REPO, check=True).stdout
+    paths = [p for p in tracked.split("\0") if p]
+    if not paths:
+        sys.exit(f"agent-trial: git tracks no file of {PACKAGE}; run this from a git clone of the repository")
+    for path in paths:
+        target = os.path.join(directory, os.path.relpath(os.path.join(REPO, path), PACKAGE))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copy2(os.path.join(REPO, path), target)
     run(["git", "init", "-q"], directory, check=True)
     run(["git", "add", "-A"], directory, check=True)
     run(["git", *IDENTITY, "commit", "-q", "-m", "Start of the trial"], directory, check=True)
@@ -204,7 +216,7 @@ def copy_result(checkout, into):
         if name != ".git":
             path = os.path.join(into, name)
             shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.remove(path)
-    shutil.copytree(checkout, into, ignore=shutil.ignore_patterns(".git", ".build", ".swiftpm", "DerivedData"),
+    shutil.copytree(checkout, into, ignore=ignore_at_top(checkout, ".git", ".build", ".swiftpm", "DerivedData"),
                     symlinks=True, dirs_exist_ok=True)
     # No symbolic link stays in the copy: one into the checkout would let the assessment write there (and put the
     # held-out tests where the agent can read them), one to a folder above would make copies recurse
@@ -375,7 +387,7 @@ def not_assessed(reason):
 
 def variant(result, into, start_tests=None, extra=None):
     """A copy of the result's working tree, with the starting tests or extra files."""
-    shutil.copytree(result, into, ignore=shutil.ignore_patterns(".build", ".git"), symlinks=True)
+    shutil.copytree(result, into, ignore=ignore_at_top(result, ".build", ".git"), symlinks=True)
     if start_tests is not None:
         shutil.rmtree(os.path.join(into, "Tests"), ignore_errors=True)
         for path, text in start_tests.items():
