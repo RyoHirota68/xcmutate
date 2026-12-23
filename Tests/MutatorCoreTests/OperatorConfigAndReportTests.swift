@@ -301,14 +301,16 @@ struct DisableCommentTests {
             /// xcmutate: stopped: [build] the build failed
             /// ```
             let u = a > 6
-            return x && y && z && w && v && u
+            /// For example `foo() // xcmutate:disable -- reason`, or “xcmutate:disable-line”.
+            let t = a > 7
+            return x && y && z && w && v && u && t
         }
 
         """
         let result = generate(source, options: GeneratorOptions(operators: [.boundary]))
         #expect(result.warnings.isEmpty, "\(result.warnings)")
         #expect(result.ignored.isEmpty)
-        #expect(result.mutants.map(\.start.line) == [3, 5, 7, 9, 11, 15])
+        #expect(result.mutants.map(\.start.line) == [3, 5, 7, 9, 11, 15, 17])
     }
 
     /// Every place a directive can start a comment keeps working.
@@ -355,14 +357,16 @@ struct DisableCommentTests {
             let e = a > 4
             // xcmutate:enable
             let f = a > 5 // TODO xcmutate: disable-line
-            return b && c && d && e && f
+            let g = a > 6 // TODO xcmutate:disable-line--flaky
+            let h = a > 7 // TODO (xcmutate:disable-line)
+            return b && c && d && e && f && g && h
         }
 
         """
         let result = generate(source, options: GeneratorOptions(operators: [.boundary]))
-        #expect(result.mutants.map(\.start.line) == [3, 4, 10])
+        #expect(result.mutants.map(\.start.line) == [3, 4, 10, 11, 12])
         #expect(result.ignored.map(\.start.line) == [6, 8])
-        #expect(result.warnings.map(\.line) == [2, 4, 7, 10], "\(result.warnings)")
+        #expect(result.warnings.map(\.line) == [2, 4, 7, 10, 11, 12], "\(result.warnings)")
         #expect(result.warnings.first?.message.contains("unknown directive `xcmutate:disabel`") == true)
         #expect(result.warnings[2].message.contains("`xcmutate:enable` does not start the comment"))
     }
