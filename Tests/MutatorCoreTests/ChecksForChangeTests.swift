@@ -126,7 +126,7 @@ import Testing
     }
 
     /// A change of comments and of the text of help and progress lines only, in a file that decides a verdict,
-    /// gets no long check and no check by the words of comments, but keeps the regressions of its folder.
+    /// gets no long check, no regressions and no check by the words of comments.
     @Test func aChangeOfCommentsAndShownTextOnlyGetsNoLongCheck() throws {
         let diff = Self.diff("Sources/MutatorRunner/MutantExecutor.swift",
                              removed: [#"        progress("the baseline ran \(count) tests") // the Verdict"#,
@@ -139,7 +139,30 @@ import Testing
         #expect(result.output.contains("Only comments and the text of help and progress lines changed"), "\(result.output)")
         #expect(!result.output.contains("Run these:"), "\(result.output)")
         #expect(!result.output.contains("measure-load"), "\(result.output)")
-        #expect(result.output.contains("must pass before the merge"), "\(result.output)")
+        #expect(!result.output.contains("must pass before the merge"), "\(result.output)")
+        #expect(!result.output.contains("regressions.yml"), "\(result.output)")
+    }
+
+    /// The regressions compare reports, which hold no help text and no comment: a change of only those in any folder
+    /// that decides a verdict does not ask for them, and one more file with a change of code does.
+    @Test(arguments: [
+        ("Sources/xcmutate/XCMutate.swift",
+         [#"        @Option(help: ArgumentHelp("Run the tests with swift test", discussion: "Packages only")) var runner: String"#],
+         [#"        @Option(help: ArgumentHelp("Run the tests with `swift test`", discussion: "For packages only")) var runner: String"#]),
+        ("Sources/MutatorCore/DiffFilter.swift",
+         ["    // The id of a mutant"], ["    // The id of a mutant, stable across runs"]),
+        ("Sources/MutatorRunner/Judgement.swift",
+         ["    /// Killed when a test failed"], ["    /// Killed when a test failed or crashed"]),
+    ])
+    func aChangeOfCommentsAndHelpTextOnlyGetsNoRegressions(path: String, removed: [String], added: [String]) throws {
+        let diff = Self.diff(path, removed: removed, added: added)
+        let result = try Self.runOnDiff(diff)
+        #expect(result.status == 0, "\(result.output)")
+        #expect(!result.output.contains("must pass before the merge"), "\(result.output)")
+        #expect(result.output.contains("no long check and no regressions are listed"), "\(result.output)")
+        let withCode = try Self.runOnDiff(diff + Self.diff("Sources/MutatorRunner/Reporters.swift",
+                                                           removed: ["        let n = 1"], added: ["        let n = 2"]))
+        #expect(withCode.output.contains("must pass before the merge"), "\(withCode.output)")
     }
 
     /// Such a change still gets the short checks whose words its code has: they may look for the message.
@@ -170,6 +193,7 @@ import Testing
         #expect(result.output.contains("fixture-one-process"), "\(result.output)")
         #expect(result.output.contains("self-mutation"), "\(result.output)")
         #expect(result.output.contains("The release runs these"), "\(result.output)")
+        #expect(result.output.contains("must pass before the merge"), "\(result.output)")
         #expect(!result.output.contains("Only comments and the text of help and progress lines"), "\(result.output)")
     }
 

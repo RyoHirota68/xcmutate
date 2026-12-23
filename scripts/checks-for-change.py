@@ -25,8 +25,8 @@ the narrower rules that name them, and the narrower rules whose words the change
 the fixture check too). A file under Sources/ that
 none of these matches gets `swift test`, and is listed with a note, because the change may still belong to one of the
 narrower rows: read the table for those. A file under Sources/ whose diff changes only `//` comments and the text of
-help and progress lines cannot change a verdict: it gets no long check, but keeps the regressions of its folder and the
-short checks of its rules (by path, and by the words of the code of its changed lines, for checks that look for a
+help and progress lines cannot change a verdict: it gets neither a long check nor the regressions (they compare the
+JSON reports of their fixtures, which hold neither), but keeps the short checks of its rules (by path, and by the words of the code of its changed lines, for checks that look for a
 message). The text of warnings and errors is code here: the tool also searches it, compares it and writes it into
 reports. Lines inside a multi-line literal or with a raw or regex literal, and every change of the files that write
 code into the project or the test host (WRITES_CODE), count as code. Which lines are inside a multi-line literal is read
@@ -156,6 +156,10 @@ RUN_ROW = ("What a run does: operators, embedding, verdicts, test selection, the
 LONG = {"fixture", "fixture-one-process", "fixture-units", "fixture-units-shared", "fixture-crash-reports",
         "fixture-restore", "fixture-guards", "generated-programs", "public-corpus", "self-mutation", "muter",
         "muter-shared", "compare-reports", "measure-load"}
+# What a change of comments and of the text of help and progress lines alone does not get: the long checks, and the
+# regressions, which compare the JSON report of each fixture with its expected.json (the text of warnings and errors,
+# which a report can hold, is code)
+NOT_FOR_MESSAGES = LONG | {"regressions"}
 
 # The checks that take hours and measure the tool as a whole: they run before a release, on its commit, not for each
 # pull request. A row of the table that names one of them says "before the release" (--check-table).
@@ -489,7 +493,7 @@ def select(paths, changes, contents=lambda path: (None, None)):
                 if row == RELEASE_SCRIPT_ROW:
                     now.update(checks)
                 for c in checks:
-                    if message_only and c in LONG:
+                    if message_only and c in NOT_FOR_MESSAGES:
                         continue
                     chosen.setdefault(c, []).append(f"{path} ({reason})")
         if not message_only and set(rows) <= set(BROAD_ROWS) and match(path, NARROW_HINT_PATHS):
@@ -650,8 +654,8 @@ def main():
             reasons = chosen[c]
             print(f"  {'':22} because of {reasons[0]}" + (f" and {len(reasons) - 1} more" if len(reasons) > 1 else ""))
     if messages_only:
-        print("\nOnly comments and the text of help and progress lines changed in these files: no long check is"
-              " listed for them:")
+        print("\nOnly comments and the text of help and progress lines changed in these files: no long check and"
+              " no regressions are listed for them:")
         for p in messages_only:
             print(f"  {p}")
     if only_general:
