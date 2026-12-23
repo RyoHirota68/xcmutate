@@ -249,7 +249,7 @@ EXTRA_RULES = [
                                        "scripts/make-guard-fixture.sh", "scripts/check-regression.py"], [],
      ["fixture-guards"]),
     # The simulator of every check that needs one, with the permissions of the fixture app
-    ("a changed simulator of the checks", ["scripts/temp-simulator.sh"], [], ["fixture"]),
+    ("a changed simulator of the checks", ["scripts/temp-simulator.sh", "scripts/simulator-pool.py"], [], ["fixture"]),
     # The shortest pair of reports that compare-reports compares
     ("a changed comparison of reports", ["scripts/compare-reports.py"], [],
      ["fixture-units", "fixture-units-shared", "compare-reports", "reuse"]),

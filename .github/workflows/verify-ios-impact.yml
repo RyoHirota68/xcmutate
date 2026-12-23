@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/verify-ios-impact.yml'
       - 'scripts/verify-ios-impact.sh'
+      - 'scripts/temp-simulator.sh'
+      - 'scripts/simulator-pool.py'
       - 'Sources/MutatorRunner/ImpactMap.swift'
 
 permissions:

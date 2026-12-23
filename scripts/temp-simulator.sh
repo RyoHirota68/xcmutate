@@ -19,7 +19,27 @@
 #   scripts/temp-simulator.sh list
 #       The simulators named xcmutate-tmp-*, with their state; "here" marks those this checkout created.
 #
-# Environment: TEMP_SIMULATOR_RECORD (default <checkout>/.build/temp-simulators).
+#
+# A pool of booted simulators that checks borrow instead of creating one each (scripts/simulator-pool.py says more):
+#   scripts/temp-simulator.sh pool [start]
+#       Lists the pool, or turns it on. It is off until then, and the checks create their own simulators.
+#   scripts/temp-simulator.sh lend [--pid <PID>] [--label <text>] [--grant <bundle id>]... [--no-wait]
+#       Prints the UDID of a booted simulator of the pool, held by the caller (or --pid) until it is returned or that
+#       process ends. Creates one when none is free, up to XCMUTATE_SIM_POOL_SIZE (default 4); waits when the pool is full.
+#   scripts/temp-simulator.sh return [--erase] [--pid <PID>] <UDID>
+#       Resets a lent simulator (uninstalls the apps added since it was created, resets privacy, keychain and
+#       pasteboard; --erase erases and boots it again) and gives it back to the pool.
+#   scripts/temp-simulator.sh drain [--wait]
+#       Shuts down and deletes the simulators of the pool that no one holds, and turns the pool off once it is empty.
+#   scripts/temp-simulator.sh get [--pid <PID>] [--label <text>] [--grant <bundle id>]...
+#   scripts/temp-simulator.sh put [--erase] [--pid <PID>] <UDID>
+#       For checks: get lends when the pool is on and otherwise creates (as create); put returns a simulator of the
+#       pool and deletes any other. A lent simulator is held while the process given with --pid runs, so get, the
+#       check and put go in one shell (one command for an agent), which passes --pid $$ ($(...) is a subshell):
+#           udid="$(scripts/temp-simulator.sh get --pid $$)"; trap 'scripts/temp-simulator.sh put "$udid"' EXIT
+#
+# Environment: TEMP_SIMULATOR_RECORD (default <checkout>/.build/temp-simulators); XCMUTATE_SIM_POOL_DIR (default
+# ~/Library/Caches/xcmutate/sim-pool), XCMUTATE_SIM_POOL (off: get ignores the pool), XCMUTATE_SIM_POOL_SIZE.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -92,6 +112,9 @@ delete_one() {
 command="${1:-}"
 [[ $# -gt 0 ]] && shift
 case "$command" in
+  lend|return|drain|pool|get|put)
+    exec /usr/bin/python3 "$REPO/scripts/simulator-pool.py" "$command" "$@"
+    ;;
   create)
     label="$(basename "$REPO")"
     shut_down=0

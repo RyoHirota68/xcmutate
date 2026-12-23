@@ -21,7 +21,10 @@ development, and that may be said.
 - **Do not grow the default DerivedData** (`~/Library/Developer/Xcode/DerivedData`): every `xcodebuild` gets an explicit
   `-derivedDataPath` under the work directory or `.build/` (the scripts do this).
 - **Simulators**: create the ones you need with `scripts/temp-simulator.sh create` (it grants the fixture app's
-  permissions and boots it), and delete them when done (`scripts/temp-simulator.sh delete <UDID>`). Unless you are
+  permissions and boots it), and delete them when done (`scripts/temp-simulator.sh delete <UDID>`). When the pool of
+  booted simulators is on (`scripts/temp-simulator.sh pool`), borrow one with `get --pid $$`, run the check and give
+  it back with `put <UDID>`, all in one command: the simulator is lent only while that shell runs
+  ([CONTRIBUTING.md](CONTRIBUTING.md#the-full-check)). Unless you are
   asked to, never boot, shut down or delete a simulator you did not create.
 - `brew install`, `brew tap` and `sudo` only when the user asks for them.
 - `ToolInfo.version` (`Sources/MutatorRunner/ToolInfo.swift`) changes only in a release. Work that is not released yet
