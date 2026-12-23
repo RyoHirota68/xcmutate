@@ -217,11 +217,12 @@ It fetches public packages at fixed commits into `.build/campaign` (nothing of t
 
 ```bash
 names="$(scripts/checks-for-change.py --names)"    # empty: nothing to run, do not dispatch
-gh workflow run checks.yml -f ref=<branch> -f checks="$names"
-# The run's title is "Checks of <branch>: …"; find it by that, since others dispatch checks.yml too
-gh run list --workflow checks.yml --event workflow_dispatch --json databaseId,displayTitle \
-  -q '[.[] | select(.displayTitle | startswith("Checks of <branch>:"))][0].databaseId'
+gh workflow run checks.yml -f ref=<pushed commit> -f checks="$names"
 ```
+
+The run is titled "Checks of <ref>: <checks>". Others dispatch `checks.yml` too, and a branch may have an earlier run:
+name a commit as the ref and take the run with that title and an id above the last run before the dispatch, as
+[the change-to-main skill](.claude/skills/change-to-main/SKILL.md) does.
 
 The job summary has a line of result for each check, which a pull request can quote; logs and reports are kept as an artifact for 14 days. All checks run in one job, which stops after 350 minutes; the plan job prints the minutes of each job and warns above 300, and only then is it worth dispatching again with `-f jobs=2` or `3`: macOS jobs of an account run at most five at a time, shared with every pull request.
 

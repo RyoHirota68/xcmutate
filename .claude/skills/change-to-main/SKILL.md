@@ -43,12 +43,13 @@ The script also names `Sources/` files that only the general row of the table ma
 the change belongs to it. Never run fewer checks than it lists to save time; if one cannot be run, the pull request
 says which and why.
 
-When `$names` is empty, skip the rest of this step: never start `run-checks.py` or dispatch `checks.yml` with an
-empty list. Locally, inside a slot of `scripts/heavy-slot.py`, in the background (the last line keeps the checks'
-exit status):
+When `--names` prints nothing, skip the rest of this step: never start `run-checks.py` or dispatch `checks.yml`
+with an empty list. Each command below sets `names` again, since a shell does not keep it. Locally, inside a slot of
+`scripts/heavy-slot.py`, in the background (the end keeps the checks' exit status):
 
 ```bash
-scripts/heavy-slot.py acquire "<branch> checks" && { scripts/run-checks.py $names; r=$?; scripts/heavy-slot.py release; (exit $r); }
+names="$(scripts/checks-for-change.py --names)" && [ -n "$names" ] && scripts/heavy-slot.py acquire "<branch> checks" &&
+  { scripts/run-checks.py $names; r=$?; scripts/heavy-slot.py release; (exit $r); }
 scripts/heavy-slot.py status                      # who holds the slots
 ```
 
@@ -66,11 +67,18 @@ udid="$(scripts/temp-simulator.sh get --pid $$)" && {   # from the pool when it 
 scratch branch starts no other workflow, so the checks can run while the review of step 4 goes on:
 
 ```bash
-git push origin HEAD:refs/heads/checks/<branch>
-gh workflow run checks.yml -f ref=checks/<branch> -f checks="$names"
-sleep 10
-id="$(gh run list --workflow checks.yml --event workflow_dispatch --json databaseId,displayTitle \
-      -q '[.[] | select(.displayTitle | startswith("Checks of checks/<branch>:"))][0].databaseId')"
+names="$(scripts/checks-for-change.py --names)"; [ -n "$names" ] || echo "nothing to run: skip this"
+git push origin HEAD:refs/heads/checks/<branch>     # so that the runner can fetch the commit
+sha="$(git rev-parse HEAD)"
+last="$(gh run list --workflow checks.yml --limit 1 --json databaseId -q '.[0].databaseId // 0')"
+# The workflow runs from main and checks out its input ref: name the commit, whose run is titled "Checks of <sha>: …",
+# and take the first such run with an id above the last one
+id=""
+[ -n "$names" ] && gh workflow run checks.yml -f ref="$sha" -f checks="$names" && for _ in $(seq 60); do
+  id="$(gh run list --workflow checks.yml --event workflow_dispatch --json databaseId,displayTitle \
+        -q "[.[] | select((.displayTitle | startswith(\"Checks of $sha:\")) and .databaseId > $last)][0].databaseId // empty")"
+  [ -n "$id" ] && break; sleep 5
+done
 gh run view "$id" --log | grep 'job [0-9]*:'     # the plan: the checks of each job and their minutes
 gh run watch "$id" --exit-status                 # in the background; it can take hours
 ```
@@ -123,6 +131,8 @@ When they are run again is in [CONTRIBUTING.md](../../../CONTRIBUTING.md#from-a-
 ## 6. Watch CI and merge (maintainer)
 
 ```bash
+git fetch -q && git rebase origin/main          # if main moved since the push: run swift test again, then
+git push --force-with-lease                     # (step 5 says when the regressions run again)
 scripts/merge-when-ready.py <number>            # in the background, after step 5
 ```
 
