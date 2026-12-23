@@ -549,12 +549,53 @@ public enum PackageLockFiles {
         }
     }
 
-    /// Removes them, once nothing builds in `derivedData` any more.
+    /// Removes them, once nothing builds in `derivedData` any more. This lists the temporary directory, which every
+    /// tool of the user writes to: with hundreds of thousands of entries that took 18 s. It is used where those seconds
+    /// do not delay a run's end (removing a work directory, `init`); a run ends with `removeKnown(derivedData:)`.
     public static func remove(derivedData: URL) {
         let directory = FileManager.default.temporaryDirectory
         let all = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         for name in names(derivedData: derivedData, among: all) {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
+    }
+
+    /// The folders of `SourcePackages` whose entries have lock files of their own (`…_artifacts_<package>_<artifact>.lock`).
+    static let entryFolders = ["artifacts", "registry/downloads"]
+
+    /// The paths of the entries below `folder`, three levels deep at most, relative to it (`sdk`, `sdk/Analytics`, …).
+    static func entryPaths(in folder: URL) -> [String] {
+        var paths: [String] = []
+        func walk(_ url: URL, _ relative: String, _ depth: Int) {
+            guard depth < 3 else { return }
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? [] {
+                let path = relative.isEmpty ? name : relative + "/" + name
+                paths.append(path)
+                walk(url.appendingPathComponent(name), path, depth + 1)
+            }
+        }
+        walk(folder, "", 0)
+        return paths.sorted()
+    }
+
+    /// The names of the lock files of `derivedData` that can be made from paths, without listing the temporary
+    /// directory: `Package.resolved.lock`, `workspace-state.json.lock`, and one per entry of `entryFolders` (read in
+    /// `derivedData/SourcePackages`).
+    static func knownNames(derivedData: URL) -> [String] {
+        let sourcePackages = derivedData.appendingPathComponent("SourcePackages")
+        let ends = ["Package.resolved.lock", "workspace-state.json.lock"] + entryFolders.flatMap { folder in
+            entryPaths(in: sourcePackages.appendingPathComponent(folder)).map { (folder + "/" + $0).replacingOccurrences(of: "/", with: "_") + ".lock" }
+        }
+        let paths = Set([derivedData.standardizedFileURL.path, derivedData.resolvingSymlinksInPath().path, CanonicalPath.of(derivedData)])
+        let prefixes = paths.map { ($0 + "/SourcePackages").replacingOccurrences(of: "/", with: "_") + "_" }.sorted()
+        return prefixes.flatMap { prefix in ends.map { prefix + $0 } }
+    }
+
+    /// Removes `knownNames(derivedData:)` at the end of a run, without listing the temporary directory (see
+    /// `remove(derivedData:)`). A lock file of another name, or of an entry that is gone, stays until the work
+    /// directory is removed.
+    public static func removeKnown(derivedData: URL) {
+        let directory = FileManager.default.temporaryDirectory
+        for name in knownNames(derivedData: derivedData) { unlink(directory.appendingPathComponent(name).path) }
     }
 }

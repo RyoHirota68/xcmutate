@@ -290,8 +290,9 @@ public final class RunSession {
         }
         defer { workLock.release() }
         // xcodebuild leaves lock files for this DerivedData directory in the temporary directory (removed while the
-        // work directory is still locked, so that no other run is building there)
-        defer { PackageLockFiles.remove(derivedData: derivedData) }
+        // work directory is still locked, so that no other run is building there). By name: listing the temporary
+        // directory could take many seconds, after --time-limit and Ctrl-C too
+        defer { PackageLockFiles.removeKnown(derivedData: derivedData) }
         // --workers with a simulator by name that is not one simulator here: not a Mac, where the workers would share
         // the destination, but a destination to name better (checked before the build, not after the baseline)
         if config.workers > 1 + config.additionalDestinations.count, let json = SimulatorWorkers.listJSON(),

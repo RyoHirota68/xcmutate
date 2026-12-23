@@ -361,6 +361,29 @@ struct InitAndTimingTests {
         // Below the location that `xcodebuild -list` is given (IDECustomDerivedDataLocation)
         let listed = ["_work_l_App-abc_SourcePackages_workspace-state.json.lock", "_work_l2_App-abc_SourcePackages_workspace-state.json.lock", "_work_l_App-abc_other.lock"]
         #expect(PackageLockFiles.names(under: URL(fileURLWithPath: "/work/l"), among: listed) == [listed[0]])
+        // At the end of a run: the names made from the paths, without listing the temporary directory
+        try withTemporaryDirectory { work in
+            let fm = FileManager.default
+            let derivedData = work.appendingPathComponent("DerivedData")
+            let packages = derivedData.appendingPathComponent("SourcePackages")
+            try fm.createDirectory(at: packages.appendingPathComponent("artifacts/sdk/Analytics/Analytics.xcframework/ios"), withIntermediateDirectories: true)
+            try fm.createDirectory(at: packages.appendingPathComponent("registry/downloads/scope/name"), withIntermediateDirectories: true)
+            try "".write(to: packages.appendingPathComponent("artifacts/sdk/Analytics.zip"), atomically: true, encoding: .utf8)
+            #expect(PackageLockFiles.entryPaths(in: packages.appendingPathComponent("artifacts"))
+                == ["sdk", "sdk/Analytics", "sdk/Analytics.zip", "sdk/Analytics/Analytics.xcframework"])
+            let prefix = (CanonicalPath.of(derivedData) + "/SourcePackages").replacingOccurrences(of: "/", with: "_") + "_"
+            let known = PackageLockFiles.knownNames(derivedData: derivedData)
+            #expect(Set(["Package.resolved.lock", "workspace-state.json.lock", "artifacts_sdk.lock", "artifacts_sdk_Analytics.lock",
+                         "artifacts_sdk_Analytics.zip.lock", "registry_downloads_scope_name.lock"].map { prefix + $0 }).isSubset(of: Set(known)))
+            #expect(known.allSatisfy { $0.hasSuffix(".lock") && !$0.contains("/") })
+            // Removed from the temporary directory; the lock file of another directory stays
+            let own = fm.temporaryDirectory.appendingPathComponent(prefix + "artifacts_sdk_Analytics.lock")
+            let other = fm.temporaryDirectory.appendingPathComponent(prefix.replacingOccurrences(of: "_DerivedData_", with: "_DerivedData2_") + "Package.resolved.lock")
+            for file in [own, other] { try "".write(to: file, atomically: true, encoding: .utf8) }
+            defer { try? fm.removeItem(at: other) }
+            PackageLockFiles.removeKnown(derivedData: derivedData)
+            #expect(!fm.fileExists(atPath: own.path) && fm.fileExists(atPath: other.path))
+        }
     }
 
     /// A discovery build that fails names the phase, the container, scheme and destination, shows the error lines of
