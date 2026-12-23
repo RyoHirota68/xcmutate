@@ -9,8 +9,8 @@ import Foundation
 /// run: the destination is then in the state from which the baseline passed.
 ///
 /// What it cannot put back is checked instead (`fingerprint`): the keychain by access group, the pasteboard, the
-/// app's privacy permissions, pending notifications, other App Groups, and the folders of Photos, Contacts, Calendar,
-/// Health, Safari's cookies and HTTP storage. When one of them differs from the snapshot, or putting back fails, the
+/// app's privacy permissions, pending notifications, the App Groups of other apps that are not the system's, and the
+/// number of records of Photos, Contacts and Calendar (without the items of subscribed calendars). When one of them differs from the snapshot, or putting back fails, the
 /// tests are run without mutants as with `auto`. Not covered at all: state outside the simulator (a server, a file on
 /// the Mac, another device), and tests that do not give the same result from the same state. Those are the
 /// conditions of the mode, which is why it is not the default.
@@ -147,7 +147,8 @@ final class SimulatorRestore: @unchecked Sendable {
             lock.lock()
             let expected = reference
             lock.unlock()
-            let differing = expected.keys.sorted().filter { expected[$0] != now[$0] }
+            // A value that could not be read says nothing about the state, so it never counts as unchanged
+            let differing = Set(expected.keys).union(now.keys).sorted().filter { expected[$0] != now[$0] || now[$0] == Self.unreadable }
             return differing.isEmpty ? nil : "what the copy does not cover differs from the snapshot: \(differing.joined(separator: ", "))"
         } catch {
             return "putting the copy back failed: \(error)"
@@ -192,26 +193,87 @@ final class SimulatorRestore: @unchecked Sendable {
         print["other App Groups"] = otherGroups(device: device)
         // The shared databases that an app with the permission can write to, by their number of records (their files
         // change while the system indexes them, which says nothing about the tests)
-        for (name, path, query) in [("Photos", "Media/PhotoData/Photos.sqlite", "select count(*) from ZASSET"),
-                                    ("Contacts", "Library/AddressBook/AddressBook.sqlitedb", "select count(*) from ABPerson"),
-                                    ("Calendar", "Library/Calendar/Calendar.sqlitedb", "select count(*) from CalendarItem")] {
+        for (name, path, queries) in [("Photos", "Media/PhotoData/Photos.sqlite", ["select count(*) from ZASSET"]),
+                                      ("Contacts", "Library/AddressBook/AddressBook.sqlitedb", ["select count(*) from ABPerson"]),
+                                      ("Calendar", "Library/Calendar/Calendar.sqlitedb", [Self.calendarQuery, "select count(*) from CalendarItem"])] {
             let file = device.appendingPathComponent(path)
             guard FileManager.default.fileExists(atPath: file.path) else { continue }
-            let rows = try? Subprocess.capture(["/usr/bin/sqlite3", "-readonly", file.path, query], timeout: 30, ignoresInterrupt: true)
-            print[name] = (rows?.output ?? "unreadable").trimmingCharacters(in: .whitespacesAndNewlines)
+            // The first query that the database answers; the later ones are for a schema without what it needs
+            var value = Self.unreadable
+            for query in queries {
+                guard let rows = try? Subprocess.capture(["/usr/bin/sqlite3", "-readonly", file.path, query], timeout: 30, ignoresInterrupt: true),
+                      rows.status == 0 else { continue }
+                value = rows.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                break
+            }
+            print[name] = value
         }
         return print
+    }
+
+    /// The value of a database that sqlite3 did not answer; `putBack` takes it as a difference.
+    static let unreadable = "unreadable"
+
+    /// Calendar's records that a test can change. The items of subscribed calendars (EventKit's `.subscribed`
+    /// source, store type 4) are left out: apps cannot write to them, and the system adds such a calendar of
+    /// holidays to a new simulator a few minutes after its first boot and refreshes it later. The subscribed
+    /// calendars themselves are still counted (the calendar of holidays among them), so that one an app removes,
+    /// with its items, is noticed. A snapshot taken before the system added the calendar of holidays therefore
+    /// differs from every later state, and the tests are run instead of putting the copy back.
+    static let calendarQuery = """
+        select (select count(*) from CalendarItem where calendar_id not in \
+        (select Calendar.ROWID from Calendar join Store on Store.ROWID = Calendar.store_id where Store.type = 4)) \
+        || ' ' || (select count(*) from Calendar join Store on Store.ROWID = Calendar.store_id where Store.type = 4)
+        """
+
+    /// The App Groups of the apps that come with the simulator's runtime (`ApplicationType` System in
+    /// `simctl listapps`) and of no other app, such as those of Shortcuts (`group.is.workflow.*`) and the TV app
+    /// (`group.tvappservices.container`): the system writes to them by itself. The app under test cannot open them
+    /// (they are not among its App Groups); what it gives those apps through the system (Siri and Shortcuts
+    /// donations, for example) is not compared. Looked up once; empty when simctl does not answer, and then those
+    /// groups stay in the fingerprint.
+    private var systemGroups: Set<String>?
+
+    private func groupsOfSystemApps() -> Set<String> {
+        lock.lock()
+        let known = systemGroups
+        lock.unlock()
+        if let known { return known }
+        var found: Set<String> = []
+        if let listed = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "listapps", udid], timeout: 60, ignoresInterrupt: true), listed.status == 0 {
+            found = Self.groupsOnlyOfSystemApps(listapps: listed.output)
+        }
+        lock.lock()
+        systemGroups = found
+        lock.unlock()
+        return found
+    }
+
+    /// The App Groups that only apps of `ApplicationType` System have, from the output of `simctl listapps`
+    /// (a property list). A group that an app of another type also has, or output that does not parse, gives
+    /// nothing to leave out.
+    static func groupsOnlyOfSystemApps(listapps output: String) -> Set<String> {
+        guard let start = output.firstIndex(of: "{"),
+              let apps = try? PropertyListSerialization.propertyList(from: Data(output[start...].utf8), format: nil) as? [String: Any] else { return [] }
+        var system: Set<String> = []
+        var others: Set<String> = []
+        for case let app as [String: Any] in apps.values {
+            let groups = (app["GroupContainers"] as? [String: Any]).map { Set($0.keys) } ?? []
+            if app["ApplicationType"] as? String == "System" { system.formUnion(groups) } else { others.formUnion(groups) }
+        }
+        return system.subtracting(others)
     }
 
     /// The files of the App Group containers of other apps that are not Apple's, as one value.
     private func otherGroups(device: URL) -> String {
         let root = device.appendingPathComponent("Containers/Shared/AppGroup")
         let own = Set(((try? containers())?.groups.values.map(\.lastPathComponent)) ?? [])
+        let system = groupsOfSystemApps()
         var lines: [String] = []
         for directory in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where !own.contains(directory.lastPathComponent) {
             let metadata = directory.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
             let identifier = (NSDictionary(contentsOf: metadata)?["MCMMetadataIdentifier"] as? String) ?? ""
-            if identifier.isEmpty || identifier.hasPrefix("group.com.apple.") || identifier.hasPrefix("com.apple.") || identifier.hasPrefix("systemgroup.com.apple.") || identifier.contains(".com.apple.") { continue }
+            if identifier.isEmpty || identifier.hasPrefix("group.com.apple.") || identifier.hasPrefix("com.apple.") || identifier.hasPrefix("systemgroup.com.apple.") || identifier.contains(".com.apple.") || system.contains(identifier) { continue }
             guard let walker = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { continue }
             for case let url as URL in walker {
                 let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
