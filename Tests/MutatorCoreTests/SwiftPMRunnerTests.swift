@@ -898,6 +898,9 @@ struct SwiftPMUnfinishedTests {
         \u{2714} Test run with 1 test in 1 suite passed after 0.003 seconds.
         """
         #expect(SwiftPMResults.swiftTestingTarget(ofCrashLine: Substring(line("ATests"))) == "ATests")
+        // The module of a target whose name is not an identifier
+        #expect(SwiftPMResults.swiftTestingTarget(ofCrashLine: Substring(line("My-Tests"))) == "My_Tests")
+        #expect(SwiftPMResults.swiftTestingTarget(ofCrashLine: Substring(line("2Tests"))) == "_2Tests")
         #expect(SwiftPMResults.swiftTestingTarget(ofCrashLine: "error: Process '/x/swiftpm-testing-helper --testing-library swift-testing' exited with unexpected signal code 11") == nil)
         try merged(["BTests", "BTests.Suite"])
         let both: Set<String> = ["ATests", "BTests"]

@@ -56,15 +56,19 @@ enum SwiftPMResults {
         return Dictionary(grouping: cases(data) ?? [], by: \.module).mapValues { Set($0.map(\.swiftTestingSpecifier)) }
     }
 
-    /// The target of the Swift Testing process that SwiftPM's line names by its result file (Swift 6.4 on Linux):
+    /// The module of the Swift Testing process that SwiftPM's line names by its result file (Swift 6.4 on Linux):
     /// `… --xunit-output /tmp/swiftpm-test-output-.X/xunit-1-ATests.xml --testing-library swift-testing' exited …`.
+    /// The file has the target's name, which can hold characters that the module's name (in the result file's
+    /// `classname`) has as `_`: `My-Tests` is the module `My_Tests`.
     static func swiftTestingTarget(ofCrashLine line: Substring) -> String? {
         guard let open = line.range(of: "error: Process '"), let close = line[open.upperBound...].range(of: "' ") else { return nil }
         let words = line[open.upperBound..<close.lowerBound].split(separator: " ")
         guard let flag = words.firstIndex(of: "--xunit-output"), flag + 1 < words.count else { return nil }
         let file = words[flag + 1].split(separator: "/").last ?? ""
         guard let match = file.wholeMatch(of: #/xunit-\d+-(.+)\.xml/#) else { return nil }
-        return String(match.1)
+        var module = String(match.1).map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") ? String($0) : "_" }.joined()
+        if module.first?.isNumber == true { module = "_" + module }
+        return module
     }
 
     /// The test cases of an xUnit file (nil if it cannot be read).
