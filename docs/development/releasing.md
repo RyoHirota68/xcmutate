@@ -88,12 +88,15 @@ calls.
    reports compared, the generated programs and the public corpus:
 
    ```bash
-   gh workflow run checks.yml -f ref=<the commit> -f base=v<previous version> -f jobs=3 \
+   gh workflow run checks.yml -f ref=<the commit> -f base=v<previous version> -f jobs=auto \
      -f checks="$(scripts/checks-for-change.py --release-names)"
    ```
 
    (or `scripts/run-checks.py --base v<previous version> $(scripts/checks-for-change.py --release-names)` on a Mac
-   with a simulator runtime). Every check of the job summary must pass. Self-mutation runs in one job and has its 350
+   with a simulator runtime). `jobs=auto` takes 1 to 3 jobs from the checks' estimated minutes
+   ([CONTRIBUTING.md](../../CONTRIBUTING.md#what-to-run-for-which-change)), and the plan job's log gives the estimates
+   and the reason; `scripts/run-checks.py --plan auto <names>` prints the same before the dispatch. Every check of the
+   job summary must pass. Self-mutation runs in one job and has its 350
    minutes; `StableKey.swift` alone takes about two hours. When the release changed many lines of the files that decide
    verdicts, leave it out of the workflow's checks and run it on a Mac, which has no such limit, or in parts by file:
    `scripts/self-mutation.sh --since v<previous version> <files>`; that script ends with 0 whatever survives, so a

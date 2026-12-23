@@ -4,6 +4,11 @@
     scripts/run-checks.py [--udid <UDID>] <check>...      # e.g. scripts/run-checks.py $(scripts/checks-for-change.py --names)
     scripts/run-checks.py --list                          # the names it knows
     scripts/run-checks.py --plan <jobs> <check>...        # how .github/workflows/checks.yml spreads them over jobs (JSON)
+    scripts/run-checks.py --plan auto <check>...          # the same, with the number of jobs chosen from the estimates
+
+--plan prints the groups as JSON on standard output and, on standard error, the estimated minutes of the plans with 1
+to 3 jobs, the reason for the number of jobs and a warning for a job that may not end within its time limit.
+--minutes <check>=<N> replaces the estimate of a check for the plan, e.g. self-mutation over many changed lines.
 
 The names are those of scripts/checks-for-change.py. The tool is built once and its executable copied, so a build
 during a long check does not replace it. Checks that need a simulator share one: the one given with --udid, or one
@@ -189,13 +194,24 @@ def run_self_mutation(base, env, log):
     return result(status, note)
 
 
+# A job of .github/workflows/checks.yml stops after JOB_TIMEOUT_MINUTES; the checkout, Xcode, XcodeGen, the build of
+# the tool and the simulator take some of them, so a group fits when its estimate is at most FIT_MINUTES.
+# `--plan auto` takes the fewest jobs, up to MAX_JOBS, whose longest group is within CLOSE_MINUTES of the shortest:
+# macOS jobs of an account run at most five at a time, shared with every pull request, and a job more often waits
+# for a runner longer than the few minutes it would save.
+JOB_TIMEOUT_MINUTES = 350
+FIT_MINUTES = 300
+CLOSE_MINUTES = 15
+MAX_JOBS = 3
+
 # Pairs that compare-reports compares: (one process per mutant, --shared-process); they stay in one job
 PAIRS = [("fixture-one-process", "fixture"), ("fixture-units", "fixture-units-shared"), ("muter", "muter-shared")]
 
 
-def plan(jobs, names):
+def plan(jobs, names, minutes=None):
     """Groups of checks, at most `jobs`, each with about the same minutes. The two checks of a pair, and
-    compare-reports with them, stay in one group."""
+    compare-reports with them, stay in one group. `minutes` replaces the estimates of CHECKS for the checks it names."""
+    estimate = {n: CHECKS[n][1] for n in CHECKS} | (minutes or {})
     units_of_work = []
     left = [n for n in names if n != "compare-reports"]
     for a, b in PAIRS:
@@ -207,10 +223,10 @@ def plan(jobs, names):
     units_of_work += [[n] for n in left]
     if "compare-reports" in names and not any("compare-reports" in u for u in units_of_work):
         units_of_work.append(["compare-reports"])
-    units_of_work.sort(key=lambda u: -sum(CHECKS[n][1] for n in u))
+    units_of_work.sort(key=lambda u: -sum(estimate[n] for n in u))
     groups = [[] for _ in range(max(1, min(jobs, len(units_of_work))))]
     for u in units_of_work:
-        min(groups, key=lambda g: sum(CHECKS[n][1] for n in g)).extend(u)
+        min(groups, key=lambda g: sum(estimate[n] for n in g)).extend(u)
     order = list(CHECKS)
     result = []
     for g in groups:
@@ -218,8 +234,74 @@ def plan(jobs, names):
         result.append({"checks": " ".join(g),
                        "label": ", ".join(g) if len(", ".join(g)) <= 60 else f"{g[0]} and {len(g) - 1} more",
                        "xcodegen": any(CHECKS[n][0].get("xcodegen") for n in g),
-                       "minutes": sum(CHECKS[n][1] for n in g)})
+                       "minutes": sum(estimate[n] for n in g)})
+    planned = {n for g in result for n in g["checks"].split()}
+    assert planned == set(names), f"the plan lost {sorted(set(names) - planned)}"
     return result
+
+
+def longest(groups):
+    return max(g["minutes"] for g in groups)
+
+
+def choose_jobs(names, minutes=None):
+    """The number of jobs for `--plan auto`, the plans of 1 to MAX_JOBS jobs (fewer when there are fewer units of
+    work to spread) and the reason for the choice. It takes the fewest jobs whose longest group is within CLOSE_MINUTES
+    of the shortest longest group among the plans whose groups all fit (FIT_MINUTES); when none fits, among all."""
+    candidates = {}
+    for jobs in range(1, MAX_JOBS + 1):
+        groups = plan(jobs, names, minutes)
+        if len(groups) < jobs:
+            break   # no more to spread
+        candidates[jobs] = groups
+    fitting = [n for n in candidates if longest(candidates[n]) <= FIT_MINUTES]
+    pool = fitting or list(candidates)
+    best = min(pool, key=lambda n: (longest(candidates[n]), n))
+    chosen = min(n for n in pool if longest(candidates[n]) <= longest(candidates[best]) + CLOSE_MINUTES)
+    if len(candidates) == 1:
+        reason = "the checks cannot be spread over more jobs (a pair and compare-reports stay together)"
+    elif chosen == best:
+        reason = (f"no plan with fewer jobs comes within {CLOSE_MINUTES} min of its {longest(candidates[best])} min"
+                  if chosen > 1 else f"more jobs would not save more than {CLOSE_MINUTES} min")
+    else:
+        more = best - chosen
+        reason = (f"within {CLOSE_MINUTES} min of the shortest, {longest(candidates[best])} min with {best} jobs, "
+                  f"which would take {more} more macOS runner{'s' if more > 1 else ''}")
+    if not fitting:
+        reason += f"; no plan fits {FIT_MINUTES} min, so the shortest was taken"
+    return chosen, candidates, reason
+
+
+def describe_plan(groups, candidates, reason, given, minutes=None):
+    """Lines that say why the plan has its jobs and what each runs, with warnings for a group that may not end within
+    the time limit of its job."""
+    warn = "::warning::" if os.environ.get("GITHUB_ACTIONS") == "true" else "warning: "
+    estimate = {n: CHECKS[n][1] for n in CHECKS} | (minutes or {})
+    lines = ["plan: the longest job takes about " + "; ".join(
+        f"{longest(g)} min with {n} job{'s' if n > 1 else ''}" for n, g in candidates.items())
+        + " (estimates of the checks alone; the wait for a runner and the setup come on top)"]
+    jobs = len(groups)
+    if given is None:
+        lines.append(f"plan: {jobs} job{'s' if jobs > 1 else ''}: {reason}")
+    else:
+        lines.append(f"plan: {jobs} job{'s' if jobs > 1 else ''}, as given" + (f" ({given} asked for)" if given != jobs else ""))
+    for i, g in enumerate(groups):
+        lines.append(f"job {i + 1}: {g['checks']} (about {g['minutes']} min)")
+    for i, g in enumerate(groups):
+        if g["minutes"] <= FIT_MINUTES:
+            continue
+        message = (f"job {i + 1} needs about {g['minutes']} min, more than the {FIT_MINUTES} that leave room for its "
+                   f"setup in the {JOB_TIMEOUT_MINUTES} min of a job")
+        alone = [n for n in g["checks"].split() if estimate[n] > FIT_MINUTES]
+        if alone:
+            message += (f": {', '.join(alone)} alone is estimated above that; leave it out and run it on a Mac, or in"
+                        " parts (docs/development/releasing.md)")
+        elif given is not None and any(longest(c) <= FIT_MINUTES for c in candidates.values()):
+            message += ": run again with jobs auto"
+        else:
+            message += f": even {max(candidates)} jobs do not fit; leave the longest checks out and run them on a Mac"
+        lines.append(warn + message)
+    return lines
 
 
 def last_result_line(log):
@@ -419,9 +501,11 @@ def main():
     parser.add_argument("--udid")
     parser.add_argument("--base", default="origin/main", help="what self-mutation compares with (default origin/main)")
     parser.add_argument("--list", action="store_true")
-    parser.add_argument("--plan", type=int, metavar="JOBS")
+    parser.add_argument("--plan", metavar="JOBS", help="a number of jobs, or auto")
+    parser.add_argument("--minutes", action="append", default=[], metavar="CHECK=N",
+                        help="the estimate of a check for --plan, in minutes")
     parser.add_argument("checks", nargs="*")
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
     if args.list:
         print(" ".join(CHECKS))
         return 0
@@ -436,8 +520,22 @@ def main():
         print("run-checks: no checks given", file=sys.stderr)
         return 64
     names = [n for n in CHECKS if n in names]   # the order of CHECKS: the pairs before compare-reports
+    minutes = {}
+    for item in args.minutes:
+        name, _, value = item.partition("=")
+        if name not in CHECKS or not value.isdigit():
+            print(f"run-checks: --minutes takes <check>=<minutes>, not {item}", file=sys.stderr)
+            return 64
+        minutes[name] = int(value)
     if args.plan is not None:
-        print(json.dumps(plan(args.plan, names)))
+        if args.plan != "auto" and not (args.plan.isdigit() and int(args.plan) >= 1):
+            print(f"run-checks: --plan takes a number of jobs or auto, not {args.plan}", file=sys.stderr)
+            return 64
+        jobs, candidates, reason = choose_jobs(names, minutes)
+        given = None if args.plan == "auto" else int(args.plan)
+        groups = candidates[jobs] if given is None else plan(given, names, minutes)
+        print("\n".join(describe_plan(groups, candidates, reason, given, minutes)), file=sys.stderr, flush=True)
+        print(json.dumps(groups))
         return 0
 
     # Reports of an earlier invocation must not be compared with those of this one
