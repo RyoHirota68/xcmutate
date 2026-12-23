@@ -376,9 +376,8 @@ struct SharedProcessTests {
         #expect(plain.output.contains("not more,not more,not more"))
     }
 
-    /// The helper's lock holds: threads that evaluate switches at the same time lose no count in the shared region.
-    /// On Apple platforms a zeroed `pthread_mutex_t` is not initialized and `pthread_mutex_lock` returns EINVAL
-    /// without locking, so counts would be lost there without the initializer's signature.
+    /// The helper's lock holds: threads that evaluate switches at the same time lose no count in the shared region
+    /// (on Apple platforms the lock is called through a function pointer that `dlsym` looked up).
     @Test func theHelpersLockKeepsTheCountsOfConcurrentEvaluations() throws {
         guard ExecutionOracleTests.available else { return }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shared-process-\(UUID().uuidString)")
