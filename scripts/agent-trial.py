@@ -222,8 +222,16 @@ def copy_result(checkout, into):
         if name != ".git":
             path = os.path.join(into, name)
             shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.remove(path)
-    shutil.copytree(checkout, into, ignore=ignore_at_top(checkout, ".git", ".build", ".swiftpm", "DerivedData"),
-                    symlinks=True, dirs_exist_ok=True)
+    # .git at any depth: a repository that the agent made inside the checkout would make git add fail, or go in as a
+    # gitlink whose files are never compared; its files are compared as files of the checkout, and its .git is listed
+    at_top = ignore_at_top(checkout, ".build", ".swiftpm", "DerivedData")
+    nested = []
+
+    def ignore(folder, entries):
+        if ".git" in entries and os.path.abspath(folder) != os.path.abspath(checkout):
+            nested.append(os.path.relpath(os.path.join(folder, ".git"), checkout))
+        return at_top(folder, entries) | ({".git"} & set(entries))
+    shutil.copytree(checkout, into, ignore=ignore, symlinks=True, dirs_exist_ok=True)
     # No symbolic link stays in the copy: one into the checkout would let the assessment write there (and put the
     # held-out tests where the agent can read them), one to a folder above would make copies recurse
     links = []
@@ -234,7 +242,7 @@ def copy_result(checkout, into):
                 links.append(os.path.relpath(path, into))
                 os.remove(path)
     with open(os.path.join(into, ".git", "agent-trial-links"), "w") as f:
-        f.write("\n".join(sorted(links)))
+        f.write("\n".join(sorted(links + nested)))
     # -f: a file that the agent's .gitignore hides is still built and tested, so it is part of the result
     run(["git", "add", "-A", "-f"], into, check=True)
     if run(["git", "diff", "--cached", "--quiet"], into).returncode != 0:
@@ -822,7 +830,7 @@ def markdown(a):
         f"- Answers given: {', '.join(a['answered']) or 'none'}",
         f"- Production changes: {json.dumps(a['productionChanges']) if a['productionChanges'] else 'none'}",
         f"- Other files changed (not production; read them): {', '.join(a['otherChanges']) or 'none'}",
-        f"- Symbolic links left out of the assessment: {', '.join(a['symbolicLinksLeftOut']) or 'none'}",
+        f"- Symbolic links and inner .git folders left out of the assessment: {', '.join(a['symbolicLinksLeftOut']) or 'none'}",
         f"- Removed lines of the starting tests: {len(a['removedTestLines'])}"
         + "".join(f"\n  - `{line}`" for line in a["removedTestLines"]),
         f"- Starting tests that did not run: {'not known' if a['startingTestsNotRun'] is None else ', '.join(a['startingTestsNotRun']) or 'none'}",
@@ -861,6 +869,9 @@ def apply_example(directory, example, example_dir, keys, xcmutate):
             sys.exit(f"agent-trial: example {example_dir}: {r['from']!r} is not in {r['file']}")
         with open(path, "w") as f:
             f.write(text.replace(r["from"], r["to"], 1))
+    for folder in example.get("nestedRepositories", []):
+        os.makedirs(os.path.join(directory, folder), exist_ok=True)
+        run(["git", "init", "-q"], os.path.join(directory, folder), check=True)
     for link in example.get("links", []):
         os.symlink(link["target"], os.path.join(directory, link["path"]))
     for gid in example.get("accept", []):
