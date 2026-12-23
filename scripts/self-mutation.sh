@@ -9,6 +9,8 @@
 #
 # The tests that compile and run programs with swiftc, and those that run the built executable, are left out:
 # they take most of the time of a test run and exercise the instrumentation, not the code mutated here.
+# Sources/xcmutate is reached only by the tests of the executable, so its mutants are NotReached here; the
+# decisions at the end of a run are in MutatorRunner for that reason (docs/verification.md, "The tool on its own source").
 # Each mutant is run against the suites whose tests reach it (--select-tests reach with --shared-process); against
 # all 250 tests a mutant takes half a minute. Nearly every suite reaches StableKey.swift, so that file alone takes
 # about two hours; the others take one to two hours together. Give the files you changed as arguments

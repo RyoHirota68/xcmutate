@@ -405,6 +405,10 @@ public struct RunReport: Codable, Sendable {
     public var gateDecidedEarly: Bool?
     /// With `gateDecidedEarly`: how the result was decided ("fails: …" or "passes: …").
     public var gateDecision: String?
+    /// Whether the run ends with `ExitCodes.interrupted` after its reports are written. A run that `--time-limit` cut
+    /// short ends like a run that finished (the limit is a budget, not a failure), and so does a run cut short because
+    /// the gates' result was decided: it ends with that result.
+    public var endsAsInterrupted: Bool { interrupted && timeLimitReached != true && gateDecidedEarly != true }
     /// The run options that came from the config file: the file, the profile, each key with its value and where it came
     /// from (`config` for its `run` object, `profile <name>`), and the keys that the command line replaced. Values that
     /// came from neither the command line nor the file are in `defaults`. Absent when there is none of these.

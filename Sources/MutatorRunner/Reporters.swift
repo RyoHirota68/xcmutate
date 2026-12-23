@@ -1346,6 +1346,13 @@ public struct Gate: Sendable {
         return failures
     }
 
+    /// How a run whose gates failed ends: the exit code of the first failure, and the messages of every failure with
+    /// that code (the reason that the progress file's end of run gives). nil: no gate failed.
+    public static func exit(of failures: [Failure]) -> (code: Int32, reason: String)? {
+        guard let first = failures.first else { return nil }
+        return (first.exitCode, failures.filter { $0.exitCode == first.exitCode }.map(\.message).joined(separator: "\n"))
+    }
+
     /// What an earlier JSON report says about its mutants.
     public struct EarlierReport: Sendable, Equatable {
         /// Stable keys of the mutants that were undetected (Survived, NotReached, Accepted).

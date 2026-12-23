@@ -1412,13 +1412,18 @@ final class MutantExecutor: @unchecked Sendable {
     /// What appeared in the work copy since the baseline and is there now (nil: not known).
     private func leftoversStillThere() -> [String]? { inputs.leftovers?.appeared() }
 
+    /// Where a run took place, for a warning about it: nothing when there is one worker.
+    static func workerPlace(_ worker: Worker, of count: Int) -> String {
+        count > 1 ? " on worker \(worker.index + 1) (\(worker.xcode.placeDescription))" : ""
+    }
+
     /// Call with the lock held. The tests failed without mutants after a run that did not pass: a `stateLeak` warning
     /// that names the mutant of that run, or, when that mutant's run is still the last one on this destination and a
     /// warning names it already, one more sentence in that warning. (Internal for its tests.)
     func warnStateLeft(_ worker: Worker, failed: [String], log: String, removed: [String] = []) {
         let result = (failed: failed, log: log)
         let culprit = lastNotPassed[worker.index]
-        let place = workers.count > 1 ? " on worker \(worker.index + 1) (\(worker.xcode.placeDescription))" : ""
+        let place = Self.workerPlace(worker, of: workers.count)
         let tests = result.failed.isEmpty ? "no result" : result.failed.prefix(3).joined(separator: ", ")
         // A mutant that a warning names already, whose run is the last one on this destination (its run was made
         // again, as for a crash): that warning gets this failure too, rather than a second one like it. A failure after
@@ -1470,7 +1475,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// warning says it as a possibility, once per mutant; nothing is blamed and no verdict rests on it.
     private func warnPossibleStateLeft(_ worker: Worker, what: String, log: String) {
         guard inputs.runner == nil, let culprit = justNotPassed[worker.index], namedAsPossibleLeak.insert(culprit.id).inserted else { return }
-        let place = workers.count > 1 ? " on worker \(worker.index + 1) (\(worker.xcode.placeDescription))" : ""
+        let place = Self.workerPlace(worker, of: workers.count)
         let message = "Directly after the run of mutant #\(culprit.id) (\(culprit.file):\(culprit.start.line), \(culprit.key)), in which the tests did not pass, \(what) ended without a result\(place). The mutant's run may have left state behind that a new process does not clear: data of the app on disk (files, a database, settings), which a test of the next process then trips over. It may also be the destination (a host that had not gone down yet). The run was made again, so no verdict depends on it; if this warning comes often, make the tests set up and remove the data they use. Record: \(log.isEmpty ? "none" : log)"
         progress("possibly state left behind: " + message)
         warnings.append(RunWarning(kind: "possibleStateLeak", message: message, key: culprit.key))
