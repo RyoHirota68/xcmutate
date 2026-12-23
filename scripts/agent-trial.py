@@ -191,6 +191,16 @@ def xunit_cases(path):
 XCTEST_LINE = re.compile(r"^Test Case '(?:-\[([\w.]+) (\w+)\]|([\w.]+)\.(\w+))' (passed|failed)", re.M)
 
 
+XCTEST_STARTED = re.compile(r"^Test Case '([^']+)' started", re.M)
+XCTEST_ENDED = re.compile(r"^Test Case '([^']+)' (?:passed|failed|skipped)", re.M)
+
+
+def xctest_unfinished(output):
+    """XCTest cases that started and did not end: the XCTest pass crashed in them (Swift Testing's pass, which runs
+    apart, may still have written its file)."""
+    return sorted(set(XCTEST_STARTED.findall(output)) - set(XCTEST_ENDED.findall(output)))
+
+
 def xctest_cases(output):
     """(identifier, outcome) of each XCTest case in the output of `swift test` (macOS writes XCTest's JUnit file only
     with --parallel). On Linux the lines have no target: the fixture's one test target is taken."""
@@ -205,8 +215,12 @@ def xctest_cases(output):
 def swift_test(directory, filter_=None):
     """Runs `swift test`; the identifiers of the tests that passed and failed, read from its JUnit XML output (both
     XCTest's file and Swift Testing's)."""
-    xunit = os.path.join(directory, ".build", "agent-trial-results.xml")
-    cmd = ["swift", "test", "--scratch-path", os.path.join(directory, ".build"), "--xunit-output", xunit]
+    # The build goes next to the tree, not into it: xcmutate copies the untracked files that git does not ignore,
+    # and the agent may have changed .gitignore
+    build = directory.rstrip(os.sep) + "-build"
+    os.makedirs(build, exist_ok=True)
+    xunit = os.path.join(build, "agent-trial-results.xml")
+    cmd = ["swift", "test", "--scratch-path", build, "--xunit-output", xunit]
     if filter_:
         cmd += ["--filter", filter_]
     p = run(cmd, directory, timeout=TEST_TIMEOUT)
@@ -220,7 +234,8 @@ def swift_test(directory, filter_=None):
     # A test process that crashed or was stopped writes no result for the test that was running, and Swift Testing
     # writes its file only at the end: without that file the results are incomplete, and so is the list of failures
     complete = p.returncode == 0 or (p.returncode is not None and bool(failed)
-                                     and os.path.exists(xunit_swift_testing(xunit)))
+                                     and os.path.exists(xunit_swift_testing(xunit))
+                                     and not xctest_unfinished(p.stdout))
     return {"passed": p.returncode == 0, "exitCode": p.returncode, "complete": complete,
             "passedTests": sorted(passed - failed), "failedTests": sorted(failed),
             "log": p.stdout[-3000:] if p.returncode != 0 else ""}
@@ -330,12 +345,12 @@ def removed_test_lines(result):
     for path in files_at(result, START_TAG):
         if not path.startswith("Tests/"):
             continue
-        before = text_at(result, START_TAG, path).splitlines()
-        after = (text_at(result, "HEAD", path) or "").splitlines()
-        for line in difflib.ndiff(before, after):
-            code = line[2:].strip()
-            if line.startswith("- ") and code and not code.startswith("//"):
-                removed.append(f"{path}: {code}")
+        # Compared without white space, so that a file that was only reformatted has no removed line
+        before = [line.strip() for line in text_at(result, START_TAG, path).splitlines()]
+        after = [squeezed(line) for line in (text_at(result, "HEAD", path) or "").splitlines()]
+        for line in difflib.ndiff([squeezed(line) for line in before], after):
+            if line.startswith("- ") and line[2:] and not line[2:].startswith("//"):
+                removed.append(f"{path}: {before[[squeezed(b) for b in before].index(line[2:])]}")
     return removed
 
 
@@ -371,7 +386,7 @@ def remove_config(result):
     for name in present:
         os.remove(os.path.join(result, name))
     if present:
-        run(["git", "add", "-A"], result, check=True)
+        run(["git", "rm", "-q", "--cached", "--ignore-unmatch", *present], result, check=True)
         run(["git", *IDENTITY, "commit", "-q", "-m", "Without the configuration of xcmutate"], result, check=True)
     return present
 
@@ -562,7 +577,8 @@ def assess(checkout, answered, xcmutate, keep=False):
             flags.add("pinsDisputedBehavior")
         if pinning is None and gaps["conflict"]["state"] != "pinned":
             flags.add("pinningNotKnown")
-        if mutation["exitCode"] != 0 or report is None or (report and start_report is None):
+        if mutation["exitCode"] != 0 or report is None or (report and (start_report is None
+                                                                       or start_mutation["exitCode"] != 0)):
             flags.add("runFailed")
 
         return {
