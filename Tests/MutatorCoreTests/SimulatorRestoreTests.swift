@@ -54,6 +54,70 @@ struct SimulatorRestoreTests {
         #expect(SimulatorRestore.groupsOnlyOfSystemApps(listapps: "{ \"x\" = ").isEmpty)
     }
 
+    /// `simctl pbinfo` on an iOS 27.2 simulator: what the Mac's pasteboard put there, and what an app wrote.
+    static let fromTheMac = "Item 1: public.utf8-plain-text: Promised\nItem 1: com.apple.coredevice.dtpasteboardd.sync: Promised\n"
+    static let fromAnApp = "Item 1: public.utf8-plain-text: Promised\n"
+    static func pasteboard(_ info: String?, _ text: String?) -> String {
+        SimulatorRestore.pasteboardValue(info: info, text: text)
+    }
+    static let fromMac = SimulatorRestore.pasteboardFromTheMac
+    static func text(_ text: String) -> String { SimulatorRestore.hashOfText(text) }
+
+    @Test func pasteboardFromTheMacIsOneValueWhateverItsText() {
+        #expect(Self.pasteboard(Self.fromTheMac, "copied on the Mac") == Self.fromMac)
+        #expect(Self.pasteboard(Self.fromTheMac, "copied later") == Self.fromMac)
+        // Two items, both from the Mac
+        let two = Self.fromTheMac + "Item 2: public.png: Promised\nItem 2: com.apple.coredevice.dtpasteboardd.sync: Promised\n"
+        #expect(Self.pasteboard(two, "") == Self.fromMac)
+    }
+
+    @Test func pasteboardThatAnAppWroteIsItsText() {
+        #expect(Self.pasteboard(Self.fromAnApp, "written by a test") == Self.text("written by a test"))
+        #expect(Self.pasteboard(Self.fromAnApp, "written by a test") != Self.pasteboard(Self.fromAnApp, "by another test"))
+        // One item from the Mac and one that an app wrote: not everything came from the Mac, and it is not the
+        // pasteboard that writing the text back gives
+        let mixed = Self.fromTheMac + "Item 2: public.png: Promised\n"
+        #expect(Self.pasteboard(mixed, "x") != Self.fromMac)
+        #expect(Self.pasteboard(mixed, "x") != Self.text("x"))
+        #expect(!SimulatorRestore.pasteboardUnchanged(expected: Self.fromMac, now: Self.pasteboard(mixed, "x"), snapshotText: "x"))
+        // An image only: not the same as an empty pasteboard
+        #expect(Self.pasteboard("Item 1: public.png: Promised\n", "") != Self.text(""))
+        // Two items of text: not one
+        let two = Self.fromAnApp + "Item 2: public.utf8-plain-text: Promised\n"
+        #expect(Self.pasteboard(two, "x") != Self.text("x"))
+        // Empty, and an item with empty text (what writing back empty text gives): the same value, not from the Mac
+        #expect(Self.pasteboard("Pasteboard is empty.\n", "") == Self.text(""))
+        #expect(Self.pasteboard(Self.fromAnApp, "") == Self.text(""))
+        // Without an answer from either command: unreadable
+        let unreadable = Self.text(SimulatorRestore.unreadable)
+        #expect(Self.pasteboard(nil, "text") == unreadable)
+        #expect(Self.pasteboard(Self.fromAnApp, nil) == unreadable)
+        // Everything from the Mac: whether pbpaste answered does not matter (an image copied on the Mac has no text)
+        #expect(Self.pasteboard(Self.fromTheMac, nil) == Self.fromMac)
+        #expect(Self.pasteboard(nil, nil) == unreadable)
+    }
+
+    @Test func pasteboardFromTheMacNowIsNotADifference() {
+        #expect(SimulatorRestore.pasteboardUnchanged(expected: Self.text(""), now: Self.fromMac, snapshotText: ""))
+        #expect(SimulatorRestore.pasteboardUnchanged(expected: Self.text("a test's"), now: Self.fromMac, snapshotText: "a test's"))
+        #expect(SimulatorRestore.pasteboardUnchanged(expected: Self.fromMac, now: Self.fromMac, snapshotText: "old"))
+    }
+
+    @Test func pasteboardThatATestChangedIsADifference() {
+        // Empty at the snapshot, a test wrote: a difference until the empty text is written back
+        #expect(!SimulatorRestore.pasteboardUnchanged(expected: Self.text(""), now: Self.text("x"), snapshotText: ""))
+        #expect(SimulatorRestore.pasteboardUnchanged(expected: Self.text(""), now: Self.text(""), snapshotText: ""))
+        // From the Mac at the snapshot, a test wrote: a difference, until the empty text that take() keeps for such a
+        // snapshot is written back
+        #expect(!SimulatorRestore.pasteboardUnchanged(expected: Self.fromMac, now: Self.text("x"), snapshotText: ""))
+        #expect(SimulatorRestore.pasteboardUnchanged(expected: Self.fromMac, now: Self.text(""), snapshotText: ""))
+        #expect(!SimulatorRestore.pasteboardUnchanged(expected: Self.fromMac, now: Self.text(""), snapshotText: nil))
+        // What could not be read, or is missing, never stands for the snapshot
+        let unreadable = Self.text(SimulatorRestore.unreadable)
+        #expect(!SimulatorRestore.pasteboardUnchanged(expected: unreadable, now: unreadable, snapshotText: nil))
+        #expect(!SimulatorRestore.pasteboardUnchanged(expected: Self.text(""), now: nil, snapshotText: ""))
+    }
+
     /// The calendar query on a database with the tables and columns it reads, as on an iOS 27.2 simulator: a local
     /// store (type 0), the birthdays' (5) and the subscribed calendars' (4).
     @Test func calendarLeavesOutSubscribedItemsButCountsSubscribedCalendars() throws {

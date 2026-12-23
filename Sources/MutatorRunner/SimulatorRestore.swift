@@ -8,10 +8,11 @@ import Foundation
 /// takes a copy of them right before the baseline (APFS clones, so it costs little) and puts it back instead of the
 /// run: the destination is then in the state from which the baseline passed.
 ///
-/// What it cannot put back is checked instead (`fingerprint`): the keychain by access group, the pasteboard, the
-/// app's privacy permissions, pending notifications, the App Groups of other apps that are not the system's, and the
-/// number of records of Photos, Contacts and Calendar (without the items of subscribed calendars). When one of them differs from the snapshot, or putting back fails, the
-/// tests are run without mutants as with `auto`. Not covered at all: state outside the simulator (a server, a file on
+/// What it cannot put back is checked instead (`fingerprint`): the keychain by access group, the pasteboard (unless
+/// everything on it came from the Mac's), the app's privacy permissions, pending notifications, the App Groups of
+/// other apps that are not the system's, and the number of records of Photos, Contacts and Calendar (without the
+/// items of subscribed calendars). When one of them differs from the snapshot, or putting back fails, the tests are
+/// run without mutants as with `auto`. Not covered at all: state outside the simulator (a server, a file on
 /// the Mac, another device), and tests that do not give the same result from the same state. Those are the
 /// conditions of the mode, which is why it is not the default.
 final class SimulatorRestore: @unchecked Sendable {
@@ -144,10 +145,25 @@ final class SimulatorRestore: @unchecked Sendable {
         for (group, url) in found.groups { try copyContents(of: url, into: snapshot.appendingPathComponent("groups/\(group)")) }
         let keychains = device.appendingPathComponent("Library/Keychains")
         if fm.fileExists(atPath: keychains.path) { try copyContents(of: keychains, into: snapshot.appendingPathComponent("keychains")) }
-        let print = try fingerprint(groups: Array(found.groups.keys))
-        let text = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "pbpaste", udid], timeout: 30, ignoresInterrupt: true)
+        var print = try fingerprint(groups: Array(found.groups.keys))
+        // The pasteboard's value and text from one reading, so that they describe the same pasteboard; tried again
+        // when simctl did not answer, since an unreadable snapshot makes every later comparison a difference
+        var pasteboard = readPasteboard()
+        for _ in 0..<2 where !pasteboard.complete { usleep(500_000); pasteboard = readPasteboard() }
+        print["pasteboard"] = pasteboard.value
         lock.lock()
-        pasteboardText = text?.status == 0 ? text?.output : nil
+        // Text that came from the Mac is not kept (it can be anything sensitive that was copied there): after a test changed the pasteboard,
+        // `putBack` writes empty text instead, which stands for a snapshot from the Mac (see `pasteboardUnchanged`).
+        // Text is kept only for nothing or one item of text without the sync type, the only value that it can make
+        // again; not for items of which some came from the Mac, nor for an incomplete reading, whose origin is not
+        // known (their values never compare equal to what writing text back gives anyway).
+        if pasteboard.value == Self.pasteboardFromTheMac {
+            pasteboardText = ""
+        } else if let text = pasteboard.text, pasteboard.complete, pasteboard.value == Self.hashOfText(text) {
+            pasteboardText = text
+        } else {
+            pasteboardText = nil
+        }
         reference = print
         lock.unlock()
     }
@@ -177,12 +193,19 @@ final class SimulatorRestore: @unchecked Sendable {
                     _ = try Subprocess.capture(["/bin/cp", "-c", item.path, keychains.appendingPathComponent(item.lastPathComponent).path], timeout: 60, ignoresInterrupt: true)
                 }
             }
-            // The pasteboard's text is put back too (what the fingerprint compares)
+            // The pasteboard's text is put back too (what the fingerprint compares), only when a test changed it:
+            // the simulator's pasteboard goes to the Mac's, so writing it when nothing changed would replace what was
+            // copied on the Mac since with old text
             lock.lock()
             let text = pasteboardText
+            let before = reference["pasteboard"]
             lock.unlock()
-            if let text {
+            // Only after a reading that both simctl commands answered: otherwise newer text from the Mac may be there
+            let current = readPasteboard()
+            if let text, current.complete, !Self.pasteboardUnchanged(expected: before, now: current.value, snapshotText: text) {
+                // Removed right away: the text can be anything copied on the Mac
                 let file = snapshot.appendingPathComponent("pasteboard.txt")
+                defer { try? FileManager.default.removeItem(at: file) }
                 try Data(text.utf8).write(to: file)
                 _ = try? Subprocess.capture(["/bin/sh", "-c", "/usr/bin/xcrun simctl pbcopy \"$0\" < \"$1\"", udid, file.path], timeout: 30, ignoresInterrupt: true)
             }
@@ -191,7 +214,10 @@ final class SimulatorRestore: @unchecked Sendable {
             let expected = reference
             lock.unlock()
             // A value that could not be read says nothing about the state, so it never counts as unchanged
-            let differing = Set(expected.keys).union(now.keys).sorted().filter { expected[$0] != now[$0] || now[$0] == Self.unreadable }
+            let differing = Set(expected.keys).union(now.keys).sorted().filter { key in
+                if key == "pasteboard" { return !Self.pasteboardUnchanged(expected: expected[key], now: now[key], snapshotText: text) }
+                return expected[key] != now[key] || now[key] == Self.unreadable
+            }
             return differing.isEmpty ? nil : "what the copy does not cover differs from the snapshot: \(differing.joined(separator: ", "))"
         } catch {
             return "putting the copy back failed: \(error)"
@@ -221,8 +247,7 @@ final class SimulatorRestore: @unchecked Sendable {
                                                timeout: 30, ignoresInterrupt: true)
             print["keychain"] = hash(rows?.output ?? "unreadable")
         }
-        let pasteboard = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "pbpaste", udid], timeout: 30, ignoresInterrupt: true)
-        print["pasteboard"] = hash(pasteboard?.output ?? "unreadable")
+        print["pasteboard"] = readPasteboard().value
         let tcc = device.appendingPathComponent("Library/TCC/TCC.db")
         if FileManager.default.fileExists(atPath: tcc.path) {
             let rows = try? Subprocess.capture(["/usr/bin/sqlite3", "-readonly", tcc.path,
@@ -254,8 +279,80 @@ final class SimulatorRestore: @unchecked Sendable {
         return print
     }
 
+    /// The pasteboard now: its value in the fingerprint, its text (nil when `simctl pbpaste` did not answer), and
+    /// whether `simctl pbinfo` answered too.
+    private func readPasteboard() -> (value: String, text: String?, complete: Bool) {
+        let read = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "pbpaste", udid], timeout: 30, ignoresInterrupt: true)
+        let listed = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "pbinfo", udid], timeout: 30, ignoresInterrupt: true)
+        let text = read?.status == 0 ? read?.output : nil
+        let info = listed?.status == 0 ? listed?.output : nil
+        let value = Self.pasteboardValue(info: info, text: text)
+        return (value, text, info != nil && (text != nil || value == Self.pasteboardFromTheMac))
+    }
+
+    static func hashOfText(_ text: String) -> String {
+        String(text.utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }, radix: 16)
+    }
+
+    /// Whether the pasteboard's value `now` stands for the snapshot's (`expected`; `snapshotText` is the text that
+    /// was on it then, nil when it could not be read):
+    /// - everything on it now came from the Mac's pasteboard. Then nothing that a test wrote is left on it,
+    ///   whatever was on it at the snapshot (on a new simulator, as a rule, nothing): the difference is what was
+    ///   copied on the Mac, outside the simulator, not what a run left. (On iOS 27.2, what an app writes goes to the
+    ///   Mac's pasteboard but does not come back into the simulator with `syncedFromTheMacType`.)
+    /// - the snapshot's pasteboard came from the Mac, and it now has the empty text that `putBack` writes after a
+    ///   test changed it: then too, what is on it is not what a test left.
+    /// A value that could not be read never stands for the snapshot's.
+    static func pasteboardUnchanged(expected: String?, now: String?, snapshotText: String?) -> Bool {
+        guard let now, now != hashOfText(unreadable) else { return false }
+        if now == pasteboardFromTheMac { return true }
+        if now == expected { return true }
+        if expected == pasteboardFromTheMac, let snapshotText { return now == hashOfText(snapshotText) }
+        return false
+    }
+
     /// The value of a database that sqlite3 did not answer; `putBack` takes it as a difference.
     static let unreadable = "unreadable"
+
+    /// The type that the simulator's `dtpasteboardd` gives every item it copies from the Mac's pasteboard. It does
+    /// so in each booted simulator a few seconds after something is copied on the Mac, without Simulator.app and
+    /// without the tests; an item that an app writes does not have it.
+    static let syncedFromTheMacType = "com.apple.coredevice.dtpasteboardd.sync"
+
+    /// The pasteboard's value in the fingerprint when every item on it came from the Mac's pasteboard.
+    static let pasteboardFromTheMac = "from the Mac's pasteboard"
+
+    /// The pasteboard's value in the fingerprint, from `simctl pbinfo` (`info`, nil when it did not answer) and
+    /// `simctl pbpaste` (`text`, nil when it did not answer). When there are items and every one of them has
+    /// `syncedFromTheMacType`, the last to write to the pasteboard was the Mac, not a test: a test's item replaces
+    /// them and has not got the type, so whatever a test left there has been replaced. The value is then
+    /// `pasteboardFromTheMac`, whatever the Mac copied (that changes during a run with what the person or other
+    /// programs copy). For no item or one item of text only it is the hash of the text (what `putBack` can write
+    /// back), and otherwise the hash of the items' types and the text. When `pbinfo` did not answer, or `pbpaste`
+    /// did not and not everything came from the Mac, it is the hash of `unreadable`, which never stands for the
+    /// snapshot's.
+    static func pasteboardValue(info: String?, text: String?) -> String {
+        guard let info else { return hashOfText(unreadable) }
+        // "Item <n>: <type>: <how>" per type of each item; "Pasteboard is empty." when there is none
+        var types: [String: Set<String>] = [:]
+        for line in info.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: ":", maxSplits: 2).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count >= 2, parts[0].hasPrefix("Item ") else { continue }
+            types[parts[0], default: []].insert(parts[1])
+        }
+        // Whether pbpaste answered does not matter then (the Mac may have copied an image, which has no text)
+        if !types.isEmpty, types.values.allSatisfy({ $0.contains(syncedFromTheMacType) }) { return pasteboardFromTheMac }
+        guard let text else { return hashOfText(unreadable) }
+        let hashed = hashOfText(text)
+        // Nothing, or one item of text only (what writing the text back gives): the text says it all
+        if types.count <= 1, types.values.allSatisfy({ $0.isSubset(of: plainTextTypes) }) { return hashed }
+        // Anything else (an image, several items, some from the Mac and some not) is compared with its types too
+        return hashOfText("items\n" + info + "\n" + text)
+    }
+
+    /// The types of an item that holds text only.
+    static let plainTextTypes: Set<String> = ["public.utf8-plain-text", "public.utf16-plain-text", "public.plain-text",
+                                              "com.apple.traditional-mac-plain-text"]
 
     /// Calendar's records that a test can change. The items of subscribed calendars (EventKit's `.subscribed`
     /// source, store type 4) are left out: apps cannot write to them, and the system adds such a calendar of
