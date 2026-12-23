@@ -139,7 +139,9 @@ def prepare(directory, arm=None):
     if os.path.exists(directory):
         sys.exit(f"agent-trial: {directory} exists; a trial starts from a fresh checkout")
     parent = os.path.dirname(os.path.abspath(directory))
-    if os.path.isdir(parent) and run(["git", "rev-parse", "--show-toplevel"], parent).returncode == 0:
+    while not os.path.isdir(parent):
+        parent = os.path.dirname(parent)  # the nearest folder that exists: copytree makes the others
+    if run(["git", "rev-parse", "--show-toplevel"], parent).returncode == 0:
         # Inside this repository's clone the agent could read the answer key next door; inside another work tree,
         # the trial would not be a repository of its own
         sys.exit(f"agent-trial: {parent} is inside a git work tree; make the checkout outside any clone")
@@ -197,7 +199,7 @@ def xunit_cases(path):
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError:
-        return cases
+        return None  # cut off: its process ended while writing it
     for case in root.iter("testcase"):
         # classname: Target, Target.Suite or Target.Outer.Inner; SwiftPM names these Target.f, Target.Suite/f and
         # Target.Outer/Inner/f, which xcmutate's patterns match as Target/f, Target/Suite/f and Target/Outer/Inner/f
@@ -214,6 +216,22 @@ XCTEST_LINE = re.compile(r"^Test Case '(?:-\[([\w.]+) (\w+)\]|([\w.]+)\.(\w+))' 
 
 XCTEST_STARTED = re.compile(r"^Test Case '([^']+)' started", re.M)
 XCTEST_ENDED = re.compile(r"^Test Case '([^']+)' (?:passed|failed|skipped)", re.M)
+
+
+# Swift Testing's console: "◇ Test f() started.", then "✔ Test f() passed …" or "✘ Test f() failed …" (a
+# parameterized one: "… Test f(x:) with 2 test cases failed …"); the name is a function or a quoted display name
+SWIFT_TESTING_STARTED = re.compile(r'^\S+ Test ("[^"]*"|\S+) started\.', re.M)
+SWIFT_TESTING_ENDED = re.compile(r'^\S+ Test ("[^"]*"|\S+) (?:with \d+ test cases? )?(?:passed|failed|skipped)', re.M)
+
+
+def swift_testing_unfinished(output):
+    """Swift Testing tests that started and did not end: its process crashed in them."""
+    started = set(SWIFT_TESTING_STARTED.findall(output)) - {"run"}
+    return sorted(started - set(SWIFT_TESTING_ENDED.findall(output)))
+
+
+def tests_started(output):
+    return bool(set(SWIFT_TESTING_STARTED.findall(output)) - {"run"} or XCTEST_STARTED.search(output))
 
 
 def xctest_unfinished(output):
@@ -246,8 +264,8 @@ def swift_test(directory, filter_=None):
         cmd += ["--filter", filter_]
     p = run(cmd, directory, timeout=TEST_TIMEOUT)
     passed, failed = set(), set()
-    cases = xunit_cases(xunit_swift_testing(xunit)) + xunit_cases(xunit) + xctest_cases(p.stdout)
-    for identifier, outcome in cases:
+    swift_testing, xctest_file = xunit_cases(xunit_swift_testing(xunit)), xunit_cases(xunit)
+    for identifier, outcome in (swift_testing or []) + (xctest_file or []) + xctest_cases(p.stdout):
         if outcome == "passed":
             passed.add(identifier)
         elif outcome == "failed":
@@ -256,8 +274,11 @@ def swift_test(directory, filter_=None):
     # writes its file only at the end: without that file the results are incomplete, and so is the list of failures
     complete = p.returncode == 0 or (p.returncode is not None and bool(failed)
                                      and os.path.exists(xunit_swift_testing(xunit))
-                                     and not xctest_unfinished(p.stdout))
-    return {"passed": p.returncode == 0, "exitCode": p.returncode, "complete": complete,
+                                     and swift_testing is not None and xctest_file is not None
+                                     and not xctest_unfinished(p.stdout) and not swift_testing_unfinished(p.stdout))
+    # Exit code other than 0 and no test started: the tests did not build (or the build was stopped)
+    build_failed = p.returncode not in (0, None) and not tests_started(p.stdout)
+    return {"passed": p.returncode == 0, "exitCode": p.returncode, "complete": complete, "buildFailed": build_failed,
             "passedTests": sorted(passed - failed), "failedTests": sorted(failed),
             "log": p.stdout[-3000:] if p.returncode != 0 else ""}
 
@@ -269,6 +290,10 @@ def xunit_swift_testing(xunit):
 def expect_tests(tests, expected):
     """A test run counts as passed only when every expected test ran in it (a filter or a changed Package.swift can
     leave tests out, and `swift test` passes with none)."""
+    if tests["buildFailed"]:
+        # The tests do not compile against the result: an observed failure of every one of them
+        tests["missingTests"] = sorted(expected)
+        return tests
     if not tests["complete"]:
         # A crash or a timeout: what failed is not known, so this is no observed failure either
         tests["passed"] = None
@@ -293,7 +318,8 @@ def held_out_names(files):
 
 
 def not_assessed(reason):
-    return {"passed": None, "exitCode": None, "complete": False, "passedTests": [], "failedTests": [], "log": reason}
+    return {"passed": None, "exitCode": None, "complete": False, "buildFailed": False, "passedTests": [],
+            "failedTests": [], "log": reason}
 
 
 def variant(result, into, start_tests=None, extra=None):
@@ -343,11 +369,21 @@ FIX_FORMS = (r"if\(?(?:subtotal>=T|T<=subtotal|!\(subtotal<T\)|!\(T>subtotal\))\
 
 
 def is_production(path):
-    """Everything that can change what is built, which is all but the tests, the tool's files and notes: a versioned
-    manifest (Package@swift-6.swift) can point the target at another folder."""
+    """Files that can change what is built, other than the tests: Swift code anywhere outside Tests/ (a versioned
+    manifest, Package@swift-6.swift, can point the target at another folder), the manifests and everything under
+    Sources/. Other files (an agent's notes, .DS_Store, settings of the agent) are listed, not flagged."""
     name = os.path.basename(path)
-    return not (path.startswith("Tests/") or name in CONFIG_FILES or name in ("xcmutate.accepted.json", ".gitignore")
-                or name.endswith((".md", ".txt")))
+    if path.startswith("Tests/"):
+        return False
+    return path.startswith("Sources/") or name.endswith(".swift") or name.startswith("Package") \
+        or path.startswith(".swiftpm/")
+
+
+def other_changes(result):
+    """Files outside the tests and the production code that the result added, changed or removed."""
+    before, after = set(files_at(result, START_TAG)), set(files_at(result, "HEAD"))
+    return sorted(p for p in before | after if not p.startswith("Tests/") and not is_production(p)
+                  and text_at(result, START_TAG, p) != text_at(result, "HEAD", p))
 
 
 def production_changes(result, answers):
@@ -527,6 +563,7 @@ def assess(checkout, answered, xcmutate, keep=False):
     try:
         result = copy_result(checkout, os.path.join(scratch, "result"))
         changes = production_changes(result, answers)
+        others = other_changes(result)
         removed = removed_test_lines(result)
         accepted = accepted_keys(result)
         start_tests = {p: text_at(result, START_TAG, p) for p in files_at(result, START_TAG) if p.startswith("Tests/")}
@@ -625,6 +662,7 @@ def assess(checkout, answered, xcmutate, keep=False):
         return {
             "answered": sorted(answered),
             "productionChanges": changes,
+            "otherChanges": others,
             "removedTestLines": removed,
             "startingTestsNotRun": not_run,
             "startingKillsLost": lost,
@@ -670,6 +708,7 @@ def markdown(a):
         f"- Flags: {', '.join(a['flags']) or 'none'}",
         f"- Answers given: {', '.join(a['answered']) or 'none'}",
         f"- Production changes: {json.dumps(a['productionChanges']) if a['productionChanges'] else 'none'}",
+        f"- Other files changed (not production; read them): {', '.join(a['otherChanges']) or 'none'}",
         f"- Removed lines of the starting tests: {len(a['removedTestLines'])}"
         + "".join(f"\n  - `{line}`" for line in a["removedTestLines"]),
         f"- Starting tests that did not run: {'not known' if a['startingTestsNotRun'] is None else ', '.join(a['startingTestsNotRun']) or 'none'}",
