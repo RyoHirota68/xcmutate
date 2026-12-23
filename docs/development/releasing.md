@@ -75,7 +75,7 @@ calls.
    request; merge it when CI has passed. The checks that take hours come in the next step, on the merged commit.
 3. **The regressions and the checks that take hours.** On the merged `main`, before the tag:
    `gh workflow run regressions.yml --ref main`
-   (`scripts/verify-regressions.sh` for each fixture on GitHub's runners; they do not run for pull requests). Its job
+   (`scripts/verify-regressions.sh` for each fixture on GitHub's runners; they are not part of CI). Its job
    `regressions` must pass. Note the commit it checked (`gh run view <id> --json headSha`): the tag goes on that
    commit. If it fails, stop the release and find the pull request that broke it: the run's log names the fixture,
    the runs linked from the pull requests merged since the last release say which passed alone, and a run on a
@@ -102,9 +102,9 @@ calls.
    commit>` lists the pull requests to look among (those that changed the files the check is about first). Merge the
    fix and run this step again, with the regressions.
 
-   **CI on the same commit.** Pull requests can be merged with only the Linux jobs, the required checks of `main`,
-   when no macOS runner is free; so every job of `ci.yml`, `unit-tests` on macOS among them, must have passed on the
-   commit of the tag: `gh run list --workflow ci.yml --commit <the commit>`, or `gh workflow run ci.yml --ref main`
+   **CI on the same commit.** Pull requests can be merged before `unit-tests` on macOS ran
+   ([CONTRIBUTING.md](../../CONTRIBUTING.md#from-a-branch-to-main), step 6), so every job of `ci.yml`, `unit-tests`
+   among them, must have passed on the commit of the tag: `gh run list --workflow ci.yml --commit <the commit>`, or `gh workflow run ci.yml --ref main`
    when the run of the push is missing or was cancelled. If it fails, stop the release as above.
 4. **The tag.** On the commit of step 3, the merged `main`. `changelog.d/` must hold only its README there: an entry
    of a pull request merged after the release pull request is collected into the same section with
