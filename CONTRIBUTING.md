@@ -325,7 +325,8 @@ commands for an agent.
    which checks the merged pull requests together. For a fork, a maintainer runs them as
    [Regressions found by reviews](#regressions-found-by-reviews) says.
 6. **The merge** (maintainer). The required checks of `main` are the Linux jobs of CI, `linux (swift 6.3)` and
-   `linux (swift 6.4)` (the build and `scripts/verify-swiftpm-runner.sh`). `swift test` runs in `unit-tests` on macOS,
+   `linux (swift 6.4)` (the build, the unit tests that need no Xcode with `scripts/portable-unit-tests.sh`, and
+   `scripts/verify-swiftpm-runner.sh`). `swift test` with every unit test runs in `unit-tests` on macOS,
    which is not required because hosted macOS runners are often all busy: a pull request merged before it ran quotes
    the result of `swift test` on a Mac, on the commit as rebased on `main`, and a failed `unit-tests` stops the merge.
    After step 5, `scripts/merge-when-ready.py <number> --head <SHA>` (in the background) merges only the commit `--head`
