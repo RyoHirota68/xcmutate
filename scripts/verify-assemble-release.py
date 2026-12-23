@@ -10,6 +10,7 @@ Each case prints a line; the last line says how many passed. Exits 1 if one fail
 job release-publish).
 """
 
+import gzip
 import hashlib
 import io
 import os
@@ -192,6 +193,56 @@ def case_damaged_stream(c):
     return "a byte changed inside the compressed stream, with a .sha256 file and formula that match it, stops it"
 
 
+def rewrite(c, directory, name, change):
+    """Changes the bytes of an archive, then writes its .sha256 file (and the formula) from the changed file, so that
+    only the archive check can see the change."""
+    path = os.path.join(directory, name)
+    with open(path, "rb") as f:
+        data = f.read()
+    with open(path, "wb") as f:
+        f.write(change(data))
+    write_sha256(directory, name)
+    if name == MACOS:
+        c.formula()
+
+
+def case_no_gzip_trailer(c):
+    rewrite(c, c.linux64, LINUX64, lambda data: data[:-8])
+    c.refused(f"{LINUX64} cannot be read to the end")
+    return "an archive without the CRC-32 and length at the end of its gzip stream stops it"
+
+
+def case_bytes_after_stream(c):
+    rewrite(c, c.linux63, LINUX63, lambda data: data + b"trailing bytes")
+    c.refused(f"{LINUX63} cannot be read to the end")
+    return "bytes after the gzip stream stop it"
+
+
+def case_changed_entry_data(c):
+    # Stored without compression, so the deflate stream still decodes: only the CRC-32 of the trailer sees the change
+    def change(data):
+        raw = bytearray(gzip.decompress(data))
+        raw[raw.index(b"macos executable")] ^= 0x01
+        compressed = bytearray(gzip.compress(bytes(raw), compresslevel=0))
+        compressed[-8:-4] = data[-8:-4]   # the CRC-32 of the original contents
+        return bytes(compressed)
+    rewrite(c, c.macos, MACOS, change)
+    c.refused(f"{MACOS} cannot be read to the end")
+    return "a changed byte in an entry, with the CRC-32 of the original contents, stops it"
+
+
+def case_damaged_later_header(c):
+    # A header after the first one that does not pass its checksum: tarfile ends the iteration there without an error
+    def change(data):
+        raw = bytearray(gzip.decompress(data))
+        header = raw.index(f"{LINUX63[:-7]}/LICENSE".encode())
+        raw[header + 148:header + 156] = b"0000000\0"   # its checksum field
+        return gzip.compress(bytes(raw))
+    rewrite(c, c.linux63, LINUX63, change)
+    c.refused(f"{LINUX63} does not end with the end-of-archive blocks")
+    return "a damaged header after the first entry stops it"
+
+
 def case_wrong_checksum(c):
     with open(os.path.join(c.linux64, LINUX64 + ".sha256"), "w") as f:
         f.write(f"{'0' * 64}  {LINUX64}\n")
@@ -257,7 +308,8 @@ def case_output_not_empty(c):
 
 CASES = [case_complete, case_missing_linux_archive, case_missing_sha256, case_missing_formula, case_missing_artifact,
          case_extra_file, case_extra_artifact, case_conflict, case_wrong_version, case_cut_archive, case_not_gzip,
-         case_damaged_stream, case_wrong_checksum, case_checksum_names_other_file, case_archive_without_licence,
+         case_damaged_stream, case_no_gzip_trailer, case_bytes_after_stream, case_changed_entry_data,
+         case_damaged_later_header, case_wrong_checksum, case_checksum_names_other_file, case_archive_without_licence,
          case_archive_outside_directory, case_executable_not_executable, case_plain_archive_differs,
          case_formula_of_other_archive, case_formula_of_other_owner, case_output_not_empty]
 

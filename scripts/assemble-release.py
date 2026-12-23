@@ -15,9 +15,10 @@ Each directory must hold exactly its files: a missing file, a file that is not a
 artifacts stops the script. Then it checks:
 
 - each .sha256 file is one line, `<sha256>  <archive>`, naming its own archive with the SHA-256 of that archive;
-- each archive is a gzip tar that reads to the end (every entry is read, so a cut or damaged file fails), all of
-  whose entries are in a directory named as the archive without .tar.gz, with no absolute path and no `..`, and that
-  holds the executable `xcmutate`, `LICENSE` and `THIRD_PARTY_NOTICES.md` as regular files;
+- each archive is a gzip stream that reads to its end (the CRC-32 and the length of its trailer match, and nothing
+  but another gzip member follows) and holds a tar whose every entry reads in full and that ends with the
+  end-of-archive blocks, so a cut or damaged file fails; all of its entries are in a directory named as the archive
+  without .tar.gz, with no absolute path and no `..`, and it holds the executable `xcmutate`, `LICENSE` and `THIRD_PARTY_NOTICES.md` as regular files;
 - the archive without a toolchain in its name holds the same executable as the one for Swift 6.3 (make-linux-release.sh
   packs one build twice);
 - xcmutate.rb is, byte for byte, what scripts/make-formula.sh writes for <version>, the SHA-256 of the macOS archive
@@ -29,7 +30,9 @@ scripts/verify-assemble-release.py runs this script on missing, extra, conflicti
 """
 
 import argparse
+import gzip
 import hashlib
+import io
 import os
 import re
 import shutil
@@ -135,23 +138,38 @@ def check_sha256_file(path, archive_name, archive_path):
 
 
 def check_archive(path, name):
-    """Reads every entry of the archive; returns the bytes of its executable."""
+    """Reads the whole archive and every entry; returns the bytes of its executable."""
     top = name[:-len(".tar.gz")]
     required = {f"{top}/xcmutate", f"{top}/LICENSE", f"{top}/THIRD_PARTY_NOTICES.md"}
     regular = {}
     try:
-        with tarfile.open(path, "r:gz") as tar:
+        # The whole gzip stream first, to its end: that checks the CRC-32 and the length in its trailer, and refuses
+        # bytes after it that are not another gzip member. tarfile alone stops at the end-of-archive block and never
+        # reaches the trailer
+        stream = io.BytesIO()
+        with gzip.open(path, "rb") as f:
+            shutil.copyfileobj(f, stream, 1 << 20)
+        data = stream.getvalue()
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
             for member in tar:
                 entry = member.name.rstrip("/")
                 parts = entry.split("/")
                 if entry.startswith("/") or ".." in parts or parts[0] != top:
                     raise Failure(f"{name} holds {member.name}, outside the directory {top}")
                 if member.isfile():
-                    data = tar.extractfile(member).read()
+                    content = tar.extractfile(member).read()
+                    if len(content) != member.size:
+                        raise Failure(f"{name}: {entry} is cut short")
                     if entry in required:
-                        regular[entry] = (data, member.mode)
+                        regular[entry] = (content, member.mode)
                 elif entry in required:
                     raise Failure(f"{name}: {entry} is not a regular file")
+            # tarfile also ends the iteration without an error on a damaged header after the first one: the rest of
+            # the stream must be the end-of-archive blocks (at least two blocks of zeros) and their zero padding
+            rest = data[tar.offset:]
+            if len(rest) < 2 * tarfile.BLOCKSIZE or rest.count(0) != len(rest):
+                raise Failure(f"{name} does not end with the end-of-archive blocks after its last entry "
+                              f"(offset {tar.offset} of {len(data)} bytes)")
     except (tarfile.TarError, EOFError, OSError, ValueError, zlib.error) as error:
         raise Failure(f"{name} cannot be read to the end as a gzip tar: {error}")
     missing = sorted(required - regular.keys())
