@@ -309,7 +309,50 @@ struct SwiftPMLinuxLinesTests {
         #expect(crashes.swiftTestingRunning == ["headOfEmptyIsMinusOne()", "\"Rounds half up\" (aka 'roundsHalfUp()')", "countUp()"])
         // A display name: its function is on the stack
         let display = backtrace.replacingOccurrences(of: "EdgeTests.headOfEmptyIsMinusOne() + 1591", with: "RoundingTests.roundsHalfUp() + 1591")
+            .replacingOccurrences(of: "21headOfEmptyIsMinusOne", with: "12roundsHalfUp")
         #expect(SwiftPMResults.crashes(inLog: Self.runningTests + display + Self.crashLine).swiftTesting == ["\"Rounds half up\" (aka 'roundsHalfUp()')"])
+        // The macro's frames name another test than the frame above them (the test's own frame is missing, as when it
+        // was merged into a thunk that is not recognized): that frame is the code under test, and no test is named
+        let missing = backtrace.replacingOccurrences(of: "0x00007f0dceafee18 EdgeTests.headOfEmptyIsMinusOne() + 1591 in LogicKitTests.so at /tmp/work/src/Tests/LogicKitTests/EdgeTests.swift:88:9", with: "[thunk] 0x00007f0dceafee18 $s13LogicKitTests04EdgeC0V21headOfEmptyIsMinusOneyyKFTATQ0_ in LogicKitTests.so")
+        #expect(missing != backtrace)
+        #expect(SwiftPMResults.crashes(inLog: Self.runningTests + missing + Self.crashLine).swiftTesting.isEmpty)
+        // A demangled frame of the macro names the test as well
+        let demangled = backtrace.replacingOccurrences(of: "$s13LogicKitTests04EdgeC0V21headOfEmptyIsMinusOne4TestfMp_7__localfMu0_", with: "peer macro @Test expansion #1 of headOfEmptyIsMinusOne in EdgeTests")
+        #expect(SwiftPMResults.crashes(inLog: Self.runningTests + demangled + Self.crashLine).swiftTesting == ["headOfEmptyIsMinusOne()"])
+        #expect(SwiftPMResults.macroFrameNames(" 4 $s13LogicKitTests04EdgeC0V21headOfEmptyIsMinusOne4TestfMp_", function: "headOfEmptyIsMinusOne()"))
+        #expect(!SwiftPMResults.macroFrameNames(" 4 $s13LogicKitTests04EdgeC0V21headOfEmptyIsMinusOne4TestfMp_", function: "countUp()"))
+        #expect(!SwiftPMResults.macroFrameNames(" 4 $s1T7countUp21countUpAndDownAgainXyz4TestfMp_", function: "countUpAndDown()"))
+        // Words that the mangling took from the names before: `04EdgeC0` is `EdgeTests`, `0a4CartB0` is `emptyCartTotal`
+        // after `ShopTests` and `CartTests` (words `Shop`, `Tests`, `Cart`; `empty` and `Total` are new)
+        #expect(SwiftPMResults.mangledIdentifiers("13LogicKitTests04EdgeC0V21headOfEmptyIsMinusOne4TestfMp_") == ["LogicKitTests", "EdgeTests", "headOfEmptyIsMinusOne", "Test"])
+        #expect(SwiftPMResults.mangledIdentifiers("9ShopTests04CartB0V05emptyC5Total4TestfMp_") == ["ShopTests", "CartTests", "emptyCartTotal", "Test"])
+        #expect(SwiftPMResults.macroFrameNames(" 4 $s9ShopTests04CartB0V05emptyC5Total4TestfMp_7__localfMu0_", function: "emptyCartTotal()"))
+        #expect(!SwiftPMResults.macroFrameNames(" 4 $s9ShopTests04CartB0V05emptyC5Total4TestfMp_7__localfMu0_", function: "emptyCart()"))
+        // Frames of the macro that name no test of the run (a name in Punycode, kept encoded) leave the frame above
+        // them to decide only when one test is running
+        #expect(SwiftPMResults.mangledIdentifiers("9ShopTests04CartB0V0011_abc_def12340a5TotalB0") == ["ShopTests", "CartTests", "abc_def1234", "ShopTotalTests"])
+        let punycode = backtrace.replacingOccurrences(of: "21headOfEmptyIsMinusOne4TestfMp_", with: "0011ow1a1b2c3dx4TestfMp_")
+        #expect(SwiftPMResults.crashes(inLog: Self.runningTests + punycode + Self.crashLine).swiftTesting.isEmpty)
+        #expect(SwiftPMResults.crashes(inLog: "◇ Test headOfEmptyIsMinusOne() started.\n" + punycode + Self.crashLine).swiftTesting == ["headOfEmptyIsMinusOne()"])
+        // A private test: its file's discriminator follows its name
+        let privateTest = backtrace.replacingOccurrences(of: "21headOfEmptyIsMinusOne4TestfMp_", with: "21headOfEmptyIsMinusOne33_7C834A6FDB2C0401E308917983F6680ELL4TestfMp_")
+        #expect(SwiftPMResults.crashes(inLog: Self.runningTests + privateTest + Self.crashLine).swiftTesting == ["headOfEmptyIsMinusOne()"])
+        #expect(SwiftPMResults.macroFrameNames(" 4 peer macro @Test expansion #1 of (emptyCartTotal in _7C834A6FDB2C0401E308917983F6680E) in ShopTests.CartTests", function: "emptyCartTotal()"))
+        #expect(SwiftPMResults.macroFrameNames(" 4 $s9ShopTests04CartB0V05emptyC5Total33_7C834A6FDB2C0401E308917983F6680ELL4TestfMp_", function: "emptyCartTotal()"))
+        #expect(!SwiftPMResults.macroFrameNames(" 4 peer macro @Test expansion #1 of countUpAndDown in EdgeTests", function: "countUp()"))
+        // Only the declaration that `@Test` is attached to: not the suite, nor the frames of another peer macro
+        #expect(!SwiftPMResults.macroFrameNames(" 4 $s13LogicKitTests04EdgeC0V21headOfEmptyIsMinusOne4TestfMp_", function: "EdgeTests()"))
+        #expect(!SwiftPMResults.macroFrameNames(" 4 $s8LogicKit5StackV7countUp7MockablefMp_", function: "countUp()"))
+        #expect(!SwiftPMResults.macroFrameNames(" 4 peer macro @Mockable expansion #1 of countUp in Stack", function: "countUp()"))
+        // A test of the same base name with other labels: the macro's frames do not tell which of them it was
+        let labels = "◇ Test headOfEmptyIsMinusOne() started.\n◇ Test headOfEmptyIsMinusOne(x:) started.\n" + backtrace + Self.crashLine
+        #expect(SwiftPMResults.crashes(inLog: labels).swiftTesting.isEmpty)
+        // The test with other labels ended: the running one is named
+        let ended = "◇ Test headOfEmptyIsMinusOne(x:) started.\n✔ Test headOfEmptyIsMinusOne(x:) passed after 0.1 seconds.\n◇ Test headOfEmptyIsMinusOne() started.\n◇ Test countUp() started.\n" + backtrace + Self.crashLine
+        #expect(SwiftPMResults.crashes(inLog: ended).swiftTesting == ["headOfEmptyIsMinusOne()"])
+        // A test of another suite with a display name and the same function ended: the running one is named
+        let displayEnded = "◇ Test \"Head\" (aka 'headOfEmptyIsMinusOne()') started.\n✔ Test \"Head\" (aka 'headOfEmptyIsMinusOne()') passed after 0.1 seconds.\n◇ Test headOfEmptyIsMinusOne() started.\n◇ Test countUp() started.\n" + backtrace + Self.crashLine
+        #expect(SwiftPMResults.crashes(inLog: displayEnded).swiftTesting == ["headOfEmptyIsMinusOne()"])
         // A thread without Swift Testing's thunk (an XCTest process's backtrace, printed with -v) names no test
         let xctest = """
         *** Program crashed: Illegal instruction at 0x00007f0dce4ddbdf ***
@@ -358,10 +401,11 @@ struct SwiftPMLinuxLinesTests {
         // Two running tests with the function's name (in two suites): neither is named
         let twice = "◇ Test headOfEmptyIsMinusOne() started.\n◇ Test \"Head of empty\" (aka 'headOfEmptyIsMinusOne()') started.\n" + backtrace + Self.crashLine
         #expect(SwiftPMResults.crashes(inLog: twice).swiftTesting.isEmpty)
-        // The test's frame merged into a thunk, above it the code under test with the name of another running test
+        // The test's frame merged into a thunk, above it the code under test with the name of another running test:
+        // the macro's frames name the test of the thunk
         let merged = backtrace.replacingOccurrences(of: "EdgeTests.headOfEmptyIsMinusOne() + 1591", with: "partial apply for EdgeTests.headOfEmptyIsMinusOne() + 1591")
         let mergedLog = "◇ Test headOfEmptyIsMinusOne() started.\n◇ Test countUp() started.\n" + merged + Self.crashLine
-        #expect(SwiftPMResults.crashes(inLog: mergedLog).swiftTesting.isEmpty)
+        #expect(SwiftPMResults.crashes(inLog: mergedLog).swiftTesting == ["headOfEmptyIsMinusOne()"])
         // A running test with a display name without its function: the backtrace is not compared
         let mixed = "◇ Test headOfEmptyIsMinusOne() started.\n◇ Test \"Counts up\" started.\n" + backtrace + Self.crashLine
         #expect(SwiftPMResults.crashes(inLog: mixed).swiftTesting.isEmpty)

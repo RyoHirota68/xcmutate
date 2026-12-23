@@ -138,8 +138,8 @@ enum SwiftPMResults {
         // started
         // A name that two tests had (in two suites) does not tell which of them it was
         let unique = { (name: String) in started[name] == 1 }
-        let showsAnother = shown.contains { frames in
-            started.keys.contains { name in name != open.first && (swiftTestingFunction(name).map { f in frames.contains { frameNames($0, function: f) } } ?? false) }
+        let showsAnother = shown.contains { thread in
+            started.keys.contains { name in name != open.first && (swiftTestingFunction(name).map { f in thread.test.contains { frameNames($0, function: f) } } ?? false) }
         }
         let only = open.count == 1 && unique(open[0]) && (shown.isEmpty || (swiftTestingFunction(open[0]) == nil && !showsAnother))
         // A backtrace is compared only when the function of every running test is known: a test of another suite
@@ -147,9 +147,28 @@ enum SwiftPMResults {
         if shown.isEmpty || only || open.contains(where: { swiftTestingFunction($0) == nil }) { return (crashed, xctests, only ? open : [], open) }
         // A backtrace shows a test: the running test that it shows, and none when it shows another or when two
         // running tests have its function's name (in different suites)
+        // When the frames that Swift Testing's macro added name a test of the run, it must be that one: when the test's
+        // own frame is missing (merged into a thunk that is not recognized, or inlined), the frame above them is the
+        // code under test, which can have the name of another running test. Frames of the macro that name no test of
+        // the run are read below
         var onStack: [String] = []
-        for frames in shown {
-            let names = open.filter { name in swiftTestingFunction(name).map { f in frames.contains { frameNames($0, function: f) } } ?? false }
+        // One function can be the function of two names (`f()`, and `"F" (aka 'f()')` in another suite)
+        let functions = Set(started.keys.compactMap(swiftTestingFunction))
+        for thread in shown {
+            let macroNames = functions.filter { f in thread.macro.contains { macroFrameNames($0, function: f) } }
+            // Of them, the tests that are running: a test that ended is not on the stack. None (a test that ended), or
+            // two (`reset()` and `reset(x:)`): they do not tell which test it was
+            let running = macroNames.filter { f in open.contains { swiftTestingFunction($0) == f } }
+            if !macroNames.isEmpty, running.count != 1 { continue }
+            // Frames of the macro that name no test of the run (a name that is not read, such as one in Punycode)
+            // leave the frame above them to decide only when one test is running: a frame of the code under test,
+            // above a frame of the test that is not read, could have the name of another running test
+            if macroNames.isEmpty, open.count != 1 { continue }
+            let names = open.filter { name in
+                swiftTestingFunction(name).map { f in
+                    thread.test.contains { frameNames($0, function: f) } && (macroNames.isEmpty || running.contains(f))
+                } ?? false
+            }
             if names.count == 1, unique(names[0]), !onStack.contains(names[0]) { onStack.append(names[0]) }
         }
         return (crashed, xctests, onStack, open)
@@ -231,13 +250,14 @@ enum SwiftPMResults {
     /// Swift Testing calls a test through the function that the `@Test` macro adds beside it (a peer macro expansion,
     /// mangled `…fMp_…`, in a few frames one after another; the macro's name may be abbreviated in it). The test is
     /// the frame above the outermost run of such frames, past thunks (`partial apply for …`, `thunk for …`), or one of
-    /// those thunks (the test's own frame can be merged into one): all of them are returned. Other
+    /// those thunks (the test's own frame can be merged into one): all of them are returned (`test`), with the
+    /// macro's frames (`macro`), which name the test that they call ([macroFrameNames]). Other
     /// frames are not read, so that a helper, the code under test or code of another peer macro with the name of a
     /// running test does not count. Only a thread that runs a test of Swift Testing (a frame of its `Runner` in
     /// `libTesting`) is read, not one of an XCTest process. When frames were left out next to the test's (`...`, as
     /// for a deep recursion), the frame above the macro's is not known to be the test: such a thread shows none.
-    static func crashedTestFrames(inLog log: String) -> [[Substring]?] {
-        var found: [[Substring]?] = []
+    static func crashedTestFrames(inLog log: String) -> [(test: [Substring], macro: [Substring])?] {
+        var found: [(test: [Substring], macro: [Substring])?] = []
         var armed = false
         var thread: [Substring]?
         func finish() {
@@ -248,11 +268,12 @@ enum SwiftPMResults {
             guard frames.contains(where: { $0.contains("Runner.") && $0.contains("libTesting") }),
                   var index = frames.lastIndex(where: isMacro) else { found.append(nil); return }
             var thunks: [Substring] = []
+            var macros: [Substring] = [frames[index]]
             while index > 0, isMacro(frames[index - 1]) || isThunk(frames[index - 1]) {
-                if !isMacro(frames[index - 1]) { thunks.append(frames[index - 1]) }
+                if isMacro(frames[index - 1]) { macros.append(frames[index - 1]) } else { thunks.append(frames[index - 1]) }
                 index -= 1
             }
-            found.append(index > 0 && frames[index - 1] != "..." ? thunks + [frames[index - 1]] : nil)
+            found.append(index > 0 && frames[index - 1] != "..." ? (thunks + [frames[index - 1]], macros) : nil)
         }
         func isFrame(_ line: Substring) -> Bool {
             let trimmed = line.drop { $0 == " " }
@@ -267,6 +288,117 @@ enum SwiftPMResults {
         }
         finish()
         return found
+    }
+
+    /// Whether a frame of the code that the `@Test` macro adds beside a test names the test's `function` by its base
+    /// name, as the declaration that the macro is attached to: mangled, the identifier before the macro's (`Test`)
+    /// and `fMp_` (`$s13LogicKitTests04EdgeC0V21headOfEmptyIsMinusOne4TestfMp_…`, read by [mangledIdentifiers],
+    /// which also reads the words that the mangling took from earlier names), or demangled
+    /// (`peer macro @Test expansion #1 of headOfEmptyIsMinusOne in …`). The frames of other peer macros name no test.
+    /// The base name has no argument labels: `reset()` and `reset(x:)` are both named by a frame of `reset(x:)`.
+    static func macroFrameNames(_ frame: Substring, function: String) -> Bool {
+        let base = String(function.prefix { $0 != "(" })
+        guard !base.isEmpty else { return false }
+        var from = frame.startIndex
+        while let range = frame[from...].range(of: "peer macro @Test expansion #") {
+            let rest = frame[range.upperBound...].drop { $0.isNumber }
+            // A private test: `of (f in _<discriminator>)`
+            let named = rest.hasPrefix(" of (") ? rest.dropFirst(5) : rest.dropFirst(4)
+            if rest.hasPrefix(" of "), named.hasPrefix(base) {
+                let after = named.dropFirst(base.count).first
+                // `f` is not the beginning of `fetch`
+                if !(after.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false) { return true }
+            }
+            from = range.upperBound
+        }
+        var symbol = frame.startIndex
+        while let range = frame[symbol...].range(of: "$s") {
+            let end = frame[range.upperBound...].firstIndex { $0 == " " || $0 == "." } ?? frame.endIndex
+            if let macro = frame[range.upperBound..<end].range(of: "fMp_") {
+                let mangled = frame[range.upperBound..<macro.lowerBound]
+                var identifiers = mangledIdentifiers(mangled)
+                // A private test: its name, then its file's discriminator (`33_<hash>LL`)
+                if identifiers.count >= 3, identifiers[identifiers.count - 2].hasPrefix("_"),
+                   mangled.contains("\(identifiers[identifiers.count - 2])LL") {
+                    identifiers.remove(at: identifiers.count - 2)
+                }
+                if identifiers.count >= 2, identifiers.last == "Test", identifiers[identifiers.count - 2] == base { return true }
+            }
+            symbol = end
+        }
+        return false
+    }
+
+    /// The identifiers in a mangled Swift symbol (after `$s`), in order (one in Punycode, `00…`, as it is encoded): `13LogicKitTests` (a length and the name),
+    /// and `04EdgeC0` (`0`, then parts: a length and a name, or a letter for a word of the names before it, `a` for
+    /// the first, upper case for the last of the identifier; `0` ends it after a name): `EdgeTests`. A word begins
+    /// at a character that is not a digit or `_` and ends before `_` or before an upper case letter that follows one
+    /// that is not; it has at least two characters. The other parts of the symbol (the kinds of declarations, types,
+    /// substitutions) are skipped character by character. A symbol that does not read this way gives fewer or other
+    /// identifiers, which then do not name the test.
+    static func mangledIdentifiers(_ symbol: Substring) -> [String] {
+        let chars = Array(symbol)
+        var i = 0
+        var words: [String] = []
+        var identifiers: [String] = []
+        func natural() -> Int? {
+            var value = 0, digits = 0
+            while i < chars.count, let d = chars[i].wholeNumberValue, chars[i].isASCII { value = value * 10 + d; i += 1; digits += 1; if value > 10_000 { return nil } }
+            return digits > 0 ? value : nil
+        }
+        func literal(_ count: Int) -> String? {
+            guard count > 0, i + count <= chars.count else { return nil }
+            let slice = Array(chars[i..<(i + count)])
+            i += count
+            var start: Int?
+            for index in 0...slice.count {
+                let c: Character? = index < slice.count ? slice[index] : nil
+                if let s = start, c == nil || c == "_" || (c!.isUppercase && !slice[index - 1].isUppercase) {
+                    if index - s >= 2, words.count < 26 { words.append(String(slice[s..<index])) }
+                    start = nil
+                }
+                if start == nil, let c, !c.isNumber, c != "_" { start = index }
+            }
+            return String(slice)
+        }
+        while i < chars.count {
+            if chars[i] == "0", i + 1 < chars.count, chars[i + 1] == "0" {
+                // An identifier in Punycode (`00`, its length, `_` when it holds one, the encoded name): kept encoded,
+                // and its words are not words of the symbol
+                i += 2
+                guard let count = natural() else { return identifiers }
+                if i < chars.count, chars[i] == "_" { i += 1 }
+                guard count > 0, i + count <= chars.count else { return identifiers }
+                identifiers.append(String(chars[i..<(i + count)]))
+                i += count
+            } else if chars[i] == "0" {
+                // An identifier with words of the names before it
+                i += 1
+                // As Swift's demangler reads it: words until the upper case one, then `0` to end, or one more name
+                var identifier = ""
+                var substituting = true
+                repeat {
+                    while substituting, i < chars.count, chars[i].isASCII, chars[i].isLetter {
+                        let c = chars[i]
+                        let index = Int(c.asciiValue! - (c.isLowercase ? 97 : 65))
+                        guard index < words.count else { return identifiers }
+                        identifier += words[index]
+                        i += 1
+                        if c.isUppercase { substituting = false }
+                    }
+                    if i < chars.count, chars[i] == "0" { i += 1; break }
+                    guard let count = natural(), let name = literal(count) else { return identifiers }
+                    identifier += name
+                } while substituting
+                identifiers.append(identifier)
+            } else if chars[i].isASCII, chars[i].isNumber {
+                guard let count = natural(), let name = literal(count) else { return identifiers }
+                identifiers.append(name)
+            } else {
+                i += 1
+            }
+        }
+        return identifiers
     }
 
     /// Whether a frame is in `function`: `Suite.f() + 1591 in Tests.so`, `closure #1 in Suite.f()`, or `f() + 12`
