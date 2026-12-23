@@ -242,6 +242,7 @@ On a Mac that several people or agents share, take a slot before a long check, i
 | `--reuse` | `scripts/verify-reuse.sh <SIMULATOR-UDID>` |
 | `--remove-crash-reports`, `Sources/MutatorRunner/CrashReportCleanup.swift` | `scripts/verify-crash-cleanup.sh <checkout of xcmutate-action-test>` (the workflow `verify-crash-cleanup.yml` runs it on GitHub), and the full fixture check with `--shared-process --remove-crash-reports` |
 | `--runner swiftpm`, `Sources/MutatorRunner/SwiftPMResults.swift` | `scripts/verify-swiftpm-runner.sh` |
+| The agent report (`--reporter agent`), unknown `--only` keys, `incompleteReasons` | `scripts/verify-agent-report.sh` |
 | Interrupting, `--time-limit`, `--resume`, `--max-mutants` | `scripts/verify-time-limit.sh` |
 | `--select-tests impact`, `--write-impact-map` | `scripts/verify-impact.sh` |
 | `test-scope`, `compare` | `scripts/verify-test-scope.sh` |

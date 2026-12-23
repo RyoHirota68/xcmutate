@@ -60,6 +60,7 @@ import Testing
         (["Fixtures/SampleApp/SampleApp.xctestplan"], "fixture fixture-one-process fixture-units fixture-units-shared compare-reports"),
         (["changelog.d/210.md", "scripts/collect-changelog.py"], ""),
         (["action.yml"], "action"),
+        (["scripts/check-agent-report.py"], "agent-report"),
         (["packaging/xcmutate.rb"], "release"),
     ])
     func theChecksOfAChange(files: [String], expected: String) throws {
