@@ -211,8 +211,18 @@ func repositoryIsAGitWorkTree() -> Bool {
             let calls = out.appendingPathComponent("calls.jsonl")
             let pidFile = out.appendingPathComponent("tool.pid")
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = [Self.script, "Sources/MutatorCore/DiffFilter.swift"]
+            // Through python3, which unblocks every signal and restores the default action of the three the script
+            // traps before it runs bash: the script starts as from a shell, whatever signals the test process blocks
+            // or ignores (a child inherits both across exec). In the Linux job of CI, without this, the tool did not
+            // end on SIGTERM and slept until its own end
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            process.arguments = ["-c", """
+                import os, signal, sys
+                signal.pthread_sigmask(signal.SIG_SETMASK, [])
+                for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                    signal.signal(s, signal.SIG_DFL)
+                os.execv("/bin/bash", ["bash"] + sys.argv[1:])
+                """, Self.script, "Sources/MutatorCore/DiffFilter.swift"]
             process.environment = ProcessInfo.processInfo.environment.merging(Self.clean.merging([
                 "XCMUTATE_BIN": fake.path, "SELF_MUTATION_OUT": out.path, "FAKE_CALLS": calls.path,
                 "FAKE_REPORT": report.path, "FAKE_WAIT": pidFile.path, "FAKE_STATUS": "0",
