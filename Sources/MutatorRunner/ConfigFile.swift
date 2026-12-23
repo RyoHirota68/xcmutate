@@ -244,16 +244,21 @@ public enum ConfigFile {
     static func comment(_ text: String, indent: Int) -> String {
         let pad = String(repeating: " ", count: indent)
         var lines: [String] = []
-        var line = ""
-        for word in text.split(separator: " ", omittingEmptySubsequences: true) {
-            if !line.isEmpty, line.count + word.count + 1 > 110 - indent {
-                lines.append(line)
-                line = ""
+        // Each line of the text is wrapped by itself: a line break in it (a --prepare command of several lines in a
+        // reason) must not start a line of the file that is not a comment
+        for paragraph in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            var line = ""
+            for word in paragraph.split(separator: " ", omittingEmptySubsequences: true) {
+                if !line.isEmpty, line.count + word.count + 1 > 110 - indent {
+                    lines.append(line)
+                    line = ""
+                }
+                line += (line.isEmpty ? "" : " ") + word
             }
-            line += (line.isEmpty ? "" : " ") + word
+            lines.append(line)
         }
-        if !line.isEmpty { lines.append(line) }
-        return lines.map { "\(pad)# \($0)" }.joined(separator: "\n")
+        while lines.last == "" { lines.removeLast() }
+        return lines.map { $0.isEmpty ? "\(pad)#" : "\(pad)# \($0)" }.joined(separator: "\n")
     }
 
     /// The text of the file without the top-level `keys` (each from its line to the next top-level key; comments and

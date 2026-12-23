@@ -46,7 +46,6 @@ public enum RunProfile {
         Key(name: "onlyTestConfiguration", option: "--only-test-configuration", kind: .strings),
         Key(name: "buildArg", option: "--build-arg", kind: .strings),
         Key(name: "packageCache", option: "--package-cache", kind: .string, isPath: true),
-        Key(name: "prepare", option: "--prepare", kind: .string),
         Key(name: "since", option: "--since", kind: .string),
         Key(name: "selectTests", option: "--select-tests", kind: .string),
         Key(name: "impactMap", option: "--impact-map", kind: .string, isPath: true),
@@ -66,6 +65,12 @@ public enum RunProfile {
         Key(name: "workDir", option: "--work-dir", kind: .string, isPath: true),
         Key(name: "cleanUnusedAfter", option: "--clean-unused-after", kind: .number),
     ]
+
+    /// Keys that the file cannot hold, with their options: the option runs a shell command, and a file in the
+    /// repository must not be able to make the tool run one (SECURITY.md). `init` of 0.19.0 to 0.21.0 wrote
+    /// `prepare` into `run`, and those versions ran it: a file that has the key stops the run before anything is
+    /// run, instead of being ignored, so that the build does not fail later for a step that was left out.
+    static let commandLineOnlyKeys: [String: String] = ["prepare": "--prepare"]
 
     /// Values that make verdicts weaker, which the file cannot hold (the command line still can). As with
     /// `--no-recheck-survivors` and `--trust-shared-survivors`, which have no key at all, weakening the evidence has
@@ -220,6 +225,10 @@ public enum RunProfile {
         for name in merged.keys.sorted() {
             guard let (value, source) = merged[name] else { continue }
             if ConfigFile.isComment(name, in: url) { continue }
+            if let option = commandLineOnlyKeys[name] {
+                let command = (value as? String).map(GitOwnership.shellQuoted) ?? "'<command>'"
+                throw Failure(description: "\(url.lastPathComponent): `\(name)` (\(source)) is not read, and nothing was run: \(option) runs a shell command, so it can be given only on the command line, and a file in the repository cannot make the tool run one (SECURITY.md). init of versions 0.19.0 to 0.21.0 wrote this key. Remove it from the file and give the command to run: \(option) \(command)")
+            }
             guard let key = byName[name] else {
                 result.warnings.append("\(url.lastPathComponent): unknown run option `\(name)` in \(source == "config" ? "`run`" : "`profiles.\(profile ?? "")`") is ignored (known: \(keys.map(\.name).joined(separator: ", ")))")
                 continue
