@@ -170,6 +170,11 @@ import Testing
             out(dict(state["pr"], headRefOid=state["head_after_merge"]))
         out(state["pr"])
     if args[:2] == ["pr", "merge"]:
+        if "merge_results" in state:    # one [status, stderr] per call, the last one repeated
+            merges = sum(1 for call in calls if call[:2] == ["pr", "merge"])
+            status, stderr = state["merge_results"][min(merges, len(state["merge_results"])) - 1]
+            print(stderr, file=sys.stderr)
+            sys.exit(status)
         print(state.get("merge_stderr", ""), file=sys.stderr)
         sys.exit(state.get("merge_status", 0))
     if args[:2] == ["run", "view"]:
@@ -328,6 +333,30 @@ import Testing
         #expect(polling.status == 1 && polling.output.contains("stopped: #5: gh pr merge refused"), "\(polling.output)")
         #expect(polling.output.contains("refused by the base branch policy (3 of 3)"), "\(polling.output)")
         #expect(Self.merges(polling.calls).count == 4)
+    }
+
+    /// "Base branch was modified": another pull request was merged a moment before. It looks again at the next poll and
+    /// merges then; a refusal that keeps coming stops it after a few polls. With --once it stops at once, as for the
+    /// branch policy, and says to run it again.
+    @Test func looksAgainWhenTheBaseBranchWasModified() throws {
+        let modified = "GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)"
+        let state: [String: Any] = ["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed]
+
+        let once = try Self.run(state.merging(["merge_status": 1, "merge_stderr": modified]) { $1 })
+        #expect(once.status == 1, "\(once.output)")
+        #expect(once.output.contains("main was modified while merging; run the script again in a minute"), "\(once.output)")
+        #expect(Self.merges(once.calls).count == 1)
+
+        let merged = try Self.run(state.merging(["merge_results": [[1, modified], [0, ""]]]) { $1 }, ["--interval", "0"])
+        #expect(merged.status == 0, "\(merged.output)")
+        #expect(merged.output.contains("main was modified while merging (1 of 3); looking again"), "\(merged.output)")
+        #expect(Self.merges(merged.calls).count == 2)
+        #expect(merged.calls.filter { $0.starts(with: ["pr", "view"]) }.count >= 2)
+
+        let stuck = try Self.run(state.merging(["merge_status": 1, "merge_stderr": modified]) { $1 }, ["--interval", "0"])
+        #expect(stuck.status == 1 && stuck.output.contains("stopped: #5: gh pr merge refused: \(modified)"), "\(stuck.output)")
+        #expect(stuck.output.contains("(3 of 3)"), "\(stuck.output)")
+        #expect(Self.merges(stuck.calls).count == 4)
     }
 
     @Test(arguments: [("unit-tests", "failure"), ("linux (swift 6.3)", "failure"), ("linux (swift 6.4)", "cancelled"),

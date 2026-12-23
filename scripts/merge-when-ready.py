@@ -20,6 +20,10 @@ after the last poll is never merged unchecked.
   merge" while the required checks look passed is looked at again at the next poll, at most 3 times in a row (the
   check runs can lag behind what the policy sees); a refusal for another unmet rule, such as a missing review, does
   not clear, so the script then stops. With --once such a refusal stops it at once.
+- A merge refused with "Base branch was modified" (another pull request was merged a moment before, and GitHub has
+  not yet worked out the mergeability and the checks against the new base) is looked at again at the next poll, at
+  most 3 times in a row, before the script stops. With --once such a refusal stops it at once (a caller that loops on
+  --once would otherwise never stop); the message says to run it again in a minute.
 - Checks that are not required are not waited for: once the required ones have passed, the merge does not wait for one
   that is still queued or running (such as a macOS job waiting for a runner). Anything else the merge needs, such as a
   run of the regressions, has to have passed before the script is started.
@@ -42,6 +46,8 @@ import time
 NOT_ACQUIRED = "not acquired by Runner"
 POLICY_REFUSAL = "base branch policy prohibits the merge"
 POLICY_RETRIES = 3
+BASE_MODIFIED = "Base branch was modified"
+BASE_MODIFIED_RETRIES = 3
 FAILED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"}
 PASSED = {"success", "neutral", "skipped"}
 
@@ -117,6 +123,7 @@ class Watcher:
         self.rerun_runs = set() # workflow runs in which a job was run again: no merge until they have ended
         self.skipped = set()    # job ids not run again because they are not required
         self.refusals = 0       # merges refused by the branch policy in a row
+        self.base_moves = 0     # merges refused because the base branch had just moved, in a row
         self.last_line = None
 
     def say(self, line):
@@ -186,6 +193,7 @@ class Watcher:
             waiting += self.unfinished_reruns()
         if waiting:
             self.refusals = 0
+            self.base_moves = 0
             self.say(f"#{self.number} {sha[:8]}: waiting for " + ", ".join(waiting))
             return False
 
@@ -205,6 +213,18 @@ class Watcher:
                 if not self.once and self.refusals <= POLICY_RETRIES:
                     print(f"{time.strftime('%H:%M')} #{self.number}: the merge was refused by the base branch policy "
                           f"({self.refusals} of {POLICY_RETRIES}); looking at the checks again", flush=True)
+                    self.last_line = None
+                    return False
+            if BASE_MODIFIED in message:
+                # Another pull request was merged into the base branch a moment before: GitHub needs a little time
+                # to work out the mergeability against the new base, so the next poll looks at everything again
+                self.base_moves += 1
+                if self.once:
+                    raise Stop(f"#{self.number}: gh pr merge refused: {message}\n  {pr['baseRefName']} was modified "
+                               "while merging; run the script again in a minute.")
+                if self.base_moves <= BASE_MODIFIED_RETRIES:
+                    print(f"{time.strftime('%H:%M')} #{self.number}: {pr['baseRefName']} was modified while merging "
+                          f"({self.base_moves} of {BASE_MODIFIED_RETRIES}); looking again", flush=True)
                     self.last_line = None
                     return False
             raise Stop(f"#{self.number}: gh pr merge refused: {message}")
