@@ -265,6 +265,26 @@ scripts/run-checks.py --base v<previous version> $(scripts/checks-for-change.py 
 
 `base` is what self-mutation compares with: the tag of the previous release, so that it mutates what changed since. Self-mutation fails when a mutant of what changed Survived, or when `xcmutate run` ends with another exit code than 0 (7: mutants that could not be judged); its result line counts each kind of result, and its reports are kept with the others (`.build/checks/reports/self-mutation`, in the run's artifact on GitHub). A survivor gets a test, or, when it is equivalent, an entry made with `xcmutate accept` in `xcmutate.accepted.json`, reviewed like code. NotReached mutants are counted but do not fail it: `scripts/self-mutation.sh` leaves out the suites that run the built executable or compile programs, and code that only they reach is NotReached there. When nothing that changed has a mutant, it runs on one file instead, without failing on its survivors, to show that the tool runs on its source. When one of them fails, the release stops, and the cause is found among the pull requests merged since the last release ([releasing.md](docs/development/releasing.md#steps)).
 
+## Time on GitHub's runners
+
+A macOS job on GitHub can wait long for a runner, or be cancelled after about 15 minutes without one. To see how often
+that happens and how long jobs wait and run, `scripts/ci-timing.py` reads the runs and jobs of the Actions API and
+prints a Markdown report. It only reads (any `gh` login that can read the repository is enough) and changes nothing:
+
+```bash
+scripts/ci-timing.py --workflow ci.yml --since 2026-12-23 --until 2026-12-24        # every run of a workflow in a range (UTC)
+scripts/ci-timing.py --run <run id> --run <run id> --logs --json timing.json        # some runs; JSON as well
+```
+
+It counts each job of every attempt once: assigned to a runner (with its queue and execution time, and whether it was
+cancelled after the start), no runner recorded (only the time to its cancellation; the cause is "not acquired" only
+when the job's annotation says so), skipped, unfinished, or unknown with the reason. Per run it shows the elapsed time
+apart from the summed runner time and the most jobs that ran at once; for `checks.yml`, the ref that it was given and,
+with `--logs`, the commit that its jobs checked out and the duration of each check. The script's description has the
+details. `--record` keeps what it read in a file and `--replay` makes the report from that file again;
+`scripts/fixtures/ci-timing` has the cases that `CITimingTests` checks, among them the release dry run and the checks
+before the tag of 0.22.0.
+
 ## Conventions
 
 - Names derived from the tool's name come from `ToolNaming` (`Sources/MutatorCore/ToolNaming.swift`). Do not spell `xcmutate`, `__xcmutate` or `XCMUTATE_` in new source code.

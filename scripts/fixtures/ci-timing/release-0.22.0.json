@@ -1,0 +1,1234 @@
+{
+ "repo": "RyoHirota68/xcmutate",
+ "responses": {
+  "repos/RyoHirota68/xcmutate/actions/jobs/158667600230/logs": "2026-12-23T14:43:39.2553140Z checking 3a1c4a0f86833d20742a3603d739833a83f5cc08 Release 0.22.0 (#253)\n2026-12-23T14:45:55.0181260Z run-checks: generated-programs (log: .build/checks/generated-programs.log)\n2026-12-23T14:47:46.3899140Z run-checks: generated-programs: passed, 2 min: generated programs: no difference found\n2026-12-23T14:47:46.3900050Z run-checks: public-corpus (log: .build/checks/public-corpus.log)\n2026-12-23T14:53:45.1941600Z run-checks: public-corpus: passed, 6 min: public corpus: all checks passed\n",
+  "repos/RyoHirota68/xcmutate/actions/runs/51348494181": {
+   "conclusion": "success",
+   "created_at": "2026-12-23T13:51:13Z",
+   "display_title": "Release",
+   "event": "workflow_dispatch",
+   "head_branch": "release-0.22.0",
+   "head_sha": "e3cf3fc8d609751f5e2db01c405e56f80203d446",
+   "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51348494181",
+   "id": 51348494181,
+   "name": "Release",
+   "path": ".github/workflows/release.yml",
+   "run_attempt": 1,
+   "run_started_at": "2026-12-23T13:51:13Z",
+   "status": "completed",
+   "updated_at": "2026-12-23T14:26:24Z"
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51348494181/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T13:59:08Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T13:51:15Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51348494181/job/158637684916",
+     "id": 158637684916,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51348494181,
+     "runner_name": "GitHub Actions 1000003715",
+     "started_at": "2026-12-23T13:51:22Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T13:51:23Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T13:51:22Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:51:59Z",
+       "conclusion": "success",
+       "name": "Initialize containers",
+       "number": 2,
+       "started_at": "2026-12-23T13:51:23Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:52:00Z",
+       "conclusion": "success",
+       "name": "Run actions/checkout@v7",
+       "number": 3,
+       "started_at": "2026-12-23T13:51:59Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:52:01Z",
+       "conclusion": "success",
+       "name": "Check out Linux example 8",
+       "number": 4,
+       "started_at": "2026-12-23T13:52:00Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:52:06Z",
+       "conclusion": "success",
+       "name": "Install curl (the action's install step downloads with it)",
+       "number": 5,
+       "started_at": "2026-12-23T13:52:01Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:59:03Z",
+       "conclusion": "success",
+       "name": "Build and test the Linux archive",
+       "number": 6,
+       "started_at": "2026-12-23T13:52:06Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:59:05Z",
+       "conclusion": "success",
+       "name": "Run actions/upload-artifact@v7",
+       "number": 7,
+       "started_at": "2026-12-23T13:59:03Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:59:05Z",
+       "conclusion": "success",
+       "name": "Post Check out Linux example 8",
+       "number": 12,
+       "started_at": "2026-12-23T13:59:05Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:59:06Z",
+       "conclusion": "success",
+       "name": "Post Run actions/checkout@v7",
+       "number": 13,
+       "started_at": "2026-12-23T13:59:05Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:59:06Z",
+       "conclusion": "success",
+       "name": "Stop containers",
+       "number": 14,
+       "started_at": "2026-12-23T13:59:06Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:59:06Z",
+       "conclusion": "success",
+       "name": "Complete job",
+       "number": 15,
+       "started_at": "2026-12-23T13:59:06Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:00:38Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T13:51:15Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51348494181/job/158637685238",
+     "id": 158637685238,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51348494181,
+     "runner_name": "GitHub Actions 1000003716",
+     "started_at": "2026-12-23T13:51:22Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T13:51:23Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T13:51:23Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:51:49Z",
+       "conclusion": "success",
+       "name": "Initialize containers",
+       "number": 2,
+       "started_at": "2026-12-23T13:51:23Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:51:52Z",
+       "conclusion": "success",
+       "name": "Run actions/checkout@v7",
+       "number": 3,
+       "started_at": "2026-12-23T13:51:49Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:51:53Z",
+       "conclusion": "success",
+       "name": "Check out Linux example 8",
+       "number": 4,
+       "started_at": "2026-12-23T13:51:52Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T13:52:02Z",
+       "conclusion": "success",
+       "name": "Install curl (the action's install step downloads with it)",
+       "number": 5,
+       "started_at": "2026-12-23T13:51:53Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:00:35Z",
+       "conclusion": "success",
+       "name": "Build and test the Linux archive",
+       "number": 6,
+       "started_at": "2026-12-23T13:52:02Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:00:36Z",
+       "conclusion": "success",
+       "name": "Run actions/upload-artifact@v7",
+       "number": 7,
+       "started_at": "2026-12-23T14:00:35Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:00:37Z",
+       "conclusion": "success",
+       "name": "Post Check out Linux example 8",
+       "number": 12,
+       "started_at": "2026-12-23T14:00:36Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:00:37Z",
+       "conclusion": "success",
+       "name": "Post Run actions/checkout@v7",
+       "number": 13,
+       "started_at": "2026-12-23T14:00:37Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:00:37Z",
+       "conclusion": "success",
+       "name": "Stop containers",
+       "number": 14,
+       "started_at": "2026-12-23T14:00:37Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:00:37Z",
+       "conclusion": "success",
+       "name": "Complete job",
+       "number": 15,
+       "started_at": "2026-12-23T14:00:37Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:25:49Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:00:39Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51348494181/job/158644132747",
+     "id": 158644132747,
+     "labels": [
+      "macos-latest"
+     ],
+     "name": "build",
+     "run_attempt": 1,
+     "run_id": 51348494181,
+     "runner_name": "GitHub Actions 1000003718",
+     "started_at": "2026-12-23T14:05:50Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T14:05:53Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T14:05:51Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:05:57Z",
+       "conclusion": "success",
+       "name": "Run actions/checkout@v7",
+       "number": 2,
+       "started_at": "2026-12-23T14:05:53Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:05:57Z",
+       "conclusion": "skipped",
+       "name": "Select Xcode",
+       "number": 3,
+       "started_at": "2026-12-23T14:05:57Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:05:57Z",
+       "conclusion": "success",
+       "name": "The tag must be the version of the sources, and the ref of the run",
+       "number": 4,
+       "started_at": "2026-12-23T14:05:57Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:13:08Z",
+       "conclusion": "success",
+       "name": "Unit tests",
+       "number": 5,
+       "started_at": "2026-12-23T14:05:57Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:25:39Z",
+       "conclusion": "success",
+       "name": "Build and check the archive",
+       "number": 6,
+       "started_at": "2026-12-23T14:13:08Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:25:41Z",
+       "conclusion": "success",
+       "name": "Run actions/download-artifact@v7",
+       "number": 7,
+       "started_at": "2026-12-23T14:25:39Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:25:41Z",
+       "conclusion": "success",
+       "name": "The files of the release",
+       "number": 8,
+       "started_at": "2026-12-23T14:25:41Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:25:44Z",
+       "conclusion": "success",
+       "name": "Run actions/upload-artifact@v7",
+       "number": 9,
+       "started_at": "2026-12-23T14:25:41Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:25:45Z",
+       "conclusion": "success",
+       "name": "Post Run actions/checkout@v7",
+       "number": 18,
+       "started_at": "2026-12-23T14:25:44Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:25:47Z",
+       "conclusion": "success",
+       "name": "Complete job",
+       "number": 19,
+       "started_at": "2026-12-23T14:25:45Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:26:23Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:25:49Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51348494181/job/158662322077",
+     "id": 158662322077,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "attest",
+     "run_attempt": 1,
+     "run_id": 51348494181,
+     "runner_name": "GitHub Actions 1000003734",
+     "started_at": "2026-12-23T14:25:57Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T14:26:00Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T14:25:58Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:26:04Z",
+       "conclusion": "success",
+       "name": "Run actions/download-artifact@v7",
+       "number": 2,
+       "started_at": "2026-12-23T14:26:00Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:26:06Z",
+       "conclusion": "success",
+       "name": "Attest the build provenance of the archives",
+       "number": 3,
+       "started_at": "2026-12-23T14:26:04Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:26:21Z",
+       "conclusion": "success",
+       "name": "Check the attestations as a user would",
+       "number": 4,
+       "started_at": "2026-12-23T14:26:06Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:26:21Z",
+       "conclusion": "success",
+       "name": "Complete job",
+       "number": 5,
+       "started_at": "2026-12-23T14:26:21Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:26:23Z",
+     "conclusion": "skipped",
+     "created_at": "2026-12-23T14:26:24Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51348494181/job/158662735553",
+     "id": 158662735553,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "publish",
+     "run_attempt": 1,
+     "run_id": 51348494181,
+     "runner_name": null,
+     "started_at": "2026-12-23T14:26:24Z",
+     "status": "completed",
+     "steps": []
+    }
+   ],
+   "total_count": 5
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51355911585": {
+   "conclusion": "failure",
+   "created_at": "2026-12-23T14:27:08Z",
+   "display_title": "Release 0.22.0",
+   "event": "pull_request",
+   "head_branch": "release-0.22.0",
+   "head_sha": "ab8d3f92b381d9a32cfd4a3939c759ccb31a08ae",
+   "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355911585",
+   "id": 51355911585,
+   "name": "CI",
+   "path": ".github/workflows/ci.yml",
+   "run_attempt": 1,
+   "run_started_at": "2026-12-23T14:27:08Z",
+   "status": "completed",
+   "updated_at": "2026-12-23T14:42:11Z"
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51355911585/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T14:42:10Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-23T14:27:09Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355911585/job/158663273193",
+     "id": 158663273193,
+     "labels": [
+      "macos-latest"
+     ],
+     "name": "unit-tests",
+     "run_attempt": 1,
+     "run_id": 51355911585,
+     "runner_name": "",
+     "started_at": "2026-12-23T14:27:09Z",
+     "status": "completed",
+     "steps": []
+    },
+    {
+     "completed_at": "2026-12-23T14:34:56Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:27:09Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355911585/job/158663273835",
+     "id": 158663273835,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51355911585,
+     "runner_name": "GitHub Actions 1000003736",
+     "started_at": "2026-12-23T14:27:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T14:27:16Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T14:27:16Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:54Z",
+       "conclusion": "success",
+       "name": "Initialize containers",
+       "number": 2,
+       "started_at": "2026-12-23T14:27:16Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:55Z",
+       "conclusion": "success",
+       "name": "Run actions/checkout@v7",
+       "number": 3,
+       "started_at": "2026-12-23T14:27:54Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:56Z",
+       "conclusion": "success",
+       "name": "Check out Linux example 8",
+       "number": 4,
+       "started_at": "2026-12-23T14:27:55Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:28:02Z",
+       "conclusion": "success",
+       "name": "Install curl (the action's install step downloads with it)",
+       "number": 5,
+       "started_at": "2026-12-23T14:27:56Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:34:53Z",
+       "conclusion": "success",
+       "name": "Build and test the Linux archive",
+       "number": 6,
+       "started_at": "2026-12-23T14:28:02Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:34:53Z",
+       "conclusion": "success",
+       "name": "Post Check out Linux example 8",
+       "number": 10,
+       "started_at": "2026-12-23T14:34:53Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:34:53Z",
+       "conclusion": "success",
+       "name": "Post Run actions/checkout@v7",
+       "number": 11,
+       "started_at": "2026-12-23T14:34:53Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:34:54Z",
+       "conclusion": "success",
+       "name": "Stop containers",
+       "number": 12,
+       "started_at": "2026-12-23T14:34:53Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:34:54Z",
+       "conclusion": "success",
+       "name": "Complete job",
+       "number": 13,
+       "started_at": "2026-12-23T14:34:54Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:27:27Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:27:09Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355911585/job/158663273844",
+     "id": 158663273844,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "release-publish",
+     "run_attempt": 1,
+     "run_id": 51355911585,
+     "runner_name": "GitHub Actions 1000003737",
+     "started_at": "2026-12-23T14:27:16Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T14:27:18Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T14:27:17Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:19Z",
+       "conclusion": "success",
+       "name": "Run actions/checkout@v7",
+       "number": 2,
+       "started_at": "2026-12-23T14:27:18Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:25Z",
+       "conclusion": "success",
+       "name": "scripts/verify-publish-release.py",
+       "number": 3,
+       "started_at": "2026-12-23T14:27:19Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:26Z",
+       "conclusion": "success",
+       "name": "Post Run actions/checkout@v7",
+       "number": 6,
+       "started_at": "2026-12-23T14:27:25Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:26Z",
+       "conclusion": "success",
+       "name": "Complete job",
+       "number": 7,
+       "started_at": "2026-12-23T14:27:26Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:27:21Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:27:09Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355911585/job/158663273910",
+     "id": 158663273910,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "changelog",
+     "run_attempt": 1,
+     "run_id": 51355911585,
+     "runner_name": "GitHub Actions 1000003738",
+     "started_at": "2026-12-23T14:27:17Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T14:27:18Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T14:27:17Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:19Z",
+       "conclusion": "success",
+       "name": "Run actions/checkout@v7",
+       "number": 2,
+       "started_at": "2026-12-23T14:27:18Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:19Z",
+       "conclusion": "success",
+       "name": "No new line in the Unreleased section of CHANGELOG.md, and changelog.d/ holds entries",
+       "number": 3,
+       "started_at": "2026-12-23T14:27:19Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:20Z",
+       "conclusion": "success",
+       "name": "Post Run actions/checkout@v7",
+       "number": 6,
+       "started_at": "2026-12-23T14:27:19Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:20Z",
+       "conclusion": "success",
+       "name": "Complete job",
+       "number": 7,
+       "started_at": "2026-12-23T14:27:20Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:30:57Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:27:09Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355911585/job/158663273968",
+     "id": 158663273968,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51355911585,
+     "runner_name": "GitHub Actions 1000003739",
+     "started_at": "2026-12-23T14:27:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T14:27:16Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T14:27:16Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:52Z",
+       "conclusion": "success",
+       "name": "Initialize containers",
+       "number": 2,
+       "started_at": "2026-12-23T14:27:16Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:53Z",
+       "conclusion": "success",
+       "name": "Run actions/checkout@v7",
+       "number": 3,
+       "started_at": "2026-12-23T14:27:52Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:28:57Z",
+       "conclusion": "success",
+       "name": "Build",
+       "number": 4,
+       "started_at": "2026-12-23T14:27:53Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:30:54Z",
+       "conclusion": "success",
+       "name": "--runner swiftpm on Linux",
+       "number": 5,
+       "started_at": "2026-12-23T14:28:57Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:30:54Z",
+       "conclusion": "skipped",
+       "name": "Keep the logs and reports",
+       "number": 6,
+       "started_at": "2026-12-23T14:30:54Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:30:54Z",
+       "conclusion": "success",
+       "name": "Post Run actions/checkout@v7",
+       "number": 11,
+       "started_at": "2026-12-23T14:30:54Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:30:55Z",
+       "conclusion": "success",
+       "name": "Stop containers",
+       "number": 12,
+       "started_at": "2026-12-23T14:30:54Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:30:55Z",
+       "conclusion": "success",
+       "name": "Complete job",
+       "number": 13,
+       "started_at": "2026-12-23T14:30:55Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:31:33Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:27:09Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355911585/job/158663274020",
+     "id": 158663274020,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51355911585,
+     "runner_name": "GitHub Actions 1000003740",
+     "started_at": "2026-12-23T14:27:28Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T14:27:31Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T14:27:29Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:28:03Z",
+       "conclusion": "success",
+       "name": "Initialize containers",
+       "number": 2,
+       "started_at": "2026-12-23T14:27:31Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:28:04Z",
+       "conclusion": "success",
+       "name": "Run actions/checkout@v7",
+       "number": 3,
+       "started_at": "2026-12-23T14:28:03Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:28:59Z",
+       "conclusion": "success",
+       "name": "Build",
+       "number": 4,
+       "started_at": "2026-12-23T14:28:04Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:31:29Z",
+       "conclusion": "success",
+       "name": "--runner swiftpm on Linux",
+       "number": 5,
+       "started_at": "2026-12-23T14:28:59Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:31:29Z",
+       "conclusion": "skipped",
+       "name": "Keep the logs and reports",
+       "number": 6,
+       "started_at": "2026-12-23T14:31:29Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:31:30Z",
+       "conclusion": "success",
+       "name": "Post Run actions/checkout@v7",
+       "number": 11,
+       "started_at": "2026-12-23T14:31:29Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:31:30Z",
+       "conclusion": "success",
+       "name": "Stop containers",
+       "number": 12,
+       "started_at": "2026-12-23T14:31:30Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:31:30Z",
+       "conclusion": "success",
+       "name": "Complete job",
+       "number": 13,
+       "started_at": "2026-12-23T14:31:30Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:36:56Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:27:09Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355911585/job/158663274102",
+     "id": 158663274102,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51355911585,
+     "runner_name": "GitHub Actions 1000003741",
+     "started_at": "2026-12-23T14:27:16Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T14:27:18Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T14:27:17Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:42Z",
+       "conclusion": "success",
+       "name": "Initialize containers",
+       "number": 2,
+       "started_at": "2026-12-23T14:27:18Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:43Z",
+       "conclusion": "success",
+       "name": "Run actions/checkout@v7",
+       "number": 3,
+       "started_at": "2026-12-23T14:27:42Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:44Z",
+       "conclusion": "success",
+       "name": "Check out Linux example 8",
+       "number": 4,
+       "started_at": "2026-12-23T14:27:43Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:27:49Z",
+       "conclusion": "success",
+       "name": "Install curl (the action's install step downloads with it)",
+       "number": 5,
+       "started_at": "2026-12-23T14:27:44Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:36:53Z",
+       "conclusion": "success",
+       "name": "Build and test the Linux archive",
+       "number": 6,
+       "started_at": "2026-12-23T14:27:49Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:36:54Z",
+       "conclusion": "success",
+       "name": "Post Check out Linux example 8",
+       "number": 10,
+       "started_at": "2026-12-23T14:36:53Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:36:54Z",
+       "conclusion": "success",
+       "name": "Post Run actions/checkout@v7",
+       "number": 11,
+       "started_at": "2026-12-23T14:36:54Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:36:54Z",
+       "conclusion": "success",
+       "name": "Stop containers",
+       "number": 12,
+       "started_at": "2026-12-23T14:36:54Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:36:54Z",
+       "conclusion": "success",
+       "name": "Complete job",
+       "number": 13,
+       "started_at": "2026-12-23T14:36:54Z",
+       "status": "completed"
+      }
+     ]
+    }
+   ],
+   "total_count": 7
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51357117193": {
+   "conclusion": null,
+   "created_at": "2026-12-23T14:32:49Z",
+   "display_title": "Checks of 3a1c4a0f86833d20742a3603d739833a83f5cc08: fixture fixture-one-process generated-programs public-corpus muter muter-shared compare-reports",
+   "event": "workflow_dispatch",
+   "head_branch": "main",
+   "head_sha": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+   "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357117193",
+   "id": 51357117193,
+   "name": "Checks of 3a1c4a0f86833d20742a3603d739833a83f5cc08: fixture fixture-one-process generated-programs public-corpus muter muter-shared compare-reports",
+   "path": ".github/workflows/checks.yml",
+   "run_attempt": 1,
+   "run_started_at": "2026-12-23T14:32:49Z",
+   "status": "in_progress",
+   "updated_at": "2026-12-23T14:48:05Z"
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51357117193/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T14:33:02Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:32:51Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357117193/job/158667459793",
+     "id": 158667459793,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "plan",
+     "run_attempt": 1,
+     "run_id": 51357117193,
+     "runner_name": "GitHub Actions 1000003748",
+     "started_at": "2026-12-23T14:32:58Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T14:32:59Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T14:32:59Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:33:00Z",
+       "conclusion": "success",
+       "name": "Run actions/checkout@v7",
+       "number": 2,
+       "started_at": "2026-12-23T14:32:59Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:33:01Z",
+       "conclusion": "success",
+       "name": "Run case \"$JOBS\" in 1|2|3) ;; *) echo \"jobs must be 1, 2 or 3, not $JOBS\"; exit 1 ;; esac",
+       "number": 3,
+       "started_at": "2026-12-23T14:33:00Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:33:01Z",
+       "conclusion": "success",
+       "name": "Post Run actions/checkout@v7",
+       "number": 6,
+       "started_at": "2026-12-23T14:33:01Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:33:01Z",
+       "conclusion": "success",
+       "name": "Complete job",
+       "number": 7,
+       "started_at": "2026-12-23T14:33:01Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:48:05Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-23T14:33:03Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357117193/job/158667600001",
+     "id": 158667600001,
+     "labels": [
+      "macos-latest"
+     ],
+     "name": "checks (muter, muter-shared, compare-reports)",
+     "run_attempt": 1,
+     "run_id": 51357117193,
+     "runner_name": "",
+     "started_at": "2026-12-23T14:33:03Z",
+     "status": "completed",
+     "steps": []
+    },
+    {
+     "completed_at": null,
+     "conclusion": null,
+     "created_at": "2026-12-23T14:33:03Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357117193/job/158667600110",
+     "id": 158667600110,
+     "labels": [
+      "macos-latest"
+     ],
+     "name": "checks (fixture, fixture-one-process, compare-reports)",
+     "run_attempt": 1,
+     "run_id": 51357117193,
+     "runner_name": "GitHub Actions 1000003750",
+     "started_at": "2026-12-23T14:33:16Z",
+     "status": "in_progress",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T14:33:19Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T14:33:18Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:33:22Z",
+       "conclusion": "success",
+       "name": "Run actions/checkout@v7",
+       "number": 2,
+       "started_at": "2026-12-23T14:33:19Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:33:22Z",
+       "conclusion": "skipped",
+       "name": "Select Xcode",
+       "number": 3,
+       "started_at": "2026-12-23T14:33:22Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:33:26Z",
+       "conclusion": "success",
+       "name": "Show toolchain",
+       "number": 4,
+       "started_at": "2026-12-23T14:33:22Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:33:32Z",
+       "conclusion": "success",
+       "name": "Install XcodeGen",
+       "number": 5,
+       "started_at": "2026-12-23T14:33:26Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": null,
+       "conclusion": null,
+       "name": "Run the checks",
+       "number": 6,
+       "started_at": "2026-12-23T14:33:32Z",
+       "status": "in_progress"
+      },
+      {
+       "completed_at": null,
+       "conclusion": null,
+       "name": "Keep the logs and reports",
+       "number": 7,
+       "started_at": null,
+       "status": "pending"
+      },
+      {
+       "completed_at": null,
+       "conclusion": null,
+       "name": "Post Run actions/checkout@v7",
+       "number": 14,
+       "started_at": null,
+       "status": "pending"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:53:53Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:33:03Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357117193/job/158667600230",
+     "id": 158667600230,
+     "labels": [
+      "macos-latest"
+     ],
+     "name": "checks (generated-programs, public-corpus)",
+     "run_attempt": 1,
+     "run_id": 51357117193,
+     "runner_name": "GitHub Actions 1000003756",
+     "started_at": "2026-12-23T14:43:28Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-23T14:43:30Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-23T14:43:29Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:43:34Z",
+       "conclusion": "success",
+       "name": "Run actions/checkout@v7",
+       "number": 2,
+       "started_at": "2026-12-23T14:43:30Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:43:34Z",
+       "conclusion": "skipped",
+       "name": "Select Xcode",
+       "number": 3,
+       "started_at": "2026-12-23T14:43:34Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:43:39Z",
+       "conclusion": "success",
+       "name": "Show toolchain",
+       "number": 4,
+       "started_at": "2026-12-23T14:43:34Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:43:39Z",
+       "conclusion": "skipped",
+       "name": "Install XcodeGen",
+       "number": 5,
+       "started_at": "2026-12-23T14:43:39Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:53:45Z",
+       "conclusion": "success",
+       "name": "Run the checks",
+       "number": 6,
+       "started_at": "2026-12-23T14:43:39Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:53:47Z",
+       "conclusion": "success",
+       "name": "Keep the logs and reports",
+       "number": 7,
+       "started_at": "2026-12-23T14:53:45Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:53:47Z",
+       "conclusion": "success",
+       "name": "Post Run actions/checkout@v7",
+       "number": 14,
+       "started_at": "2026-12-23T14:53:47Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-23T14:53:51Z",
+       "conclusion": "success",
+       "name": "Complete job",
+       "number": 15,
+       "started_at": "2026-12-23T14:53:47Z",
+       "status": "completed"
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/check-runs/158663273193/annotations": [
+   {
+    "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+   },
+   {
+    "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/check-runs/158667600001/annotations": [
+   {
+    "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+   },
+   {
+    "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+   }
+  ]
+ }
+}
