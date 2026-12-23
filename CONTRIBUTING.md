@@ -229,7 +229,7 @@ On a Mac that several people or agents share, take a slot before a long check, i
 | `--confirm-kills restore` | The full fixture check with `--confirm-kills restore` on a simulator of your own |
 | `examples/ci.sh`, `examples/ci-services/` | `scripts/verify-ci-services.sh <SIMULATOR-UDID> <checkout of xcmutate-action-test>`; say in the pull request that the examples were not run on the services |
 | `action.yml`, `action/`, `examples/` | `scripts/verify-action.sh`, and for `action/run.sh` and `action/compare-tests.py` also `scripts/verify-action-compare.sh` (CI runs it as well); say in the pull request that the change was not run on GitHub, or where it was |
-| `scripts/make-release.sh`, `packaging/`, `.github/workflows/release.yml`, `Package.swift` | `scripts/make-release.sh` |
+| `scripts/make-release.sh`, `scripts/publish-release.py`, `packaging/`, `.github/workflows/release.yml`, `Package.swift` | `scripts/make-release.sh`, and `scripts/verify-publish-release.py` (CI runs it as well) |
 | `Fixtures/SampleApp` | `swift test` and the full fixture check |
 
 Neither long check runs in CI ([docs/ci.md](docs/ci.md) explains why), so please state in the pull request which ones you ran and the result line.

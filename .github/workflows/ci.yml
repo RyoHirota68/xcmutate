@@ -46,6 +46,18 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 scripts/collect-changelog.py --check --base "$BASE_SHA"
 
+  release-publish:
+    # The job publish of release.yml (scripts/publish-release.py) against a fake gh: the draft, the retries, and what
+    # must stop it before a release is published. No network, no GitHub account
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: scripts/verify-publish-release.py
+        run: python3 scripts/verify-publish-release.py
+
   linux-archive:
     # The Linux release archives, one per toolchain, installed with the action's install step and run with its run
     # step on example 8, as release.yml does before it publishes a release

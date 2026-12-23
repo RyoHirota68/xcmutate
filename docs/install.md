@@ -105,6 +105,20 @@ gh attestation verify "xcmutate-$VERSION-macos-universal.tar.gz" --repo RyoHirot
 
 It passes only for the exact bytes that the workflow built in its run on the tag `v$VERSION`, and fails for an archive that differs by one byte. Keep `--source-ref`: without it, the command also accepts an archive of a trial run of the workflow on a branch. The same command checks a Linux archive. Releases up to 0.21.0 have no attestation, and the command finds none for them.
 
+### Whether a file is one that a release published
+
+An immutable release cannot be changed after it is published: its tag cannot be moved or deleted, and its files cannot be replaced, added or removed. When it is published, GitHub signs a release attestation that names the tag and the digest of each of its files. With a version of the GitHub CLI that has `gh release verify-asset`:
+
+```bash
+gh release verify-asset "v$VERSION" "xcmutate-$VERSION-macos-universal.tar.gz" --repo RyoHirota68/xcmutate
+```
+
+It passes only for a file with the digest of one of the files of release `v$VERSION`, and fails for a file that differs by one byte. `gh release verify "v$VERSION" --repo RyoHirota68/xcmutate` prints the files and digests that the attestation names.
+
+The two commands answer different questions. `gh attestation verify` (above) says which run of the `Release` workflow built an archive, and from which tag. `gh release verify-asset` says that a file is one that the release published, and says nothing about how it was built. You need no list of SHA-256 values for either: each checks one version, named on the command line.
+
+Releases up to 0.21.0 are not immutable, and `gh release verify-asset` fails for them. Whether a later release is: the release page shows the label "Immutable", and `gh release view "v$VERSION" --repo RyoHirota68/xcmutate --json isImmutable` prints `{"isImmutable":true}`.
+
 ## Mint
 
 [Mint](https://github.com/yonaskolb/Mint) builds a Swift package's executable from a git reference, so it needs no release archive:

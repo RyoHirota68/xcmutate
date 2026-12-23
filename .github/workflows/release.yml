@@ -10,7 +10,10 @@
 #
 # Jobs: linux-archive (one per toolchain) -> build (macOS archive, unit tests, the files of the release) -> attest
 # (build provenance of every archive with actions/attest, checked with gh attestation verify; the only job that can
-# sign) -> publish (the release and the tap; not in a dry run).
+# sign) -> publish (the release and the tap; not in a dry run). publish uploads the files to a draft and publishes it
+# only when it holds all of them (scripts/publish-release.py), so that an immutable release is never published
+# without its files; a published release is never changed, and a run again after a failed tap update checks the
+# published files and updates the tap from them.
 #
 # The tap: when the repository variable HOMEBREW_TAP (<owner>/homebrew-<name>) and the secret HOMEBREW_TAP_TOKEN
 # (a token that may push to it) are both set, the formula is committed to Formula/xcmutate.rb of the tap. Without
@@ -227,8 +230,13 @@ jobs:
     if: ${{ !inputs.dry_run }}
     permissions:
       contents: write          # to create the release and attach the archives
+      attestations: read       # gh attestation verify and gh release verify-asset on the published files
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Two runs on one tag must not upload into the same draft at once
+    concurrency:
+      group: release-publish-${{ github.ref }}
+      cancel-in-progress: false
     env:
       VERSION: ${{ needs.build.outputs.version }}
       HOMEBREW_TAP: ${{ vars.HOMEBREW_TAP }}
@@ -244,23 +252,24 @@ jobs:
           name: release-files
           path: .build/release-artifacts
 
-      - name: Create the release and attach the archive
+      - name: Upload the files to a draft, publish it, and check the published files
+        # The files go into a draft, which is published only when it holds all nine with the digests of the built
+        # files: with immutable releases, a published release cannot be changed. A release that is published already
+        # is not changed; when it holds all its files, the run checks them and goes on to the tap (a retry). The
+        # files of the published release are downloaded and checked as a user would, and the tap gets their formula
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd .build/release-artifacts
-          notes="$(awk -v version="$VERSION" 'index($0, "## " version) == 1 || index($0, "## [" version) == 1 { found = 1; next } found && /^## / { exit } found { print }' ../../CHANGELOG.md)"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "xcmutate $VERSION" --notes "${notes:-See CHANGELOG.md.}" --verify-tag
-          fi
-          gh release upload "$TAG" xcmutate-"$VERSION"-*.tar.gz xcmutate-"$VERSION"-*.tar.gz.sha256 xcmutate.rb --clobber
+          awk -v version="$VERSION" 'index($0, "## " version) == 1 || index($0, "## [" version) == 1 { found = 1; next } found && /^## / { exit } found { print }' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          python3 scripts/publish-release.py --tag "$TAG" --commit "$GITHUB_SHA" --files .build/release-artifacts \
+            --out "$RUNNER_TEMP/published" --title "xcmutate $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
       - name: Update the Homebrew tap
         if: env.HOMEBREW_TAP != '' && env.HOMEBREW_TAP_TOKEN != ''
         run: |
           git clone --depth 1 "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${HOMEBREW_TAP}.git" "$RUNNER_TEMP/tap"
           mkdir -p "$RUNNER_TEMP/tap/Formula"
-          cp .build/release-artifacts/xcmutate.rb "$RUNNER_TEMP/tap/Formula/xcmutate.rb"
+          cp "$RUNNER_TEMP/published/xcmutate.rb" "$RUNNER_TEMP/tap/Formula/xcmutate.rb"
           cd "$RUNNER_TEMP/tap"
           # The account that started the release, with GitHub's address that hides the real one
           git config user.name "$GITHUB_ACTOR"
