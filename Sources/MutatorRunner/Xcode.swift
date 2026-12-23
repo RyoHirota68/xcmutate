@@ -320,7 +320,7 @@ struct Xcode {
         if let trace = variables.first(where: { $0.key.hasPrefix(Instrumenter.traceEnvironmentVariable) && !$0.key.hasPrefix(Instrumenter.testTraceEnvironmentVariable) })?.value {
             try? Data().write(to: URL(fileURLWithPath: trace))
         }
-        var outcome = try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: .some(left), run: run)
+        var outcome = try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: .some(left), withoutMutants: true, run: run)
         let parallelText = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         try? (separated + "\(Self.parallelRerunNote) (\(reason)): it runs again with --parallel, whose result files decide, and so do all later runs\n" + parallelText)
             .write(to: log, atomically: true, encoding: .utf8)
@@ -329,13 +329,15 @@ struct Xcode {
     }
 
     /// A run with `--parallel`: one process per XCTest test, and SwiftPM's result files decide.
-    private func swiftTestParallel(resultBundle: URL, log: URL, timeout: TimeInterval??, run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
+    private func swiftTestParallel(resultBundle: URL, log: URL, timeout: TimeInterval??, withoutMutants: Bool,
+                                   run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
         let parallel = resultBundle.appendingPathComponent("parallel")
         try FileManager.default.createDirectory(at: parallel, withIntermediateDirectories: true)
         let outcome = try run(swiftTestParallelArguments(resultBundle: resultBundle), log, timeout)
         guard !outcome.timedOut, !InterruptState.isInterrupted else { return outcome }
         let xctest = parallel.appendingPathComponent("tests.xml")
-        writeParallelSummary(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest), resultBundle: resultBundle, log: log)
+        writeParallelSummary(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest), resultBundle: resultBundle, log: log,
+                             withoutMutants: withoutMutants)
         try? JSONEncoder().encode(SwiftPMResults.suites(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest)))
             .write(to: resultBundle.appendingPathComponent(SwiftPMResults.suitesFileName))
         return outcome
@@ -346,12 +348,14 @@ struct Xcode {
     /// and no other test failed, the run passed or failed only as far as SwiftPM can tell: it gets no summary and a line
     /// in its log that says why ([unreadableNote]), which makes a run with a mutant RunnerError and stops a run without
     /// mutants. `record`: the file that holds XCTest's lines from the first switch on (the run that records the tests of
-    /// `--select-tests reach`).
-    private func writeParallelSummary(xctest: URL, testing: URL, resultBundle: URL, log: URL, record: URL? = nil) {
+    /// `--select-tests reach`). `withoutMutants`: a run with every mutant off, whose Swift Testing targets are recorded
+    /// ([testingModules]).
+    private func writeParallelSummary(xctest: URL, testing: URL, resultBundle: URL, log: URL, record: URL? = nil, withoutMutants: Bool) {
         // Bytes that are not UTF-8 (a test that writes binary data) do not make the log unreadable
         let text = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         let recordText = record.flatMap { try? String(decoding: Data(contentsOf: $0), as: UTF8.self) }
-        let result = SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: text, record: recordText)
+        let result = SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: text, record: recordText,
+                                                    testingModules: testingModules(testing: testing, withoutMutants: withoutMutants))
         if let (why, last) = result.noEvidence {
             let printed = last.map { "; it printed last: \"\($0)\"" } ?? ""
             let note = (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + "\(Self.unreadableNote) (\(why)); no verdict without them\(printed); log: \(log.path)\n"
@@ -368,6 +372,33 @@ struct Xcode {
         if let summary = result.summary {
             try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
         }
+    }
+
+    /// The test targets of which this run selects a Swift Testing test that ran in a run without mutants of this work
+    /// directory (the complete result files of such runs; a process that died leaves its target out). SwiftPM's line
+    /// about the Swift Testing process of one of them is evidence of a crash when the result file holds none of its
+    /// tests ([SwiftPMResults.withoutCrashLinesOfPassedTests]); a target without such a test would be missing from the
+    /// file anyway.
+    private func testingModules(testing: URL, withoutMutants: Bool) -> Set<String> {
+        let state = SwiftPMLineState.of(derivedData)
+        if withoutMutants { state.addTestingTests(SwiftPMResults.testsOfCompleteFile(testing)) }
+        return Self.selectedModules(state.testingTests, only: options.onlyTesting, skip: options.skipTesting)
+    }
+
+    /// The modules of which `--only-testing` (all when empty) and `--skip-testing` leave at least one of these tests
+    /// (`Module.Suite/test()`, as `swift test --filter` matches them), as `swiftTestArguments` passes the options.
+    static func selectedModules(_ tests: [String: Set<String>], only: [String], skip: [String]) -> Set<String> {
+        func regex(_ identifier: String) -> NSRegularExpression? { try? NSRegularExpression(pattern: swiftTestPattern(for: identifier)) }
+        let onlyPatterns = only.map(regex)
+        let skipPatterns = skip.map(regex)
+        func matches(_ pattern: NSRegularExpression?, _ test: String) -> Bool {
+            pattern?.firstMatch(in: test, range: NSRange(test.startIndex..., in: test)) != nil
+        }
+        return Set(tests.filter { _, tests in
+            tests.contains { test in
+                (only.isEmpty || onlyPatterns.contains { matches($0, test) }) && !skipPatterns.contains { matches($0, test) }
+            }
+        }.keys)
     }
 
     /// `swift test` with the switches of one run. The variables that `xcodebuild` passes on without their prefix
@@ -430,11 +461,11 @@ struct Xcode {
             testing = SwiftPMResults.swiftTestingFile(for: xctest)
             let state = SwiftPMLineState.of(derivedData)
             let runParts: ([String], URL, TimeInterval??) throws -> ProcessOutcome = { try run($0, log: $1, timeout: $2) }
-            if state.parallelOnly { return try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: nil, run: runParts) }
+            let withMutant = variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) }
+            if state.parallelOnly { return try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: nil, withoutMutants: !withMutant, run: runParts) }
             let first = try run(commands.first, log: log)
             guard !first.timedOut, !InterruptState.isInterrupted else { return first }
             let reading = SwiftPMResults.readConsole((try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? "")
-            let withMutant = variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) }
             let isBaseline = !withMutant && state.firstRunWithoutMutants()
             if case .unreadable(let reason) = reading {
                 return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first, reason: Self.unreadableReasonPrefix + reason,
@@ -475,7 +506,8 @@ struct Xcode {
             // The traced run writes XCTest's lines from the first switch on into the trace file, not the log
             let record = traced ? variables.first(where: { $0.key.hasPrefix(Instrumenter.traceEnvironmentVariable) && !$0.key.hasPrefix(Instrumenter.testTraceEnvironmentVariable) })
                 .map { URL(fileURLWithPath: $0.value) } : nil
-            writeParallelSummary(xctest: xctest, testing: testing, resultBundle: resultBundle, log: log, record: record)
+            writeParallelSummary(xctest: xctest, testing: testing, resultBundle: resultBundle, log: log, record: record,
+                                 withoutMutants: !variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) })
             try? JSONEncoder().encode(SwiftPMResults.suites(xctest: xctest, testing: testing))
                 .write(to: resultBundle.appendingPathComponent(SwiftPMResults.suitesFileName))
         }
@@ -688,6 +720,7 @@ final class SwiftPMLineState: @unchecked Sendable {
     private let lock = NSLock()
     private var _parallelOnly = false
     private var _withoutMutantsSeen = false
+    private var _testingTests: [String: Set<String>] = [:]
 
     static func of(_ derivedData: URL) -> SwiftPMLineState {
         lock.lock(); defer { lock.unlock() }
@@ -707,5 +740,16 @@ final class SwiftPMLineState: @unchecked Sendable {
     var parallelOnly: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _parallelOnly }
         set { lock.lock(); _parallelOnly = newValue; lock.unlock() }
+    }
+
+    /// The Swift Testing tests that ran in a run without mutants of the work directory, by module
+    /// (`Xcode.testingModules`).
+    var testingTests: [String: Set<String>] {
+        lock.lock(); defer { lock.unlock() }
+        return _testingTests
+    }
+
+    func addTestingTests(_ tests: [String: Set<String>]) {
+        lock.lock(); _testingTests.merge(tests) { $0.union($1) }; lock.unlock()
     }
 }

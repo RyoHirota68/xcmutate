@@ -866,6 +866,75 @@ struct SwiftPMUnfinishedTests {
         #expect(SwiftPMResults.parallelSummary(xctest: failing, testing: testing, log: progress + runner + Self.output("") + "\n" + Self.output("", ended: false)).summary?.hasCrash == true)
     }
 
+    /// Swift 6.4 on Linux runs the Swift Testing tests of each test target in a process of its own. When one of them
+    /// dies, the result file made from theirs is complete and holds the other targets' tests only (seen in a package
+    /// with two test targets, `ATests` and `BTests`, in which a test of `ATests` read `[][0]`).
+    @Test func aCrashOfTheSwiftTestingProcessOfOneOfSeveralTargetsIsACrash() throws {
+        let xctest = try SwiftPMRunnerTests.write("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <testsuites>
+        <testsuite name="TestResults" errors="0" tests="0" failures="0" time="0.0">
+        </testsuite>
+        </testsuites>
+        """, nil)
+        let testing = SwiftPMResults.swiftTestingFile(for: xctest)
+        defer { try? FileManager.default.removeItem(at: testing) }
+        func merged(_ classnames: [String]) throws {
+            let cases = classnames.enumerated().map { "<testcase classname=\"\($0.element)\" name=\"t\($0.offset)()\" time=\"0.0003\"/>" }
+            try (["<testsuites>", "<testsuite name=\"TestResults\" errors=\"0\" tests=\"\(cases.count)\" failures=\"0\" skipped=\"0\" time=\"0.001\">"]
+                 + cases + ["</testsuite>", "</testsuites>"]).joined(separator: "\n").write(to: testing, atomically: true, encoding: .utf8)
+        }
+        func line(_ target: String) -> String {
+            "error: Process '/w/.build/x86_64-unknown-linux-gnu/debug/\(target)-test-runner --skip-build --parallel -v --xunit-output /tmp/swiftpm-test-output-.H4QUH0/xunit-1-\(target).xml --testing-library swift-testing' exited with unexpected signal code 4"
+        }
+        let log = """
+        \u{25C7} Test a1() started.
+        \u{25C7} Test a2() started.
+        Swift/ContiguousArrayBuffer.swift:695: Fatal error: Index out of range
+        *** Program crashed: Illegal instruction at 0x0000 ***
+        \(line("ATests"))
+        \u{25C7} Test b1() started.
+        \u{2714} Test b1() passed after 0.001 seconds.
+        \u{2714} Test run with 1 test in 1 suite passed after 0.003 seconds.
+        """
+        #expect(SwiftPMResults.swiftTestingTarget(ofCrashLine: Substring(line("ATests"))) == "ATests")
+        // The module of a target whose name is not an identifier
+        #expect(SwiftPMResults.swiftTestingTarget(ofCrashLine: Substring(line("My-Tests"))) == "My_Tests")
+        #expect(SwiftPMResults.swiftTestingTarget(ofCrashLine: Substring(line("2Tests"))) == "_2Tests")
+        #expect(SwiftPMResults.swiftTestingTarget(ofCrashLine: "error: Process '/x/swiftpm-testing-helper --testing-library swift-testing' exited with unexpected signal code 11") == nil)
+        try merged(["BTests", "BTests.Suite"])
+        let both: Set<String> = ["ATests", "BTests"]
+        let crashed = try #require(SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: log, testingModules: both).summary)
+        #expect(crashed.hasCrash && crashed.failedTests > 0)
+        #expect(crashed.failures.first?.message.contains("Swift Testing process") == true)
+        // ATests's Swift Testing tests are not known to have run without mutants (or this run does not select them):
+        // its tests would be missing from the file anyway, and the line can be a test's
+        #expect(SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: log, testingModules: ["BTests"]).summary?.hasCrash == false)
+        // ATests's process ran to its end: its tests are in the file, and the line is one that a test printed
+        try merged(["ATests", "BTests"])
+        #expect(SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: log, testingModules: both).summary?.hasCrash == false)
+        try merged(["ATests.Suite", "BTests"])
+        #expect(SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: log, testingModules: both).summary?.hasCrash == false)
+        // Cut off (Swift 6.3, one process for all targets): as before
+        try "<testsuites>\n".write(to: testing, atomically: true, encoding: .utf8)
+        #expect(SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: log).summary?.hasCrash == true)
+        // The tests of a result file that is complete, by module, as `swift test --filter` names them; none of one that
+        // is cut off
+        #expect(SwiftPMResults.testsOfCompleteFile(testing).isEmpty)
+        try merged(["ATests.Suite", "BTests"])
+        let tests = SwiftPMResults.testsOfCompleteFile(testing)
+        #expect(tests == ["ATests": ["ATests.Suite/t0()"], "BTests": ["BTests.t1()"]])
+        // The targets of which a run selects one of these tests: --select-tests reach narrows to XCTest's class in
+        // ATests, which leaves out every Swift Testing test of ATests
+        #expect(Xcode.selectedModules(tests, only: [], skip: []) == both)
+        #expect(Xcode.selectedModules(tests, only: ["ATests/XCTSuite/testX", "BTests/t1()"], skip: []) == ["BTests"])
+        #expect(Xcode.selectedModules(tests, only: ["ATests/Suite"], skip: []) == ["ATests"])
+        #expect(Xcode.selectedModules(tests, only: ["ATests"], skip: []) == ["ATests"])
+        #expect(Xcode.selectedModules(tests, only: [], skip: ["ATests/Suite"]) == ["BTests"])
+        #expect(Xcode.selectedModules(tests, only: [], skip: ["BTests"]) == ["ATests"])
+        #expect(Xcode.selectedModules(["ATests": ["ATests.Suite/t0()", "ATests.Suite/t2()"]], only: [], skip: ["ATests/Suite/t0()"]) == ["ATests"])
+    }
+
     /// SwiftPM joins a process's standard output and standard error: XCTest's suite line can follow a test's text on
     /// the same line
     @Test func aSuiteLineAfterATestsTextCounts() {
