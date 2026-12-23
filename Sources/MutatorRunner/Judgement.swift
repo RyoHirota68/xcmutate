@@ -135,7 +135,7 @@ public enum Judgement {
             }
             let detection = summary.detection
             return Result(status: summary.hasCrash ? .crash : .killed, killedBy: detection.tests,
-                          detail: detection.quoted.map { "\($0.test): \($0.message)" })
+                          detail: detection.quoted.map { $0.test == "?" ? $0.message : "\($0.test): \($0.message)" })
         }
         return Result(status: .runnerError, killedBy: [],
                       detail: runnerErrorPattern ?? "\(driver) exited with status \(exitStatus) and no test failures were recorded")

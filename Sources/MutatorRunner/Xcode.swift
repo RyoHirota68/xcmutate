@@ -608,6 +608,11 @@ public struct TestSummary: Codable, Sendable, Equatable {
     public var skippedTests: Int
     public var expectedFailures: Int
     public var failures: [Failure]
+    /// `--runner swiftpm`: the Swift Testing tests that were running when its process crashed, also when one of them
+    /// is named as the test that crashed, as the failures name tests (`Suite/test()` when the result file tells the
+    /// suite, else the name in the log). The others are not named as tests that detected the mutant; for the run
+    /// without mutants after the crash they stand with the failed tests, as they did when they were all named.
+    public var runningAtCrash: [String]? = nil
 
     public struct Failure: Codable, Sendable, Equatable {
         public var test: String
