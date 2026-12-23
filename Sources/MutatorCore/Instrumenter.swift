@@ -177,8 +177,8 @@ public enum Instrumenter {
             // when a module declares a C function with `@_silgen_name` under a Swift type and also uses it with its C
             // type: from the module's own code, from inlinable code of a module it imports, or from the compiled
             // Foundation, os and Synchronization of the SDK, which use `os_unfair_lock_lock` (#205). `dlopen` and `dlsym`
-            // are in none of the SDK's compiled modules (Xcode 26.2 to 27.2), and with Xcode 26.2 a module that calls
-            // `dlsym` itself compiled. Linux keeps the declarations: its toolchains of 6.3 and later accept them. The
+            // are in none of the SDK's compiled modules (Xcode 26.2 to 27.2); Swift 6.2 still stops when the mutated
+            // file itself calls one of them, or a module built whole (`-wmo`) does. Linux keeps the declarations: its toolchains of 6.3 and later accept them. The
             // lock is os_unfair_lock on Apple platforms and pthread_mutex on Linux, and the flag O_APPEND differs (glibc,
             // musl)
             "#if canImport(Darwin)",
@@ -187,7 +187,7 @@ public enum Instrumenter {
             // RTLD_DEFAULT only if libSystem cannot be found under its path. dyld's interposing (the sanitizers) still
             // applies to what `dlsym` returns
             "@_silgen_name(\"dlopen\") nonisolated fileprivate func \(p)Dlopen(_ path: UnsafePointer<CChar>?, _ mode: Int32) -> UnsafeMutableRawPointer?",
-            "@_silgen_name(\"dlsym\") nonisolated fileprivate func \(p)Dlsym(_ handle: UnsafeMutableRawPointer?, _ symbol: UnsafePointer<CChar>) -> UnsafeMutableRawPointer?",
+            "@_silgen_name(\"dlsym\") nonisolated fileprivate func \(p)Dlsym(_ handle: UnsafeMutableRawPointer?, _ symbol: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer?",
             "nonisolated fileprivate func \(p)Symbol<T>(_ name: String, _ type: T.Type) -> T { unsafeBitCast(\(p)Dlsym(\(p)C.library, name)!, to: type) }",
             // Every pointer is looked up at once, at the first call of any of them: that is the `getenv` of the first
             // switch evaluated, before the helper takes any lock of its own, so that `dlopen` and `dlsym` (which take
