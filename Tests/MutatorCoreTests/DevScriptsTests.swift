@@ -170,9 +170,14 @@ import Testing
             out(dict(state["pr"], headRefOid=state["head_after_merge"]))
         out(state["pr"])
     if args[:2] == ["pr", "merge"]:
+        print(state.get("merge_stderr", ""), file=sys.stderr)
         sys.exit(state.get("merge_status", 0))
     if args[:2] == ["run", "view"]:
-        out({"status": state.get("run_status", "completed")})
+        status = state.get("run_status", "completed")
+        if isinstance(status, list):    # one status per call
+            views = sum(1 for call in calls if call[:2] == ["run", "view"])
+            status = status[min(views, len(status)) - 1]
+        out({"status": status})
     if args[:2] == ["run", "rerun"]:
         sys.exit(0)
     if args[0] == "api":
@@ -264,13 +269,15 @@ import Testing
         #expect(Self.merges(result.calls).count == 1)
     }
 
-    /// A job that got no runner never ran: it is run again, and it does not stop the merge unless it is required.
+    /// A required job that got no runner never ran: it is run again. One that is not required is left as it is, since
+    /// a new attempt of its workflow run hides the run's jobs, required ones among them, until it ends (#236).
     @Test func runsAgainAJobThatGotNoRunner() throws {
         let unitTests = Self.checkRun(3, "unit-tests", "completed", "cancelled", annotations: 2)
         let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required,
                                    "check_runs": Self.linuxPassed + [unitTests], "annotations": ["3": Self.notAcquired]])
         #expect(result.status == 0, "\(result.output)")
-        #expect(result.calls.contains(["run", "rerun", "--job", "3", "--repo", "owner/repo"]))
+        #expect(!result.calls.contains { $0.starts(with: ["run", "rerun"]) })
+        #expect(result.output.contains("unit-tests got no runner; it is not required"), "\(result.output)")
         #expect(Self.merges(result.calls).count == 1)
 
         let linux = Self.checkRun(2, "linux (swift 6.4)", "completed", "failure", annotations: 1)
@@ -289,6 +296,38 @@ import Testing
                                    "check_runs": [Self.linuxPassed[0], linux], "annotations": ["2": Self.notAcquired]])
         #expect(result.status == 3, "\(result.output)")
         #expect(!result.calls.contains { $0.starts(with: ["run", "rerun"]) })
+    }
+
+    /// After a job was run again, the merge waits until its workflow run has ended, even when the check runs that
+    /// GitHub lists meanwhile all look passed.
+    @Test func mergesOnlyAfterTheRunWithARerunJobEnded() throws {
+        let linux = Self.checkRun(2, "linux (swift 6.4)", "completed", "cancelled", annotations: 1)
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required,
+                                   "run_status": ["completed", "queued", "in_progress", "completed"],
+                                   "check_runs": [[Self.linuxPassed[0], linux], Self.linuxPassed],
+                                   "annotations": ["2": Self.notAcquired]], ["--interval", "0"])
+        #expect(result.status == 0, "\(result.output)")
+        #expect(result.calls.filter { $0.starts(with: ["run", "rerun"]) }.count == 1)
+        #expect(result.output.contains("waiting for run 900, in which a job was run again"), "\(result.output)")
+        #expect(result.calls.filter { $0.starts(with: ["pr", "view"]) }.count == 4)
+        let merge = try #require(result.calls.firstIndex { $0.starts(with: ["pr", "merge"]) })
+        #expect(result.calls[..<merge].filter { $0.starts(with: ["run", "view"]) }.count == 4)
+    }
+
+    /// "The base branch policy prohibits the merge" while the required checks look passed: it looks again a few times
+    /// (the check runs can lag behind the policy), then stops, since another unmet rule such as a review does not clear.
+    /// With --once it stops at once: a caller that loops on --once would otherwise never stop.
+    @Test func looksAgainWhenTheBranchPolicyRefusesTheMerge() throws {
+        let refused = "GraphQL: the base branch policy prohibits the merge (mergePullRequest)"
+        let once = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed,
+                                 "merge_status": 1, "merge_stderr": refused])
+        #expect(once.status == 1 && once.output.contains("gh pr merge refused"), "\(once.output)")
+
+        let polling = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed,
+                                    "merge_status": 1, "merge_stderr": refused], ["--interval", "0"])
+        #expect(polling.status == 1 && polling.output.contains("stopped: #5: gh pr merge refused"), "\(polling.output)")
+        #expect(polling.output.contains("refused by the base branch policy (3 of 3)"), "\(polling.output)")
+        #expect(Self.merges(polling.calls).count == 4)
     }
 
     @Test(arguments: [("unit-tests", "failure"), ("linux (swift 6.3)", "failure"), ("linux (swift 6.4)", "cancelled"),

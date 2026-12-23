@@ -308,7 +308,7 @@ commands for an agent.
    which is not required because hosted macOS runners are often all busy: a pull request merged before it ran quotes
    the result of `swift test` on a Mac, on the commit as rebased on `main`, and a failed `unit-tests` stops the merge.
    After step 5, `scripts/merge-when-ready.py <number>` (in the background) waits for the required checks of the head
-   commit, runs again a job that no runner took, stops with the reason on a failure or a conflict, and squash-merges
+   commit, runs again a required job that no runner took and waits for its workflow run to end, stops with the reason on a failure or a conflict, and squash-merges
    and deletes the branch.
 
 A release is a tag on `main`. It runs `unit-tests`, the regressions and the checks that take hours on its commit
