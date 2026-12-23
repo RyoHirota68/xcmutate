@@ -96,8 +96,16 @@ import Testing
             """, "\(text)")
         let left = try FileManager.default.contentsOfDirectory(atPath: copy.fragments.path)
         #expect(left == ["README.md"])
-        // The same version again: refused
+        // The same version again without a new file: refused
         #expect(try copy.run(["--version", "0.2.0", "--date", "2026-02-02"]).status != 0)
+        // A pull request merged after the release pull request: its file goes into the same section
+        try "### Fixed\n\n- Fix of 20.\n".write(to: copy.fragments.appendingPathComponent("20.md"), atomically: true, encoding: .utf8)
+        #expect(try copy.run(["--version", "0.2.0", "--date", "2026-02-03"]).status == 1)
+        let again = try copy.run(["--version", "0.2.0", "--date", "2026-02-02"])
+        #expect(again.status == 0, "\(again.output)")
+        let collected = try String(contentsOf: copy.changelog, encoding: .utf8)
+        #expect(collected == text.replacingOccurrences(of: "- Fix of 12.\n", with: "- Fix of 12.\n- Fix of 20.\n"), "\(collected)")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: copy.fragments.path) == ["README.md"])
     }
 
     /// Without an Unreleased section, the version's section goes above the latest version.

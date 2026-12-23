@@ -101,25 +101,28 @@ def fragments(directory):
     return sorted(result, key=lambda pair: fragment_order(pair[0]))
 
 
-def unreleased(text):
-    """(start, end, lines) of the `## [Unreleased]` section of a changelog: the line numbers (0-based) of its heading and
-    of the next `## ` heading, and the lines between them; None when it has none."""
+def unreleased(text, heading=UNRELEASED):
+    """(start, end, lines) of the `## [Unreleased]` section of a changelog (or of the section whose heading starts with
+    `heading`): the line numbers (0-based) of its heading and of the next `## ` heading, and the lines between them;
+    None when it has none."""
     lines = text.splitlines()
     for start, line in enumerate(lines):
-        if line.strip() == UNRELEASED:
+        if line.strip() == heading or (heading != UNRELEASED and line.startswith(heading)):
             end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
             return start, end, lines[start + 1:end]
     return None
 
 
-def merged(changelog_text, entries):
-    """The lines of the next version's section without its heading: the items of ## [Unreleased], then those of the
-    files, under the headings in the order of KINDS."""
+def merged(changelog_text, entries, sections=(UNRELEASED,)):
+    """The lines of the next version's section without its heading: the items of the sections (## [Unreleased], and
+    the version's own when it is collected again), then those of the files, under the headings in the order of
+    KINDS."""
     by_kind = {k: [] for k in KINDS}
-    section = unreleased(changelog_text)
-    if section:
-        for kind, items in parse_items(section[2], f"CHANGELOG.md, {UNRELEASED}").items():
-            by_kind[kind] += items
+    for heading in sections:
+        section = unreleased(changelog_text, heading)
+        if section:
+            for kind, items in parse_items(section[2], f"CHANGELOG.md, {heading}").items():
+                by_kind[kind] += items
     for _, items in entries:
         for kind, found in items.items():
             by_kind[kind] += found
@@ -196,9 +199,19 @@ def main():
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version) or not args.date or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
         print("collect-changelog: give --version <x.y.z> and --date <YYYY-MM-DD>", file=sys.stderr)
         return 64
-    if re.search(rf"^## \[{re.escape(args.version)}\]", text, re.M):
-        print(f"collect-changelog: CHANGELOG.md already has a section for {args.version}", file=sys.stderr)
-        return 1
+    own = f"## [{args.version}]"
+    again = unreleased(text, own)
+    if again:
+        # Collected again, for the entries of pull requests merged after the release pull request: into the same
+        # section
+        if text.splitlines()[again[0]].strip() != f"{own} - {args.date}":
+            print(f"collect-changelog: CHANGELOG.md has {text.splitlines()[again[0]].strip()}: give its date to collect"
+                  " into it again", file=sys.stderr)
+            return 1
+        if not entries:
+            print(f"collect-changelog: no file in changelog.d to add to {own}", file=sys.stderr)
+            return 1
+        lines = merged(text, entries, sections=(UNRELEASED, own))
     if not lines:
         print("collect-changelog: nothing to release: no entry in changelog.d and none under ## [Unreleased]",
               file=sys.stderr)
@@ -206,6 +219,10 @@ def main():
     all_lines = text.splitlines()
     section = [f"## [{args.version}] - {args.date}"] + lines + [""]
     found = unreleased(text)
+    if again and found:
+        print(f"collect-changelog: CHANGELOG.md has both {UNRELEASED} and {own}", file=sys.stderr)
+        return 1
+    found = again or found
     if found:
         start, end, _ = found
         all_lines[start:end] = section

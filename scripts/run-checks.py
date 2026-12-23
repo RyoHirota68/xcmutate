@@ -111,9 +111,12 @@ def run_self_mutation(base, env, log):
         os.remove(SELF_MUTATION_REPORT)
     status = run_logged("self-mutation", ["scripts/self-mutation.sh", "--since", base], env, log)
     count = mutants_in_report()
-    if count != 0:   # mutants, or no report: the run's own status (and a run without a report does not pass)
-        return (status or (1 if count is None else 0)), (None if count else
-                                                         "self-mutation: no report at .build/self-mutation/report.json")
+    if status != 0:
+        return status, None
+    if count is None:
+        return 1, "self-mutation: no report at .build/self-mutation/report.json"
+    if count > 0:
+        return 0, None
     note = f"self-mutation: no mutant in what changed since {base}; ran on {SELF_MUTATION_FALLBACK} instead"
     first = log + ".since"
     os.replace(log, first)

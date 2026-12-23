@@ -40,6 +40,7 @@ calls.
      `## [<version>] - <date>` under their headings, and removes the files (`scripts/collect-changelog.py` alone
      prints the section without changing anything). Read the section and edit its wording in `CHANGELOG.md` if
      needed;
+   - (a pull request merged after this one adds its file to `changelog.d/` too: step 4 collects it);
    - the places that name the version a user types or sees: `git grep -n '<previous version>' -- . ':!CHANGELOG.md'`
      (the examples that pin the action in `action.yml`, `docs/ci.md` and `examples/workflows/`, `docs/install.md`, the
      note at the top of both READMEs, sample output in the READMEs and `docs/getting-started.md`). Measurements made
@@ -80,7 +81,11 @@ calls.
    when no macOS runner is free; so every job of `ci.yml`, `unit-tests` on macOS among them, must have passed on the
    commit of the tag: `gh run list --workflow ci.yml --commit <the commit>`, or `gh workflow run ci.yml --ref main`
    when the run of the push is missing or was cancelled. If it fails, stop the release as above.
-4. **The tag.** On the commit of step 3, the merged `main`:
+4. **The tag.** On the commit of step 3, the merged `main`. `changelog.d/` must hold only its README there: an entry
+   of a pull request merged after the release pull request is collected into the same section with
+   `scripts/collect-changelog.py --version <version> --date <the same date>` in a small pull request, and step 3 runs
+   on its merge.
+
 
    ```bash
    git switch main && git pull --ff-only
