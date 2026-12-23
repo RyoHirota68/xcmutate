@@ -193,6 +193,32 @@ struct ArgumentRemovalInheritanceTests {
         #expect(changes(kept) == ["dark: true | t.tint()", "top: true | p.pin()"])
     }
 
+    @Test func aNameOfTheProjectThatAClauseMayNotMean() {
+        let source = """
+        enum Operation { case add }
+        final class Sync: Foundation.Operation { func begin(after delay: Int = 0) {} }
+        enum Jobs { enum Thread {} }
+        final class Worker: Thread { func spin(fast: Bool = false) {} }
+        struct Timer {}
+        final class Ticker: Timer { func tick(twice: Bool = false) {} }
+        protocol Copyable {}
+        extension Copyable { func duplicate(deep: Bool = false) {} }
+        enum Traits { typealias Both = Copyable & Identifiable }
+        final class Draft: NSObject, Traits.Both { let id = 0 }
+        func f(_ sync: Sync, _ worker: Worker, _ ticker: Ticker, _ draft: Draft) {
+            sync.begin(after: 5)
+            worker.spin(fast: true)
+            ticker.tick(twice: true)
+            draft.duplicate(deep: true)
+        }
+
+        """
+        #expect(changes(source).isEmpty)
+        // A class of the project at the top level, named plainly: the removal is made
+        let kept = "class Root {}\nfinal class Leaf: Root { func grow(tall: Bool = false) {} }\nfunc f(_ l: Leaf) { l.grow(tall: true) }\n"
+        #expect(changes(kept) == ["tall: true | l.grow()"])
+    }
+
     /// The module of another package, with a class and a protocol of its own.
     private static let otherModule = """
     open class Base {

@@ -218,6 +218,12 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
     static let selfConstraints = "*self-constraints*"
     /// The members of a type alias at the top level that stands for a composition (`typealias Both = P & Q`).
     static let aliasMembers = "*alias-members*"
+    /// The members of what a type alias inside a type stands for (`enum Traits { typealias Both = P & Q }`): a clause
+    /// may name it (`Traits.Both`), but a name of another module may be the same as its own.
+    static let nestedAliasMembers = "*nested-alias-members*"
+    /// What each type, protocol and type alias of the project and of its tests is: `class`, `protocol` or `other`,
+    /// after `nested ` when it is declared inside another declaration.
+    static let typeKinds = "*type-kinds*"
 
     /// Protocols of the standard library and of Apple's frameworks that often come first in the inheritance clause of
     /// a class: not a superclass. A method of the same name in an extension of a protocol of another module does not
@@ -237,6 +243,11 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
         var inheritors: [String: Set<String>] = [:]
         var aliases: [String: String] = [:]
         var aliasMembers: [String: Set<String>] = [:]
+        var nestedAliasMembers: [String: Set<String>] = [:]
+        /// The names that a clause names unambiguously as a class or a protocol of the project: declared at the top level
+        /// as one, and not also as a type or a type alias inside another declaration, which a name of another module
+        /// could be the same as (`enum Sync { enum Operation }` next to `class Job: Operation`)
+        var projectClassesAndProtocols: Set<String> = []
         /// The types that the code of the project declares (a stub of the tests may have the name of a type of another
         /// module)
         var declaredTypes: Set<String>
@@ -249,6 +260,11 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
             for (name, type) in pairs(selfConstraints) { constraints[name, default: []].insert(type) }
             for (name, type) in pairs(conformances) { inheritors[type, default: []].insert(name) }
             for (name, type) in pairs(ArgumentRemovalOperatorCollector.aliasMembers) { aliasMembers[name, default: []].insert(type) }
+            for (name, type) in pairs(ArgumentRemovalOperatorCollector.nestedAliasMembers) { nestedAliasMembers[name, default: []].insert(type) }
+            let kinds = pairs(typeKinds)
+            let nested = Set(kinds.filter { $0.1.hasPrefix("nested ") }.map(\.0))
+            projectClassesAndProtocols = Set(kinds.filter { $0.1 == "class" || $0.1 == "protocol" }.map(\.0))
+                .subtracting(nested).intersection(declaredTypes)
             // A name given to more than one type by type aliases stands for an unknown one
             aliases = Dictionary(pairs(typeAliases)) { a, b in a == b ? a : "" }
         }
@@ -266,6 +282,7 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
                 // `typealias Alias = Owner` or `= Owner & Other`: an inheritance clause may name the alias
                 next.formUnion(aliases.filter { $0.value == name }.keys)
                 next.formUnion(aliasMembers.filter { $0.value.contains(name) }.keys)
+                next.formUnion(nestedAliasMembers.filter { $0.value.contains(name) }.keys)
                 for type in next where below.insert(type).inserted { pending.append(type) }
             }
             let answer = below.contains { hasSuperclassOfOtherModule($0) }
@@ -283,9 +300,14 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
                 guard seen.insert(name).inserted else { continue }
                 if name == unknownType { return true }
                 pending += constraints[name] ?? []
-                // A type of the tests counts with its own inheritance clause, not as what another clause names
-                if let candidates = superclasses[name], declaredTypes.contains(name) || name == type {
+                // The type itself (also one of the tests) counts with its own inheritance clause; a name that another
+                // clause names, only when it is unambiguously a class or a protocol of the project
+                if let candidates = superclasses[name], name == type || projectClassesAndProtocols.contains(name) {
                     pending += candidates.filter { !$0.isEmpty }
+                } else if declaredTypes.contains(name) && !knownProtocols.contains(name) {
+                    // A name of the project that is not a class at the top level: the clause may name a class of
+                    // another module of the same name
+                    return true
                 } else if let members = aliasMembers[name] {
                     pending += members
                 } else if let aliased = aliases[name] {
@@ -532,11 +554,32 @@ final class ParameterListFinder: SyntaxVisitor {
 
     /// The names in a type of an inheritance clause or a constraint: each member of a composition, without attributes
     /// (`@unchecked Sendable`) and `any`; a type without a name here counts as unknown.
-    static func memberNames(_ type: TypeSyntax) -> [String] {
-        if let attributed = type.as(AttributedTypeSyntax.self) { return memberNames(attributed.baseType) }
-        if let someOrAny = type.as(SomeOrAnyTypeSyntax.self) { return memberNames(someOrAny.constraint) }
-        if let composition = type.as(CompositionTypeSyntax.self) { return composition.elements.flatMap { memberNames($0.type) } }
+    /// With `qualifiedAsUnknown`, a qualified name (`Foundation.Operation`) counts as unknown: its last part may be
+    /// the name of a type of the project.
+    static func memberNames(_ type: TypeSyntax, qualifiedAsUnknown: Bool = false) -> [String] {
+        if let attributed = type.as(AttributedTypeSyntax.self) { return memberNames(attributed.baseType, qualifiedAsUnknown: qualifiedAsUnknown) }
+        if let someOrAny = type.as(SomeOrAnyTypeSyntax.self) { return memberNames(someOrAny.constraint, qualifiedAsUnknown: qualifiedAsUnknown) }
+        if let composition = type.as(CompositionTypeSyntax.self) {
+            return composition.elements.flatMap { memberNames($0.type, qualifiedAsUnknown: qualifiedAsUnknown) }
+        }
+        if qualifiedAsUnknown, type.is(MemberTypeSyntax.self) { return [ArgumentRemovalOperatorCollector.unknownType] }
         return [typeName(type) ?? ArgumentRemovalOperatorCollector.unknownType]
+    }
+
+    /// Whether a declaration is outside any other declaration (a type, an extension, a function).
+    static func isTopLevel(_ node: Syntax) -> Bool {
+        var current = node.parent
+        while let n = current {
+            if n.asProtocol(DeclGroupSyntax.self) != nil || n.is(FunctionDeclSyntax.self) || n.is(InitializerDeclSyntax.self)
+                || n.is(AccessorDeclSyntax.self) || n.is(ClosureExprSyntax.self) || n.is(VariableDeclSyntax.self) { return false }
+            current = n.parent
+        }
+        return true
+    }
+
+    private func recordKind(_ name: TokenSyntax, _ node: some SyntaxProtocol, _ kind: String) {
+        addPair(ArgumentRemovalOperatorCollector.typeKinds, ArgumentRemovalOperatorCollector.name(name),
+                (Self.isTopLevel(Syntax(node)) ? "" : "nested ") + kind)
     }
 
     private func addPair(_ key: String, _ name: String, _ type: String) {
@@ -561,7 +604,7 @@ final class ParameterListFinder: SyntaxVisitor {
             default: pair = nil
             }
             guard let (left, right) = pair, left.trimmedDescription == "Self" else { continue }
-            for member in Self.memberNames(right) { addPair(ArgumentRemovalOperatorCollector.selfConstraints, name, member) }
+            for member in Self.memberNames(right, qualifiedAsUnknown: true) { addPair(ArgumentRemovalOperatorCollector.selfConstraints, name, member) }
         }
     }
 
@@ -592,9 +635,15 @@ final class ParameterListFinder: SyntaxVisitor {
         // Only a type alias at the top level names the same type everywhere; one inside a type is listed without the
         // type it stands for, so that an inheritance clause that names it still counts as unknown
         let isTopLevel = node.parent?.is(CodeBlockItemSyntax.self) == true && node.parent?.parent?.parent?.is(SourceFileSyntax.self) == true
+        let name = ArgumentRemovalOperatorCollector.name(node.name)
         let members = Self.memberNames(node.initializer.value)
-        if isTopLevel, node.initializer.value.is(CompositionTypeSyntax.self) || node.initializer.value.is(AttributedTypeSyntax.self) {
-            for member in members { addPair(ArgumentRemovalOperatorCollector.aliasMembers, ArgumentRemovalOperatorCollector.name(node.name), member) }
+        if !isTopLevel {
+            addPair(ArgumentRemovalOperatorCollector.typeKinds, name, "nested alias")
+            for member in members { addPair(ArgumentRemovalOperatorCollector.nestedAliasMembers, name, member) }
+        } else if node.initializer.value.is(CompositionTypeSyntax.self) || node.initializer.value.is(AttributedTypeSyntax.self) {
+            for member in Self.memberNames(node.initializer.value, qualifiedAsUnknown: true) {
+                addPair(ArgumentRemovalOperatorCollector.aliasMembers, name, member)
+            }
         }
         lists[ArgumentRemovalOperatorCollector.typeAliases, default: []].insert(
             [DeclaredParameter(label: ArgumentRemovalOperatorCollector.name(node.name), defaultValue: nil,
@@ -604,12 +653,13 @@ final class ParameterListFinder: SyntaxVisitor {
 
     override func visit(_ node: ProtocolDeclSyntax) -> SyntaxVisitorContinueKind {
         recordDeclared(node.name)
+        recordKind(node.name, node, "protocol")
         markInheritance(node.name, node.inheritanceClause, isClass: false)
         let name = ArgumentRemovalOperatorCollector.name(node.name)
         recordConformances(name, node.inheritanceClause)
         // A protocol may require a superclass anywhere in its clause (`protocol Pinned: UIView`), or in its where clause
         for inherited in node.inheritanceClause?.inheritedTypes ?? [] {
-            for member in Self.memberNames(inherited.type) { addPair(ArgumentRemovalOperatorCollector.typeDeclarations, name, member) }
+            for member in Self.memberNames(inherited.type, qualifiedAsUnknown: true) { addPair(ArgumentRemovalOperatorCollector.typeDeclarations, name, member) }
         }
         recordSelfConstraints(name, node.genericWhereClause)
         return .visitChildren
@@ -617,11 +667,12 @@ final class ParameterListFinder: SyntaxVisitor {
 
     override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
         recordDeclared(node.name)
+        recordKind(node.name, node, "class")
         recordGenerics(node.name, node.genericParameterClause, node.memberBlock)
         markInheritance(node.name, node.inheritanceClause, isClass: true)
         let name = ArgumentRemovalOperatorCollector.name(node.name)
         recordConformances(name, node.inheritanceClause)
-        for member in node.inheritanceClause?.inheritedTypes.first.map({ Self.memberNames($0.type) }) ?? [] {
+        for member in node.inheritanceClause?.inheritedTypes.first.map({ Self.memberNames($0.type, qualifiedAsUnknown: true) }) ?? [] {
             addPair(ArgumentRemovalOperatorCollector.typeDeclarations, name, member)
         }
         recordGenericConstraints(node.genericParameterClause, node.genericWhereClause)
@@ -636,6 +687,7 @@ final class ParameterListFinder: SyntaxVisitor {
 
     override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
         recordDeclared(node.name)
+        recordKind(node.name, node, "other")
         recordGenerics(node.name, node.genericParameterClause, node.memberBlock)
         recordConformances(ArgumentRemovalOperatorCollector.name(node.name), node.inheritanceClause)
         recordGenericConstraints(node.genericParameterClause, node.genericWhereClause)
@@ -646,6 +698,7 @@ final class ParameterListFinder: SyntaxVisitor {
 
     override func visit(_ node: ActorDeclSyntax) -> SyntaxVisitorContinueKind {
         recordDeclared(node.name)
+        recordKind(node.name, node, "other")
         recordGenerics(node.name, node.genericParameterClause, node.memberBlock)
         markInheritance(node.name, node.inheritanceClause, isClass: false)
         recordConformances(ArgumentRemovalOperatorCollector.name(node.name), node.inheritanceClause)
@@ -681,6 +734,7 @@ final class ParameterListFinder: SyntaxVisitor {
     /// property, with the initial value of a `var` as its default (a `let` with an initial value takes no parameter).
     override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
         recordDeclared(node.name)
+        recordKind(node.name, node, "other")
         recordGenerics(node.name, node.genericParameterClause, node.memberBlock)
         markInheritance(node.name, node.inheritanceClause, isClass: false)
         recordConformances(ArgumentRemovalOperatorCollector.name(node.name), node.inheritanceClause)
