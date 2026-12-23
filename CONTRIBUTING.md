@@ -307,9 +307,13 @@ commands for an agent.
    `linux (swift 6.4)` (the build and `scripts/verify-swiftpm-runner.sh`). `swift test` runs in `unit-tests` on macOS,
    which is not required because hosted macOS runners are often all busy: a pull request merged before it ran quotes
    the result of `swift test` on a Mac, on the commit as rebased on `main`, and a failed `unit-tests` stops the merge.
-   After step 5, `scripts/merge-when-ready.py <number>` (in the background) waits for the required checks of the head
-   commit, runs again a required job that no runner took and waits for its workflow run to end, stops with the reason on a failure or a conflict, and squash-merges
-   and deletes the branch.
+   After step 5, `scripts/merge-when-ready.py <number> --head <SHA>` (in the background) merges only the commit `--head`
+   names, the pushed head that the checks and the regressions were judged for. It waits for the required checks of
+   that commit, runs again a required job that no runner took and waits for its workflow run to end, stops with the
+   reason on a failure or a conflict, and squash-merges and deletes the branch. When the head of the pull request is
+   another commit (a push before or while it runs), it stops with both SHAs and merges nothing: look at what the push
+   changed, apply step 5 to it (a later push that changes what decides a verdict needs a new run; a clean rebase or a
+   change that does not affect verdicts does not), and start it again with the new head.
 
 A release is a tag on `main`. It runs `unit-tests`, the regressions and the checks that take hours on its commit
 before the tag ([docs/development/releasing.md](docs/development/releasing.md)).
