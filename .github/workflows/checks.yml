@@ -2,7 +2,7 @@
 #
 #   gh workflow run checks.yml -f ref=<branch> -f checks="$(scripts/checks-for-change.py --names)"
 #   gh workflow run checks.yml -f ref=<branch> -f checks="fixture reuse" -f jobs=2
-#   gh workflow run checks.yml -f ref=main -f base=v<previous version> -f jobs=3 \
+#   gh workflow run checks.yml -f ref=main -f base=v<previous version> -f jobs=auto \
 #     -f checks="$(scripts/checks-for-change.py --release-names)"          # before a release
 #
 # The names are those of scripts/checks-for-change.py and scripts/run-checks.py --list. The checks run with
@@ -11,7 +11,9 @@
 #
 # macOS jobs of an account run at most five at a time, and other pull requests need them too: by default all checks
 # run in one job. `jobs` (at most 3) spreads them over more jobs by their usual minutes; the two checks of a pair that
-# compare-reports compares stay in one job. This workflow is not a required check of main. Besides runs by hand, a
+# compare-reports compares stay in one job. `jobs: auto` takes the fewest jobs whose longest one is within 15 minutes
+# of the shortest plan that fits (scripts/run-checks.py --plan auto); the plan job prints the estimates of 1 to 3 jobs
+# and the reason before a Mac is asked for. This workflow is not a required check of main. Besides runs by hand, a
 # pull request that changes it or scripts/run-checks.py runs it once with test-scope and fixture, to show that it
 # works.
 name: Checks
@@ -27,7 +29,7 @@ on:
         description: "Checks, separated by spaces (scripts/checks-for-change.py --names)"
         required: true
       jobs:
-        description: "Jobs to spread the checks over, 1 to 3"
+        description: "Jobs to spread the checks over: 1 to 3, or auto (chosen from the estimates)"
         required: false
         default: "1"
       base:
@@ -68,15 +70,13 @@ jobs:
           CHECKS: ${{ inputs.checks || 'test-scope fixture' }}
           JOBS: ${{ inputs.jobs || '1' }}
         run: |
-          case "$JOBS" in 1|2|3) ;; *) echo "jobs must be 1, 2 or 3, not $JOBS"; exit 1 ;; esac
+          case "$JOBS" in 1|2|3|auto) ;; *) echo "jobs must be 1, 2, 3 or auto, not $JOBS"; exit 1 ;; esac
           [ -f scripts/run-checks.py ] || { echo "the ref has no scripts/run-checks.py: rebase it on main"; exit 1; }
+          # The estimates, the reason for the number of jobs and the warnings go to standard error, shown here
           # shellcheck disable=SC2086
-          groups="$(python3 scripts/run-checks.py --plan "$JOBS" $CHECKS)"
+          groups="$(python3 scripts/run-checks.py --plan "$JOBS" $CHECKS 2> plan.txt)" || { cat plan.txt; exit 1; }
+          cat plan.txt
           echo "groups=$groups" >> "$GITHUB_OUTPUT"
-          python3 -c 'import json,sys
-          for i, g in enumerate(json.loads(sys.argv[1])):
-              print("job %d: %s (about %d min)" % (i + 1, g["checks"], g["minutes"]))
-              if g["minutes"] > 300: print("::warning::job %d needs about %d of its 350 minutes: run again with a higher jobs" % (i + 1, g["minutes"]))' "$groups"
 
   checks:
     needs: plan

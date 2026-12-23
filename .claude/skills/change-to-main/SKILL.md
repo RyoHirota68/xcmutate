@@ -87,7 +87,7 @@ fi
 ```
 
 The job summary has a row per check; quote those lines in the pull request, with the run's link. Above 300 minutes
-in the plan, cancel and dispatch again with `-f jobs=2` or `3` ([CONTRIBUTING.md](../../../CONTRIBUTING.md#what-to-run-for-which-change)).
+in the plan, cancel and dispatch again with `-f jobs=auto` ([CONTRIBUTING.md](../../../CONTRIBUTING.md#what-to-run-for-which-change)).
 Run the checks again on the final commit if the review changed code that they exercise.
 
 ## 4. Review locally, then push once and open the pull request
