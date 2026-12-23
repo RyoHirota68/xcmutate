@@ -107,6 +107,92 @@ struct ArgumentRemovalInheritanceTests {
         #expect(generate(sub, options: withStub).mutants.isEmpty)
     }
 
+    @Test func aCopyOfAMethodOnTheTestSideCountsOnce() {
+        let code = "final class Uploader { func upload(retry: Bool = false) {} }\nfunc f(_ u: Uploader) { u.upload(retry: true) }\n"
+        let spy = ProjectDeclarations.scan(sources: ["final class UploaderSpy { func upload(retry: Bool = false) {} }\n"],
+                                           parameterLists: true, testSources: [0])
+        var withSpy = options
+        spy.apply(to: &withSpy)
+        #expect(generate(code, options: withSpy).mutants.map(\.mutatedExpression) == ["u.upload()"])
+    }
+
+    @Test func attributesAndCompositionsInAnInheritanceClause() {
+        let kept = """
+        protocol Loading {}
+        extension Loading { func load(cached: Bool = true) {} }
+        final class Cache: @unchecked Sendable { func purge(all: Bool = false) {} }
+        final class Store: @MainActor Loading {}
+        final class Box: Equatable & Loading { static func == (a: Box, b: Box) -> Bool { true } }
+        func f(_ cache: Cache, _ store: Store) {
+            cache.purge(all: true)
+            store.load(cached: false)
+        }
+
+        """
+        #expect(changes(kept) == ["all: true | cache.purge()", "cached: false | store.load()"])
+        let leftAlone = """
+        protocol Copyable {}
+        extension Copyable { func duplicate(deep: Bool = false) {} }
+        typealias Duplicable = Copyable & Equatable
+        final class Draft: NSObject, Duplicable {}
+        protocol Sized {}
+        extension Sized { func resize(fit: Bool = false) {} }
+        final class Frame: NSObject, Sized & Hashable {}
+        final class Plate: @MainActor NSView {}
+        extension Plate { func shade(dark: Bool = false) {} }
+        func f(_ draft: Draft, _ frame: Frame, _ plate: Plate) {
+            draft.duplicate(deep: true)
+            frame.resize(fit: true)
+            plate.shade(dark: true)
+        }
+
+        """
+        #expect(changes(leftAlone).isEmpty)
+    }
+
+    @Test func protocolsConstrainedToAClassOfAnotherModule() {
+        let source = """
+        protocol Copyable: NSObject {}
+        extension Copyable {
+            func duplicate(deep: Bool = false) -> Any { self }
+            func clone() -> Any { duplicate(deep: true) }
+        }
+        protocol Pinned {}
+        extension Pinned where Self: NSView { func pin(top: Bool = false) {} }
+        protocol Framed {}
+        extension Framed { func frame(inset: Bool = false) where Self: NSView {} }
+        protocol Tinted {}
+        extension Tinted { func tint(dark: Bool = false) {} }
+        func g<T: NSView & Tinted>(_ t: T) { t.tint(dark: true) }
+        protocol Faded {}
+        extension Faded { func fade(slow: Bool = false) {} }
+        func h<T>(_ t: T) where T: NSView, T: Faded { t.fade(slow: true) }
+        protocol Refining: Copyable {}
+        extension Refining { func refine(strict: Bool = false) {} }
+        func k(_ p: some Pinned, _ q: some Framed, _ r: some Refining) {
+            p.pin(top: true)
+            q.frame(inset: true)
+            r.refine(strict: true)
+        }
+
+        """
+        #expect(changes(source).isEmpty)
+        // A protocol of the project or one that the tool knows, in the same places: the removals are made
+        let kept = """
+        protocol Base {}
+        protocol Pinned: Base, Equatable {}
+        extension Pinned where Self: Hashable { func pin(top: Bool = false) {} }
+        protocol Tinted {}
+        extension Tinted { func tint(dark: Bool = false) {} }
+        func g<T: Hashable & Tinted>(_ t: T, _ p: some Pinned) {
+            t.tint(dark: true)
+            p.pin(top: true)
+        }
+
+        """
+        #expect(changes(kept) == ["dark: true | t.tint()", "top: true | p.pin()"])
+    }
+
     /// The module of another package, with a class and a protocol of its own.
     private static let otherModule = """
     open class Base {
