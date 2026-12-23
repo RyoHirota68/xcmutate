@@ -258,6 +258,10 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
         /// `class Timer` of the tests extends the type of another module), and in neither case also inside another
         /// declaration
         var ownClauseKnown: Set<String> = []
+        /// What each type conforms to or inherits, in its declaration or an extension
+        var conformsTo: [String: Set<String>] = [:]
+        var protocolNames: Set<String> = []
+        var aliasNames: Set<String> = []
         /// The types that the code of the project declares (a stub of the tests may have the name of a type of another
         /// module)
         var declaredTypes: Set<String>
@@ -268,7 +272,10 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
             func pairs(_ key: String) -> [(String, String)] { (lists[key] ?? []).compactMap(\.first).map { ($0.label, $0.type) } }
             for (name, type) in pairs(typeDeclarations) { superclasses[name, default: []].insert(type) }
             for (name, type) in pairs(selfConstraints) { constraints[name, default: []].insert(type) }
-            for (name, type) in pairs(conformances) { inheritors[type, default: []].insert(name) }
+            for (name, type) in pairs(conformances) {
+                inheritors[type, default: []].insert(name)
+                conformsTo[name, default: []].insert(type)
+            }
             for (name, type) in pairs(ArgumentRemovalOperatorCollector.aliasMembers) { aliasMembers[name, default: []].insert(type) }
             for (name, type) in pairs(ArgumentRemovalOperatorCollector.nestedAliasMembers) { nestedAliasMembers[name, default: []].insert(type) }
             let kinds = pairs(typeKinds)
@@ -279,10 +286,12 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
             let testTopLevel = Set(kinds.filter { ["test class", "test protocol", "test other"].contains($0.1) }.map(\.0))
             let extended = Set(kinds.filter { $0.1 == "extended" }.map(\.0))
             ownClauseKnown = codeTopLevel.union(testTopLevel.subtracting(extended).subtracting(declaredTypes)).subtracting(nested)
+            protocolNames = Set(kinds.filter { $0.1.hasSuffix("protocol") }.map(\.0))
             // A name given to more than one type by type aliases stands for an unknown one
             aliases = Dictionary(pairs(typeAliases)) { a, b in a == b ? a : "" }
             // `typealias Base = Foundation.Operation`: not the project's `Operation`
             for (name, kind) in kinds where kind == "qualified alias" { aliases[name] = "" }
+            aliasNames = Set(aliases.keys).union(aliasMembers.keys).union(nestedAliasMembers.keys)
         }
 
         /// Whether a type, or a type below it (a subclass, a protocol that refines it, a type that conforms to it,
@@ -305,9 +314,30 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
                 next.formUnion(nestedAliasMembers.filter { $0.value.contains(name) }.keys)
                 for type in next where below.insert(type).inserted { pending.append(type) }
             }
-            let answer = below.contains { hasSuperclassOfOtherModule($0) }
+            let answer = below.contains { hasSuperclassOfOtherModule($0) } || mayMeetProtocolOfOtherModule(owner, below)
             answers[owner] = answer
             return answer
+        }
+
+        /// For a method in an extension of a protocol of the project: whether a type below the protocol, or a generic
+        /// parameter or a `where Self:` clause with it, also conforms to a protocol that is not one of the project
+        /// (`struct Items: Sequence, Pageable`). The two extensions do not rank above each other, and the compiler
+        /// takes the method that the shorter call matches without a default (`items.reversed()` names
+        /// `Sequence.reversed()`). A protocol of another module that the project's protocol refines does not do this,
+        /// but it is not told apart here.
+        func mayMeetProtocolOfOtherModule(_ owner: String, _ below: Set<String>) -> Bool {
+            let base = owner.split(separator: ".").last.map { String($0.dropFirst($0.hasPrefix(extensionPrefix) ? extensionPrefix.count : 0)) } ?? owner
+            guard protocolNames.contains(base) else { return false }
+            var seen: Set<String> = []
+            var pending = Array(below)
+            while let name = pending.popLast() {
+                guard seen.insert(name).inserted else { continue }
+                for other in (conformsTo[name] ?? []).union(constraints[name] ?? []) {
+                    guard projectClassesAndProtocols.contains(other) else { return true }
+                    pending.append(other)
+                }
+            }
+            return false
         }
 
         /// Whether a type is not declared here (a type of another module, which may be a class), or may be a subclass
@@ -326,7 +356,8 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
                     // An extension (of a method's type, or that adds a conformance): the name it extends must be
                     // unambiguous, `Outer.Inner` with `Outer` of the project, or a type of the project at the top level
                     let path = name.dropFirst(extensionPrefix.count).split(separator: ".").map(String.init)
-                    guard let last = path.last, path.count == 1 ? ownClauseKnown.contains(last)
+                    // A type alias (`enum Outer { typealias Inner = NSView }`) may stand for a class of another module
+                    guard let last = path.last, !aliasNames.contains(last), path.count == 1 ? ownClauseKnown.contains(last)
                             : declaredTypes.contains(path[0]) && superclasses[last] != nil else { return true }
                     pending += (superclasses[last] ?? []).filter { !$0.isEmpty }
                     pending += constraints[last] ?? []

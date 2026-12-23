@@ -73,7 +73,8 @@ struct ArgumentRemovalInheritanceTests {
         }
         protocol Loading {}
         extension Loading { func load(cached: Bool = true) {} }
-        struct Feed: Loading, Hashable { func render(compact: Bool = false) {} }
+        struct Feed: Loading { func render(compact: Bool = false) {} }
+        struct Tag: Hashable { func render(compact: Bool = false) {} }
         func f(_ panel: Panel, _ model: Model, _ feed: Feed) {
             panel.arrange(compact: true)
             panel.open(compact: true)
@@ -122,7 +123,6 @@ struct ArgumentRemovalInheritanceTests {
         extension Loading { func load(cached: Bool = true) {} }
         final class Cache: @unchecked Sendable { func purge(all: Bool = false) {} }
         final class Store: @MainActor Loading {}
-        final class Box: Equatable & Loading { static func == (a: Box, b: Box) -> Bool { true } }
         func f(_ cache: Cache, _ store: Store) {
             cache.purge(all: true)
             store.load(cached: false)
@@ -139,11 +139,15 @@ struct ArgumentRemovalInheritanceTests {
         extension Sized { func resize(fit: Bool = false) {} }
         final class Frame: NSObject, Sized & Hashable {}
         final class Plate: @MainActor NSView {}
+        protocol Boxed {}
+        extension Boxed { func seal(tight: Bool = false) {} }
+        final class Box: Equatable & Boxed { static func == (a: Box, b: Box) -> Bool { true } }
         extension Plate { func shade(dark: Bool = false) {} }
         func f(_ draft: Draft, _ frame: Frame, _ plate: Plate) {
             draft.duplicate(deep: true)
             frame.resize(fit: true)
             plate.shade(dark: true)
+            Box().seal(tight: true)  // `Equatable` next to `Boxed`: a method of `Equatable` would win
         }
 
         """
@@ -177,14 +181,14 @@ struct ArgumentRemovalInheritanceTests {
 
         """
         #expect(changes(source).isEmpty)
-        // A protocol of the project or one that the tool knows, in the same places: the removals are made
+        // A protocol of the project in the same places: the removals are made
         let kept = """
         protocol Base {}
-        protocol Pinned: Base, Equatable {}
-        extension Pinned where Self: Hashable { func pin(top: Bool = false) {} }
+        protocol Pinned: Base {}
+        extension Pinned where Self: Base { func pin(top: Bool = false) {} }
         protocol Tinted {}
         extension Tinted { func tint(dark: Bool = false) {} }
-        func g<T: Hashable & Tinted>(_ t: T, _ p: some Pinned) {
+        func g<T: Base & Tinted>(_ t: T, _ p: some Pinned) {
             t.tint(dark: true)
             p.pin(top: true)
         }
@@ -237,6 +241,15 @@ struct ArgumentRemovalInheritanceTests {
 
         """
         #expect(changes(source).isEmpty)
+        // An extension through a type alias inside a type, with a type of the project of the same name elsewhere
+        let alias = """
+        enum Outer { typealias Inner = NSView }
+        struct Inner {}
+        extension Outer.Inner { func duplicate(deep: Bool = false) {} }
+        func f(_ view: NSView) { view.duplicate(deep: true) }
+
+        """
+        #expect(changes(alias).isEmpty)
         // A stub of the tests with the name of the type that the code extends
         let code = "protocol Schedulable {}\nextension Schedulable { func duplicate(deep: Bool = false) {} }\nextension Timer: Schedulable {}\nfunc f(_ t: Timer) { t.duplicate(deep: true) }\n"
         let stub = ProjectDeclarations.scan(sources: ["class Timer {}\n"], parameterLists: true, testSources: [0])
@@ -257,6 +270,28 @@ struct ArgumentRemovalInheritanceTests {
 
         """
         #expect(changes(kept) == ["full: true | inner.fill()", "fast: true | inner.drain()", "far: true | p.move()"])
+    }
+
+    @Test func protocolsOfAnotherModuleNextToAProtocolOfTheProject() {
+        let source = """
+        protocol Pageable {}
+        extension Pageable { func reversed(deep: Bool = false) -> [Int] { [] } }
+        struct Items: Sequence, Pageable { func makeIterator() -> IndexingIterator<[Int]> { [].makeIterator() } }
+        protocol Sorted {}
+        extension Sorted { func sorted(stable: Bool = false) -> [Int] { [] } }
+        func g<T: Sequence & Sorted>(_ t: T) -> [Int] { t.sorted(stable: true) }
+        protocol Ranked {}
+        extension Ranked where Self: Collection { func ranked(top: Bool = false) {} }
+        func f(_ items: Items, _ r: some Ranked) -> [Int] {
+            r.ranked(top: true)
+            return items.reversed(deep: true)
+        }
+
+        """
+        #expect(changes(source).isEmpty)
+        // The type's own method: not affected by the protocols of other modules
+        let kept = "struct Items: Sequence { func makeIterator() -> IndexingIterator<[Int]> { [].makeIterator() }\n  func reversed(deep: Bool = false) -> [Int] { [] } }\nfunc f(_ i: Items) -> [Int] { i.reversed(deep: true) }\n"
+        #expect(changes(kept) == ["deep: true | i.reversed()"])
     }
 
     /// The module of another package, with a class and a protocol of its own.
@@ -288,6 +323,9 @@ struct ArgumentRemovalInheritanceTests {
     final class Panel { func arrange(compact: Bool = false) -> String { "Panel.arrange(compact: \\(compact))" } }
     final class Model: Refreshing { func refresh(force: Bool = false) -> String { "Model.refresh(force: \\(force))" } }
     struct Row: Refreshing { func reload(all: Bool = false) -> String { "Row.reload(all: \\(all))" } }
+    protocol Pageable {}
+    extension Pageable { func refresh(force: Bool = false) -> String { "Pageable.refresh(force: \\(force))" } }
+    struct Pages: Refreshing, Pageable {}
 
     @main enum Main {
         static func main() {
@@ -298,6 +336,7 @@ struct ArgumentRemovalInheritanceTests {
             let panel = Panel().arrange(compact: true); print("panel", panel)
             let model = Model().refresh(force: true); print("model", model)
             let row = Row().reload(all: true); print("row", row)
+            let pages = Pages().refresh(force: true); print("pages", pages)
         }
     }
 
@@ -350,7 +389,7 @@ struct ArgumentRemovalInheritanceTests {
 
             // The removals that the operator does not make, written by hand
             let notMade = ["feed": "Base.layout()", "leaf": "Base.layout()", "note": "Base.layout()", "sheet": "Base.layout()",
-                           "model": "Model.refresh(force: false)"]
+                           "model": "Model.refresh(force: false)", "pages": "Refreshing.refresh()"]
             for (name, value) in notMade {
                 let shorter = Self.program.split(separator: "\n", omittingEmptySubsequences: false).map { text in
                     guard text.contains("let \(name) = ") else { return String(text) }
