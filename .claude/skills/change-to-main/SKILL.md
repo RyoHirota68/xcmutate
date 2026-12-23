@@ -43,10 +43,12 @@ The script also names `Sources/` files that only the general row of the table ma
 the change belongs to it. Never run fewer checks than it lists to save time; if one cannot be run, the pull request
 says which and why.
 
-Locally, inside a slot of `scripts/heavy-slot.py`, in the background:
+When `$names` is empty, skip the rest of this step: never start `run-checks.py` or dispatch `checks.yml` with an
+empty list. Locally, inside a slot of `scripts/heavy-slot.py`, in the background (the last line keeps the checks'
+exit status):
 
 ```bash
-scripts/heavy-slot.py acquire "<branch> checks" && { scripts/run-checks.py $names; scripts/heavy-slot.py release; }
+scripts/heavy-slot.py acquire "<branch> checks" && { scripts/run-checks.py $names; r=$?; scripts/heavy-slot.py release; (exit $r); }
 scripts/heavy-slot.py status                      # who holds the slots
 ```
 
@@ -113,7 +115,7 @@ again); look at `gh run list --workflow regressions.yml`. The job `regressions` 
 request. When no macOS runner is free, run them on the Mac instead, on the same commit, and quote the last line:
 
 ```bash
-scripts/heavy-slot.py acquire "<branch> regressions" && { scripts/verify-regressions.sh; scripts/heavy-slot.py release; }
+scripts/heavy-slot.py acquire "<branch> regressions" && { scripts/verify-regressions.sh; r=$?; scripts/heavy-slot.py release; (exit $r); }
 ```
 
 When they are run again is in [CONTRIBUTING.md](../../../CONTRIBUTING.md#from-a-branch-to-main) (step 5).
