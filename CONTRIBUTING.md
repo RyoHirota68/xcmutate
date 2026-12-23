@@ -206,6 +206,8 @@ gh run watch "$(gh run list --workflow checks.yml --limit 1 --json databaseId -q
 
 The job summary has a line of result for each check, which a pull request can quote; logs and reports are kept as an artifact for 14 days. All checks run in one job unless `-f jobs=2` or `3` spreads them: macOS jobs of an account run at most five at a time, shared with every pull request, so use more jobs only for checks that take hours.
 
+On a Mac that several people or agents share, take a slot before a long check, in the same shell that runs it: `scripts/heavy-slot.py acquire "<who and what>" && { scripts/run-checks.py <names>; scripts/heavy-slot.py release; }`. `acquire` waits until one of the slots (`XCMUTATE_HEAVY_SLOTS`, default 4) is free and the load average is at most `XCMUTATE_HEAVY_MAX_LOAD` (default 60). A slot belongs to the shell that took it and is free again when that shell ends, also without `release`; `scripts/heavy-slot.py status` shows who holds what.
+
 | Change | Run |
 |--------|-----|
 | Documentation only | Relative links and anchors must resolve; CI checks them in every Markdown file (`DocumentationLinkTests`) |
@@ -250,7 +252,9 @@ Development happens in this repository, also the maintainer's: every change goes
    GitHub-hosted macOS runner; the long checks are not in CI, so the pull request quotes their result lines.
 3. For anything a user can notice, add one line to the `## [Unreleased]` section at the top of `CHANGELOG.md` in the
    same pull request (create the section if it is not there).
-4. The maintainer reviews and merges. Releases are tags on `main` ([docs/development/releasing.md](docs/development/releasing.md)).
+4. The maintainer reviews and merges: `scripts/merge-when-ready.py <number>` waits for the required checks of the
+   pull request's head commit, runs again a job that no runner took, stops on a failure or a conflict, and then
+   squash-merges and deletes the branch. Releases are tags on `main` ([docs/development/releasing.md](docs/development/releasing.md)).
 
 **Credit.** A contribution from outside keeps its author in the commits of the pull request. Its line in
 `CHANGELOG.md` ends with "Thanks to @<GitHub user name>." (the maintainer adds it when you have not).
