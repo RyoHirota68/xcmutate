@@ -383,21 +383,58 @@ final class MutantExecutor: @unchecked Sendable {
         return SharedProcess.Entry(id: mutant.id, only: part.only, tests: part.tests)
     }
 
-    /// For the heartbeat of the mutant phase: how many mutants have a result, and what a shared process that is in
-    /// its runs without mutants at the start has got to.
+    /// For the heartbeat of the mutant phase: how many mutants have a result, what a shared process that is in
+    /// its runs without mutants at the start has got to, and what still runs once every mutant has a result (a shared
+    /// process that has not ended yet, the runs alone of the mutants seen while workers ran side by side, a run
+    /// without mutants).
     func progressHint() -> String? {
         locked {
             var hint = "\(executedCount) of \(total) mutants have a result"
-            for (directory, start) in liveSessionDirectories.values {
+            let allJudged = total > 0 && executedCount >= total
+            for (directory, start) in liveSessionDirectories.values.sorted(by: { $0.0.lastPathComponent < $1.0.lastPathComponent }) {
                 let events = (try? String(contentsOf: directory.appendingPathComponent("events.log"), encoding: .utf8)) ?? ""
-                guard !events.contains("CLASSES"), !events.contains("READY"), !events.contains("DONE") else { continue }
+                guard !events.contains("CLASSES"), !events.contains("READY"), !events.contains("DONE") else {
+                    if allJudged { hint += "; shared process \(directory.lastPathComponent) has not ended yet" }
+                    continue
+                }
                 let started = ((try? String(contentsOf: directory.appendingPathComponent("tests.log"), encoding: .utf8)) ?? "").split(separator: "\n").count
                 hint += "; shared process \(directory.lastPathComponent) is in its runs without mutants at the start (\(RunProgress.formatElapsed(Date().timeIntervalSince(start))), \(started) tests started)"
             }
+            if !parallelPhase, !provisional.isEmpty {
+                let ids = Set(provisional.map(\.mutant.id))
+                let left = ids.filter { results[$0] == nil }.count
+                if left > 0 {
+                    hint += "; running again alone the mutants that timed out or were detected while \(workers.count) workers ran side by side: \(ids.count - left) of \(ids.count) done"
+                }
+            }
+            if let control = runningControlsText() { hint += "; " + control }
             return hint
         }
     }
     private var liveSessionDirectories: [Int: (URL, Date)] = [:]
+
+    /// For the heartbeat of the final baseline: the run without mutants that follows the last mutant on a destination
+    /// where a run did not pass (`settleDestinations`); nil when none is running.
+    func settlingHint() -> String? {
+        locked { runningControlsText() }
+    }
+
+    /// The runs without mutants that are running now, by worker, with the log of xcodebuild that shows their
+    /// progress (nil: run in a process that the tool started, whose directory is used again by each such run, or
+    /// through a model of a project in the tool's own tests).
+    private var runningControls: [Int: URL?] = [:]
+
+    /// Call with the lock held. "a run without mutants is running (on worker 2; 12 tests ended so far)"; nil when none is.
+    private func runningControlsText() -> String? {
+        guard !runningControls.isEmpty else { return nil }
+        let parts = runningControls.sorted { $0.key < $1.key }.map { index, control -> String in
+            var details: [String] = []
+            if workers.count > 1 { details.append("on worker \(index + 1)") }
+            if let log = control, let progress = RunProgress.testProgress(inLogs: RunProgress.testLogs(log.path)) { details.append(progress.text("so far")) }
+            return "a run without mutants is running" + (details.isEmpty ? "" : " (\(details.joined(separator: "; ")))")
+        }
+        return parts.joined(separator: "; ")
+    }
 
     /// Where the time of the mutant phase went (`RunDurations.Breakdown`), as measured while it ran.
     private(set) var breakdown = Breakdown()
@@ -1325,6 +1362,8 @@ final class MutantExecutor: @unchecked Sendable {
     /// One run without mutants on `worker`'s destination, of the whole selection or of some suites.
     private func control(_ worker: Worker, number: Int, scope: ControlScope) -> (passed: Bool, failed: [String], log: String, seconds: Double) {
         let only = scope.identifiers
+        locked { runningControls[worker.index] = .some(nil) }
+        defer { locked { runningControls[worker.index] = nil } }
         if let runner = inputs.runner { return runner.control(worker: worker.index, only: only) }
         let session = inputs.session
         let limit = timeout(for: only)
@@ -1368,6 +1407,7 @@ final class MutantExecutor: @unchecked Sendable {
         }
         let log = session.logsDirectory.appendingPathComponent("between-w\(worker.index)-\(number).log")
         let bundle = session.resultsDirectory.appendingPathComponent("between-w\(worker.index).xcresult")
+        locked { runningControls[worker.index] = log }
         var xcode = worker.xcode
         var expected = inputs.evidence.testCount
         if let only, let tests = inputs.selector?.testCount(of: only) {
