@@ -78,7 +78,7 @@ def fragments(directory):
         return []
     result, problems = [], []
     for name in sorted(os.listdir(directory)):
-        if name in ("README.md", ".gitkeep"):
+        if name == "README.md" or name.startswith("."):   # hidden files: .DS_Store, .gitkeep
             continue
         path = os.path.join(directory, name)
         where = shown(path)

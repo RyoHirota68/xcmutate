@@ -60,6 +60,7 @@ import Testing
     @Test func theReleaseCollectsTheFiles() throws {
         let copy = try Copy(changelog: Self.changelog, files: [
             "README.md": "# Not an entry\n",
+            ".DS_Store": "\0\0",
             "12.md": "### Fixed\n\n- Fix of 12.\n",
             "9.md": "### Added\n\n- Added by 9.\n\n### Fixed\n\n- Fix of 9.\n",
             "a-name.md": "### Changed\n\n- Changed without an issue.\n",
@@ -95,7 +96,7 @@ import Testing
 
             """, "\(text)")
         let left = try FileManager.default.contentsOfDirectory(atPath: copy.fragments.path)
-        #expect(left == ["README.md"])
+        #expect(left.sorted() == [".DS_Store", "README.md"])
         // The same version again without a new file: refused
         #expect(try copy.run(["--version", "0.2.0", "--date", "2026-02-02"]).status != 0)
         // A pull request merged after the release pull request: its file goes into the same section
@@ -105,7 +106,7 @@ import Testing
         #expect(again.status == 0, "\(again.output)")
         let collected = try String(contentsOf: copy.changelog, encoding: .utf8)
         #expect(collected == text.replacingOccurrences(of: "- Fix of 12.\n", with: "- Fix of 12.\n- Fix of 20.\n"), "\(collected)")
-        #expect(try FileManager.default.contentsOfDirectory(atPath: copy.fragments.path) == ["README.md"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: copy.fragments.path).sorted() == [".DS_Store", "README.md"])
     }
 
     /// Without an Unreleased section, the version's section goes above the latest version.
