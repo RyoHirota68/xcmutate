@@ -73,6 +73,36 @@ CHECKS = {
     "release": (dict(command=["scripts/make-release.sh"]), 15),
 }
 
+# self-mutation mutates what changed since --base; when no Swift file of Sources/ changed (a change of the script
+# itself), this file instead, so that the check still runs the tool on its source
+SELF_MUTATION_FALLBACK = "Sources/MutatorCore/DiffFilter.swift"
+SELF_MUTATION_REPORT = os.path.join(REPO, ".build", "self-mutation", "report.json")
+
+
+def self_mutation_command(base):
+    changed = subprocess.run(["git", "-C", REPO, "diff", "--name-only", f"{base}...HEAD", "--", "Sources/*.swift"],
+                             check=True, capture_output=True, text=True).stdout.split()
+    if changed:
+        return ["scripts/self-mutation.sh", "--since", base]
+    print(f"run-checks: self-mutation: no Swift file of Sources/ changed since {base}: mutating"
+          f" {SELF_MUTATION_FALLBACK} instead", flush=True)
+    return ["scripts/self-mutation.sh", SELF_MUTATION_FALLBACK]
+
+
+def self_mutation_status(status):
+    """(status, line): a run that evaluated no mutant tested nothing, so it does not pass."""
+    if status != 0:
+        return status, None
+    try:
+        with open(SELF_MUTATION_REPORT, encoding="utf-8") as f:
+            results = json.load(f).get("results")
+    except (OSError, ValueError, AttributeError):
+        return 1, "self-mutation: no report at .build/self-mutation/report.json"
+    if not results:
+        return 1, "self-mutation: its report has no mutant"
+    return status, None
+
+
 # Pairs that compare-reports compares: (one process per mutant, --shared-process); they stay in one job
 PAIRS = [("fixture-one-process", "fixture"), ("fixture-units", "fixture-units-shared"), ("muter", "muter-shared")]
 
@@ -281,6 +311,10 @@ def main():
                 status = compare_reports(log, ran)
             elif name == "init-fixture":
                 status = init_fixture(udid, env, log)
+            elif name == "self-mutation":
+                if os.path.exists(SELF_MUTATION_REPORT):
+                    os.remove(SELF_MUTATION_REPORT)
+                status = run_logged(name, self_mutation_command(args.base), {**env, **spec.get("env", {})}, log)
             else:
                 command = [c.format(udid=udid, base=args.base) for c in spec["command"]]
                 status = run_logged(name, command, {**env, **spec.get("env", {})}, log)
@@ -288,6 +322,9 @@ def main():
             line = last_result_line(log)
             if name in ("muter", "muter-shared"):
                 status, judged = muter_status(name, status)
+                line = judged or line
+            if name == "self-mutation":
+                status, judged = self_mutation_status(status)
                 line = judged or line
             ran.add(name)
             results.append((name, status, minutes, line))

@@ -264,6 +264,8 @@ EXTRA_RULES = [
         (["scripts/verify-public-corpus.sh", "scripts/fuzz/corpus_check.py"], ["public-corpus"]),
         (["scripts/self-mutation.sh"], ["self-mutation"]),
         (["Fixtures/muter/*", "scripts/verify-muter-fixtures.sh", "scripts/muter/*"], ["muter", "muter-shared"]),
+        # The fixture's unit tests and test plans: one process per mutant reads them differently from shared processes
+        (["Fixtures/SampleApp/SampleAppUnit*", "Fixtures/SampleApp/*.xctestplan"], ["fixture-one-process"]),
     ]
 ]
 

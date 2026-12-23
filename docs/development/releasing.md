@@ -68,7 +68,10 @@ calls.
    ```
 
    (or `scripts/run-checks.py --base v<previous version> $(scripts/checks-for-change.py --release-names)` on a Mac
-   with a simulator runtime). Every check of the job summary must pass. If one fails, stop the release: the check's
+   with a simulator runtime). Every check of the job summary must pass. Self-mutation runs in one job and has its 350
+   minutes; `StableKey.swift` alone takes about two hours. When the release changed many lines of the files that decide
+   verdicts, leave it out of the workflow's checks and run it on a Mac, which has no such limit, or in parts by file:
+   `scripts/self-mutation.sh --since v<previous version> <files>`. If one fails, stop the release: the check's
    log and the reports in the run's artifact say what differed, and `git log --oneline v<previous version>..<the
    commit>` lists the pull requests to look among (those that changed the files the check is about first). Merge the
    fix and run this step again, with the regressions.

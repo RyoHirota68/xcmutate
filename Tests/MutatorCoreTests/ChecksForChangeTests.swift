@@ -55,6 +55,7 @@ import Testing
         (["scripts/fuzz/corpus_check.py"], "public-corpus"),
         (["scripts/self-mutation.sh"], "self-mutation"),
         (["Fixtures/muter/README.md"], "muter muter-shared"),
+        (["Fixtures/SampleApp/SampleApp.xctestplan"], "fixture fixture-one-process fixture-units fixture-units-shared compare-reports"),
         (["changelog.d/210.md", "scripts/collect-changelog.py"], ""),
         (["action.yml"], "action"),
         (["packaging/xcmutate.rb"], "release"),
