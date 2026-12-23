@@ -388,35 +388,40 @@ final class MutantExecutor: @unchecked Sendable {
     /// process that has not ended yet, the runs alone of the mutants seen while workers ran side by side, a run
     /// without mutants).
     func progressHint() -> String? {
-        locked {
-            var hint = "\(executedCount) of \(total) mutants have a result"
-            let allJudged = total > 0 && executedCount >= total
-            for (directory, start) in liveSessionDirectories.values.sorted(by: { $0.0.lastPathComponent < $1.0.lastPathComponent }) {
-                let events = (try? String(contentsOf: directory.appendingPathComponent("events.log"), encoding: .utf8)) ?? ""
-                guard !events.contains("CLASSES"), !events.contains("READY"), !events.contains("DONE") else {
-                    if allJudged { hint += "; shared process \(directory.lastPathComponent) has not ended yet" }
-                    continue
-                }
-                let started = ((try? String(contentsOf: directory.appendingPathComponent("tests.log"), encoding: .utf8)) ?? "").split(separator: "\n").count
-                hint += "; shared process \(directory.lastPathComponent) is in its runs without mutants at the start (\(RunProgress.formatElapsed(Date().timeIntervalSince(start))), \(started) tests started)"
-            }
+        // What the lock guards is copied under it; the files are read outside it (a log of a run of many tests can be
+        // tens of megabytes, and the workers wait for the lock)
+        let (counted, total, sessions, again, controls) = locked { () -> (Int, Int, [(URL, Date)], (done: Int, of: Int)?, [(worker: Int, log: URL?)]) in
+            var again: (done: Int, of: Int)?
             if !parallelPhase, !provisional.isEmpty {
                 let ids = Set(provisional.map(\.mutant.id))
                 let left = ids.filter { results[$0] == nil }.count
-                if left > 0 {
-                    hint += "; running again alone the mutants that timed out or were detected while \(workers.count) workers ran side by side: \(ids.count - left) of \(ids.count) done"
-                }
+                if left > 0 { again = (ids.count - left, ids.count) }
             }
-            if let control = runningControlsText() { hint += "; " + control }
-            return hint
+            return (executedCount, self.total, liveSessionDirectories.values.sorted { $0.0.lastPathComponent < $1.0.lastPathComponent }, again, runningControlsNow())
         }
+        var hint = "\(counted) of \(total) mutants have a result"
+        let allJudged = total > 0 && counted >= total
+        for (directory, start) in sessions {
+            let events = (try? String(contentsOf: directory.appendingPathComponent("events.log"), encoding: .utf8)) ?? ""
+            guard !events.contains("CLASSES"), !events.contains("READY"), !events.contains("DONE") else {
+                if allJudged { hint += "; shared process \(directory.lastPathComponent) has not ended yet" }
+                continue
+            }
+            let started = ((try? String(contentsOf: directory.appendingPathComponent("tests.log"), encoding: .utf8)) ?? "").split(separator: "\n").count
+            hint += "; shared process \(directory.lastPathComponent) is in its runs without mutants at the start (\(RunProgress.formatElapsed(Date().timeIntervalSince(start))), \(started) tests started)"
+        }
+        if let again {
+            hint += "; running again alone the mutants that timed out or were detected while \(workers.count) workers ran side by side: \(again.done) of \(again.of) done"
+        }
+        if let control = Self.runningControlsText(controls, workers: workers.count) { hint += "; " + control }
+        return hint
     }
     private var liveSessionDirectories: [Int: (URL, Date)] = [:]
 
     /// For the heartbeat of the final baseline: the run without mutants that follows the last mutant on a destination
     /// where a run did not pass (`settleDestinations`); nil when none is running.
     func settlingHint() -> String? {
-        locked { runningControlsText() }
+        Self.runningControlsText(locked { runningControlsNow() }, workers: workers.count)
     }
 
     /// The runs without mutants that are running now, by worker, with the log of xcodebuild that shows their
@@ -424,16 +429,21 @@ final class MutantExecutor: @unchecked Sendable {
     /// through a model of a project in the tool's own tests).
     private var runningControls: [Int: URL?] = [:]
 
-    /// Call with the lock held. "a run without mutants is running (on worker 2; 12 tests ended so far)"; nil when none is.
-    private func runningControlsText() -> String? {
-        guard !runningControls.isEmpty else { return nil }
-        let parts = runningControls.sorted { $0.key < $1.key }.map { index, control -> String in
+    /// Call with the lock held.
+    private func runningControlsNow() -> [(worker: Int, log: URL?)] {
+        runningControls.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+    }
+
+    /// "a run without mutants is running (on worker 2; 12 tests ended so far)"; nil when none is. Reads the logs:
+    /// call without the lock held.
+    private static func runningControlsText(_ controls: [(worker: Int, log: URL?)], workers: Int) -> String? {
+        guard !controls.isEmpty else { return nil }
+        return controls.map { control -> String in
             var details: [String] = []
-            if workers.count > 1 { details.append("on worker \(index + 1)") }
-            if let log = control, let progress = RunProgress.testProgress(inLogs: RunProgress.testLogs(log.path)) { details.append(progress.text("so far")) }
+            if workers > 1 { details.append("on worker \(control.worker + 1)") }
+            if let log = control.log, let progress = RunProgress.testProgress(inLogs: RunProgress.testLogs(log.path)) { details.append(progress.text("so far")) }
             return "a run without mutants is running" + (details.isEmpty ? "" : " (\(details.joined(separator: "; ")))")
-        }
-        return parts.joined(separator: "; ")
+        }.joined(separator: "; ")
     }
 
     /// Where the time of the mutant phase went (`RunDurations.Breakdown`), as measured while it ran.
@@ -932,7 +942,7 @@ final class MutantExecutor: @unchecked Sendable {
         }
 
         // Results seen while several workers were running that need one more run: alone, on the first destination that is left
-        parallelPhase = false
+        locked { parallelPhase = false }
         if workers.count > 1 {
             let end = Date()
             let seconds = end.timeIntervalSince(started)
@@ -959,20 +969,23 @@ final class MutantExecutor: @unchecked Sendable {
                 if let again { rest.insert(again, at: 0) }
             }
         }
-        // Whatever was handed back when the last worker was dropped is in the queues
-        let unsettled = provisional.filter { item in results[item.mutant.id] == nil && !aloneQueue.contains { $0.mutant.id == item.mutant.id } }
-        if InterruptState.isInterrupted {
-            pending += sharedQueue.map(\.key) + confirmQueue.map(\.key) + aloneQueue.map(\.mutant.key) + recheckQueue.map(\.key) + unsettled.map(\.mutant.key)
-        } else {
-            // No destination is left on which the tests pass without mutants: the rest gets no verdict
-            let rest = sharedQueue + confirmQueue + aloneQueue.map(\.mutant) + recheckQueue + unsettled.map(\.mutant)
-            for mutant in rest where results[mutant.id] == nil {
-                store(mutant, .runnerError, detail: "not run: the tests no longer pass without mutants on any destination of this run (see the workerDropped warning)", countSelection: false)
+        // Whatever was handed back when the last worker was dropped is in the queues. Under the lock: the heartbeat
+        // reads the results
+        locked {
+            let unsettled = provisional.filter { item in results[item.mutant.id] == nil && !aloneQueue.contains { $0.mutant.id == item.mutant.id } }
+            if InterruptState.isInterrupted {
+                pending += sharedQueue.map(\.key) + confirmQueue.map(\.key) + aloneQueue.map(\.mutant.key) + recheckQueue.map(\.key) + unsettled.map(\.mutant.key)
+            } else {
+                // No destination is left on which the tests pass without mutants: the rest gets no verdict
+                let rest = sharedQueue + confirmQueue + aloneQueue.map(\.mutant) + recheckQueue + unsettled.map(\.mutant)
+                for mutant in rest where results[mutant.id] == nil {
+                    store(mutant, .runnerError, detail: "not run: the tests no longer pass without mutants on any destination of this run (see the workerDropped warning)", countSelection: false)
+                }
+                sharedQueue = []
+                confirmQueue = []
+                aloneQueue = []
+                recheckQueue = []
             }
-            sharedQueue = []
-            confirmQueue = []
-            aloneQueue = []
-            recheckQueue = []
         }
         if let reason = sharedUnusable {
             warnings.append(RunWarning(kind: "sharedProcessUnavailable", message: RunSession.sharedProcessUnavailableMessage(reason, byDefault: inputs.config.sharedProcessByDefault)))

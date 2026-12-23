@@ -1211,7 +1211,7 @@ public final class RunSession {
             // reported with the mutant that caused it): that run is the final baseline of the destination, and the
             // heartbeat says so from its start (otherwise it would still say that every mutant has a result)
             let finalRun = ProgressValue<(log: URL, worker: Int?)?>(nil)
-            if !InterruptState.isInterrupted {
+            if !InterruptState.isInterrupted, !executor.liveWorkers.isEmpty {
                 RunProgress.begin("final baseline", hint: {
                     executor.settlingHint() ?? finalRun.value.flatMap { Self.finalBaselineHint(log: $0.log, worker: $0.worker) }
                 })

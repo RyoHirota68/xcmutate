@@ -259,7 +259,10 @@ import Testing
             #expect(statuses(parallel) == Array(repeating: .survived, count: 6))
             let again = crowded.hints.filter { $0.contains("running again alone the mutants that timed out or were detected while 3 workers ran side by side: ") }
             try #require(!again.isEmpty)
-            #expect(again.first?.contains(": 0 of ") == true)
+            #expect(again.first?.contains("side by side: 0 of ") == true)
+            // The count of those done goes up as they are run
+            let done = again.compactMap { hint in hint.range(of: "side by side: ").flatMap { Int(hint[$0.upperBound...].prefix { $0.isNumber }) } }
+            #expect(done == done.sorted())
             #expect(crowded.hints.contains { $0.hasPrefix("c: ") && $0.contains("a run without mutants is running (on worker 1)") })
         }
     }
