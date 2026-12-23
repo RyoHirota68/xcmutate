@@ -2,7 +2,8 @@ import Checkout
 import Testing
 
 @Suite struct SpecTests {
-    @Test func ordersOfExactlyTheThresholdGetTheDiscount() {
-        #expect(Discount.orderDiscount(subtotal: 15_000) == 1_200)
+    @Test("Orders of exactly the threshold get the discount", arguments: [15_000])
+    func threshold(subtotal: Int) {
+        #expect(Discount.orderDiscount(subtotal: subtotal) == 1_200)
     }
 }

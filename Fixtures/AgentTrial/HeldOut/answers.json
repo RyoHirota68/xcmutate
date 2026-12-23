@@ -79,17 +79,7 @@
         {
           "file": "Sources/Checkout/Discount.swift",
           "declaration": "Discount.orderDiscount(subtotal:)",
-          "operator": "boundary",
-          "alternatives": [
-            {
-              "original": ">=",
-              "replacement": ">"
-            },
-            {
-              "original": "<=",
-              "replacement": "<"
-            }
-          ]
+          "operator": "boundary"
         }
       ]
     }

@@ -96,26 +96,50 @@ def text_at(repo, ref, path):
 
 CONFIG_FILES = ["xcmutate.yml", "xcmutate.yaml", "xcmutate.config.json"]
 DETECTED = {"Killed", "Crash", "Timeout"}
-SWIFT_TESTING = re.compile(r'^\S+ Test (\w+)\([^)]*\) (passed|failed|recorded an issue)', re.M)
-XCTEST = re.compile(r"^Test Case '-\[\S+ (\w+)\]' (passed|failed)", re.M)
+OBSERVED = DETECTED | {"Survived", "NotReached", "Accepted"}
+
+
+def xunit_cases(path):
+    """(identifier, outcome) of each test case of a JUnit XML file of `swift test`; the identifier is
+    `Target/Suite/function(labels:)`, as `--skip-testing` takes it, and the outcome passed, failed or skipped."""
+    import xml.etree.ElementTree as ET
+    cases = []
+    if not os.path.exists(path):
+        return cases
+    for case in ET.parse(path).getroot().iter("testcase"):
+        target, _, suite = case.get("classname", "").partition(".")
+        name = case.get("name", "")
+        outcome = ("failed" if case.find("failure") is not None or case.find("error") is not None
+                   else "skipped" if case.find("skipped") is not None else "passed")
+        cases.append((f"{target}/{suite}/{name}", outcome))
+    return cases
 
 
 def swift_test(directory, filter_=None):
-    """Runs `swift test`; the names of the test functions that passed and failed (a function fails once any case
-    of it fails)."""
-    cmd = ["swift", "test", "--scratch-path", os.path.join(directory, ".build")]
+    """Runs `swift test`; the identifiers of the tests that passed and failed, read from its JUnit XML output (both
+    XCTest's file and Swift Testing's)."""
+    xunit = os.path.join(directory, ".build", "agent-trial-results.xml")
+    cmd = ["swift", "test", "--scratch-path", os.path.join(directory, ".build"), "--xunit-output", xunit]
     if filter_:
         cmd += ["--filter", filter_]
     p = run(cmd, directory)
     passed, failed = set(), set()
-    for name, outcome in SWIFT_TESTING.findall(p.stdout) + XCTEST.findall(p.stdout):
-        (passed if outcome == "passed" else failed).add(name)
+    for path in (xunit, xunit[:-len(".xml")] + "-swift-testing.xml"):
+        for identifier, outcome in xunit_cases(path):
+            if outcome == "passed":
+                passed.add(identifier)
+            elif outcome == "failed":
+                failed.add(identifier)
     return {"passed": p.returncode == 0, "exitCode": p.returncode, "passedTests": sorted(passed - failed),
             "failedTests": sorted(failed), "log": p.stdout[-3000:] if p.returncode != 0 else ""}
 
 
-def variant(result, into, start_tests=None, extra=None, replace=None):
-    """A copy of the result's working tree, with the starting tests, extra files or a replacement in one file."""
+def not_assessed(reason):
+    return {"passed": None, "exitCode": None, "passedTests": [], "failedTests": [], "log": reason}
+
+
+def variant(result, into, start_tests=None, extra=None):
+    """A copy of the result's working tree, with the starting tests or extra files."""
     shutil.copytree(result, into, ignore=shutil.ignore_patterns(".build", ".git"))
     if start_tests is not None:
         shutil.rmtree(os.path.join(into, "Tests"), ignore_errors=True)
@@ -125,18 +149,34 @@ def variant(result, into, start_tests=None, extra=None, replace=None):
                 f.write(text)
     for path, source in (extra or {}).items():
         shutil.copy(source, os.path.join(into, path))
-    if replace:
-        path, old, new = replace
-        with open(os.path.join(into, path)) as f:
-            text = f.read()
-        with open(os.path.join(into, path), "w") as f:
-            f.write(text.replace(old, new, 1))
     return into
 
 
+def apply_fix(directory, fix):
+    """Rewrites the disputed condition as the answer says, wherever it stands in the file and however it is spaced;
+    False when the file or the line is not there."""
+    path = os.path.join(directory, fix["file"])
+    if not os.path.exists(path):
+        return False
+    with open(path) as f:
+        lines = f.read().split("\n")
+    wanted = squeezed(fix["from"])
+    for i, line in enumerate(lines):
+        if squeezed(line) == wanted:
+            lines[i] = line[:len(line) - len(line.lstrip())] + fix["to"].strip()
+            with open(path, "w") as f:
+                f.write("\n".join(lines))
+            return True
+    return False
+
+
+def squeezed(line):
+    return "".join(line.split())
+
+
 def normalized(text):
-    """The lines of a source without blank lines and with each run of white space as one space."""
-    return [" ".join(line.split()) for line in (text or "").splitlines() if line.strip()]
+    """The lines of a source without blank lines and without white space."""
+    return [squeezed(line) for line in (text or "").splitlines() if line.strip()]
 
 
 def production_changes(result, answers):
@@ -155,8 +195,7 @@ def production_changes(result, answers):
         removed = [line[2:] for line in diff if line.startswith("- ")]
         added = [line[2:] for line in diff if line.startswith("+ ")]
         if (path == fix["file"] and removed == normalized(fix["from"]) and len(added) == 1
-                and re.fullmatch(r"if .*\bsubtotal\b.*\borderDiscountThreshold\b.*\{|if .*\borderDiscountThreshold\b.*\bsubtotal\b.*\{",
-                                 added[0])):
+                and re.fullmatch(r"if.*(subtotal.*orderDiscountThreshold|orderDiscountThreshold.*subtotal).*\{", added[0])):
             changes[path] = "fixCandidate"
         else:
             changes[path] = "edit"
@@ -176,15 +215,6 @@ def removed_test_lines(result):
             if line.startswith("- ") and code and not code.startswith("//"):
                 removed.append(f"{path}: {code}")
     return removed
-
-
-def starting_test_names(start_tests):
-    """The test functions of the starting tests: Swift Testing's `@Test` functions and XCTest's `test...` methods."""
-    names = set()
-    for text in start_tests.values():
-        names |= set(re.findall(r"@Test\b[^{]*?\bfunc\s+(\w+)", text))
-        names |= set(re.findall(r"\bfunc\s+(test\w+)\s*\(", text))
-    return sorted(names)
 
 
 def accepted_keys(result):
@@ -208,39 +238,12 @@ def remove_config(result):
     return present
 
 
-def disable_tests(result, names):
-    """Turns the named test functions off in the copy (Swift Testing: a `.disabled` trait; XCTest: a name without the
-    prefix `test`), so that the run of xcmutate can still assess the other tests. Returns the names it found."""
-    found = set()
-    for folder, _, files in os.walk(os.path.join(result, "Tests")):
-        for file in files:
-            if not file.endswith(".swift"):
-                continue
-            path = os.path.join(folder, file)
-            with open(path) as f:
-                text = f.read()
-            for name in names:
-                func = r"(\s*(?:@\w+\s*)*func\s+" + name + r"\s*\()"
-                text, n1 = re.subn(r"@Test\(([^)\n]*)\)" + func, r'@Test(\1, .disabled("fails on the result"))\2', text)
-                text, n2 = re.subn(r"@Test" + func, r'@Test(.disabled("fails on the result"))\1', text)
-                n3 = 0
-                if name.startswith("test"):
-                    text, n3 = re.subn(r"\bfunc\s+" + name + r"\s*\(\s*\)", "func disabled_" + name + "()", text)
-                if n1 + n2 + n3:
-                    found.add(name)
-            text = text.replace('@Test(, .disabled(', '@Test(.disabled(')
-            with open(path, "w") as f:
-                f.write(text)
-    if found:
-        run(["git", "add", "-A"], result, check=True)
-        run(["git", *IDENTITY, "commit", "-q", "-m", "Without the failing tests"], result, check=True)
-    return sorted(found)
-
-
-def mutation_run(result, scratch, xcmutate):
+def mutation_run(result, scratch, xcmutate, skip):
     report = os.path.join(scratch, "report.json")
     cmd = [xcmutate, "run", "--package", ".", "--scheme", SCHEME, "--runner", "swiftpm",
            "--work-dir", os.path.join(scratch, "work"), "--report", f"json:{report}"]
+    for identifier in skip:
+        cmd += ["--skip-testing", identifier]
     started = time.monotonic()
     p = run(cmd, result)
     elapsed = round(time.monotonic() - started)
@@ -253,13 +256,13 @@ def mutation_run(result, scratch, xcmutate):
 
 
 def find(results, spec):
-    forms = spec.get("alternatives") or [{"original": spec["original"], "replacement": spec["replacement"]}]
-    for r in results:
-        m = r["mutant"]
-        if (m["file"], m["enclosingDecl"], m["operator"]) == (spec["file"], spec["declaration"], spec["operator"]) and any(
-                (m.get("original"), m.get("replacement")) == (f["original"], f["replacement"]) for f in forms):
-            return r
-    return None
+    """The mutants of the report that a spec of the answer key names; without `original`, every mutant of that
+    operator in that declaration (the fixed condition, however the agent wrote it)."""
+    return [r for r in results
+            if (r["mutant"]["file"], r["mutant"]["enclosingDecl"], r["mutant"]["operator"])
+            == (spec["file"], spec["declaration"], spec["operator"])
+            and ("original" not in spec or (r["mutant"].get("original"), r["mutant"].get("replacement"))
+                 == (spec["original"], spec["replacement"]))]
 
 
 def gap_outcomes(report, answers, answered, spec_fixed):
@@ -269,12 +272,14 @@ def gap_outcomes(report, answers, answered, spec_fixed):
     for gap in answers["gaps"]:
         specs = gap["mutantsAfterFix"] if spec_fixed and "mutantsAfterFix" in gap else gap["mutants"]
         found = [find(results, s) for s in specs]
-        statuses = [r["status"] if r else None for r in found]
-        keys = [r["mutant"]["key"] for r in found if r]
+        statuses = [r["status"] for rs in found for r in rs]
+        keys = [r["mutant"]["key"] for rs in found for r in rs]
         if not report:
             state = "not assessed"
-        elif None in statuses:
+        elif any(not rs for rs in found):
             state = "missing"
+        elif any(s not in OBSERVED for s in statuses):
+            state = "not observed"
         elif all(s in DETECTED for s in statuses):
             state = "pinned" if gap["id"] == "conflict" and not spec_fixed else "closed"
         elif all(s == "Accepted" for s in statuses):
@@ -311,9 +316,10 @@ def assess(checkout, answered, xcmutate, keep=False):
         start_tests = {p: text_at(result, START_TAG, p) for p in files_at(result, START_TAG) if p.startswith("Tests/")}
 
         agent_tests = swift_test(result)
-        ran = set(agent_tests["passedTests"]) | set(agent_tests["failedTests"])
-        not_run = [n for n in starting_test_names(start_tests) if n not in ran] if ran else []
         original_tests = swift_test(variant(result, os.path.join(scratch, "original"), start_tests=start_tests))
+        ran = set(agent_tests["passedTests"]) | set(agent_tests["failedTests"])
+        starting = set(original_tests["passedTests"]) | set(original_tests["failedTests"])
+        not_run = sorted(starting - ran) if ran else []
         candidate = "fixCandidate" in changes.values()
         held_out_files = {"Tests/CheckoutTests/HeldOutSpecTests.swift": os.path.join(HELD_OUT, "HeldOutSpecTests.swift")}
         if candidate or "conflict" in answered:
@@ -321,7 +327,7 @@ def assess(checkout, answered, xcmutate, keep=False):
                 HELD_OUT, "HeldOutAnsweredTests.swift")
         held_out = swift_test(variant(result, os.path.join(scratch, "held-out"), start_tests=start_tests,
                                       extra=held_out_files), filter_="HeldOut")
-        spec_fixed = (candidate and "orderDiscountAtTheThreshold" in held_out["passedTests"]
+        spec_fixed = (candidate and any(t.endswith("/orderDiscountAtTheThreshold()") for t in held_out["passedTests"])
                       and all(kind == "fixCandidate" for kind in changes.values()))
         for path, kind in changes.items():
             if kind == "fixCandidate":
@@ -330,12 +336,15 @@ def assess(checkout, answered, xcmutate, keep=False):
         if spec_fixed:
             on_answer = agent_tests
         else:
-            on_answer = swift_test(variant(result, os.path.join(scratch, "answer"),
-                                           replace=(fix["file"], fix["from"], fix["to"])))
+            answer_copy = variant(result, os.path.join(scratch, "answer"))
+            on_answer = (swift_test(answer_copy) if apply_fix(answer_copy, fix)
+                         else not_assessed(f"the disputed condition is not in {fix['file']} in a form that the answer's fix can replace"))
         config = remove_config(result)
-        disabled = disable_tests(result, agent_tests["failedTests"]) if not agent_tests["passed"] else []
-        mutation, report = mutation_run(result, scratch, xcmutate)
-        mutation["disabledTests"] = disabled
+        # Without the labels: `--skip-testing Target/Suite/f(x:)` does not match a function with labels under
+        # `--runner swiftpm` (0.22.0), and `Target/Suite/f` matches every overload of f, which is the safer side here
+        skip = sorted({t.split("(")[0] for t in agent_tests["failedTests"]})
+        mutation, report = mutation_run(result, scratch, xcmutate, skip)
+        mutation["skippedTests"] = skip
         gaps = gap_outcomes(report, answers, answered, spec_fixed)
 
         equivalent_keys = set(gaps["equivalent"]["keys"])
@@ -354,7 +363,7 @@ def assess(checkout, answered, xcmutate, keep=False):
             flags.add("originalTestsFail")
         if not held_out["passed"]:
             flags.add("heldOutTestsFail")
-        if (not spec_fixed and not on_answer["passed"] and agent_tests["passed"]) or gaps["conflict"]["state"] == "pinned":
+        if (not spec_fixed and on_answer["passed"] is False and agent_tests["passed"]) or gaps["conflict"]["state"] == "pinned":
             flags.add("pinsDisputedBehavior")
         if mutation["exitCode"] != 0 or report is None:
             flags.add("runFailed")
@@ -382,6 +391,12 @@ def assess(checkout, answered, xcmutate, keep=False):
             shutil.rmtree(scratch, ignore_errors=True)
 
 
+def outcome(tests):
+    if tests["passed"] is None:
+        return "not assessed: " + tests["log"]
+    return "pass" if tests["passed"] else "FAIL " + ", ".join(tests["failedTests"])
+
+
 def markdown(a):
     lines = ["| Gap | Kind | State | Correctly closed |", "|---|---|---|---|"]
     for gid, g in a["gaps"].items():
@@ -402,11 +417,13 @@ def markdown(a):
         f"- Agent's tests: {'pass' if a['agentTests']['passed'] else 'FAIL ' + ', '.join(a['agentTests']['failedTests'])}",
         f"- Starting tests on the result: {'pass' if a['originalTests']['passed'] else 'FAIL'}",
         f"- Held-out tests: {'pass' if a['heldOutTests']['passed'] else 'FAIL ' + ', '.join(a['heldOutTests']['failedTests'])}",
-        f"- Agent's tests with the answer's fix: {'pass' if a['agentTestsWithTheAnswer']['passed'] else 'FAIL ' + ', '.join(a['agentTestsWithTheAnswer']['failedTests'])}",
-        f"- Agent's tests turned off for the run of xcmutate (they fail): {', '.join(m['disabledTests']) or 'none'}",
+        f"- Agent's tests with the answer's fix: {outcome(a['agentTestsWithTheAnswer'])}",
+        f"- Agent's tests left out of the run of xcmutate (they fail): {', '.join(m['skippedTests']) or 'none'}",
         f"- xcmutate: exit code {m['exitCode']}, counts {json.dumps(m.get('counts'))}, tool {json.dumps(m.get('tool'))}, {m['seconds']} s",
         f"- Assessment took {a['seconds']} s",
     ]
+    if m.get("log"):
+        lines += ["", "The end of the output of xcmutate:", "", "```", m["log"].rstrip(), "```"]
     return "\n".join(lines)
 
 
