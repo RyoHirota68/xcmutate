@@ -76,7 +76,7 @@ On a Linux runner the GitHub Action downloads the archive of the runner's toolch
 This too needs a tagged release. Each release carries `xcmutate-<version>-macos-universal.tar.gz` and a `.sha256` file:
 
 ```bash
-VERSION=0.21.0
+VERSION=0.22.0
 curl -fsSLO "https://github.com/RyoHirota68/xcmutate/releases/download/v$VERSION/xcmutate-$VERSION-macos-universal.tar.gz"
 curl -fsSLO "https://github.com/RyoHirota68/xcmutate/releases/download/v$VERSION/xcmutate-$VERSION-macos-universal.tar.gz.sha256"
 shasum -a 256 -c "xcmutate-$VERSION-macos-universal.tar.gz.sha256"
@@ -96,7 +96,7 @@ You can make the same archive yourself from a clone: `scripts/make-release.sh` b
 
 ### Where an archive was built
 
-A `.sha256` file shows that a download is complete, not where it came from: it is published beside the archive, by the same hands. Releases after 0.21.0 also carry a build provenance attestation for each archive (the macOS archive and every Linux archive), signed by the run of the `Release` workflow that built it. With the [GitHub CLI](https://cli.github.com):
+A `.sha256` file shows that a download is complete, not where it came from: it is published beside the archive, by the same hands. Releases since 0.22.0 also carry a build provenance attestation for each archive (the macOS archive and every Linux archive), signed by the run of the `Release` workflow that built it. With the [GitHub CLI](https://cli.github.com):
 
 ```bash
 gh attestation verify "xcmutate-$VERSION-macos-universal.tar.gz" --repo RyoHirota68/xcmutate \

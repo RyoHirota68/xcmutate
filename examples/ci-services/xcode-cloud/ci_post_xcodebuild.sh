@@ -4,7 +4,7 @@
 # Copy this file to ci_scripts/ci_post_xcodebuild.sh (next to the project or workspace) and make it executable
 # (chmod +x). Copy examples/ci.sh and examples/ci-services/post-comment.py into ci_scripts/ as well. The workflow
 # needs a Pull Request Changes start condition and a Test action. In its Environment section, set XCMUTATE_VERSION
-# (the release to install, for example 0.21.0), and COMMENT_TOKEN as a secret if a comment should be posted.
+# (the release to install, for example 0.22.0), and COMMENT_TOKEN as a secret if a comment should be posted.
 #
 # It runs after the build of an iOS test action (CI_XCODEBUILD_ACTION is build-for-testing), when the source is there:
 # once for each iOS test action of the workflow, so give it a workflow with one.

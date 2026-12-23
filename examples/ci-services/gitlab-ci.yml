@@ -15,7 +15,7 @@ mutation-testing:
   variables:
     # The whole history: --since needs the merge base with the target branch
     GIT_DEPTH: "0"
-    XCMUTATE_VERSION: "0.21.0"
+    XCMUTATE_VERSION: "0.22.0"
     SCHEME: App
     WORKSPACE: App.xcworkspace
     DEVICE: iPhone 17

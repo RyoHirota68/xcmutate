@@ -90,7 +90,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0           # the diff against the base branch needs its history
-      - uses: RyoHirota68/xcmutate@v0.21.0   # a released version; the tag must exist
+      - uses: RyoHirota68/xcmutate@v0.22.0   # a released version; the tag must exist
         with:
           workspace: App.xcworkspace
           scheme: App
@@ -120,7 +120,7 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `max-mutants` | Examine at most this many mutants ([below](#keeping-a-run-inside-a-time-budget)) | none |
 | `time-limit` | Stop after this time and report what was run, e.g. `45m` | none |
 | `args` | Further arguments for `xcmutate run`, one per line. An option and its value are two arguments: two lines | none |
-| `version` | A release such as `0.21.0` or `v0.21.0`, or `source`. A release that is named and cannot be downloaded fails the step | the release of the action's tag; the sources when the action is used by branch or commit |
+| `version` | A release such as `0.22.0` or `v0.22.0`, or `source`. A release that is named and cannot be downloaded fails the step | the release of the action's tag; the sources when the action is used by branch or commit |
 | `work-dir` | Work directory of the run | a directory under the runner's temporary directory |
 | `package-cache` | A `SourcePackages` directory to seed the build with ([Caching](#caching)) | none |
 | `report-directory` | Where `mutation.json`, `mutation.md`, `mutation.html`, `mutation.sarif` (for [code scanning](#code-scanning-sarif)), `agent.json` (the report for coding agents, [agent-integration.md](agent-integration.md#3-the-agent-report)) and `progress.jsonl` (the progress of the run, [reports.md](reports.md#the-progress-file)) go; they are uploaded together | `mutation-report` |
@@ -134,7 +134,7 @@ Outputs: `exit-code`, `score` (0 to 1; empty when no mutant was scored), `undete
 
 **How the tool gets there.**
 
-- For a release (`uses: …@v0.21.0`, or `version: 0.21.0`) the action downloads the release archive and checks its SHA-256: `xcmutate-<version>-macos-universal.tar.gz` on macOS. On Linux it tries `xcmutate-<version>-linux-<arch>-swift<x.y>.tar.gz` for the runner's `swift --version` first, then `xcmutate-<version>-linux-<arch>.tar.gz` (built with Swift 6.3), and keeps the first whose executable starts. Linux archives exist for x86_64 only, and 0.20.0 has only the one without a toolchain in its name. Where none starts, the third point applies.
+- For a release (`uses: …@v0.22.0`, or `version: 0.22.0`) the action downloads the release archive and checks its SHA-256: `xcmutate-<version>-macos-universal.tar.gz` on macOS. On Linux it tries `xcmutate-<version>-linux-<arch>-swift<x.y>.tar.gz` for the runner's `swift --version` first, then `xcmutate-<version>-linux-<arch>.tar.gz` (built with Swift 6.3), and keeps the first whose executable starts. Linux archives exist for x86_64 only, and 0.20.0 has only the one without a toolchain in its name. Where none starts, the third point applies.
 - When the action is used by a branch or a commit, or with `version: source`, it builds the tool from the sources of the action's checkout with `swift build -c release`. That takes several minutes and needs Swift 6.3 or newer on the runner. If the runner's Swift is older, the action stops before the build and says why.
 - If the download fails, the result depends on where the version came from. A version named in `version` fails the step, because the job would otherwise run another version than the one it asked for. A version taken from the action's tag is built from the sources of that tag instead, with a notice.
 - The executable is cached with `actions/cache`, keyed by the version, or by a hash of the sources and the Swift version. A cached executable whose `--version` is not the one asked for is not used.
@@ -184,7 +184,7 @@ permissions:
 
     steps:
       # ...
-      - uses: RyoHirota68/xcmutate@v0.21.0
+      - uses: RyoHirota68/xcmutate@v0.22.0
         id: xcmutate
         with:
           scheme: App
@@ -222,7 +222,7 @@ jobs:
           fetch-depth: 0
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"   # the checkout belongs to another user than the container's
       - run: apt-get update && apt-get install -y --no-install-recommends curl
-      - uses: RyoHirota68/xcmutate@v0.21.0
+      - uses: RyoHirota68/xcmutate@v0.22.0
         with:
           package: .
 ```
@@ -237,7 +237,7 @@ A pull request that only adds or changes tests changes no production line, so th
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: RyoHirota68/xcmutate@v0.21.0
+      - uses: RyoHirota68/xcmutate@v0.22.0
         with:
           package: Shop
           scheme: Shop
@@ -264,7 +264,7 @@ A profile of `xcmutate.yml` holds run options. `xcmutate init` writes the destin
 - The other options of the profile apply as written. `workers` in a nightly profile is the value for the Mac where `init` ran; set it for the runner. A standard GitHub macOS runner (three cores, seven GB) carries one simulator: two workers there finished fewer mutants in the same time than one ([speed.md](speed.md#two-workers-on-a-small-machine)).
 
 ```yaml
-- uses: RyoHirota68/xcmutate@v0.21.0
+- uses: RyoHirota68/xcmutate@v0.22.0
   with:
     workspace: App.xcworkspace
     scheme: App
@@ -525,7 +525,7 @@ The action's work directory is `$RUNNER_TEMP/xcmutate-work` unless `work-dir` sa
     key: xcmutate-deriveddata-${{ github.sha }}
     restore-keys: xcmutate-deriveddata-
 
-- uses: RyoHirota68/xcmutate@v0.21.0
+- uses: RyoHirota68/xcmutate@v0.22.0
   with:
     # ...
 ```
@@ -553,7 +553,7 @@ This was checked on 2026-12-02 in [xcmutate-action-test](https://github.com/RyoH
 - **Package macros on a new machine.** `xcodebuild` refuses the macros of Swift packages that were never trusted on the machine ("must be enabled before it can be used"). Pass `--build-arg=-skipMacroValidation` (in `args`, or `buildArg` in `run` of the config file, which `init` writes when it is given the option); it trusts every macro of the project's dependencies without the check ([usage.md](usage.md#mutants-that-do-not-compile)).
 - Files that git ignores are not in the work copy. Create them in `--prepare` ([usage.md](usage.md#when-the-build-cannot-find-a-file)).
 - Accepted mutants (`xcmutate.accepted.json`, committed in your repository) do not count as undetected, so a gate does not fail for them.
-- **Pin the version** (`@v0.21.0`, not a branch), so that results do not change under you.
+- **Pin the version** (`@v0.22.0`, not a branch), so that results do not change under you.
 - Xcode build phase instead of CI: `--reporter xcode` prints survivors as warnings that Xcode shows on the source lines.
 
 ## A large app
