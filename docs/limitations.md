@@ -21,7 +21,7 @@ Toolchains and platforms:
 
 - Runs were verified with Xcode 27.2 (macOS and an iOS simulator) and with Xcode 26.6 (a Swift package on macOS, and a small iOS app on a simulator, on GitHub-hosted runners). The prebuilt binary is built with Xcode 26.6 and was checked under both. [install.md](install.md#what-you-need) has the details.
 - With Xcode 26.6, only a small iOS app (5 mutants) has been run on a simulator.
-- Xcode versions older than 26.6 have not been tried.
+- Runs with Xcode versions older than 26.6 have not been tried. The code that runs embed compiles with Xcode 26.2 (Swift 6.2.3) for macOS and the iOS Simulator, also in modules that import Foundation or call the C functions it uses ([#205](https://github.com/RyoHirota68/xcmutate/issues/205)).
 - macOS versions other than 26 and 27 have not been tried. `Package.swift` declares macOS 14 as the minimum.
 - The x86_64 (Intel) half of the universal release binary has only been started under Rosetta (`--version`). It has not run on a project.
 - Physical devices, and watchOS, tvOS and visionOS destinations, have not been tried.
