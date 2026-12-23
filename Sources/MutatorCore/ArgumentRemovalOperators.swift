@@ -12,15 +12,19 @@ public struct DeclaredParameter: Sendable, Hashable {
     public var extendedType: String?
     /// Declared in a file of tests, which the code under test cannot see
     public var inTests: Bool
+    /// For a method: the type whose body, extension or protocol declares it, whose superclasses may declare a method
+    /// of the same name
+    public var owner: String?
 
     public init(label: String, defaultValue: String?, type: String = "", isGeneric: Bool = false, extendedType: String? = nil,
-                inTests: Bool = false) {
+                inTests: Bool = false, owner: String? = nil) {
         self.label = label
         self.defaultValue = defaultValue
         self.type = type
         self.isGeneric = isGeneric
         self.extendedType = extendedType
         self.inTests = inTests
+        self.owner = owner
     }
 }
 
@@ -38,6 +42,7 @@ public struct DeclaredParameter: Sendable, Hashable {
 final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
     let options: GeneratorOptions
     var candidates: [Candidate] = []
+    lazy var inheritance = InheritanceIndex(options.projectParameterLists)
 
     init(options: GeneratorOptions) {
         self.options = options
@@ -101,7 +106,8 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
             // another declaration, or name one that the tool does not know (an inherited initializer).
             let left = callLabels.subtracting([label])
             let fitting = declared.filter { $0.first?.label != Self.inheritedMarker && left.isSubset(of: Set($0.map(\.label))) }
-            guard fitting.count == 1, let list = fitting.first, list.first?.inTests != true,
+            // The same parameters declared by methods of several types count as one declaration
+            guard Set(fitting.map(Self.withoutOwner)).count == 1, let list = fitting.first, list.first?.inTests != true,
                   let parameter = list.first(where: { $0.label == label }), let value = parameter.defaultValue,
                   callLabels.isSubset(of: Set(list.map(\.label))),
                   list.allSatisfy({ $0.label == "_" || $0.defaultValue != nil || callLabels.contains($0.label) }),
@@ -109,6 +115,10 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
             // Declared in an extension of a type of another module (`extension UIColor`): the call may name one of that
             // module's declarations, which the tool does not know
             if let extended = parameter.extendedType, !Self.declaredTypes(options.projectParameterLists).contains(extended) { continue }
+            // A method of a type that may inherit from a class of another module (`final class Draft: NSObject`), or of
+            // a protocol that such a type conforms to: the shorter call may name the superclass's method of the same
+            // name (`draft.copy()` names `NSObject.copy()`), which the tool does not know
+            if fitting.contains(where: { $0.first?.owner.map { inheritance.mayInheritMethods($0) } ?? false }) { continue }
             // A type that names a generic parameter: the argument may be what fixes it
             if parameter.isGeneric || Self.namesGenericOfExtendedType(parameter, options.projectParameterLists) { continue }
             // A default that the compiler fills in from the place of the call or from the type
@@ -192,6 +202,88 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
     }
 
     static func asCode(_ list: [DeclaredParameter]) -> [DeclaredParameter] { list.map { var p = $0; p.inTests = false; return p } }
+    static func withoutOwner(_ list: [DeclaredParameter]) -> [DeclaredParameter] { list.map { var p = $0; p.owner = nil; return p } }
+
+    /// The key of the types that the project and its tests declare: the name of a type or a protocol, with, for a
+    /// class, the first name of its inheritance clause (where a superclass must be written) as its type, otherwise empty.
+    static let typeDeclarations = "*type-declarations*"
+
+    /// Protocols of the standard library and of Apple's frameworks that often come first in the inheritance clause of
+    /// a class: not a superclass. A method of the same name in an extension of a protocol of another module does not
+    /// take the call from the type's own method.
+    static let knownProtocols: Set<String> = [
+        "AnyObject", "Equatable", "Hashable", "Comparable", "Identifiable", "Codable", "Encodable", "Decodable", "Sendable",
+        "CustomStringConvertible", "CustomDebugStringConvertible", "Error", "LocalizedError", "ObservableObject",
+        "CaseIterable", "RawRepresentable", "Sequence", "Collection", "IteratorProtocol",
+    ]
+
+    /// Which types may inherit methods from a class that the project does not declare, built once for a file.
+    struct InheritanceIndex {
+        /// The superclass candidates of each type that the project or its tests declare (empty for a type that is not
+        /// a class or has no inheritance clause)
+        var superclasses: [String: Set<String>] = [:]
+        /// The types whose inheritance clause (or the clause of one of their extensions) names a type
+        var inheritors: [String: Set<String>] = [:]
+        var aliases: [String: String] = [:]
+        /// The types that the code of the project declares (a stub of the tests may have the name of a type of another
+        /// module)
+        var declaredTypes: Set<String>
+        var answers: [String: Bool] = [:]
+
+        init(_ lists: [String: Set<[DeclaredParameter]>]) {
+            declaredTypes = ArgumentRemovalOperatorCollector.declaredTypes(lists)
+            for entry in (lists[typeDeclarations] ?? []).compactMap(\.first) { superclasses[entry.label, default: []].insert(entry.type) }
+            // A name given to more than one type by type aliases stands for an unknown one
+            aliases = Dictionary((lists[typeAliases] ?? []).compactMap(\.first).map { ($0.label, $0.type) }) { a, b in a == b ? a : "" }
+            for (name, entries) in lists {
+                for list in entries where list.first?.label == inheritedMarker {
+                    for inherited in list.dropFirst() { inheritors[inherited.label, default: []].insert(name) }
+                }
+            }
+        }
+
+        /// Whether a type, or a type below it (a subclass, a protocol that refines it, a type that conforms to it,
+        /// also in an extension), may be a subclass of a class that the project does not declare: then the instances
+        /// on which a method of the type is called may have methods of that class, which the tool does not know.
+        mutating func mayInheritMethods(_ owner: String) -> Bool {
+            if let answer = answers[owner] { return answer }
+            var below: Set<String> = [owner]
+            var pending = [owner]
+            while let name = pending.popLast() {
+                for inheritor in inheritors[name] ?? [] where below.insert(inheritor).inserted { pending.append(inheritor) }
+                // `typealias Alias = Owner`: an inheritance clause may name the alias
+                for (alias, type) in aliases where type == name && below.insert(alias).inserted { pending.append(alias) }
+            }
+            let answer = below.contains { hasSuperclassOfOtherModule($0) }
+            answers[owner] = answer
+            return answer
+        }
+
+        /// Whether a type is not declared here (a type of another module, which may be a class), or is a class whose
+        /// chain of superclasses may reach a class that is not declared here.
+        func hasSuperclassOfOtherModule(_ type: String) -> Bool {
+            var seen: Set<String> = []
+            var pending = [type]
+            while let name = pending.popLast() {
+                guard seen.insert(name).inserted else { continue }
+                if name == unknownType { return true }
+                // A type of the tests counts with its own inheritance clause, not as what another clause names
+                if let candidates = superclasses[name], declaredTypes.contains(name) || name == type {
+                    pending += candidates.filter { !$0.isEmpty }
+                } else if let aliased = aliases[name] {
+                    // A type alias that is not a plain name at the top level may stand for any type
+                    if aliased.isEmpty { return true }
+                    pending.append(aliased)
+                } else if name == type || !knownProtocols.contains(name) {
+                    // The first name in the inheritance clause of a class is its superclass or a protocol: a name
+                    // that is not declared here may be a class of another module
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
     static let typeAliases = "*type-aliases*"
     static let declaredTypeNames = "*declared-types*"
 
@@ -261,11 +353,29 @@ final class ParameterListFinder: SyntaxVisitor {
     private static func parameters(_ clause: FunctionParameterClauseSyntax, of declaration: some SyntaxProtocol) -> [DeclaredParameter] {
         let generics = genericNames(around: Syntax(declaration))
         let extended = extendedType(around: Syntax(declaration))
+        let owner = declaration.is(FunctionDeclSyntax.self) ? owner(around: Syntax(declaration)) : nil
         return clause.parameters.map {
             DeclaredParameter(label: ArgumentRemovalOperatorCollector.name($0.firstName), defaultValue: $0.defaultValue?.value.trimmedDescription,
                               type: $0.type.trimmedDescription + ($0.ellipsis == nil ? "" : "..."), isGeneric: Self.isGeneric($0.type, generics),
-                              extendedType: extended)
+                              extendedType: extended, owner: owner)
         }
+    }
+
+    /// The type whose body, extension or protocol is nearest around a declaration (unknown for an extension of a type
+    /// without a name here), or nil at the top level.
+    static func owner(around node: Syntax) -> String? {
+        var current = node.parent
+        while let n = current {
+            if let extensionDecl = n.as(ExtensionDeclSyntax.self) {
+                return typeName(extensionDecl.extendedType) ?? ArgumentRemovalOperatorCollector.unknownType
+            }
+            if n.is(StructDeclSyntax.self) || n.is(ClassDeclSyntax.self) || n.is(EnumDeclSyntax.self) || n.is(ActorDeclSyntax.self)
+                || n.is(ProtocolDeclSyntax.self), let type = n.asProtocol(NamedDeclSyntax.self) {
+                return ArgumentRemovalOperatorCollector.name(type.name)
+            }
+            current = n.parent
+        }
+        return nil
     }
 
     /// The name of the type that the nearest extension around a declaration extends, if no type declaration is nearer.
@@ -377,9 +487,17 @@ final class ParameterListFinder: SyntaxVisitor {
     /// may have the name of a type of another module). The other records of the test side only ever keep an argument
     /// from being removed.
     private func recordDeclared(_ name: TokenSyntax) {
+        recordType(name, superclass: nil)
         guard !inTests else { return }
         lists[ArgumentRemovalOperatorCollector.declaredTypeNames, default: []].insert(
             [DeclaredParameter(label: ArgumentRemovalOperatorCollector.name(name), defaultValue: nil)])
+    }
+
+    /// Records a type or a protocol of the project or of its tests, with the superclass that a class may have (see
+    /// `ArgumentRemovalOperatorCollector.typeDeclarations`).
+    private func recordType(_ name: TokenSyntax, superclass: String?) {
+        lists[ArgumentRemovalOperatorCollector.typeDeclarations, default: []].insert(
+            [DeclaredParameter(label: ArgumentRemovalOperatorCollector.name(name), defaultValue: nil, type: superclass ?? "")])
     }
 
     /// Marks a type whose initializers the compiler may write, so that the tool does not know them all.
@@ -421,6 +539,7 @@ final class ParameterListFinder: SyntaxVisitor {
         recordDeclared(node.name)
         recordGenerics(node.name, node.genericParameterClause, node.memberBlock)
         markInheritance(node.name, node.inheritanceClause, isClass: true)
+        recordType(node.name, superclass: node.inheritanceClause?.inheritedTypes.first.map { Self.typeName($0.type) ?? ArgumentRemovalOperatorCollector.unknownType })
         // Without a designated initializer in its body, a class may get an `init()` from the compiler
         let designated = node.memberBlock.members.contains {
             guard let initializer = $0.decl.as(InitializerDeclSyntax.self) else { return false }
