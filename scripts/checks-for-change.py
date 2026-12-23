@@ -273,7 +273,7 @@ EXTRA_RULES = [
         (["scripts/verify-generated-programs.sh", "scripts/fuzz/gen.py", "scripts/fuzz/exec_check.py"],
          ["generated-programs"]),
         (["scripts/verify-public-corpus.sh", "scripts/fuzz/corpus_check.py"], ["public-corpus"]),
-        (["scripts/self-mutation.sh"], ["self-mutation"]),
+        (["scripts/self-mutation.sh", "scripts/self-mutation-record.py"], ["self-mutation"]),
         # Both ways, with their reports compared, as the release runs them
         (["Fixtures/muter/*", "scripts/verify-muter-fixtures.sh", "scripts/muter/*"],
          ["muter", "muter-shared", "compare-reports"]),

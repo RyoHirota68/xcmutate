@@ -5,6 +5,8 @@
     scripts/run-checks.py --list                          # the names it knows
     scripts/run-checks.py --plan <jobs> <check>...        # how .github/workflows/checks.yml spreads them over jobs (JSON)
     scripts/run-checks.py --plan auto <check>...          # the same, with the number of jobs chosen from the estimates
+    scripts/run-checks.py --resume self-mutation          # continue a self-mutation run that was cut short
+    scripts/run-checks.py --judge-self-mutation [<dir>]   # judge a self-mutation run as the check does (exit 1: failed)
 
 --plan prints the groups as JSON on standard output and, on standard error, the estimated minutes of the plans with 1
 to 3 jobs, the reason for the number of jobs and a warning for a job that may not end within its time limit.
@@ -25,6 +27,7 @@ a GitHub runner.
 """
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -84,38 +87,50 @@ CHECKS = {
 # only lines without mutants: a change of the script itself, a version bump), it runs on this file instead, so that the
 # check still runs the tool on its source; its log and result line say so
 SELF_MUTATION_FALLBACK = "Sources/MutatorCore/DiffFilter.swift"
-SELF_MUTATION_OUT = os.path.join(REPO, ".build", "self-mutation")
-SELF_MUTATION_REPORT = os.path.join(SELF_MUTATION_OUT, "report.json")
-SELF_MUTATION_FILES = ("report.json", "report.md", "gaps.json")
+SELF_MUTATION_OUT = os.path.join(REPO, os.environ.get("SELF_MUTATION_OUT") or os.path.join(".build", "self-mutation"))
+SELF_MUTATION_FILES = ("report.json", "report.md", "gaps.json", "selection.json")
 # The run on what changed fails when a mutant Survived: a gap of the tool's own tests, or an equivalent mutant that
 # `xcmutate accept` records in xcmutate.accepted.json (Accepted). NotReached does not fail it: self-mutation.sh leaves
 # out the suites that run the built executable or compile programs, so code that only those reach is NotReached
 # there; the result line counts them. The run on SELF_MUTATION_FALLBACK only shows that the tool runs on its source,
-# and is not gated.
+# and is not gated on its survivors. Either fails when its result is not that of a whole run of the selection that
+# selection.json records (judge_self_mutation).
 
 
-def self_mutation_results():
-    """The results of self-mutation's report; None when there is no report that can be read."""
+def read_json(path):
+    """The object in a JSON file; None when there is none that can be read."""
     try:
-        with open(SELF_MUTATION_REPORT, encoding="utf-8") as f:
-            results = json.load(f).get("results")
-        return results if isinstance(results, list) else None
-    except (OSError, ValueError, AttributeError):
+        with open(path, encoding="utf-8") as f:
+            value = json.load(f)
+        return value if isinstance(value, dict) else None
+    except (OSError, ValueError):
         return None
 
 
-def mutants_in_report():
-    """The number of mutants in self-mutation's report; None when there is no report that can be read."""
-    results = self_mutation_results()
-    return None if results is None else len(results)
+def self_mutation_report(out=None):
+    """self-mutation's JSON report, when it can be read and has a list of results."""
+    report = read_json(os.path.join(out or SELF_MUTATION_OUT, "report.json"))
+    return report if report is not None and isinstance(report.get("results"), list) else None
 
 
-def self_mutation_counts():
-    """A line with the count of each kind of result in self-mutation's report (`12 mutants: 9 Killed, 2 Survived,
-    1 NotReached`); None without a report."""
-    results = self_mutation_results()
-    if results is None:
+def nothing_to_mutate(out=None):
+    """Whether self-mutation's report is that of a whole run that found no mutant in its files (and could mutate all
+    of them): then the check goes on to SELF_MUTATION_FALLBACK."""
+    report = self_mutation_report(out)
+    return (report is not None and not report["results"] and not report.get("pendingKeys")
+            and not report.get("interrupted") and not report.get("skippedFiles"))
+
+
+def mutants_in_report(out=None):
+    """The number of mutants in self-mutation's report, run or not; None when there is no report that can be read."""
+    report = self_mutation_report(out)
+    if report is None:
         return None
+    return len(report["results"]) + len(report.get("pendingKeys") or [])
+
+
+def result_counts(results):
+    """A line with the count of each kind of result (`12 mutants: 9 Killed, 2 Survived, 1 NotReached`)."""
     counts = {}
     for result in results:
         status = result.get("status", "?") if isinstance(result, dict) else "?"
@@ -124,6 +139,86 @@ def self_mutation_counts():
              "RunnerError"]
     kinds = sorted(counts, key=lambda k: (order.index(k) if k in order else len(order), k))
     return f"{len(results)} mutants" + (": " + ", ".join(f"{counts[k]} {k}" for k in kinds) if kinds else "")
+
+
+def git_head():
+    return subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+
+def judge_self_mutation(out=None):
+    """(status, result line) of the self-mutation run whose reports and selection.json are in `out`. It passes only
+    for a whole run of the recorded selection at HEAD that ended with exit 0 and, unless the record has a note (the run
+    on SELF_MUTATION_FALLBACK), without a Survived. A run cut short (interrupted, a time limit, mutants not run) is
+    not a finished check, whatever its exit code: the line says how far it got and how to continue it."""
+    out = out or SELF_MUTATION_OUT
+    where = os.path.relpath(out, REPO) if out.startswith(REPO + os.sep) else out
+    record = read_json(os.path.join(out, "selection.json"))
+    if record is None:
+        return 1, f"self-mutation: no {where}/selection.json, so no record of what the run was given"
+    note = record.get("note")
+    prefix = note or "self-mutation"
+    exit_status = record.get("exitStatus")
+    ended = (" (the run has not ended, or was stopped before it could record its exit status)" if exit_status is None
+             else f" (xcmutate run ended with exit {exit_status}; see the log)" if exit_status != 0 else "")
+    report = self_mutation_report(out)
+    if report is None:
+        # A failed build or baseline leaves no report: the log's last line says why
+        return 1, f"{prefix}: no report at {where}/report.json{ended}"
+    head = git_head()
+    if record.get("head") != head:
+        return 1, (f"{prefix}: the recorded run was made at {str(record.get('head'))[:12]}, not at HEAD"
+                   f" {head[:12]}; run it again")
+    made_at = (report.get("commit") or {}).get("sha") if isinstance(report.get("commit"), dict) else None
+    if made_at != head:
+        return 1, f"{prefix}: {where}/report.json was made at {str(made_at)[:12]}, not at HEAD {head[:12]}; run it again"
+    skipped = report.get("skippedFiles") or {}
+    if skipped:
+        # The tool could not mutate these files (it names the reason): what they changed was not checked
+        return 1, f"{prefix}: files not mutated: {', '.join(sorted(skipped))}; see the log{ended}"
+    results = report["results"]
+    counts = result_counts(results)
+    pending = report.get("pendingKeys") or []
+    cut = [reason for reason, present in [
+        ("interrupted", report.get("interrupted")),
+        ("the time limit was reached", report.get("timeLimitReached")),
+        ("stopped when the gate was decided", report.get("gateDecidedEarly")),
+        ("a sample (--max-mutants)", report.get("sampling")),
+        ("one shard (--shard), not merged", report.get("shard")),
+    ] if present]
+    if cut or pending:
+        partial = (f"{prefix}: INCOMPLETE, {len(results)} of {len(results) + len(pending)} mutants have a result"
+                   f" ({', '.join(cut) or 'mutants not run'}): {counts}{ended}; not a finished check")
+        if report.get("sampling") or report.get("shard"):
+            return 1, partial + ": run it again without --max-mutants and --shard"
+        return 1, partial + (": continue it with scripts/run-checks.py --resume self-mutation, or"
+                             " scripts/self-mutation.sh --resume")
+    if not results:
+        since = record.get("since")
+        if since and not record.get("checkBase") and not note and exit_status == 0:
+            # A part of a run split by file by hand: none of its files changed a line with a mutant since `since`
+            return 0, f"self-mutation: no mutant in what these files changed since {since}; nothing to judge"
+        return 1, f"{prefix}: no mutant: the run did not mutate anything{ended}"
+    if exit_status != 0:
+        return 1, f"{prefix}: {counts}{ended}"
+    if note is None and any(isinstance(r, dict) and r.get("status") == "Survived" for r in results):
+        return 1, (f"self-mutation: {counts} (Survived: add a test, or accept an equivalent mutant; see"
+                   " reports/self-mutation/report.md)")
+    return 0, f"{prefix}: {counts}"
+
+
+def self_mutation_in_use():
+    """Whether a self-mutation.sh holds the lock of SELF_MUTATION_OUT (its flock on .lock)."""
+    try:
+        descriptor = os.open(os.path.join(SELF_MUTATION_OUT, ".lock"), os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(descriptor)
 
 
 def keep_self_mutation_reports():
@@ -136,62 +231,86 @@ def keep_self_mutation_reports():
             shutil.copy2(path, target)
 
 
-def run_self_mutation(base, env, log):
+def run_self_mutation(base, env, log, resume=False):
     """(status, result line or None). Fails without running when the base cannot be read, or contains HEAD while
     Sources/ has no uncommitted change (a run on main without the previous release's tag as base would mutate nothing
-    of the release)."""
+    of the release). With `resume`, continues the run that selection.json records instead (self-mutation.sh --resume)."""
     def refuse(message):
         with open(log, "w") as f:
             f.write(message + "\n")
         return 1, message
-    if subprocess.run(["git", "-C", REPO, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"],
-                      capture_output=True).returncode != 0:
-        return refuse(f"self-mutation: no commit {base} to compare with (--base)")
-    # --since also takes uncommitted changes: refuse only when there are none in Sources/ either
-    uncommitted = subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--", "Sources"], capture_output=True,
-                                 text=True).stdout.strip()
-    if not uncommitted and subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", "HEAD", base]).returncode == 0:
-        return refuse(f"self-mutation: {base} already contains HEAD, so nothing changed since it; before a release,"
-                      " give the previous release's tag (--base, or base of checks.yml)")
-    def remove_reports():
-        for name in SELF_MUTATION_FILES:
-            if os.path.exists(os.path.join(SELF_MUTATION_OUT, name)):
-                os.remove(os.path.join(SELF_MUTATION_OUT, name))
 
-    def result(status, note=None):
-        """The status and the result line: the counts of the report, and why it failed. Without a note (the run on what
-        changed), a Survived fails it."""
+    report_path = os.path.join(SELF_MUTATION_OUT, "report.json")
+
+    def stamp():
+        try:
+            st = os.stat(report_path)
+            return st.st_ino, st.st_mtime_ns, st.st_size
+        except OSError:
+            return None
+
+    report_before = None   # the report as it was before the last run of the script
+
+    def run(command, run_env):
+        nonlocal report_before
+        report_before = stamp()
+        return run_logged("self-mutation", command, run_env, log, True)
+
+    def result(status):
+        """The judgement of the reports; a failure of the script itself (a refused --resume) fails it too."""
+        if status != 0 and (stamp() is None or stamp() == report_before):
+            # The script or the tool stopped before writing a report (a failed build or baseline, the lock of another
+            # run, a refused --resume): the log's last line says why, and the reports left there are not this run's
+            return status, None
         keep_self_mutation_reports()
-        counts = self_mutation_counts()
-        if counts is None:
-            # A failed build or baseline leaves no report: the log's last line says why
-            return (status, None) if status else (1, "self-mutation: no report at .build/self-mutation/report.json")
-        survived = sum(1 for r in self_mutation_results() if isinstance(r, dict) and r.get("status") == "Survived")
-        if status != 0:
-            counts += f" (xcmutate run ended with exit {status}; see the log)"
-        elif survived and note is None:
-            status = 1
-            counts += " (Survived: add a test, or accept an equivalent mutant; see reports/self-mutation/report.md)"
-        return status, f"{note}: {counts}" if note else f"self-mutation: {counts}"
+        judged, line = judge_self_mutation()
+        if judged == 0 and status != 0:
+            return status, f"{line} (scripts/self-mutation.sh ended with exit {status}; see the log)"
+        return judged or status, line
 
-    remove_reports()
-    status = run_logged("self-mutation", ["scripts/self-mutation.sh", "--since", base], env, log)
-    count = mutants_in_report()
-    if status != 0 or count is None or count > 0:
-        return result(status)
+    record = read_json(os.path.join(SELF_MUTATION_OUT, "selection.json")) or {}
+    if resume:
+        # Only a run of this check, on the base it was started with: not one made by hand, nor one on another base
+        recorded = record.get("checkBase")
+        if recorded is None or (base is not None and recorded != base):
+            return refuse(f"self-mutation: the run to continue was not started by this check"
+                          f"{f' with --base {base}' if base else ''} (its record names base {recorded or 'none'});"
+                          " run it without --resume")
+        base = recorded
+        env = {**env, "SELF_MUTATION_CHECK_BASE": base}
+        status = run(["scripts/self-mutation.sh", "--resume"], env)
+        # The run on the fallback file (its record has the note) is judged as it is; the run on what changed goes on
+        # to the fallback file as a new run would, when it found no mutant
+        if record.get("note") or status != 0 or not nothing_to_mutate():
+            return result(status)
+    else:
+        base = base or "origin/main"
+        if subprocess.run(["git", "-C", REPO, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"],
+                          capture_output=True).returncode != 0:
+            return refuse(f"self-mutation: no commit {base} to compare with (--base)")
+        # --since also takes uncommitted changes: refuse only when there are none in Sources/ either
+        uncommitted = subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--", "Sources"], capture_output=True,
+                                     text=True).stdout.strip()
+        if not uncommitted and subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", "HEAD", base]).returncode == 0:
+            return refuse(f"self-mutation: {base} already contains HEAD, so nothing changed since it; before a release,"
+                          " give the previous release's tag (--base, or base of checks.yml)")
+        # self-mutation.sh removes the reports of an earlier run once it holds the lock of the directory
+        env = {**env, "SELF_MUTATION_CHECK_BASE": base}
+        status = run(["scripts/self-mutation.sh", "--since", base], env)
+        if status != 0 or not nothing_to_mutate():
+            return result(status)
     note = (f"self-mutation: no mutant in what changed since {base}; ran on {SELF_MUTATION_FALLBACK} instead, which"
             " only shows that the tool runs on its source")
     first = log + ".since"
     os.replace(log, first)
-    remove_reports()
-    status = run_logged("self-mutation", ["scripts/self-mutation.sh", SELF_MUTATION_FALLBACK], env, log)
-    with open(log, "a") as f, open(first) as before:
-        f.write(f"\n{note}\n== the run with --since {base}:\n{before.read()}")
+    status = run(["scripts/self-mutation.sh", SELF_MUTATION_FALLBACK], {**env, "SELF_MUTATION_NOTE": note})
+    with open(log, "a") as f, open(first) as since_log:
+        f.write(f"\n{note}\n== the run with --since {base}:\n{since_log.read()}")
     os.remove(first)
     if status == 0 and not mutants_in_report():
         keep_self_mutation_reports()
         return 1, f"self-mutation: no mutant in {SELF_MUTATION_FALLBACK} either"
-    return result(status, note)
+    return result(status)
 
 
 # A job of .github/workflows/checks.yml stops after JOB_TIMEOUT_MINUTES; the checkout, Xcode, XcodeGen, the build of
@@ -318,11 +437,23 @@ def last_result_line(log):
     return lines[-1].strip()[:200] if lines else ""
 
 
-def run_logged(name, command, env, log):
+def run_logged(name, command, env, log, wait_when_interrupted=False):
+    """The exit status of `command`, its output in `log`. With `wait_when_interrupted`, the first Ctrl-C does not kill
+    it: it got the signal too and is waited for until it has stopped on its own (self-mutation.sh records how its run
+    ended, so that --resume can continue it); a second Ctrl-C stops waiting. KeyboardInterrupt is raised again after."""
     with open(log, "w") as f:
         f.write(f"$ {' '.join(shlex.quote(c) for c in command)}\n")
         f.flush()
-        return subprocess.run(command, cwd=REPO, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
+        if not wait_when_interrupted:
+            return subprocess.run(command, cwd=REPO, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
+        process = subprocess.Popen(command, cwd=REPO, env=env, stdout=f, stderr=subprocess.STDOUT)
+        try:
+            return process.wait()
+        except KeyboardInterrupt:
+            print(f"run-checks: waiting for {name} to stop and record how its run ended; Ctrl-C again to stop"
+                  " waiting", file=sys.stderr, flush=True)
+            process.wait()
+            raise
 
 
 def muter_status(name, status):
@@ -499,7 +630,12 @@ echo "init on the fixture app: passed"
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--udid")
-    parser.add_argument("--base", default="origin/main", help="what self-mutation compares with (default origin/main)")
+    parser.add_argument("--base", help="what self-mutation compares with (default origin/main; with --resume, the base"
+                                       " that the run to continue was started with)")
+    parser.add_argument("--resume", action="store_true",
+                        help="self-mutation: continue the run that was cut short (the selection it recorded)")
+    parser.add_argument("--judge-self-mutation", nargs="?", const="", metavar="DIR",
+                        help="judge the self-mutation run in DIR (default .build/self-mutation) as the check does")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--plan", metavar="JOBS", help="a number of jobs, or auto")
     parser.add_argument("--minutes", action="append", default=[], metavar="CHECK=N",
@@ -509,6 +645,10 @@ def main():
     if args.list:
         print(" ".join(CHECKS))
         return 0
+    if args.judge_self_mutation is not None:
+        status, line = judge_self_mutation(os.path.abspath(args.judge_self_mutation) if args.judge_self_mutation else None)
+        print(line)
+        return status
     names = []
     for word in args.checks:
         names += word.replace(",", " ").split()
@@ -527,6 +667,9 @@ def main():
             print(f"run-checks: --minutes takes <check>=<minutes>, not {item}", file=sys.stderr)
             return 64
         minutes[name] = int(value)
+    if args.resume and "self-mutation" not in names:
+        print("run-checks: --resume continues self-mutation; give self-mutation among the checks", file=sys.stderr)
+        return 64
     if args.plan is not None:
         if args.plan != "auto" and not (args.plan.isdigit() and int(args.plan) >= 1):
             print(f"run-checks: --plan takes a number of jobs or auto, not {args.plan}", file=sys.stderr)
@@ -547,10 +690,16 @@ def main():
                 os.remove(old)
     os.makedirs(REPORTS, exist_ok=True)
     env = dict(os.environ)
+    if "self-mutation" in names and self_mutation_in_use():
+        print(f"run-checks: another self-mutation run uses {SELF_MUTATION_OUT}; wait for it to end or stop it",
+              file=sys.stderr)
+        return 1
     print("run-checks: building the tool", flush=True)
     subprocess.run(["swift", "build", "--product", "xcmutate"], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
     binary = os.path.join(OUT, "xcmutate")
-    shutil.copy2(os.path.join(REPO, ".build", "debug", "xcmutate"), binary)
+    # A new file renamed into place: a run left going (a second Ctrl-C) keeps executing the old one
+    shutil.copy2(os.path.join(REPO, ".build", "debug", "xcmutate"), binary + ".new")
+    os.replace(binary + ".new", binary)
     env["XCMUTATE_BIN"] = binary
     if any(CHECKS[n][0].get("xcodegen") for n in names):
         env["XCODEGEN"] = env.get("XCODEGEN") or shutil.which("xcodegen") or "/opt/homebrew/bin/xcodegen"
@@ -578,6 +727,7 @@ def main():
             f.write("\n".join(header) + "\n")
     results = []
     ran = set()   # checks whose reports this invocation wrote
+    stopped = False   # Ctrl-C (or a CI job's SIGINT) during self-mutation: its row is written, then the rest stops
     try:
         for name in names:
             spec = CHECKS[name][0]
@@ -589,9 +739,13 @@ def main():
             elif name == "init-fixture":
                 status = init_fixture(udid, env, log)
             elif name == "self-mutation":
-                status, judged = run_self_mutation(args.base, {**env, **spec.get("env", {})}, log)
+                try:
+                    status, judged = run_self_mutation(args.base, {**env, **spec.get("env", {})}, log, args.resume)
+                except KeyboardInterrupt:
+                    keep_self_mutation_reports()
+                    status, judged, stopped = 130, judge_self_mutation()[1], True
             else:
-                command = [c.format(udid=udid, base=args.base) for c in spec["command"]]
+                command = [c.format(udid=udid, base=args.base or "origin/main") for c in spec["command"]]
                 status = run_logged(name, command, {**env, **spec.get("env", {})}, log)
             minutes = (time.time() - start) / 60
             line = last_result_line(log)
@@ -607,6 +761,8 @@ def main():
                     f.write(row(name, status, minutes, line) + "\n")
             print(f"run-checks: {name}: {'passed' if status == 0 else f'FAILED (exit {status})'}, "
                   f"{minutes:.0f} min: {line}", flush=True)
+            if stopped:
+                raise KeyboardInterrupt
     finally:
         if created:
             subprocess.run([os.path.join(REPO, "scripts", "temp-simulator.sh"), "put", udid])

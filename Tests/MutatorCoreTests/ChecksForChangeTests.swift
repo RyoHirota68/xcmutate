@@ -54,6 +54,7 @@ import Testing
         (["scripts/verify-generated-programs.sh"], "generated-programs"),
         (["scripts/fuzz/corpus_check.py"], "public-corpus"),
         (["scripts/self-mutation.sh"], "self-mutation"),
+        (["scripts/self-mutation-record.py"], "self-mutation"),
         (["Fixtures/muter/README.md"], "muter muter-shared compare-reports"),
         (["scripts/verify-muter-fixtures.sh"], "muter muter-shared compare-reports"),
         (["Fixtures/SampleApp/expected.json"], "fixture fixture-one-process compare-reports"),
