@@ -8,7 +8,8 @@
 #    Testing test (Crash), a loop that never ends (Timeout, and no test process left running afterwards), a mutant that
 #    does not compile (CompileError, removed by one rebuild), assertions that fail (Killed, with the assertion's
 #    message), survivors, and a library that ends the test process with exit(1) and no failed test (RunnerError,
-#    whose detail names swift test and says what the process printed last).
+#    whose detail names swift test and the Swift Testing test that did not end, and says what the process printed
+#    last).
 # 2b. On macOS, where XCTest's lines give the results: a test that prints a line like XCTest's own makes the run of a
 #    mutant unreadable (RunnerError, not Killed); tests that print such lines without mutants make the run without
 #    mutants and all later runs use --parallel; so do tests that pass only with a process of their own.
@@ -187,7 +188,7 @@ check test "$(status 8 compound-assignment)" = Timeout
 CHECK="String + String turned into -: CompileError, with the compiler's message, and one rebuild"
 compile_status="$(status 13 arithmetic)"
 check bash -c "[ '$compile_status' = CompileError ] && /usr/bin/python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d[\"durations\"][\"buildCount\"] == 2 and any(\"cannot be applied to two\" in (r.get(\"detail\") or \"\") for r in d[\"results\"]) else 1)' '$OUT/kinds.json'"
-CHECK="a library that ends the test process with exit(1): RunnerError, naming swift test and what it printed last (condition-negation of validated)"
+CHECK="a library that ends the test process with exit(1): RunnerError, naming swift test, the Swift Testing test that did not end and what it printed last (condition-negation of validated)"
 check /usr/bin/python3 - "$OUT/kinds.json" <<'PY'
 import json, sys
 r = [x for x in json.load(open(sys.argv[1]))["results"]
@@ -195,7 +196,8 @@ r = [x for x in json.load(open(sys.argv[1]))["results"]
 d = (r[0].get("detail") or "") if r else ""
 print("    " + (r[0]["status"] if r else "none") + ": " + d[:300])
 sys.exit(0 if r and r[0]["status"] == "RunnerError"
-         and d.startswith("swift test exited with status 1 and no test failures were recorded")
+         and d.startswith("swift test exited with status 1 and no test failures were recorded; the Swift Testing process ended during ")
+         and "validNameIsKept()" in d.split("; it printed last")[0]
          and "it printed last: \"Invalid name 'name': it must not start with a dash\";" in d and "/logs/mutant-" in d else 1)
 PY
 CHECK="a failing XCTest assertion: Killed, with its message (boundary of countUp)"
@@ -206,7 +208,7 @@ fi
 if [[ -n "${LINUX:-}" ]]; then
   CHECK="the cases with swift test: Killed 3, Crash 3, Timeout 1, CompileError 1, RunnerError 1 (the exit(1) case) (as on macOS)"
   before="$failures"
-  check bash -c "grep -q '\"Crash\" : 3' '$OUT/kinds.json' && grep -q '\"Killed\" : 3' '$OUT/kinds.json' && grep -q '\"Timeout\" : 1' '$OUT/kinds.json' && grep -q '\"CompileError\" : 1' '$OUT/kinds.json' && grep -q '\"RunnerError\" : 1' '$OUT/kinds.json' && grep -q 'swift test exited with status 1 and no test failures were recorded; it printed last' '$OUT/kinds.json'"
+  check bash -c "grep -q '\"Crash\" : 3' '$OUT/kinds.json' && grep -q '\"Killed\" : 3' '$OUT/kinds.json' && grep -q '\"Timeout\" : 1' '$OUT/kinds.json' && grep -q '\"CompileError\" : 1' '$OUT/kinds.json' && grep -q '\"RunnerError\" : 1' '$OUT/kinds.json' && grep -q 'swift test exited with status 1 and no test failures were recorded; the Swift Testing process ended during [^;]*validNameIsKept()[^;]*; it printed last' '$OUT/kinds.json'"
   echo "    $(tr -d '\n ' <"$OUT/kinds.json" | grep -o '"counts":{[^}]*}')"
   grep -o '"detail" : "[^"]*exited with status[^"]*' "$OUT/kinds.json" | sed 's/^/    /' | cut -c1-300
   # A failure seen once in many runs (issue #161): the end of the log of each run of a mutant without a verdict, in

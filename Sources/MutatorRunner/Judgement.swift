@@ -64,15 +64,29 @@ public enum Judgement {
         var result = classify(exitStatus: o.exitStatus, timedOut: o.timedOut, summary: o.summary, activated: o.activated,
                               timeout: o.timeoutSeconds, runnerErrorPattern: o.runnerErrorPattern, baseline: baseline,
                               driver: o.driver ?? "xcodebuild")
-        // A nonzero exit without a failed test: what the run printed last and where its log is, which say more than
-        // the status (a library that calls exit(1) inside the test process, for example). They do not make a verdict
+        // A nonzero exit without a failed test: the Swift Testing tests that were running when its process ended, what
+        // the run printed last and where its log is, which say more than the status (a library that calls exit(1)
+        // inside the test process, for example). They do not make a verdict: a test that calls exit and a stack
+        // overflow on Linux both end Swift Testing's process with status 1 and no line about a signal
         if result.status == .runnerError, o.runnerErrorPattern == nil, !o.timedOut, o.exitStatus != 0, o.summary.map({ $0.failedTests == 0 }) ?? true {
+            if let open = o.unfinishedSwiftTesting, !open.isEmpty {
+                // Swift Testing runs its tests side by side and the order does not say which one ended the process: all
+                // of them, up to a number that keeps the detail short
+                let named = open.count <= 10 ? Self.list(open) : open.prefix(10).joined(separator: ", ") + " and \(open.count - 10) more"
+                result.detail = (result.detail ?? "")
+                    + "; the Swift Testing process ended during \(named), without SwiftPM's line about a signal (as after exit() in the tested code, or a stack overflow on Linux)"
+            }
             if let last = o.lastOutput { result.detail = (result.detail ?? "") + "; it printed last: \"\(last)\"" }
             if let log = o.logPath { result.detail = (result.detail ?? "") + "; log: \(log)" }
         }
         // Which limit stopped the run, when it was not the limit of the whole run
         if result.status == .timeout, let note = o.limitNote { result.detail = note }
         return result
+    }
+
+    /// `a`, `a and b`, `a, b and c`.
+    static func list(_ items: [String]) -> String {
+        items.count <= 1 ? items.joined() : items.dropLast().joined(separator: ", ") + " and " + items[items.count - 1]
     }
 
     /// Whether a name taken from a log is the identifier of a test, `Suite/method()`.
