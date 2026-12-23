@@ -159,8 +159,8 @@ public enum Instrumenter {
     ///   "ambiguous implicit access level for import of 'Foundation'". So the C functions used for reading the environment variable,
     ///   appending to the file and locking (`getenv` `fopen` `fputs` `fflush` `open` `write`, `os_unfair_lock_*` on Apple platforms or
     ///   `pthread_mutex_*` on Linux, and a few more) are called without their headers (arguments and return values are only
-    ///   pointers and integers): on Apple platforms through C function pointers that `dlsym` (the one function declared with
-    ///   `@_silgen_name` there) looks up, on Linux declared with `@_silgen_name` (`#if canImport(Darwin)` chooses)
+    ///   pointers and integers): on Apple platforms through C function pointers that `dlsym` looks up in libSystem (`dlopen` and
+    ///   `dlsym` are the functions declared with `@_silgen_name` there), on Linux declared with `@_silgen_name` (`#if canImport(Darwin)` chooses)
     /// - Recording (only when `XCMUTATE_TRACE` is set): the first time a switch is evaluated,
     ///   one line is appended: `R <ID>` (reached) or `A <ID>` (evaluated as active). Written only once per ID.
     ///   When not recording, the extra cost is a single nil check of a `static let` determined at startup
@@ -172,18 +172,25 @@ public enum Instrumenter {
         let p = helperTypeName
         let lines = [
             helperMarker,
-            // The C functions. On Apple platforms only `dlsym` is declared with `@_silgen_name`; the others are looked up
-            // with it once (RTLD_DEFAULT) and called through C function pointers. Swift 6.2 (Xcode 26.0 to 26.3) stops
+            // The C functions. On Apple platforms only `dlopen` and `dlsym` are declared with `@_silgen_name`; the others
+            // are looked up with them once and called through C function pointers. Swift 6.2 (Xcode 26.0 to 26.3) stops
             // when a module declares a C function with `@_silgen_name` under a Swift type and also uses it with its C
             // type: from the module's own code, from inlinable code of a module it imports, or from the compiled
-            // Foundation, os and Synchronization of the SDK, which use `os_unfair_lock_lock` (#205). `dlsym` is in none
-            // of the SDK's compiled modules and rarely used by apps. Linux keeps the declarations: its toolchains of
-            // 6.3 and later accept them. The lock is os_unfair_lock on Apple platforms and pthread_mutex on Linux, and
-            // the flag O_APPEND differs (glibc, musl)
+            // Foundation, os and Synchronization of the SDK, which use `os_unfair_lock_lock` (#205). `dlopen` and `dlsym`
+            // are in none of the SDK's compiled modules (Xcode 26.2 to 27.2), and with Xcode 26.2 a module that calls
+            // `dlsym` itself compiled. Linux keeps the declarations: its toolchains of 6.3 and later accept them. The
+            // lock is os_unfair_lock on Apple platforms and pthread_mutex on Linux, and the flag O_APPEND differs (glibc,
+            // musl)
             "#if canImport(Darwin)",
+            // Looked up in libSystem, not with RTLD_DEFAULT, which would take a function of the same name that the app
+            // exports (a wrapper of `write`, say); the declarations were bound to libSystem and never did. RTLD_NOLOAD | RTLD_LAZY;
+            // RTLD_DEFAULT only if libSystem cannot be found under its path. dyld's interposing (the sanitizers) still
+            // applies to what `dlsym` returns
+            "@_silgen_name(\"dlopen\") nonisolated fileprivate func \(p)Dlopen(_ path: UnsafePointer<CChar>?, _ mode: Int32) -> UnsafeMutableRawPointer?",
             "@_silgen_name(\"dlsym\") nonisolated fileprivate func \(p)Dlsym(_ handle: UnsafeMutableRawPointer?, _ symbol: UnsafePointer<CChar>) -> UnsafeMutableRawPointer?",
-            "nonisolated fileprivate func \(p)Symbol<T>(_ name: String, _ type: T.Type) -> T { unsafeBitCast(\(p)Dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)!, to: type) }",
+            "nonisolated fileprivate func \(p)Symbol<T>(_ name: String, _ type: T.Type) -> T { unsafeBitCast(\(p)Dlsym(\(p)C.library, name)!, to: type) }",
             "nonisolated fileprivate enum \(p)C {",
+            "    nonisolated(unsafe) static let library = \(p)Dlopen(\"/usr/lib/libSystem.B.dylib\", 0x11) ?? UnsafeMutableRawPointer(bitPattern: -2)",
             "    nonisolated(unsafe) static let getenv = \(p)Symbol(\"getenv\", (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?).self)",
             "    nonisolated(unsafe) static let fopen = \(p)Symbol(\"fopen\", (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> OpaquePointer?).self)",
             "    nonisolated(unsafe) static let fputs = \(p)Symbol(\"fputs\", (@convention(c) (UnsafePointer<CChar>, OpaquePointer) -> Int32).self)",

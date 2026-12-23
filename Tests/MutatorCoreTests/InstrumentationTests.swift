@@ -203,10 +203,12 @@ struct PortableHelperTests {
         let end = try? #require(helper.range(of: "#endif"))
         guard let darwin, let other, let end else { return }
         let apple = String(helper[darwin.upperBound..<other.lowerBound]), linux = String(helper[other.upperBound..<end.lowerBound])
-        // Apple platforms: `dlsym` is the one function declared with `@_silgen_name`; Swift 6.2 stops when a module also
-        // uses a function so declared with its C type, as Foundation does with `os_unfair_lock_lock` (#205)
+        // Apple platforms: `dlopen` and `dlsym` are the functions declared with `@_silgen_name`; Swift 6.2 stops when a
+        // module also uses a function so declared with its C type, as Foundation does with `os_unfair_lock_lock` (#205)
         let declared = apple.components(separatedBy: "@_silgen_name(").dropFirst().map { $0.prefix { $0 != ")" } }
-        #expect(declared == ["\"dlsym\""])
+        #expect(declared == ["\"dlopen\"", "\"dlsym\""])
+        // in libSystem, not with RTLD_DEFAULT, which finds a function of the same name in the app first
+        #expect(apple.contains("Dlopen(\"/usr/lib/libSystem.B.dylib\", 0x11)"))
         #expect(apple.contains("Symbol(\"os_unfair_lock_lock\"") && apple.contains("Symbol(\"os_unfair_lock_unlock\"") && apple.contains("{ 8 }"))
         #expect(linux.contains("@_silgen_name(\"pthread_mutex_lock\")") && linux.contains("@_silgen_name(\"pthread_mutex_unlock\")") && linux.contains("{ 1024 }"))
         // Every C function the helper calls is there for both
