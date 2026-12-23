@@ -433,7 +433,7 @@ struct UnfoldableSequenceFinder {
 ///
 /// The marker must start the comment (or a line of a block comment); quoted inside a sentence or in backticks it is
 /// not a directive, and neither is `xcmutate: <text>` (the shape of the tool's output) unless `<text>` is a directive.
-/// A known directive elsewhere in a comment is warned about and disables nothing. Writing operator names (such as `boundary`; separated by spaces or commas) disables only those operators. With no names, all are disabled.
+/// A known directive elsewhere in a comment, not in backticks or quotation marks, is warned about and disables nothing. Writing operator names (such as `boundary`; separated by spaces or commas) disables only those operators. With no names, all are disabled.
 /// A ` -- reason` may follow the names. An unknown name is not ignored but reported as a warning, and that directive disables nothing
 /// (so that a typo does not silently disable an unintended range).
 public struct DisableComments: Sendable {
@@ -559,7 +559,8 @@ public struct DisableComments: Sendable {
         var searchStart = line.startIndex
         while let range = line[searchStart...].firstRange(of: marker) {
             searchStart = range.upperBound
-            let kind = String(line[range.upperBound...].prefix { !$0.isWhitespace && $0 != "," && $0 != "*" })
+            let rest = line[range.upperBound...].drop { $0.isWhitespace }
+            let kind = String(rest.prefix { !$0.isWhitespace && $0 != "," && $0 != "*" })
             guard kinds.contains(kind), !isQuoted(trimmedEnd(line[..<range.lowerBound])) else { continue }
             warnings.append(GenerationWarning(line: lineNumber, message: "`\(marker)\(kind)` does not start the comment, so it disables nothing (start a comment with it, as in `// \(marker)\(kind)`, or quote it in backticks)"))
             return
@@ -579,11 +580,14 @@ public struct DisableComments: Sendable {
         return stars > 0 && text.dropLast(stars).hasSuffix("/")
     }
 
-    /// Whether the text before the marker ends in a backtick or a quotation mark, before an opener or not.
+    /// Whether the text before the marker ends in a backtick or a quotation mark, before an opener or not. Before an
+    /// opener, only a quote inside an earlier comment counts: in `"a > b"// xcmutate:disable-line` the quotation mark
+    /// ends the code's string literal, and the directive is real.
     private static func isQuoted(_ before: Substring) -> Bool {
-        let opener = endsWithOpener(before) ? before.reversed().prefix { $0 == "/" || $0 == "*" }.count : 0
-        guard let last = before.dropLast(opener).last else { return false }
-        return last == "`" || last == "\""
+        guard endsWithOpener(before) else { return before.last == "`" || before.last == "\"" }
+        let head = before.dropLast(before.reversed().prefix { $0 == "/" || $0 == "*" }.count)
+        guard let last = head.last, last == "`" || last == "\"" else { return false }
+        return head.contains("//") || head.contains("/*")
     }
 
     public func isDisabled(line: Int, operator op: MutationOperator) -> Bool {
