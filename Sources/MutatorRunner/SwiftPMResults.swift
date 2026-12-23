@@ -35,6 +35,28 @@ enum SwiftPMResults {
             let suite = classname.split(separator: ".").last.map(String.init) ?? classname
             return "\(suite)/\(name)\(name.hasSuffix(")") ? "" : "()")"
         }
+
+        /// The test target (module): the first part of `classname` (`Module.Suite`, or `Module` for a Swift Testing
+        /// function outside a suite).
+        var module: String { classname.split(separator: ".").first.map(String.init) ?? classname }
+    }
+
+    /// The modules of the tests in a result file of Swift Testing that is complete (empty when it is missing or cut off).
+    static func modulesOfCompleteFile(_ file: URL) -> Set<String> {
+        guard let data = FileManager.default.contents(atPath: file.path),
+              String(decoding: data, as: UTF8.self).contains("</testsuites>") else { return [] }
+        return Set((cases(data) ?? []).map(\.module))
+    }
+
+    /// The target of the Swift Testing process that SwiftPM's line names by its result file (Swift 6.4 on Linux):
+    /// `… --xunit-output /tmp/swiftpm-test-output-.X/xunit-1-ATests.xml --testing-library swift-testing' exited …`.
+    static func swiftTestingTarget(ofCrashLine line: Substring) -> String? {
+        guard let open = line.range(of: "error: Process '"), let close = line[open.upperBound...].range(of: "' ") else { return nil }
+        let words = line[open.upperBound..<close.lowerBound].split(separator: " ")
+        guard let flag = words.firstIndex(of: "--xunit-output"), flag + 1 < words.count else { return nil }
+        let file = words[flag + 1].split(separator: "/").last ?? ""
+        guard let match = file.wholeMatch(of: #/xunit-\d+-(.+)\.xml/#) else { return nil }
+        return String(match.1)
     }
 
     /// The test cases of an xUnit file (nil if it cannot be read).
@@ -439,13 +461,24 @@ enum SwiftPMResults {
     /// Testing's process (`--testing-library swift-testing`), whose result file is then cut off. With `-v` SwiftPM
     /// prints what every test process wrote, also one that passed: a line like it about another process, about a test
     /// that passed, or about Swift Testing's process whose result file is complete, is one that a test printed.
-    static func withoutCrashLinesOfPassedTests(_ log: String, cases: [Case], testing: URL) -> String {
+    ///
+    /// Swift 6.4 on Linux runs the Swift Testing tests of each test target in a process of its own, which writes
+    /// `xunit-<n>-<Target>.xml`, and SwiftPM's line about it names that file. When one of them dies, the result file
+    /// that SwiftPM makes from theirs is complete and holds the tests of the other targets only. Such a line is SwiftPM's
+    /// when the target is one of `testingModules` (its Swift Testing tests ran in a run without mutants and this run
+    /// selects them) and the result file holds none of its tests: a target whose process ran to its end is in the file.
+    static func withoutCrashLinesOfPassedTests(_ log: String, cases: [Case], testing: URL, testingModules: Set<String> = []) -> String {
         let failed = Set(cases.filter { $0.failure != nil }.map(\.identifier))
-        let testingComplete = FileManager.default.contents(atPath: testing.path)
-            .map { String(decoding: $0, as: UTF8.self).contains("</testsuites>") } ?? false
+        let testingData = FileManager.default.contents(atPath: testing.path)
+        let testingComplete = testingData.map { String(decoding: $0, as: UTF8.self).contains("</testsuites>") } ?? false
+        let modulesInFile = Set((testingData.flatMap(Self.cases) ?? []).map(\.module))
         return log.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
             guard line.contains("error: Process '"), line.contains("signal") else { return true }
-            if line.contains("--testing-library swift-testing") { return !testingComplete }
+            if line.contains("--testing-library swift-testing") {
+                guard testingComplete else { return true }
+                guard let target = swiftTestingTarget(ofCrashLine: line) else { return false }
+                return testingModules.contains(target) && !modulesInFile.contains(target)
+            }
             let named = crashes(inLog: String(line)).xctests
             return !named.isEmpty && named.allSatisfy(failed.contains)
         }.joined(separator: "\n")
@@ -520,12 +553,16 @@ enum SwiftPMResults {
     /// middle (`exit(1)`): neither a pass nor a failure. Then, for a run that would pass, every
     /// XCTest test process must have run to its end ([parallelEnds]): a test whose process ended in the middle with
     /// status 0 (`exit(0)`) is in the result file as passed.
-    static func parallelSummary(xctest xctestFile: URL, testing: URL, log: String, record: String? = nil) -> (summary: TestSummary?, noEvidence: (reason: String, printed: String?)?) {
+    ///
+    /// `testingModules`: the test targets whose Swift Testing tests this run selects and that ran in a run without
+    /// mutants ([withoutCrashLinesOfPassedTests]).
+    static func parallelSummary(xctest xctestFile: URL, testing: URL, log: String, record: String? = nil,
+                                testingModules: Set<String> = []) -> (summary: TestSummary?, noEvidence: (reason: String, printed: String?)?) {
         guard var cases = FileManager.default.contents(atPath: xctestFile.path).flatMap(cases) else {
             return (summary(xctest: xctestFile, testing: testing, log: log), nil)
         }
         // SwiftPM's lines about a process that died, not a line like them that a test printed
-        let crashLog = withoutCrashLinesOfPassedTests(log, cases: cases, testing: testing)
+        let crashLog = withoutCrashLinesOfPassedTests(log, cases: cases, testing: testing, testingModules: testingModules)
         let crashed = crashes(inLog: crashLog).xctests
         let ends = parallelEnds(log: log, record: record, tests: cases.count)
         // A failure in the result file is evidence when its process wrote one ([ParallelEnds.failedInOutput]). When
