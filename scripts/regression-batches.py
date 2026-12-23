@@ -15,8 +15,9 @@ goes to .build/regression/<fixture>.out, beside its reports and logs. It exits w
 script; REGRESSION_VERIFY names another command to run instead of it (the tests use that).
 
 `check` reads the plan and the result files of all batches and fails unless every planned fixture has exactly one
-result and it passed, no result is for a fixture outside the plan, and a plan without `--only` names every fixture of
-the tree. It prints a line per fixture and, with GITHUB_STEP_SUMMARY set, a table there.
+result and it passed, no result is for a fixture outside the plan, and the plan names every fixture of the tree; a
+plan of `--only` therefore never passes (its batch's job says whether the fixture passed). It prints a line per
+fixture and, with GITHUB_STEP_SUMMARY set, a table there.
 """
 import argparse
 import json
@@ -114,9 +115,26 @@ def command_plan(args):
     return 0
 
 
-def last_line(text):
-    lines = [l for l in text.splitlines() if l.strip()]
-    return lines[-1].strip() if lines else ""
+def run_one(verify, name, out):
+    """Runs the check of one fixture, its output to stdout and to the file `out` as it comes (a batch that is stopped
+    keeps what came before): its exit status and last line that is not empty. A check that cannot be started, or
+    whose output cannot be read, fails with a status of 127 and the reason as its line."""
+    last = ""
+    try:
+        # Line by line, and bytes that are not UTF-8 replaced, so that no output stops the batch
+        with open(out, "w", buffering=1, errors="replace") as log, \
+                subprocess.Popen([verify, name], cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, errors="replace", bufsize=1) as proc:
+            for line in proc.stdout:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                log.write(line)
+                if line.strip():
+                    last = line.strip()
+            return proc.wait(), last
+    except (OSError, ValueError) as e:
+        print(f"{name}: {e}", flush=True)
+        return 127, f"not run: {e}"
 
 
 def command_run(args):
@@ -139,19 +157,11 @@ def command_run(args):
             raise SystemExit(f"{name}: not a fixture's name")
         print(f"::group::{name}", flush=True)
         start = time.time()
-        with open(os.path.join(out_dir, f"{name}.out"), "w") as log:
-            proc = subprocess.Popen([verify, name], cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True)
-            text = []
-            for line in proc.stdout:
-                sys.stdout.write(line)
-                log.write(line)
-                text.append(line)
-            status = proc.wait()
+        status, last = run_one(verify, name, os.path.join(out_dir, f"{name}.out"))
         minutes = (time.time() - start) / 60
         print("::endgroup::", flush=True)
         results.append({"fixture": name, "status": "passed" if status == 0 else "failed", "exit": status,
-                        "minutes": round(minutes, 1), "line": last_line("".join(text))})
+                        "minutes": round(minutes, 1), "line": last})
         write()
         print(f"{name}: {'passed' if status == 0 else f'FAILED (exit {status})'}, {minutes:.1f} min", flush=True)
     failed = [r["fixture"] for r in results if r["status"] != "passed"]
@@ -218,10 +228,13 @@ def command_check(args):
                 f.write(f"\nOnly `{doc['only']}`: a run to look into one fixture, not the check of all of them.\n")
     total = len(fixtures(args.root))
     covered = len([1 for _, s, _ in rows if s == "passed"])
-    if doc.get("only"):
-        print(f"only {doc['only']}: a run to look into one fixture, not the check of all {total}")
     if problems:
         print("not passed: " + "; ".join(problems))
+        return 1
+    if doc.get("only"):
+        # Its own job says whether the fixture passed; this job, which merges and releases wait for, must not pass
+        print(f"only {doc['only']} passed: a run to look into one fixture, not the check of all {total}, which this "
+              "job does not pass")
         return 1
     print(f"all {covered} planned fixture(s) passed ({covered} of {total} in the tree)")
     return 0

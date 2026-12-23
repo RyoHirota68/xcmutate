@@ -119,6 +119,27 @@ import Testing
         }
     }
 
+    /// Output that is not UTF-8, or a check that cannot be started, fails that fixture only.
+    @Test func goesOnAfterOutputThatIsNotUTF8OrACheckThatCannotStart() throws {
+        try withTemporaryDirectory { directory in
+            let fake = directory.appendingPathComponent("verify.sh")
+            try "#!/bin/sh\nprintf 'caf\\351 \\377\\n'\n[ \"$1\" = Bad ] && exit 3\necho done\n".write(to: fake, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+            let logs = directory.appendingPathComponent("logs"), file = directory.appendingPathComponent("results.json")
+            let result = try Self.run(["run", "--results", file.path, "--logs", logs.path, "Bad", "Good"],
+                                      environment: ["REGRESSION_VERIFY": fake.path])
+            #expect(result.status == 1, "\(result.output)")
+            #expect(try Self.results(file).map { $0["status"] as? String } == ["failed", "passed"])
+
+            let missing = try Self.run(["run", "--results", file.path, "--logs", logs.path, "A", "B"],
+                                       environment: ["REGRESSION_VERIFY": directory.appendingPathComponent("none").path])
+            #expect(missing.status == 1, "\(missing.output)")
+            let rows = try Self.results(file)
+            #expect(rows.map { $0["exit"] as? Int } == [127, 127])
+            #expect((rows.first?["line"] as? String)?.hasPrefix("not run: ") == true)
+        }
+    }
+
     /// The plan of the fixtures A, B and C in two batches, and the results of the batches as given.
     static func check(_ batchResults: [[(String, String)]], only: String = "", tree: [String] = ["A", "B", "C"],
                       batches: [String] = ["A C", "B"], in directory: URL) throws -> (status: Int32, output: String) {
@@ -211,12 +232,17 @@ import Testing
         }
     }
 
-    @Test func passesARunOfOneFixtureAsSuch() throws {
+    /// A merge or a release waits for the job `regressions`: a run of one fixture must not pass it.
+    @Test func neverPassesARunOfOneFixture() throws {
         try withTemporaryDirectory { directory in
-            let result = try Self.check([[("B", "passed")]], only: "B", batches: ["B"], in: directory)
-            #expect(result.status == 0, "\(result.output)")
-            #expect(result.output.contains("only B: a run to look into one fixture, not the check of all 3"), "\(result.output)")
-            #expect(result.output.contains("(1 of 3 in the tree)"), "\(result.output)")
+            let passed = try Self.check([[("B", "passed")]], only: "B", batches: ["B"], in: directory)
+            #expect(passed.status == 1, "\(passed.output)")
+            #expect(passed.output.contains("B: passed"), "\(passed.output)")
+            #expect(passed.output.contains("only B passed: a run to look into one fixture, not the check of all 3"),
+                    "\(passed.output)")
+
+            let failed = try Self.check([[("B", "failed")]], only: "B", batches: ["B"], in: directory)
+            #expect(failed.status == 1 && failed.output.contains("B: FAILED"), "\(failed.output)")
         }
     }
 }
