@@ -221,8 +221,10 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
     /// The members of what a type alias inside a type stands for (`enum Traits { typealias Both = P & Q }`): a clause
     /// may name it (`Traits.Both`), but a name of another module may be the same as its own.
     static let nestedAliasMembers = "*nested-alias-members*"
-    /// What each type, protocol and type alias of the project and of its tests is: `class`, `protocol` or `other`,
-    /// after `nested ` when it is declared inside another declaration.
+    /// What each type, protocol and type alias of the project and of its tests is: `class`, `protocol`, `other`,
+    /// `nested alias` or `qualified alias` (a type alias at the top level of a qualified name), after `nested ` when it
+    /// is declared inside another declaration, and all after `test ` on the test side. `extended` marks a name that an
+    /// extension of the code extends.
     static let typeKinds = "*type-kinds*"
 
     /// Protocols of the standard library and of Apple's frameworks that often come first in the inheritance clause of
@@ -233,6 +235,9 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
         "CustomStringConvertible", "CustomDebugStringConvertible", "Error", "LocalizedError", "ObservableObject",
         "CaseIterable", "RawRepresentable", "Sequence", "Collection", "IteratorProtocol",
     ]
+
+    /// Before the name of a type in an extension, as the owner of its methods and in the conformances it adds.
+    static let extensionPrefix = "extension:"
 
     /// Which types may inherit methods from a class that the project does not declare, built once for a file.
     struct InheritanceIndex {
@@ -248,6 +253,11 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
         /// as one, and not also as a type or a type alias inside another declaration, which a name of another module
         /// could be the same as (`enum Sync { enum Operation }` next to `class Job: Operation`)
         var projectClassesAndProtocols: Set<String> = []
+        /// The names whose own inheritance clause the tool may read: declared at the top level of the code, or only at
+        /// the top level of the tests and not extended by the code (`extension Timer: Schedulable` next to a stub
+        /// `class Timer` of the tests extends the type of another module), and in neither case also inside another
+        /// declaration
+        var ownClauseKnown: Set<String> = []
         /// The types that the code of the project declares (a stub of the tests may have the name of a type of another
         /// module)
         var declaredTypes: Set<String>
@@ -262,11 +272,17 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
             for (name, type) in pairs(ArgumentRemovalOperatorCollector.aliasMembers) { aliasMembers[name, default: []].insert(type) }
             for (name, type) in pairs(ArgumentRemovalOperatorCollector.nestedAliasMembers) { nestedAliasMembers[name, default: []].insert(type) }
             let kinds = pairs(typeKinds)
-            let nested = Set(kinds.filter { $0.1.hasPrefix("nested ") }.map(\.0))
+            let nested = Set(kinds.filter { $0.1.hasPrefix("nested ") || $0.1.hasPrefix("test nested ") }.map(\.0))
             projectClassesAndProtocols = Set(kinds.filter { $0.1 == "class" || $0.1 == "protocol" }.map(\.0))
                 .subtracting(nested).intersection(declaredTypes)
+            let codeTopLevel = Set(kinds.filter { ["class", "protocol", "other"].contains($0.1) }.map(\.0))
+            let testTopLevel = Set(kinds.filter { ["test class", "test protocol", "test other"].contains($0.1) }.map(\.0))
+            let extended = Set(kinds.filter { $0.1 == "extended" }.map(\.0))
+            ownClauseKnown = codeTopLevel.union(testTopLevel.subtracting(extended).subtracting(declaredTypes)).subtracting(nested)
             // A name given to more than one type by type aliases stands for an unknown one
             aliases = Dictionary(pairs(typeAliases)) { a, b in a == b ? a : "" }
+            // `typealias Base = Foundation.Operation`: not the project's `Operation`
+            for (name, kind) in kinds where kind == "qualified alias" { aliases[name] = "" }
         }
 
         /// Whether a type, or a type below it (a subclass, a protocol that refines it, a type that conforms to it,
@@ -276,7 +292,11 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
         mutating func mayInheritMethods(_ owner: String) -> Bool {
             if let answer = answers[owner] { return answer }
             var below: Set<String> = [owner]
-            var pending = [owner]
+            // An extension's methods are methods of the type it extends, and of the types below that type
+            if owner.hasPrefix(extensionPrefix), let last = owner.split(separator: ".").last.map(String.init) {
+                below.insert(String(last.dropFirst(last.hasPrefix(extensionPrefix) ? extensionPrefix.count : 0)))
+            }
+            var pending = Array(below)
             while let name = pending.popLast() {
                 var next = inheritors[name] ?? []
                 // `typealias Alias = Owner` or `= Owner & Other`: an inheritance clause may name the alias
@@ -302,11 +322,20 @@ final class ArgumentRemovalOperatorCollector: SyntaxVisitor {
                 pending += constraints[name] ?? []
                 // The type itself (also one of the tests) counts with its own inheritance clause; a name that another
                 // clause names, only when it is unambiguously a class or a protocol of the project
-                if let candidates = superclasses[name], name == type || projectClassesAndProtocols.contains(name) {
+                if name == type, name.hasPrefix(extensionPrefix) {
+                    // An extension (of a method's type, or that adds a conformance): the name it extends must be
+                    // unambiguous, `Outer.Inner` with `Outer` of the project, or a type of the project at the top level
+                    let path = name.dropFirst(extensionPrefix.count).split(separator: ".").map(String.init)
+                    guard let last = path.last, path.count == 1 ? ownClauseKnown.contains(last)
+                            : declaredTypes.contains(path[0]) && superclasses[last] != nil else { return true }
+                    pending += (superclasses[last] ?? []).filter { !$0.isEmpty }
+                    pending += constraints[last] ?? []
+                } else if let candidates = superclasses[name], name == type || projectClassesAndProtocols.contains(name) {
+                    // The type itself, declared with the method or with the conformance, counts with its own clause
                     pending += candidates.filter { !$0.isEmpty }
-                } else if declaredTypes.contains(name) && !knownProtocols.contains(name) {
-                    // A name of the project that is not a class at the top level: the clause may name a class of
-                    // another module of the same name
+                } else if superclasses[name] != nil && !knownProtocols.contains(name) {
+                    // A name of the project or of the tests that is not unambiguously one of its classes or protocols:
+                    // the clause, or an extension, may name a type of another module of the same name
                     return true
                 } else if let members = aliasMembers[name] {
                     pending += members
@@ -405,9 +434,7 @@ final class ParameterListFinder: SyntaxVisitor {
     static func owner(around node: Syntax) -> String? {
         var current = node.parent
         while let n = current {
-            if let extensionDecl = n.as(ExtensionDeclSyntax.self) {
-                return typeName(extensionDecl.extendedType) ?? ArgumentRemovalOperatorCollector.unknownType
-            }
+            if let extensionDecl = n.as(ExtensionDeclSyntax.self) { return extensionName(extensionDecl.extendedType) }
             if n.is(StructDeclSyntax.self) || n.is(ClassDeclSyntax.self) || n.is(EnumDeclSyntax.self) || n.is(ActorDeclSyntax.self)
                 || n.is(ProtocolDeclSyntax.self), let type = n.asProtocol(NamedDeclSyntax.self) {
                 return ArgumentRemovalOperatorCollector.name(type.name)
@@ -566,6 +593,29 @@ final class ParameterListFinder: SyntaxVisitor {
         return [typeName(type) ?? ArgumentRemovalOperatorCollector.unknownType]
     }
 
+    /// The name under which an extension is recorded: `extension:` and the type as written without generic arguments
+    /// (`extension:Outer.Inner`), or unknown.
+    static func extensionName(_ type: TypeSyntax) -> String {
+        var parts: [String] = []
+        var current: TypeSyntax? = type
+        while let t = current {
+            if let member = t.as(MemberTypeSyntax.self) {
+                parts.insert(ArgumentRemovalOperatorCollector.name(member.name), at: 0)
+                current = member.baseType
+            } else if let identifier = t.as(IdentifierTypeSyntax.self) {
+                parts.insert(ArgumentRemovalOperatorCollector.name(identifier.name), at: 0)
+                current = nil
+            } else if let name = typeName(t), parts.isEmpty {
+                // `[Int]`, `Int?`: a type of another module
+                parts = [name]
+                current = nil
+            } else {
+                return ArgumentRemovalOperatorCollector.unknownType
+            }
+        }
+        return ArgumentRemovalOperatorCollector.extensionPrefix + parts.joined(separator: ".")
+    }
+
     /// Whether a declaration is outside any other declaration (a type, an extension, a function).
     static func isTopLevel(_ node: Syntax) -> Bool {
         var current = node.parent
@@ -579,7 +629,7 @@ final class ParameterListFinder: SyntaxVisitor {
 
     private func recordKind(_ name: TokenSyntax, _ node: some SyntaxProtocol, _ kind: String) {
         addPair(ArgumentRemovalOperatorCollector.typeKinds, ArgumentRemovalOperatorCollector.name(name),
-                (Self.isTopLevel(Syntax(node)) ? "" : "nested ") + kind)
+                (inTests ? "test " : "") + (Self.isTopLevel(Syntax(node)) ? "" : "nested ") + kind)
     }
 
     private func addPair(_ key: String, _ name: String, _ type: String) {
@@ -638,8 +688,10 @@ final class ParameterListFinder: SyntaxVisitor {
         let name = ArgumentRemovalOperatorCollector.name(node.name)
         let members = Self.memberNames(node.initializer.value)
         if !isTopLevel {
-            addPair(ArgumentRemovalOperatorCollector.typeKinds, name, "nested alias")
+            addPair(ArgumentRemovalOperatorCollector.typeKinds, name, (inTests ? "test " : "") + "nested alias")
             for member in members { addPair(ArgumentRemovalOperatorCollector.nestedAliasMembers, name, member) }
+        } else if node.initializer.value.is(MemberTypeSyntax.self) {
+            addPair(ArgumentRemovalOperatorCollector.typeKinds, name, "qualified alias")
         } else if node.initializer.value.is(CompositionTypeSyntax.self) || node.initializer.value.is(AttributedTypeSyntax.self) {
             for member in Self.memberNames(node.initializer.value, qualifiedAsUnknown: true) {
                 addPair(ArgumentRemovalOperatorCollector.aliasMembers, name, member)
@@ -714,10 +766,10 @@ final class ParameterListFinder: SyntaxVisitor {
             let marker = DeclaredParameter(label: ArgumentRemovalOperatorCollector.inheritedMarker, defaultValue: nil)
             lists[name, default: []].insert([marker] + Self.inherited(clause))
         }
-        if let name = Self.typeName(node.extendedType) {
-            recordConformances(name, node.inheritanceClause)
-            recordSelfConstraints(name, node.genericWhereClause)
-        }
+        let name = Self.extensionName(node.extendedType)
+        recordConformances(name, node.inheritanceClause)
+        recordSelfConstraints(name, node.genericWhereClause)
+        if !inTests, let extended = Self.typeName(node.extendedType) { addPair(ArgumentRemovalOperatorCollector.typeKinds, extended, "extended") }
         return .visitChildren
     }
 

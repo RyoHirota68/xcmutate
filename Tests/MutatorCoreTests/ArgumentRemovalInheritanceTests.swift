@@ -219,6 +219,46 @@ struct ArgumentRemovalInheritanceTests {
         #expect(changes(kept) == ["tall: true | l.grow()"])
     }
 
+    @Test func extensionsAndAliasesOfANameThatMayBeOfAnotherModule() {
+        let source = """
+        enum Mocks { final class Timer {} }
+        protocol Schedulable {}
+        extension Schedulable { func duplicate(deep: Bool = false) {} }
+        extension Timer: Schedulable {}
+        class Operation {}
+        typealias Base = Foundation.Operation
+        final class Job: Base { func halt(force: Bool = false) {} }
+        extension Foundation.Operation { func pause(soft: Bool = false) {} }
+        func f(_ timer: Timer, _ job: Job, _ op: Foundation.Operation) {
+            timer.duplicate(deep: true)
+            job.halt(force: true)
+            op.pause(soft: true)
+        }
+
+        """
+        #expect(changes(source).isEmpty)
+        // A stub of the tests with the name of the type that the code extends
+        let code = "protocol Schedulable {}\nextension Schedulable { func duplicate(deep: Bool = false) {} }\nextension Timer: Schedulable {}\nfunc f(_ t: Timer) { t.duplicate(deep: true) }\n"
+        let stub = ProjectDeclarations.scan(sources: ["class Timer {}\n"], parameterLists: true, testSources: [0])
+        var withStub = options
+        stub.apply(to: &withStub)
+        #expect(generate(code, options: withStub).mutants.isEmpty)
+        // Types of the project, nested or not, and their extensions: the removals are made
+        let kept = """
+        enum Outer { struct Inner { func fill(full: Bool = false) {} } }
+        extension Outer.Inner { func drain(fast: Bool = false) {} }
+        struct Point {}
+        extension Point { func move(far: Bool = false) {} }
+        func f(_ inner: Outer.Inner, _ p: Point) {
+            inner.fill(full: true)
+            inner.drain(fast: true)
+            p.move(far: true)
+        }
+
+        """
+        #expect(changes(kept) == ["full: true | inner.fill()", "fast: true | inner.drain()", "far: true | p.move()"])
+    }
+
     /// The module of another package, with a class and a protocol of its own.
     private static let otherModule = """
     open class Base {
