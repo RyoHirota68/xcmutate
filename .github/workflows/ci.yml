@@ -46,6 +46,30 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 scripts/collect-changelog.py --check --base "$BASE_SHA"
 
+  repository-checks:
+    # What a contributor's or an agent's machine checks before a push, again here: the pre-push hook runs only in a
+    # clone with core.hooksPath set (not in a fresh clone, a session in the cloud or a fork), and the generated texts
+    # and the table of checks are otherwise compared only by swift test, which runs on macOS. A few seconds, no build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Paths, addresses and secrets in the pull request's commits (scripts/git-hooks/pre-push)
+        run: scripts/git-hooks/pre-push --range "$BASE_SHA" "$HEAD_SHA"
+      - name: The Swift files made from docs/agent-guide.md and the skill are up to date
+        run: python3 scripts/generate-agent-guide.py --check
+      - name: scripts/checks-for-change.py and the table of CONTRIBUTING.md agree
+        run: python3 scripts/checks-for-change.py --check-table
+      - name: Files that decide whether a change passes (a warning for the review, never a failure)
+        run: python3 scripts/changed-gates.py --base "$BASE_SHA" --head "$HEAD_SHA" --github
+
   release-publish:
     # The job publish of release.yml (scripts/publish-release.py) against a fake gh: the draft, the retries, and what
     # must stop it before a release is published. No network, no GitHub account

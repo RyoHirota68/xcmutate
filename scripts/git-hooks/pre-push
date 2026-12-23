@@ -15,20 +15,40 @@
 #                          expected matches: one extended regular expression per line, matched against
 #                          "<search>: <file>:<line>:<text>" (for a message: "<search>: commit <hash>:<line>:<text>").
 # XCMUTATE_SKIP_PUSH_CHECK=1 skips the check (for a push that only deletes a branch, say). Use it rarely.
+#
+# The same searches outside a push, where the hook does not run (a clone without core.hooksPath, a session in the
+# cloud, a pull request from a fork):
+#   scripts/git-hooks/pre-push --range <base> <head>   the commits of <base>..<head>: CI runs this for a pull request
+#   scripts/git-hooks/pre-push --worktree              what the commits since HEAD left origin/main and the working
+#                                                      tree, untracked files included, add, and the messages of those
+#                                                      commits: scripts/agent-stop-check.sh runs this
 set -uo pipefail
 
-[[ "${XCMUTATE_SKIP_PUSH_CHECK:-}" == "1" ]] && exit 0
-remote="${1:-origin}"
+mode=push
+case "${1:-}" in
+  --range)
+    [[ $# -eq 3 ]] || { echo "usage: $0 --range <base> <head>" >&2; exit 2; }
+    mode=range range_base="$2" range_head="$3" ;;
+  --worktree) mode=worktree ;;
+  *) [[ "${XCMUTATE_SKIP_PUSH_CHECK:-}" == "1" ]] && exit 0 ;;
+esac
+remote=origin
+[[ "$mode" == push ]] && remote="${1:-origin}"
 top="$(git rev-parse --show-toplevel)"
 terms="${XCMUTATE_PRIVATE_TERMS:-$HOME/.config/xcmutate-release/private-terms.txt}"
 allow="$top/scripts/git-hooks/pre-push.allow"
 zero=0000000000000000000000000000000000000000
-work="$(mktemp -d -t xcmutate-pre-push)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/xcmutate-pre-push.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 commits="$work/commits"
 : >"$commits"
-while read -r local_ref local_sha remote_ref remote_sha; do
+if [[ "$mode" == range ]]; then
+  git rev-list "$range_base..$range_head" >"$commits" || exit 2
+elif [[ "$mode" == worktree ]]; then
+  base="$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD)"
+  git rev-list "$base..HEAD" >"$commits"
+else while read -r local_ref local_sha remote_ref remote_sha; do
   [[ -z "${local_sha:-}" || "$local_sha" == "$zero" ]] && continue   # a deletion sends nothing
   if [[ "$remote_sha" == "$zero" ]]; then
     git rev-list "$local_sha" --not --remotes="$remote" >>"$commits"
@@ -38,8 +58,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     git rev-list "$local_sha" --not "$remote_sha" --remotes="$remote" >>"$commits"
   fi
 done
+fi
 sort -u -o "$commits" "$commits"
-[[ -s "$commits" ]] || exit 0
+[[ -s "$commits" || "$mode" == worktree ]] || exit 0
 
 # What the commits add, as "<file>:<line>:<text>", and their messages as "commit <hash>:<line>:<text>"
 added="$work/added"
@@ -48,12 +69,30 @@ messages="$work/messages"
 : >"$messages"
 people="$work/people"
 : >"$people"
-while read -r commit; do
-  git show --format= --unified=0 --no-color --no-ext-diff "$commit" | awk '
+added_lines() {   # a diff on standard input -> "<file>:<line>:<text>" for each line it adds
+  awk '
     /^\+\+\+ / { file = substr($0, 7); next }
     /^@@ / { split($3, part, ","); line = substr(part[1], 2) + 0; next }
     /^\+/ { print file ":" line ":" substr($0, 2); line++ }
-  ' >>"$added"
+  '
+}
+if [[ "$mode" == worktree ]]; then
+  # What is not committed yet: the working tree against where HEAD left origin/main (the commits' own diffs follow:
+  # a line that a later commit removed is still sent by a push), and every line of the untracked files
+  git diff --unified=0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$base" -- | added_lines >>"$added"
+  while IFS= read -r -d '' file; do
+    if [[ -L "$file" ]]; then                                   # a link: git sends its target's name, not the file
+      printf '%s:1:%s\n' "$file" "$(readlink -- "$file")" >>"$added"
+      continue
+    fi
+    [[ -f "$file" ]] && LC_ALL=C grep -Iq . -- "./$file" 2>/dev/null || continue   # text files (no NUL byte) only
+    awk -v f="$file" '{ print f ":" FNR ":" $0 }' <"$file" >>"$added"
+  done < <(git ls-files -z --others --exclude-standard)
+  [[ -s "$added" || -s "$commits" ]] || exit 0
+fi
+while read -r commit; do
+  # Explicit prefixes: added_lines cuts "+++ b/", whatever diff.noprefix or diff.mnemonicPrefix say
+  git show --format= --unified=0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$commit" | added_lines >>"$added"
   git log -1 --format=%B "$commit" | awk -v c="${commit:0:12}" '{ print "commit " c ":" NR ":" $0 }' >>"$messages"
   git log -1 --format="commit ${commit:0:12}:0:author %an <%ae> committer %cn <%ce>" "$commit" >>"$people"
 done <"$commits"
@@ -64,7 +103,10 @@ found="$work/found"
 search() {   # search <label> <file> <grep options and pattern...>
   local label="$1" input="$2"
   shift 2
-  grep "$@" "$input" 2>/dev/null | sed "s|^|$label: |" >>"$found" || true
+  # -a: a file with a NUL byte is searched as text. In the locale of the shell, -i and the terms work with letters
+  # outside ASCII; in the C locale, a line that is not valid UTF-8 is searched past its first bad byte. Both, merged
+  { grep -a "$@" "$input" 2>/dev/null; LC_ALL=C grep -a "$@" "$input" 2>/dev/null; } | LC_ALL=C sort -u |
+    LC_ALL=C sed "s|^|$label: |" >>"$found" || true
 }
 if [[ -s "$terms" ]]; then
   search "private term" "$added" -i -E -f "$terms"
@@ -75,7 +117,10 @@ fi
 search "path or address" "$added" -E '/Users/[a-z]|/private/tmp|/var/folders|@[a-z0-9.-]+\.(co\.jp|com)\b'
 search "path or address" "$messages" -E '/Users/[a-z]|/private/tmp|/var/folders|@[a-z0-9.-]+\.(co\.jp|com)\b'
 search "identifier" "$added" -E '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'
-search "secret" "$added" -i -E 'api[_-]?key|secret|passw|BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_|xox[baprs]-|AIza[0-9A-Za-z_-]{30,}'
+# In a message only what looks like a value: a message may well talk about keys and passwords
+values='BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_|xox[baprs]-|AIza[0-9A-Za-z_-]{30,}'
+search "secret" "$added" -i -E "api[_-]?key|secret|passw|$values"
+search "secret" "$messages" -E "$values"
 if [[ "$(git config --bool xcmutate.noTrailers 2>/dev/null)" == "true" ]]; then
   search "trailer" "$messages" -i -E '^commit [0-9a-f]+:[0-9]+:([A-Za-z-]+-by|Claude-[A-Za-z-]+):'
 fi
@@ -83,16 +128,34 @@ if [[ "$(git config --bool xcmutate.requireNoreply 2>/dev/null)" == "true" ]]; t
   search "address" "$people" -v -E 'author [^<]*<[^>]*@users\.noreply\.github\.com> committer [^<]*<[^>]*@users\.noreply\.github\.com>$'
 fi
 
+# XCMUTATE_SECRET_PLACES: a file to write "<file>:<line>" (or "commit <hash>:<line>") of every match of the search for
+# secrets into, expected or not, so that scripts/agent-stop-check.sh can leave the text of those lines out
+if [[ -n "${XCMUTATE_SECRET_PLACES:-}" ]]; then
+  LC_ALL=C sed -n -E 's/^secret: (commit [0-9a-f]+:[0-9]+|[^:]+:[0-9]+):.*/\1/p' "$found" >"$XCMUTATE_SECRET_PLACES"
+fi
 unexpected="$work/unexpected"
 if [[ -f "$allow" ]]; then
-  grep -v -E -f <(grep -v -E '^(#|$)' "$allow") "$found" >"$unexpected" || true
+  grep -a -v -E -f <(grep -v -E '^(#|$)' "$allow") "$found" >"$unexpected" || true
 else
   cp "$found" "$unexpected"
 fi
 if [[ -s "$unexpected" ]]; then
-  echo "pre-push: the push was stopped. Matches that scripts/git-hooks/pre-push.allow does not expect:" >&2
-  cut -c1-240 "$unexpected" >&2
-  echo "pre-push: remove them (git commit --amend, or git rebase for older commits), or add a narrow entry to the allow list" >&2
+  case "$mode" in
+    push) stopped="the push was stopped" ;;
+    range) stopped="the commits of $range_base..$range_head have" ;;
+    *) stopped="the changes since origin/main have" ;;
+  esac
+  echo "pre-push: $stopped matches that scripts/git-hooks/pre-push.allow does not expect:" >&2
+  LC_ALL=C cut -c1-240 "$unexpected" >&2   # in a UTF-8 locale, cut stops at a byte that is not valid UTF-8
+  if [[ "$mode" == worktree ]]; then
+    echo "pre-push: remove them from the files (and from commits: git commit --amend, or git rebase), or add a narrow entry to the allow list" >&2
+  else
+    echo "pre-push: remove them (git commit --amend, or git rebase for older commits), or add a narrow entry to the allow list" >&2
+  fi
   exit 1
 fi
-echo "pre-push: $(wc -l <"$commits" | tr -d ' ') commit(s) checked, $(wc -l <"$found" | tr -d ' ') expected match(es)" >&2
+if [[ "$mode" == worktree ]]; then
+  echo "pre-push: the changes since origin/main and $(wc -l <"$commits" | tr -d ' ') commit message(s) checked, $(wc -l <"$found" | tr -d ' ') expected match(es)" >&2
+else
+  echo "pre-push: $(wc -l <"$commits" | tr -d ' ') commit(s) checked, $(wc -l <"$found" | tr -d ' ') expected match(es)" >&2
+fi

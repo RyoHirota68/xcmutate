@@ -315,7 +315,10 @@ commands for an agent.
 4. **Review, then push once.** Review the whole branch and fix what the review finds before pushing: each push to a
    pull request cancels its running CI and starts it again. Open the pull request with the template: what changes,
    why, the checks with their result lines (the long checks do not run in CI, so this is the only record), and
-   `Closes #<issue>`. Then watch CI, and fix what fails with one more push.
+   `Closes #<issue>`. Then watch CI, and fix what fails with one more push. CI's job `repository-checks` repeats the
+   searches of the `pre-push` hook on the pull request's commits, compares the generated texts and the table of checks,
+   and warns when the change touches a file that decides whether a change passes (`scripts/changed-gates.py`): the
+   pull request says why each of those changed, and the review reads them first ([REVIEW.md](REVIEW.md)).
 5. **The regressions**, when the script lists `regressions` (a change to what decides a verdict). They must pass before the
    merge, on a pushed commit of the branch: `gh workflow run regressions.yml --ref <branch>`, and the pull request links the
    run. When no macOS runner is free, `scripts/verify-regressions.sh` (all fixtures, in a slot of
