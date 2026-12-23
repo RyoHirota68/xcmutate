@@ -374,22 +374,31 @@ struct Xcode {
         }
     }
 
-    /// The test targets whose Swift Testing tests this run selects and that ran in a run without mutants of this work
-    /// directory: a target with tests in the complete result file of such a run (a process that died leaves its target
-    /// out), less those that `--only-testing` leaves out or `--skip-testing` names whole. SwiftPM's line about the
-    /// Swift Testing process of one of them is evidence of a crash when the result file holds none of its tests
-    /// ([SwiftPMResults.withoutCrashLinesOfPassedTests]); a target without Swift Testing tests, or one that this run does
-    /// not select, would be missing from the file anyway.
+    /// The test targets of which this run selects a Swift Testing test that ran in a run without mutants of this work
+    /// directory (the complete result files of such runs; a process that died leaves its target out). SwiftPM's line
+    /// about the Swift Testing process of one of them is evidence of a crash when the result file holds none of its
+    /// tests ([SwiftPMResults.withoutCrashLinesOfPassedTests]); a target without such a test would be missing from the
+    /// file anyway.
     private func testingModules(testing: URL, withoutMutants: Bool) -> Set<String> {
         let state = SwiftPMLineState.of(derivedData)
-        if withoutMutants { state.addTestingModules(SwiftPMResults.modulesOfCompleteFile(testing)) }
-        var modules = state.testingModules
-        if !options.onlyTesting.isEmpty {
-            let selected = Set(options.onlyTesting.compactMap { $0.split(separator: "/").first.map(String.init) })
-            modules.formIntersection(selected)
+        if withoutMutants { state.addTestingTests(SwiftPMResults.testsOfCompleteFile(testing)) }
+        return Self.selectedModules(state.testingTests, only: options.onlyTesting, skip: options.skipTesting)
+    }
+
+    /// The modules of which `--only-testing` (all when empty) and `--skip-testing` leave at least one of these tests
+    /// (`Module.Suite/test()`, as `swift test --filter` matches them), as `swiftTestArguments` passes the options.
+    static func selectedModules(_ tests: [String: Set<String>], only: [String], skip: [String]) -> Set<String> {
+        func regex(_ identifier: String) -> NSRegularExpression? { try? NSRegularExpression(pattern: swiftTestPattern(for: identifier)) }
+        let onlyPatterns = only.map(regex)
+        let skipPatterns = skip.map(regex)
+        func matches(_ pattern: NSRegularExpression?, _ test: String) -> Bool {
+            pattern?.firstMatch(in: test, range: NSRange(test.startIndex..., in: test)) != nil
         }
-        modules.subtract(options.skipTesting.filter { !$0.contains("/") })
-        return modules
+        return Set(tests.filter { _, tests in
+            tests.contains { test in
+                (only.isEmpty || onlyPatterns.contains { matches($0, test) }) && !skipPatterns.contains { matches($0, test) }
+            }
+        }.keys)
     }
 
     /// `swift test` with the switches of one run. The variables that `xcodebuild` passes on without their prefix
@@ -711,7 +720,7 @@ final class SwiftPMLineState: @unchecked Sendable {
     private let lock = NSLock()
     private var _parallelOnly = false
     private var _withoutMutantsSeen = false
-    private var _testingModules: Set<String> = []
+    private var _testingTests: [String: Set<String>] = [:]
 
     static func of(_ derivedData: URL) -> SwiftPMLineState {
         lock.lock(); defer { lock.unlock() }
@@ -733,14 +742,14 @@ final class SwiftPMLineState: @unchecked Sendable {
         set { lock.lock(); _parallelOnly = newValue; lock.unlock() }
     }
 
-    /// The test targets whose Swift Testing tests ran in a run without mutants of the work directory
+    /// The Swift Testing tests that ran in a run without mutants of the work directory, by module
     /// (`Xcode.testingModules`).
-    var testingModules: Set<String> {
+    var testingTests: [String: Set<String>] {
         lock.lock(); defer { lock.unlock() }
-        return _testingModules
+        return _testingTests
     }
 
-    func addTestingModules(_ modules: Set<String>) {
-        lock.lock(); _testingModules.formUnion(modules); lock.unlock()
+    func addTestingTests(_ tests: [String: Set<String>]) {
+        lock.lock(); _testingTests.merge(tests) { $0.union($1) }; lock.unlock()
     }
 }

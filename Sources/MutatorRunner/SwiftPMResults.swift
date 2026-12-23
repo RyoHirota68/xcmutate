@@ -39,13 +39,21 @@ enum SwiftPMResults {
         /// The test target (module): the first part of `classname` (`Module.Suite`, or `Module` for a Swift Testing
         /// function outside a suite).
         var module: String { classname.split(separator: ".").first.map(String.init) ?? classname }
+
+        /// The name that `swift test --filter` matches for a Swift Testing test: `Module.Suite/test(label:)`, or
+        /// `Module.test()` for a function outside a suite.
+        var swiftTestingSpecifier: String {
+            let test = name.hasSuffix(")") ? name : name + "()"
+            return classname.contains(".") ? "\(classname)/\(test)" : "\(classname).\(test)"
+        }
     }
 
-    /// The modules of the tests in a result file of Swift Testing that is complete (empty when it is missing or cut off).
-    static func modulesOfCompleteFile(_ file: URL) -> Set<String> {
+    /// The Swift Testing tests of a result file that is complete, by module, as `swift test --filter` names them
+    /// ([Case.swiftTestingSpecifier]); empty when the file is missing or cut off.
+    static func testsOfCompleteFile(_ file: URL) -> [String: Set<String>] {
         guard let data = FileManager.default.contents(atPath: file.path),
-              String(decoding: data, as: UTF8.self).contains("</testsuites>") else { return [] }
-        return Set((cases(data) ?? []).map(\.module))
+              String(decoding: data, as: UTF8.self).contains("</testsuites>") else { return [:] }
+        return Dictionary(grouping: cases(data) ?? [], by: \.module).mapValues { Set($0.map(\.swiftTestingSpecifier)) }
     }
 
     /// The target of the Swift Testing process that SwiftPM's line names by its result file (Swift 6.4 on Linux):
@@ -465,8 +473,9 @@ enum SwiftPMResults {
     /// Swift 6.4 on Linux runs the Swift Testing tests of each test target in a process of its own, which writes
     /// `xunit-<n>-<Target>.xml`, and SwiftPM's line about it names that file. When one of them dies, the result file
     /// that SwiftPM makes from theirs is complete and holds the tests of the other targets only. Such a line is SwiftPM's
-    /// when the target is one of `testingModules` (its Swift Testing tests ran in a run without mutants and this run
-    /// selects them) and the result file holds none of its tests: a target whose process ran to its end is in the file.
+    /// when the target is one of `testingModules` (some of its Swift Testing tests ran in a run without mutants, and
+    /// this run selects them) and the result file holds none of its tests: a target whose process ran to its end is in
+    /// the file.
     static func withoutCrashLinesOfPassedTests(_ log: String, cases: [Case], testing: URL, testingModules: Set<String> = []) -> String {
         let failed = Set(cases.filter { $0.failure != nil }.map(\.identifier))
         let testingData = FileManager.default.contents(atPath: testing.path)

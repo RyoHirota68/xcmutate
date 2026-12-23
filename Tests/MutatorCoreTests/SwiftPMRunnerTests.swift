@@ -915,10 +915,21 @@ struct SwiftPMUnfinishedTests {
         // Cut off (Swift 6.3, one process for all targets): as before
         try "<testsuites>\n".write(to: testing, atomically: true, encoding: .utf8)
         #expect(SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: log).summary?.hasCrash == true)
-        // The modules of a result file that is complete, none of one that is cut off
-        #expect(SwiftPMResults.modulesOfCompleteFile(testing).isEmpty)
+        // The tests of a result file that is complete, by module, as `swift test --filter` names them; none of one that
+        // is cut off
+        #expect(SwiftPMResults.testsOfCompleteFile(testing).isEmpty)
         try merged(["ATests.Suite", "BTests"])
-        #expect(SwiftPMResults.modulesOfCompleteFile(testing) == both)
+        let tests = SwiftPMResults.testsOfCompleteFile(testing)
+        #expect(tests == ["ATests": ["ATests.Suite/t0()"], "BTests": ["BTests.t1()"]])
+        // The targets of which a run selects one of these tests: --select-tests reach narrows to XCTest's class in
+        // ATests, which leaves out every Swift Testing test of ATests
+        #expect(Xcode.selectedModules(tests, only: [], skip: []) == both)
+        #expect(Xcode.selectedModules(tests, only: ["ATests/XCTSuite/testX", "BTests/t1()"], skip: []) == ["BTests"])
+        #expect(Xcode.selectedModules(tests, only: ["ATests/Suite"], skip: []) == ["ATests"])
+        #expect(Xcode.selectedModules(tests, only: ["ATests"], skip: []) == ["ATests"])
+        #expect(Xcode.selectedModules(tests, only: [], skip: ["ATests/Suite"]) == ["BTests"])
+        #expect(Xcode.selectedModules(tests, only: [], skip: ["BTests"]) == ["ATests"])
+        #expect(Xcode.selectedModules(["ATests": ["ATests.Suite/t0()", "ATests.Suite/t2()"]], only: [], skip: ["ATests/Suite/t0()"]) == ["ATests"])
     }
 
     /// SwiftPM joins a process's standard output and standard error: XCTest's suite line can follow a test's text on
