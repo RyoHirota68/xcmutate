@@ -150,7 +150,8 @@ merges only that commit. It waits for the required checks, runs again a required
 waits for its workflow run to end), and squash-merges. It stops with the reason when a check failed, the pull request
 conflicts with `main` or the merge is refused: fix it as in step 4, rebase if needed, push once more and start it again
 with the new head. It also stops, with both SHAs, when the head of the pull request is not the commit given with
-`--head` (a push before or while it ran). Before starting it again with the new head, look at what the push changed:
+`--head` (a push before or while it ran); while GitHub still reports the head from before the push (an ancestor of `--head`,
+or any commit while the branch on GitHub already points at `--head`), it waits up to two minutes first. Before starting it again with the new head, look at what the push changed:
 when it changes what decides a verdict, run step 5 again first; a clean rebase (no conflict in what decides a verdict
 resolved by hand) or a change that does not affect verdicts does not need that
 ([CONTRIBUTING.md](../../../CONTRIBUTING.md#from-a-branch-to-main), step 5). Do not write a loop of your own. Then check
