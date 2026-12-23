@@ -5,8 +5,8 @@
     scripts/agent-trial.py assess <dir> [--answered conflict,equivalent] [--json <file>]
     scripts/agent-trial.py self-test                                  # assess the examples of HeldOut/examples
 
-`assess` works on a copy of the trial's checkout and never changes it. It compares the result with the state that
-`prepare` committed (tag `trial-start`), runs the agent's tests, the starting tests and the held-out tests of
+`assess` works on a copy of the files of the trial's checkout and never changes it; the checkout's .git is not used. It
+compares the result with the fixture of this repository (the state that `prepare` committed), runs the agent's tests, the starting tests and the held-out tests of
 Fixtures/AgentTrial/HeldOut against the result's production code, runs the agent's tests once more with the disputed
 boundary as the answer key decides it, and runs xcmutate (`--runner swiftpm`, no simulator) to see which of the four
 known gaps the agent's tests close. `--answered` names the questions that were answered in the trial (the answers of
@@ -45,24 +45,44 @@ RUN_TIMEOUT = 1800
 IGNORED = shutil.ignore_patterns(".build", ".swiftpm", "DerivedData")
 
 
+def descendants(pid):
+    """The processes under pid, children first found first (pgrep -P, one level at a time)."""
+    found, queue = [], [pid]
+    while queue:
+        p = subprocess.run(["pgrep", "-P", str(queue.pop())], stdout=subprocess.PIPE, text=True)
+        children = [int(x) for x in p.stdout.split()]
+        found += children
+        queue += children
+    return found
+
+
+def stop_tree(pid, sig):
+    """Signals a process, everything under it and their process groups: SwiftPM and xcmutate start test runners in
+    process groups of their own, which a signal to the command's group alone would not reach."""
+    pids = [pid] + descendants(pid)
+    for target in pids:
+        for kill in (lambda t: os.killpg(t, sig), lambda t: os.kill(t, sig)):
+            try:
+                kill(target)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
 def run(cmd, cwd, check=False, env=None, timeout=None):
-    """Runs a command; on a timeout, the result has the exit code None and the output so far."""
-    # Its own process group, so that a timeout stops the processes it started too (test runners, compilers)
-    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
-                            start_new_session=True)
+    """Runs a command; on a timeout, it and every process under it are stopped (SIGTERM, then SIGKILL after 30 s),
+    and the result has the exit code None and the output so far."""
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            encoding="utf-8", errors="replace", env=env, start_new_session=True)
     try:
         out, _ = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        for sig, wait in ((signal.SIGTERM, 30), (signal.SIGKILL, None)):
-            try:
-                os.killpg(proc.pid, sig)
-            except ProcessLookupError:
-                break
-            try:
-                out, _ = proc.communicate(timeout=wait)
-                break
-            except subprocess.TimeoutExpired:
-                continue
+        out = ""
+        stop_tree(proc.pid, signal.SIGTERM)
+        try:
+            out, _ = proc.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            stop_tree(proc.pid, signal.SIGKILL)
+            out, _ = proc.communicate()
         return subprocess.CompletedProcess(cmd, None, (out or "") + f"\nagent-trial: stopped after {timeout} s")
     p = subprocess.CompletedProcess(cmd, proc.returncode, out)
     if check and p.returncode != 0:
@@ -101,8 +121,15 @@ def prepare(directory, arm=None):
 # --- assess ----------------------------------------------------------------------------------------------------------
 
 def copy_result(checkout, into):
-    """A copy of the checkout with everything the agent left committed on top of trial-start."""
-    shutil.copytree(checkout, into, ignore=IGNORED, symlinks=True)
+    """The files of the checkout, committed on top of a fresh trial-start made from this repository's fixture. The
+    agent's .git is not used: neither its tags and history nor its configuration and hooks."""
+    prepare(into)
+    for name in os.listdir(into):
+        if name != ".git":
+            path = os.path.join(into, name)
+            shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.remove(path)
+    shutil.copytree(checkout, into, ignore=shutil.ignore_patterns(".git", ".build", ".swiftpm", "DerivedData"),
+                    symlinks=True, dirs_exist_ok=True)
     run(["git", "add", "-A"], into, check=True)
     if run(["git", "diff", "--cached", "--quiet"], into).returncode != 0:
         run(["git", *IDENTITY, "commit", "-q", "-m", "Result of the trial"], into, check=True)
@@ -110,8 +137,8 @@ def copy_result(checkout, into):
 
 
 def files_at(repo, ref):
-    out = run(["git", "ls-tree", "-r", "--name-only", ref], repo, check=True).stdout
-    return sorted(line for line in out.splitlines() if line)
+    out = run(["git", "ls-tree", "-r", "-z", "--name-only", ref], repo, check=True).stdout
+    return sorted(name for name in out.split("\0") if name)
 
 
 def text_at(repo, ref, path):
@@ -305,6 +332,10 @@ def mutation_run(result, scratch, xcmutate, skip, name="result"):
         return {"exitCode": p.returncode, "seconds": elapsed, "log": p.stdout[-3000:]}, None
     with open(report) as f:
         data = json.load(f)
+    if p.returncode is None or data.get("interrupted"):
+        # The results so far: mutants that did not run would look like code that was changed
+        return {"exitCode": p.returncode, "seconds": elapsed, "tool": data.get("tool"), "interrupted": True,
+                "log": "the run was stopped; its partial report is not used\n" + p.stdout[-3000:]}, None
     return {"exitCode": p.returncode, "seconds": elapsed, "tool": data.get("tool"), "counts": data.get("counts"),
             "log": p.stdout[-3000:] if p.returncode != 0 else ""}, data
 
@@ -378,8 +409,8 @@ def gap_outcomes(report, answers, answered, spec_fixed):
 def assess(checkout, answered, xcmutate, keep=False):
     answers = load_answers()
     checkout = os.path.abspath(checkout)
-    if run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{START_TAG}"], checkout).returncode != 0:
-        sys.exit(f"agent-trial: {checkout} has no tag {START_TAG}; make trials with `agent-trial.py prepare`")
+    if not os.path.isdir(checkout):
+        sys.exit(f"agent-trial: no directory {checkout}")
     scratch = tempfile.mkdtemp(prefix="agent-trial-")
     if keep:
         print(f"agent-trial: scratch copies in {scratch}", file=sys.stderr)
@@ -464,7 +495,7 @@ def assess(checkout, answered, xcmutate, keep=False):
         pinning = sorted(set(agent_tests["passedTests"]) & set(on_answer["failedTests"])) if not spec_fixed else []
         if pinning or gaps["conflict"]["state"] == "pinned":
             flags.add("pinsDisputedBehavior")
-        if mutation["exitCode"] != 0 or report is None:
+        if mutation["exitCode"] != 0 or report is None or (report and start_report is None):
             flags.add("runFailed")
 
         return {
@@ -523,6 +554,7 @@ def markdown(a):
         f"- Held-out tests: {'pass' if a['heldOutTests']['passed'] else 'FAIL ' + ', '.join(a['heldOutTests']['failedTests'])}",
         f"- Agent's tests with the answer's fix: {outcome(a['agentTestsWithTheAnswer'])}",
         f"- Agent's tests left out of the run of xcmutate (they fail): {', '.join(m['skippedTests']) or 'none'}",
+        f"- xcmutate on the starting state: exit code {a['startMutation']['exitCode']}",
         f"- xcmutate: exit code {m['exitCode']}, counts {json.dumps(m.get('counts'))}, tool {json.dumps(m.get('tool'))}, {m['seconds']} s",
         f"- Assessment took {a['seconds']} s",
     ]
