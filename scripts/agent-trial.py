@@ -344,8 +344,10 @@ def swift_test(directory, filter_=None):
                                      and os.path.exists(xunit_swift_testing(xunit))
                                      and swift_testing is not None and xctest_file is not None
                                      and not xctest_unfinished(p.stdout) and not swift_testing_unfinished(p.stdout))
-    # Exit code other than 0 and no test started: the tests did not build (or the build was stopped)
-    build_failed = p.returncode not in (0, None) and not tests_started(p.stdout)
+    # The tests did not compile: no test started, and the compiler reported an error at a place in a source (a crash
+    # while the tests load, or a package that does not resolve, has no such line and is no observed failure)
+    build_failed = (p.returncode not in (0, None) and not tests_started(p.stdout)
+                    and re.search(r":\d+:\d+: error: ", p.stdout) is not None)
     # None: stopped after the time limit, so nothing failed that was observed
     return {"passed": None if p.returncode is None else p.returncode == 0, "exitCode": p.returncode, "complete": complete, "buildFailed": build_failed,
             "passedTests": sorted(passed - failed), "failedTests": sorted(failed),
@@ -392,9 +394,17 @@ def not_assessed(reason):
 
 
 def variant(result, into, start_tests=None, extra=None):
-    """A copy of the result's working tree, with the starting tests or extra files."""
+    """A copy of the result's working tree, with extra files, or with the starting tests and the starting manifests
+    (the agent's manifest may name test targets or folders under Tests/ that the starting tests do not have)."""
     shutil.copytree(result, into, ignore=ignore_at_top(result, ".build", ".git"), symlinks=True)
     if start_tests is not None:
+        for name in os.listdir(into):
+            if name.startswith("Package") and name.endswith(".swift"):
+                os.remove(os.path.join(into, name))
+        for path in files_at(result, START_TAG):
+            if "/" not in path and path.startswith("Package"):
+                with open(os.path.join(into, path), "w") as f:
+                    f.write(text_at(result, START_TAG, path))
         shutil.rmtree(os.path.join(into, "Tests"), ignore_errors=True)
         for path, text in start_tests.items():
             os.makedirs(os.path.dirname(os.path.join(into, path)), exist_ok=True)
