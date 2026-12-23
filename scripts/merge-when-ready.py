@@ -1,0 +1,255 @@
+#!/usr/bin/python3
+"""Waits until a pull request's required checks have passed, then squash-merges it and deletes its branch.
+
+    scripts/merge-when-ready.py <PR>                  # polls every five minutes; run it in the background
+    scripts/merge-when-ready.py <PR> --once           # looks once: exit 0 merged, 1 stopped, 3 still waiting
+
+The required checks are those of the branch protection of the pull request's base branch (when they cannot be read,
+the checks that `gh pr checks --required` reports). Every poll looks at the head commit of the pull request as it is
+then, so a push while it waits is followed, and the merge names that commit (`--match-head-commit`): a commit pushed
+after the last poll is never merged unchecked.
+
+- A job that was cancelled because no runner took it ("The job was not acquired by Runner") never ran: it is run
+  again (`gh run rerun --job`), once per job, as soon as its workflow run has ended. Waiting for it does not hold the
+  merge unless it is required.
+- A check that failed, timed out or was cancelled for another reason stops the script with the check's name and link,
+  whether it is required or not (a failing macOS `unit-tests` stops it too). So do a conflict with the base branch,
+  a draft, a closed pull request, and a refused merge.
+- Checks that are not required are not waited for: once the required ones have passed, the merge does not wait for one
+  that is still queued or running (such as a macOS job waiting for a runner). Anything else the merge needs, such as a
+  run of the regressions, has to have passed before the script is started.
+- It never uses `--admin`, never edits the pull request, and stops after --max-hours (default 24).
+
+Polling: one poll makes three or four API calls. Keep the interval at five minutes (GitHub allows 5,000 calls an hour
+for an account, shared by everything that uses it).
+
+Exit status: 0 merged (or merged already), 1 stopped (the message says why), 2 usage, 3 still waiting (--once only).
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+NOT_ACQUIRED = "not acquired by Runner"
+FAILED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"}
+PASSED = {"success", "neutral", "skipped"}
+
+
+class Stop(Exception):
+    """Something that a person has to look at: the script stops with this message."""
+
+
+class GitHub:
+    def __init__(self, gh, repo):
+        self.gh = gh
+        self.repo = repo
+
+    def run(self, *arguments, check=True):
+        # Run outside any clone: `gh pr merge --delete-branch` in a worktree would try to switch the local branch
+        result = subprocess.run([self.gh, *arguments], capture_output=True, text=True, cwd="/")
+        if check and result.returncode != 0:
+            raise RuntimeError(f"gh {' '.join(arguments)}: {(result.stderr or result.stdout).strip()}")
+        return result
+
+    def json(self, *arguments):
+        return json.loads(self.run(*arguments).stdout or "null")
+
+    def api(self, path):
+        return self.json("api", "-H", "Accept: application/vnd.github+json", path)
+
+
+def required_checks(github, number, base):
+    """The names of the required checks, from the branch protection; None when it cannot be read."""
+    result = github.run("api", f"repos/{github.repo}/branches/{base}/protection/required_status_checks", check=False)
+    if result.returncode != 0:
+        return None
+    data = json.loads(result.stdout)
+    names = {check["context"] for check in data.get("checks") or []} | set(data.get("contexts") or [])
+    return sorted(names) or None
+
+
+def check_runs(github, sha):
+    """The latest check run of each check of the commit."""
+    runs = []
+    page = 1
+    while True:
+        data = github.api(f"repos/{github.repo}/commits/{sha}/check-runs?per_page=100&page={page}")
+        runs += data.get("check_runs") or []
+        if len(runs) >= data.get("total_count", 0) or not data.get("check_runs"):
+            return runs
+        page += 1
+
+
+def not_acquired(github, run):
+    """Whether the check run was cancelled because no runner took its job."""
+    text = " ".join(str((run.get("output") or {}).get(key) or "") for key in ("title", "summary", "text"))
+    if NOT_ACQUIRED in text:
+        return True
+    if not (run.get("output") or {}).get("annotations_count"):
+        return False
+    annotations = github.api(f"repos/{github.repo}/check-runs/{run['id']}/annotations") or []
+    return any(NOT_ACQUIRED in (annotation.get("message") or "") for annotation in annotations)
+
+
+def job_ids(run):
+    """The workflow run and job of a check run of GitHub Actions, from its link; None for other apps."""
+    match = re.search(r"/actions/runs/(\d+)/job/(\d+)", run.get("details_url") or "")
+    return (match.group(1), match.group(2)) if match else None
+
+
+class Watcher:
+    def __init__(self, github, number):
+        self.github = github
+        self.number = number
+        self.rerun = set()      # job ids already run again
+        self.last_line = None
+
+    def say(self, line):
+        if line != self.last_line:
+            print(f"{time.strftime('%H:%M')} {line}", flush=True)
+            self.last_line = line
+
+    def poll(self):
+        """One look. Returns True when merged; raises Stop; returns False to wait."""
+        pr = self.github.json("pr", "view", str(self.number), "--repo", self.github.repo, "--json",
+                              "state,isDraft,mergeable,headRefOid,baseRefName,url")
+        if pr["state"] == "MERGED":
+            self.say(f"#{self.number} is merged.")
+            return True
+        if pr["state"] != "OPEN":
+            raise Stop(f"#{self.number} is {pr['state'].lower()}.")
+        if pr["isDraft"]:
+            raise Stop(f"#{self.number} is a draft: mark it ready for review first.")
+        if pr["mergeable"] == "CONFLICTING":
+            raise Stop(f"#{self.number} conflicts with {pr['baseRefName']}: rebase it on origin/{pr['baseRefName']}, "
+                       "run its checks again and push.")
+        sha = pr["headRefOid"]
+        required = required_checks(self.github, self.number, pr["baseRefName"])
+        if required is None:
+            listed = self.github.run("pr", "checks", str(self.number), "--repo", self.github.repo, "--required",
+                                     "--json", "name", check=False)
+            try:
+                required = sorted({check["name"] for check in json.loads(listed.stdout or "[]")})
+            except json.JSONDecodeError:
+                required = []
+            if not required:
+                raise Stop(f"#{self.number}: no required checks found (neither in the branch protection of "
+                           f"{pr['baseRefName']} nor in `gh pr checks --required`).")
+
+        # The newest attempt of each check of each check suite: jobs of two workflows may have the same name
+        latest = {}
+        for run in check_runs(self.github, sha):
+            key = ((run.get("check_suite") or {}).get("id"), run["name"])
+            if key not in latest or run["id"] > latest[key]["id"]:
+                latest[key] = run
+        names = {name for _, name in latest}
+        waiting = []
+        for (_, name), run in sorted(latest.items(), key=lambda item: (item[0][1], item[1]["id"])):
+            if run["status"] != "completed":
+                if name in required:
+                    waiting.append(f"{name} {run['status'].replace('_', ' ')}")
+                continue
+            conclusion = run["conclusion"] or ""
+            if conclusion in PASSED:
+                continue
+            if conclusion in ("cancelled", "failure") and not_acquired(self.github, run):
+                self.rerun_job(name, run)
+                if name in required:
+                    waiting.append(f"{name} waiting for a runner")
+                continue
+            if conclusion == "cancelled" and any(other["name"] == name and other["id"] > run["id"]
+                                                 for other in latest.values()):
+                continue    # a newer run of the same check (a new event on the same commit) replaced it
+            if conclusion in FAILED:
+                raise Stop(f"#{self.number}: {name} ended with {conclusion} on {sha[:8]}: {run.get('html_url') or ''}"
+                           f"\n  read it with `gh run view --job {(job_ids(run) or ('', run['id']))[1]} --log-failed`, "
+                           "fix it, review and push.")
+        waiting += [f"{name} not started" for name in required if name not in names]
+        if waiting:
+            self.say(f"#{self.number} {sha[:8]}: waiting for " + ", ".join(waiting))
+            return False
+
+        self.say(f"#{self.number} {sha[:8]}: {', '.join(required)} passed; merging")
+        merged = self.github.run("pr", "merge", str(self.number), "--repo", self.github.repo, "--squash",
+                                 "--delete-branch", "--match-head-commit", sha, check=False)
+        if merged.returncode != 0:
+            now = self.github.json("pr", "view", str(self.number), "--repo", self.github.repo, "--json", "headRefOid")
+            if now["headRefOid"] != sha:
+                self.say(f"#{self.number}: {now['headRefOid'][:8]} was pushed after {sha[:8]} was checked; waiting again")
+                return False
+            raise Stop(f"#{self.number}: gh pr merge refused: {(merged.stderr or merged.stdout).strip()}")
+        print(f"{time.strftime('%H:%M')} #{self.number} merged ({pr['url']}).", flush=True)
+        return True
+
+    def rerun_job(self, name, run):
+        ids = job_ids(run)
+        if ids is None or ids[1] in self.rerun:
+            return
+        workflow_run, job = ids
+        status = self.github.json("run", "view", workflow_run, "--repo", self.github.repo, "--json", "status")
+        if status.get("status") != "completed":
+            self.say(f"#{self.number}: {name} got no runner; it is run again when run {workflow_run} has ended")
+            return
+        result = self.github.run("run", "rerun", "--job", job, "--repo", self.github.repo, check=False)
+        if result.returncode == 0:
+            self.rerun.add(job)
+            print(f"{time.strftime('%H:%M')} #{self.number}: {name} got no runner (job {job}); running it again",
+                  flush=True)
+        else:
+            self.say(f"#{self.number}: gh run rerun --job {job} failed: {(result.stderr or result.stdout).strip()}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("pr", type=int, help="the pull request's number")
+    parser.add_argument("--repo", help="owner/name (default: the repository of the current directory)")
+    parser.add_argument("--interval", type=float, default=300, help="seconds between polls (default 300)")
+    parser.add_argument("--max-hours", type=float, default=24, help="stop after this many hours (default 24)")
+    parser.add_argument("--once", action="store_true", help="look once; exit 3 when it has to wait")
+    parser.add_argument("--gh", default=os.environ.get("MERGE_WHEN_READY_GH", "gh"), help=argparse.SUPPRESS)
+    options = parser.parse_args()
+    if options.interval < 60 and options.gh == "gh":
+        parser.error("--interval below 60 seconds spends GitHub's API limit; keep it at 300")
+
+    try:
+        repo = options.repo or subprocess.run(
+            [options.gh, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+            capture_output=True, text=True, check=True).stdout.strip()
+    except (subprocess.CalledProcessError, OSError) as error:
+        print(f"merge-when-ready: cannot tell the repository ({error}); give --repo owner/name", file=sys.stderr)
+        return 2
+    watcher = Watcher(GitHub(options.gh, repo), options.pr)
+    deadline = time.time() + options.max_hours * 3600
+    errors = 0
+    while True:
+        try:
+            if watcher.poll():
+                return 0
+            errors = 0
+        except Stop as stop:
+            print(f"{time.strftime('%H:%M')} stopped: {stop}", file=sys.stderr, flush=True)
+            return 1
+        except (RuntimeError, json.JSONDecodeError, KeyError, TypeError, OSError) as error:
+            # A network error or an API hiccup: try again at the next poll, but not forever
+            errors += 1
+            print(f"{time.strftime('%H:%M')} could not read #{options.pr}: {error}", file=sys.stderr, flush=True)
+            if options.once:
+                return 1
+            if errors >= 5:
+                print(f"{time.strftime('%H:%M')} stopped: five polls in a row failed.", file=sys.stderr, flush=True)
+                return 1
+        if options.once:
+            return 3
+        if time.time() + options.interval > deadline:
+            print(f"{time.strftime('%H:%M')} stopped: still waiting after {options.max_hours:g} hours.",
+                  file=sys.stderr, flush=True)
+            return 1
+        time.sleep(options.interval)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

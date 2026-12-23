@@ -1,0 +1,380 @@
+import Foundation
+import Testing
+
+/// scripts/heavy-slot.py: the slots for heavy local checks that the sessions on one Mac share.
+@Suite struct HeavySlotTests {
+    static let script = repositoryRoot.appendingPathComponent("scripts/heavy-slot.py").path
+
+    static func run(_ prefix: URL, _ arguments: [String], slots: Int = 2, maxLoad: String = "1000000") throws -> (status: Int32, output: String) {
+        try #require(runProcess("/usr/bin/python3", [script] + arguments, environment: [
+            "XCMUTATE_HEAVY_LOCK": prefix.path, "XCMUTATE_HEAVY_SLOTS": "\(slots)", "XCMUTATE_HEAVY_MAX_LOAD": maxLoad,
+        ]))
+    }
+
+    /// A process that runs until it is terminated: the owner of a slot.
+    static func owner() throws -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["600"]
+        try process.run()
+        return process
+    }
+
+    /// The PID of a process that has ended.
+    static func endedPID() throws -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try process.run()
+        process.waitUntilExit()
+        return process.processIdentifier
+    }
+
+    static func owner(of slot: String) -> String {
+        (try? String(contentsOfFile: slot + "/owner", encoding: .utf8)) ?? ""
+    }
+
+    @Test func takesTheFirstFreeSlotAndRecordsItsOwner() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let a = try Self.owner(), b = try Self.owner()
+            defer { a.terminate(); b.terminate() }
+            let first = try Self.run(prefix, ["acquire", "PR 1 fixture", "--no-wait", "--pid", "\(a.processIdentifier)"])
+            #expect(first.status == 0 && first.output == prefix.path + "\n", "\(first.output)")
+            let lines = Self.owner(of: prefix.path).split(separator: "\n")
+            #expect(lines.first?.hasPrefix("PR 1 fixture ") == true)
+            #expect(lines.contains("pid \(a.processIdentifier)"))
+            #expect(lines.contains { $0.hasPrefix("since ") })
+
+            let second = try Self.run(prefix, ["acquire", "PR 2", "--no-wait", "--pid", "\(b.processIdentifier)"])
+            #expect(second.output == prefix.path + "2\n", "\(second.output)")
+
+            // One slot per caller
+            let again = try Self.run(prefix, ["acquire", "PR 1 again", "--no-wait", "--pid", "\(a.processIdentifier)"],
+                                     slots: 3)
+            #expect(again.status == 1 && again.output.contains("already holds"), "\(again.output)")
+            #expect(!FileManager.default.fileExists(atPath: prefix.path + "3"))
+        }
+    }
+
+    @Test func waitsWhenEverySlotIsTakenOrTheLoadIsHigh() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let a = try Self.owner(), b = try Self.owner()
+            defer { a.terminate(); b.terminate() }
+            let high = try Self.run(prefix, ["acquire", "x", "--no-wait", "--pid", "\(a.processIdentifier)"], maxLoad: "-1")
+            #expect(high.status == 1 && high.output.contains("load average"), "\(high.output)")
+            #expect(!FileManager.default.fileExists(atPath: prefix.path))
+
+            _ = try Self.run(prefix, ["acquire", "a", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1)
+            let full = try Self.run(prefix, ["acquire", "b", "--no-wait", "--pid", "\(b.processIdentifier)"], slots: 1)
+            #expect(full.status == 1 && full.output.contains("all 1 slots are taken"), "\(full.output)")
+        }
+    }
+
+    /// A slot whose owner ended is free; one taken by a shell loop (no PID) stays taken until its owner removes it.
+    @Test func reclaimsTheSlotOfAnOwnerThatEndedButNotOneTakenByHand() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let byHand = prefix.path
+            try FileManager.default.createDirectory(atPath: byHand, withIntermediateDirectories: false)
+            try "PR 7 checks Wed Dec 23 10:00:00 JST 2026\n".write(toFile: byHand + "/owner", atomically: true, encoding: .utf8)
+            _ = try Self.run(prefix, ["acquire", "crashed", "--no-wait", "--pid", "\(try Self.endedPID())"])
+            #expect(Self.owner(of: prefix.path + "2").hasPrefix("crashed "))
+
+            let status = try Self.run(prefix, ["status"])
+            #expect(status.output.contains("\(byHand): taken: PR 7 checks"), "\(status.output)")
+            #expect(status.output.contains("\(prefix.path)2: free (owner ended): crashed"), "\(status.output)")
+
+            let a = try Self.owner()
+            defer { a.terminate() }
+            let taken = try Self.run(prefix, ["acquire", "next", "--no-wait", "--pid", "\(a.processIdentifier)"])
+            #expect(taken.status == 0 && taken.output == prefix.path + "2\n", "\(taken.output)")
+            #expect(Self.owner(of: prefix.path + "2").hasPrefix("next "))
+            #expect(Self.owner(of: byHand).hasPrefix("PR 7 checks"))
+        }
+    }
+
+    @Test func releasesOnlyTheCallersSlot() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let a = try Self.owner(), b = try Self.owner()
+            defer { a.terminate(); b.terminate() }
+            _ = try Self.run(prefix, ["acquire", "a", "--no-wait", "--pid", "\(a.processIdentifier)"])
+            _ = try Self.run(prefix, ["acquire", "b", "--no-wait", "--pid", "\(b.processIdentifier)"])
+            let released = try Self.run(prefix, ["release", "--pid", "\(b.processIdentifier)"])
+            #expect(released.status == 0 && released.output.contains("released \(prefix.path)2"), "\(released.output)")
+            #expect(FileManager.default.fileExists(atPath: prefix.path))
+            #expect(!FileManager.default.fileExists(atPath: prefix.path + "2"))
+            let none = try Self.run(prefix, ["release", "--pid", "\(b.processIdentifier)"])
+            #expect(none.status == 0 && none.output.contains("holds no slot"), "\(none.output)")
+            #expect(FileManager.default.fileExists(atPath: prefix.path))
+        }
+    }
+
+    /// By default the owner is the process that called the script: here a shell that takes, checks and releases.
+    @Test func theCallingShellOwnsTheSlot() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            // zsh replaces itself with the last command of -c, even inside braces: release then runs as the shell
+            let shell = """
+            "$1" acquire "PR 3" --no-wait >/dev/null && sed -n 2p "$2/owner" && echo "shell $$" && { "$1" release }
+            """
+            guard FileManager.default.isExecutableFile(atPath: "/bin/zsh") else { return }
+            let result = try #require(runProcess("/bin/zsh", ["-c", shell, "sh", Self.script, prefix.path], environment: [
+                "XCMUTATE_HEAVY_LOCK": prefix.path, "XCMUTATE_HEAVY_MAX_LOAD": "1000000",
+            ]))
+            let lines = result.output.split(separator: "\n")
+            #expect(result.status == 0 && lines.count == 3, "\(result.output)")
+            #expect(lines.count == 3 && lines[0] == "pid " + lines[1].dropFirst("shell ".count), "\(result.output)")
+            #expect(lines.last?.hasPrefix("released ") == true)
+            #expect(!FileManager.default.fileExists(atPath: prefix.path))
+        }
+    }
+
+    /// Slots beyond the number in use (from a time when more were allowed) are listed until their owners remove them.
+    @Test func statusListsSlotsBeyondTheNumberInUse() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            try FileManager.default.createDirectory(atPath: prefix.path + "6", withIntermediateDirectories: false)
+            let status = try Self.run(prefix, ["status"])
+            #expect(status.output.contains("2 slots"))
+            #expect(status.output.contains("\(prefix.path): free"))
+            #expect(status.output.contains("\(prefix.path)2: free"))
+            #expect(status.output.contains("\(prefix.path)6: taken"), "\(status.output)")
+            #expect(!status.output.contains("\(prefix.path)3"))
+        }
+    }
+}
+
+/// scripts/merge-when-ready.py, against a fake `gh` that answers from a JSON file and logs each call.
+@Suite struct MergeWhenReadyTests {
+    static let script = repositoryRoot.appendingPathComponent("scripts/merge-when-ready.py").path
+    static let sha = "0123456789abcdef0123456789abcdef01234567"
+
+    static let fakeGH = #"""
+    #!/usr/bin/python3
+    import json, os, re, sys
+    args = sys.argv[1:]
+    state = json.load(open(os.environ["FAKE_GH_STATE"]))
+    with open(os.environ["FAKE_GH_LOG"], "a") as log:
+        log.write(json.dumps(args) + "\n")
+    calls = [json.loads(line) for line in open(os.environ["FAKE_GH_LOG"])]
+    polls = sum(1 for call in calls if call[:2] == ["pr", "view"])
+    def out(value):
+        print(json.dumps(value))
+        sys.exit(0)
+    if args[:2] == ["repo", "view"]:
+        print("owner/repo"); sys.exit(0)
+    if args[:2] == ["pr", "view"]:
+        if "head_after_merge" in state and any(call[:2] == ["pr", "merge"] for call in calls):
+            out(dict(state["pr"], headRefOid=state["head_after_merge"]))
+        out(state["pr"])
+    if args[:2] == ["pr", "merge"]:
+        sys.exit(state.get("merge_status", 0))
+    if args[:2] == ["run", "view"]:
+        out({"status": state.get("run_status", "completed")})
+    if args[:2] == ["run", "rerun"]:
+        sys.exit(0)
+    if args[0] == "api":
+        path = args[-1]
+        if path.endswith("/protection/required_status_checks"):
+            if "required" not in state:
+                print("HTTP 404", file=sys.stderr); sys.exit(1)
+            out({"contexts": state["required"], "checks": [{"context": name} for name in state["required"]]})
+        match = re.search(r"/check-runs/(\d+)/annotations$", path)
+        if match:
+            out(state.get("annotations", {}).get(match.group(1), []))
+        if "/check-runs" in path:
+            runs = state["check_runs"]
+            if runs and isinstance(runs[0], list):    # one list per poll
+                runs = runs[min(polls, len(runs)) - 1]
+            out({"total_count": len(runs), "check_runs": runs})
+    print("fake gh: unexpected " + " ".join(args), file=sys.stderr)
+    sys.exit(1)
+    """#
+
+    static func checkRun(_ id: Int, _ name: String, _ status: String, _ conclusion: String? = nil, annotations: Int = 0) -> [String: Any] {
+        ["id": id, "name": name, "status": status, "conclusion": conclusion ?? NSNull(),
+         "details_url": "https://github.com/owner/repo/actions/runs/900/job/\(id)",
+         "html_url": "https://github.com/owner/repo/actions/runs/900/job/\(id)",
+         "output": ["title": NSNull(), "summary": NSNull(), "annotations_count": annotations]]
+    }
+
+    static let required = ["linux (swift 6.3)", "linux (swift 6.4)"]
+    static var linuxPassed: [[String: Any]] {
+        [checkRun(1, "linux (swift 6.3)", "completed", "success"), checkRun(2, "linux (swift 6.4)", "completed", "success")]
+    }
+    static var notAcquired: [[String: Any]] {
+        [["message": "The job was not acquired by Runner of type hosted even after multiple attempts"]]
+    }
+
+    static func pullRequest(_ changes: [String: Any] = [:]) -> [String: Any] {
+        ["state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "headRefOid": sha, "baseRefName": "main",
+         "url": "https://github.com/owner/repo/pull/5"].merging(changes) { $1 }
+    }
+
+    /// Runs the script once (or polling with no pause) against `state`; returns its result and the calls to gh.
+    static func run(_ state: [String: Any], _ options: [String] = ["--once"]) throws -> (status: Int32, output: String, calls: [[String]]) {
+        try withTemporaryDirectory { directory in
+            let gh = directory.appendingPathComponent("gh")
+            try fakeGH.write(to: gh, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
+            let statePath = directory.appendingPathComponent("state.json")
+            try JSONSerialization.data(withJSONObject: state).write(to: statePath)
+            let log = directory.appendingPathComponent("calls.log")
+            let result = try #require(runProcess("/usr/bin/python3", [script, "5"] + options, environment: [
+                "MERGE_WHEN_READY_GH": gh.path, "FAKE_GH_STATE": statePath.path, "FAKE_GH_LOG": log.path,
+            ]))
+            let calls = ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").compactMap {
+                try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String]
+            }
+            return (result.status, result.output, calls)
+        }
+    }
+
+    static func merges(_ calls: [[String]]) -> [[String]] { calls.filter { $0.starts(with: ["pr", "merge"]) } }
+
+    /// The macOS unit-tests are not required: waiting for them does not hold the merge.
+    @Test func mergesWhenTheRequiredChecksPassed() throws {
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required,
+                                   "check_runs": Self.linuxPassed + [Self.checkRun(3, "unit-tests", "queued")]])
+        #expect(result.status == 0, "\(result.output)")
+        let merge = try #require(Self.merges(result.calls).only)
+        #expect(merge == ["pr", "merge", "5", "--repo", "owner/repo", "--squash", "--delete-branch",
+                          "--match-head-commit", Self.sha])
+        #expect(!result.calls.joined().contains("--admin"))
+        #expect(result.output.contains("merged"))
+    }
+
+    @Test func waitsForARequiredCheck() throws {
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required,
+                                   "check_runs": [Self.checkRun(1, "linux (swift 6.3)", "in_progress")]])
+        #expect(result.status == 3, "\(result.output)")
+        #expect(result.output.contains("linux (swift 6.3) in progress, linux (swift 6.4) not started"), "\(result.output)")
+        #expect(Self.merges(result.calls).isEmpty)
+    }
+
+    /// Polls until the checks pass, following each poll's state.
+    @Test func pollsUntilTheChecksPass() throws {
+        let running = [Self.checkRun(1, "linux (swift 6.3)", "in_progress"), Self.checkRun(2, "linux (swift 6.4)", "queued")]
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required,
+                                   "check_runs": [running, running, Self.linuxPassed]], ["--interval", "0"])
+        #expect(result.status == 0, "\(result.output)")
+        #expect(result.calls.filter { $0.starts(with: ["pr", "view"]) }.count == 3)
+        #expect(Self.merges(result.calls).count == 1)
+    }
+
+    /// A job that got no runner never ran: it is run again, and it does not stop the merge unless it is required.
+    @Test func runsAgainAJobThatGotNoRunner() throws {
+        let unitTests = Self.checkRun(3, "unit-tests", "completed", "cancelled", annotations: 2)
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required,
+                                   "check_runs": Self.linuxPassed + [unitTests], "annotations": ["3": Self.notAcquired]])
+        #expect(result.status == 0, "\(result.output)")
+        #expect(result.calls.contains(["run", "rerun", "--job", "3", "--repo", "owner/repo"]))
+        #expect(Self.merges(result.calls).count == 1)
+
+        let linux = Self.checkRun(2, "linux (swift 6.4)", "completed", "failure", annotations: 1)
+        let required = try Self.run(["pr": Self.pullRequest(), "required": Self.required,
+                                     "check_runs": [Self.linuxPassed[0], linux], "annotations": ["2": Self.notAcquired]])
+        #expect(required.status == 3, "\(required.output)")
+        #expect(required.calls.contains(["run", "rerun", "--job", "2", "--repo", "owner/repo"]))
+        #expect(required.output.contains("linux (swift 6.4) waiting for a runner"), "\(required.output)")
+        #expect(Self.merges(required.calls).isEmpty)
+    }
+
+    /// While other jobs of its workflow run still run, a job cannot be run again yet: it waits.
+    @Test func runsAJobAgainOnlyAfterItsWorkflowRunEnded() throws {
+        let linux = Self.checkRun(2, "linux (swift 6.4)", "completed", "cancelled", annotations: 1)
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "run_status": "in_progress",
+                                   "check_runs": [Self.linuxPassed[0], linux], "annotations": ["2": Self.notAcquired]])
+        #expect(result.status == 3, "\(result.output)")
+        #expect(!result.calls.contains { $0.starts(with: ["run", "rerun"]) })
+    }
+
+    @Test(arguments: [("unit-tests", "failure"), ("linux (swift 6.3)", "failure"), ("linux (swift 6.4)", "cancelled"),
+                      ("unit-tests", "timed_out")])
+    func stopsWhenACheckFailed(name: String, conclusion: String) throws {
+        let failed = Self.checkRun(7, name, "completed", conclusion, annotations: 1)
+        let others = Self.linuxPassed.filter { $0["name"] as? String != name }
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": others + [failed],
+                                   "annotations": ["7": [["message": "Process completed with exit code 1."]]]],
+                                  ["--interval", "0", "--max-hours", "0.001"])
+        #expect(result.status == 1, "\(result.output)")
+        #expect(result.output.contains("stopped: #5: \(name) ended with \(conclusion)"), "\(result.output)")
+        #expect(Self.merges(result.calls).isEmpty)
+        #expect(!result.calls.contains { $0.starts(with: ["run", "rerun"]) })
+    }
+
+    @Test(arguments: [
+        (["mergeable": "CONFLICTING"], "conflicts with main"),
+        (["isDraft": true], "is a draft"),
+        (["state": "CLOSED"], "is closed"),
+    ] as [([String: any Sendable], String)])
+    func stopsForAPullRequestThatCannotBeMerged(changes: [String: any Sendable], message: String) throws {
+        let result = try Self.run(["pr": Self.pullRequest(changes.mapValues { $0 as Any }), "required": Self.required,
+                                   "check_runs": Self.linuxPassed], ["--interval", "0", "--max-hours", "0.001"])
+        #expect(result.status == 1 && result.output.contains(message), "\(result.output)")
+        #expect(Self.merges(result.calls).isEmpty)
+    }
+
+    @Test func stopsWhenTheMergeIsRefused() throws {
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed,
+                                   "merge_status": 1], ["--interval", "0", "--max-hours", "0.001"])
+        #expect(result.status == 1 && result.output.contains("gh pr merge refused"), "\(result.output)")
+        #expect(Self.merges(result.calls).count == 1)
+    }
+
+    /// A push between the last poll and the merge: the merge names the checked commit and is refused; it waits again.
+    @Test func waitsAgainWhenACommitWasPushedBeforeTheMerge() throws {
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed,
+                                   "merge_status": 1, "head_after_merge": "fedcba9876543210"])
+        #expect(result.status == 3, "\(result.output)")
+        #expect(result.output.contains("fedcba98 was pushed after 01234567"), "\(result.output)")
+    }
+
+    /// Jobs of two workflows can have the same name: a failure of one is not hidden by the other's success.
+    @Test func keepsChecksOfTheSameNameInTwoSuitesApart() throws {
+        var failed = Self.checkRun(10, "simulator", "completed", "failure")
+        failed["check_suite"] = ["id": 1]
+        var passed = Self.checkRun(11, "simulator", "completed", "success")
+        passed["check_suite"] = ["id": 2]
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required,
+                                   "check_runs": Self.linuxPassed + [failed, passed]])
+        #expect(result.status == 1 && result.output.contains("simulator ended with failure"), "\(result.output)")
+        #expect(Self.merges(result.calls).isEmpty)
+    }
+
+    /// A run cancelled because a newer event on the same commit started the checks again does not stop the merge.
+    @Test func ignoresARunThatANewerRunReplaced() throws {
+        var cancelled = Self.checkRun(1, "linux (swift 6.3)", "completed", "cancelled")
+        cancelled["check_suite"] = ["id": 1]
+        var newer = Self.checkRun(5, "linux (swift 6.3)", "completed", "success")
+        newer["check_suite"] = ["id": 2]
+        let result = try Self.run(["pr": Self.pullRequest(), "required": Self.required,
+                                   "check_runs": [cancelled, newer, Self.linuxPassed[1]]])
+        #expect(result.status == 0, "\(result.output)")
+        #expect(Self.merges(result.calls).count == 1)
+    }
+
+    /// The caller's parent may hold a slot of its own: a release by a shell that zsh replaced frees only the shell's.
+    @Test func releaseByAReplacedShellLeavesTheParentsSlot() throws {
+        guard FileManager.default.isExecutableFile(atPath: "/bin/zsh") else { return }
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let shell = """
+            "$1" acquire outer --no-wait >/dev/null; /bin/zsh -c '"$1" acquire inner --no-wait >/dev/null && { true; "$1" release }' sh "$1"; cat "$2/owner"; "$1" release
+            """
+            let result = try #require(runProcess("/bin/sh", ["-c", shell, "sh", HeavySlotTests.script, prefix.path],
+                                                 environment: ["XCMUTATE_HEAVY_LOCK": prefix.path, "XCMUTATE_HEAVY_MAX_LOAD": "1000000"]))
+            let lines = result.output.split(separator: "\n")
+            #expect(lines.first == "released \(prefix.path)2", "\(result.output)")
+            #expect(lines.dropFirst().first?.hasPrefix("outer ") == true, "\(result.output)")
+            #expect(lines.last == "released \(prefix.path)", "\(result.output)")
+        }
+    }
+
+    @Test func aMergedPullRequestIsDone() throws {
+        let result = try Self.run(["pr": Self.pullRequest(["state": "MERGED"]), "check_runs": []])
+        #expect(result.status == 0 && result.output.contains("#5 is merged"), "\(result.output)")
+    }
+}

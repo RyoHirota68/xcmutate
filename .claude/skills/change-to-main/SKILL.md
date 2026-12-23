@@ -78,8 +78,16 @@ gh run watch "$id" --exit-status                 # in the background; it can tak
   on the final commit if the review changed code that they exercise.
 
 Locally, `scripts/run-checks.py <names>` runs the same, one after another, on a simulator that it creates and deletes,
-and prints the same table. Run at most one long check at a time on a Mac that other work shares, and look at `uptime`
-first. For a single check by hand, make a simulator of your own:
+and prints the same table. On a Mac that other work shares, hold a slot of `scripts/heavy-slot.py` while a long check
+runs, taken and released in the shell that runs it (in the background; `acquire` waits for a free slot and a load
+average of at most 60, and a slot whose shell ended is free again):
+
+```bash
+scripts/heavy-slot.py acquire "<branch> checks" && { scripts/run-checks.py $names; scripts/heavy-slot.py release; }
+scripts/heavy-slot.py status                      # who holds the slots
+```
+
+For a single check by hand, make a simulator of your own, inside a slot as well:
 
 ```bash
 udid="$(scripts/temp-simulator.sh create)"
@@ -119,8 +127,9 @@ gh pr checks <number> --watch --fail-fast       # in the background
 ```
 
 If a check fails, read its log (`gh run view <id> --log-failed`), fix the cause, review the fix, and push once more.
-A job that failed with "The job was not acquired by Runner" never ran: there was no macOS runner. Run it again
-(`gh run rerun <id> --failed`); it says nothing about the change.
+A job that failed with "The job was not acquired by Runner" never ran: there was no runner. Run it again
+(`gh run rerun --job <job id>`); it says nothing about the change. `scripts/merge-when-ready.py` (step 8) does this by
+itself.
 
 **Regressions (maintainer, or anyone in a fork with Actions enabled).** When `scripts/checks-for-change.py` lists
 `regressions` under "must pass before the merge" (a change to what decides a verdict: `Sources/MutatorCore/`,
@@ -149,17 +158,22 @@ what decides a verdict, run them again. A pull request from a fork has no branch
 
 ## 8. Merge (maintainer)
 
-When the required check `unit-tests` and the rest of CI have passed, the run of `regressions.yml` has passed if the
-change needs it (step 7), and the pull request says what was checked. Nothing runs the regressions on `main` after a
+When the required checks (those of the branch protection of `main`) have passed and no other check of CI failed, the
+run of `regressions.yml` has passed if the change needs it (step 7), and the pull request says what was checked. Nothing runs the regressions on `main` after a
 merge, so check before it: if `main` took commits that change what decides a verdict after the commit the branch's
 run started from (`scripts/checks-for-change.py --base <the branch's merge base> --head origin/main` lists
 `regressions`), rebase and run the regressions again on the rebased branch. Two changes that each passed alone can
 fail together.
 
 ```bash
-git fetch -q && git rebase origin/main && git push --force-with-lease   # only if main moved since; then wait for CI again
-gh pr merge <number> --squash
+git fetch -q && git rebase origin/main && git push --force-with-lease   # only if main moved since
+scripts/merge-when-ready.py <number>            # in the background: waits for the checks, then merges
 ```
+
+`merge-when-ready.py` polls every five minutes, runs again jobs that got no runner, and squash-merges the head commit
+it checked, deleting the branch. It waits only for the required checks: start it after the run of `regressions.yml`
+has passed, when the change needs one. It stops with the reason (and exit status 1) when a check failed, the pull request
+conflicts with `main` or the merge is refused: fix that, push, and start it again. Do not write a loop of your own.
 
 Then check that the issue was closed (`gh issue view <issue>`).
 

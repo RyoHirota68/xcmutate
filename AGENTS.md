@@ -102,8 +102,12 @@ Several agents or people often work on this repository on one Mac at the same ti
 
 - Each change has its own worktree and branch from `origin/main`
   (`git worktree add -b <branch> <dir>/<branch> origin/main`); nobody switches branches in a shared clone.
-- At most one long check (a fixture, the units, Muter, `init`, `--time-limit`) runs on the Mac at a time, counting
-  everyone's. Look at `uptime` first; when the Mac is loaded, use `checks.yml` on GitHub instead.
+- A long check run locally (a fixture, the units, Muter, the regressions, `init`, `--time-limit`) holds a slot of
+  `scripts/heavy-slot.py`, taken in the shell that runs it:
+  `scripts/heavy-slot.py acquire "<who and what>" && { <the checks>; scripts/heavy-slot.py release; }`.
+  `acquire` waits for one of the slots (default 4, counting everyone's) and for a load average of at most 60; hold one
+  slot at a time, and run several checks one after another inside it. `scripts/heavy-slot.py status` lists the
+  holders. Do not write your own loop around `mkdir` for this. When the Mac is loaded, use `checks.yml` on GitHub.
 - Review the whole branch locally and fix what the review finds before pushing. Push once: every push to a pull
   request cancels its running CI and starts it again.
 - The regressions (`scripts/verify-regressions.sh`) are not part of CI. A pull request that changes what decides a
@@ -111,8 +115,10 @@ Several agents or people often work on this repository on one Mac at the same ti
   `scripts/checks-for-change.py` lists `regressions` for it) runs them on GitHub before the merge,
   `gh workflow run regressions.yml --ref <branch>`, and the run must pass (the skill below finds the run). Do not run
   all of them locally or in another workflow; run one fixture locally while working on it.
-- A job that fails with "The job was not acquired by Runner" never ran (no macOS runner was free): `gh run rerun <id>
-  --failed`.
+- To merge, run `scripts/merge-when-ready.py <number>` in the background instead of a loop of your own: it polls every
+  five minutes, runs again a job that failed with "The job was not acquired by Runner" (it never ran: no runner was
+  free), stops with the reason when a check failed or the pull request conflicts with `main`, and squash-merges when
+  the required checks have passed. It never edits the pull request and never uses `--admin`.
 - `checks.yml` runs one macOS job unless asked for more, and macOS jobs of the account run at most five at a time:
   ask for `jobs=2` or `3` only for checks that take hours.
 - Stop only processes that you started (by their task or process id, or filtered by your worktree's path), never all
