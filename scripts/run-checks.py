@@ -73,6 +73,65 @@ CHECKS = {
     "release": (dict(command=["scripts/make-release.sh"]), 15),
 }
 
+# self-mutation mutates what changed since --base. When that makes no mutant (no Swift file of Sources/ changed, or
+# only lines without mutants: a change of the script itself, a version bump), it runs on this file instead, so that the
+# check still runs the tool on its source; its log and result line say so
+SELF_MUTATION_FALLBACK = "Sources/MutatorCore/DiffFilter.swift"
+SELF_MUTATION_REPORT = os.path.join(REPO, ".build", "self-mutation", "report.json")
+
+
+def mutants_in_report():
+    """The number of mutants in self-mutation's report; None when there is no report that can be read."""
+    try:
+        with open(SELF_MUTATION_REPORT, encoding="utf-8") as f:
+            results = json.load(f).get("results")
+        return len(results) if isinstance(results, list) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def run_self_mutation(base, env, log):
+    """(status, result line or None). Fails without running when the base cannot be read, or contains HEAD while
+    Sources/ has no uncommitted change (a run on main without the previous release's tag as base would mutate nothing
+    of the release)."""
+    def refuse(message):
+        with open(log, "w") as f:
+            f.write(message + "\n")
+        return 1, message
+    if subprocess.run(["git", "-C", REPO, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"],
+                      capture_output=True).returncode != 0:
+        return refuse(f"self-mutation: no commit {base} to compare with (--base)")
+    # --since also takes uncommitted changes: refuse only when there are none in Sources/ either
+    uncommitted = subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--", "Sources"], capture_output=True,
+                                 text=True).stdout.strip()
+    if not uncommitted and subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", "HEAD", base]).returncode == 0:
+        return refuse(f"self-mutation: {base} already contains HEAD, so nothing changed since it; before a release,"
+                      " give the previous release's tag (--base, or base of checks.yml)")
+    if os.path.exists(SELF_MUTATION_REPORT):
+        os.remove(SELF_MUTATION_REPORT)
+    status = run_logged("self-mutation", ["scripts/self-mutation.sh", "--since", base], env, log)
+    count = mutants_in_report()
+    if status != 0:
+        return status, None
+    if count is None:
+        return 1, "self-mutation: no report at .build/self-mutation/report.json"
+    if count > 0:
+        return 0, None
+    note = f"self-mutation: no mutant in what changed since {base}; ran on {SELF_MUTATION_FALLBACK} instead"
+    first = log + ".since"
+    os.replace(log, first)
+    os.remove(SELF_MUTATION_REPORT)
+    status = run_logged("self-mutation", ["scripts/self-mutation.sh", SELF_MUTATION_FALLBACK], env, log)
+    with open(log, "a") as f, open(first) as before:
+        f.write(f"\n{note}\n== the run with --since {base}:\n{before.read()}")
+    os.remove(first)
+    if status != 0:
+        return status, None
+    if not mutants_in_report():
+        return 1, f"self-mutation: no mutant in {SELF_MUTATION_FALLBACK} either"
+    return 0, f"{note} ({mutants_in_report()} mutants)"
+
+
 # Pairs that compare-reports compares: (one process per mutant, --shared-process); they stay in one job
 PAIRS = [("fixture-one-process", "fixture"), ("fixture-units", "fixture-units-shared"), ("muter", "muter-shared")]
 
@@ -281,11 +340,15 @@ def main():
                 status = compare_reports(log, ran)
             elif name == "init-fixture":
                 status = init_fixture(udid, env, log)
+            elif name == "self-mutation":
+                status, judged = run_self_mutation(args.base, {**env, **spec.get("env", {})}, log)
             else:
                 command = [c.format(udid=udid, base=args.base) for c in spec["command"]]
                 status = run_logged(name, command, {**env, **spec.get("env", {})}, log)
             minutes = (time.time() - start) / 60
             line = last_result_line(log)
+            if name == "self-mutation":
+                line = judged or line
             if name in ("muter", "muter-shared"):
                 status, judged = muter_status(name, status)
                 line = judged or line

@@ -25,8 +25,10 @@ development, and that may be said.
   asked to, never boot, shut down or delete a simulator you did not create.
 - `brew install`, `brew tap` and `sudo` only when the user asks for them.
 - `ToolInfo.version` (`Sources/MutatorRunner/ToolInfo.swift`) changes only in a release. Work that is not released yet
-  goes under `## [Unreleased]` at the top of `CHANGELOG.md`: one line per pull request for anything a user can
-  notice. The release pull request turns that heading into `## [<version>] - <date>`.
+  gets one file per pull request for anything a user can notice, `changelog.d/<issue number>.md`, with its entry
+  under its heading (`### Fixed` …; [changelog.d/README.md](changelog.d/README.md)). Do not edit `CHANGELOG.md`: CI
+  fails on a new line in its `## [Unreleased]` section. The release pull request collects the files into
+  `## [<version>] - <date>` with `scripts/collect-changelog.py`.
 - **English documents** state facts with their conditions and avoid sales language, superlatives and filler (the tone
   of the existing `docs/`). Messages printed by the tool are in English. `README.ja.md` mirrors `README.md` section by
   section.
@@ -76,6 +78,10 @@ swift test --filter StableKeyTests           # one suite
   -f checks="$(scripts/checks-for-change.py --names)"` when that list is not empty (one macOS job; the job summary
   has a line of result per check; the skill below says how to find the run and when to ask for more jobs). Do not
   write a temporary workflow for them. `scripts/run-checks.py <names>` runs the same locally.
+- The checks that take hours (self-mutation, Muter, the fixture with one process per mutant, the generated programs,
+  the public corpus) are not run for a pull request: the script lists them under "The release runs these", and the
+  release runs them once on its commit (`--release-names`). A pull request that changes one of their scripts or
+  fixtures runs that one.
 - The whole procedure for one change, in order: [.claude/skills/change-to-main/SKILL.md](.claude/skills/change-to-main/SKILL.md).
 
 Often used, with their times on an idle Mac (a loaded one takes several times longer):
@@ -119,6 +125,9 @@ Several agents or people often work on this repository on one Mac at the same ti
   five minutes, runs again a job that failed with "The job was not acquired by Runner" (it never ran: no runner was
   free), stops with the reason when a check failed or the pull request conflicts with `main`, and squash-merges when
   the required checks have passed. It never edits the pull request and never uses `--admin`.
+- The required checks of `main` are `linux (swift 6.3)` and `linux (swift 6.4)`. `unit-tests` (macOS) is not required
+  because macOS runners are often all busy; when a pull request is merged before it ran, the pull request quotes the
+  result of `swift test` on a Mac. It must pass on the commit of a release before the tag.
 - `checks.yml` runs one macOS job unless asked for more, and macOS jobs of the account run at most five at a time:
   ask for `jobs=2` or `3` only for checks that take hours.
 - Stop only processes that you started (by their task or process id, or filtered by your worktree's path), never all

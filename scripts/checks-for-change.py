@@ -7,6 +7,7 @@
     scripts/checks-for-change.py --diff-file <file> # the changes of a diff (- for standard input), e.g. gh pr diff
     scripts/checks-for-change.py --files a b ...    # for these paths (no diff: only the rules by path apply)
     scripts/checks-for-change.py --names            # only the names of the checks to run, on one line
+    scripts/checks-for-change.py --release-names    # the names of the checks that run before a release, on one line
     scripts/checks-for-change.py --check-table      # compare the rules below with the table of CONTRIBUTING.md
 
 The rules below follow the rows of the table. Each rule names its row by the text of its first cell, and
@@ -32,11 +33,18 @@ code into the project or the test host (WRITES_CODE), count as code. Which lines
 from the files before and after the change; with --diff-file, from the files of this checkout (for a file that is not
 there, every line with a comment or shown text counts as code).
 
+The checks that take hours and measure the tool as a whole rather than one change (RELEASE below: self-mutation,
+Muter both ways, the fixture with one process per mutant, the generated programs, the public corpus) are not run for
+each pull request. They are listed under their own heading, as checks that the release runs once on its commit, for all
+the changes since the last release (docs/development/releasing.md); --names leaves them out, and --release-names
+prints them.
+
 Output: the checks that CI runs anyway (no need to run them by hand), the checks to run, the workflows to start by
-hand before the merge (`regressions`: .github/workflows/regressions.yml, for a change to what decides a verdict), and
-the checks that need a person (a second repository, a measurement before and after). --names prints the second
-group only, separated by spaces, ready for `gh workflow run checks.yml -f checks="..."` or `scripts/run-checks.py`.
---list prints every name that it can print there; scripts/run-checks.py --list must print the same (ChecksForChangeTests).
+hand before the merge (`regressions`: .github/workflows/regressions.yml, for a change to what decides a verdict), the
+checks that the release runs, and the checks that need a person (a second repository, a measurement before and
+after). --names prints the second group only, separated by spaces, ready for `gh workflow run checks.yml -f
+checks="..."` or `scripts/run-checks.py`. --list prints every name that it can print there or with --release-names;
+scripts/run-checks.py --list must print the same (ChecksForChangeTests).
 """
 
 import argparse
@@ -148,6 +156,13 @@ LONG = {"fixture", "fixture-one-process", "fixture-units", "fixture-units-shared
         "fixture-restore", "fixture-guards", "generated-programs", "public-corpus", "self-mutation", "muter",
         "muter-shared", "compare-reports", "measure-load"}
 
+# The checks that take hours and measure the tool as a whole: they run before a release, on its commit, not for each
+# pull request. A row of the table that names one of them says "before the release" (--check-table).
+RELEASE = {"self-mutation", "muter", "muter-shared", "fixture-one-process", "generated-programs", "public-corpus"}
+# What the release runs: those, with the fixture check and compare-reports, which compares the pairs of reports
+# (one process per mutant and --shared-process: the fixture, each Muter project)
+RELEASE_RUN = sorted(RELEASE | {"fixture", "compare-reports"})
+
 # The words of the narrower rules below whose checks are long: code with them gets the fixture check as well
 RUN_WORDS = (VERDICT_WORDS + ["selectTests", "TestSelection"]
              + ["sharedProcess", "SharedProcess", "launchDirectly", "workers", "Workers", "testHost"]
@@ -225,6 +240,8 @@ RULES = [
      [], ["swift-test", "fixture"]),
 ]
 
+RELEASE_SCRIPT_ROW = "a changed check of the release"
+
 # Rules beyond the table: a changed check script or fixture is run itself. Fixtures/GuardCases is what
 # verify-fixture-guards.sh adds to the fixture.
 EXTRA_RULES = [
@@ -238,6 +255,22 @@ EXTRA_RULES = [
      ["fixture-units", "fixture-units-shared", "compare-reports", "reuse"]),
     # verify-fixture-units.sh compares its results with compare-fixture.py --units
     ("a changed comparison of the fixture's units", ["scripts/compare-fixture.py"], [], ["fixture-units"]),
+] + [
+    # A changed script or fixture of a check that runs before the release is run in its own pull request, so that the
+    # release does not find it broken
+    (RELEASE_SCRIPT_ROW, patterns, [], checks) for patterns, checks in [
+        (["scripts/verify-generated-programs.sh", "scripts/fuzz/gen.py", "scripts/fuzz/exec_check.py"],
+         ["generated-programs"]),
+        (["scripts/verify-public-corpus.sh", "scripts/fuzz/corpus_check.py"], ["public-corpus"]),
+        (["scripts/self-mutation.sh"], ["self-mutation"]),
+        (["Fixtures/muter/*", "scripts/verify-muter-fixtures.sh", "scripts/muter/*"], ["muter", "muter-shared"]),
+        # The fixture's unit tests and test plans: one process per mutant reads them differently from shared processes
+        (["Fixtures/SampleApp/SampleAppUnit*", "Fixtures/SampleApp/*.xctestplan", "Fixtures/SampleApp/expected.json",
+          "scripts/verify-fixture.sh", "scripts/build-fixture.sh", "scripts/compare-fixture.py"],
+         ["fixture-one-process", "compare-reports"]),
+        # How self-mutation runs and passes (its base, the file it falls back on) is decided in run-checks.py
+        (["scripts/run-checks.py"], ["self-mutation"]),
+    ]
 ]
 
 # Files of the rule above that cannot change a verdict: text generated from the documents, the version
@@ -428,6 +461,7 @@ def select(paths, changes, contents=lambda path: (None, None)):
     """`contents(path)`: the text of the file before and after the change (None when not known)."""
     chosen = {}   # check name -> reasons
     only_general, messages_only = [], []
+    now = set()   # checks of the release whose own script or fixture changed: run for this change
     for path in paths:
         rows = []
         message_only, code = False, ""
@@ -447,13 +481,15 @@ def select(paths, changes, contents=lambda path: (None, None)):
                 reason = word and f"{row}; a changed line has \"{word}\""
             if reason:
                 rows.append(row)
+                if row == RELEASE_SCRIPT_ROW:
+                    now.update(checks)
                 for c in checks:
                     if message_only and c in LONG:
                         continue
                     chosen.setdefault(c, []).append(f"{path} ({reason})")
         if not message_only and set(rows) <= set(BROAD_ROWS) and match(path, NARROW_HINT_PATHS):
             only_general.append(path)
-    return chosen, only_general, messages_only
+    return chosen, only_general, messages_only, now
 
 
 def table_rows(text):
@@ -490,6 +526,9 @@ def check_table():
             problems.append(f"the row \"{first}\" names swift test, which its rule does not list")
         if "full fixture check" in second and not any(c.startswith("fixture") for c in rules[first]):
             problems.append(f"the row \"{first}\" names the full fixture check, which its rule does not list")
+        release = sorted(set(rules[first]) & RELEASE)
+        if release and "before the release" not in second.lower():
+            problems.append(f"the row \"{first}\" does not say \"before the release\" for {', '.join(release)}")
     for row in rules:
         if row not in [first for first, _ in rows]:
             problems.append(f"the rule for \"{row}\" has no row in CONTRIBUTING.md")
@@ -497,6 +536,9 @@ def check_table():
         for c in checks:
             if c not in CHECKS:
                 problems.append(f"no check named {c}")
+    for c in sorted(RELEASE | set(RELEASE_RUN)):
+        if CHECKS.get(c, ("", ""))[1] != "run":
+            problems.append(f"the release check {c} is not a check to run")
     for p in problems:
         print(f"checks-for-change: {p}", file=sys.stderr)
     if problems:
@@ -513,6 +555,8 @@ def main():
     parser.add_argument("--diff-file", help="a diff to read instead of git's (- for standard input; best without"
                                              " renames: git diff --no-renames)")
     parser.add_argument("--names", action="store_true")
+    parser.add_argument("--release-names", action="store_true",
+                        help="the names of the checks that run before a release (for scripts/run-checks.py)")
     parser.add_argument("--check-table", action="store_true")
     parser.add_argument("--list", action="store_true", help="the names of the checks to run (what --names can print)")
     args = parser.parse_args()
@@ -520,6 +564,9 @@ def main():
         return check_table()
     if args.list:
         print(" ".join(c for c in CHECKS if CHECKS[c][1] == "run"))
+        return 0
+    if args.release_names:
+        print(" ".join(c for c in CHECKS if c in RELEASE_RUN))
         return 0
 
     contents = None
@@ -563,11 +610,14 @@ def main():
                                         errors="replace")
                 return result.stdout if result.returncode == 0 else ""   # a file that is new or removed: no lines
             return show(base), show(args.head)
-    chosen, only_general, messages_only = select(paths, changes, contents or (lambda path: (None, None)))
+    chosen, only_general, messages_only, now = select(paths, changes, contents or (lambda path: (None, None)))
 
     order = list(CHECKS)
-    kinds = ("ci", "run", "merge", "manual")
-    by_kind = {kind: [c for c in order if c in chosen and CHECKS[c][1] == kind] for kind in kinds}
+    kinds = ("ci", "run", "merge", "release", "manual")
+
+    def kind_of(c):
+        return "release" if c in RELEASE and c not in now else CHECKS[c][1]
+    by_kind = {kind: [c for c in order if c in chosen and kind_of(c) == kind] for kind in kinds}
     if args.names:
         print(" ".join(by_kind["run"]))
         return 0
@@ -577,6 +627,8 @@ def main():
     print(f"{len(paths)} changed file(s)")
     titles = {"ci": "CI runs these on the pull request:", "run": "Run these:",
               "merge": "Start these on GitHub by hand; they must pass before the merge:",
+              "release": "The release runs these on its commit, for every change since the last release (not needed"
+                         " for this pull request; docs/development/releasing.md):",
               "manual": "These need something outside this repository:"}
     for kind in kinds:
         if not by_kind[kind]:

@@ -24,5 +24,5 @@ Closes #
 
 - [ ] I can explain what this change does and why, whatever tools helped to write it
 - [ ] Documentation is updated where behavior, options or output changed (`README.md`, `docs/`). `README.ja.md` too, or a note here that it still needs the same change
-- [ ] A line was added to `CHANGELOG.md` for anything a user can notice
+- [ ] A file was added to `changelog.d/` for anything a user can notice (`CHANGELOG.md` itself is not edited; see `changelog.d/README.md`)
 - [ ] No names, paths or identifiers from private projects in code, tests, fixtures, documentation or commit messages

@@ -117,6 +117,11 @@ import Testing
 
     static let repositoryURL = "https://github.com/RyoHirota68/xcmutate/blob/main/"
 
+    /// A file of changelog.d/ other than its README: an entry that the release puts into CHANGELOG.md.
+    static func isChangelogEntry(_ page: String) -> Bool {
+        page.hasPrefix("changelog.d/") && page != "changelog.d/README.md"
+    }
+
     @Test func everyLinkPointsAtAFileAndAHeadingThatExist() throws {
         var problems: [String] = []
         let pages = try Self.pages()
@@ -131,6 +136,9 @@ import Testing
                     base = ""
                 } else if target.contains("://") || target.hasPrefix("mailto:") {
                     continue
+                } else if Self.isChangelogEntry(page) {
+                    // Collected into CHANGELOG.md at the top of the repository, so its links start there
+                    base = ""
                 } else {
                     base = (page as NSString).deletingLastPathComponent
                 }

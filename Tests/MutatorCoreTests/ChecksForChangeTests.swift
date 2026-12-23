@@ -34,7 +34,7 @@ import Testing
         // Files that can change neither a verdict nor what a run does: unit tests only (and CI)
         (["Sources/MutatorRunner/Reporters.swift"], ""),
         (["Tests/MutatorCoreTests/OperatorTests.swift"], ""),
-        (["scripts/run-checks.py"], ""),
+        (["scripts/run-checks.py"], "self-mutation"),
         (["CHANGELOG.md", ".github/workflows/ci.yml"], ""),
         (["Sources/MutatorRunner/Reuse.swift"], "reuse"),
         (["Sources/MutatorRunner/ProjectSetup.swift"], "init init-fixture"),
@@ -45,11 +45,19 @@ import Testing
         (["scripts/temp-simulator.sh"], "fixture"),
         (["Sources/xcmutate/XCMutate.swift"], "fixture"),
         (["Package.resolved"], "fixture release"),
-        (["Sources/MutatorCore/StableKey.swift"], "fixture self-mutation muter"),
-        (["Sources/MutatorRunner/Judgement.swift"], "fixture self-mutation muter"),
-        (["Sources/MutatorCore/Instrumenter.swift"], "fixture generated-programs public-corpus muter"),
-        (["Sources/MutatorRunner/SharedProcess.swift"],
-         "fixture fixture-one-process fixture-units fixture-units-shared muter muter-shared compare-reports"),
+        // The checks that take hours run before the release, not for a pull request
+        (["Sources/MutatorCore/StableKey.swift"], "fixture"),
+        (["Sources/MutatorRunner/Judgement.swift"], "fixture"),
+        (["Sources/MutatorCore/Instrumenter.swift"], "fixture"),
+        (["Sources/MutatorRunner/SharedProcess.swift"], "fixture fixture-units fixture-units-shared compare-reports"),
+        // ... unless their own script or fixture changed
+        (["scripts/verify-generated-programs.sh"], "generated-programs"),
+        (["scripts/fuzz/corpus_check.py"], "public-corpus"),
+        (["scripts/self-mutation.sh"], "self-mutation"),
+        (["Fixtures/muter/README.md"], "muter muter-shared"),
+        (["Fixtures/SampleApp/expected.json"], "fixture fixture-one-process compare-reports"),
+        (["Fixtures/SampleApp/SampleApp.xctestplan"], "fixture fixture-one-process fixture-units fixture-units-shared compare-reports"),
+        (["changelog.d/210.md", "scripts/collect-changelog.py"], ""),
         (["action.yml"], "action"),
         (["packaging/xcmutate.rb"], "release"),
     ])
@@ -57,6 +65,24 @@ import Testing
         let result = try Self.run(["--names", "--files"] + files)
         #expect(result.status == 0, "\(result.output)")
         #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == expected, "\(files)")
+    }
+
+    /// The checks that take hours are listed for the release, not to run for the pull request; --release-names
+    /// prints what the release runs.
+    @Test func theChecksThatTakeHoursAreListedForTheRelease() throws {
+        let result = try Self.run(["--files", "Sources/MutatorRunner/Judgement.swift", "Sources/MutatorCore/Instrumenter.swift",
+                                   "Sources/MutatorRunner/SharedProcess.swift"])
+        #expect(result.status == 0, "\(result.output)")
+        let parts = result.output.components(separatedBy: "The release runs these on its commit")
+        try #require(parts.count == 2, "\(result.output)")
+        let release = parts[1].components(separatedBy: "\n\n")[0]
+        for name in ["self-mutation", "muter", "muter-shared", "fixture-one-process", "generated-programs", "public-corpus"] {
+            #expect(release.contains("  \(name) "), "\(name): \(result.output)")
+            #expect(!parts[0].contains("  \(name) "), "\(name): \(result.output)")
+        }
+        let names = try Self.run(["--release-names"])
+        #expect(names.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                == "fixture fixture-one-process generated-programs public-corpus self-mutation muter muter-shared compare-reports")
     }
 
     /// The regressions run on GitHub by hand before the merge of a change to what decides a verdict, and only then.
@@ -142,6 +168,7 @@ import Testing
         #expect(result.status == 0, "\(result.output)")
         #expect(result.output.contains("fixture-one-process"), "\(result.output)")
         #expect(result.output.contains("self-mutation"), "\(result.output)")
+        #expect(result.output.contains("The release runs these"), "\(result.output)")
         #expect(!result.output.contains("Only comments and the text of help and progress lines"), "\(result.output)")
     }
 
@@ -149,9 +176,10 @@ import Testing
     @Test func aStringOfAFileThatWritesCodeIsCode() throws {
         let result = try Self.runOnDiff(Self.diff("Sources/MutatorCore/Instrumenter.swift",
                                                   removed: [#"        let message = "-> Bool { \(p).isOn(id) }""#],
-                                                  added: [#"        let message = "-> Bool { !\(p).isOn(id) }""#]), names: true)
-        #expect(result.output.contains("fixture"), "\(result.output)")
-        #expect(result.output.contains("generated-programs"), "\(result.output)")
+                                                  added: [#"        let message = "-> Bool { !\(p).isOn(id) }""#]))
+        #expect(result.output.contains("  fixture "), "\(result.output)")
+        // For the release
+        #expect(result.output.contains("  generated-programs "), "\(result.output)")
     }
 
     /// A diff whose paths cannot be read, or an empty one (gh pr diff that failed), is refused rather than read as no
@@ -198,7 +226,7 @@ import Testing
         let result = try Self.runOnDiff(Self.diff("Sources/MutatorRunner/ShardMerge.swift",
                                                   removed: ["        guard merged.gatePassed else { return }"],
                                                   added: ["        guard !merged.gatePassed else { return }"]), names: true)
-        #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == "fixture self-mutation muter", "\(result.output)")
+        #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == "fixture", "\(result.output)")
     }
 
     /// A file under Sources/ that no narrower row names gets unit tests and the note; a word in the code of its
