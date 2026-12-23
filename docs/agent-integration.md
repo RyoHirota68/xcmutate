@@ -110,6 +110,8 @@ When tests were narrowed (`--select-tests`, `--only-testing`), the wording is "a
 
 Nothing in the report is specific to one agent. A tool of your own can read it the same way: take the keys from `scopes[].gaps[]`, and pass them to `run --only` after changing the tests.
 
+`scripts/verify-agent-report.sh`, in the repository of the tool, does this loop without an agent, on a copy of `Fixtures/LogicKit` with `--runner swiftpm` (about 2 to 3 minutes on a Mac, no simulator, no model or network service). It checks that stdout holds one JSON document that agrees with the JSON report of the same run (keys, statuses, counts, one gap for each Survived and NotReached mutant), adds a test written in advance for one Survived gap, runs that gap's key with `--only` (Killed, no gap), and checks that the next full run still has every other gap and that the production files and `xcmutate.accepted.json` were not touched. It also checks that runs which must not pass for a clean full run say so: `--only` with an unknown key (`complete: false`, `incompleteReasons: ["unknownKeys"]`, exit code 0 without a gate and 7 with `--fail-on-survived`), `--only` with unknown keys only (exit code 2, nothing on stdout), and a sample (`incompleteReasons: ["sampled"]`). `scripts/verify-agent-report.sh --broken` replaces the test with one that misses the boundary value, and the check fails.
+
 ### A run in CI
 
 The GitHub Action writes `agent.json` next to the other reports and uploads it with them ([ci.md](ci.md#reviewing-a-run-with-a-coding-agent)). To review the gaps of a CI run with an agent, without running the mutants again:

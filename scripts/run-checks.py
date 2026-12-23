@@ -65,6 +65,7 @@ CHECKS = {
     "compare-reports": (dict(command=None), 1),
     "reuse": (dict(command=["scripts/verify-reuse.sh", "{udid}"], simulator=True, xcodegen=True), 30),
     "swiftpm-runner": (dict(command=["scripts/verify-swiftpm-runner.sh"]), 15),
+    "agent-report": (dict(command=["scripts/verify-agent-report.sh"]), 5),
     "time-limit": (dict(command=["scripts/verify-time-limit.sh"]), 15),
     "impact": (dict(command=["scripts/verify-impact.sh"]), 10),
     "test-scope": (dict(command=["scripts/verify-test-scope.sh"]), 5),
