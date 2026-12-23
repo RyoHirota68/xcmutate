@@ -251,9 +251,9 @@ struct Xcode {
         let base = ["swift", "test", "--skip-build", "--scratch-path", scratchPath.path]
         func command(_ arguments: [String]) -> [String] { base + arguments + filters + options.extraTestArguments }
         guard traced else {
-            return (command((readsXCTestLines ? [] : ["--parallel"]) + ["--xunit-output", resultBundle.appendingPathComponent("tests.xml").path]), nil)
+            return (command((readsXCTestLines ? [] : ["--parallel", "-v"]) + ["--xunit-output", resultBundle.appendingPathComponent("tests.xml").path]), nil)
         }
-        return (command(["--parallel", "--num-workers", "1", "--disable-swift-testing", "--xunit-output", resultBundle.appendingPathComponent("xctest.xml").path]),
+        return (command(["--parallel", "-v", "--num-workers", "1", "--disable-swift-testing", "--xunit-output", resultBundle.appendingPathComponent("xctest.xml").path]),
                 command(["--no-parallel", "--disable-xctest", "--xunit-output", resultBundle.appendingPathComponent("swift-testing.xml").path]))
     }
 
@@ -283,7 +283,7 @@ struct Xcode {
     private func swiftTestParallelArguments(resultBundle: URL) -> [String] {
         let filters = options.onlyTesting.flatMap { ["--filter", Self.swiftTestPattern(for: $0)] }
             + options.skipTesting.flatMap { ["--skip", Self.swiftTestPattern(for: $0)] }
-        return ["swift", "test", "--skip-build", "--scratch-path", scratchPath.path, "--parallel", "--xunit-output",
+        return ["swift", "test", "--skip-build", "--scratch-path", scratchPath.path, "--parallel", "-v", "--xunit-output",
                 resultBundle.appendingPathComponent("parallel").appendingPathComponent("tests.xml").path] + filters + options.extraTestArguments
     }
 
@@ -301,7 +301,7 @@ struct Xcode {
     private func swiftTestAfterUnreadableLines(resultBundle: URL, log: URL, first: ProcessOutcome, reason: String, timeoutOfRun: TimeInterval?,
                                                isBaseline: Bool, variables: [String: String], state: SwiftPMLineState,
                                                run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
-        let firstText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        let firstText = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         let separated = firstText + (firstText.isEmpty || firstText.hasSuffix("\n") ? "" : "\n")
         // Only the first run without mutants (the baseline) decides the mode: the limits of the later runs come from it
         guard isBaseline else {
@@ -321,7 +321,7 @@ struct Xcode {
             try? Data().write(to: URL(fileURLWithPath: trace))
         }
         var outcome = try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: .some(left), run: run)
-        let parallelText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        let parallelText = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         try? (separated + "\(Self.parallelRerunNote) (\(reason)): it runs again with --parallel, whose result files decide, and so do all later runs\n" + parallelText)
             .write(to: log, atomically: true, encoding: .utf8)
         outcome.duration += first.duration
@@ -335,13 +335,39 @@ struct Xcode {
         let outcome = try run(swiftTestParallelArguments(resultBundle: resultBundle), log, timeout)
         guard !outcome.timedOut, !InterruptState.isInterrupted else { return outcome }
         let xctest = parallel.appendingPathComponent("tests.xml")
-        let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-        if let summary = SwiftPMResults.summary(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest), log: text) {
-            try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
-        }
+        writeParallelSummary(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest), resultBundle: resultBundle, log: log)
         try? JSONEncoder().encode(SwiftPMResults.suites(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest)))
             .write(to: resultBundle.appendingPathComponent(SwiftPMResults.suitesFileName))
         return outcome
+    }
+
+    /// The summary of a run in which XCTest ran with `--parallel`, from SwiftPM's result files and XCTest's lines
+    /// ([SwiftPMResults.parallelSummary]). When an XCTest test did not end (its process ended in the middle, `exit`)
+    /// and no other test failed, the run passed or failed only as far as SwiftPM can tell: it gets no summary and a line
+    /// in its log that says why ([unreadableNote]), which makes a run with a mutant RunnerError and stops a run without
+    /// mutants. `record`: the file that holds XCTest's lines from the first switch on (the run that records the tests of
+    /// `--select-tests reach`).
+    private func writeParallelSummary(xctest: URL, testing: URL, resultBundle: URL, log: URL, record: URL? = nil) {
+        // Bytes that are not UTF-8 (a test that writes binary data) do not make the log unreadable
+        let text = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let recordText = record.flatMap { try? String(decoding: Data(contentsOf: $0), as: UTF8.self) }
+        let result = SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: text, record: recordText)
+        if let (why, last) = result.noEvidence {
+            let printed = last.map { "; it printed last: \"\($0)\"" } ?? ""
+            let note = (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + "\(Self.unreadableNote) (\(why)); no verdict without them\(printed); log: \(log.path)\n"
+            // Appended: the log stays as the run wrote it
+            if let handle = try? FileHandle(forWritingTo: log) {
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: Data(note.utf8))
+                try? handle.close()
+            } else {
+                try? note.write(to: log, atomically: true, encoding: .utf8)
+            }
+            return
+        }
+        if let summary = result.summary {
+            try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+        }
     }
 
     /// `swift test` with the switches of one run. The variables that `xcodebuild` passes on without their prefix
@@ -350,7 +376,9 @@ struct Xcode {
     /// `xcodebuild` runs, only the limit of the whole run applies.
     private func swiftTest(environment: [String: String], resultBundle: URL, log: URL, timeout timeoutOfRun: TimeInterval?) throws -> ProcessOutcome {
         try FileManager.default.createDirectory(at: resultBundle, withIntermediateDirectories: true)
-        var variables: [String: String] = [:]
+        // SwiftPM's lines `[n/m] Testing <test>` tell which test process wrote what with --parallel
+        // (SwiftPMResults.parallelEnds); `lit` makes it write percentages instead
+        var variables: [String: String] = ["SWIFTPM_TEST_RUNNER_PROGRESS_BAR": ""]
         for (key, value) in environment { variables[key.hasPrefix("TEST_RUNNER_") ? String(key.dropFirst("TEST_RUNNER_".count)) : key] = value }
         func run(_ command: [String], log: URL, timeout: TimeInterval?? = nil) throws -> ProcessOutcome {
             let outcome = try Subprocess.run(command, cwd: options.workingDirectory,
@@ -390,7 +418,7 @@ struct Xcode {
                 combined.timedOut = second.timedOut
                 combined.duration += second.duration
             }
-            let text = [xctestLog, testingLog].compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
+            let text = [xctestLog, testingLog].compactMap { (try? Data(contentsOf: $0)).map { String(decoding: $0, as: UTF8.self) } }.joined(separator: "\n")
             try? text.write(to: log, atomically: true, encoding: .utf8)
             outcome = combined
         } else if readsXCTestLines {
@@ -405,14 +433,14 @@ struct Xcode {
             if state.parallelOnly { return try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: nil, run: runParts) }
             let first = try run(commands.first, log: log)
             guard !first.timedOut, !InterruptState.isInterrupted else { return first }
-            let reading = SwiftPMResults.readConsole((try? String(contentsOf: log, encoding: .utf8)) ?? "")
+            let reading = SwiftPMResults.readConsole((try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? "")
             let withMutant = variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) }
             let isBaseline = !withMutant && state.firstRunWithoutMutants()
             if case .unreadable(let reason) = reading {
                 return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first, reason: Self.unreadableReasonPrefix + reason,
                                                          timeoutOfRun: timeoutOfRun, isBaseline: isBaseline, variables: variables, state: state, run: runParts)
             }
-            let logText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            let logText = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
             let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText)
             // Tests that pass with a process of their own and fail in one (state that one test leaves for another):
             // the run without mutants is made again with --parallel, as before XCTest's lines were read
@@ -444,10 +472,10 @@ struct Xcode {
             outcome = try run(commands.first, log: log)
         }
         if !outcome.timedOut {
-            let logText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-            if let summary = SwiftPMResults.summary(xctest: xctest, testing: testing, log: logText) {
-                try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
-            }
+            // The traced run writes XCTest's lines from the first switch on into the trace file, not the log
+            let record = traced ? variables.first(where: { $0.key.hasPrefix(Instrumenter.traceEnvironmentVariable) && !$0.key.hasPrefix(Instrumenter.testTraceEnvironmentVariable) })
+                .map { URL(fileURLWithPath: $0.value) } : nil
+            writeParallelSummary(xctest: xctest, testing: testing, resultBundle: resultBundle, log: log, record: record)
             try? JSONEncoder().encode(SwiftPMResults.suites(xctest: xctest, testing: testing))
                 .write(to: resultBundle.appendingPathComponent(SwiftPMResults.suitesFileName))
         }

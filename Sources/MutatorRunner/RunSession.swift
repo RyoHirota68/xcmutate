@@ -801,7 +801,7 @@ public final class RunSession {
                 .map { ShellWord.command($0) }.joined(separator: " && ")
             var message = "the run without mutants did not end within \(Self.formatDuration(config.baselineTimeout)), the limit of the baseline"
                 + (reached.map { "; \($0)" } ?? "") + ". Command (with the tool's environment variables): \(commands)"
-            let rerun = (try? String(contentsOf: baselineLog, encoding: .utf8))?.contains(Xcode.parallelRerunNote) ?? false
+            let rerun = (try? Data(contentsOf: baselineLog)).map { String(decoding: $0, as: UTF8.self) }?.contains(Xcode.parallelRerunNote) ?? false
             if runXcode.options.runner == .swiftpm, config.selectTestsByReach || rerun || !runXcode.readsXCTestLines {
                 message += ". XCTest ran with --parallel"
                     + (config.selectTestsByReach ? " (--select-tests reach records one test at a time)"
@@ -812,6 +812,11 @@ public final class RunSession {
         }
         guard baselineOutcome.status == 0, !baselineOutcome.timedOut, let summary = baselineSummary, summary.failedTests == 0 else {
             let failures = Self.failureLines(baselineSummary?.failures.prefix(5) ?? [])
+            // A run of --runner swiftpm whose results give no evidence says why in its log (Xcode.unreadableNote)
+            if baselineSummary == nil, let line = (try? Data(contentsOf: baselineLog)).map { String(decoding: $0, as: UTF8.self) }?
+                .split(separator: "\n").last(where: { $0.hasPrefix(Xcode.unreadableNote) }) {
+                throw RunError.stage("baseline", "the run without mutants gives no result: " + line.dropFirst("xcmutate: ".count).replacingOccurrences(of: "; no verdict without them", with: ""), log: baselineLog.path)
+            }
             throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)\(baselineOutcome.timedOut ? ", timed out" : ""))" + failures + filterNote, log: baselineLog.path)
         }
         // A run with 0 tests is not treated as "passed" (e.g. when --select-tests auto or the --only-testing arguments match no test)
@@ -861,7 +866,7 @@ public final class RunSession {
             reached = Trace.read(baselineTrace).reached
         }
         let timeout = baselineOutcome.duration * config.timeoutFactor + config.timeoutConstant
-        if runXcode.options.runner == .swiftpm, let note = (try? String(contentsOf: baselineLog, encoding: .utf8))?
+        if runXcode.options.runner == .swiftpm, let note = (try? Data(contentsOf: baselineLog)).map { String(decoding: $0, as: UTF8.self) }?
             .split(separator: "\n").first(where: { $0.hasPrefix(Xcode.parallelRerunNote) }) {
             // The tests of this project do not run in one process as they are: every run uses --parallel, as before
             progress(String(note.dropFirst("xcmutate: ".count)) + " (\(baselineLog.path))")
@@ -1957,7 +1962,7 @@ public final class RunSession {
         if outcome.timedOut {
             xcode.terminateHostApps(xctestrun: xctestrun, logDirectory: logsDirectory)
         }
-        let logText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        let logText = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         let summary = outcome.timedOut ? nil : TestSummary.load(bundle)
         var observation = MutantObservation(
             key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: outcome.status, timedOut: outcome.timedOut,

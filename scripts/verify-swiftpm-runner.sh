@@ -12,6 +12,8 @@
 # 2b. On macOS, where XCTest's lines give the results: a test that prints a line like XCTest's own makes the run of a
 #    mutant unreadable (RunnerError, not Killed); tests that print such lines without mutants make the run without
 #    mutants and all later runs use --parallel; so do tests that pass only with a process of their own.
+# 2c. A library that ends the test process with exit(0) or exit(1) in the middle of a test, under --parallel (on
+#    macOS with --test-arg=--parallel and with --select-tests reach): RunnerError, not Survived or Killed.
 #
 # 3. LogicKit with --only-testing (one suite) and with --skip-testing (that suite), with both runners: the same
 #    verdicts, and the counts of tests that the baseline ran.
@@ -22,7 +24,7 @@
 #    started itself; the cases of step 2 give the same kinds of result there.
 #
 # On Linux (no xcodebuild, no Python) only the steps that need neither run, and the verdicts are compared with the
-# counts that xcodebuild gives on macOS: LogicKit, --only-testing and --skip-testing, the cases of step 2,
+# counts that xcodebuild gives on macOS: LogicKit, --only-testing and --skip-testing, the cases of steps 2 and 2c,
 # --workers 3, and the refusal of --shared-process and --select-tests reach, which are macOS only.
 #
 # Reports and logs go to .build/swiftpm-runner/; the cases of step 2 also keep the result files of every run of swift
@@ -220,6 +222,60 @@ if [[ -n "${LINUX:-}" ]]; then
     done
   fi
 fi
+
+# With --parallel (Linux, --test-arg=--parallel, the run without mutants of --select-tests reach) SwiftPM records an
+# XCTest test as passed when its process exits with status 0, also when a library ends it with exit(0) in the middle
+# of the test, as one does after printing its help, and as failed when it exits with status 1 (exit(1) after an error
+# message), without a line of XCTest that the test failed. The mutants that lead there get no verdict, not Survived or
+# Killed
+echo "== 2c. A library that ends the test process with exit(0) or exit(1) under --parallel"
+copy exits
+cat >"$OUT/exits/Sources/LogicKit/Help.swift" <<'SWIFT'
+import Foundation
+
+public enum Help {
+    public static func handled(_ arguments: [String]) -> Int {
+        if arguments.contains("--help") {
+            print("usage: tool [--help]")
+            exit(0)
+        }
+        return arguments.count
+    }
+    public static func checked(_ name: String) -> String {
+        if name.isEmpty {
+            print("error: a name is needed")
+            exit(1)
+        }
+        return name
+    }
+}
+SWIFT
+cat >"$OUT/exits/Tests/LogicKitTests/HelpTests.swift" <<'SWIFT'
+import LogicKit
+import XCTest
+
+final class HelpTests: XCTestCase {
+    func testCountsArguments() {
+        XCTAssertEqual(Help.handled(["a", "b"]), 2)
+    }
+    func testKeepsTheName() {
+        XCTAssertEqual(Help.checked("n"), "n")
+    }
+}
+SWIFT
+git -C "$OUT/exits" add -A
+git -C "$OUT/exits" -c user.name=check -c user.email=check@example.invalid commit -q -m exits
+exit_modes="parallel"
+[[ -z "${LINUX:-}" ]] && exit_modes="parallel reach"
+for mode in $exit_modes; do
+  if [[ "$mode" == reach ]]; then args=(--select-tests reach); elif [[ -z "${LINUX:-}" ]]; then args=(--test-arg=--parallel); else args=(); fi
+  (cd "$OUT/exits" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-exits-$mode" ${args[@]+"${args[@]}"} \
+    --reporter json --json-output "$OUT/exits-$mode.json" Sources/LogicKit/Help.swift >"$OUT/exits-$mode.log" 2>&1)
+  CHECK="exit(0) and exit(1) in the middle of a test ($mode): RunnerError that names the test and what it printed last (condition-negation of both), Killed for return-value, Survived for condition-constant"
+  # grep, not Python: Linux has no Python
+  check bash -c "grep -q '\"RunnerError\" : 2' '$OUT/exits-$mode.json' && grep -q '\"Killed\" : 2' '$OUT/exits-$mode.json' && grep -q '\"Survived\" : 2' '$OUT/exits-$mode.json' && grep -qF \"XCTest's lines do not tell what ran (the process of HelpTests/testCountsArguments() ended before the test did, without a signal\" '$OUT/exits-$mode.json' && grep -qF 'it printed last: \\\"usage: tool [--help]\\\"' '$OUT/exits-$mode.json' && grep -qF \"XCTest's lines do not tell what ran (the process of HelpTests/testKeepsTheName() ended before the test did, without a signal\" '$OUT/exits-$mode.json' && grep -qF 'it printed last: \\\"error: a name is needed\\\"' '$OUT/exits-$mode.json'"
+  grep -o '"detail" : "XCTest[^"]*' "$OUT/exits-$mode.json" | sed 's/^/    /' | cut -c1-300
+done
 
 if [[ -z "${LINUX:-}" ]]; then
 if [[ -z "${LINUX:-}" ]]; then

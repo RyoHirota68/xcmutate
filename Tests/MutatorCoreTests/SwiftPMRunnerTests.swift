@@ -245,6 +245,21 @@ struct SwiftPMLinuxLinesTests {
         #expect(SwiftPMResults.crashes(inLog: log).swiftTesting == ["headOfEmptyIsMinusOne()"])
     }
 
+    /// From Swift 6.4, SwiftPM on Linux builds the tests with Swift Build: the process is `<name>-test-runner`
+    @Test func aCrashOfATestRunnerOfSwift64IsACrash() {
+        let xctest = "error: Process '/tmp/work/DerivedData/SwiftPM/aarch64-unknown-linux-gnu/Products/Debug-linux/LogicKitPackageTests-test-runner LogicKitTests.EdgeXCTests/testFirstOrZero' exited with unexpected signal code 5"
+        #expect(SwiftPMResults.crashes(inLog: xctest).xctests == ["EdgeXCTests/testFirstOrZero()"])
+        #expect(SwiftPMResults.xctestCrashed(inLog: xctest))
+        let testing = """
+        ◇ Test headOfEmptyIsMinusOne() started.
+        error: Process '/tmp/work/DerivedData/SwiftPM/aarch64-unknown-linux-gnu/Products/Debug-linux/LogicKitPackageTests-test-runner --testing-library swift-testing' exited with unexpected signal code 5
+        """
+        #expect(SwiftPMResults.crashes(inLog: testing).swiftTesting == ["headOfEmptyIsMinusOne()"])
+        #expect(!SwiftPMResults.xctestCrashed(inLog: testing))
+        // A path with a space
+        #expect(SwiftPMResults.crashes(inLog: "error: Process '/home/u/My Pkg/.build/Debug-linux/LibPackageTests-test-runner Lib.Bar/testX' exited with unexpected signal code 5").xctests == ["Bar/testX()"])
+    }
+
     @Test func linuxFailureMessages() {
         let log = #"/tmp/work2/src/Tests/LogicKitTests/EdgeXCTests.swift:10: error: EdgeXCTests.testCountUp : XCTAssertEqual failed: ("4") is not equal to ("3") -"#
         #expect(SwiftPMResults.failureMessages(inLog: log).xctest == ["EdgeXCTests/testCountUp()": #"XCTAssertEqual failed: ("4") is not equal to ("3")"#])
@@ -590,5 +605,307 @@ struct SwiftPMConsoleTests {
         #expect(summary.failures.first?.message.hasPrefix("crashed") == true)
         #expect(summary.totalTestCount == 2 && summary.passedTests == 1)
         #expect(SwiftPMResults.summary(console: .unreadable("x"), testing: dir.appendingPathComponent("t.xml"), log: "") == nil)
+    }
+}
+
+/// `swift test --parallel -v`: SwiftPM records an XCTest test by the status of its process, and with `-v` it prints
+/// what each test process wrote when all have ended, in the order of its `[n/m] Testing` lines. The lines are those
+/// of Swift 6.4.2 on macOS and of corelibs XCTest on Linux.
+@Suite("--runner swiftpm: a test process that ends before its test under --parallel")
+struct SwiftPMUnfinishedTests {
+    static func output(_ body: String, ended: Bool = true, top: String = "Selected tests") -> String {
+        "Test Suite '\(top)' started at 2026-12-21 18:11:11.540.\n" + body
+            + (ended ? "\nTest Suite '\(top)' passed at 2026-12-21 18:11:11.542.\n\t Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.003) seconds" : "")
+    }
+
+    static let progress = """
+    [1/4] Testing LibTests.ATests/testA
+    [2/4] Testing LibTests.HelpTests/testCountsArguments
+    [3/4] Testing LibTests.ObjTests/testO
+    [4/4] Testing LibTests.Outer.InnerTests/testN
+    """
+
+    @Test func theOutputThatLacksItsEndIsThatOfTheTestInTheSameOrder() {
+        let log = [
+            Self.progress,
+            Self.output("Test Case '-[LibTests.ATests testA]' started.\nTest Case '-[LibTests.ATests testA]' passed (0.001 seconds).\nhello"),
+            Self.output("Test Case '-[LibTests.HelpTests testCountsArguments]' started.\nusage: tool [--help]", ended: false),
+            // A class renamed with @objc(Renamed): XCTest names it by that name
+            Self.output("Test Case '-[Renamed testO]' started.\nTest Case '-[Renamed testO]' passed (0.001 seconds).\nno line break at the end"),
+            // A nested class: xctest runs no test for SwiftPM's name, and the process ends
+            Self.output("Test Suite 'LibTests.xctest' started at 2026-12-21 18:11:11.635.\nTest Suite 'LibTests.xctest' passed at 2026-12-21 18:11:11.637."),
+        ].joined(separator: "\n")
+        let ends = SwiftPMResults.parallelEnds(log: log)
+        #expect(ends.unknown == nil)
+        #expect(ends.unfinished == [.init(specifier: "LibTests.HelpTests/testCountsArguments", printed: "usage: tool [--help]")])
+        #expect(ends.unfinished.first?.identifier == "HelpTests/testCountsArguments()")
+    }
+
+    @Test func outputsThatDoNotMatchTheTestsAreNoEvidence() {
+        let log = Self.progress + "\n" + Self.output("") + "\n" + Self.output("")
+        #expect(SwiftPMResults.parallelEnds(log: log).unknown == "SwiftPM printed the output of 2 XCTest test processes for 4 tests")
+        // A test that prints XCTest's lines of the outermost suite: they can stand for those of a process that ended
+        // in the middle, so the ends are unknown
+        let printedStart = "\nTest Suite 'Selected tests' started at 2026-12-21 18:11:11.540."
+        let late = Self.progress + "\n" + [Self.output(""), Self.output(""), Self.output(""), Self.output("") + printedStart].joined(separator: "\n")
+        #expect(SwiftPMResults.parallelEnds(log: late).unknown == "a test printed XCTest's line of the outermost suite: 5 lines that it started and 4 that it ended for 4 XCTest tests")
+        // A printed pair, and a process that ended in the middle: as many lines as tests, but one output has two ends
+        let pair = printedStart + "\nTest Suite 'Selected tests' passed at 2026-12-21 18:11:11.541."
+        let hidden = "[1/3] Testing LibTests.ATests/testA\n[2/3] Testing LibTests.BTests/testB\n[3/3] Testing LibTests.CTests/testC\n"
+            + [Self.output("") + pair, Self.output("", ended: false), Self.output("")].joined(separator: "\n")
+        #expect(SwiftPMResults.parallelEnds(log: hidden).unknown != nil)
+        let record = SwiftPMResults.parallelEnds(log: Self.progress + "\n", record: [Self.output("") + pair, Self.output(""), Self.output(""), Self.output("")].joined(separator: "\n"))
+        #expect(record.unknown?.hasPrefix("a test printed XCTest's line of the outermost suite") == true)
+        #expect(SwiftPMResults.parallelEnds(log: Self.progress).unknown?.hasPrefix("SwiftPM printed no line of XCTest") == true)
+        // No line of SwiftPM about XCTest processes: nothing is known
+        #expect(SwiftPMResults.parallelEnds(log: "◇ Test run started.\n").unknown == "SwiftPM wrote no line about the XCTest test processes")
+        // A test that prints XCTest's line of the outermost suite: no verdict
+        let printing = Self.progress + "\n" + [
+            Self.output("Test Suite 'Selected tests' started at 2026-12-21 18:11:11.540."),
+            Self.output(""), Self.output(""), Self.output(""),
+        ].joined(separator: "\n")
+        #expect(SwiftPMResults.parallelEnds(log: printing).unknown?.hasPrefix("a test printed XCTest's line of the outermost suite: 5 lines") == true)
+        // Such a line in the middle of a line is not XCTest's
+        let glued = Self.progress + "\n" + [Self.output("text Test Suite 'Selected tests' started at 2026-12-21"), Self.output(""), Self.output(""), Self.output("")].joined(separator: "\n")
+        #expect(SwiftPMResults.parallelEnds(log: glued) == SwiftPMResults.ParallelEnds())
+    }
+
+    /// Another kind of progress output (no lines `[n/m]`): the outputs are counted against the tests of the result file
+    @Test func withoutSwiftPMsLinesTheOutputsAreCounted() {
+        let ended = [Self.output(""), Self.output("")].joined(separator: "\n")
+        #expect(SwiftPMResults.parallelEnds(log: ended, tests: 2) == SwiftPMResults.ParallelEnds(named: false))
+        let one = [Self.output(""), Self.output("", ended: false)].joined(separator: "\n")
+        #expect(SwiftPMResults.parallelEnds(log: one, tests: 2).unknown?.hasPrefix("1 of the 2 XCTest test processes ended before their test did") == true)
+    }
+
+    /// Swift Testing's lines after the outputs of XCTest are not the last process's; a test's own line like them is
+    @Test func swiftTestingsLinesEndTheLastOutput() {
+        let log = "[1/1] Testing LibTests.HelpTests/testCountsArguments\n" + Self.output("")
+            + "\n\u{25C7} Test run started.\nconfig.yml:3: error: key : bad\n\u{2714} Test run with 1 test passed after 0.001 seconds.\n"
+        #expect(SwiftPMResults.parallelEnds(log: log).failedInOutput.isEmpty)
+        let own = "[1/1] Testing LibTests.HelpTests/testCountsArguments\n" + Self.output("\u{2714} Test Done")
+        #expect(SwiftPMResults.parallelEnds(log: own) == SwiftPMResults.ParallelEnds())
+    }
+
+    @Test func linuxOutputs() {
+        let log = """
+        [1/2] Testing LibTests.ATests/testA
+        [2/2] Testing LibTests.ATests/testB
+        Test Suite 'Selected tests' started at 2026-12-21 08:17:40.670
+        Test Case 'ATests.testA' started at 2026-12-21 08:17:40.675
+        Test Case 'ATests.testA' passed (0.001 seconds)
+        Test Suite 'Selected tests' passed at 2026-12-21 08:17:40.676
+        \t Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+        Test Suite 'Selected tests' started at 2026-12-21 08:17:40.690
+        Test Case 'ATests.testB' started at 2026-12-21 08:17:40.691
+        """
+        #expect(SwiftPMResults.parallelEnds(log: log).unfinished.map(\.specifier) == ["LibTests.ATests/testB"])
+    }
+
+    /// The run that records the tests of --select-tests reach: XCTest's lines from the first switch on are in the record
+    @Test func theRecordHoldsTheEndsOfTheTracedRun() {
+        // A switch reached before XCTest's first line: the start lines are in the record too
+        let early = Self.progress + "\n"
+        let all = (0..<4).map { _ in Self.output("") }.joined(separator: "\n")
+        #expect(SwiftPMResults.parallelEnds(log: early, record: all) == SwiftPMResults.ParallelEnds(named: false))
+        let log = Self.progress + "\n" + [Self.output("", ended: false), Self.output("", ended: false), Self.output(""), Self.output("")].joined(separator: "\n")
+        let record = "__xcmutate R 2\nTest Suite 'Selected tests' passed at 2026-12-21 17:47:53.887.\n"
+        #expect(SwiftPMResults.parallelEnds(log: log, record: record).unknown?.hasPrefix("1 of the 4 XCTest test processes ended") == true)
+        #expect(SwiftPMResults.parallelEnds(log: log, record: record + record) == SwiftPMResults.ParallelEnds(named: false))
+    }
+
+    static let xunit = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <testsuites>
+    <testsuite name="TestResults" errors="0" tests="2" failures="1" time="0.9">
+    <testcase classname="ToolTests.ParserTests" name="testHelp" time="0.3">
+    FAILURE_A</testcase>
+    <testcase classname="CoreTests.ParserTests" name="testHelp" time="0.3">
+    FAILURE_B</testcase>
+    </testsuite>
+    </testsuites>
+    """
+    static let failure = "<failure message=\"failed\"></failure>\n"
+    static let progressOfTwo = "[1/2] Testing ToolTests.ParserTests/testHelp\n[2/2] Testing CoreTests.ParserTests/testHelp\n"
+
+    static func summary(a: Bool, b: Bool, endedA: Bool, failedLineA: Bool, endedB: Bool, crashB: Bool = false) throws -> (summary: TestSummary?, noEvidence: (reason: String, printed: String?)?) {
+        let file = try SwiftPMRunnerTests.write(Self.xunit.replacingOccurrences(of: "FAILURE_A", with: a ? Self.failure : "").replacingOccurrences(of: "FAILURE_B", with: b ? Self.failure : ""), nil)
+        // SwiftPM's line about a process that died comes among its lines while the processes run, before the outputs
+        let log = Self.progressOfTwo
+            + (crashB ? "error: Process '/usr/bin/xctest -XCTest CoreTests.ParserTests/testHelp /tmp/LibPackageTests.xctest' exited with unexpected signal code 5\n" : "")
+            + Self.output("Test Case '-[ToolTests.ParserTests testHelp]' started." + (failedLineA ? "\n/tmp/Tests/ParserTests.swift:4: error: -[ToolTests.ParserTests testHelp] : XCTAssertTrue failed\nTest Case '-[ToolTests.ParserTests testHelp]' failed (0.001 seconds)." : ""), ended: endedA) + "\n"
+            + Self.output("Test Case '-[CoreTests.ParserTests testHelp]' started.\nerror: a name is needed", ended: endedB) + "\n"
+        return SwiftPMResults.parallelSummary(xctest: file, testing: SwiftPMResults.swiftTestingFile(for: file), log: log)
+    }
+
+    @Test func aTestThatDidNotEndIsNeitherAPassNorAFailure() throws {
+        // exit(0) in CoreTests' test, ToolTests' test of the same name passed: no evidence
+        let passed = try Self.summary(a: false, b: false, endedA: true, failedLineA: false, endedB: false)
+        #expect(passed.summary == nil)
+        #expect(passed.noEvidence?.reason.hasPrefix("the process of ParserTests/testHelp() ended before the test did, without a signal") == true)
+        #expect(passed.noEvidence?.printed == "error: a name is needed")
+        // exit(1): SwiftPM's failure without XCTest's line is no evidence either
+        #expect(try Self.summary(a: false, b: true, endedA: true, failedLineA: false, endedB: false).summary == nil)
+        // A real failure of the test of the same name in the other module is kept, and decides
+        let killed = try Self.summary(a: true, b: true, endedA: true, failedLineA: true, endedB: false)
+        #expect(killed.noEvidence == nil)
+        #expect(killed.summary?.failedTests == 1 && killed.summary?.totalTestCount == 2)
+        // A crash is a crash
+        let crashed = try Self.summary(a: false, b: true, endedA: true, failedLineA: false, endedB: false, crashB: true)
+        #expect(crashed.summary?.hasCrash == true)
+        // Both ended
+        #expect(try Self.summary(a: false, b: false, endedA: true, failedLineA: false, endedB: true).summary?.result == "Passed")
+        // exit(1) after the processes all wrote their ends (a test that ended its process in tearDown, say): no line of
+        // XCTest that the test failed, no evidence
+        let late = try Self.summary(a: false, b: true, endedA: true, failedLineA: false, endedB: true)
+        #expect(late.summary == nil && late.noEvidence?.reason.hasPrefix("SwiftPM records ParserTests/testHelp() as failed") == true)
+    }
+
+    /// With `-v` SwiftPM prints what every test process wrote, also one that passed: a line like SwiftPM's about a
+    /// process that died that names a test the result file lists as passed is one that a test printed.
+    @Test func aCrashLineThatATestPrintedIsNotACrash() throws {
+        func file(failedB: Bool) throws -> URL {
+            try SwiftPMRunnerTests.write("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testsuites>
+            <testsuite name="TestResults" errors="0" tests="2" failures="\(failedB ? 1 : 0)" time="0.9">
+            <testcase classname="LibTests.ATests" name="testA" time="0.3"></testcase>
+            <testcase classname="LibTests.BTests" name="testB" time="0.3">\(failedB ? "<failure message=\"failed\"></failure>" : "")</testcase>
+            </testsuite>
+            </testsuites>
+            """, nil)
+        }
+        let passing = try file(failedB: false)
+        let testing = SwiftPMResults.swiftTestingFile(for: passing)
+        let progress = "[1/2] Testing LibTests.ATests/testA\n[2/2] Testing LibTests.BTests/testB\n"
+        let fake = "error: Process '/tmp/LibPackageTests.xctest LibTests.BTests/testB' exited with unexpected signal code 11"
+        // Printed by test A, or by test B itself after XCTest's last line, about test B, which passed; or about another
+        // process. A line like SwiftPM's `[n/m] Testing …` in an output is a test's too
+        let other = "error: Process '/usr/bin/git status' exited with unexpected signal code 9"
+        for log in [progress + Self.output(fake) + "\n" + Self.output(""), progress + Self.output("") + "\n" + Self.output("") + "\n" + fake,
+                    progress + Self.output(other) + "\n" + Self.output(""), progress + Self.output("[1/3] Testing connection") + "\n" + Self.output("[2/2] Testing LibTests.BTests/testB")] {
+            let passed = SwiftPMResults.parallelSummary(xctest: passing, testing: testing, log: log)
+            #expect(passed.summary?.failedTests == 0 && passed.noEvidence == nil)
+        }
+        // SwiftPM's own line about test B, whose process died (the result file lists it as failed), wherever it is
+        let failing = try file(failedB: true)
+        for log in [fake + "\n" + progress + Self.output("") + "\n" + Self.output("", ended: false),
+                    progress + fake + "\n" + Self.output("") + "\n" + Self.output("", ended: false),
+                    progress + Self.output("") + "\n" + Self.output("", ended: false) + "\n" + fake] {
+            #expect(SwiftPMResults.parallelSummary(xctest: failing, testing: testing, log: log).summary?.hasCrash == true)
+        }
+        // A line about Swift Testing's process, whose result file is complete: a test printed it
+        let testingLine = "error: Process '/x/swiftpm-testing-helper --testing-library swift-testing' exited with unexpected signal code 11"
+        try "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n</testsuites>\n".write(to: testing, atomically: true, encoding: .utf8)
+        #expect(SwiftPMResults.parallelSummary(xctest: passing, testing: testing, log: progress + Self.output(testingLine) + "\n" + Self.output("")).summary?.hasCrash == false)
+        // Cut off, as when Swift Testing's process died
+        try "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n".write(to: testing, atomically: true, encoding: .utf8)
+        #expect(SwiftPMResults.parallelSummary(xctest: passing, testing: testing, log: progress + Self.output("") + "\n" + Self.output("") + "\n" + testingLine).summary?.hasCrash == true)
+        try? FileManager.default.removeItem(at: testing)
+        // The Linux executable of Swift 6.4
+        let runner = "error: Process '/tmp/Debug-linux/LibPackageTests-test-runner LibTests.BTests/testB' exited with unexpected signal code 5\n"
+        #expect(SwiftPMResults.parallelSummary(xctest: failing, testing: testing, log: progress + runner + Self.output("") + "\n" + Self.output("", ended: false)).summary?.hasCrash == true)
+    }
+
+    /// SwiftPM joins a process's standard output and standard error: XCTest's suite line can follow a test's text on
+    /// the same line
+    @Test func aSuiteLineAfterATestsTextCounts() {
+        let glued = "[1/1] Testing LibTests.NoisyTests/testNoisy\nTest Suite 'Selected tests' started at 2026-12-22 07:37:17.773.\nlog line 4993 with some text tTest Suite 'Selected tests' passed at 2026-12-22 07:37:17.788."
+        #expect(SwiftPMResults.parallelEnds(log: glued) == SwiftPMResults.ParallelEnds())
+        // Text that a test printed with such a line inside is not XCTest's line
+        let printed = "[1/1] Testing LibTests.NoisyTests/testNoisy\nTest Suite 'Selected tests' started at 2026-12-22 07:37:17.773.\nlog: Test Suite 'Selected tests' passed at 2026-12-22 07:37:17.788. (copied)"
+        #expect(SwiftPMResults.parallelEnds(log: printed).unfinished.map(\.specifier) == ["LibTests.NoisyTests/testNoisy"])
+    }
+
+    /// `--test-arg --no-parallel` after the tool's `--parallel`: SwiftPM writes no result file for XCTest, and the
+    /// outputs are not read (XCTest ran in one process)
+    @Test func withoutXCTestsResultFileTheOutputsAreNotRead() throws {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("absent-\(UUID().uuidString)/tests.xml")
+        let log = "Test Suite 'All tests' started at 2026-12-22 08:30:00.000.\nTest Suite 'All tests' passed at 2026-12-22 08:30:00.100.\n\t Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds"
+        #expect(SwiftPMResults.parallelSummary(xctest: missing, testing: SwiftPMResults.swiftTestingFile(for: missing), log: log).noEvidence == nil)
+    }
+
+    /// XCTest's issue line names the test of its output or its class; a library's line of the same shape does not
+    @Test func anIssueLineNamesTheTestOfItsOutput() throws {
+        let xunit = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <testsuites>
+        <testsuite name="TestResults" errors="0" tests="1" failures="1" time="0.9">
+        <testcase classname="LibTests.ConfigTests" name="testLoads" time="0.3">
+        <failure message="failed"></failure>
+        </testcase>
+        </testsuite>
+        </testsuites>
+        """
+        let file = try SwiftPMRunnerTests.write(xunit, nil)
+        let testing = SwiftPMResults.swiftTestingFile(for: file)
+        let progress = "[1/1] Testing LibTests.ConfigTests/testLoads\n"
+        // A parser's diagnostic, then exit(1)
+        let library = progress + Self.output("settings.yml:3: error: key : unknown value", ended: false)
+        #expect(SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: library).summary == nil)
+        // XCTest's lines on Linux: the test, and the class (in setUp())
+        for line in ["/src/Tests/ConfigTests.swift:9: error: ConfigTests.testLoads : XCTAssertTrue failed",
+                     "/src/Tests/ConfigTests.swift:4: error: ConfigTests : XCTAssertTrue failed",
+                     "/src/Tests/ConfigTests.swift:9: error: -[LibTests.ConfigTests testLoads] : XCTAssertTrue failed"] {
+            #expect(SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: progress + Self.output(line, ended: false)).summary?.failedTests == 1)
+        }
+        // Another test's name is not this test's failure
+        let other = progress + Self.output("/src/Tests/ConfigTests.swift:9: error: ConfigTests.testSaves : XCTAssertTrue failed", ended: false)
+        #expect(SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: other).summary == nil)
+    }
+
+    /// An assertion that failed before the process ended is evidence; so is a crash, whatever the outputs say.
+    @Test func whatDecidesComesFirst() throws {
+        let xunit = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <testsuites>
+        <testsuite name="TestResults" errors="0" tests="1" failures="1" time="0.9">
+        <testcase classname="LibTests.HelpTests" name="testCountsArguments" time="0.3">
+        <failure message="failed"></failure>
+        </testcase>
+        </testsuite>
+        </testsuites>
+        """
+        let file = try SwiftPMRunnerTests.write(xunit, nil)
+        let testing = SwiftPMResults.swiftTestingFile(for: file)
+        let asserted = "[1/1] Testing LibTests.HelpTests/testCountsArguments\n" + Self.output("""
+        Test Case '-[LibTests.HelpTests testCountsArguments]' started.
+        /tmp/Tests/HelpTests.swift:6: error: -[LibTests.HelpTests testCountsArguments] : XCTAssertEqual failed: ("0") is not equal to ("2")
+        """, ended: false)
+        let killed = SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: asserted)
+        #expect(killed.summary?.failures.first?.message == #"XCTAssertEqual failed: ("0") is not equal to ("2")"#)
+        // A crash before XCTest's first line: the outputs do not match the tests, and the crash decides
+        // SwiftPM writes its line about the process that died before its line `[n/m]` for that test
+        let crash = "error: Process '/usr/bin/xctest -XCTest LibTests.HelpTests/testCountsArguments /tmp/LibPackageTests.xctest' exited with unexpected signal code 5\n[1/1] Testing LibTests.HelpTests/testCountsArguments\n"
+        #expect(SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: crash).summary?.hasCrash == true)
+        // A class renamed with @objc(Renamed), and a failure in the class's setUp(): the process's own lines are evidence
+        let renamed = "[1/1] Testing LibTests.HelpTests/testCountsArguments\n" + Self.output("""
+        Test Case '-[Renamed testCountsArguments]' started.
+        /tmp/Tests/HelpTests.swift:6: error: -[Renamed testCountsArguments] : XCTAssertEqual failed
+        Test Case '-[Renamed testCountsArguments]' failed (0.001 seconds).
+        """)
+        #expect(SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: renamed).summary?.failedTests == 1)
+        let outside = "[1/1] Testing LibTests.HelpTests/testCountsArguments\n" + Self.output("""
+        /tmp/Tests/HelpTests.swift:3: error: HelpTests : XCTAssertTrue failed
+        Test Suite 'HelpTests' failed at 2026-12-21 18:11:11.541.
+        """, ended: false) + "\nTest Suite 'Selected tests' failed at 2026-12-21 18:11:11.542."
+        #expect(SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: outside).summary?.failedTests == 1)
+        // A sanitizer's report
+        let sanitizer = "[1/1] Testing LibTests.HelpTests/testCountsArguments\n" + Self.output("==4242==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x1", ended: false)
+        #expect(SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: sanitizer).summary?.failedTests == 1)
+        // A library's own diagnostic, then exit(1): not XCTest's line, no evidence
+        let library = "[1/1] Testing LibTests.HelpTests/testCountsArguments\n" + Self.output("input.swift:3: error: unknown option '--x'", ended: false)
+        #expect(SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: library).summary == nil)
+        // Outputs that cannot be told apart (no line of SwiftPM about the processes): a failure needs XCTest's line
+        // that names the test
+        #expect(SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: "input.swift:3: error: unknown option\n").summary == nil)
+        let named = "/tmp/Tests/HelpTests.swift:6: error: -[LibTests.HelpTests testCountsArguments] : XCTAssertEqual failed\n"
+        #expect(SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: named).summary?.failedTests == 1)
+        // The traced run: an assertion's line in the record is evidence
+        let tracedFailure = SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: "[1/1] Testing LibTests.HelpTests/testCountsArguments\n", record: named)
+        #expect(tracedFailure.summary?.failedTests == 1)
+        // A crash in the record of the traced run
+        let traced = SwiftPMResults.parallelSummary(xctest: file, testing: testing, log: crash, record: "__xcmutate R 1\n")
+        #expect(traced.summary?.hasCrash == true && traced.noEvidence == nil)
     }
 }
