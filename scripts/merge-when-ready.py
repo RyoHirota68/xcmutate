@@ -9,12 +9,17 @@ the checks that `gh pr checks --required` reports). Every poll looks at the head
 then, so a push while it waits is followed, and the merge names that commit (`--match-head-commit`): a commit pushed
 after the last poll is never merged unchecked.
 
-- A job that was cancelled because no runner took it ("The job was not acquired by Runner") never ran: it is run
-  again (`gh run rerun --job`), once per job, as soon as its workflow run has ended. Waiting for it does not hold the
-  merge unless it is required.
+- A required job that was cancelled because no runner took it ("The job was not acquired by Runner") never ran: it is
+  run again (`gh run rerun --job`), once per job, as soon as its workflow run has ended. Such a job that is not
+  required is left as it is: running it again starts a new attempt of its workflow run, and while that attempt waits,
+  the commit's check runs can leave out jobs of the run, required ones among them, so GitHub refuses the merge.
+- After it ran a job again, the script does not merge until that workflow run has ended.
 - A check that failed, timed out or was cancelled for another reason stops the script with the check's name and link,
   whether it is required or not (a failing macOS `unit-tests` stops it too). So do a conflict with the base branch,
-  a draft, a closed pull request, and a refused merge.
+  a draft, a closed pull request, and a refused merge. A merge refused with "the base branch policy prohibits the
+  merge" while the required checks look passed is looked at again at the next poll, at most 3 times in a row (the
+  check runs can lag behind what the policy sees); a refusal for another unmet rule, such as a missing review, does
+  not clear, so the script then stops. With --once such a refusal stops it at once.
 - Checks that are not required are not waited for: once the required ones have passed, the merge does not wait for one
   that is still queued or running (such as a macOS job waiting for a runner). Anything else the merge needs, such as a
   run of the regressions, has to have passed before the script is started.
@@ -35,6 +40,8 @@ import sys
 import time
 
 NOT_ACQUIRED = "not acquired by Runner"
+POLICY_REFUSAL = "base branch policy prohibits the merge"
+POLICY_RETRIES = 3
 FAILED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"}
 PASSED = {"success", "neutral", "skipped"}
 
@@ -102,10 +109,14 @@ def job_ids(run):
 
 
 class Watcher:
-    def __init__(self, github, number):
+    def __init__(self, github, number, once=False):
         self.github = github
         self.number = number
+        self.once = once
         self.rerun = set()      # job ids already run again
+        self.rerun_runs = set() # workflow runs in which a job was run again: no merge until they have ended
+        self.skipped = set()    # job ids not run again because they are not required
+        self.refusals = 0       # merges refused by the branch policy in a row
         self.last_line = None
 
     def say(self, line):
@@ -157,9 +168,11 @@ class Watcher:
             if conclusion in PASSED:
                 continue
             if conclusion in ("cancelled", "failure") and not_acquired(self.github, run):
-                self.rerun_job(name, run)
                 if name in required:
+                    self.rerun_job(name, run)
                     waiting.append(f"{name} waiting for a runner")
+                else:
+                    self.skip_job(name, run)
                 continue
             if conclusion == "cancelled" and any(other["name"] == name and other["id"] > run["id"]
                                                  for other in latest.values()):
@@ -169,7 +182,10 @@ class Watcher:
                            f"\n  read it with `gh run view --job {(job_ids(run) or ('', run['id']))[1]} --log-failed`, "
                            "fix it, review and push.")
         waiting += [f"{name} not started" for name in required if name not in names]
+        if not waiting:
+            waiting += self.unfinished_reruns()
         if waiting:
+            self.refusals = 0
             self.say(f"#{self.number} {sha[:8]}: waiting for " + ", ".join(waiting))
             return False
 
@@ -181,7 +197,17 @@ class Watcher:
             if now["headRefOid"] != sha:
                 self.say(f"#{self.number}: {now['headRefOid'][:8]} was pushed after {sha[:8]} was checked; waiting again")
                 return False
-            raise Stop(f"#{self.number}: gh pr merge refused: {(merged.stderr or merged.stdout).strip()}")
+            message = (merged.stderr or merged.stdout).strip()
+            if POLICY_REFUSAL in message:
+                # The check runs that GitHub reported can lag behind the ones its branch policy sees (a new attempt
+                # of a workflow run hides jobs of the run while it waits): look again at the next poll
+                self.refusals += 1
+                if not self.once and self.refusals <= POLICY_RETRIES:
+                    print(f"{time.strftime('%H:%M')} #{self.number}: the merge was refused by the base branch policy "
+                          f"({self.refusals} of {POLICY_RETRIES}); looking at the checks again", flush=True)
+                    self.last_line = None
+                    return False
+            raise Stop(f"#{self.number}: gh pr merge refused: {message}")
         print(f"{time.strftime('%H:%M')} #{self.number} merged ({pr['url']}).", flush=True)
         return True
 
@@ -197,10 +223,31 @@ class Watcher:
         result = self.github.run("run", "rerun", "--job", job, "--repo", self.github.repo, check=False)
         if result.returncode == 0:
             self.rerun.add(job)
+            self.rerun_runs.add(workflow_run)
             print(f"{time.strftime('%H:%M')} #{self.number}: {name} got no runner (job {job}); running it again",
                   flush=True)
         else:
             self.say(f"#{self.number}: gh run rerun --job {job} failed: {(result.stderr or result.stdout).strip()}")
+
+    def skip_job(self, name, run):
+        ids = job_ids(run)
+        key = ids[1] if ids else run["id"]
+        if key in self.skipped:
+            return
+        self.skipped.add(key)
+        print(f"{time.strftime('%H:%M')} #{self.number}: {name} got no runner; it is not required, so it is not run "
+              "again (a new attempt of its workflow run would hide required checks until it ends)", flush=True)
+
+    def unfinished_reruns(self):
+        """The workflow runs in which a job was run again and that have not ended yet."""
+        waiting = []
+        for workflow_run in sorted(self.rerun_runs):
+            status = self.github.json("run", "view", workflow_run, "--repo", self.github.repo, "--json", "status")
+            if status.get("status") == "completed":
+                self.rerun_runs.discard(workflow_run)
+            else:
+                waiting.append(f"run {workflow_run}, in which a job was run again")
+        return waiting
 
 
 def main():
@@ -222,7 +269,7 @@ def main():
     except (subprocess.CalledProcessError, OSError) as error:
         print(f"merge-when-ready: cannot tell the repository ({error}); give --repo owner/name", file=sys.stderr)
         return 2
-    watcher = Watcher(GitHub(options.gh, repo), options.pr)
+    watcher = Watcher(GitHub(options.gh, repo), options.pr, once=options.once)
     deadline = time.time() + options.max_hours * 3600
     errors = 0
     while True:

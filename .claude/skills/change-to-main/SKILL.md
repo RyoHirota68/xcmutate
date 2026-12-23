@@ -106,7 +106,9 @@ private names, local paths and credentials: never skip it with `--no-verify`.
 
 Then watch CI (`gh pr checks <number> --watch --fail-fast`, in the background). If a check fails, read its log
 (`gh run view <id> --log-failed`), fix the cause, review the fix and push once more. A job that failed with "The job
-was not acquired by Runner" never ran (no runner was free): `gh run rerun <run id> --failed`.
+was not acquired by Runner" never ran (no runner was free): run a required one again with `gh run rerun --job <job id>`.
+Leave one that is not required: a new attempt of a workflow run hides the run's jobs, required ones among them, from
+the commit's checks until it ends, and GitHub refuses the merge meanwhile.
 
 ## 5. The regressions (maintainer, or anyone in a fork with Actions enabled)
 
@@ -143,7 +145,8 @@ git push --force-with-lease                     # (step 5 says when the regressi
 scripts/merge-when-ready.py <number>            # in the background, after step 5
 ```
 
-It waits for the required checks, runs again a job that no runner took, and squash-merges. It stops with the reason
+It waits for the required checks, runs again a required job that no runner took (and then waits for its workflow
+run to end), and squash-merges. It stops with the reason
 when a check failed, the pull request conflicts with `main` or the merge is refused: fix it as in step 4, rebase if
 needed, push once more and start it again. When that push changes what decides a verdict, run step 5 again before starting it. Do not write a loop of your own. Then check that the issue was closed
 (`gh issue view <issue>`).
