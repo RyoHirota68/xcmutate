@@ -70,13 +70,13 @@ scratch branch starts no other workflow, so the checks can run while the review 
 ```bash
 names="$(scripts/checks-for-change.py --names)"
 if [ -z "$names" ]; then echo "nothing to run: skip this"; else
-  git push origin HEAD:refs/heads/checks/<branch>   # so that the runner can fetch the commit
   sha="$(git rev-parse HEAD)"
   last="$(gh run list --workflow checks.yml --limit 1 --json databaseId -q '.[0].databaseId // 0')"
   # The workflow runs from main and checks out its input ref: name the commit, whose run is titled
-  # "Checks of <sha>: …", and take the first such run with an id above the last one
+  # "Checks of <sha>: …", and take the first such run with an id above the last one. The scratch branch only lets
+  # the runner fetch the commit; it is replaced (+) when the review amended or rebased the branch
   id=""
-  gh workflow run checks.yml -f ref="$sha" -f checks="$names" && for _ in $(seq 60); do
+  git push origin +HEAD:refs/heads/checks/<branch> && gh workflow run checks.yml -f ref="$sha" -f checks="$names" && for _ in $(seq 60); do
     id="$(gh run list --workflow checks.yml --event workflow_dispatch --json databaseId,displayTitle \
           -q "[.[] | select((.displayTitle | startswith(\"Checks of $sha:\")) and .databaseId > $last)][0].databaseId // empty")"
     [ -n "$id" ] && break; sleep 5
