@@ -731,7 +731,7 @@ struct TargetOptions: ParsableArguments {
 
 /// `run`: the options under the heading "How to build and test" of its help.
 struct ProjectOptions: ParsableArguments {
-    @Option(help: "Swift package directory (for example `.`). Give exactly one of --package, --project, --workspace. A subdirectory of the repository limits the default files to mutate to that directory (without --root and without file arguments); paths and keys stay relative to the root. If the directory also has an .xcodeproj, remove it in the work copy with --prepare.")
+    @Option(help: "Swift package directory (for example `.`). Give exactly one of --package, --project, --workspace. A subdirectory of the repository limits the default files to mutate to that directory (without --root and without file arguments); paths and keys stay relative to the root. xcodebuild would build an .xcworkspace or .xcodeproj at the top of that directory instead of Package.swift, so under xcodebuild the tool removes those from its copy (after --prepare) and says so; the checkout is not changed.")
     var package: String?
 
     @Option(help: "Xcode project (relative to the current directory).")
@@ -773,7 +773,7 @@ struct ProjectOptions: ParsableArguments {
     @Option(help: "A SourcePackages directory to copy into the work directory before the first build, so that packages are not fetched again.")
     var packageCache: String?
 
-    @Option(help: "What builds and runs the tests: xcodebuild (the default), or swiftpm for a Swift package: `swift build --build-tests` once, then `swift test --skip-build --parallel` per mutant, on this Mac (no --scheme, no --destination). With swiftpm, --build-arg and --test-arg go to swift build and swift test. --only-testing and --skip-testing become swift test --filter and --skip. --workers runs that many swift test side by side, each from a clone of the build. --select-tests reach records the tests one at a time in the run without mutants. --shared-process runs the shared processes in the xctest agent as for a package under xcodebuild. Not yet with --select-tests auto or impact, test plans, --confirm-kills restore or --package-cache.")
+    @Option(help: "What builds and runs the tests: xcodebuild (the default), or swiftpm for a Swift package: `swift build --build-tests` once, then `swift test --skip-build` per mutant, on this machine (no --scheme, no --destination). On macOS XCTest runs in one process and the tool reads its lines in the log; --parallel (one process per XCTest test) is used on Linux, with --test-arg --parallel or --select-tests reach, and after a run without mutants that did not pass in one process or whose lines could not be read. With swiftpm, --build-arg and --test-arg go to swift build and swift test. --only-testing and --skip-testing become swift test --filter and --skip. --workers runs that many swift test side by side, each from a clone of the build. --select-tests reach records the tests one at a time in the run without mutants. --shared-process runs the shared processes in the xctest agent as for a package under xcodebuild (macOS only). Not yet with --select-tests auto or impact, test plans, --confirm-kills restore or --package-cache.")
     var runner: TestRunner = .xcodebuild
 }
 

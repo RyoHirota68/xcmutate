@@ -5,7 +5,7 @@ import MutatorCore
 public enum TestRunner: String, Sendable {
     /// `xcodebuild build-for-testing` and `test-without-building`.
     case xcodebuild
-    /// `swift build --build-tests` and `swift test --skip-build --parallel` in the package directory (`--runner swiftpm`).
+    /// `swift build --build-tests` and `swift test --skip-build` in the package directory (`--runner swiftpm`).
     case swiftpm
 }
 
