@@ -225,9 +225,11 @@ struct PortableHelperTests {
     /// carries `os_unfair_lock_lock` in its compiled module. Swift 6.2 (Xcode 26.0 to 26.3) stopped on the helper that
     /// declared these functions with `@_silgen_name`; later compilers accept both, so on them this guards the shape
     /// rather than reproducing that crash. Not `dlopen` or `dlsym`: the helper still declares those two, and Swift 6.2
-    /// stops on a file that calls them, or a module built whole (`-wmo`) that does.
+    /// stops on a file that calls them, or a module built whole (`-wmo`) that does. Only on macOS: it compiles with
+    /// Apple's SDKs.
+    #if os(macOS)
     @Test func aMutatedFileThatCallsTheSDKsLocksCompiles() throws {
-        guard swiftcAvailable else { return }
+        guard xcrunAvailable else { return }
         let result = process("""
         import Foundation
         final class Locks: @unchecked Sendable {
@@ -260,4 +262,5 @@ struct PortableHelperTests {
             }
         }
     }
+    #endif
 }

@@ -260,7 +260,7 @@ struct TestReachTests {
         let file = dir.appendingPathComponent("main.swift")
         try result.instrumented.write(to: file, atomically: true, encoding: .utf8)
         let exe = dir.appendingPathComponent("main").path
-        let compile = try #require(runProcess("/usr/bin/xcrun", ["swiftc", "-swift-version", "6", "-warnings-as-errors", "-o", exe, file.path]))
+        let compile = try #require(runSwiftc(["-swift-version", "6", "-warnings-as-errors", "-o", exe, file.path]))
         try #require(compile.status == 0, "\(compile.output)")
         let trace = dir.appendingPathComponent("tests.trace").path
         let run = try #require(runProcess(exe, [], environment: [Instrumenter.traceEnvironmentVariable: trace, Instrumenter.testTraceEnvironmentVariable: "1"]))
@@ -315,7 +315,7 @@ struct TestReachTests {
         try first.instrumented.write(to: mainFile, atomically: true, encoding: .utf8)
         try second.instrumented.write(to: otherFile, atomically: true, encoding: .utf8)
         let exe = dir.appendingPathComponent("main").path
-        let compile = try #require(runProcess("/usr/bin/xcrun", ["swiftc", "-swift-version", "6", "-warnings-as-errors", "-o", exe, mainFile.path, otherFile.path]))
+        let compile = try #require(runSwiftc(["-swift-version", "6", "-warnings-as-errors", "-o", exe, mainFile.path, otherFile.path]))
         try #require(compile.status == 0, "\(compile.output)")
         let trace = dir.appendingPathComponent("tests.trace").path
         let run = try #require(runProcess(exe, [], environment: [Instrumenter.traceEnvironmentVariable: trace, Instrumenter.testTraceEnvironmentVariable: "1"]))
@@ -367,7 +367,7 @@ struct TestReachTests {
         let mainFile = dir.appendingPathComponent("main.swift")
         try instrumented.instrumented.write(to: mainFile, atomically: true, encoding: .utf8)
         let exe = dir.appendingPathComponent("main").path
-        let compile = try #require(runProcess("/usr/bin/xcrun", ["swiftc", "-swift-version", "6", "-warnings-as-errors", "-o", exe, mainFile.path]))
+        let compile = try #require(runSwiftc(["-swift-version", "6", "-warnings-as-errors", "-o", exe, mainFile.path]))
         try #require(compile.status == 0, "\(compile.output)")
         let trace = dir.appendingPathComponent("tests.trace").path
         let run = try #require(runProcess(exe, [], environment: [Instrumenter.traceEnvironmentVariable: trace, Instrumenter.testTraceEnvironmentVariable: "1"]))

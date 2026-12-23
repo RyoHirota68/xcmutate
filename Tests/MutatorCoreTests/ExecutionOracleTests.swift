@@ -7,8 +7,7 @@ import Testing
 /// 一致することを確かめる（入れ子の組み立てが正しいことの検査）。
 @Suite("実行による検査（swiftc）", .serialized)
 struct ExecutionOracleTests {
-    static let swiftc = "/usr/bin/xcrun"
-    static var available: Bool { FileManager.default.isExecutableFile(atPath: swiftc) }
+    static var available: Bool { swiftcAvailable }
 
     static let program = """
     // 日本語のコメント: 位置がずれないこと 🎌
@@ -189,7 +188,7 @@ struct ExecutionOracleTests {
         let src = dir.appendingPathComponent("\(name).swift")
         let exe = dir.appendingPathComponent(name)
         try source.write(to: src, atomically: true, encoding: .utf8)
-        let compile = try #require(runProcess(Self.swiftc, ["swiftc", "-swift-version", "6"] + (warningsAsErrors ? ["-warnings-as-errors"] : []) + ["-o", exe.path, src.path]))
+        let compile = try #require(runSwiftc(["-swift-version", "6"] + (warningsAsErrors ? ["-warnings-as-errors"] : []) + ["-o", exe.path, src.path]))
         try #require(compile.status == 0, "compile failed for \(name):\n\(compile.output)\n\(source)")
         let run = try #require(runProcess(exe.path, [], environment: environment))
         try #require(run.status == 0, "run failed for \(name): \(run.output)")

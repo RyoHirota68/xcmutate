@@ -118,9 +118,9 @@ jobs:
 
   linux:
     # The tool built and run on Linux with --runner swiftpm (no xcodebuild there), with each supported toolchain:
-    # their test products differ (6.4 writes <name>.so and <name>-test-runner, 6.3 <name>.xctest). Of the unit tests,
-    # only a group that needs neither Xcode nor macOS runs here, for an early result when no macOS runner is free:
-    # many of the others run xcrun, xcodebuild or the simulator. All of them run in unit-tests
+    # their test products differ (6.4 writes <name>.so and <name>-test-runner, 6.3 <name>.xctest). The unit tests run
+    # here too, for an early result when no macOS runner is free, except the suites that need macOS
+    # (scripts/portable-unit-tests.sh names them). All of them run in unit-tests
     if: github.event_name != 'push' || github.repository == 'RyoHirota68/xcmutate'
     strategy:
       fail-fast: false
@@ -136,6 +136,12 @@ jobs:
       - name: Build
         id: build
         run: swift build
+
+      # Some unit tests run the Python scripts of scripts/ and git in this clone, which the container's user does not own
+      - name: Install python3, and let git trust the clone
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends python3
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Unit tests that need no Xcode
         run: scripts/portable-unit-tests.sh

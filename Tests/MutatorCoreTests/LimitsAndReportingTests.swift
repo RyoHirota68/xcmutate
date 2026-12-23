@@ -1176,8 +1176,11 @@ struct LimitsAndReportingTests {
         let line = "Score of the whole selection, estimated from the sample: 50%, 95% interval \(Int((interval.low * 100).rounded()))% to \(Int((interval.high * 100).rounded()))%."
         #expect(TextReport.render(report).contains(line))
         #expect(MarkdownReport.render(report).contains(line))
-        let agent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(AgentReport(report: report))) as? [String: Any]
-        #expect(((agent?["sampling"] as? [String: Any])?["scoreInterval"] as? [String: Any])?["low"] as? Double == interval.low)
+        // Read back with JSONDecoder: on Linux, JSONSerialization does not give every number back as a Double
+        struct WithInterval: Decodable { let scoreInterval: RunReport.ScoreInterval }
+        struct AgentSampling: Decodable { let sampling: WithInterval }
+        let agent = try JSONDecoder().decode(AgentSampling.self, from: JSONEncoder().encode(AgentReport(report: report)))
+        #expect(agent.sampling.scoreInterval == interval)
         // A sample that was cut short is no longer the sample: no interval
         var cut = report
         cut.pendingKeys = ["App/Cart.swift::x::boundary::9"]
@@ -1186,7 +1189,7 @@ struct LimitsAndReportingTests {
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: report))) as? [String: Any]
         #expect((json?["sampling"] as? [String: Any])?["limit"] as? Int == 2)
         #expect((json?["sampling"] as? [String: Any])?["candidates"] as? Int == 40)
-        #expect((json?["scoreInterval"] as? [String: Any])?["high"] as? Double == interval.high)
+        #expect(try JSONDecoder().decode(WithInterval.self, from: JSONEncoder().encode(JSONReport(report: report))).scoreInterval == interval)
         let plain = try JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: ConfigJournalAndReportTests.report([(.killed, "A.swift")])))) as? [String: Any]
         #expect(plain?["sampling"] == nil && plain?["scoreInterval"] == nil)
         #expect(plain?["timeLimitReached"] == nil)

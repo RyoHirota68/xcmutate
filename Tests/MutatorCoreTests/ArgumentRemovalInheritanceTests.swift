@@ -414,8 +414,8 @@ struct ArgumentRemovalInheritanceTests {
         let file = directory.appendingPathComponent("\(name).swift")
         try source.write(to: file, atomically: true, encoding: .utf8)
         let executable = directory.appendingPathComponent(name).path
-        let compile = try #require(runProcess("/usr/bin/xcrun", ["swiftc", "-parse-as-library", "-I", directory.path, "-L", directory.path,
-                                                                 "-lOther", "-o", executable, file.path]))
+        let compile = try #require(runSwiftc(["-parse-as-library", "-I", directory.path, "-L", directory.path,
+                                                 "-lOther", "-o", executable, file.path]))
         try #require(compile.status == 0, "\(name) does not compile:\n\(compile.output)")
         let run = try #require(runProcess(executable, []))
         try #require(run.status == 0, "\(name) failed:\n\(run.output)")
@@ -434,8 +434,8 @@ struct ArgumentRemovalInheritanceTests {
         try withTemporaryDirectory { directory in
             let other = directory.appendingPathComponent("Other.swift")
             try Self.otherModule.write(to: other, atomically: true, encoding: .utf8)
-            let library = try #require(runProcess("/usr/bin/xcrun", [
-                "swiftc", "-parse-as-library", "-module-name", "Other", "-emit-library", "-static", "-emit-module",
+            let library = try #require(runSwiftc([
+                "-parse-as-library", "-module-name", "Other", "-emit-library", "-static", "-emit-module",
                 "-emit-module-path", directory.appendingPathComponent("Other.swiftmodule").path,
                 "-o", directory.appendingPathComponent("libOther.a").path, other.path,
             ]))

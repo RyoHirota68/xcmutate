@@ -68,21 +68,30 @@ import Testing
     }
 
     /// A path has one spelling whether or not its last components exist: `/private/tmp/x` and
-    /// `/tmp/x` are the same directory, before and after `x` is created. (`--resume` compares paths.)
+    /// `/tmp/x` are the same directory, before and after `x` is created. (`--resume` compares paths.) Elsewhere than on
+    /// macOS, which has no such link, the same with a link that the test makes.
     @Test func aPathIsSpelledTheSameBeforeAndAfterItExists() throws {
         let name = "xcmutate-canonical-\(UUID().uuidString)"
-        let viaPrivate = URL(fileURLWithPath: "/private/tmp/\(name)/work")
-        let viaLink = URL(fileURLWithPath: "/tmp/\(name)/work")
-        let before = CanonicalPath.of(viaPrivate)
+        #if os(macOS)
+        let real = URL(fileURLWithPath: "/private/tmp"), link = URL(fileURLWithPath: "/tmp")
+        #else
+        let real = Scratch.unique("canonical-real"), link = Scratch.unique("canonical-link")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        defer { try? FileManager.default.removeItem(at: link); try? FileManager.default.removeItem(at: real) }
+        #endif
+        let viaReal = real.appendingPathComponent("\(name)/work")
+        let viaLink = link.appendingPathComponent("\(name)/work")
+        let before = CanonicalPath.of(viaReal)
         #expect(before == CanonicalPath.of(viaLink))
-        #expect(before == "/private/tmp/\(name)/work")
-        try FileManager.default.createDirectory(at: viaPrivate, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: URL(fileURLWithPath: "/private/tmp/\(name)")) }
-        #expect(CanonicalPath.of(viaPrivate) == before)
+        #expect(before == real.path + "/\(name)/work")
+        try FileManager.default.createDirectory(at: viaReal, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: real.appendingPathComponent(name)) }
+        #expect(CanonicalPath.of(viaReal) == before)
         #expect(CanonicalPath.of(viaLink) == before)
         // A directory that does not exist yet is seen as lying inside one that does, whichever way both are written
-        let root = URL(fileURLWithPath: "/tmp/\(name)")
-        let inside = URL(fileURLWithPath: "/private/tmp/\(name)/work/deeper/not-there")
+        let root = link.appendingPathComponent(name)
+        let inside = real.appendingPathComponent("\(name)/work/deeper/not-there")
         #expect(WorkDirectoryGuard.isSameOrAncestor(WorkDirectoryGuard.resolved(root), of: WorkDirectoryGuard.resolved(inside)))
     }
 
