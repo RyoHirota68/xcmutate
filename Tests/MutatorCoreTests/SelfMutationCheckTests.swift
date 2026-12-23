@@ -1,0 +1,481 @@
+import Foundation
+import Testing
+
+/// Whether `repositoryRoot` is the top of a git work tree (not a copy below another repository, or outside one).
+func repositoryIsAGitWorkTree() -> Bool {
+    guard let top = runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "rev-parse", "--show-toplevel"]),
+          top.status == 0 else { return false }
+    return URL(fileURLWithPath: top.output.trimmingCharacters(in: .whitespacesAndNewlines)).resolvingSymlinksInPath().path
+        == repositoryRoot.resolvingSymlinksInPath().path
+}
+
+/// scripts/self-mutation.sh records what a run was given and continues it with --resume; scripts/run-checks.py judges
+/// the result, and counts a run that was cut short as unfinished, whatever its exit code. A fake `xcmutate` stands in
+/// for the tool: it writes the report that the test gives and ends with the test's exit code. The scripts read HEAD,
+/// so the suite needs the repository; a copy outside git (the work copy of a run of the tool) skips it.
+@Suite(.enabled(if: repositoryIsAGitWorkTree())) struct SelfMutationCheckTests {
+    /// What the scripts read from the environment, cleared: a run of the check sets them for the tool's tests too.
+    static let clean = ["SELF_MUTATION_NOTE": "", "SELF_MUTATION_CHECK_BASE": ""]
+
+    static let script = repositoryRoot.appendingPathComponent("scripts/self-mutation.sh").path
+    static let runChecks = repositoryRoot.appendingPathComponent("scripts/run-checks.py").path
+
+    /// Writes FAKE_REPORT (when set) to the path of `--report json:…`, records its arguments, one call per line in
+    /// FAKE_CALLS, and exits with FAKE_STATUS. With FAKE_WAIT (a path, where it writes its PID), it waits for SIGTERM
+    /// first and then exits with 130.
+    static let fakeTool = #"""
+    #!/usr/bin/python3
+    import json, os, shutil, signal, sys, time
+    args = sys.argv[1:]
+    report = os.environ.get("FAKE_REPORT")
+    def finish(status):
+        for a in args:
+            if a.startswith("json:") and report:
+                shutil.copy(report, a[len("json:"):])
+        sys.exit(status)
+    signal.signal(signal.SIGTERM, lambda *_: finish(130))
+    if os.environ.get("FAKE_WAIT"):
+        with open(os.environ["FAKE_WAIT"], "w") as f:
+            f.write(str(os.getpid()))
+    with open(os.environ["FAKE_CALLS"], "a") as f:
+        f.write(json.dumps(args) + "\n")
+    if os.environ.get("FAKE_WAIT"):
+        time.sleep(60)
+        finish(99)
+    finish(int(os.environ.get("FAKE_STATUS", "0")))
+    """#
+
+    static var head: String {
+        get throws {
+            let result = try #require(runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "rev-parse", "HEAD"]))
+            return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    static func result(_ status: String, _ number: Int) -> [String: Any] {
+        ["status": status, "mutant": ["key": "Sources/A.swift::f()::op::\(number)"]]
+    }
+
+    /// A report of the tool at `commit` (HEAD by default) with these results and fields.
+    static func report(_ statuses: [String], commit: String? = nil, _ fields: [String: Any] = [:]) throws -> [String: Any] {
+        ["results": statuses.enumerated().map { result($0.element, $0.offset) }, "commit": ["sha": try commit ?? head],
+         "interrupted": false, "pendingKeys": [String]()].merging(fields) { $1 }
+    }
+
+    static func write(_ object: [String: Any], to url: URL) throws {
+        try JSONSerialization.data(withJSONObject: object).write(to: url)
+    }
+
+    struct Run {
+        let status: Int32
+        let output: String
+        let calls: [[String]]
+    }
+
+    /// Runs scripts/self-mutation.sh with the fake tool, its output in `out`.
+    static func selfMutation(_ arguments: [String], out: URL, report: [String: Any]?, status: Int32 = 0) throws -> Run {
+        let fake = out.appendingPathComponent("fake-xcmutate")
+        if !FileManager.default.fileExists(atPath: fake.path) {
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            try fakeTool.write(to: fake, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        }
+        let calls = out.appendingPathComponent("calls.jsonl")
+        try? FileManager.default.removeItem(at: calls)
+        var environment = clean.merging(["XCMUTATE_BIN": fake.path, "SELF_MUTATION_OUT": out.path, "FAKE_CALLS": calls.path,
+                                         "FAKE_STATUS": "\(status)", "FAKE_REPORT": "", "FAKE_WAIT": ""]) { $1 }
+        if let report {
+            let path = out.appendingPathComponent("fake-report.json")
+            try write(report, to: path)
+            environment["FAKE_REPORT"] = path.path
+        }
+        let result = try #require(runProcess("/bin/bash", [script] + arguments, environment: environment))
+        let lines = ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n")
+        return Run(status: result.status, output: result.output, calls: lines.compactMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String]
+        })
+    }
+
+    static func judge(_ out: URL) throws -> (status: Int32, output: String) {
+        try #require(runProcess("/usr/bin/python3", [runChecks, "--judge-self-mutation", out.path]))
+    }
+
+    /// self_mutation_in_use() of scripts/run-checks.py for the directory `out`.
+    static func inUse(_ out: URL) throws -> String {
+        let code = """
+        import importlib.util, os, sys
+        os.environ["SELF_MUTATION_OUT"] = sys.argv[2]
+        spec = importlib.util.spec_from_file_location("run_checks", sys.argv[1])
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        print(module.self_mutation_in_use())
+        """
+        let result = try #require(runProcess("/usr/bin/python3", ["-I", "-c", code, runChecks, out.path]))
+        return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func record(_ out: URL) throws -> [String: Any] {
+        let data = try Data(contentsOf: out.appendingPathComponent("selection.json"))
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    /// A run cut short, then continued with --resume: the second call has the arguments of the first, with --resume,
+    /// and only the complete report passes.
+    @Test func resumesTheRecordedSelectionAndOnlyTheWholeRunPasses() throws {
+        try withTemporaryDirectory { out in
+            let interrupted = try Self.report(["Killed"], ["interrupted": true, "pendingKeys": ["k1", "k2"]])
+            let first = try Self.selfMutation(["--since", "HEAD", "Sources/MutatorCore/DiffFilter.swift"], out: out,
+                                              report: interrupted, status: 130)
+            #expect(first.status == 130, "\(first.output)")
+            let record = try Self.record(out)
+            #expect(record["head"] as? String == (try Self.head))
+            #expect(record["sinceCommit"] as? String == (try Self.head))
+            #expect(record["exitStatus"] as? Int == 130)
+            let cut = try Self.judge(out)
+            #expect(cut.status == 1)
+            #expect(cut.output.contains("INCOMPLETE, 1 of 3 mutants have a result"), "\(cut.output)")
+            #expect(cut.output.contains("--resume"), "\(cut.output)")
+
+            let resumed = try Self.selfMutation(["--resume"], out: out, report: try Self.report(["Killed", "Killed", "NotReached"]))
+            #expect(resumed.status == 0, "\(resumed.output)")
+            let firstCall = try #require(first.calls.only), resumedCall = try #require(resumed.calls.only)
+            #expect(resumedCall.filter { $0 != "--resume" } == firstCall)
+            #expect(resumedCall.contains("--resume"))
+            #expect(firstCall.contains("\(out.path)/work"))
+            let whole = try Self.judge(out)
+            #expect(whole.status == 0, "\(whole.output)")
+            #expect(whole.output.contains("3 mutants: 2 Killed, 1 NotReached"), "\(whole.output)")
+        }
+    }
+
+    /// --time-limit without a gate ends with exit 0: the report that it cut short is still not a finished check.
+    @Test(arguments: [#"{"interrupted": true, "timeLimitReached": true, "pendingKeys": ["k"]}"#,
+                      #"{"interrupted": true, "gateDecidedEarly": true, "pendingKeys": ["k"]}"#,
+                      #"{"pendingKeys": ["k"]}"#,
+                      #"{"sampling": {"limit": 1}}"#,
+                      #"{"shard": {"index": 1, "count": 2}}"#])
+    func aPartialReportWithExitZeroFails(json: String) throws {
+        let again = json.contains("sampling") || json.contains("shard")
+        let fields = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        try withTemporaryDirectory { out in
+            let run = try Self.selfMutation(["Sources/MutatorCore/DiffFilter.swift"], out: out,
+                                            report: try Self.report(["Killed"], fields))
+            #expect(run.status == 0)
+            let judged = try Self.judge(out)
+            #expect(judged.status == 1)
+            #expect(judged.output.contains("INCOMPLETE"), "\(judged.output)")
+            // A sample or one shard is run again; mutants not run are continued, also when the run was not interrupted
+            #expect(judged.output.contains(again ? "without --max-mutants" : "--resume"), "\(judged.output)")
+            if !again {
+                let resumed = try Self.selfMutation(["--resume"], out: out, report: try Self.report(["Killed", "Killed"]))
+                #expect(resumed.status == 0, "\(resumed.output)")
+                #expect(resumed.calls.only?.contains("--resume") == true)
+                #expect(try Self.judge(out).status == 0)
+            }
+        }
+    }
+
+    /// A run of the check with no mutant has not run the tool on anything: it does not pass (run-checks.py goes on
+    /// to the fallback file). A part of a run split by hand with --since, whose files changed no line with a mutant,
+    /// has nothing to judge and passes; without --since, no mutant fails.
+    @Test(arguments: [(["--since", "HEAD"], "HEAD", Int32(1)), (["--since", "HEAD"], "", 0),
+                      (["Sources/MutatorCore/DiffFilter.swift"], "", 1)])
+    func aRunWithoutMutants(arguments: [String], checkBase: String, expected: Int32) throws {
+        try withTemporaryDirectory { out in
+            let fake = out.appendingPathComponent("fake-xcmutate")
+            try Self.fakeTool.write(to: fake, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+            let report = out.appendingPathComponent("fake-report.json")
+            try Self.write(try Self.report([]), to: report)
+            _ = try #require(runProcess("/bin/bash", [Self.script] + arguments, environment: Self.clean.merging([
+                "XCMUTATE_BIN": fake.path, "SELF_MUTATION_OUT": out.path, "FAKE_STATUS": "0", "FAKE_REPORT": report.path,
+                "FAKE_WAIT": "", "FAKE_CALLS": out.appendingPathComponent("calls.jsonl").path,
+                "SELF_MUTATION_CHECK_BASE": checkBase,
+            ]) { $1 }))
+            let judged = try Self.judge(out)
+            #expect(judged.status == expected, "\(judged.output)")
+            #expect(judged.output.contains("no mutant"), "\(judged.output)")
+        }
+    }
+
+    /// A signal to the script alone does not stop it before the tool: it waits for the tool's end and records its
+    /// exit status. A signal to the process group (here: to the tool as well) stops the tool, which writes its
+    /// reports, and the script records how it ended.
+    @Test func aSignalWaitsForTheToolAndIsRecorded() throws {
+        try withTemporaryDirectory { out in
+            let fake = out.appendingPathComponent("fake-xcmutate")
+            try Self.fakeTool.write(to: fake, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+            let report = out.appendingPathComponent("fake-report.json")
+            try Self.write(try Self.report(["Killed"], ["interrupted": true, "pendingKeys": ["k"]]), to: report)
+            let calls = out.appendingPathComponent("calls.jsonl")
+            let pidFile = out.appendingPathComponent("tool.pid")
+            let process = Process()
+            // Through python3, which unblocks every signal and restores the default action of the three the script
+            // traps before it runs bash: the script starts as from a shell, whatever signals the test process blocks
+            // or ignores (a child inherits both across exec). In the Linux job of CI, without this, the tool did not
+            // end on SIGTERM and slept until its own end
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            process.arguments = ["-c", """
+                import os, signal, sys
+                signal.pthread_sigmask(signal.SIG_SETMASK, [])
+                for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                    signal.signal(s, signal.SIG_DFL)
+                os.execv("/bin/bash", ["bash"] + sys.argv[1:])
+                """, Self.script, "Sources/MutatorCore/DiffFilter.swift"]
+            process.environment = ProcessInfo.processInfo.environment.merging(Self.clean.merging([
+                "XCMUTATE_BIN": fake.path, "SELF_MUTATION_OUT": out.path, "FAKE_CALLS": calls.path,
+                "FAKE_REPORT": report.path, "FAKE_WAIT": pidFile.path, "FAKE_STATUS": "0",
+            ]) { $1 }) { $1 }
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            let deadline = Date().addingTimeInterval(30)
+            while !FileManager.default.fileExists(atPath: calls.path), Date() < deadline { usleep(50_000) }
+            let tool = try #require(Int32(try String(contentsOf: pidFile, encoding: .utf8)))
+            kill(process.processIdentifier, SIGTERM)   // to the script only
+            usleep(300_000)
+            #expect(process.isRunning, "the script waits for the tool")
+            kill(tool, SIGTERM)
+            process.waitUntilExit()
+            #expect(process.terminationStatus == 130)
+            #expect(try Self.record(out)["exitStatus"] as? Int == 130)
+            let judged = try Self.judge(out)
+            #expect(judged.output.contains("INCOMPLETE"), "\(judged.output)")
+        }
+    }
+
+    /// A file that the tool could not mutate was not checked: the run does not pass, also as a part with nothing else.
+    @Test(arguments: [["Killed"], []])
+    func aFileNotMutatedFails(statuses: [String]) throws {
+        try withTemporaryDirectory { out in
+            _ = try Self.selfMutation(["--since", "HEAD", "Sources/MutatorCore/StableKey.swift"], out: out,
+                                      report: try Self.report(statuses, ["skippedFiles": ["Sources/MutatorCore/StableKey.swift": "parse"]]))
+            let judged = try Self.judge(out)
+            #expect(judged.status == 1)
+            #expect(judged.output.contains("files not mutated: Sources/MutatorCore/StableKey.swift"), "\(judged.output)")
+        }
+    }
+
+    /// One run at a time in a directory: a second one is refused before it touches the reports or the record, and
+    /// goes ahead once the first has ended.
+    @Test func aSecondRunInTheSameDirectoryIsRefused() throws {
+        try withTemporaryDirectory { out in
+            _ = try Self.selfMutation(["Sources/MutatorCore/DiffFilter.swift"], out: out,
+                                      report: try Self.report(["Killed"], ["interrupted": true, "pendingKeys": ["k"]]), status: 130)
+            // The lock of a run that is going on
+            let descriptor = open(out.appendingPathComponent(".lock").path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
+            try #require(descriptor >= 0)
+            try #require(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+            let before = try Data(contentsOf: out.appendingPathComponent("selection.json"))
+            for arguments in [["--resume"], ["Sources/MutatorCore/StableKey.swift"]] {
+                let refused = try Self.selfMutation(arguments, out: out, report: try Self.report(["Killed", "Killed"]))
+                #expect(refused.status == 2, "\(refused.output)")
+                #expect(refused.calls.isEmpty)
+                #expect(refused.output.contains("another run"), "\(refused.output)")
+                #expect(try Data(contentsOf: out.appendingPathComponent("selection.json")) == before)
+                #expect(FileManager.default.fileExists(atPath: out.appendingPathComponent("report.json").path))
+            }
+            #expect(try Self.inUse(out) == "True", "run-checks.py sees the lock before it builds or opens its log")
+            close(descriptor)
+            #expect(try Self.inUse(out) == "False")
+            let resumed = try Self.selfMutation(["--resume"], out: out, report: try Self.report(["Killed", "Killed"]))
+            #expect(resumed.status == 0, "\(resumed.output)")
+            #expect(try Self.judge(out).status == 0)
+        }
+    }
+
+    /// The check goes on to the fallback file only after a whole run that found no mutant: not after one that was cut
+    /// short, nor after one that could not mutate a file.
+    @Test(arguments: [(#"{"results": []}"#, true), (#"{"results": [], "skippedFiles": {"A.swift": "parse"}}"#, false),
+                      (#"{"results": [], "pendingKeys": ["k"]}"#, false), (#"{"results": [], "interrupted": true}"#, false),
+                      (#"{"results": [{"status": "Killed"}]}"#, false)])
+    func theFallbackFollowsOnlyARunWithoutMutants(json: String, fallback: Bool) throws {
+        try withTemporaryDirectory { out in
+            try json.write(to: out.appendingPathComponent("report.json"), atomically: true, encoding: .utf8)
+            let code = """
+            import importlib.util, sys
+            spec = importlib.util.spec_from_file_location("run_checks", sys.argv[1])
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            print(module.nothing_to_mutate(sys.argv[2]))
+            """
+            let result = try #require(runProcess("/usr/bin/python3", ["-I", "-c", code, Self.runChecks, out.path]))
+            #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == (fallback ? "True" : "False"), "\(result.output)")
+        }
+    }
+
+    /// run_self_mutation of scripts/run-checks.py with the fake tool, on what changed since HEAD~1: its status and result
+    /// line (`None`: the log's last line), and whether it kept reports.
+    static func check(_ out: URL, report: [String: Any]) throws -> String {
+        let fake = out.appendingPathComponent("fake-xcmutate")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try fakeTool.write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        let reportPath = out.appendingPathComponent("fake-report.json")
+        try write(report, to: reportPath)
+        let code = """
+        import importlib.util, os, sys
+        out = sys.argv[2]
+        os.environ["SELF_MUTATION_OUT"] = out
+        spec = importlib.util.spec_from_file_location("run_checks", sys.argv[1])
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.REPORTS = os.path.join(out, "kept")
+        status, line = module.run_self_mutation("HEAD~1", dict(os.environ), os.path.join(out, "check.log"))
+        print(status, line, os.path.exists(os.path.join(out, "kept", "self-mutation", "report.json")), sep="|")
+        """
+        let environment = clean.merging(["XCMUTATE_BIN": fake.path, "FAKE_REPORT": reportPath.path, "FAKE_STATUS": "0",
+                                         "FAKE_WAIT": "", "FAKE_CALLS": out.appendingPathComponent("calls.jsonl").path]) { $1 }
+        let result = try #require(runProcess("/usr/bin/python3", ["-I", "-c", code, runChecks, out.path], environment: environment))
+        return result.output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").last.map(String.init) ?? ""
+    }
+
+    static var hasParent: Bool {
+        runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "rev-parse", "--verify", "--quiet", "HEAD~1^{commit}"])?.status == 0
+    }
+
+    /// The check judges its own run; when another run holds the directory, the script stops before writing anything,
+    /// and the check reports that (the log's last line), not the other run's reports.
+    @Test func theCheckJudgesItsOwnRunOnly() throws {
+        guard Self.hasParent else { return }   // a shallow clone
+        try withTemporaryDirectory { out in
+            #expect(try Self.check(out, report: try Self.report(["Killed"])) == "0|self-mutation: 1 mutants: 1 Killed|True")
+            // An interrupted run of someone else, going on in the directory
+            try Self.write(try Self.report(["Killed"], ["interrupted": true, "pendingKeys": ["k"]]),
+                           to: out.appendingPathComponent("report.json"))
+            try FileManager.default.removeItem(at: out.appendingPathComponent("kept"))
+            let descriptor = open(out.appendingPathComponent(".lock").path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
+            try #require(descriptor >= 0)
+            defer { close(descriptor) }
+            try #require(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+            #expect(try Self.check(out, report: try Self.report(["Killed"])) == "2|None|False")
+        }
+    }
+
+    /// No mutant in what changed: the check runs the fallback file, whose survivors do not fail it.
+    @Test func theCheckFallsBackWhenNothingChangedHasAMutant() throws {
+        guard Self.hasParent else { return }
+        try withTemporaryDirectory { out in
+            // The fake gives the same report to both runs: first none, so the fallback is run; it too finds none
+            let none = try Self.check(out, report: try Self.report([]))
+            #expect(none.hasPrefix("1|self-mutation: no mutant in Sources/MutatorCore/DiffFilter.swift either"), "\(none)")
+        }
+    }
+
+    @Test func aMissingReportFails() throws {
+        try withTemporaryDirectory { out in
+            let run = try Self.selfMutation(["Sources/MutatorCore/DiffFilter.swift"], out: out, report: nil, status: 2)
+            #expect(run.status == 2)
+            let judged = try Self.judge(out)
+            #expect(judged.status == 1)
+            #expect(judged.output.contains("no report"), "\(judged.output)")
+            #expect(judged.output.contains("exit 2"), "\(judged.output)")
+        }
+    }
+
+    /// A new run removes the reports of the one before, so that a run that writes none is not judged by them.
+    @Test func aNewRunDoesNotKeepTheReportOfTheRunBefore() throws {
+        try withTemporaryDirectory { out in
+            _ = try Self.selfMutation(["Sources/MutatorCore/DiffFilter.swift"], out: out, report: try Self.report(["Killed"]))
+            #expect(try Self.judge(out).status == 0)
+            _ = try Self.selfMutation(["Sources/MutatorCore/StableKey.swift"], out: out, report: nil, status: 2)
+            let judged = try Self.judge(out)
+            #expect(judged.status == 1)
+            #expect(judged.output.contains("no report"), "\(judged.output)")
+        }
+    }
+
+    @Test func aReportOfAnotherCommitFails() throws {
+        try withTemporaryDirectory { out in
+            _ = try Self.selfMutation(["Sources/MutatorCore/DiffFilter.swift"], out: out,
+                                      report: try Self.report(["Killed"], commit: String(repeating: "0", count: 40)))
+            let judged = try Self.judge(out)
+            #expect(judged.status == 1)
+            #expect(judged.output.contains("not at HEAD"), "\(judged.output)")
+        }
+    }
+
+    @Test func aRecordOfAnotherCommitFailsAndIsNotResumed() throws {
+        try withTemporaryDirectory { out in
+            _ = try Self.selfMutation(["Sources/MutatorCore/DiffFilter.swift"], out: out,
+                                      report: try Self.report(["Killed"], ["interrupted": true, "pendingKeys": ["k"]]), status: 130)
+            var record = try Self.record(out)
+            record["head"] = String(repeating: "0", count: 40)
+            try Self.write(record, to: out.appendingPathComponent("selection.json"))
+            let judged = try Self.judge(out)
+            #expect(judged.status == 1)
+            #expect(judged.output.contains("not at HEAD"), "\(judged.output)")
+            let resumed = try Self.selfMutation(["--resume"], out: out, report: try Self.report(["Killed", "Killed"]))
+            #expect(resumed.status == 2)
+            #expect(resumed.calls.isEmpty)
+            #expect(resumed.output.contains("start the run without --resume"), "\(resumed.output)")
+        }
+    }
+
+    @Test func aMovedSinceIsNotResumed() throws {
+        try withTemporaryDirectory { out in
+            _ = try Self.selfMutation(["--since", "HEAD"], out: out,
+                                      report: try Self.report(["Killed"], ["interrupted": true, "pendingKeys": ["k"]]), status: 130)
+            var record = try Self.record(out)
+            record["sinceCommit"] = String(repeating: "0", count: 40)
+            try Self.write(record, to: out.appendingPathComponent("selection.json"))
+            let resumed = try Self.selfMutation(["--resume"], out: out, report: try Self.report(["Killed", "Killed"]))
+            #expect(resumed.status == 2)
+            #expect(resumed.calls.isEmpty)
+            #expect(resumed.output.contains("--since HEAD names"), "\(resumed.output)")
+        }
+    }
+
+    @Test func nothingToResume() throws {
+        try withTemporaryDirectory { out in
+            let none = try Self.selfMutation(["--resume"], out: out, report: nil)
+            #expect(none.status == 2)
+            #expect(none.calls.isEmpty)
+            #expect(none.output.contains("nothing to resume"), "\(none.output)")
+
+            _ = try Self.selfMutation(["Sources/MutatorCore/DiffFilter.swift"], out: out, report: try Self.report(["Killed"]))
+            let finished = try Self.selfMutation(["--resume"], out: out, report: nil)
+            #expect(finished.status == 2)
+            #expect(finished.calls.isEmpty)
+            #expect(finished.output.contains("left no mutant to run"), "\(finished.output)")
+            #expect(try Self.judge(out).status == 0, "the refusal leaves the record of the finished run")
+
+            let more = try Self.selfMutation(["--resume", "Sources/A.swift"], out: out, report: nil)
+            #expect(more.status == 64)
+            #expect(more.calls.isEmpty)
+        }
+    }
+
+    /// The policy of the check stays: Survived fails, NotReached and Accepted do not; the run on the fallback file
+    /// (a note in the record) is not gated on its survivors; another exit code than 0 fails.
+    @Test(arguments: [
+        (["Killed", "Survived"], nil, Int32(0), Int32(1)),
+        (["Killed", "NotReached", "Accepted"], nil, 0, 0),
+        (["Killed", "Survived"], "self-mutation: no mutant in what changed; ran on a file instead", 0, 0),
+        (["Killed", "RunnerError"], nil, 7, 1),
+    ] as [([String], String?, Int32, Int32)])
+    func theVerdictsThatFailTheCheck(statuses: [String], note: String?, exit: Int32, expected: Int32) throws {
+        try withTemporaryDirectory { out in
+            let fake = out.appendingPathComponent("fake-xcmutate")
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            try Self.fakeTool.write(to: fake, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+            let report = out.appendingPathComponent("fake-report.json")
+            try Self.write(try Self.report(statuses), to: report)
+            var environment = Self.clean.merging(["XCMUTATE_BIN": fake.path, "SELF_MUTATION_OUT": out.path, "FAKE_STATUS": "\(exit)",
+                                                  "FAKE_REPORT": report.path, "FAKE_WAIT": "",
+                                                  "FAKE_CALLS": out.appendingPathComponent("calls.jsonl").path]) { $1 }
+            if let note { environment["SELF_MUTATION_NOTE"] = note }
+            _ = try #require(runProcess("/bin/bash", [Self.script, "Sources/MutatorCore/DiffFilter.swift"], environment: environment))
+            let judged = try Self.judge(out)
+            #expect(judged.status == expected, "\(judged.output)")
+            if let note { #expect(judged.output.hasPrefix(note), "\(judged.output)") }
+        }
+    }
+
+    @Test func resumeNeedsTheSelfMutationCheck() throws {
+        let result = try #require(runProcess("/usr/bin/python3", [Self.runChecks, "--resume", "init"]))
+        #expect(result.status == 64, "\(result.output)")
+    }
+}

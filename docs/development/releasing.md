@@ -98,9 +98,19 @@ calls.
    and the reason; `scripts/run-checks.py --plan auto <names>` prints the same before the dispatch. Every check of the
    job summary must pass. Self-mutation runs in one job and has its 350
    minutes; `StableKey.swift` alone takes about two hours. When the release changed many lines of the files that decide
-   verdicts, leave it out of the workflow's checks and run it on a Mac, which has no such limit, or in parts by file:
-   `scripts/self-mutation.sh --since v<previous version> <files>`; that script ends with 0 whatever survives, so a
-   Survived in its report counts as a failure, as in the check. If one fails, stop the release: the check's
+   verdicts, leave it out of the workflow's checks and run it on a Mac, which has no such limit:
+   `scripts/run-checks.py --base v<previous version> self-mutation`. A run that was cut short (the Mac slept, the
+   shell was closed, Ctrl-C) is continued in the same worktree with `scripts/run-checks.py --resume self-mutation`: it
+   runs the same selection in the same work directory, builds and runs the baseline again, and runs only the mutants
+   that have no result yet. It refuses when HEAD or the tag moved, and the tool refuses when its inputs changed
+   ([usage.md](../usage.md#interrupting-and-resuming)); then run it again without `--resume`. A run cut short is never
+   a passed check, whatever its exit code: the result line says `INCOMPLETE` and how many mutants have a result. To
+   split the run by file, give each part its own directory, so that the parts do not overwrite each other's reports
+   and journal: `SELF_MUTATION_OUT=.build/self-mutation-<part> scripts/self-mutation.sh --since v<previous version>
+   <files>`, continued with `SELF_MUTATION_OUT=… scripts/self-mutation.sh --resume`. That script ends with 0 whatever
+   survives; judge each part as the check does with `scripts/run-checks.py --judge-self-mutation
+   .build/self-mutation-<part>`, which fails on a Survived, on an exit code other than 0, and on a part that is not
+   complete; a part whose files changed no line with a mutant since the tag has nothing to judge and passes. If one fails, stop the release: the check's
    log and the reports in the run's artifact say what differed, and `git log --oneline v<previous version>..<the
    commit>` lists the pull requests to look among (those that changed the files the check is about first). Merge the
    fix and run this step again, with the regressions.
