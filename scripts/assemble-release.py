@@ -17,8 +17,8 @@ artifacts stops the script. Then it checks:
 - each .sha256 file is one line, `<sha256>  <archive>`, naming its own archive with the SHA-256 of that archive;
 - each archive is a gzip stream that reads to its end (the CRC-32 and the length of its trailer match, and nothing
   but another gzip member follows) and holds a tar whose every entry reads in full and that ends with the
-  end-of-archive blocks, so a cut or damaged file fails; all of its entries are in a directory named as the archive
-  without .tar.gz, with no absolute path and no `..`, and it holds the executable `xcmutate`, `LICENSE` and `THIRD_PARTY_NOTICES.md` as regular files;
+  end-of-archive blocks, so a cut or damaged file fails; all of its entries are regular files and directories in a
+  directory named as the archive without .tar.gz, with no absolute path, no `..` and no link, and it holds the executable `xcmutate`, `LICENSE` and `THIRD_PARTY_NOTICES.md` as regular files;
 - the archive without a toolchain in its name holds the same executable as the one for Swift 6.3 (make-linux-release.sh
   packs one build twice);
 - xcmutate.rb is, byte for byte, what scripts/make-formula.sh writes for <version>, the SHA-256 of the macOS archive
@@ -156,6 +156,9 @@ def check_archive(path, name):
                 parts = entry.split("/")
                 if entry.startswith("/") or ".." in parts or parts[0] != top:
                     raise Failure(f"{name} holds {member.name}, outside the directory {top}")
+                if not member.isfile() and not member.isdir():
+                    raise Failure(f"{name}: {member.name} is neither a regular file nor a directory (the builds pack "
+                                  "only those; a link could point outside the directory)")
                 if member.isfile():
                     content = tar.extractfile(member).read()
                     if len(content) != member.size:

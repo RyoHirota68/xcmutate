@@ -35,7 +35,7 @@ def expect(condition, message):
         raise AssertionError(message)
 
 
-def make_archive(path, top, executable, extra=None, leave_out=()):
+def make_archive(path, top, executable, extra=None, leave_out=(), link=None):
     """A gzip tar of a directory <top> with xcmutate, LICENSE and THIRD_PARTY_NOTICES.md, as the build jobs pack it."""
     entries = {f"{top}/xcmutate": (executable, 0o755), f"{top}/LICENSE": (b"licence\n", 0o644),
                f"{top}/THIRD_PARTY_NOTICES.md": (b"notices\n", 0o644)}
@@ -50,6 +50,10 @@ def make_archive(path, top, executable, extra=None, leave_out=()):
             info = tarfile.TarInfo(name)
             info.size, info.mode = len(data), mode
             tar.addfile(info, io.BytesIO(data))
+        if link:
+            info = tarfile.TarInfo(link[0])
+            info.type, info.linkname = tarfile.SYMTYPE, link[1]
+            tar.addfile(info)
 
 
 def write_sha256(directory, name):
@@ -271,6 +275,13 @@ def case_archive_outside_directory(c):
     return "an archive with an entry outside its directory stops it"
 
 
+def case_link_entry(c):
+    top = LINUX64[:-7]
+    c.archive(c.linux64, LINUX64, b"linux 6.4 executable", link=(f"{top}/lib", "/usr/lib"))
+    c.refused(f"{top}/lib is neither a regular file nor a directory")
+    return "an archive with a symbolic link stops it"
+
+
 def case_executable_not_executable(c):
     top = LINUX64[:-7]
     c.archive(c.linux64, LINUX64, b"", extra={f"{top}/xcmutate": (b"linux 6.4 executable", 0o644)})
@@ -310,7 +321,7 @@ CASES = [case_complete, case_missing_linux_archive, case_missing_sha256, case_mi
          case_extra_file, case_extra_artifact, case_conflict, case_wrong_version, case_cut_archive, case_not_gzip,
          case_damaged_stream, case_no_gzip_trailer, case_bytes_after_stream, case_changed_entry_data,
          case_damaged_later_header, case_wrong_checksum, case_checksum_names_other_file, case_archive_without_licence,
-         case_archive_outside_directory, case_executable_not_executable, case_plain_archive_differs,
+         case_archive_outside_directory, case_link_entry, case_executable_not_executable, case_plain_archive_differs,
          case_formula_of_other_archive, case_formula_of_other_owner, case_output_not_empty]
 
 
