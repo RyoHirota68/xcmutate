@@ -129,7 +129,12 @@ struct WorkCopyLeftoversTests {
             let dropped = executor.warnings.filter { $0.kind == "workerDropped" }
             #expect(!dropped.isEmpty)
             #expect(dropped.contains { $0.message.contains("since the baseline and are still there: left.jpg") }, "\(dropped.map(\.message))")
-            #expect(executor.warnings.contains { $0.kind == "stateLeak" && $0.message.contains("left.jpg (not removed: 2 workers use the work copy)") },
+            // A worker given up after the runs without mutants names itself, and so does the warning about state left
+            // behind. (A worker can also be left out at the start, with a message of its own.)
+            let givenUp = dropped.filter { $0.message.contains("was not used any further") }
+            #expect(!givenUp.isEmpty && givenUp.allSatisfy { $0.message.hasPrefix("Worker 1 (platform=macOS)") || $0.message.hasPrefix("Worker 2 (platform=macOS)") },
+                    "\(dropped.map(\.message))")
+            #expect(executor.warnings.contains { $0.kind == "stateLeak" && $0.message.contains(" on worker ") && $0.message.contains("left.jpg (not removed: 2 workers use the work copy)") },
                     "\(executor.warnings.map(\.message))")
         }
     }

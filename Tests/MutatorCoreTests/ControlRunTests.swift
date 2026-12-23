@@ -79,6 +79,10 @@ struct ControlRunTests {
         /// How often suite B was run by itself without mutants and failed. After the third time the executor knows
         /// that B needs the others and runs B's mutants against every test (the model is not told the selection).
         var bAloneFailures = 0
+        /// The runs without mutants that fail name no test that failed (a process that ended without a result).
+        var controlFailuresNameNoTest = false
+        /// No run without mutants passes (the destination stopped working).
+        var controlsStopPassing = false
         var log: [String] = []
         var journal: URL?
         var flakedOnce: Set<Int> = []
@@ -149,26 +153,29 @@ struct ControlRunTests {
             lock.lock()
             defer { lock.unlock() }
             log.append("c" + (only.map { ":" + $0.joined(separator: "+") } ?? ""))
+            if controlsStopPassing { return (false, ["A/one()"], "log", 0.1) }
+            let failedTest = controlFailuresNameNoTest ? [] : ["B/two()"]
             if bNeedsA, let only, only.contains("T/B"), !only.contains("T/A") {
                 bAloneFailures += 1
                 return (false, ["B/one()"], "log", 0.1)
             }
             if leftoverForB, onlyARemovesTheLeftover {
                 // A removes it before B runs; B by itself fails on it and leaves it
-                if only == nil || only?.contains("T/A") == true { leftoverForB = false } else if only?.contains("T/B") == true { return (false, ["B/two()"], "log", 0.1) }
+                if only == nil || only?.contains("T/A") == true { leftoverForB = false } else if only?.contains("T/B") == true { return (false, failedTest, "log", 0.1) }
             }
             if leftoverForB, only == nil || only?.contains("T/B") == true {
                 leftoverForB = false
-                return (false, ["B/two()"], "log", 0.1)
+                return (false, failedTest, "log", 0.1)
             }
             return (true, [], "log", 0.1)
         }
     }
 
     private func run(_ project: Project, mutants count: Int, confirmation: KillConfirmation = .auto, resuming earlier: URL? = nil,
-                     in directory: URL) throws -> MutantExecutor {
-        let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
+                     runner: TestRunner = .xcodebuild, in directory: URL) throws -> MutantExecutor {
+        var xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
                                  extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+        xcode.runner = runner
         var config = RunConfiguration(root: directory, files: [], changedLines: nil, onlyKeys: [], xcode: xcode, prepareCommand: nil,
                                       workDirectory: directory.appendingPathComponent("work"))
         let journal = Journal(url: earlier ?? directory.appendingPathComponent("journal-\(UUID().uuidString).jsonl"))
@@ -336,6 +343,53 @@ struct ControlRunTests {
             // removes the state), then yes. m0 once more: it fails again, and now that counts. Before m1, B by
             // itself fails on the state; every test removes it; m1 and m2 pass
             #expect(project.log == ["m0", "c:T/B", "c:T/B", "c", "c:T/B", "m0", "c:T/B", "c", "m1", "m2"])
+            // The first failures of B by itself are named when B passes by itself after the run of every test; the
+            // failure before m1 follows the second run of m0 and goes into the same warning
+            let leaks = executor.warnings.filter { $0.kind == "stateLeak" }
+            #expect(leaks.count == 1)
+            #expect(leaks.first?.key == ConfigJournalAndReportTests.mutant(0).key)
+            #expect(leaks.first?.message.hasPrefix("After the run of mutant #0") == true)
+            #expect(leaks.first?.message.contains("the tests failed once without mutants (B/two())") == true)
+            #expect(leaks.first?.message.contains("The tests failed once more without mutants after a run of this mutant (B/two())") == true,
+                    "\(leaks.map(\.message))")
+        }
+    }
+
+    /// The same, with runs without mutants that fail without naming a test (a process that ended without a result):
+    /// what a model runner says is taken as it is, so the warning is the same, with "no result" for the tests.
+    @Test func runsWithoutAResultThatPassByThemselvesAfterEveryTestAreNamedToo() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.onlyARemovesTheLeftover = true
+            project.controlFailuresNameNoTest = true
+            project.suites = [0: "B", 1: "B", 2: "B"]
+            project.behaviours = [0: .failsAndLeavesStateForB, 1: .passes, 2: .passes]
+            let executor = try run(project, mutants: 3, in: directory)
+            #expect((0..<3).map { executor.results[$0]?.status } == [.killed, .survived, .survived])
+            #expect(project.log == ["m0", "c:T/B", "c:T/B", "c", "c:T/B", "m0", "c:T/B", "c", "m1", "m2"])
+            let leaks = executor.warnings.filter { $0.kind == "stateLeak" }
+            #expect(leaks.count == 1)
+            #expect(leaks.first?.message.contains("the tests failed once without mutants (no result)") == true)
+            #expect(leaks.first?.message.contains("The tests failed once more without mutants after a run of this mutant (no result)") == true,
+                    "\(leaks.map(\.message))")
+        }
+    }
+
+    /// A destination where the tests no longer pass without mutants is given up, and the warning says which one: the
+    /// destination of xcodebuild, or this machine for `--runner swiftpm`.
+    @Test func theWarningAboutAGivenUpDestinationNamesIt() throws {
+        for (runner, who) in [(TestRunner.xcodebuild, "The destination (platform=macOS)"), (.swiftpm, "This machine (swift test")] {
+            try withTemporaryDirectory { directory in
+                let project = Project()
+                project.controlsStopPassing = true
+                project.suites = [0: "A", 1: "A"]
+                project.behaviours = [0: .fails, 1: .passes]
+                let executor = try run(project, mutants: 2, runner: runner, in: directory)
+                let dropped = executor.warnings.filter { $0.kind == "workerDropped" }
+                #expect(dropped.count == 1)
+                #expect(dropped.first?.message.hasPrefix(who) == true, "\(dropped.map(\.message))")
+                #expect(dropped.first?.message.contains("was not used any further: the tests did not pass without mutants in 3 runs in a row") == true)
+            }
         }
     }
 
