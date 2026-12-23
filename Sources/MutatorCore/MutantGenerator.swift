@@ -474,9 +474,12 @@ public struct DisableComments: Sendable {
         return comments
     }
 
-    /// - Parameter commentLines: when given, only these lines can hold a directive, and each is read whole.
+    /// Parses `source` and reads the directives of its comments.
+    /// - Parameter commentLines: when given, only these lines can hold a directive.
     public init(source: String, commentLines: Set<Int>? = nil) {
-        self.init(source: source, texts: { lineNumber, line in commentLines?.contains(lineNumber) == false ? [] : [line] })
+        let tree = Parser.parse(source: source)
+        let comments = Self.comments(in: tree, converter: SourceLocationConverter(fileName: "", tree: tree))
+        self.init(source: source, comments: commentLines.map { lines in comments.filter { lines.contains($0.key) } } ?? comments)
     }
 
     /// - Parameter comments: the text of the comments on each line (`comments(in:converter:)`); only these can hold
@@ -530,43 +533,47 @@ public struct DisableComments: Sendable {
 
     private static func parse(_ line: Substring, lineNumber: Int, warnings: inout [GenerationWarning])
         -> (kind: String, operators: Set<MutationOperator>, hadNames: Bool)? {
-        guard let range = directiveRange(in: line) else {
-            warnMisplaced(line, lineNumber: lineNumber, warnings: &warnings)
-            return nil
-        }
-        var rest = line[range.upperBound...]
-        if let reason = rest.firstRange(of: "--") { rest = rest[..<reason.lowerBound] }
-        if let close = rest.firstRange(of: "*/") { rest = rest[..<close.lowerBound] }
-        let words: [String] = rest.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map { String($0) }
-        guard let kind = words.first else { return nil }
-        // `xcmutate: stopped: [build] …` is how the tool's own output starts: a comment that quotes it (in a code
-        // block of a doc comment, say) is not a directive. A known directive after the space still is one.
-        if rest.first?.isWhitespace == true, !kinds.contains(kind) { return nil }
-        var operators: Set<MutationOperator> = []
-        for name in words.dropFirst() {
-            if let op = MutationOperator(rawValue: name) {
-                operators.insert(op)
-            } else {
-                warnings.append(GenerationWarning(line: lineNumber, message: "unknown operator `\(name)` in `\(marker)\(kind)`; it disables nothing (put a reason after ` -- `)"))
+        for range in directiveRanges(in: line) {
+            var rest = line[range.upperBound...]
+            if let reason = rest.firstRange(of: "--") { rest = rest[..<reason.lowerBound] }
+            if let close = rest.firstRange(of: "*/") { rest = rest[..<close.lowerBound] }
+            let words: [String] = rest.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map { String($0) }
+            guard let kind = words.first else { continue }
+            // `xcmutate: stopped: [build] …` is how the tool's own output starts: a comment that quotes it (in a code
+            // block of a doc comment, say) is not a directive, and a directive after it on the line still counts.
+            // A known directive after the space is one.
+            if rest.first?.isWhitespace == true, !kinds.contains(kind) { continue }
+            var operators: Set<MutationOperator> = []
+            for name in words.dropFirst() {
+                if let op = MutationOperator(rawValue: name) {
+                    operators.insert(op)
+                } else {
+                    warnings.append(GenerationWarning(line: lineNumber, message: "unknown operator `\(name)` in `\(marker)\(kind)`; it disables nothing (put a reason after ` -- `)"))
+                }
             }
+            return (kind, operators, words.count > 1)
         }
-        return (kind, operators, words.count > 1)
+        warnMisplaced(line, lineNumber: lineNumber, warnings: &warnings)
+        return nil
     }
 
-    /// The first occurrence of the marker on the line that starts a comment: right after `//`, `///`, `/*`, `/**`
+    /// The occurrences of the marker in a comment's text that start a comment: right after `//`, `///`, `/*`, `/**`
     /// (whitespace between them allowed), or at the start of a line inside a block comment (after optional `*`s).
     /// The marker inside a sentence or in backticks (`` /// prints `xcmutate: stopped: …` ``), with or without the
     /// opener, quotes the tool and directs nothing. A second `//` in a line comment starts a new one, so a directive
     /// can follow another tool's (`// swiftlint:disable:this force_cast // xcmutate:disable-line`).
-    static func directiveRange(in line: Substring) -> Range<Substring.Index>? {
+    static func directiveRanges(in line: Substring) -> [Range<Substring.Index>] {
+        var ranges: [Range<Substring.Index>] = []
         var searchStart = line.startIndex
         while let range = line[searchStart...].firstRange(of: marker) {
-            let before = trimmedEnd(line[..<range.lowerBound])
-            if before.allSatisfy({ $0.isWhitespace || $0 == "*" }) { return range }
-            if endsWithOpener(before), !isQuoted(before) { return range }
+            let raw = line[..<range.lowerBound]
+            let before = trimmedEnd(raw)
+            if before.allSatisfy({ $0.isWhitespace || $0 == "*" }) || (endsWithOpener(before) && !isQuoted(raw)) {
+                ranges.append(range)
+            }
             searchStart = range.upperBound
         }
-        return nil
+        return ranges
     }
 
     /// A known directive written where it directs nothing (`// TODO xcmutate:disable-line`), and not quoted, is
@@ -578,7 +585,7 @@ public struct DisableComments: Sendable {
             var rest = line[range.upperBound...].drop { $0.isWhitespace }
             if let reason = rest.firstRange(of: "--") { rest = rest[..<reason.lowerBound] }
             let kind = String(rest.prefix { $0.isLetter || $0 == "-" })
-            guard kinds.contains(kind), !isQuoted(trimmedEnd(line[..<range.lowerBound])) else { continue }
+            guard kinds.contains(kind), !isQuoted(line[..<range.lowerBound]) else { continue }
             warnings.append(GenerationWarning(line: lineNumber, message: "`\(marker)\(kind)` does not start the comment, so it disables nothing (start a comment with it, as in `// \(marker)\(kind)`, or quote it in backticks)"))
             return
         }
@@ -599,10 +606,12 @@ public struct DisableComments: Sendable {
 
     /// Whether the marker is quoted inside its comment (`before` is the comment's text before it): inside a code span
     /// or a quotation (an odd number of backticks or of `"` before it), or right after an opening quotation mark
-    /// (`'`, `“`, `‘`), before an opener or not.
+    /// (`'`, `“`, `‘`) with nothing between, or right before an opener that such a mark touches (`'// xcmutate:…`).
+    /// An apostrophe that ends an earlier comment (`// the users' // xcmutate:disable-line`) quotes nothing.
     private static func isQuoted(_ before: Substring) -> Bool {
         if before.filter({ $0 == "`" }).count % 2 == 1 || before.filter({ $0 == "\"" }).count % 2 == 1 { return true }
-        let head = endsWithOpener(before) ? trimmedEnd(before.dropLast(before.reversed().prefix { $0 == "/" || $0 == "*" }.count)) : before
+        let trimmed = trimmedEnd(before)
+        let head = endsWithOpener(trimmed) ? trimmed.dropLast(trimmed.reversed().prefix { $0 == "/" || $0 == "*" }.count) : before
         return head.last.map { $0 == "'" || $0 == "\u{201C}" || $0 == "\u{2018}" } ?? false
     }
 

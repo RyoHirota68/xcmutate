@@ -336,14 +336,21 @@ struct DisableCommentTests {
             let m = a > 10 ? /* c */ "a" : "b"// xcmutate:disable-line
             let n = a > 11 // see "x"// xcmutate:disable-line
             let o = a > 12 ? "`" : "http://x"// xcmutate:disable-line
-            return b && c && d && e && g && h && i && j && !k.isEmpty && !m.isEmpty && n && !o.isEmpty
+            let p = a > 13 // checked against the users' // xcmutate:disable-line
+            let q = a > 14 // xcmutate: stopped: [build] // xcmutate:disable-line
+            return b && c && d && e && g && h && i && j && !k.isEmpty && !m.isEmpty && n && !o.isEmpty && p && q
         }
 
         """
         let result = generate(source, options: GeneratorOptions(operators: [.boundary]))
-        #expect(result.ignored.map(\.start.line) == [3, 5, 7, 10, 11, 13, 15, 16, 17, 18, 19, 20])
+        #expect(result.ignored.map(\.start.line) == [3, 5, 7, 10, 11, 13, 15, 16, 17, 18, 19, 20, 21, 22])
         #expect(result.mutants.isEmpty)
         #expect(result.warnings.isEmpty, "\(result.warnings)")
+        // The public initializer reads only comment text too
+        let alone = DisableComments(source: "let c = \"`\" + \"a\\\"b\" // xcmutate:disable-line\n")
+        #expect(alone.isDisabled(line: 1, operator: .boundary))
+        #expect(alone.warnings.isEmpty)
+        #expect(!DisableComments(source: "/// prints `xcmutate: stopped: …`\nlet c = 1 > 0\n").isDisabled(line: 2, operator: .boundary))
     }
 
     /// A misspelled directive, and a known one that does not start its comment (it was read before #286), are
