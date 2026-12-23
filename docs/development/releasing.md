@@ -27,6 +27,30 @@ must choose the archive of its toolchain and key its cache by the toolchain) and
 [example 8](../examples.md) (a checkout pinned by commit): Killed 1 and Survived 1, or the release is not published.
 `ci.yml` runs the same jobs on every pull request, without uploading anything. The script runs only on Linux x86_64.
 
+The job `publish` (`scripts/publish-release.py`) uploads the nine files to a draft release of the tag and publishes
+the draft only when it holds exactly those files, each with the digest of the file that the run built, and when the
+built files pass the checks below that need no published release (the `.sha256` files, the formula and `gh attestation
+verify`): a release with immutable releases enabled cannot be changed once it is published, so it must not be
+published without its files. It never creates the tag (the tag must be on GitHub, on the commit of the run) and never
+changes a published release.
+What a run finds decides what it does:
+
+- no release of the tag: it creates the draft, uploads the files, checks them and publishes it;
+- a draft (a run that stopped before publishing): it replaces the files that differ, removes those that are not the
+  release's, checks them and publishes it;
+- a published release with all nine files (a run that failed later, at the tap): it uploads nothing and goes on;
+- a published release without all of them: it stops. Make the next patch version.
+
+Then it downloads the files of the published release and checks them as a user would: the `.sha256` files, the SHA-256
+of the macOS archive in the formula, `gh attestation verify` for the tag on each archive (and a changed copy must
+fail), and, when the release is immutable, `gh release verify` and `gh release verify-asset` on each archive (and a
+changed copy must fail; it waits up to a minute for GitHub's release attestation). When the release is not immutable,
+it warns. The tap gets the formula of the published release. A dry run does not reach this job;
+`scripts/verify-publish-release.py` runs the script against a fake `gh` (CI runs it on every pull request).
+
+Immutable releases are a setting of the repository (Settings → General → Releases, "Enable release immutability"). It
+applies to releases published after it is enabled; a release published before keeps what it was.
+
 A dry run builds and checks every archive of a branch without a tag and without creating a release:
 `gh workflow run release.yml --ref <branch> -f dry_run=true`. Run it after changing `release.yml` or the scripts it
 calls.
@@ -94,11 +118,15 @@ calls.
 
    A tag that exists is never moved: the action and Homebrew download the archive of a tag, and a moved tag breaks
    them. If something is wrong after the tag, make the next patch version.
-5. **The workflow.** `gh run list --limit 3`, `gh run watch <id>`. Then `gh release view v<version>`: the nine files.
-   Download them and compare: `shasum -a 256 -c xcmutate-<version>-macos-universal.tar.gz.sha256` and the same for
-   the `.sha256` files of the three Linux archives, and `gh attestation verify <archive> --repo RyoHirota68/xcmutate
-   --source-ref refs/tags/v<version>` for each of the four archives. If the workflow
-   fails, stop and find out why; do not move the tag.
+5. **The workflow.** `gh run list --limit 3`, `gh run watch <id>`. Then `gh release view v<version>`: the nine files,
+   and `gh release view v<version> --json isImmutable`. Download them and compare: `shasum -a 256 -c
+   xcmutate-<version>-macos-universal.tar.gz.sha256` and the same for the `.sha256` files of the three Linux archives,
+   `gh attestation verify <archive> --repo RyoHirota68/xcmutate --source-ref refs/tags/v<version>` for each of the four
+   archives, and on an immutable release `gh release verify-asset v<version> <archive> --repo RyoHirota68/xcmutate`
+   for each of them (a copy with one byte added must fail). If the workflow fails, stop and find out why; do not move
+   the tag. A run that failed before publishing left a draft: run the failed jobs again (`gh run rerun <id> --failed`)
+   or start the workflow on the tag again, and it resumes the draft. A run that failed after publishing (the tap) can be
+   run again the same way: it checks the published files and changes nothing on the release.
 6. **The tap** (`RyoHirota68/homebrew-tap`). With the repository variable `HOMEBREW_TAP` and the secret
    `HOMEBREW_TAP_TOKEN` set, the workflow commits the formula itself. Otherwise put the `xcmutate.rb` of the release
    into `Formula/xcmutate.rb` of a clone of the tap, check that it names the archive of the tag and its SHA-256, commit
