@@ -266,7 +266,9 @@ EXTRA_RULES = [
          ["generated-programs"]),
         (["scripts/verify-public-corpus.sh", "scripts/fuzz/corpus_check.py"], ["public-corpus"]),
         (["scripts/self-mutation.sh"], ["self-mutation"]),
-        (["Fixtures/muter/*", "scripts/verify-muter-fixtures.sh", "scripts/muter/*"], ["muter", "muter-shared"]),
+        # Both ways, with their reports compared, as the release runs them
+        (["Fixtures/muter/*", "scripts/verify-muter-fixtures.sh", "scripts/muter/*"],
+         ["muter", "muter-shared", "compare-reports"]),
         # The fixture's unit tests and test plans: one process per mutant reads them differently from shared processes
         (["Fixtures/SampleApp/SampleAppUnit*", "Fixtures/SampleApp/*.xctestplan", "Fixtures/SampleApp/expected.json",
           "scripts/verify-fixture.sh", "scripts/build-fixture.sh", "scripts/compare-fixture.py"],

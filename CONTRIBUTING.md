@@ -259,7 +259,7 @@ gh workflow run checks.yml -f ref=main -f base=v<previous version> -f jobs=3 -f 
 scripts/run-checks.py --base v<previous version> $(scripts/checks-for-change.py --release-names)   # the same on your Mac
 ```
 
-`base` is what self-mutation compares with: the tag of the previous release, so that it mutates what changed since. When one of them fails, the release stops, and the cause is found among the pull requests merged since the last release ([releasing.md](docs/development/releasing.md#steps)).
+`base` is what self-mutation compares with: the tag of the previous release, so that it mutates what changed since. Self-mutation fails when a mutant of what changed Survived, or when `xcmutate run` ends with another exit code than 0 (7: mutants that could not be judged); its result line counts each kind of result, and its reports are kept with the others (`.build/checks/reports/self-mutation`, in the run's artifact on GitHub). A survivor gets a test, or, when it is equivalent, an entry made with `xcmutate accept` in `xcmutate.accepted.json`, reviewed like code. NotReached mutants are counted but do not fail it: `scripts/self-mutation.sh` leaves out the suites that run the built executable or compile programs, and code that only they reach is NotReached there. When nothing that changed has a mutant, it runs on one file instead, without failing on its survivors, to show that the tool runs on its source. When one of them fails, the release stops, and the cause is found among the pull requests merged since the last release ([releasing.md](docs/development/releasing.md#steps)).
 
 ## Conventions
 

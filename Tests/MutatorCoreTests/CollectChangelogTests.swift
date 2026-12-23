@@ -109,6 +109,80 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: copy.fragments.path).sorted() == [".DS_Store", "README.md"])
     }
 
+    /// Collected again, a version's section keeps what is not an item under a heading of Keep a Changelog (a line of
+    /// prose, another heading); a heading it lacks goes before the next one in the order of the headings.
+    @Test func collectingAgainKeepsProseAndOtherHeadings() throws {
+        let section = """
+            ## [0.1.0] - 2026-01-01
+
+            The first public version.
+
+            ### What it does
+
+            - Something.
+
+            ### Fixed
+
+            - An old fix.
+
+            ### Known limits
+
+            A paragraph.
+
+            ## [0.0.1] - 2025-12-01
+
+            ### Added
+
+            - Before.
+
+            """
+        let copy = try Copy(changelog: "# Changelog\n\n" + section, files: [
+            "5.md": "### Added\n\n- Added by 5.\n\n### Fixed\n\n- Fix of 5.\n  On two lines.\n",
+            "6.md": "### Security\n\n- Security fix of 6.\n",
+        ])
+        defer { copy.remove() }
+        let result = try copy.run(["--version", "0.1.0", "--date", "2026-01-01"])
+        #expect(result.status == 0, "\(result.output)")
+        #expect(!result.output.contains("Unreleased"), "\(result.output)")
+        let text = try String(contentsOf: copy.changelog, encoding: .utf8)
+        #expect(text == """
+            # Changelog
+
+            ## [0.1.0] - 2026-01-01
+
+            The first public version.
+
+            ### What it does
+
+            - Something.
+
+            ### Added
+
+            - Added by 5.
+
+            ### Fixed
+
+            - An old fix.
+            - Fix of 5.
+              On two lines.
+
+            ### Known limits
+
+            A paragraph.
+
+            ### Security
+
+            - Security fix of 6.
+
+            ## [0.0.1] - 2025-12-01
+
+            ### Added
+
+            - Before.
+
+            """, "\(text)")
+    }
+
     /// Without an Unreleased section, the version's section goes above the latest version.
     @Test func withoutUnreleasedTheSectionGoesAboveTheLatestVersion() throws {
         let copy = try Copy(changelog: "# Changelog\n\n## [0.1.0] - 2026-01-01\n\n### Added\n\n- The first version.\n",
