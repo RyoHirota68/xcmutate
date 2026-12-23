@@ -191,7 +191,10 @@ public enum Instrumenter {
             "nonisolated fileprivate func \(p)Symbol<T>(_ name: String, _ type: T.Type) -> T { unsafeBitCast(\(p)Dlsym(\(p)C.library, name)!, to: type) }",
             // Every pointer is looked up at once, at the first call of any of them: that is the `getenv` of the first
             // switch evaluated, before the helper takes any lock of its own, so that `dlopen` and `dlsym` (which take
-            // dyld's lock) never run while one of its locks is held
+            // dyld's lock) never run while one of its locks is held. The lookup runs inside the `swift_once` of the first
+            // switch evaluated; dyld runs image initializers without holding what `dlopen(RTLD_NOLOAD)` and `dlsym` need
+            // (checked on macOS 27 and an iOS 27.2 simulator: neither waits while another thread's `dlopen` runs a slow
+            // initializer), so an initializer that calls mutated code cannot be waiting on that once while it waits on dyld
             "nonisolated fileprivate struct \(p)Functions: @unchecked Sendable {",
             "    let getenv = \(p)Symbol(\"getenv\", (@convention(c) (UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?).self)",
             "    let fopen = \(p)Symbol(\"fopen\", (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> OpaquePointer?).self)",
