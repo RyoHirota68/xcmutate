@@ -94,12 +94,22 @@ enum SwiftPMResults {
     }
 
     /// Tests named by SwiftPM's lines for a test process that died, and whether there was such a line.
-    static func crashes(inLog log: String) -> (crashed: Bool, xctests: [String], swiftTesting: [String]) {
+    ///
+    /// `swiftTesting`: the Swift Testing tests that crashed. Swift Testing runs its tests side by side, so many can
+    /// have started and not ended when its process dies (`swiftTestingRunning`). The one that crashed is the one whose
+    /// function is on the stack of the thread that crashed, in the backtrace that Swift prints for a crash
+    /// (`Thread 4 "DispatchWorker" crashed:` and its frames, on Linux by default; [crashedTestFrames]), or, when no
+    /// backtrace shows a test, the only test that was running. Otherwise no test is named: the crash is known, and
+    /// which of the running tests caused it is not. That is also so when the log holds more backtraces of crashes
+    /// than SwiftPM's lines about a process that died: a test printed one of them.
+    static func crashes(inLog log: String) -> (crashed: Bool, xctests: [String], swiftTesting: [String], swiftTestingRunning: [String]) {
         var crashed = false
+        var crashLines = 0
         var testingCrashed = false
         var xctests: [String] = []
         for line in log.split(separator: "\n") where line.contains("error: Process '") && line.contains("signal") {
             crashed = true
+            crashLines += 1
             guard let open = line.range(of: "error: Process '"), let close = line[open.upperBound...].range(of: "' ") else { continue }
             let command = line[open.upperBound..<close.lowerBound]
             // Swift Testing's process: `swiftpm-testing-helper … --testing-library swift-testing` (macOS), or the test
@@ -118,23 +128,57 @@ enum SwiftPMResults {
         }
         // Only Swift Testing's own crash says that its open test crashed: when an XCTest process dies, Swift Testing
         // may be running side by side
-        return (crashed, xctests, testingCrashed ? unfinishedSwiftTesting(inLog: log) : [])
+        guard testingCrashed else { return (crashed, xctests, [], []) }
+        let (open, started) = swiftTestingProgress(inLog: log)
+        let threads = crashedTestFrames(inLog: log)
+        if threads.count > crashLines { return (crashed, xctests, [], open) }
+        let shown = threads.compactMap { $0 }
+        // The only running test, when no backtrace shows a test, or when its function is not known (a display name
+        // without `(aka 'f()')`, which Swift Testing prints only with -v) and the backtrace shows no other test that
+        // started
+        // A name that two tests had (in two suites) does not tell which of them it was
+        let unique = { (name: String) in started[name] == 1 }
+        let showsAnother = shown.contains { thread in
+            started.keys.contains { name in name != open.first && (swiftTestingFunction(name).map { f in thread.test.contains { frameNames($0, function: f) } } ?? false) }
+        }
+        let only = open.count == 1 && unique(open[0]) && (shown.isEmpty || (swiftTestingFunction(open[0]) == nil && !showsAnother))
+        // A backtrace is compared only when the function of every running test is known: a test of another suite
+        // with a display name could have the function that it shows
+        if shown.isEmpty || only || open.contains(where: { swiftTestingFunction($0) == nil }) { return (crashed, xctests, only ? open : [], open) }
+        // A backtrace shows a test: the running test that it shows, and none when it shows another or when two
+        // running tests have its function's name (in different suites)
+        // When the frames that Swift Testing's macro added name a test of the run, it must be that one: when the test's
+        // own frame is missing (merged into a thunk that is not recognized, or inlined), the frame above them is the
+        // code under test, which can have the name of another running test. Frames of the macro that name no test of
+        // the run are read below
+        var onStack: [String] = []
+        // One function can be the function of two names (`f()`, and `"F" (aka 'f()')` in another suite)
+        let functions = Set(started.keys.compactMap(swiftTestingFunction))
+        for thread in shown {
+            let macroNames = functions.filter { f in thread.macro.contains { macroFrameNames($0, function: f) } }
+            // Of them, the tests that are running: a test that ended is not on the stack. None (a test that ended), or
+            // two (`reset()` and `reset(x:)`): they do not tell which test it was
+            let running = macroNames.filter { f in open.contains { swiftTestingFunction($0) == f } }
+            if !macroNames.isEmpty, running.count != 1 { continue }
+            // Frames of the macro that name no test of the run (a name that is not read, such as one in Punycode)
+            // leave the frame above them to decide only when one test is running: a frame of the code under test,
+            // above a frame of the test that is not read, could have the name of another running test
+            if macroNames.isEmpty, open.count != 1 { continue }
+            let names = open.filter { name in
+                swiftTestingFunction(name).map { f in
+                    thread.test.contains { frameNames($0, function: f) } && (macroNames.isEmpty || running.contains(f))
+                } ?? false
+            }
+            if names.count == 1, unique(names[0]), !onStack.contains(names[0]) { onStack.append(names[0]) }
+        }
+        return (crashed, xctests, onStack, open)
     }
 
     /// The Swift Testing tests that started and never passed or failed (`◇ Test … started.` without a `✔`/`✘` line of
     /// the same test), by the name in those lines (`f()`, or a display name in quotes), in the order they started.
     /// Swift Testing runs its tests side by side, so more than one can be open when its process ends.
     static func unfinishedSwiftTesting(inLog log: String) -> [String] {
-        var open: [String] = []
-        for line in log.split(separator: "\n") {
-            if line.hasPrefix("\u{25C7} Test "), line.hasSuffix(" started.") {
-                let name = line.dropFirst(7).dropLast(9)
-                if !name.hasPrefix("run"), !name.hasPrefix("case ") { open.append(String(name)) }
-            } else if let ended = endedSwiftTestingTest(line) {
-                open.removeAll { $0 == ended }
-            }
-        }
-        return open
+        swiftTestingProgress(inLog: log).open
     }
 
     /// The tests of `unfinishedSwiftTesting(inLog:)` when Swift Testing's process ended before its summary
@@ -147,14 +191,227 @@ enum SwiftPMResults {
         return summarized ? [] : unfinishedSwiftTesting(inLog: log)
     }
 
-    private static func endedSwiftTestingTest(_ line: Substring) -> String? {
-        for mark in ["\u{2714} Test ", "\u{2718} Test "] where line.hasPrefix(mark) {
-            let rest = line.dropFirst(mark.count)
-            for end in [" passed", " failed", " with "] {
-                if let range = rest.range(of: end) { return String(rest[..<range.lowerBound]) }
+    /// The Swift Testing tests that started and did not end (`unfinishedSwiftTesting(inLog:)`), and how many times
+    /// each name started: two suites can have a test of the same name.
+    private static func swiftTestingProgress(inLog log: String) -> (open: [String], started: [String: Int]) {
+        var open: [String] = []
+        var openNames: [String: Int] = [:]
+        var started: [String: Int] = [:]
+        for line in log.split(separator: "\n") {
+            if line.hasPrefix("\u{25C7} Test "), line.hasSuffix(" started.") {
+                // Not `◇ Test run started.` (`◇ Test run with 5 tests in 2 suites started.`) nor a test case
+                // (`◇ Test case passing 1 argument …`); a test may be `runsBackwards()`
+                let name = line.dropFirst(7).dropLast(9)
+                if name != "run", !name.hasPrefix("run with "), !name.hasPrefix("case ") {
+                    open.append(String(name)); openNames[String(name), default: 0] += 1; started[String(name), default: 0] += 1
+                }
+            } else if let ended = endedSwiftTestingTest(line, open: openNames) {
+                // Two suites can have a test of the same name: one line ends one of them
+                if let index = open.firstIndex(of: ended) { open.remove(at: index) }
+                openNames[ended] = openNames[ended].flatMap { $0 > 1 ? $0 - 1 : nil }
             }
         }
+        return (open, started)
+    }
+
+    /// The test that a `✔`/`✘ Test <name> passed …` line ends: `<name>` is one of the `open` tests, followed by
+    /// ` passed`, ` failed` or ` with ` (`… with 2 test cases passed after …`, for a test with arguments). A display
+    /// name can hold these words, so the longest open name that the line begins with is taken.
+    private static func endedSwiftTestingTest(_ line: Substring, open: [String: Int]) -> String? {
+        for mark in ["\u{2714} Test ", "\u{2718} Test "] where line.hasPrefix(mark) {
+            let rest = line.dropFirst(mark.count)
+            var ended: Substring?
+            for end in [" passed", " failed", " with "] {
+                var from = rest.startIndex
+                while let range = rest[from...].range(of: end) {
+                    let name = rest[..<range.lowerBound]
+                    if open[String(name)] != nil, name.count > ended?.count ?? -1 { ended = name }
+                    from = range.upperBound
+                }
+            }
+            return ended.map(String.init)
+        }
         return nil
+    }
+
+    /// The function of a Swift Testing test by the name in its lines: `f(x:)`, or the function in `(aka 'f()')` after
+    /// a display name; nil for a display name without it.
+    static func swiftTestingFunction(_ name: String) -> String? {
+        guard name.hasPrefix("\"") else { return name }
+        guard name.hasSuffix("')"), let aka = name.range(of: " (aka '", options: .backwards) else { return nil }
+        return String(name[aka.upperBound..<name.index(name.endIndex, offsetBy: -2)])
+    }
+
+    /// For each backtrace that Swift's runtime prints for a crash, the frames that can be the test function in the
+    /// thread that crashed, or nil when that thread shows none. A backtrace begins with `*** Program crashed: …`; its thread that
+    /// crashed is `Thread 4 "DispatchWorker" crashed:` followed by its frames (` 4 [ra] 0x… Suite.f() + 1591 in …`),
+    /// up to the next thread or `Registers:`. Lines between the frames that are not frames (the source lines that the
+    /// backtracer can print below a frame, blank lines, `...` for frames left out) are skipped.
+    /// Swift Testing calls a test through the function that the `@Test` macro adds beside it (a peer macro expansion,
+    /// mangled `…fMp_…`, in a few frames one after another; the macro's name may be abbreviated in it). The test is
+    /// the frame above the outermost run of such frames, past thunks (`partial apply for …`, `thunk for …`), or one of
+    /// those thunks (the test's own frame can be merged into one): all of them are returned (`test`), with the
+    /// macro's frames (`macro`), which name the test that they call ([macroFrameNames]). Other
+    /// frames are not read, so that a helper, the code under test or code of another peer macro with the name of a
+    /// running test does not count. Only a thread that runs a test of Swift Testing (a frame of its `Runner` in
+    /// `libTesting`) is read, not one of an XCTest process. When frames were left out next to the test's (`...`, as
+    /// for a deep recursion), the frame above the macro's is not known to be the test: such a thread shows none.
+    static func crashedTestFrames(inLog log: String) -> [(test: [Substring], macro: [Substring])?] {
+        var found: [(test: [Substring], macro: [Substring])?] = []
+        var armed = false
+        var thread: [Substring]?
+        func finish() {
+            guard let frames = thread else { return }
+            thread = nil
+            let isMacro = { (frame: Substring) in frame.contains("fMp_") || frame.contains("peer macro @Test expansion") }
+            let isThunk = { (frame: Substring) in frame.contains("[thunk]") || frame.contains("partial apply for ") || frame.contains("thunk for ") }
+            guard frames.contains(where: { $0.contains("Runner.") && $0.contains("libTesting") }),
+                  var index = frames.lastIndex(where: isMacro) else { found.append(nil); return }
+            var thunks: [Substring] = []
+            var macros: [Substring] = [frames[index]]
+            while index > 0, isMacro(frames[index - 1]) || isThunk(frames[index - 1]) {
+                if isMacro(frames[index - 1]) { macros.append(frames[index - 1]) } else { thunks.append(frames[index - 1]) }
+                index -= 1
+            }
+            found.append(index > 0 && frames[index - 1] != "..." ? (thunks + [frames[index - 1]], macros) : nil)
+        }
+        func isFrame(_ line: Substring) -> Bool {
+            let trimmed = line.drop { $0 == " " }
+            return trimmed.first?.isNumber == true && trimmed.drop(while: \.isNumber).first == " "
+        }
+        for line in log.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("*** Program crashed:") { finish(); armed = true; continue }
+            if armed, line.hasPrefix("Thread "), line.hasSuffix(" crashed:") { armed = false; thread = []; continue }
+            guard thread != nil else { continue }
+            if line.hasPrefix("Thread ") || line.hasPrefix("Registers:") || line.hasPrefix("*** ") || line.hasPrefix("Images") { finish(); continue }
+            if isFrame(line) { thread?.append(line) } else if line.trimmingCharacters(in: .whitespaces) == "..." { thread?.append("...") }
+        }
+        finish()
+        return found
+    }
+
+    /// Whether a frame of the code that the `@Test` macro adds beside a test names the test's `function` by its base
+    /// name, as the declaration that the macro is attached to: mangled, the identifier before the macro's (`Test`)
+    /// and `fMp_` (`$s13LogicKitTests04EdgeC0V21headOfEmptyIsMinusOne4TestfMp_…`, read by [mangledIdentifiers],
+    /// which also reads the words that the mangling took from earlier names), or demangled
+    /// (`peer macro @Test expansion #1 of headOfEmptyIsMinusOne in …`). The frames of other peer macros name no test.
+    /// The base name has no argument labels: `reset()` and `reset(x:)` are both named by a frame of `reset(x:)`.
+    static func macroFrameNames(_ frame: Substring, function: String) -> Bool {
+        let base = String(function.prefix { $0 != "(" })
+        guard !base.isEmpty else { return false }
+        var from = frame.startIndex
+        while let range = frame[from...].range(of: "peer macro @Test expansion #") {
+            let rest = frame[range.upperBound...].drop { $0.isNumber }
+            // A private test: `of (f in _<discriminator>)`
+            let named = rest.hasPrefix(" of (") ? rest.dropFirst(5) : rest.dropFirst(4)
+            if rest.hasPrefix(" of "), named.hasPrefix(base) {
+                let after = named.dropFirst(base.count).first
+                // `f` is not the beginning of `fetch`
+                if !(after.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false) { return true }
+            }
+            from = range.upperBound
+        }
+        var symbol = frame.startIndex
+        while let range = frame[symbol...].range(of: "$s") {
+            let end = frame[range.upperBound...].firstIndex { $0 == " " || $0 == "." } ?? frame.endIndex
+            if let macro = frame[range.upperBound..<end].range(of: "fMp_") {
+                let mangled = frame[range.upperBound..<macro.lowerBound]
+                var identifiers = mangledIdentifiers(mangled)
+                // A private test: its name, then its file's discriminator (`33_<hash>LL`)
+                if identifiers.count >= 3, identifiers[identifiers.count - 2].hasPrefix("_"),
+                   mangled.contains("\(identifiers[identifiers.count - 2])LL") {
+                    identifiers.remove(at: identifiers.count - 2)
+                }
+                if identifiers.count >= 2, identifiers.last == "Test", identifiers[identifiers.count - 2] == base { return true }
+            }
+            symbol = end
+        }
+        return false
+    }
+
+    /// The identifiers in a mangled Swift symbol (after `$s`), in order (one in Punycode, `00…`, as it is encoded): `13LogicKitTests` (a length and the name),
+    /// and `04EdgeC0` (`0`, then parts: a length and a name, or a letter for a word of the names before it, `a` for
+    /// the first, upper case for the last of the identifier; `0` ends it after a name): `EdgeTests`. A word begins
+    /// at a character that is not a digit or `_` and ends before `_` or before an upper case letter that follows one
+    /// that is not; it has at least two characters. The other parts of the symbol (the kinds of declarations, types,
+    /// substitutions) are skipped character by character. A symbol that does not read this way gives fewer or other
+    /// identifiers, which then do not name the test.
+    static func mangledIdentifiers(_ symbol: Substring) -> [String] {
+        let chars = Array(symbol)
+        var i = 0
+        var words: [String] = []
+        var identifiers: [String] = []
+        func natural() -> Int? {
+            var value = 0, digits = 0
+            while i < chars.count, let d = chars[i].wholeNumberValue, chars[i].isASCII { value = value * 10 + d; i += 1; digits += 1; if value > 10_000 { return nil } }
+            return digits > 0 ? value : nil
+        }
+        func literal(_ count: Int) -> String? {
+            guard count > 0, i + count <= chars.count else { return nil }
+            let slice = Array(chars[i..<(i + count)])
+            i += count
+            var start: Int?
+            for index in 0...slice.count {
+                let c: Character? = index < slice.count ? slice[index] : nil
+                if let s = start, c == nil || c == "_" || (c!.isUppercase && !slice[index - 1].isUppercase) {
+                    if index - s >= 2, words.count < 26 { words.append(String(slice[s..<index])) }
+                    start = nil
+                }
+                if start == nil, let c, !c.isNumber, c != "_" { start = index }
+            }
+            return String(slice)
+        }
+        while i < chars.count {
+            if chars[i] == "0", i + 1 < chars.count, chars[i + 1] == "0" {
+                // An identifier in Punycode (`00`, its length, `_` when it holds one, the encoded name): kept encoded,
+                // and its words are not words of the symbol
+                i += 2
+                guard let count = natural() else { return identifiers }
+                if i < chars.count, chars[i] == "_" { i += 1 }
+                guard count > 0, i + count <= chars.count else { return identifiers }
+                identifiers.append(String(chars[i..<(i + count)]))
+                i += count
+            } else if chars[i] == "0" {
+                // An identifier with words of the names before it
+                i += 1
+                // As Swift's demangler reads it: words until the upper case one, then `0` to end, or one more name
+                var identifier = ""
+                var substituting = true
+                repeat {
+                    while substituting, i < chars.count, chars[i].isASCII, chars[i].isLetter {
+                        let c = chars[i]
+                        let index = Int(c.asciiValue! - (c.isLowercase ? 97 : 65))
+                        guard index < words.count else { return identifiers }
+                        identifier += words[index]
+                        i += 1
+                        if c.isUppercase { substituting = false }
+                    }
+                    if i < chars.count, chars[i] == "0" { i += 1; break }
+                    guard let count = natural(), let name = literal(count) else { return identifiers }
+                    identifier += name
+                } while substituting
+                identifiers.append(identifier)
+            } else if chars[i].isASCII, chars[i].isNumber {
+                guard let count = natural(), let name = literal(count) else { return identifiers }
+                identifiers.append(name)
+            } else {
+                i += 1
+            }
+        }
+        return identifiers
+    }
+
+    /// Whether a frame is in `function`: `Suite.f() + 1591 in Tests.so`, `closure #1 in Suite.f()`, or `f() + 12`
+    /// for a function outside a suite; not `Suite.af()` nor `Suite.f().getter`.
+    static func frameNames(_ frame: Substring, function: String) -> Bool {
+        var from = frame.startIndex
+        while let range = frame[from...].range(of: function) {
+            let before = range.lowerBound == frame.startIndex ? nil : frame[frame.index(before: range.lowerBound)]
+            let after = range.upperBound == frame.endIndex ? nil : frame[range.upperBound]
+            if before == "." || before == " ", after == nil || after == " " { return true }
+            from = range.upperBound
+        }
+        return false
     }
 
     /// The messages of failed assertions in the log, by test identifier: XCTest's
@@ -715,6 +972,16 @@ enum SwiftPMResults {
             let suite = all.first { $0.name == name }.map { Case(classname: $0.classname, name: name, failure: nil, skipped: false).identifier }
             failures.append(TestSummary.Failure(test: suite ?? name, message: "crashed: the Swift Testing process exited with an unexpected signal"))
         }
+        // Swift Testing's process died while its tests were running, and nothing tells which of them crashed: none is
+        // named (they would read as tests that detected the mutant), and the detail says how many were running
+        let running = crash.swiftTestingRunning
+        let runningAtCrash: [String]? = running.isEmpty ? nil : running.map { name in
+            all.first { $0.name == name }.map { Case(classname: $0.classname, name: name, failure: nil, skipped: false).identifier } ?? name
+        }
+        if crash.swiftTesting.isEmpty, !running.isEmpty {
+            let shown = running.prefix(3).joined(separator: ", ") + (running.count > 3 ? " and \(running.count - 3) more" : "")
+            failures.append(TestSummary.Failure(test: "?", message: "crashed: the Swift Testing process exited with an unexpected signal while \(running.count) of its tests \(running.count == 1 ? "was" : "were") running (\(shown)); its output does not tell \(running.count == 1 ? "that it" : "which of them") crashed"))
+        }
         if crash.crashed, failures.isEmpty {
             failures.append(TestSummary.Failure(test: "?", message: "crashed: a test process exited with an unexpected signal"))
         }
@@ -729,6 +996,6 @@ enum SwiftPMResults {
         let total = all.count + crashedXCTests.count
         return TestSummary(result: failures.isEmpty ? "Passed" : "Failed", totalTestCount: total,
                            passedTests: max(total - failed - skipped, 0), failedTests: failed, skippedTests: skipped,
-                           expectedFailures: 0, failures: failures)
+                           expectedFailures: 0, failures: failures, runningAtCrash: runningAtCrash)
     }
 }

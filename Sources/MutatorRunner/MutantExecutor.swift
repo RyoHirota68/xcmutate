@@ -2234,7 +2234,10 @@ final class MutantExecutor: @unchecked Sendable {
                     return false
                 }
                 let judged = Judgement.classify(observation, baseline: planned.evidence)
-                locked { noteRun(worker, passed: judged.status == .survived || judged.status == .notActivated, mutant: mutant, failed: judged.killedBy) }
+                // After a crash of Swift Testing's process, the tests that were running stand with the failed ones in
+                // choosing the suites of the next run without mutants (a name without its suite chooses none)
+                let suspects = judged.status == .crash ? observation.summary?.runningAtCrash ?? [] : []
+                locked { noteRun(worker, passed: judged.status == .survived || judged.status == .notActivated, mutant: mutant, failed: judged.killedBy + suspects) }
                 if provisional, judged.status == .timeout || (judged.status.isDetected && confirmsSerially) {
                     let why = judged.status == .timeout ? "timed out" : "was detected (\(judged.status.rawValue))"
                     progress("#\(mutant.id) \(why) while \(workers.count) workers were running; it will be run again alone at the end")
