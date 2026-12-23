@@ -1208,7 +1208,14 @@ public final class RunSession {
             // Run the baseline once more at the end. If it fails, either app data (UserDefaults, DB, etc.) was carried over
             // between mutant runs or there are flaky tests, and the results cannot be trusted
             // Where the last run did not pass, the tests have just been run without mutants (and a failure there is
-            // reported with the mutant that caused it): that run is the final baseline of the destination
+            // reported with the mutant that caused it): that run is the final baseline of the destination, and the
+            // heartbeat says so from its start (otherwise it would still say that every mutant has a result)
+            let finalRun = ProgressValue<(log: URL, worker: Int?)?>(nil)
+            if !InterruptState.isInterrupted, !executor.liveWorkers.isEmpty {
+                RunProgress.begin("final baseline", hint: {
+                    executor.settlingHint() ?? finalRun.value.flatMap { Self.finalBaselineHint(log: $0.log, worker: $0.worker) }
+                })
+            }
             let settledWorkers = executor.settleDestinations()
             if InterruptState.isInterrupted {
                 interrupted = true
@@ -1217,14 +1224,12 @@ public final class RunSession {
             Self.takeSettlingWarnings(executor.warnings, into: &warnings, start: warningsStart, taken: warningsTaken)
             let unsettledWorkers = executor.liveWorkers.sorted().filter { !settledWorkers.contains($0) }
             if !unsettledWorkers.isEmpty, !interrupted {
-                RunProgress.begin("final baseline", hint: {
-                    RunProgress.testProgress(inLogs: RunProgress.testLogs(self.logsDirectory.appendingPathComponent("baseline-final.log").path))?.text("so far")
-                })
                 progress("final baseline (all mutants off)\(unsettledWorkers.count > 1 ? " on each of \(unsettledWorkers.count) workers" : "")...")
             }
             for index in executor.liveWorkers.sorted() where !settledWorkers.contains(index) && !interrupted {
                 let suffix = index == 0 ? "" : "-w\(index)"
                 let finalLog = logsDirectory.appendingPathComponent("baseline-final\(suffix).log")
+                finalRun.value = (finalLog, unsettledWorkers.count > 1 ? index : nil)
                 let finalBundle = resultsDirectory.appendingPathComponent("baseline-final\(suffix).xcresult")
                 let finalOutcome = try workers[index].xcode.testWithoutBuilding(xctestrun: xctestrun, environment: [:], resultBundle: finalBundle,
                                                                                 log: finalLog, timeout: config.baselineTimeout)
@@ -1725,6 +1730,13 @@ public final class RunSession {
             warnings.replaceSubrange(start..<(start + taken), with: executorWarnings.prefix(taken))
         }
         warnings += executorWarnings.dropFirst(taken)
+    }
+
+    /// The heartbeat's hint during the final baseline run under xcodebuild on worker `worker` (nil: the only one run):
+    /// "on worker 2; 12 tests ended so far".
+    static func finalBaselineHint(log: URL, worker: Int?) -> String? {
+        let parts = [worker.map { "on worker \($0 + 1)" }, RunProgress.testProgress(inLogs: RunProgress.testLogs(log.path))?.text("so far")].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: "; ")
     }
 
     /// Where the final baseline ran, for its warnings: nothing for the first worker, which is the run's destination.

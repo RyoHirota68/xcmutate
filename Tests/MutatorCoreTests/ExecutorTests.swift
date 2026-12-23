@@ -55,7 +55,23 @@ import Testing
 
         private func place(_ worker: Int) -> Int { sharedDestination ? 0 : worker }
 
+        /// The executor that runs this model, for `hints`.
+        weak var executor: MutantExecutor?
+        /// What the heartbeat would say as each run starts, as in `log` with the hints after a colon: the mutant
+        /// phase's hint, then " | " and the final baseline's hint ("-": none).
+        var hints: [String] = []
+
+        /// Call without `lock` held.
+        private func noteHint(_ run: String) {
+            guard let executor else { return }
+            let hint = "\(run): \(executor.progressHint() ?? "-") | \(executor.settlingHint() ?? "-")"
+            lock.lock()
+            hints.append(hint)
+            lock.unlock()
+        }
+
         func execute(_ mutant: Mutant, worker: Int, attempt: Int) throws -> (MutantObservation, log: String) {
+            noteHint("m\(mutant.id)" + (worker == 0 ? "" : "@\(worker)"))
             lock.lock()
             running += 1
             let alone = running == 1
@@ -99,6 +115,7 @@ import Testing
         }
 
         func control(worker: Int, only: [String]?) -> (passed: Bool, failed: [String], log: String, seconds: Double) {
+            noteHint("c" + (worker == 0 ? "" : "@\(worker)"))
             lock.lock()
             defer { lock.unlock() }
             log.append("c" + (worker == 0 ? "" : "@\(worker)"))
@@ -131,6 +148,7 @@ import Testing
                           shared: nil, switchCount: count, confirmation: confirmation, sharedDestination: model.sharedDestination, runner: model),
             workers: (0..<workers).map { MutantExecutor.Worker(index: $0, xcode: invocation) })
         let mutants = (0..<count).map { ConfigJournalAndReportTests.mutant($0) }
+        model.executor = executor
         try executor.run(active: mutants, reached: Set(0..<count))
         journal.close()
         return executor
@@ -212,6 +230,53 @@ import Testing
             let second = try run(other, mutants: 2, in: directory)
             #expect(second.settleDestinations().isEmpty)
             #expect(other.log == ["m0", "c", "m1"])
+        }
+    }
+
+    /// Once every mutant has a result, the heartbeat says what still runs instead of only "2 of 2 mutants have a
+    /// result": the run without mutants after the last mutant, and the runs alone of the mutants that several workers
+    /// side by side detected.
+    @Test func theHeartbeatSaysWhatRunsAfterTheLastResult() throws {
+        try withTemporaryDirectory { directory in
+            let model = Model()
+            model.behaviours = [0: .passes, 1: .failsAndLeavesState]
+            let executor = try run(model, mutants: 2, in: directory)
+            #expect(model.hints == ["m0: 0 of 2 mutants have a result | -", "m1: 1 of 2 mutants have a result | -"])
+            #expect(executor.settleDestinations() == [0])
+            #expect(model.hints.dropFirst(2) == [
+                "c: 2 of 2 mutants have a result; a run without mutants is running | a run without mutants is running",
+                "c: 2 of 2 mutants have a result; a run without mutants is running | a run without mutants is running",
+            ])
+            // Nothing runs any more
+            #expect(executor.progressHint() == "2 of 2 mutants have a result")
+            #expect(executor.settlingHint() == nil)
+
+            // Three workers on one destination: what failed while they ran side by side is run again alone at the end
+            let crowded = Model()
+            crowded.sharedDestination = true
+            crowded.behaviours = Dictionary(uniqueKeysWithValues: (0..<6).map { ($0, Model.Behaviour.failsWhenNotAlone) })
+            let parallel = try run(crowded, mutants: 6, workers: 3, in: directory)
+            #expect(statuses(parallel) == Array(repeating: .survived, count: 6))
+            let again = crowded.hints.filter { $0.contains("running again alone the mutants that timed out or were detected while 3 workers ran side by side: ") }
+            try #require(!again.isEmpty)
+            #expect(again.first?.contains("side by side: 0 of ") == true)
+            // The count of those done goes up as they are run
+            let done = again.compactMap { hint in hint.range(of: "side by side: ").flatMap { Int(hint[$0.upperBound...].prefix { $0.isNumber }) } }
+            #expect(done == done.sorted())
+            #expect(crowded.hints.contains { $0.hasPrefix("c: ") && $0.contains("a run without mutants is running (on worker 1)") })
+        }
+    }
+
+    /// The final baseline under xcodebuild: the worker, when there are several, and the tests that ended so far.
+    @Test func theFinalBaselineHintNamesTheWorkerAndTheTests() throws {
+        try withTemporaryDirectory { directory in
+            let log = directory.appendingPathComponent("baseline-final-w1.log")
+            try "Test Case '-[A.B test1]' started.\nTest Case '-[A.B test1]' passed (0.001 seconds).\n".write(to: log, atomically: true, encoding: .utf8)
+            #expect(RunSession.finalBaselineHint(log: log, worker: 1) == "on worker 2; 1 test ended so far")
+            #expect(RunSession.finalBaselineHint(log: log, worker: nil) == "1 test ended so far")
+            let missing = directory.appendingPathComponent("baseline-final.log")
+            #expect(RunSession.finalBaselineHint(log: missing, worker: nil) == nil)
+            #expect(RunSession.finalBaselineHint(log: missing, worker: 2) == "on worker 3")
         }
     }
 
