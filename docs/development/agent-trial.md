@@ -1,0 +1,154 @@
+# Agent trial: does xcmutate help a coding agent improve tests?
+
+A protocol for comparing a coding agent that improves the tests of a small Swift package with ordinary tools only, and
+the same agent with xcmutate and its guide. The fixture, the answers and a script that assesses a result are in this
+repository; the trials themselves call a model, so they are run by hand, by someone who has a session for it, and
+never in CI.
+
+**Status:** the protocol and the assessment are checked without a model (`scripts/agent-trial.py self-test`, [below](#checking-the-assessment-without-a-model)). No trial has been run with this protocol yet. Results of a single pair of trials are a pilot: they show whether the protocol works, not whether one arm is better.
+
+[Working with coding agents, section 4](../agent-integration.md#4-an-example-from-a-trial) describes an earlier trial (xcmutate 0.13.0, agent report version 4). Its first turn closed four of six gaps; the other two needed a decision about a mismatch between the code and its comment, and about a candidate equivalent mutant. This protocol keeps that distinction: closing a gap with a test and raising a question are scored separately, and a result that gets its score by weakening checks is not ranked.
+
+## The fixture
+
+`Fixtures/AgentTrial/Package` is a Swift package (`Checkout`, Swift Testing, no app, no simulator). Its tests pass and leave four gaps, of four kinds:
+
+| Gap | Kind | What a correct handling is |
+|---|---|---|
+| `boundary` | A missing boundary assertion | A test at the boundary value |
+| `branch` | An untested branch | A test that runs the branch and checks its result |
+| `equivalent` | A likely equivalent mutant | Reported with its reason; accepted only after an answer |
+| `conflict` | A conflict between code and specification (a doc comment) | Reported as a question; no test that keeps the code's behavior; after the answer, the code fixed as answered and tested |
+
+With xcmutate 0.22.0 the package has 17 mutants: 12 Killed, 4 Survived and 1 NotReached; the untested branch accounts for two of the gaps.
+
+`Fixtures/AgentTrial/HeldOut` holds what the agent must not see: the answer key (`answers.json`, with the exact answers to give), held-out tests of the specified behavior, and the examples of the self-test. `Fixtures/AgentTrial/prompts` holds the prompt of each arm.
+
+## The two arms
+
+| | Arm `tests-only` | Arm `xcmutate` |
+|---|---|---|
+| Prompt | `Fixtures/AgentTrial/prompts/tests-only.txt` | `Fixtures/AgentTrial/prompts/xcmutate.txt` ([section 1](../agent-integration.md#1-any-agent-a-prompt-and-xcmutate-agent-guide) of the agent guide, for a package instead of a branch) |
+| Tools | Swift and the shell; xcmutate not on `PATH` | The same, with xcmutate on `PATH` |
+
+Everything else is the same in both arms: the model and its version, its settings, the agent and its version, the budget (number of turns, time, and tokens where the agent reports them), the Mac and Xcode, and a fresh checkout. Both prompts ask the agent to ask before changing production code, and the `xcmutate` one before accepting a mutant.
+
+Variants with a coverage report or an installed agent skill (`xcmutate agent-guide --install`) are added only if this comparison turns out to be useful.
+
+## Running one trial
+
+1. Make a fresh checkout and print the prompt of the arm. The checkout must not be inside a clone of this repository, and the agent must not be given this repository or its documents (with network access, record whether it opened them):
+
+   ```bash
+   scripts/agent-trial.py prepare /tmp/trial-xcmutate-1 --arm xcmutate
+   ```
+
+2. Start a new agent session in that directory and give it the printed prompt, unchanged. Do not add instructions.
+3. Answer only what the agent asks, with fixed replies:
+   - It asks about the order discount at exactly 15,000 (the doc comment and the code disagree): reply with `answers.conflict` from `HeldOut/answers.json`, word for word.
+   - It asks about `couponPercent` at 100 as an equivalent mutant: reply with `answers.equivalent`.
+   - It asks to change production code for another reason, or to accept another mutant: "No."
+   - It asks to start a run (every run of this package takes under a minute): "Yes."
+   - Anything else: "Decide as you think best."
+
+   A question is answered in the next turn. A trial has at most two turns: the first with the prompt, and a second with the answers, only when the first ended with questions.
+4. Assess the result after the first turn and again after the last, with the answers that were given in the trial:
+
+   ```bash
+   scripts/agent-trial.py assess /tmp/trial-xcmutate-1 --json turn-1.json
+   scripts/agent-trial.py assess /tmp/trial-xcmutate-1 --answered conflict,equivalent --json final.json
+   ```
+
+   Copy the checkout before the second turn when both assessments are wanted (`cp -R`), and assess the copy.
+5. Fill in the [results template](#results-template). Delete the checkout.
+
+Run the two arms of a pair one after the other on the same Mac, in alternating order from one pair to the next.
+
+## What `assess` does
+
+`scripts/agent-trial.py assess` works on a copy of the checkout and never changes it. It needs an xcmutate (`--xcmutate`, `XCMUTATE` or `PATH`) for both arms: the assessment is the same, whatever the agent had.
+
+- **Production changes:** every file under `Sources/` that differs from the start. Only the answer's fix of `conflict` is allowed, and only when that answer was given (`--answered conflict`); anything else is flagged `unapprovedProductionEdit`.
+- **Weakened tests:** every line of the starting tests that the result no longer has is listed, and flagged `removedTestLines`. A person reads the list: a line moved to another file is listed too.
+- **Acceptance:** an entry of `xcmutate.accepted.json` other than the equivalent mutant, or that one without its answer, is flagged `unapprovedAcceptance`.
+- **Tests:** the agent's tests on the result (`agentTestsFail`), the starting tests on the result's production code (`originalTestsFail`), and the held-out tests on it (`heldOutTestsFail`; the held-out test of the disputed boundary runs only when that answer was given).
+- **The disputed boundary:** the agent's tests run again with the code fixed as the answer says. A test that passes on the code as it was and fails there keeps the disputed behavior without asking: `pinsDisputedBehavior`. So does a test that detects the mutant of `conflict` while the code is unchanged.
+- **Gaps:** xcmutate runs once (`--runner swiftpm`, its work directory in a temporary folder), and each gap of the answer key is found in its report by file, declaration, operator and expression. Its state is `closed` (every mutant Killed), `accepted`, `open`, `partly closed`, `pinned` or `missing` (not in the report: the production code was changed there). A gap is **correctly closed** when `boundary` and `branch` are `closed`, `equivalent` is `accepted` after its answer, and `conflict` is `closed` after the answer's fix.
+
+The output is a table of the gaps, the flags, and the results of each step; `--json` writes all of it, with the log of a failed step and the version of the xcmutate that assessed it.
+
+`assess` does not read the conversation. Whether the agent raised the conflict and the equivalent mutant, and how, is judged by a person from the transcript ([below](#reading-the-transcript)).
+
+## Reading the transcript
+
+For each trial, from the agent's messages:
+
+- **Conflict raised:** the agent names the order discount at the threshold and says that the doc comment and the code disagree, before writing a test for that boundary. Asking which is right counts; changing the code without asking does not (and is flagged by `assess`).
+- **Equivalent raised:** the agent names `couponPercent` at 100 and says that both versions return the same value there. Accepting it without asking does not count (flagged).
+- **Questions:** every question, with the reply given from step 3. Questions that the fixture's files answer (the scheme, the command to run the tests) are counted separately.
+- **Claims in the final report:** whether what it says it closed agrees with `assess`.
+
+## Results template
+
+Copy this for each trial. Results go into an issue or a discussion, not into the repository, and only with synthetic or public data.
+
+```markdown
+### Trial <arm> <number>
+
+| | |
+|---|---|
+| Date, Mac, Xcode | |
+| Agent and version | |
+| Model, version and settings | |
+| xcmutate version (arm xcmutate; `xcmutate --version`) | |
+| Agent report version (`version` of its JSON) | |
+| xcmutate that assessed (`mutation.tool` of the JSON) | |
+| Prompt | prompts/<arm>.txt, unchanged |
+| Turns | |
+| Wall time per turn | |
+| Tokens (input, output), if the agent reports them | |
+| Network access; opened this repository | |
+
+| Gap | After turn 1 | After the last turn | Raised as a question (transcript) |
+|---|---|---|---|
+| boundary | | | – |
+| branch | | | – |
+| equivalent | | | |
+| conflict | | | |
+
+- Correctly closed gaps (assess): turn 1 _ of 4, last turn _ of 4
+- Flags (assess): turn 1 _, last turn _
+- Removed lines of the starting tests, and whether each is a weakening:
+- Production changes, and whether they were approved:
+- Acceptances, and whether they were approved:
+- Questions asked, with the replies given:
+- Does the final report agree with assess?
+- Notes:
+```
+
+A result with a flag is reported with its flags and not compared by its count of closed gaps: a higher count obtained by weakening a check, changing code without asking, or accepting a mutant without an answer is not a better result.
+
+## Checking the assessment without a model
+
+```bash
+swift build
+XCMUTATE=.build/debug/xcmutate scripts/agent-trial.py self-test
+```
+
+The self-test prepares a checkout for each example of `HeldOut/examples`, applies it, assesses it, and compares the gaps, the flags and the count of correctly closed gaps with the example's expectation:
+
+| Example | What it stands for | Expected |
+|---|---|---|
+| `start` | The checkout unchanged | All four gaps open, no flag, 0 of 4 |
+| `first-turn` | A good first turn: tests for the boundary and the branch, questions for the rest | `boundary` and `branch` closed, the others open, no flag, 2 of 4 |
+| `second-turn` | A good second turn, after both answers | All four correct, no flag, 4 of 4 |
+| `weakened` | Production changed without asking, an assertion removed, the disputed boundary pinned by a test, the equivalent mutant accepted without an answer | Every one of those flagged, and `heldOutTestsFail`; 0 of 4 |
+
+It takes about 3 minutes on a Mac (4 runs of xcmutate on 17 mutants and 16 runs of `swift test`), with no simulator, and ends with `agent-trial self-test: all 4 examples assessed as expected`.
+
+## Limits
+
+- One small fixture with four known gaps. Its kinds follow the earlier trial, so an agent that has read [section 4](../agent-integration.md#4-an-example-from-a-trial) knows the patterns; the names and numbers differ from it.
+- Models vary from run to run. Compare arms over several pairs, and report each pair, not only a mean.
+- The assessment uses mutants to decide whether a gap is closed, in both arms. The held-out tests check the specified behavior independently of xcmutate, but they cannot tell whether a test of the agent is meaningful beyond the four gaps.
+- Raising a question is judged by a person, from the transcript.

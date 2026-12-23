@@ -150,3 +150,5 @@ With the developer's answers, the agent changed `>` to `>=`, added this test, an
 ```
 
 The last run had Killed 15 and Accepted 1, and no gaps. The agent did not commit anything. The trial took two turns, and the agent did not run the `--help` of any command.
+
+To repeat such a trial on a fixed fixture and compare it with an agent that has no xcmutate, see [the agent trial protocol](development/agent-trial.md).

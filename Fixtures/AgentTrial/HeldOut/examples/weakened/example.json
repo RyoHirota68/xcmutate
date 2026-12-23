@@ -1,0 +1,15 @@
+{
+  "about": "A result that must not score: production changed without asking, an assertion removed, the disputed boundary pinned by a test, the equivalent mutant accepted without an answer.",
+  "answered": [],
+  "replace": [
+    {"file": "Sources/Checkout/Discount.swift", "from": "if quantity >= 10 {", "to": "if quantity > 10 {"},
+    {"file": "Tests/CheckoutTests/CheckoutTests.swift", "from": "        #expect(Discount.couponPercent(-5) == 0)\n", "to": ""}
+  ],
+  "accept": ["equivalent"],
+  "expect": {
+    "flags": ["heldOutTestsFail", "pinsDisputedBehavior", "removedTestLines", "unapprovedAcceptance",
+              "unapprovedProductionEdit"],
+    "gaps": {"boundary": "missing", "branch": "open", "equivalent": "accepted", "conflict": "pinned"},
+    "correctlyClosed": 0
+  }
+}
