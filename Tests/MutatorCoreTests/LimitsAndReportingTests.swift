@@ -1107,6 +1107,39 @@ struct LimitsAndReportingTests {
         #expect(others.subtracting(grown).count <= 2)
     }
 
+    /// A sampled run runs its mutants in the order of their priorities: every prefix of that order is spread over the
+    /// files like a sample of its length, so a run that a time limit cuts short has not examined the first files alone.
+    @Test func theOrderOfASampleAlternatesBetweenTheFiles() {
+        let sizes = ["A": 300, "B": 100, "C": 50, "D": 50]
+        let keys = sizes.flatMap { file, count in (0..<count).map { "Sources/\(file).swift::f(\($0))::boundary::0" } }
+        let order = MutantSample.ordered(keys, limit: 100)
+        #expect(order.count == 100)
+        #expect(Set(order) == MutantSample.choose(keys, limit: 100))
+        #expect(MutantSample.ordered(keys.shuffled(), limit: 100) == order)
+        // The first k are the sample of the limit k
+        for k in [1, 10, 17, 40] { #expect(Set(order.prefix(k)) == MutantSample.choose(keys, limit: k), "\(k)") }
+        // The first 20 (as far as a run cut short at a fifth of the sample gets) hold every file, about in its share
+        func share(_ file: String) -> Int { order.prefix(20).filter { $0.hasPrefix("Sources/\(file).swift::") }.count }
+        for (file, count) in sizes { #expect(abs(share(file) - count * 20 / 500) <= 1, "\(file)") }
+        // Not file by file, as the files come in the selection
+        #expect(order != keys.filter(Set(order).contains))
+        // With a limit of all keys, all of them, in an order that alternates as well
+        #expect(Set(MutantSample.ordered(keys, limit: 500)) == Set(keys))
+        #expect(Array(MutantSample.ordered(keys, limit: 500).prefix(100)) == order)
+    }
+
+    /// The mutants of a sampled run are handed to the workers in that order; a mutant without a place keeps its order
+    /// after the others.
+    @Test func theMutantsOfASampleRunInItsOrder() {
+        let mutants = [("A", 0), ("A", 1), ("A", 2), ("B", 3), ("B", 4), ("C", 5)].map {
+            ConfigJournalAndReportTests.mutant($0.1, file: "Sources/\($0.0).swift")
+        }
+        let ranks = Dictionary(uniqueKeysWithValues: MutantSample.ordered(Array(mutants.prefix(5)).map(\.key), limit: 5).enumerated().map { ($1, $0) })
+        let queue = MutantSample.inRunOrder(mutants, ranks: ranks)
+        #expect(queue.map(\.key) == MutantSample.ordered(Array(mutants.prefix(5)).map(\.key), limit: 5) + [mutants[5].key])
+        #expect(Set(queue.map(\.id)) == Set(mutants.map(\.id)))
+    }
+
     /// Every key has the same chance, whatever the size of its file: one large file and many files of three mutants
     /// give the sample in proportion (a start taken from each key's own hash chose the small files about twice as often).
     @Test func smallFilesAreNotChosenMoreOftenThanTheirShare() {

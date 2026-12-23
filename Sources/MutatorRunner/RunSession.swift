@@ -374,10 +374,14 @@ public final class RunSession {
             progress("--only: \(config.onlyKeys.count) keys given\(keys.count < config.onlyKeys.count ? " (\(keys.count) different ones)" : ""), \(selected.count) mutants selected")
         }
         var sampling: RunReport.Sampling?
+        /// The place of each sampled key in the order in which a sampled run runs its mutants (`MutantSample.ordered`)
+        var sampleRanks: [String: Int]?
         if let limit = config.maxMutants, selected.count > limit {
             // Which mutants: decided by their stable keys alone, so that the same sources give the same sample on every
             // machine and a change elsewhere in the code moves few mutants in or out of it
-            let chosen = MutantSample.choose(selected.map(\.key), limit: limit)
+            let order = MutantSample.ordered(selected.map(\.key), limit: limit)
+            let chosen = Set(order)
+            sampleRanks = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
             sampling = RunReport.Sampling(limit: limit, candidates: selected.count, omittedKeys: selected.map(\.key).filter { !chosen.contains($0) })
             let message = "--max-mutants \(limit): \(limit) of \(selected.count) mutants are examined, chosen by their stable keys; the other \(selected.count - limit) are not in this report. The score is that of the sample, and a gate that passes says nothing about the mutants that were left out."
             selected = selected.filter { chosen.contains($0.key) }
@@ -1115,7 +1119,10 @@ public final class RunSession {
         RunProgress.begin("mutants", hint: { executor.progressHint() })
         var executorError: Error?
         do {
-            try executor.run(active: active, reached: reached)
+            // A sample runs in the order of its priorities, which alternates between the files: a run that the time
+            // limit cuts short has then examined mutants of every part of the sample, not of the first files alone.
+            // The report keeps the order of the files (`selected`)
+            try executor.run(active: sampleRanks.map { MutantSample.inRunOrder(active, ranks: $0) } ?? active, reached: reached)
         } catch {
             executorError = error
         }
