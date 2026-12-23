@@ -53,12 +53,13 @@ names="$(scripts/checks-for-change.py --names)" && [ -n "$names" ] && scripts/he
 scripts/heavy-slot.py status                      # who holds the slots
 ```
 
-For a single check by hand, borrow a simulator in the same command:
+For a single check by hand, inside a slot as well, borrow a simulator in the same command:
 
 ```bash
-udid="$(scripts/temp-simulator.sh get --pid $$)" && {   # from the pool when it is on, else a new one
+scripts/heavy-slot.py acquire "<branch> fixture" && udid="$(scripts/temp-simulator.sh get --pid $$)" && {
   scripts/verify-fixture.sh "$udid" --select-tests reach --shared-process; result=$?
   scripts/temp-simulator.sh put "$udid"                # back to the pool, or deleted
+  scripts/heavy-slot.py release
   (exit $result)
 }
 ```
@@ -67,20 +68,22 @@ udid="$(scripts/temp-simulator.sh get --pid $$)" && {   # from the pool when it 
 scratch branch starts no other workflow, so the checks can run while the review of step 4 goes on:
 
 ```bash
-names="$(scripts/checks-for-change.py --names)"; [ -n "$names" ] || echo "nothing to run: skip this"
-git push origin HEAD:refs/heads/checks/<branch>     # so that the runner can fetch the commit
-sha="$(git rev-parse HEAD)"
-last="$(gh run list --workflow checks.yml --limit 1 --json databaseId -q '.[0].databaseId // 0')"
-# The workflow runs from main and checks out its input ref: name the commit, whose run is titled "Checks of <sha>: …",
-# and take the first such run with an id above the last one
-id=""
-[ -n "$names" ] && gh workflow run checks.yml -f ref="$sha" -f checks="$names" && for _ in $(seq 60); do
-  id="$(gh run list --workflow checks.yml --event workflow_dispatch --json databaseId,displayTitle \
-        -q "[.[] | select((.displayTitle | startswith(\"Checks of $sha:\")) and .databaseId > $last)][0].databaseId // empty")"
-  [ -n "$id" ] && break; sleep 5
-done
-gh run view "$id" --log | grep 'job [0-9]*:'     # the plan: the checks of each job and their minutes
-gh run watch "$id" --exit-status                 # in the background; it can take hours
+names="$(scripts/checks-for-change.py --names)"
+if [ -z "$names" ]; then echo "nothing to run: skip this"; else
+  git push origin HEAD:refs/heads/checks/<branch>   # so that the runner can fetch the commit
+  sha="$(git rev-parse HEAD)"
+  last="$(gh run list --workflow checks.yml --limit 1 --json databaseId -q '.[0].databaseId // 0')"
+  # The workflow runs from main and checks out its input ref: name the commit, whose run is titled
+  # "Checks of <sha>: …", and take the first such run with an id above the last one
+  id=""
+  gh workflow run checks.yml -f ref="$sha" -f checks="$names" && for _ in $(seq 60); do
+    id="$(gh run list --workflow checks.yml --event workflow_dispatch --json databaseId,displayTitle \
+          -q "[.[] | select((.displayTitle | startswith(\"Checks of $sha:\")) and .databaseId > $last)][0].databaseId // empty")"
+    [ -n "$id" ] && break; sleep 5
+  done
+  [ -n "$id" ] && gh run view "$id" --log | grep 'job [0-9]*:'   # the plan: the checks of each job and their minutes
+  [ -n "$id" ] && gh run watch "$id" --exit-status               # in the background; it can take hours
+fi
 ```
 
 The job summary has a row per check; quote those lines in the pull request, with the run's link. Above 300 minutes
