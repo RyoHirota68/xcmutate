@@ -13,26 +13,25 @@ This page collects in one place what the tool does not do, what has not been tri
 - `--shared-process` needs tests that pass twice in a row in one process, and no UI test target in the selection. Tests that send the app to the background (by opening another app or a URL) need `xcodebuild` to start the host; the tool switches to it by itself, with a warning.
 - Only one run can use a work directory at a time. Without `--work-dir`, a second run of the same repository takes another default directory, which starts without a build; with `--work-dir`, give parallel runs one each.
 - Mutants in a macro target of a Swift package (`.macro(...)` in `Package.swift`) take effect only where a test calls the macro implementation in the test process: macro-expansion tests such as `assertMacro` (swift-macro-testing) or `assertMacroExpansion`. The compiler expands the macros of the library and of the tests with a build of the target that it runs as a plugin, in which every mutant is off, so the expanded code under test never changes. A verdict on such a mutant says whether the expansion tests detect the change, not whether the tests of the code that uses the macro would; with no expansion test the mutants are NotReached (also on a simulator destination, where expansion tests usually skip themselves because macros run only on the host platform), and a change whose expansion would not compile is reported by the expansion tests instead of as CompileError. The reports mark these files ([reports.md](reports.md#files-of-macro-targets)). To leave them out, add the target's directory to `exclude` in the config file (`exclude: ["Sources/MyMacros"]`, [configuration.md](configuration.md#which-files-are-mutated)).
+- With Xcode 26.0 to 26.3 (Swift 6.2), a mutated file that itself calls `dlopen` or `dlsym`, or a module built with whole-module optimization that does, does not compile ([#205](https://github.com/RyoHirota68/xcmutate/issues/205)). Other mutated code compiles there (checked with Xcode 26.2 for macOS and the iOS Simulator; runs were not tried).
 - Mutating a whole large app in one go is not practical. Use `--since`, a nightly run, or a sample with `--max-mutants`.
 
 ## Not yet verified
 
 Toolchains and platforms:
 
-- Runs were verified with Xcode 27.2 (macOS and an iOS simulator) and with Xcode 26.6 (a Swift package on macOS, and a small iOS app on a simulator, on GitHub-hosted runners). The prebuilt binary is built with Xcode 26.6 and was checked under both. [install.md](install.md#what-you-need) has the details.
-- With Xcode 26.6, only a small iOS app (5 mutants) has been run on a simulator.
-- Runs with Xcode versions older than 26.6 have not been tried. The code that runs embed compiles with Xcode 26.2 (Swift 6.2.3) for macOS and the iOS Simulator, also in modules that import Foundation or call the C functions it uses, except `dlopen` and `dlsym`: with Xcode 26.0 to 26.3 (Swift 6.2), a mutated file that calls one of these two, or a module built with whole-module optimization that does, does not compile ([#205](https://github.com/RyoHirota68/xcmutate/issues/205)).
-- macOS versions other than 26 and 27 have not been tried. `Package.swift` declares macOS 14 as the minimum.
+- Runs were verified with Xcode 27.2 and Xcode 26.6 only ([install.md](install.md#what-you-need)). Runs with older versions have not been tried; for Xcode 26.0 to 26.3 see the limit on `dlopen` above.
+- macOS versions other than 26 and 27 have not been tried.
 - The x86_64 (Intel) half of the universal release binary has only been started under Rosetta (`--version`). It has not run on a project.
 - Physical devices, and watchOS, tvOS and visionOS destinations, have not been tried.
 
 Distribution and CI:
 
-- Parts of the GitHub Action. It ran on GitHub with a Swift package and with an iOS app on a simulator, from the release binary and from the sources, on a pull request, with a failing gate, and with a profile (with and without the input `destination`). Not tried on GitHub: `baseline-report`, `package-cache`, `select-tests: impact` on a simulator, and the example workflows as they are written ([ci.md](ci.md#what-has-been-verified)).
+- Parts of the GitHub Action: `baseline-report`, `package-cache`, `select-tests: impact` on a simulator, and the example workflows as they are written have not run on GitHub ([ci.md](ci.md#what-has-been-verified) lists what has).
 
-Options of 0.15.0:
+Options checked on few projects:
 
-- `--confirm-kills restore` was checked on the fixture app on an iOS 27.2 simulator (464 of 464 expectations; 14 runs without mutants replaced, none fell back) and on one file of it with one process per mutant. On a large production app it was tried once, on 33 mutants: 9 of 12 runs without mutants replaced, the same verdicts as without it ([speed.md](speed.md#a-large-production-app)). It has not been tried with tests that use the keychain, App Groups or notifications heavily.
+- `--confirm-kills restore` was checked on the fixture app on an iOS 27.2 simulator (526 of 526 expectations; 375 runs without mutants replaced by the copy, 1 fell back because a simulator daemon did not stop on a heavily loaded Mac) and on one file of it with one process per mutant. On a large production app it was tried once, on 33 mutants: 9 of 12 runs without mutants replaced, the same verdicts as without it ([speed.md](speed.md#a-large-production-app)). It has not been tried with tests that use the keychain, App Groups or notifications heavily.
 - `--select-tests impact` was checked on a small Swift package on macOS (`scripts/verify-impact.sh`) and on three iOS apps on a simulator, the fixture app among them (`scripts/verify-ios-impact.sh`): the same verdicts as a run of all tests, with fewer tests in the baseline ([speed.md](speed.md#--select-tests-impact-on-ios-apps)). It has not been tried with the map of a large app.
 - `--stop-when-gate-decided` was checked on Swift packages on macOS and through the action's script, not on GitHub.
 

@@ -49,8 +49,8 @@ Text is read for three other things:
 | `text` (default) | stdout; stderr when another format uses stdout | Counts, both scores, duration, score per file, excluded files, the [declarations with survivors](#declarations-with-survivors), the list of gaps (Survived / NotReached) with location, change, a [next step](#the-next-step-for-a-gap) and stable key, warnings |
 | `json` | `<work-dir>/report/mutation.json` (`--json-output <path>` also sets it) | Every mutant and result. Report version 2. See below |
 | `agent` | stdout | JSON for AI agents, version 7. See [agent-integration.md](agent-integration.md) |
-| `xcode` | stdout | `<absolute path>:<line>:<column>: warning: mutant survived: …`, which Xcode shows as warnings when the tool is called from a Run Script build phase. Each warning ends with a [next step](#the-next-step-for-a-gap). Nothing is written when no mutant is undetected: a line that Xcode reads as a warning needs a file and a line |
-| `github` | stdout | Workflow commands for GitHub Actions: one `::warning file=…,line=…,col=…,title=…::…` per line with undetected mutants, which GitHub shows on the line in a pull request. At most ten, the number that GitHub shows per step; a `::notice` says how many mutants and lines were left out. A line with several undetected mutants gets one warning, which says how many more the line has. A warning gives the change, a [next step](#the-next-step-for-a-gap), the [evidence of reach](#the-first-findings-in-the-comment) and the stable key. Survived comes before NotReached; then the operators whose survivors were less often equivalent in the measurement of [operators.md](operators.md#the-rule) (`try-optional-nil` and `condition-removal` last, then `boundary`, `side-effect-removal` and the others measured); then file and line. The `markdown` report lists every undetected mutant in this order, a line's mutants together. When no mutant is undetected (and the run was not cut short), one `::notice` says so with the count of each kind (`No undetected mutants: 3 detected, 1 accepted.`). Paths are relative to `GITHUB_WORKSPACE`. Use `--report github:-` beside the other formats ([ci.md](ci.md)) |
+| `xcode` | stdout | `<absolute path>:<line>:<column>: warning: mutant survived: …`, which Xcode shows as warnings when the tool is called from a Run Script build phase. (`mutant not reached: …` for NotReached). Each warning ends with a [next step](#the-next-step-for-a-gap). A mutant that could not be run gets `warning: mutant not evaluated (…)`, and an incomplete run ends with a line `warning: xcmutate: …`. Nothing is written when every mutant has a verdict and none is undetected |
+| `github` | stdout | Workflow commands for GitHub Actions: one `::warning file=…,line=…,col=…,title=…::…` per line with undetected mutants, which GitHub shows on the line in a pull request. At most ten, the number that GitHub shows per step; a `::notice` says how many mutants and lines were left out. When mutants could not be run, the first of the ten is a warning `xcmutate: incomplete` with their count. A line with several undetected mutants gets one warning, which says how many more the line has. A warning gives the change, a [next step](#the-next-step-for-a-gap), the [evidence of reach](#the-first-findings-in-the-comment) and the stable key. Survived comes before NotReached; then the operators whose survivors were less often equivalent in the measurement of [operators.md](operators.md#the-rule) (`try-optional-nil` and `condition-removal` last, then `boundary`, `side-effect-removal` and the others measured); then file and line. The `markdown` report lists every undetected mutant in this order, a line's mutants together. When no mutant is undetected (and the run was not cut short), one `::notice` says so with the count of each kind (`No undetected mutants: 3 detected, 1 accepted.`). Paths are relative to `GITHUB_WORKSPACE`. Use `--report github:-` beside the other formats ([ci.md](ci.md)) |
 | `markdown` | `<work-dir>/report/mutation.md` | Tables of counts, scores and files, up to 40 [declarations with survivors](#declarations-with-survivors), up to 100 gaps, warnings. For a GitHub job summary: `--report markdown:$GITHUB_STEP_SUMMARY` (an existing file is appended to) |
 | `stryker` | `<work-dir>/report/mutation-stryker.json` | The JSON schema of [mutation-testing-elements](https://github.com/stryker-mutator/mutation-testing-elements) (`schemaVersion` 2), for viewers and dashboards that read it |
 | `codequality` | `<work-dir>/report/mutation-codequality.json` | GitLab's Code Quality format, for `artifacts:reports:codequality`: a JSON array with one finding per Survived (`major`) or NotReached (`minor`) mutant, the same mutants as the `sarif` report, with its message as `description`, `xcmutate/<operator>` as `check_name`, the lines of the mutant, and a hash of the stable key as `fingerprint`, which GitLab uses to tell new findings from resolved ones. Paths are relative to the top of the repository (`CI_PROJECT_DIR`, or the top of the git repository of the root). The format cannot say that a run is incomplete; the tool then warns ([ci.md](ci.md#gitlab-ci)) |
@@ -58,7 +58,7 @@ Text is read for three other things:
 | `comment` | `<work-dir>/report/mutation-comment.md` | A short Markdown summary for one comment on a pull request: a hidden marker line, the score and counts, up to five pseudo-tested declarations, up to ten lines with undetected mutants with a [next step](#the-next-step-for-a-gap) each, a link to [results.md](results.md), and the first three of those again with their evidence, key and commands ([below](#the-first-findings-in-the-comment)). The GitHub Action posts it with `pull-request-comment` ([ci.md](ci.md#a-comment-on-the-pull-request)) |
 | `html` | `<work-dir>/report/mutation.html` | One HTML file that embeds the `stryker` JSON and shows it with the mutation-testing-elements web component. Selecting a mutant shows its stable key with a **Copy key** button ([below](#finding-the-stable-key-of-a-mutant)). The component is loaded from a CDN (`https://www.unpkg.com/mutation-testing-elements` at a fixed version, checked with Subresource Integrity), so opening the file needs network access |
 
-Reports are written even when a gate fails, the run is interrupted or `--time-limit` is reached.
+Reports are written even when a gate fails, the run is interrupted or `--time-limit` is reached, once the first mutant has started. A run stopped during the build or the baseline writes no report.
 
 ### The next step for a gap
 
@@ -118,8 +118,6 @@ Top-level fields: `version`, `tool` (name and version), `startedAt` / `finishedA
 - `overriddenByCommandLine`: the keys of the file that the command line replaced.
 - `defaults`: each key whose value came from neither the command line nor the file, with its `value` and `source`. Today this is only `destination` with the source "the default of the GitHub Action" (`platform=macOS`, when the action runs a profile without the input `destination` and neither the profile nor `run` names one). Absent when no such value was used.
 
-The report `version` stays 2 with `defaults`: it is a new field, and `fromFile` keeps the meaning it had. Reports of 0.16.0 and earlier have no `defaults`, and those of 0.15.1 and 0.16.0 put the action's default destination in `fromFile`; a reader of such a report can tell it from a value of the file by its `source`.
-
 `reproduction` holds what `show`, `apply` and `run --only` need to find the run's mutants again and to build and test as the run did:
 
 - `mutantArguments`: `--root`, `--config` and the operator options, as given on the command line.
@@ -129,13 +127,12 @@ The report `version` stays 2 with `defaults`: it is a new field, and `fromFile` 
 
 It is absent in reports of 0.18.0 and earlier, and in a merged report whose shards differ in it.
 
-Each entry of `results` has `status`, `detail`, `durationSeconds`, `attempts`, `killedBy` (the failing tests) and `mutant`: the stable `key`, the numeric `id`, `file`, `start` / `end`, `operator`, `original` / `replacement`, `originalExpression` / `mutatedExpression` and `enclosingDecl`. With `--select-tests reach` an entry also has `selectedTests` and `coveredBy`.
+Each entry of `results` has `status`, `detail`, `durationSeconds`, `attempts`, `killedBy` (the failing tests of the run that gave the verdict; a run stopped at its first failing test names one test, and a mutant detected by the suites that it ran first ([usage.md](usage.md#--select-tests-reach)) names only tests of those suites; other tests may detect it too) and `mutant`: the stable `key`, the numeric `id`, `file`, `start` / `end`, `operator`, `original` / `replacement`, `originalExpression` / `mutatedExpression` and `enclosingDecl`. With `--select-tests reach` an entry also has `selectedTests` and `coveredBy`.
 
 With `--shared-process`, an entry has these fields:
 
 - `sharedProcess` is `true` if the verdict comes from a process that ran several mutants (Killed, Timeout, or Survived with `--trust-shared-survivors`), and `false` if the mutant was run in a separate process.
 - `killedBy` holds the failing tests as the driver in the test process reported them (at most 20 per unit).
-- `killedBy` names the failing tests of the run that gave the verdict. A run stopped at its first failing test names one test, and a mutant detected by the suites that it ran first ([usage.md](usage.md#--select-tests-reach)) names only tests of those suites. Other tests may detect the mutant too.
 - `directLaunch: true` marks a survivor that was confirmed in a new process started by the tool itself.
 
 With `--launch-directly` (experimental), `directLaunch: true` marks a result that came from the mutant's run in a process started by the tool; a result without it came from a run under `xcodebuild`. `durations.launchDirectly` has `driverSeconds` (compiling the driver), `validationSeconds` (the run without mutants that checked the tool's process against the baseline; with `--workers`, the sum of each worker's check), `runs` and `runSeconds` (the mutants' runs in such processes), `runsByWorker` (with `--workers`: those runs by worker number), `killed` and `survived` (those that gave the verdict), `fallbacks` (runs made again under `xcodebuild`, by reason: `no result`, `timeout`, `not activated`, `test count`, `unclear failure`), `directControls` (runs without mutants between mutants in such processes) and `unavailable` (why the option was not used, or why the tool stopped starting processes). The same numbers are printed in one line at the end of the mutant phase.
@@ -148,8 +145,8 @@ With `--remove-crash-reports`, `durations.crashReportCleanup` is the sentence th
 |---|---|
 | `processes`, `seconds` | The shared processes and their time |
 | `killed`, `passed` | Mutants killed there, and mutants whose tests passed there |
-| `alone` | Runs under `xcodebuild` |
-| `trustedSurvivors` | Survivors reported without a second run (`--trust-shared-survivors`) |
+| `alone` | Mutants run in a process of their own, the confirmations of `passed` included |
+| `trustedSurvivors` | Whether `--trust-shared-survivors` was on (survivors reported without a second run) |
 | `units` | Unit-test targets × test-plan configurations |
 | `directProcesses` | Shared processes started by the tool |
 | `confirmedDirectly` | Survivors confirmed in a new process started by the tool; not counted in `alone` |
@@ -229,7 +226,7 @@ Every line has `version` (currently 1), `event` and `time` (ISO 8601, UTC). With
 
 | `event` | When | Other fields |
 |---|---|---|
-| `phaseStart` | A phase begins: `work copy`, `build` (again for a rebuild without mutants that do not compile), `baseline`, `workers` (creating the simulators of `--workers`, and preparing the runs of mutants after them), `mutants`, `final baseline` | `phase` |
+| `phaseStart` | A phase begins: `work copy`, `build` (again for a rebuild without mutants that do not compile), `baseline`, `workers` (creating the simulators of `--workers`, and preparing the runs of mutants after them), `mutants`, `final baseline`, `infection` (the run that records [`infection`](#why-a-mutant-survived)) | `phase` |
 | `phaseEnd` | A phase ends (when the next begins, or at the end of the run) | `phase`, `seconds` |
 | `heartbeat` | Nothing has been printed for a minute; the same line goes to standard error (`build: still running after 3m00s (812 source files compiled so far)`) | `phase`, `seconds` (since the phase began), `hint` when something can be seen of its progress: the source files compiled so far (with `--runner swiftpm`, the build steps of `swift build`'s last `[n / m]` line), the tests that ended so far, the mutants that have a result, or how far a shared process is in its runs without mutants at the start |
 | `mutant` | A mutant has its result | `index` and `total` (as in `[3/33]`), `id`, `key`, `file`, `line`, `operator`, `status` (as in the JSON report), `seconds`, `how` (where the verdict came from, as in the line on standard error: `shared process 1`, `alone: …`, or empty), `remainingSeconds` and `remainingReliable` (the estimate of the time left; false when it is still partly a guess, printed as "roughly") |
@@ -292,7 +289,7 @@ Warnings appear on stderr, in the text report and in `warnings` of the JSON repo
 
 ## Gates and exit codes
 
-Without a gate option, `run` exits with 0 when it completes, whether mutants survived or not. The exception is a run in which mutants could not be run at all: it ends with exit code 7 even without a gate (below).
+Without a gate option, `run` exits with 0 when it completes, whether mutants survived or not. The exception is a run in which some mutants could not be run (RunnerError, NotActivated): it ends with exit code 7 even without a gate (below).
 
 | Option | Fails when |
 |--------|-----------|
@@ -307,7 +304,7 @@ Without a gate option, `run` exits with 0 when it completes, whether mutants sur
 - Pass a JSON report produced on the main branch by a run of whole files. A report made with `--since` or `--only` is refused (exit code 64), because it knows nothing about any other mutant.
 - A report of a sample (`--max-mutants`), or of a run that `--time-limit` cut short, is accepted, because it lists what it did not examine.
 - Not counted as new: mutants in files that existed at the earlier report's commit and that the earlier run did not mutate (a warning says how many), and mutants whose state the earlier report does not know (not run because that run was interrupted, RunnerError, NotActivated; stderr says how many). Also the undetected mutants in the bodies of `@inlinable` declarations (`"inlinable": true` on the mutant), in files that the earlier run examined, when the earlier report has no `"inlinableBodies": true`: versions before it left those bodies out, so their report does not know these mutants (a warning says so). Make the earlier report again with the new version for the stricter gate.
-- Counted as new: the gaps of a file that did not exist then, or that git cannot show to have existed (no commit in the report, another repository). The gaps of a renamed file are new too, since a key holds the path.
+- Counted as new: the gaps of a file that did not exist at the earlier report's commit, and, when the report names no commit, of any file that the earlier run did not examine. The gaps of a renamed file are new too, since a key holds the path. When the report's commit is not in this clone (a shallow clone, another repository), whether such a file is new cannot be told: the gate cannot be confirmed (exit code 7), and the warning says to fetch the history (`fetch-depth: 0` with `actions/checkout`).
 - A file that is not a JSON report of this tool, or whose stable keys follow another scheme than the tool's (`keyVersion`), is refused with exit code 64.
 - A mutant that the earlier sample left out keeps its key only while its code is unchanged. Once the code changes, it is a new mutant and counts.
 
@@ -317,19 +314,19 @@ Exit codes of `run`:
 |-----:|---------|
 | 0 | Completed; every mutant that was due could be run, and every requested gate passed. Also: `--time-limit` was reached and no gate was requested; or `--stop-when-gate-decided` stopped the run because `--fail-under` could no longer fail |
 | 1 | An error that the tool did not expect (a report that cannot be written, a defect). The message says what |
-| 2 | Stopped by an error of the tool or the infrastructure: the project does not build, `--prepare` failed, static verification failed, the canary failed, `--resume` was refused, the work directory is not usable or in use (`[work-dir]`), none of the `--only` keys names a mutant (`[only]`), a file cannot be read (`[read]`). stderr names the step (`[build]` …) and the log file |
+| 2 | Stopped by an error of the tool or the infrastructure: the project does not build, `--prepare` failed, static verification failed, the canary failed, `--resume` was refused, the work directory is not usable or in use (`[work-dir]`), none of the `--only` keys names a mutant (`[only]`), a file cannot be read (`[read]`), `--time-limit` was reached before the first mutant (no report). stderr names the step (`[build]` …) and the log file |
 | 3 | `--fail-on-survived`: undetected mutants exist |
 | 4 | `--fail-under`: the score is below the threshold |
 | 5 | `--baseline-report`: undetected mutants that the earlier report does not have |
 | 6 | The tests fail without any mutant, or no test ran (`[baseline]`). Fix the project |
 | 7 | Not everything could be examined. **With or without a gate**: mutants could not be run (RunnerError, NotActivated). **With a gate**, also: something the gate needs is missing. The details are below |
 | 64 | Invalid options |
-| 130 | Interrupted (Ctrl-C, SIGTERM). The reports for the finished part were written |
+| 130 | Interrupted (Ctrl-C, SIGTERM). Once the first mutant has started, the reports for the finished part are written |
 
 More on exit code 7:
 
 - Without a gate, it means that mutants could not be run. The scores of such a report are those of the mutants that were judged. Every report shows the count beside its score: `INCOMPLETE: …` in the text report, `unevaluatedCount` in the JSON and agent reports, and the separate status `RuntimeError` in the Stryker and HTML reports.
-- With a gate, it also means that the gate cannot be confirmed. The causes are mutants without a verdict (RunnerError, NotActivated), mutants removed with their whole declaration because the instrumented declaration does not compile (`collateral`), files that the parser rejects (`skippedFile`), `--only` keys that name nothing, and mutants that were not run before `--time-limit`. The message lists which.
+- With a gate, it also means that the gate cannot be confirmed. The causes are mutants without a verdict (RunnerError, NotActivated), mutants removed with their whole declaration because the instrumented declaration does not compile (`collateral`), files that the parser rejects (`skippedFile`), `--only` keys that name nothing, mutants that were not run before `--time-limit`, and, for `--baseline-report`, files whose age cannot be told because the earlier report's commit is not in the clone. The message lists which.
 
 **A gate and a sample.** With `--max-mutants` the gates look at the mutants of the sample only. A gate that fails names a real gap; a gate that passes says nothing about the mutants that were left out, and the exit code does not show the difference (the `sampled` warning and `sampling` in the report do).
 

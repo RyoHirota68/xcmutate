@@ -24,11 +24,9 @@ On 2026-11-24 the action was also run with `uses: RyoHirota68/xcmutate@v0.13.0` 
 - **A pull request.** `since` defaulted to the base branch (`--since origin/main`, scope `diff`). The warnings were placed on the changed line of the pull request (the check runs carry them as annotations on `Shop/Sources/Shop/Price.swift` line 11). The reports were uploaded as the artifact (`mutation.json`, `mutation.md`, `mutation.html`), and the job summary was written from `mutation.md`.
 - **A gate.** With `fail-on-survived: true` the step failed with exit code 3 and the output `exit-code` was `3`; the message points to the job summary.
 
-With `package:` in a subdirectory, only the Swift files below that directory are mutated (since 0.14.0; with 0.13.0 the run on the package above also mutated the Swift files of the app next to it, which the package's tests do not reach). Paths and keys stay relative to the top of the repository. `project:` and `workspace:` do not narrow the files, because a project can use files from anywhere in the repository: in the pull request above, the run on the app reported the changed lines of the package as NotReached. When a repository holds more than one project, name the files of each with `files`.
+With `package:` in a subdirectory, only the Swift files below that directory are mutated. Paths and keys stay relative to the top of the repository. `project:` and `workspace:` do not narrow the files, because a project can use files from anywhere in the repository: in the pull request above, the run on the app reported the changed lines of the package as NotReached. When a repository holds more than one project, name the files of each with `files`.
 
 On 2026-12-02 the input `profile` was run with `uses: RyoHirota68/xcmutate@v0.16.0` in the same repository (`macos-latest`, image `macos-26-arm64`). Its `xcmutate.yml` had a profile `pr` as `init` writes it on a Mac (`destination: platform=iOS Simulator,name=iPhone 17 Pro,OS=27.2`, an OS version that the runner did not have, `selectTests: reach`, `sharedProcess: auto`) and a profile `package` (`destination: platform=macOS`, `selectTests: reach`):
-
-On 2026-12-11 the input `pull-request-comment` was run from the branch of its pull request in the same repository (`macos-latest`), on a pull request that added a function to the package: the first run posted the comment (7 mutants, all not reached, three lines listed with "+4 on this line" on the first, "Every requested gate passed" and a link to the run). A second push added a test, and the second run edited the same comment (2 detected, 4 survived, 1 not reached); the pull request still had one comment.
 
 - **A profile with a simulator, no `destination`** (the app, with `simulator-permissions`). The step "Check the inputs" gave the warning about the destination of the config file, and the second warning about `simulator-permissions`. Nothing was booted. The build stopped after about a minute with exit code 2, and the message named the destination, said that it came from `--profile pr in xcmutate.yml`, and said to write the simulator of the runner in the input `destination`. The job took 1 min 47 s, and 1 min 23 s when it was run again.
 - **The same profile with `destination`** (`platform=iOS Simulator,name=iPhone 17 Pro`, the runner's simulator of that name at its own OS version, and `simulator-permissions`). The action booted the simulator, granted the permission and passed `id=<UDID>`. The settings line read `selectTests=reach (profile pr), sharedProcess=auto (profile pr); the command line replaced destination`, and the report's `settings` recorded the same (`overriddenByCommandLine: ["destination"]`). The same job then ran the action again with the options typed (`select-tests: reach`, `shared-process: auto`, the same `destination`): the same verdict for each of the 7 mutants (Killed 3, Survived 2, NotReached 2, score 42.9 %), exit code 0 in both. Booting took 2 min 12 s, the run with the profile 6 min 21 s (the build 67 s, the baseline 67 s), the run with the options typed 2 min 6 s; the whole job 11 min 10 s.
@@ -38,6 +36,8 @@ Two things seen on the simulator do not come from the profile:
 
 - Both runs on the simulator gave the warning `directLaunchUnavailable`. The `.xctestrun` file that Xcode wrote on the runner has `__SIMRUNTIMEROOT__` in `DYLD_INSERT_LIBRARIES` (for the Main Thread Checker), a placeholder that 0.16.0 does not expand, so `xcodebuild` started every test host. The verdicts are not affected; the runs are slower than they could be. 0.17.0 expands it (below).
 - In the first attempt of that job, the baseline of the run with the profile stopped after about a minute with `xcodebuild` status 70, before any test had ended, and the step failed with exit code 6. Its log was not kept. The job passed when it was run again.
+
+On 2026-12-11 the input `pull-request-comment` was run from the branch of its pull request in the same repository (`macos-latest`), on a pull request that added a function to the package: the first run posted the comment (7 mutants, all not reached, three lines listed with "+4 on this line" on the first, "Every requested gate passed" and a link to the run). A second push added a test, and the second run edited the same comment (2 detected, 4 survived, 1 not reached); the pull request still had one comment.
 
 Later on 2026-12-02 the app got a second file whose tests check little (17 mutants with `Cart.swift`, 13 of them survive), and the same job ran with `shared-process: true` twice, on two runners of the same image (Xcode 26.6, an iPhone 17 Pro simulator): with `v0.16.0`, and with the commit that expands `__SIMRUNTIMEROOT__` (the action built the tool from that commit's sources, 7 min 38 s):
 
@@ -103,9 +103,10 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 
 | Input | Meaning | Default |
 |---|---|---|
-| `project` / `workspace` / `package` | Exactly one of them, relative to the repository root | none |
+| `project` / `workspace` / `package` | Exactly one of them, relative to the repository root. A `package` in a subdirectory limits the files to mutate to that directory; `project` and `workspace` do not ([above](#what-has-been-verified)) | none |
 | `scheme` | Scheme to build and test. Leave it empty on Linux ([below](#on-linux)) | required on macOS |
 | `destination` | `xcodebuild` destination. A simulator given as `platform=iOS Simulator,name=<device>` (optionally `,OS=<version>`) or `id=<UDID>` is looked up, booted and passed on as `id=<UDID>`. Empty: `platform=macOS`, or with `profile` the destination of the config file if it has one ([below](#profiles-and-the-destination)) | empty |
+| `simulator-permissions` | Permissions to grant on the simulator of the input `destination` before the run, one `<service> <bundle id>` per line (the services of `xcrun simctl privacy`: `camera`, `photos`, `location`, …). Not granted when the destination comes from a profile or from `args` (a warning says so) | none |
 | `test-only-pull-requests` | Experimental. `compare`: in a pull request that changes only Swift tests, run the production files with the tests before and after it and add the comparison to the report ([below](#pull-requests-that-change-only-tests)) | empty |
 | `since` | Git ref for the diff; `none` for whole files | the base branch in a pull request, otherwise nothing |
 | `files` | Swift files to mutate. On one line, separated by spaces; or one per line, and then a path may hold spaces. Shell patterns are expanded | all tracked Swift files outside test directories |
@@ -129,16 +130,16 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `pull-request-comment` | `true`: one comment on the pull request with the result, edited by later runs ([below](#a-comment-on-the-pull-request)). Needs `pull-requests: write` | `false` |
 | `token` | Token for downloading the release binary and for writing the comment | the workflow's token |
 
-Outputs: `exit-code`, `score` (0 to 1), `undetected` (the number of Survived and NotReached), `report` (the path of the JSON report).
+Outputs: `exit-code`, `score` (0 to 1; empty when no mutant was scored), `undetected` (the number of Survived and NotReached), `report` (the path of the JSON report).
 
 **How the tool gets there.**
 
-- For a release (`uses: …@v0.21.0`, or `version: 0.21.0`) the action downloads `xcmutate-<version>-macos-universal.tar.gz` from the release and checks its SHA-256. On Linux it downloads `xcmutate-<version>-linux-<arch>.tar.gz` instead (releases after 0.20.0 have one for x86_64) and checks that it starts. Where there is none (aarch64, 0.20.0 and earlier) or it does not start, the third point applies.
+- For a release (`uses: …@v0.21.0`, or `version: 0.21.0`) the action downloads the release archive and checks its SHA-256: `xcmutate-<version>-macos-universal.tar.gz` on macOS. On Linux it tries `xcmutate-<version>-linux-<arch>-swift<x.y>.tar.gz` for the runner's `swift --version` first, then `xcmutate-<version>-linux-<arch>.tar.gz` (built with Swift 6.3), and keeps the first whose executable starts. Linux archives exist for x86_64 only, and 0.20.0 has only the one without a toolchain in its name. Where none starts, the third point applies.
 - When the action is used by a branch or a commit, or with `version: source`, it builds the tool from the sources of the action's checkout with `swift build -c release`. That takes several minutes and needs Swift 6.3 or newer on the runner. If the runner's Swift is older, the action stops before the build and says why.
 - If the download fails, the result depends on where the version came from. A version named in `version` fails the step, because the job would otherwise run another version than the one it asked for. A version taken from the action's tag is built from the sources of that tag instead, with a notice.
 - The executable is cached with `actions/cache`, keyed by the version, or by a hash of the sources and the Swift version. A cached executable whose `--version` is not the one asked for is not used.
 
-**Annotations.** GitHub shows at most ten warnings per step, so the action writes ten, one per line (survivors before unreached code, and kinds of mutants that are rarely equivalent first), and a notice with the number that was left out. A warning gives the change, the evidence of reach (the tests that executed the code, when `--select-tests reach` recorded them; for unreached code, the tests that ran) and the stable key, and says how many more mutants its line has. The job summary and the artifact have all of them; [reports.md](reports.md#report-formats) gives the order.
+**Annotations.** GitHub shows at most ten warnings per step, so the action writes ten, one per line (survivors before unreached code, and kinds of mutants that are rarely equivalent first), and a notice with the number that was left out. When mutants could not be run (RunnerError, NotActivated), the first of the ten is a warning `xcmutate: incomplete`, and nine lines follow. A warning gives the change, the evidence of reach (the tests that executed the code, when `--select-tests reach` recorded them; for unreached code, the tests that ran) and the stable key, and says how many more mutants its line has. The job summary and the artifact have all of them; [reports.md](reports.md#report-formats) gives the order.
 
 #### Reviewing a run with a coding agent
 
@@ -258,7 +259,7 @@ A profile of `xcmutate.yml` holds run options. `xcmutate init` writes the destin
 - With `destination` given, the action looks up that simulator, boots it and passes it on the command line, which wins over the profile.
 - Without `destination`, the action boots nothing and the run takes the destination of the config file (the profile's, else the one of `run`), or `platform=macOS` when the file has none. A warning says so. For `platform=macOS` that is fine (write `destination: platform=macOS` to drop the warning). For a simulator, write the simulator of the runner in `destination`: the runner may have no simulator of that name and OS version, and the action does not boot it, nor grant `simulator-permissions` on it (a second warning says so when that input is given).
 - `--destination` in `args` counts as a destination given: no warning, and the action boots nothing.
-- Without `profile` and `destination`, the destination is `platform=macOS`, as before.
+- Without `profile` and `destination`, the destination is `platform=macOS`.
 - `xcrun simctl list devices available`, as a step of the job, lists the simulators of the runner.
 - The other options of the profile apply as written. `workers` in a nightly profile is the value for the Mac where `init` ran; set it for the runner. A standard GitHub macOS runner (three cores, seven GB) carries one simulator: two workers there finished fewer mutants in the same time than one ([speed.md](speed.md#two-workers-on-a-small-machine)).
 
@@ -271,7 +272,7 @@ A profile of `xcmutate.yml` holds run options. `xcmutate init` writes the destin
     destination: platform=iOS Simulator,name=iPhone 16
 ```
 
-When a destination from the profile names no device that `xcodebuild` finds, or a simulator that is not booted, the tool's message says which destination it was and that it came from the profile, and, when the action runs it, to write the simulator in the input `destination`. The report records a destination that came from the action's default in `settings.defaults`, with the source "the default of the GitHub Action", and not in `settings.fromFile` (0.15.1 and 0.16.0 put it in `fromFile`). Before 0.15.1, a profile with a simulator and no `destination` ran on `platform=macOS` (the action passed it) and failed in `xcodebuild` with "Unable to find a destination matching". This was checked on GitHub with 0.16.0 ([What has been verified](#what-has-been-verified)).
+When a destination from the profile names no device that `xcodebuild` finds, or a simulator that is not booted, the tool's message says which destination it was and that it came from the profile, and, when the action runs it, to write the simulator in the input `destination`. The report records a destination that came from the action's default in `settings.defaults`, with the source "the default of the GitHub Action", and not in `settings.fromFile`. This was checked on GitHub with 0.16.0 ([What has been verified](#what-has-been-verified)).
 
 ### "No new gaps": a baseline report
 
@@ -323,7 +324,7 @@ The file has to survive between runs. On GitHub, a nightly workflow can keep it 
             ${{ runner.temp }}/mutation-history.jsonl
 ```
 
-This workflow has not been run on GitHub; the option itself is covered by unit tests and by runs on the fixture app. A cache can be evicted after seven days without use, so a weekly workflow, or one that needs the whole record, should commit the file to a branch of its own instead. The history file is also a config key (`history`).
+This workflow has not been run on GitHub; the option itself is covered by unit tests and by runs on the fixture app. A cache can be evicted after seven days without use, so a weekly workflow, or one that needs the whole record, should commit the file to a branch of its own instead. `history` under `run` or a profile of `xcmutate.yml` sets it too ([usage.md](usage.md#run-options-in-the-config-file-run-and-profiles)).
 
 ### Without the action: plain shell
 
@@ -394,9 +395,12 @@ The example is a job for merge request pipelines (`rules: - if: $CI_PIPELINE_SOU
 
 ### Exit codes
 
+What each code says about the tests; [reports.md](reports.md#gates-and-exit-codes) has each code in full.
+
 | Code | Meaning | What it says about the tests |
 |---:|---|---|
 | 0 | Finished; every requested gate passed (or no gate was requested) | Nothing was found, among what was examined |
+| 1 | An error that the tool did not expect (a report that cannot be written, a defect) | Nothing |
 | 3 | `--fail-on-survived`: a mutant was not detected | They have a gap |
 | 4 | `--fail-under`: the score is below the threshold | They have gaps |
 | 5 | `--baseline-report`: an undetected mutant that the earlier report does not have | The change added a gap |
@@ -406,7 +410,7 @@ The example is a job for merge request pipelines (`rules: - if: $CI_PIPELINE_SOU
 | 64 | The options are wrong | Nothing |
 | 130 | Interrupted (the job was canceled) | Nothing |
 
-When several gates fail, the lowest of their codes is returned. A report is written for the codes 0, 3, 4, 5, 7 and 130. The action prints the tool's own reason (the `message` of `runEnd` in the progress file, [reports.md](reports.md#the-progress-file)) as error annotations after the line for the code: for 7, the kinds of mutants that were not run and the other things that were not examined.
+When several gates fail, the lowest of their codes is returned. A report is written for the codes 0, 3, 4, 5 and 7, and for 130 once the first mutant has started. The action prints the tool's own reason (the `message` of `runEnd` in the progress file, [reports.md](reports.md#the-progress-file)) as error annotations after the line for the code: for 7, the kinds of mutants that were not run and the other things that were not examined.
 
 ### Keeping a run inside a time budget
 
@@ -566,11 +570,11 @@ What the measurements in [speed.md](speed.md) say for an app whose unit tests ta
 
 ## This repository's CI
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds the tool and runs its unit tests (`swift build`, `swift test`) on a macOS runner. The unit tests need no simulator. [`.github/workflows/release.yml`](../.github/workflows/release.yml) builds the release archives for a tag ([install.md](install.md)); its job `linux-archive` builds a Linux archive with `scripts/make-linux-release.sh` in the `swift:6.3` and in the `swift:6.4` container, installs each with the action's install step and runs the action's run step with it on [example 8](examples.md) (Killed 1, Survived 1 expected) before the release is published. `ci.yml` runs the same jobs on pull requests, without publishing anything, and the job `linux` runs `scripts/verify-swiftpm-runner.sh` with both toolchains. [`.github/workflows/test-only.yml`](../.github/workflows/test-only.yml) runs `scripts/verify-action-compare.sh` on a macOS runner for pull requests that change `action/run.sh` or `action/compare-tests.py` ([the input `test-only-pull-requests`](#pull-requests-that-change-only-tests)). [`.github/workflows/smoke.yml`](../.github/workflows/smoke.yml), also started by hand, runs the action once on the smallest fixture package and compares the verdicts with the expected ones. Its purpose is to show whether a run works with the Xcode of the runner image. It has been run once and passed (above).
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds the tool and runs its unit tests (`swift build`, `swift test`) on a macOS runner. The unit tests need no simulator. [`.github/workflows/release.yml`](../.github/workflows/release.yml) builds the release archives for a tag ([install.md](install.md)); its job `linux-archive` builds a Linux archive with `scripts/make-linux-release.sh` in the `swift:6.3` and in the `swift:6.4` container, installs each with the action's install step and runs the action's run step with it on [example 8](examples.md) (Killed 1, Survived 1 expected) before the release is published. `ci.yml` runs the same jobs on pull requests, without publishing anything, and the job `linux` runs `scripts/verify-swiftpm-runner.sh` with both toolchains. [`.github/workflows/test-only.yml`](../.github/workflows/test-only.yml) runs `scripts/verify-action-compare.sh` on a macOS runner for pull requests that change `action/run.sh` or `action/compare-tests.py` ([the input `test-only-pull-requests`](#pull-requests-that-change-only-tests)). [`.github/workflows/smoke.yml`](../.github/workflows/smoke.yml), also started by hand, runs the action once on the smallest fixture package and compares the verdicts with the expected ones. Its purpose is to show whether a run works with the Xcode of the runner image. It has been run twice and passed both times (above).
 
-`ci.yml` runs on pushes to `main`, on pull requests, and when started by hand (`workflow_dispatch`): the "Run workflow" button on the Actions tab, or `gh workflow run ci.yml`. Pushes run it only in `RyoHirota68/xcmutate`, not in forks. `release.yml` starts when a tag `v<version>` is pushed. For `v0.13.0` it ran on 2026-11-24 on the standard image (Xcode 26.6): the unit tests, the universal archive and its checks, and the release, in 19 minutes. For `v0.14.0` on 2026-11-26 the same, in 19 minutes.
+`ci.yml` runs on pushes to `main`, on pull requests, and when started by hand (`workflow_dispatch`): the "Run workflow" button on the Actions tab, or `gh workflow run ci.yml`. Pushes run it only in `RyoHirota68/xcmutate`, not in forks. `release.yml` starts when a tag `v<version>` is pushed.
 
-`Package.swift` declares Swift tools version 6.3. On 2026-11-24 the workflow passed on GitHub's standard macOS image (`macos-26-arm64`, Xcode 26.6, Swift 6.3.3): `swift build` and 332 tests. The runner label and the Xcode version are inputs, so that they can be changed without editing the workflow:
+`Package.swift` declares Swift tools version 6.3. The workflow runs on GitHub's standard macOS image (`macos-26-arm64`, Xcode 26.6, Swift 6.3.3). The runner label and the Xcode version are inputs, so that they can be changed without editing the workflow:
 
 | Input | Repository variable (used when the input is empty) | Default |
 |-------|----------------------------------------------------|---------|

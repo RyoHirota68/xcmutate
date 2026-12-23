@@ -1,6 +1,6 @@
 # Installing xcmutate
 
-There are three ways to get the tool: Homebrew, a build from source, or the archive of a release. Homebrew and the archive install the prebuilt binary of the latest release ([releases page](https://github.com/RyoHirota68/xcmutate/releases)).
+There are four ways to get the tool: Homebrew, a build from source, the archive of a release, or Mint. Homebrew and the archive install the prebuilt binary of the latest release ([releases page](https://github.com/RyoHirota68/xcmutate/releases)).
 
 ## Homebrew
 
@@ -58,7 +58,7 @@ Releases carry a Linux x86_64 archive for each supported Swift toolchain, with a
 | 6.4.x | `xcmutate-<version>-linux-x86_64-swift6.4.tar.gz` | the `swift:6.4` Docker image |
 | another version, or aarch64 | none: build from source | |
 
-Before each release, CI installs every archive in its image and runs a mutation run with `--runner swiftpm` on a package (Killed 1, Survived 1). Releases up to 0.20.0 carry only `xcmutate-<version>-linux-x86_64.tar.gz`, built with Swift 6.3; later releases still carry it, the same file as the one for 6.3, for downloads written for 0.20.0. The Swift of a GitHub-hosted Ubuntu runner is installed in another directory, so no archive starts there; build from source. (`--static-swift-stdlib` would remove the dependency, but with it `--runner swiftpm` stops after the build: the statically linked Foundation does not write the property list that the tool writes for the test bundles.) With `VERSION` set to the release, without the leading v:
+Before each release, CI installs every archive in its image and runs a mutation run with `--runner swiftpm` on a package (Killed 1, Survived 1). Each release since 0.20.0 also carries `xcmutate-<version>-linux-x86_64.tar.gz`, the same file as the one for Swift 6.3 (0.20.0 carries only that one; earlier releases have no Linux archive). The Swift of a GitHub-hosted Ubuntu runner is installed in another directory, so no archive starts there; build from source. (`--static-swift-stdlib` would remove the dependency, but with it `--runner swiftpm` stops after the build: the statically linked Foundation does not write the property list that the tool writes for the test bundles.) With `VERSION` set to the release, without the leading v:
 
 ```bash
 toolchain="$(swift --version 2>/dev/null | sed -n 's/.*Swift version \([0-9]*\.[0-9]*\).*/\1/p' | head -1)"
@@ -69,7 +69,7 @@ curl -fsSLO "$base/$name.tar.gz.sha256"
 sha256sum -c "$name.tar.gz.sha256" && tar -xzf "$name.tar.gz" && "$name/xcmutate" --version
 ```
 
-The GitHub Action downloads the archive of the runner's toolchain on a Linux runner ([ci.md](ci.md#on-linux)).
+On a Linux runner the GitHub Action downloads the archive of the runner's toolchain, and builds the tool from source when there is none or it does not start; with the input `version` set, the step fails instead ([ci.md](ci.md#on-linux)).
 
 ## The release archive
 
@@ -140,4 +140,4 @@ Delete the executable, or run `brew uninstall xcmutate`.
 
 The tool keeps work directories under `~/Library/Caches/xcmutate/`, one per repository, and removes those that no run has used for 14 days. `xcmutate clean --all` removes them all; run it before you delete the executable, or delete that directory by hand.
 
-Outside the directories you name on the command line, the tool writes only there. Two things happen on your simulators: the app under test is installed on the simulator you name, and `run --workers` creates worker simulators, which it deletes again.
+Besides that directory, the tool writes the files that a command is for (`xcmutate.yml` of `init`, `xcmutate.accepted.json` of `accept`, the files of `agent-guide --install`, the source files that `apply` and `instrument --in-place` change) and the reports and other files you give paths for. It also keeps a small record of the runs that use a simulator in `~/Library/Caches/xcmutate-simulator-users`, and writes some logs and the trials of `init` into the temporary directory. On your simulators, the app under test is installed on the simulator you name, and `run --workers` and `init` create simulators of their own, which they delete again.

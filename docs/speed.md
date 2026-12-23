@@ -16,7 +16,7 @@ In a project with a short test run the first dominates, and in a project with a 
 
 The projects that appear below:
 
-- The fixture: `Fixtures/SampleApp`, an iOS app with an app-hosted unit-test target. Its 105 tests take 0.2 s, and the tests reach 377 of its mutants.
+- The fixture: `Fixtures/SampleApp`, an iOS app with an app-hosted unit-test target. In 0.13.0, whose numbers are used below, its 105 tests took 0.2 s, and the tests reached 377 of its mutants; it has grown since.
 - The load fixture: the same app with 1,000 added tests that only take time (`scripts/make-load-fixture.sh`). One run of its 1,105 tests takes 31 s inside a process and 44 s under `xcodebuild`. The measurements use five files with 75 mutants.
 - LogicKit: `Fixtures/LogicKit`, a Swift package without a host app (6 tests, 23 mutants).
 - The app: a large production iOS app with about 7,000 tests that take 90 to 100 s.
@@ -61,7 +61,7 @@ All tests run for every mutant unless you say otherwise.
 - `--select-tests reach`: for each mutant, the suites that actually executed it.
 - Leave UI test targets out. They are not supported and would only cost time.
 
-On the app, a mutant took 7.6 to 7.8 s with either kind of selection instead of 88 s (earlier development versions). In 0.13.0, a mutant that passes its narrowed suites is also run against all selected tests; see [what the recheck of survivors costs](#what-the-recheck-of-survivors-costs).
+On the app, a mutant took 7.6 to 7.8 s with either kind of selection instead of 88 s (earlier development versions). By default, a mutant that passes its narrowed suites is then run against all selected tests; see [what the recheck of survivors costs](#what-the-recheck-of-survivors-costs).
 
 Narrowing the tests of a mutant narrows every step that runs "its tests": its own run, the run without mutants before it, and its timeout. With a test run longer than a few seconds, `--select-tests reach` is the first option to add, and it needs `--shared-process` to work fully. Without `--shared-process`, a mutant that exactly one test reaches is not narrowed ([usage.md](usage.md#selecting-tests) explains why).
 
@@ -112,7 +112,7 @@ What the option saves depends on what your mutants do:
 
 `--no-direct-launch` lets `xcodebuild` start every process. The tool does this by itself, with a warning, when your tests do not pass in a host that it started.
 
-By default (`auto`) the tool decides whether to use shared processes. They need tests that pass twice in a row in one process and no UI test target in the selection. When they cannot be used, the run says why and runs every mutant in a process of its own, with the same verdicts.
+Shared processes need tests that pass twice in a row in one process and no UI test target in the selection. When they cannot be used, the run says why (`sharedProcessUnavailable`) and runs every mutant in a process of its own, with the same verdicts.
 
 ### When `--shared-process` helps, and when it does not
 
@@ -161,7 +161,7 @@ What the rule gives for the projects on this page:
 
 The rule does not see crashes and hangs in advance, or the share of mutants that survive. It errs towards one process per mutant only for small numbers of mutants, where the difference is a minute or two.
 
-`auto` became the default after one more project was compared: a small SwiftUI app with an app-hosted test target and three local Swift packages, with XCTest and Swift Testing (`bench/Transit` of another Swift mutation tool). Measurements were taken with a development version after 0.20.0 on an Apple M4 Pro Mac that was running other builds at the same time (load average 140 to 970), so the times carry a wide margin. In every row, every mutant got the same verdict as with one process per mutant.
+One more project was compared: a small SwiftUI app with an app-hosted test target and three local Swift packages, with XCTest and Swift Testing (`bench/Transit` of another Swift mutation tool). Measurements were taken with a development version after 0.20.0 on an Apple M4 Pro Mac that was running other builds at the same time (load average 140 to 970), so the times carry a wide margin. In every row, every mutant got the same verdict as with one process per mutant.
 
 | Run | One process per mutant | `--shared-process auto` | `--shared-process` | What `auto` chose |
 |---|---:|---:|---:|---|
@@ -170,7 +170,7 @@ The rule does not see crashes and hangs in advance, or the share of mutants that
 
 All 135 mutants of the app took 658 s with `--shared-process --select-tests reach`, against 1,799 s with one process per mutant earlier the same day, with the same verdict for every mutant.
 
-Up to 0.20.0 the default was `off`. `--shared-process off` (in a config file `sharedProcess: false`) gives one process per mutant as before; it is the reference that the faster modes are compared with ([verification.md](verification.md)).
+`--shared-process off` (in a config file `sharedProcess: false`) gives one process per mutant; it is the reference that the faster modes are compared with ([verification.md](verification.md)).
 
 ### One process per mutant, started by the tool: `--launch-directly`
 
@@ -219,10 +219,10 @@ The same eight files of the app were run five times with `--select-tests reach -
 | 0.13.0, third run | 4,373 s | 24.3 s |
 | 0.13.0, fourth run (final version; other simulators were running at the same time) | 3,929 s | 21.8 s |
 
-Every mutant was detected, or not, exactly as in the first run, in all four later runs. So on this app a mutant costs about 22 to 24 s, and 200 mutants take a little over an hour. Where the time goes:
+Every mutant was detected, or not, exactly as in the first run, in all four later runs. So with 0.13.0 a mutant on this app cost about 22 to 24 s, and 200 mutants took a little over an hour. Where the time goes:
 
 - More than a third is the recheck of survivors. In the second and third runs, about 30 mutants passed their narrowed tests, and each was run against all selected tests (about 47.5 s per run). None of those runs detected anything. With `--no-recheck-survivors` the second run would take about 2,900 s, or 16 s per mutant (computed from the run, not measured), and its survivors would be marked as not run against all tests.
-- Starting the test host is no longer where the time is. In the first run the tool could not start this app's host itself; from the second run on it could, and a recheck went from 54 s to 47.6 s. The tests take about 44 s of that.
+- In these runs, starting the test host was not where the time went. In the first run the tool could not start this app's host itself; from the second run on it could, and a recheck went from 54 s to 47.6 s. The tests take about 44 s of that.
 - Mutants that crash the test process or never end are a large part of these files, and each costs a process and a wait. In the fourth run a mutant that crashes the app cost 17 to 20 s (up to 149 s before), and a mutant whose test never ends was stopped twice after 46 s each (220 s before).
 
 Measured again with 0.15.0, on 33 mutants of the app, one run of each setting at a time when the Mac had little else to do (whole runs, build and baselines included):
@@ -278,7 +278,7 @@ A mutant that turns a loop endless costs its whole timeout.
 - For a run of all selected tests, the timeout is three times the baseline plus 30 s (161 s on the load fixture).
 - For narrowed tests, it is taken from the time those tests took in the baseline: 50 s under `xcodebuild` and 22 s in a shared process on the load fixture ([usage.md](usage.md#timeouts)).
 
-Since 0.13.0 a run under `xcodebuild` has further limits ([usage.md](usage.md#timeouts)):
+A run under `xcodebuild` has further limits ([usage.md](usage.md#timeouts)):
 
 - A limit until the first test starts. A mutant that hangs the start of the host app is not waited for as long as a run of every test may take.
 - A limit from the first test on, so that the unused allowance for starting is not added to the time of the tests. On the fixture a mutant that never ends took 47 s under `xcodebuild` before and 36 to 38 s with these limits.
@@ -303,7 +303,7 @@ The speed of `--workers` was last measured with an earlier development version. 
 What the table says about choosing a number:
 
 - Each extra simulator costs about 25 s to create and boot, and about 20 s for its first test run, which installs the app. Under roughly 50 runs that need a separate process, a second worker gives little. A third gave nothing on runs of this size.
-- The default is 1 and the tool never raises it. Use 2 for a long run. Use 3 only when well over a hundred mutants need a separate process, and not more than about a quarter of the physical cores.
+- The default is the number of `--destination` options (1 with one); the tool never adds workers by itself. Use 2 for a long run. Use 3 only when well over a hundred mutants need a separate process.
 - More than 3 workers were not measured. Memory per simulator was not measured either.
 - On a shared machine, pass simulators that you reserved with repeated `--destination` rather than letting the tool create some.
 - Count one simulator per four cores and eight GB of memory. With more workers than that, `run` gives the warning `workersAboveMachine`; the verdicts are the same, but the workers' runs slow each other down, and the run can take longer than with fewer. See [two workers on a small machine](#two-workers-on-a-small-machine) below.
@@ -311,7 +311,7 @@ What the table says about choosing a number:
 
 #### Two workers on a small machine
 
-On 2026-12-17, 0.20.0 with the fix for `__SIMRUNTIMEROOT__` ran the Transit benchmark app of [litmus](https://github.com/g-cqd/litmus/tree/a1c06941cbf8302f83bf788aaf3ddc828f1ee947/bench/Transit) (135 mutants, 34 tests in four unit-test targets) with `--select-tests reach --shared-process --time-limit 36m`, with one and two workers, on an iPhone 17 simulator with iOS 26.5 and Xcode 26.6:
+On 2026-12-17, a development version of 0.21.0 ran the Transit benchmark app of [litmus](https://github.com/g-cqd/litmus/tree/a1c06941cbf8302f83bf788aaf3ddc828f1ee947/bench/Transit) (135 mutants, 34 tests in four unit-test targets) with `--select-tests reach --shared-process --time-limit 36m`, with one and two workers, on an iPhone 17 simulator with iOS 26.5 and Xcode 26.6:
 
 | | GitHub `macos-26` runner (3 cores, 7 GB), 1 worker | the same, 2 workers | Mac with 12 cores and 48 GB, 1 worker | the same, 2 workers |
 |---|---:|---:|---:|---:|
@@ -360,7 +360,6 @@ It also keeps the selection short: a package's own tests instead of all the test
 
 - One configuration, or pass `--only-test-configuration` (item 4).
 - No UI test target in the plan or scheme that you give to the tool. It is built every time even when it is not run.
-- Code coverage, test timeouts and diagnostics settings made no measurable difference to a mutant's time (5.0 s with and without), so there is no need to switch them off for speed.
 
 ### Tests that can run twice in one process
 

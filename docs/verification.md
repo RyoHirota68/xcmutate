@@ -2,7 +2,7 @@
 
 A wrong verdict of a mutation testing tool does not show in the score, so the verdicts have to be checked some other way. This page lists what the verdicts of xcmutate are checked against, what kinds of wrong results were found on the way, and what has not been verified. The mechanisms themselves are described in [how-it-works.md](how-it-works.md#self-checks).
 
-Everything here refers to version 0.13.0, checked with Xcode 27.2 on an iOS 27.2 simulator and on macOS 27.0.
+Each section says which version or date its results come from. The checks ran with Xcode 27.2 on an iOS 27.2 simulator and on macOS 27.0 unless a section says otherwise.
 
 ## What each verdict needs
 
@@ -118,4 +118,4 @@ The times of these runs are in [speed.md](speed.md#a-large-production-app).
 
 ## What has not been verified
 
-[limitations.md](limitations.md#not-yet-verified) lists what has not been tried (toolchains, platforms, Homebrew, most of the GitHub Action, the speed of `--workers`) and the two known issues.
+[limitations.md](limitations.md#not-yet-verified) lists what has not been tried (toolchains, platforms, parts of the GitHub Action, some options) and the [known issues](limitations.md#known-issues).
