@@ -1,6 +1,6 @@
 # Getting started
 
-This guide takes you through the loop of the tool: run it, read the report, write a test for a gap, and check that the test closes it. Section 1 does one loop on a package with two functions. Section 2 does it again on a slightly larger package, whose report also shows code that no test runs, and explains each part of the report. Both are Swift packages on macOS, so nothing but Xcode is needed and each run takes seconds. The last section shows the same loop for an app on an iOS simulator.
+This guide takes you through the loop of the tool: run it, read the report, write a test for a gap, and check that the test closes it. Section 1 does one loop on a package with two functions. Section 2 does it again on a slightly larger package, whose report also shows code that no test runs, and explains each part of the report. Section 3 shows what to do with a mutant that no test can detect. Both are Swift packages on macOS, so nothing but Xcode is needed and each run takes seconds. The last section shows the same loop for an app on an iOS simulator.
 
 Every option is described in the [reference](usage.md). Words such as *reached* and *selection* are explained in its [glossary](usage.md#glossary).
 
@@ -86,18 +86,22 @@ xcmutate 0.21.0: 2 mutants (scope: all)
   Killed 1, Survived 1
   mutation score: 50.0% (detected / (detected + survived + not reached))
   among reached:  50.0% (detected / (detected + survived))
-  time: total 12s, build 4s (1 build), baseline 2.0s, 2.0s per mutant (2 run)
-  time of the mutant phase and the final baseline 4s: mutants run alone against all tests 3s (2); runs without mutants between mutants 1s
+  time: total 36s, build 18s (1 build), baseline 6.6s, 0.4s per mutant (2 run)
+  --shared-process auto: shared processes: the launches they save are expected to outweigh their start (2 mutants × 6.3 s per launch = 13 s ≥ 1 unit × (2 × 0.3 s of tests without mutants + 6.3 s launch) = 7 s)
+  time of the mutant phase and the final baseline 1s: the rest 1s (mutants in shared processes, starting processes)
+  shared processes: 1; 1 mutant killed there, 1 passed there, 0 runs alone, 1 survivors confirmed in a new process started by the tool
   tests run: all tests
   files not mutated: package-manifest 1, test-code 1
     Package.swift (package-manifest)
 
 Survived / not reached:
+  (of 1 Survived, 1 never had a different value in the tests (they need an input), 0 had one that no test checked (they need an assertion))
   Sources/Shop/Price.swift:2:11 [Survived] boundary `>` -> `>=`  (isExpensive(_:))
+    No test input changes this value. Test the exact boundary and assert on the result.
     key: Sources/Shop/Price.swift::isExpensive(_:)::boundary::3cdaf5b521d8a78f
 ```
 
-The tool made two mutants. The test caught one of them, which swaps "premium" and "standard" (Killed). It did not catch the other: with `price > 100` changed to `price >= 100`, both assertions still pass, because neither uses a price of exactly 100 (Survived). The line under the gap is its key, which names the mutant.
+The tool made two mutants. The test caught one of them, which swaps "premium" and "standard" (Killed). It did not catch the other: with `price > 100` changed to `price >= 100`, both assertions still pass, because neither uses a price of exactly 100 (Survived). The two lines under the gap say what kind of test would detect it and give its key, which names the mutant.
 
 ### Closing the gap
 
@@ -231,8 +235,10 @@ xcmutate 0.21.0: 11 mutants (scope: all)
   Killed 4, Survived 3, NotReached 4
   mutation score: 36.4% (detected / (detected + survived + not reached))
   among reached:  57.1% (detected / (detected + survived))
-  time: total 29s, build 6s (1 build), baseline 1.9s, 2.7s per mutant (7 run)
-  time of the mutant phase and the final baseline 19s: mutants run alone against all tests 13s (7); runs without mutants between mutants 6s
+  time: total 22s, build 10s (1 build), baseline 2.3s, 0.2s per mutant (7 run)
+  --shared-process auto: shared processes: the launches they save are expected to outweigh their start (7 mutants × 2.1 s per launch = 15 s ≥ 1 unit × (2 × 0.3 s of tests without mutants + 2.1 s launch) = 3 s)
+  time of the mutant phase and the final baseline 1s: the rest 1s (mutants in shared processes, starting processes)
+  shared processes: 1; 4 mutants killed there, 3 passed there, 0 runs alone, 3 survivors confirmed in a new process started by the tool
   tests run: all tests
   files not mutated: package-manifest 1, test-code 1
     Package.swift (package-manifest)
@@ -243,13 +249,18 @@ Reached, partly detected:
   Only the mutants of this run count, and only the operators that were on: another mutant could still be detected.
 
 Survived / not reached:
+  (of 3 Survived, 3 never had a different value in the tests (they need an input), 0 had one that no test checked (they need an assertion))
   Sources/PriceKit/Cart.swift:8:15 [Survived] guard-removal `price > 0` -> `true`  (Cart.add(_:))
+    No test input changes this value. Make the guard fail and check the early exit.
     key: Sources/PriceKit/Cart.swift::Cart.add(_:)::guard-removal::ff3c273c99a4d589
   Sources/PriceKit/Cart.swift:8:21 [Survived] boundary `>` -> `>=`  (Cart.add(_:))
+    No test input changes this value. Test the exact boundary and assert on the result.
     key: Sources/PriceKit/Cart.swift::Cart.add(_:)::boundary::75d7e31db850b6ad
   Sources/PriceKit/Cart.swift:15:16 [Survived] boundary `>=` -> `>`  (Cart.total())
+    No test input changes this value. Test the exact boundary and assert on the result.
     key: Sources/PriceKit/Cart.swift::Cart.total()::boundary::f309fc6b68d464a4
   Sources/PriceKit/Cart.swift:23:9 [NotReached] side-effect-removal remove `record("checkout \(amount)")`  (Cart.checkout())
+    Add a test that reaches this code.
     key: Sources/PriceKit/Cart.swift::Cart.checkout()::side-effect-removal::78101b9fd80cd9b2
   …
 ```
@@ -273,7 +284,7 @@ Sources/PriceKit/Cart.swift:15:16 [Survived] boundary `>=` -> `>`  (Cart.total()
 
 On line 15, `sum >= 1000` was turned into `sum > 1000`, and both tests still passed. They use sums of 500 and 2,000. Neither tells `>=` from `>`: only a sum of exactly 1,000 does.
 
-As in section 1, the line below each gap is its *stable key*. It names the mutant without line numbers, so it stays valid when you edit other parts of the file. You pass it to `--only` and to `accept`.
+As in section 1, the line under each gap says what kind of test would detect it, and the last line is its *stable key*. It names the mutant without line numbers, so it stays valid when you edit other parts of the file. You pass it to `--only` and to `accept`.
 
 Above the list, the report sums up the gaps per function. Here the tests reach `add(_:)` and `total()`, and detect some of their mutants but not all ("partly detected"). A function whose mutants the tests reach and none of them detect would come first, under "Reached, none detected (pseudo-tested)": the tests run it and check nothing that the mutants change, which is usually a missing assertion. `checkout()` is not listed there: no test runs it at all ([reports.md](reports.md#declarations-with-survivors)).
 
@@ -363,7 +374,7 @@ Two more things can stop a first run on an app:
 - Files that git ignores (generated sources, local `.xcconfig` files) are not in the work copy. Create them with `--prepare` ([usage.md](usage.md#when-the-build-cannot-find-a-file)).
 - A permission dialog on a new simulator blocks the tests. Grant the permissions first ([usage.md](usage.md#run)).
 
-`init` meets the same two. Its build in the checkout can pass while its trials, which build a copy, do not find a file that git ignores: give `init` the same `--prepare`, which it writes into `xcmutate.yml` for later runs. With `--prepare`, `init` runs it before its first build too, in a copy of the project as the trials do. Its trials run on a new simulator made like the booted one, with that simulator's permissions for the app. When `init` stops, the message starts with the phase in brackets (`[build]`, `[trial 1 (one process per mutant): baseline]`) and names the log to read ([usage.md](usage.md#when-init-stops)).
+`init` meets the same two. Give it the same `--prepare`: it runs the command in a copy of the project before each of its builds, and writes it into `xcmutate.yml` for later runs. Its trials run on a new simulator made like the booted one, with that simulator's permissions for the app. When `init` stops, the message starts with the phase in brackets (`[build]`, `[trial 1 (one process per mutant): baseline]`) and names the log to read ([usage.md](usage.md#when-init-stops)).
 
 ### The same run on GitHub Actions
 
@@ -407,7 +418,7 @@ Once the team reads the warnings, the job can start to fail. Two steps:
 
 ## Where to go next
 
-- If the run is slow: with one process per mutant every mutant costs one launch of the tests (2.7 s per mutant in the run of section 2, about 5 to 8 s on a simulator). Shared processes run many mutants in one test process; a run uses them by default when the baseline's times say that they save time, and says which it chose. `--shared-process` uses them always. With them the run of section 2 takes about 6 s instead of about 24 s, with the same result. [speed.md](speed.md) says which options help for short and for long test suites.
+- If the run is slow: with one process per mutant every mutant costs one launch of the tests (about 5 to 8 s on a simulator). Shared processes run many mutants in one test process; a run uses them by default when the baseline's times say that they save time, and says which it chose (the line `--shared-process auto:` of the report). `--shared-process` uses them always. The run of section 2 took 0.2 s per mutant with them and 3.7 s with `--shared-process off`, with the same result. [speed.md](speed.md) says which options help for short and for long test suites.
 - For CI, [ci.md](ci.md) covers gates, exit codes, a GitHub Action and a plain shell script.
 - To find the options for a task: [recipes.md](recipes.md).
 - Everything else: [usage.md](usage.md) (all options), [reports.md](reports.md) (formats, warnings, exit codes), [configuration.md](configuration.md) (what is mutated), [operators.md](operators.md) (the changes the tool makes).

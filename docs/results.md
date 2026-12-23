@@ -23,6 +23,7 @@ Start from the line of the report:
 
 ```
 Sources/Shop/Price.swift:2:11 [Survived] boundary `>` -> `>=`  (isExpensive(_:))
+  No test input changes this value. Test the exact boundary and assert on the result.
   key: Sources/Shop/Price.swift::isExpensive(_:)::boundary::3cdaf5b521d8a78f
 ```
 

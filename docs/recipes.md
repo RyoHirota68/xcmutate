@@ -40,7 +40,7 @@ Without `--report`, the files go to `<work-dir>/report/`; the run prints the wor
 | keep a run on a simulator from booting it for every mutant | nothing: `run` boots a shut-down simulator once and shuts it down at the end; `xcrun simctl boot <UDID>` beforehand keeps it running between runs | [speed.md](speed.md#2-a-booted-simulator) |
 | make a run with many tests faster | `--select-tests reach --shared-process` | [speed.md](speed.md#3-run-only-the-tests-that-matter) |
 | run many mutants in one test process | nothing: the tool decides by default (`--shared-process auto`); `--shared-process` to use them always | [speed.md](speed.md#5-several-mutants-per-process---shared-process) |
-| give every mutant a test process of its own (the default up to 0.20.0) | `--shared-process off` | [usage.md](usage.md#--shared-process) |
+| give every mutant a test process of its own | `--shared-process off` | [usage.md](usage.md#--shared-process) |
 | speed up an app whose tests do not pass twice in one process | `--launch-directly` (experimental) | [speed.md](speed.md#one-process-per-mutant-started-by-the-tool---launch-directly) |
 | run one configuration of a test plan | `--only-test-configuration <name>` | [speed.md](speed.md#4-one-test-plan-configuration---only-test-configuration) |
 | run mutants on several simulators at once | `--workers 2` | [speed.md](speed.md#6-several-destinations-at-once---workers) |
@@ -54,7 +54,7 @@ Without `--report`, the files go to `<work-dir>/report/`; the run prints the wor
 | examine a sample when there are too many mutants | `--max-mutants 200` | [ci.md](ci.md#keeping-a-run-inside-a-time-budget) |
 | continue a run that stopped | `--resume` | [usage.md](usage.md#interrupting-and-resuming) |
 | remove the work directory of a repository | `xcmutate clean` | [usage.md](usage.md#clean) |
-| keep the crash reports of mutants that crash the app out of `~/Library/Logs/DiagnosticReports` | `--shared-process --remove-crash-reports` (only processes that the tool started) | [usage.md](usage.md#options) |
+| keep the crash reports of mutants that crash the app out of `~/Library/Logs/DiagnosticReports` | `--shared-process --remove-crash-reports` (only test hosts that the tool started on a simulator) | [usage.md](usage.md#options) |
 
 ## CI
 

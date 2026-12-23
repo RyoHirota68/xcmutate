@@ -91,13 +91,15 @@ xcmutate 0.21.0: 2 mutants (scope: diff)
   Killed 1, Survived 1
   …
 Survived / not reached:
+  (of 1 Survived, 1 never had a different value in the tests (they need an input), 0 had one that no test checked (they need an assertion))
   Sources/Shop/Price.swift:2:11 [Survived] boundary `>` -> `>=`  (isExpensive(_:))
+    No test input changes this value. Test the exact boundary and assert on the result.
     key: Sources/Shop/Price.swift::isExpensive(_:)::boundary::3cdaf5b521d8a78f
 ```
 
 Survived のミュータントが抜けです。`>` を `>=` に変えても、テストは全部通りました。価格 100 のテストを足したら、`key` を `--only` に渡して、そのミュータントだけを実行し直します。結果ごと、書き換えの種類ごとに何をすればよいかは [docs/results.md](docs/results.md) にあります。`run` はリポジトリの複製に対して動くので、手元のファイルを書き換えません。
 
-同じ種類の抜けは何もインストールせずに GitHub 上で見られます。[境界値の抜けの PR](https://github.com/RyoHirota68/xcmutate-action-test/pull/3) では、テストが送料無料の境目から離れた金額だけを確かめていて、境目そのものを確かめていません。action はその行に警告を出し、PR にコメントを書きます。[iOS アプリの PR](https://github.com/RyoHirota68/xcmutate-action-test/pull/9) では、アプリのユニットテストをシミュレータで実行しています。9 本のサンプルの PR の一覧が [docs/examples.md](docs/examples.md) にあります。
+同じ種類の抜けは何もインストールせずに GitHub 上で見られます。[境界値の抜けの PR](https://github.com/RyoHirota68/xcmutate-action-test/pull/3) では、テストが送料無料の境目から離れた金額だけを確かめていて、境目そのものを確かめていません。action はその行に警告を出し、PR にコメントを書きます。[iOS アプリの PR](https://github.com/RyoHirota68/xcmutate-action-test/pull/9) では、アプリのユニットテストをシミュレータで実行しています。サンプルの PR の一覧が [docs/examples.md](docs/examples.md) にあります。
 
 ### 設定ファイルを使わずに実行する
 
@@ -179,13 +181,13 @@ Swift のミューテーションテストツールとしては [Muter](https://
 | [Getting started](docs/getting-started.md) | 最初の実行、レポートの読み方、抜けの埋め方 |
 | [Results](docs/results.md) | 結果それぞれの意味と、それぞれにすること |
 | [Recipes](docs/recipes.md) | やりたいことごとに使うオプション |
-| [Usage reference](docs/usage.md) | すべてのサブコマンド（`run`・`merge`・`init`・`accept`・`clean`・`list`・`show`・`apply`・`instrument`、試験的な `test-scope`・`compare`）とすべてのオプション、用語集、設定ファイルの項目 |
+| [Usage reference](docs/usage.md) | すべてのサブコマンド（`run`・`merge`・`init`・`accept`・`clean`・`list`・`show`・`apply`・`agent-guide`・`instrument`、試験的な `test-scope`・`compare`）とすべてのオプション、用語集、設定ファイルの項目 |
 | [Limitations](docs/limitations.md) | 対応していないこと、まだ確認できていないこと、既知の問題 |
 | [Reports](docs/reports.md) | 結果の種類、スコア、レポートの形式、警告、ゲートと終了コード |
 | [Configuration](docs/configuration.md) | 設定ファイル（`xcmutate.yml`）、どのファイルを書き換えるか、無効化コメント |
 | [Operators](docs/operators.md) | 31 個のミューテーション演算子（既定で有効なのは 19 個）と、既定を決める基準 |
 | [Speed](docs/speed.md) | 計測値と、実行を速くする方法 |
-| [Examples](docs/examples.md) | GitHub Action の結果の見え方を示す GitHub 上の 9 本のプルリクエスト（注記、プルリクエストのコメント、ゲート、iOS アプリ、Linux、分割実行） |
+| [Examples](docs/examples.md) | GitHub Action の結果の見え方を示す GitHub 上のプルリクエスト（注記、プルリクエストのコメント、ゲート、iOS アプリ、Linux、分割実行） |
 | [CI](docs/ci.md) | GitHub Action、ワークフローの例、シェルスクリプト、時間の予算 |
 | [How it works](docs/how-it-works.md) | 設計の目標、埋め込みの仕組み、自己検査 |
 | [Verification](docs/verification.md) | 各判定に必要な条件と、判定を何と突き合わせて確かめているか |

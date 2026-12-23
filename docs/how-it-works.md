@@ -4,7 +4,7 @@
 
 ## Design goals
 
-[Muter](https://github.com/muter-mutation-testing/muter) is the established mutation testing tool for Swift, and this project learned from its design, its issue tracker and its test data. xcmutate was written with these goals:
+[Muter](https://github.com/muter-mutation-testing/muter) is the established mutation testing tool for Swift, and this project learned from its design, its issue tracker and its test data. xcmutate was written with these goals ([comparison.md](comparison.md) compares it with Muter):
 
 - Start from a diff. Every mutant costs seconds, so the normal run covers only the lines changed since a git ref.
 - Build once. All mutants are compiled into one build as runtime switches (mutant schemata, the approach Muter also uses), including for app-hosted unit tests on an iOS simulator.
@@ -13,7 +13,7 @@
 - Report unreached code and weak assertions separately. "No test runs this line" and "tests run it but do not notice the change" are different problems.
 - Give coding agents a compact JSON report that says, per function, what changed unnoticed and what a test would have to tell apart.
 
-The list states what this tool aims for. It makes no claim about what other tools lack. What is said on this page about Muter comes from reading its source and issue tracker at commit `5c85409` (2026-10-23), and from the notes of its release 17 (2026-11-25). No other mutation testing tool, Muter included, was run for a comparison.
+The list states what this tool aims for. It makes no claim about what other tools lack. What is said on this page about Muter comes from reading its source and issue tracker at commit `5c85409` (2026-10-23), and from the notes of its release 17 (2026-11-25).
 
 ## One build for all mutants (mutant schemata)
 
@@ -31,10 +31,10 @@ A helper is appended to the end of each mutated file (outline):
 
 ```swift
 // xcmutate: generated helper. Do not edit.
-@_silgen_name("getenv") nonisolated fileprivate func __xcmutateGetenv(_ name: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+// C functions such as getenv: on Apple platforms looked up once with dlopen/dlsym, on Linux declared with @_silgen_name
 nonisolated fileprivate enum __xcmutate {
     static let active: Int = __xcmutateGetenv("XCMUTATE_ACTIVE_<token>").flatMap { Int(String(cString: $0)) } ?? -1   // the token: one per work directory
-    static let trace: __xcmutateTrace? = __xcmutateGetenv("XCMUTATE_TRACE").flatMap { __xcmutateTrace(path: String(cString: $0)) }
+    static let trace: __xcmutateTrace? = __xcmutateGetenv("XCMUTATE_TRACE_<token>").flatMap { __xcmutateTrace(path: String(cString: $0)) }
     @inline(__always) static func isOn(_ id: Int) -> Bool {
         if let t = trace { t.record(id, active: id == active) }   // reach and activation records, once per id
         return id == active
@@ -57,7 +57,7 @@ Design points, each of which answers a failure seen in practice:
 
 A macro target of a Swift package is instrumented like any other target, but the compiler runs its own build of it as a plugin when it expands macros, and that process does not see the switches' environment: every mutant is off in the expansions of the code under test. Only a test that calls the macro implementation in the test process (a macro-expansion test) runs a mutant there. The reports mark such files ([reports.md](reports.md#files-of-macro-targets)).
 
-To switch a mutant on for the tests, `run` puts `TEST_RUNNER_XCMUTATE_ACTIVE=<id>` into the environment of `xcodebuild`. `xcodebuild` strips the `TEST_RUNNER_` prefix and passes the variable to the test process, which for app-hosted unit tests is the host app on the simulator.
+To switch a mutant on for the tests, `run` puts `TEST_RUNNER_XCMUTATE_ACTIVE_<token>=<id>` into the environment of `xcodebuild`. `xcodebuild` strips the `TEST_RUNNER_` prefix and passes the variable to the test process, which for app-hosted unit tests is the host app on the simulator.
 
 ### Infection after the verdicts
 
@@ -100,7 +100,7 @@ The records are written by the test process on the simulator appending to a file
 
 `xcodebuild build-for-testing` runs once (with `-IDEBuildingContinueBuildingAfterErrors=YES`, so that the errors of every file and target are collected in one build, and `COMPILER_INDEX_STORE_ENABLE=NO`). It runs again only when mutants that do not compile have to be removed.
 
-Each mutant is one `xcodebuild test-without-building` with `-parallel-testing-enabled NO`, `-collect-test-diagnostics never` and its own result bundle. Measured on an iOS simulator:
+With one process per mutant under `xcodebuild` (`--shared-process off`, or when `auto` does not choose shared processes), each mutant is one `xcodebuild test-without-building` with `-parallel-testing-enabled NO`, `-collect-test-diagnostics never` and its own result bundle. Measured on an iOS simulator:
 
 | Per mutant | Fixture (app-hosted unit tests) |
 |------------|-------------------:|
@@ -139,7 +139,7 @@ One process per mutant (`--shared-process off`) gives every mutant a clean proce
 - A run that does not end. The tool reads the shared region when a run is out of time: which mutant is on, and how often its switch was evaluated as active. If the mutant was on and evaluated, and the driver had said at the start of the run that the same tests had just passed without mutants in this process (or all selected tests had), the mutant is a Timeout: nothing but the mutant stands between a run that ended and one that did not, and a separate process could only wait again. Otherwise the mutant is put first in the next process, where the run before it is one without mutants. The limit of a run of narrowed tests comes from the time those tests took in the baseline ([usage.md](usage.md#timeouts)).
 - Pausing. A crash or a hang costs the shared process. When, over the last twelve kills and lost processes, three or more were lost and losses outnumber kills, the next mutants are run alone until the balance has turned.
 
-What remains a risk is a mutant that is killed only because of state that an earlier mutant left behind and that does not make the tests fail without a mutant, but does with this mutant (adversarial tests of the tool showed the simpler case, state that fails a test by itself and is cleared by the failing run, with ordinary tests; that case is now caught by the second run). No such case was found in the comparisons made so far: the same verdict for every mutant on the fixture and on Muter's sample projects, and on a production app every mutant detected, or not, in both modes. That is not proof that it cannot happen, and it is the reason why the option is not the default yet.
+What remains a risk is a mutant that is killed only because of state that an earlier mutant left behind and that does not make the tests fail without a mutant, but does with this mutant (adversarial tests of the tool showed the simpler case, state that fails a test by itself and is cleared by the failing run, with ordinary tests; that case is now caught by the second run). No such case was found in the comparisons made so far: the same verdict for every mutant on the fixture and on Muter's sample projects, and on a production app every mutant detected, or not, in both modes. That is not proof that it cannot happen. `--shared-process off` gives every mutant a process of its own.
 
 ### Hosts started by the tool
 

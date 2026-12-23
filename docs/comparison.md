@@ -30,7 +30,7 @@ Both tools were run on the same iOS app on GitHub-hosted runners on 2026-12-11. 
 | | |
 |---|---|
 | Muter | 17, commit `9e46bd6`, built from source with `swift build -c release --product muter` (a plain `swift build -c release` stops in a test target on Xcode 27.2) |
-| xcmutate | 0.18.0, the release archive |
+| xcmutate | 0.18.0, the release archive. One test process per mutant was its default; since 0.21.0 a run uses shared processes by itself when they save time (`--shared-process auto`), so the rows without `--shared-process` correspond to `--shared-process off` today |
 | Workload | The `Bench` app of [xcmutate-action-test](https://github.com/RyoHirota68/xcmutate-action-test/tree/abcad5c796f3b351a7204d8e36c40f6fac963316/Bench), with app-hosted XCTest (29 tests at `abcad5c`, 30 at `264968f`), and the iOS app of [sample pull request 7](examples.md) at `6e04adb` (3 tests) |
 | Runner | GitHub-hosted `macos-26`, Apple M1 (Virtual), 3 cores, 7 GB; macOS 26.7.3 (image 20261207) for the first two parts below, 26.7.2 (image 20261130) for the pull request |
 | Xcode and simulator | Xcode 26.6 (17F113); an iPhone 17 simulator with iOS 26.5, created and booted by the workflow before the first run |

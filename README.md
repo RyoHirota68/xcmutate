@@ -56,7 +56,7 @@ brew install RyoHirota68/tap/xcmutate
 ### What you need
 
 - macOS with Xcode, the full application. The Command Line Tools alone are not enough. Runs were verified with Xcode 27.2 and Xcode 26.6; older versions have not been tried.
-- Or, for a Swift package only: Linux with a Swift 6.3 or 6.4 toolchain. Build the tool from source there, or in the `swift:6.3` or `swift:6.4` Docker image on x86_64 take the release archive of that toolchain ([docs/install.md](docs/install.md#on-linux)), and run with `--runner swiftpm`.
+- Or, for a Swift package only: Linux with a Swift 6.3 or 6.4 toolchain. Build the tool from source there or, in the `swift:6.3` or `swift:6.4` Docker image on x86_64, use the release archive of that toolchain ([docs/install.md](docs/install.md#on-linux)). Run with `--runner swiftpm`.
 - The project in a git repository.
 - An Xcode project, workspace or Swift package whose tests `xcodebuild` can run, or a Swift package whose tests `swift test` can run (`--runner swiftpm`), with XCTest or Swift Testing.
 - Tests on macOS or on an iOS simulator. UI tests are not supported. Physical devices, watchOS, tvOS and visionOS have not been tried.
@@ -89,13 +89,15 @@ xcmutate 0.21.0: 2 mutants (scope: diff)
   Killed 1, Survived 1
   …
 Survived / not reached:
+  (of 1 Survived, 1 never had a different value in the tests (they need an input), 0 had one that no test checked (they need an assertion))
   Sources/Shop/Price.swift:2:11 [Survived] boundary `>` -> `>=`  (isExpensive(_:))
+    No test input changes this value. Test the exact boundary and assert on the result.
     key: Sources/Shop/Price.swift::isExpensive(_:)::boundary::3cdaf5b521d8a78f
 ```
 
 The Survived mutant is a gap: with `>` changed to `>=`, every test still passed. Add a test for a price of 100, then pass the `key` to `--only` to run that mutant again. [docs/results.md](docs/results.md) says what to do for each result and each kind of change. `run` works on a copy of the repository and does not modify your files.
 
-The same kind of gap can be seen on GitHub without installing anything. In the [boundary-gap pull request](https://github.com/RyoHirota68/xcmutate-action-test/pull/3), the test checks orders well above and below the free-shipping threshold but not the threshold itself; the action leaves a warning on that line and a comment on the pull request. The [iOS app pull request](https://github.com/RyoHirota68/xcmutate-action-test/pull/9) runs an app's unit tests on a simulator. [docs/examples.md](docs/examples.md) lists all nine example pull requests.
+The same kind of gap can be seen on GitHub without installing anything. In the [boundary-gap pull request](https://github.com/RyoHirota68/xcmutate-action-test/pull/3), the test checks orders well above and below the free-shipping threshold but not the threshold itself; the action leaves a warning on that line and a comment on the pull request. The [iOS app pull request](https://github.com/RyoHirota68/xcmutate-action-test/pull/9) runs an app's unit tests on a simulator. [docs/examples.md](docs/examples.md) lists the example pull requests.
 
 ### Run without a config file
 
@@ -177,18 +179,18 @@ Muter is the better choice if you want a tool with a longer history, need UI tes
 | [Getting started](docs/getting-started.md) | A first run, reading the report, closing a gap |
 | [Results](docs/results.md) | What each result means and what to do about it |
 | [Recipes](docs/recipes.md) | Which options to use for which task |
-| [Usage reference](docs/usage.md) | Every subcommand (`run`, `merge`, `init`, `accept`, `clean`, `list`, `show`, `apply`, `instrument`, and the experimental `test-scope` and `compare`) and all options, with a glossary; the keys of the config file |
+| [Usage reference](docs/usage.md) | Every subcommand (`run`, `merge`, `init`, `accept`, `clean`, `list`, `show`, `apply`, `agent-guide`, `instrument`, and the experimental `test-scope` and `compare`) and all options, with a glossary; the keys of the config file |
 | [Limitations](docs/limitations.md) | What is not supported, what has not been verified yet, and known issues |
 | [Reports](docs/reports.md) | Result kinds, scores, report formats, warnings, gates and exit codes |
 | [Configuration](docs/configuration.md) | The config file (`xcmutate.yml`), which files are mutated, disable comments |
 | [Operators](docs/operators.md) | The 31 mutation operators (19 on by default) and the rule behind the defaults |
 | [Speed](docs/speed.md) | Measurements, and what makes a run faster |
-| [Examples](docs/examples.md) | Nine pull requests on GitHub that show what the action gives: warnings, the pull-request comment, gates, an iOS app, Linux, shards |
+| [Examples](docs/examples.md) | Pull requests on GitHub that show what the action gives: warnings, the pull-request comment, gates, an iOS app, Linux, shards |
 | [CI](docs/ci.md) | The GitHub Action, example workflows, a shell script, time budgets |
 | [How it works](docs/how-it-works.md) | Design goals, the instrumentation, the self-checks |
 | [Verification](docs/verification.md) | What each verdict needs, and what the verdicts are checked against |
 | [Comparison](docs/comparison.md) | How the tool differs from Muter, with sources |
-| [Agents](docs/agent-integration.md) | The prompt, the guide (`agent-guide`), the Claude Code skill, and the report for coding agents |
+| [Agents](docs/agent-integration.md) | The prompt, the guide (`agent-guide`), the files that `agent-guide --install` writes, and the report for coding agents |
 | [Contributing](CONTRIBUTING.md), [Changelog](CHANGELOG.md) | Building, the checks to run for a change; changes per version |
 
 ## License and acknowledgements
