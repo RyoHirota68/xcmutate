@@ -1,0 +1,13 @@
+{
+  "comment": "Without --select-tests reach the run that compares the values writes no trace of the tests: infection is known as before, and no test is named.",
+  "statuses": {
+    "isAdult(_:)::boundary": "Survived",
+    "isSenior(_:)::boundary": "Survived"
+  },
+  "infection": {
+    "isAdult(_:)::boundary": "infected",
+    "isSenior(_:)::boundary": "infected"
+  },
+  "infectedBy": {},
+  "noWarnings": ["infectionCheckDropped", "stateLeak", "runnerError"]
+}

@@ -207,6 +207,7 @@ public enum Instrumenter {
             "    let write = \(p)Symbol(\"write\", (@convention(c) (Int32, UnsafeRawPointer, Int) -> Int).self)",
             "    let pread = \(p)Symbol(\"pread\", (@convention(c) (Int32, UnsafeMutableRawPointer, Int, Int64) -> Int).self)",
             "    let mmap = \(p)Symbol(\"mmap\", (@convention(c) (UnsafeMutableRawPointer?, Int, Int32, Int32, Int32, Int64) -> UnsafeMutableRawPointer?).self)",
+            "    let getpid = \(p)Symbol(\"getpid\", (@convention(c) () -> Int32).self)",
             "    let lock = \(p)Symbol(\"os_unfair_lock_lock\", (@convention(c) (UnsafeMutableRawPointer) -> Void).self)",
             "    let unlock = \(p)Symbol(\"os_unfair_lock_unlock\", (@convention(c) (UnsafeMutableRawPointer) -> Void).self)",
             "}",
@@ -225,6 +226,7 @@ public enum Instrumenter {
             "nonisolated fileprivate func \(p)Write(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int { \(p)C.functions.write(fd, bytes, count) }",
             "nonisolated fileprivate func \(p)Pread(_ fd: Int32, _ buffer: UnsafeMutableRawPointer, _ count: Int, _ offset: Int64) -> Int { \(p)C.functions.pread(fd, buffer, count, offset) }",
             "nonisolated fileprivate func \(p)Mmap(_ address: UnsafeMutableRawPointer?, _ length: Int, _ protection: Int32, _ flags: Int32, _ fd: Int32, _ offset: Int64) -> UnsafeMutableRawPointer? { \(p)C.functions.mmap(address, length, protection, flags, fd, offset) }",
+            "nonisolated fileprivate func \(p)Getpid() -> Int32 { \(p)C.functions.getpid() }",
             // The lock keeps the two function pointers, so that taking it reads no `static let`
             "nonisolated fileprivate struct \(p)Lock {",
             "    let storage = \(p)LockStorage()",
@@ -246,6 +248,7 @@ public enum Instrumenter {
             "@_silgen_name(\"write\") nonisolated fileprivate func \(p)Write(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int",
             "@_silgen_name(\"pread\") nonisolated fileprivate func \(p)Pread(_ fd: Int32, _ buffer: UnsafeMutableRawPointer, _ count: Int, _ offset: Int64) -> Int",
             "@_silgen_name(\"mmap\") nonisolated fileprivate func \(p)Mmap(_ address: UnsafeMutableRawPointer?, _ length: Int, _ protection: Int32, _ flags: Int32, _ fd: Int32, _ offset: Int64) -> UnsafeMutableRawPointer?",
+            "@_silgen_name(\"getpid\") nonisolated fileprivate func \(p)Getpid() -> Int32",
             "@_silgen_name(\"pthread_mutex_lock\") nonisolated fileprivate func \(p)MutexLock(_ lock: UnsafeMutableRawPointer) -> Int32",
             "@_silgen_name(\"pthread_mutex_unlock\") nonisolated fileprivate func \(p)MutexUnlock(_ lock: UnsafeMutableRawPointer) -> Int32",
             "nonisolated fileprivate struct \(p)Lock {",
@@ -275,7 +278,9 @@ public enum Instrumenter {
             // One generic function without overloads keeps type checking cheap. A switch whose answer is known
             // (different once, or a value that cannot be compared exactly) is skipped from then on
             "    static func observe<T>(_ value: T, _ id: Int, _ mutated: @autoclosure () -> T) -> T {",
-            "        if let o = infection, o.wants(id) { o.end(id, same: \(p)Same(value, mutated())) }",
+            // The first difference of a switch is also marked in the test trace (when the run asks for one), between the
+            // lines of the test that is running (`InfectionWitness`)
+            "        if let o = infection, o.wants(id), o.end(id, same: \(p)Same(value, mutated())) { trace?.mark(id) }",
             "        return value",
             "    }",
             "}",
@@ -324,15 +329,17 @@ public enum Instrumenter {
             "        if begun.insert(id).inserted { write(\"E \", id) }",
             "        return true",
             "    }",
-            // `I`: different once. `U`: a value that cannot be compared exactly (the switch is unknown). `S`: equal
-            "    func end(_ id: Int, same: Bool?) {",
+            // `I`: different once. `U`: a value that cannot be compared exactly (the switch is unknown). `S`: equal.
+            // True when this call wrote `I`
+            "    func end(_ id: Int, same: Bool?) -> Bool {",
             "        \(p)Acquire(lock)",
             "        defer { \(p)Release(lock) }",
             "        switch same {",
-            "        case false?: if done.insert(id).inserted { write(\"I \", id) }",
+            "        case false?: if done.insert(id).inserted { write(\"I \", id); return true }",
             "        case nil: if done.insert(id).inserted { write(\"U \", id) }",
             "        case true?: if equal.insert(id).inserted { write(\"S \", id) }",
             "        }",
+            "        return false",
             "    }",
             // Opened for each record and closed again (a few records per switch): no descriptor stays open in the
             // test process. The run creates the file; if it cannot be opened, nothing is recorded (unknown)
@@ -370,16 +377,34 @@ public enum Instrumenter {
             "    private var seen = Set<Int>()",
             "    private var descriptor: Int32 = -1",
             "    private var size: Int64 = -1",
+            // In the run that compares the mutated values, the trace holds the lines of the tests and the marks of the
+            // first differences (`I <ID> <pid>`), with no reach records; `P <pid>` marks where the helper of a file began to
+            // write to it (every mutated file has a helper of its own, so one process can write several)
+            "    private let observing: Bool",
             "    init?(path: String) {",
             "        guard !path.isEmpty, let file = \(p)Fopen(path, \"a\") else { return nil }",
             "        self.file = file",
             "        lock = \(p)Lock()",
+            // Only with the per-test trace: a build driven by hand with the record and the comparison keeps its records
+            "        observing = \(p)Getenv(\"\(names.infection)\") != nil && \(p)Getenv(\"\(names.testTrace)\") != nil",
             "        if \(p)Getenv(\"\(names.testTrace)\") != nil {",
             "            descriptor = \(p)Open(path, 2 | \(p)AppendFlag())",
             "            if descriptor >= 0 { _ = \(p)Dup2(descriptor, 2) }",
+            "            if descriptor >= 0, observing {",
+            "                let line = \"\\n\(testTraceMarker) P \" + String(\(p)Getpid()) + \"\\n\"",
+            "                _ = line.withCString { \(p)Write(descriptor, $0, line.utf8.count) }",
+            "            }",
             "        }",
             "    }",
+            "    func mark(_ id: Int) {",
+            "        guard descriptor >= 0 else { return }",
+            "        \(p)Acquire(lock)",
+            "        defer { \(p)Release(lock) }",
+            "        let line = \"\\n\(testTraceMarker) I \" + String(id) + \" \" + String(\(p)Getpid()) + \"\\n\"",
+            "        _ = line.withCString { \(p)Write(descriptor, $0, line.utf8.count) }",
+            "    }",
             "    func record(_ id: Int, active: Bool) {",
+            "        if observing { return }",
             "        \(p)Acquire(lock)",
             "        defer { \(p)Release(lock) }",
             "        if descriptor >= 0 {",

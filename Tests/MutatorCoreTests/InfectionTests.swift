@@ -605,6 +605,33 @@ import Testing
         #expect(results.map { $0["infection"] as? String } == ["notInfected", "infected", nil, nil])
     }
 
+    /// `infectedBy` is optional: present in the JSON and agent reports when known, absent otherwise, and a report
+    /// written before it existed still decodes.
+    @Test func theTestThatSawTheDifferenceIsAnOptionalField() throws {
+        var report = Self.survivors()
+        report.results[1].infectedBy = ["PriceTests/testAdultAt18"]
+        let gaps = AgentReport(report: report).scopes.flatMap(\.gaps)
+        #expect(gaps.map(\.infectedBy) == [nil, ["PriceTests/testAdultAt18"], nil])
+        let agentJSON = String(decoding: try JSONEncoder().encode(AgentReport(report: report)), as: UTF8.self)
+        #expect(agentJSON.components(separatedBy: "\"infectedBy\"").count == 2)
+        let withoutAgent = String(decoding: try JSONEncoder().encode(AgentReport(report: Self.survivors())), as: UTF8.self)
+        #expect(!withoutAgent.contains("infectedBy"))
+
+        let data = try JSONEncoder().encode(JSONReport(report: report))
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let results = try #require(json["results"] as? [[String: Any]])
+        #expect(results.map { $0["infectedBy"] as? [String] } == [nil, ["PriceTests/testAdultAt18"], nil, nil])
+        let without = String(decoding: try JSONEncoder().encode(JSONReport(report: Self.survivors())), as: UTF8.self)
+        #expect(!without.contains("infectedBy"))
+
+        // An earlier report, without the field
+        var old = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        old["results"] = results.map { $0.filter { $0.key != "infectedBy" } }
+        let decoded = try JSONDecoder().decode(RunReport.self, from: JSONSerialization.data(withJSONObject: old))
+        #expect(decoded.results.allSatisfy { $0.infectedBy == nil })
+        #expect(decoded.results.map(\.infection) == [.notInfected, .infected, nil, nil])
+    }
+
     @Test func withoutInfectionNothingChanges() {
         let report = ConfigJournalAndReportTests.report([(.survived, "App/Cart.swift")])
         #expect(!TextReport.render(report).contains("never had a different value"))

@@ -132,6 +132,7 @@ The gaps are in `scopes[]`, one entry per function:
 | `gaps[].line`, `column`, `mutator`, `original`, `replacement` | The change |
 | `gaps[].coveredBy` | With `--select-tests reach`: the tests that run this code |
 | `gaps[].infection` | On a `notDetected` gap, when known: `notInfected` (no test input changed the value: an input is missing) or `infected` (a test changed the value and nothing failed: an assertion is missing) |
+| `gaps[].infectedBy` | On an `infected` gap, when known: one test while which the value differed. Start there: it usually gives the input already; add the assertion on the result. Work that an earlier test left running (a timer, a queue) can make the next test named: check that the named test calls the code |
 | `obligations[<mutator>]` | What a test must tell apart to detect this kind of change |
 | `counts` | How many mutants had each result |
 | `results[]` | `key` and `status` of every mutant of the run |
@@ -146,7 +147,7 @@ Work function by function. Read the function, its comments and its existing test
 Otherwise:
 
 - `notReached`: add a test that executes the code. Do this first; the other gaps of the function then become `notDetected` or disappear.
-- `notDetected`: read `obligations[<mutator>]`. Add the input it describes, or make an existing assertion stricter. For `boundary`, use the boundary value itself as an input. When the gap has `infection`, it says which of the two: `notInfected` needs a new input (an assertion alone cannot help, the value never changed), `infected` needs an assertion on the result in a test that already runs the code. If the different value cannot change any result, the mutant is equivalent (step 7).
+- `notDetected`: read `obligations[<mutator>]`. Add the input it describes, or make an existing assertion stricter. For `boundary`, use the boundary value itself as an input. When the gap has `infection`, it says which of the two: `notInfected` needs a new input (an assertion alone cannot help, the value never changed), `infected` needs an assertion on the result in a test that already runs the code (`infectedBy`, when present, names one in which the value differed). If the different value cannot change any result, the mutant is equivalent (step 7).
 
 Write new tests in the same file and style as the existing ones. Tests you write must:
 

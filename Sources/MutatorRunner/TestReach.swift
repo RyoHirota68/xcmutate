@@ -52,7 +52,7 @@ public struct TestReach: Sendable, Equatable {
 
         for raw in text.split(whereSeparator: \.isNewline) {
             // XCTest prefixes lines it relays with a barrier token (and a zero-width space between repeats)
-            var line = Substring(raw.replacingOccurrences(of: "XCTestOutputBarrier", with: "").replacingOccurrences(of: "\u{200B}", with: ""))
+            var line = unbarred(raw)
             if let range = line.range(of: marker) {
                 guard let id = Int(line[range.upperBound...].trimmingCharacters(in: .whitespaces)) else { continue }
                 result.reached.insert(id)
@@ -70,28 +70,14 @@ public struct TestReach: Sendable, Equatable {
                 }
                 continue
             }
-            // XCTest: Test Case '-[Module.Class method]' started. / passed (0.001 seconds). / failed (…).
-            // On Linux: Test Case 'Class.method' started at … / passed (…).
-            var linuxCase: Substring?
-            if line.range(of: "Test Case '-[") == nil, let start = line.range(of: "Test Case '"),
-               let end = line.range(of: "' ", range: start.upperBound..<line.endIndex), !line[start.upperBound..<end.lowerBound].contains(" ") {
-                let name = line[start.upperBound..<end.lowerBound]
-                if let dot = name.lastIndex(of: ".") {
-                    linuxCase = "Test Case '-[\(name[..<dot]) \(name[name.index(after: dot)...])]' " + line[end.upperBound...]
-                }
-            }
-            if let converted = linuxCase { line = converted }
-            if let start = line.range(of: "Test Case '-["), let end = line.range(of: "]' ", range: start.upperBound..<line.endIndex) {
-                let parts = line[start.upperBound..<end.lowerBound].split(separator: " ", maxSplits: 1)
-                let state = line[end.upperBound...]
-                guard parts.count == 2 else { continue }
-                let type = parts[0].split(separator: ".").last.map(String.init) ?? String(parts[0])
+            if let parsed = xcTestLine(line) {
+                guard case let .boundary(type, test, state, _) = parsed else { continue }
                 if state.hasPrefix("started") {
                     result.outside.formUnion(leading)
                     leading = []
-                    xcTest = (type, String(parts[1]))
+                    xcTest = (type, test)
                 } else if state.hasPrefix("passed") || state.hasPrefix("failed") || state.hasPrefix("skipped") {
-                    if xcTest == nil, !sawBoundary { for id in leading { attribute(id, suite: type, test: String(parts[1])) } } else { result.outside.formUnion(leading) }
+                    if xcTest == nil, !sawBoundary { for id in leading { attribute(id, suite: type, test: test) } } else { result.outside.formUnion(leading) }
                     leading = []
                     xcTest = nil
                 }
@@ -105,8 +91,7 @@ public struct TestReach: Sendable, Equatable {
                 // --parallel` runs every XCTest test in one; Swift Testing follows in another) begins its record at its
                 // first switch again, after its first start lines: as at the start of the file, records directly
                 // followed by the end of a test belong to that test.
-                let outermost = ["Test Suite 'All tests' ", "Test Suite 'Selected tests' "].contains { line.contains($0) }
-                sawBoundary = !(outermost && (line.contains(" passed at ") || line.contains(" failed at ")))
+                sawBoundary = !endsOutermostSuite(line)
                 if !sawBoundary { xcTest = nil }
                 continue
             }
@@ -167,6 +152,205 @@ public struct TestReach: Sendable, Equatable {
         result.outside.formUnion(leading)
         // Tests whose suite never showed up (a test outside any suite): not attributable
         for entry in awaitingSuite { result.outside.formUnion(entry.ids) }
+        return result
+    }
+
+    /// A line of XCTest about one test, as the trace holds it (after `XCTestOutputBarrier` was taken out).
+    enum XCTestLine: Equatable {
+        /// `suite` is the class without its module, `state` what follows the name (`started.`, `passed (…)`, …), and
+        /// `atLineStart` whether nothing precedes `Test Case` on the line (no output of a test glued onto it).
+        case boundary(suite: String, test: String, state: Substring, atLineStart: Bool)
+        /// It has the shape of one, but its name is not `Class method`.
+        case malformed
+    }
+
+    /// XCTest: `Test Case '-[Module.Class method]' started.` / `passed (0.001 seconds).` / `failed (…).`
+    /// On Linux: `Test Case 'Class.method' started at …` / `passed (…)`. nil: not such a line.
+    static func xcTestLine(_ text: Substring) -> XCTestLine? {
+        var line = text
+        var atLineStart = false
+        var linuxCase: Substring?
+        if line.range(of: "Test Case '-[") == nil, let start = line.range(of: "Test Case '"),
+           let end = line.range(of: "' ", range: start.upperBound..<line.endIndex), !line[start.upperBound..<end.lowerBound].contains(" ") {
+            let name = line[start.upperBound..<end.lowerBound]
+            if let dot = name.lastIndex(of: ".") {
+                linuxCase = "Test Case '-[\(name[..<dot]) \(name[name.index(after: dot)...])]' " + line[end.upperBound...]
+                atLineStart = start.lowerBound == line.startIndex
+            }
+        }
+        if let converted = linuxCase { line = converted }
+        guard let start = line.range(of: "Test Case '-["), let end = line.range(of: "]' ", range: start.upperBound..<line.endIndex) else { return nil }
+        if linuxCase == nil { atLineStart = start.lowerBound == line.startIndex }
+        let parts = line[start.upperBound..<end.lowerBound].split(separator: " ", maxSplits: 1)
+        guard parts.count == 2 else { return .malformed }
+        let type = parts[0].split(separator: ".").last.map(String.init) ?? String(parts[0])
+        return .boundary(suite: type, test: String(parts[1]), state: line[end.upperBound...], atLineStart: atLineStart)
+    }
+
+    /// Whether a line of the trace is the end of the outermost suite, which ends the tests of a process.
+    static func endsOutermostSuite(_ line: Substring) -> Bool {
+        ["Test Suite 'All tests' ", "Test Suite 'Selected tests' "].contains { line.contains($0) }
+            && (line.contains(" passed at ") || line.contains(" failed at "))
+    }
+
+    /// The text of a line that XCTest relayed, without its barrier tokens.
+    static func unbarred(_ raw: Substring) -> Substring {
+        Substring(raw.replacingOccurrences(of: "XCTestOutputBarrier", with: "").replacingOccurrences(of: "\u{200B}", with: ""))
+    }
+}
+
+/// The test that was running when the mutated value of a switch first differed from the original one, read from
+/// the trace of the run that compares the values (`--record-infection` with `--select-tests reach`).
+///
+/// In that run the helper redirects the standard error of the test process into the trace from the first switch on,
+/// writes `__xcmutate P <pid>` there when it does (once for each mutated file, whose helper is its own), and `__xcmutate I <ID>` when a comparison of switch `ID` finds a
+/// different value for the first time (it compares no more after that), and `<pid>` after the ID. A mark belongs to a test only when it lies
+/// between that test's own start and end lines of XCTest, with nothing in between that could belong to another
+/// test. Everything else is left unattributed, never guessed:
+/// - a mark before the first start line that the trace holds (the start of the test that evaluated the first switch
+///   came before the redirect), between two tests, or after the last end;
+/// - a test whose end line is missing, or an end, start or suite line of another test inside it;
+/// - a line about a test that something else was printed onto, a garbled mark;
+/// - a test name that starts more than once in the trace (two modules with a class of the same name, repetitions);
+/// - a process whose Swift Testing run may have overlapped its XCTest tests: a line of Swift Testing before XCTest's
+///   outermost suite ended, or a first line of Swift Testing other than the start of its run (`Test run started.`,
+///   so that run began earlier). Under xcodebuild Swift Testing prints its lines into the same standard error and
+///   runs after XCTest's outermost suite; a run that starts after that line cannot overlap a test of XCTest;
+/// - a second process that began to write before the tests of the one before it ended (two processes in one file):
+///   that process and every later one, since the earlier one may still be writing (the end of XCTest's outermost
+///   suite, or of a Swift Testing run, ends a process's tests);
+/// - a mark written by another process than the one whose `P` line the test follows;
+/// - a switch marked more than once.
+public struct InfectionWitness: Sendable, Equatable {
+    /// Switch ID → the test (`Suite/test`, as `coveredBy` names it) during which its first difference was marked.
+    public var tests: [Int: String] = [:]
+    /// Switches whose first difference was marked but not attributed to a test.
+    public var unattributed: Set<Int> = []
+
+    public init(tests: [Int: String] = [:], unattributed: Set<Int> = []) {
+        self.tests = tests
+        self.unattributed = unattributed
+    }
+
+    public static func parse(_ text: String) -> InfectionWitness {
+        var result = InfectionWitness()
+        let marker = Instrumenter.testTraceMarker
+        struct Window { var name: String; var ids: [Int] = []; var tainted = false; var process: Int }
+        var current: Window?
+        var process = -1
+        var processes: [Int: Int] = [:]
+        var processOpen = false
+        /// Processes not attributed: one that was still open when another began to write
+        /// The first process that began while another one was open: it and the later ones are not attributed
+        var overlappingFrom: Int?
+        var bad: Set<Int> = []
+        var swiftTesting: Set<Int> = []
+        var swiftTestingRuns: Set<Int> = []
+        var starts: [String: Int] = [:]
+        var marks: [Int: Int] = [:]
+        var attributed: [(id: Int, name: String, process: Int)] = []
+
+        func drop() {
+            if let window = current { result.unattributed.formUnion(window.ids) }
+            current = nil
+        }
+
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = TestReach.unbarred(raw)
+            if line.contains(marker) {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix(marker + " P "), let number = Int(trimmed.dropFirst(marker.count + 3)), number > 0 {
+                    // The helper of another file of a process that began before: the same process, open or not
+                    if let earlier = processes[number] {
+                        if earlier != process {
+                            // A process that began before writes again while a later one runs: they may overlap
+                            drop()
+                            bad.formUnion([earlier, process])
+                            overlappingFrom = min(overlappingFrom ?? process, process)
+                            process = earlier
+                        }
+                        continue
+                    }
+                    drop()
+                    if processOpen {
+                        bad.insert(process)
+                        if overlappingFrom == nil { overlappingFrom = processes.count }
+                    }
+                    process = processes.count
+                    processes[number] = process
+                    processOpen = true
+                } else if trimmed.hasPrefix(marker + " I "),
+                          case let fields = trimmed.dropFirst(marker.count + 3).split(separator: " ", omittingEmptySubsequences: false),
+                          fields.count == 2, let id = Int(fields[0]), id >= 0, let writer = Int(fields[1]), writer > 0 {
+                    marks[id, default: 0] += 1
+                    if let window = current, processes[writer] == window.process {
+                        current?.ids.append(id)
+                    } else {
+                        // Outside a test, or written by another process than the test's
+                        current?.tainted = true
+                        result.unattributed.insert(id)
+                    }
+                } else {
+                    // A mark that other output was printed onto: the test running is no place to trust
+                    current?.tainted = true
+                }
+                continue
+            }
+            if let parsed = TestReach.xcTestLine(line) {
+                guard case let .boundary(suite, test, state, atLineStart) = parsed, atLineStart, process >= 0 else {
+                    drop()
+                    continue
+                }
+                let name = suite + "/" + test
+                if state.hasPrefix("started") {
+                    starts[name, default: 0] += 1
+                    drop()
+                    current = Window(name: name, process: process)
+                } else if state.hasPrefix("passed") || state.hasPrefix("failed") || state.hasPrefix("skipped") {
+                    if let window = current, window.name == name, !window.tainted {
+                        attributed += window.ids.map { ($0, name, window.process) }
+                        current = nil
+                    } else {
+                        drop()
+                    }
+                } else if current?.name != name {
+                    current?.tainted = true
+                }
+                continue
+            }
+            if line.contains("Test Suite '") {
+                drop()
+                if TestReach.endsOutermostSuite(line) { processOpen = false }
+                continue
+            }
+            // Swift Testing: "◇ Test f() started.", "✔ Suite S passed after …", "Test run with 3 tests …"
+            if let first = line.unicodeScalars.first, !first.isASCII {
+                let rest = line.drop { !$0.isASCII || $0 == " " }
+                if rest.hasPrefix("Test ") || rest.hasPrefix("Suite ") {
+                    if process >= 0, !swiftTestingRuns.contains(process) {
+                        if !processOpen, rest.hasPrefix("Test run started") {
+                            // Its tests run until the end of the run: another process that begins meanwhile overlaps
+                            swiftTestingRuns.insert(process)
+                            processOpen = true
+                            continue
+                        }
+                        swiftTesting.insert(process)
+                    }
+                    // The end of a Swift Testing run ends the tests of its process
+                    if rest.hasPrefix("Test run with ") { processOpen = false }
+                    drop()
+                }
+            }
+        }
+        drop()
+        for entry in attributed {
+            if entry.process >= (overlappingFrom ?? Int.max) || bad.contains(entry.process) || swiftTesting.contains(entry.process) || starts[entry.name] != 1 || marks[entry.id] != 1 {
+                result.unattributed.insert(entry.id)
+            } else {
+                result.tests[entry.id] = entry.name
+            }
+        }
+        result.unattributed.subtract(result.tests.keys)
         return result
     }
 }

@@ -1,0 +1,16 @@
+{
+  "comment": "Two tests run each threshold and only the one with the threshold itself gives the mutated value another value; neither checks it, so both mutants survive as infected. With --select-tests reach the run that compares the values names that test: for isSenior it runs second, between its own start and end lines, and must be named; for isAdult it runs first in the process, so its start line comes before the trace begins, and the report names it or no test (issue #321 asks for the right name or none; that a mark before the first start line is never attributed is checked by the unit tests of InfectionWitness, which do not depend on the order in which XCTest runs the classes). The other test of each pair must never be named.",
+  "statuses": {
+    "isAdult(_:)::boundary": "Survived",
+    "isSenior(_:)::boundary": "Survived"
+  },
+  "infection": {
+    "isAdult(_:)::boundary": "infected",
+    "isSenior(_:)::boundary": "infected"
+  },
+  "infectedBy": {
+    "isAdult(_:)::boundary": ["AdultTests/testAEighteenIsAccepted", null],
+    "isSenior(_:)::boundary": ["SeniorTests/testBSixtyFiveIsAccepted"]
+  },
+  "noWarnings": ["infectionCheckDropped", "stateLeak", "runnerError"]
+}

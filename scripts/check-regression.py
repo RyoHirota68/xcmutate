@@ -21,6 +21,11 @@ expected.json:
   "notInSharedProcess": [...]  with --shared-process: no mutant of these may have its verdict from a shared process
                (they must have been sent to a process of their own)
   "inSharedProcess": [...]  with --shared-process: every mutant of these must have its verdict from a shared process
+  "infection": {"<declaration>::<operator>": "infected" | "notInfected" | null}  every mutant of that key must have
+               that `infection` (null: none)
+  "infectedBy": {"<declaration>::<operator>": ["<Suite/test>" | null, ...]}  when present: every mutant of that key
+               must have `infectedBy` equal to [one of the names], or none where null is listed; a mutant of another
+               key must have none (so an empty object means that no mutant names a test)
   "exitStatus" is checked by the calling script.
 """
 import json
@@ -100,6 +105,18 @@ def main() -> int:
             for test in result.get("killedBy", []):
                 if " " in test or test.startswith('"'):
                     problems.append(f"{result['mutant']['key']}: killedBy holds a name that is not the identifier of a test: {test}")
+    for name, want in expected.get("infection", {}).items():
+        for result in found.get(name, []):
+            if result.get("infection") != want:
+                problems.append(f"{result['mutant']['key']}: infection {result.get('infection')}, expected {want}")
+    if "infectedBy" in expected:
+        allowed = expected["infectedBy"]
+        for name, results in found.items():
+            for result in results:
+                got = result.get("infectedBy")
+                choices = allowed.get(name, [None])
+                if not any((got is None) if choice is None else (got == [choice]) for choice in choices):
+                    problems.append(f"{result['mutant']['key']}: infectedBy {got}, expected one of {choices}")
     kinds = {warning["kind"] for warning in report.get("warnings", [])}
     for kind in expected.get("warnings", []):
         if kind not in kinds:
