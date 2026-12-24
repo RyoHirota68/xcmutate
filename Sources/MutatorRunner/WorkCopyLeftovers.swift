@@ -12,6 +12,8 @@ struct WorkCopyLeftovers: Sendable {
     let root: URL
     /// Paths relative to `root`, of files and directories (a link is listed itself, not followed).
     let known: Set<String>
+    /// Removes one path (a seam for the tests: a user who is root can remove what a test makes read-only).
+    var remove: @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
 
     static func snapshot(_ root: URL) -> WorkCopyLeftovers {
         WorkCopyLeftovers(root: root, known: Set(paths(under: root)))
@@ -46,7 +48,7 @@ struct WorkCopyLeftovers: Sendable {
         var failed: [String] = []
         for path in appeared() {
             do {
-                try FileManager.default.removeItem(at: root.appendingPathComponent(path))
+                try remove(root.appendingPathComponent(path))
                 removed.append(path)
             } catch {
                 failed.append(path)

@@ -209,6 +209,8 @@ final class MutantExecutor: @unchecked Sendable {
     /// Per worker: the mutant whose run did not pass, when that was the last run on the destination (cleared by the
     /// next run that passes, with or without a mutant). (Internal for the tests of `warnStateLeft`.)
     var justNotPassed: [Int: Mutant] = [:]
+    /// What the last removal of leftovers could not remove (one worker only).
+    private var notRemovable: Set<String> = []
     /// The mutants already named in a `possibleStateLeak` warning.
     private var namedAsPossibleLeak: Set<Int> = []
     /// Per worker: the suites of the tests that failed in the last run that did not pass.
@@ -1479,6 +1481,7 @@ final class MutantExecutor: @unchecked Sendable {
         let (removed, failed) = leftovers.removeAppeared()
         if !removed.isEmpty { cleanupProgress("removed what tests left in the work copy since the baseline: \(WorkCopyLeftovers.describe(removed))") }
         if !failed.isEmpty { cleanupProgress("could not remove what tests left in the work copy: \(WorkCopyLeftovers.describe(failed))") }
+        locked { notRemovable = Set(failed) }
         return removed
     }
 
@@ -1515,9 +1518,16 @@ final class MutantExecutor: @unchecked Sendable {
         if !removed.isEmpty {
             message += " Files that had appeared in the work copy since the baseline were removed before the next run: \(WorkCopyLeftovers.describe(removed))."
         } else if let left = leftoversStillThere(), !left.isEmpty {
-            // With one worker they were removed after the run that failed, and are there because that removal failed
-            let why = workers.count > 1 ? "\(workers.count) workers use the work copy" : "they could not be removed"
-            message += " Files that appeared in the work copy since the baseline: \(WorkCopyLeftovers.describe(left)) (not removed: \(why))."
+            // Only what was seen: with several workers nothing is removed; with one, a removal was tried after the run
+            // that failed, and a file is either one that it could not remove or one that appeared after it
+            if workers.count > 1 {
+                message += " Files that appeared in the work copy since the baseline: \(WorkCopyLeftovers.describe(left)) (not removed: \(workers.count) workers use the work copy)."
+            } else {
+                let failed = left.filter { notRemovable.contains($0) }
+                let later = left.filter { !notRemovable.contains($0) }
+                if !failed.isEmpty { message += " Files that appeared in the work copy since the baseline could not be removed: \(WorkCopyLeftovers.describe(failed))." }
+                if !later.isEmpty { message += " Files appeared in the work copy after the last removal and are there: \(WorkCopyLeftovers.describe(later))." }
+            }
         }
         message += " Log: \(result.log)"
         cleanupProgress("state left behind: " + message)

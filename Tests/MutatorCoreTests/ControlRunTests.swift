@@ -85,6 +85,8 @@ struct ControlRunTests {
         /// What each run of a mutant leaves in `leftoversRoot`, whatever its behaviour: a file, or (not removable) a
         /// directory with a file in it that the run makes read-only, so that the directory cannot be removed.
         var leavesInTheWorkCopy: [Int: (name: String, removable: Bool)] = [:]
+        /// Each run without mutants that passes writes this file into `leftoversRoot`.
+        var passingControlsLeave: String?
         /// The next run without mutants fails (A/one()).
         var failNextControl = false
         var leftoverForB = false
@@ -220,6 +222,9 @@ struct ControlRunTests {
             if leftoverForB, only == nil || only?.contains("T/B") == true {
                 leftoverForB = false
                 return (false, failedTest, "log", 0.1)
+            }
+            if let leftoversRoot, let passingControlsLeave {
+                FileManager.default.createFile(atPath: leftoversRoot.appendingPathComponent(passingControlsLeave).path, contents: Data())
             }
             return (true, [], "log", 0.1)
         }
@@ -607,17 +612,29 @@ struct ControlRunTests {
 
     /// Mutant 0 fails, leaves state that fails suite B once without mutants and leaves `left` in the work copy;
     /// mutant 1 passes. The run of mutant 0 is made twice: its first failure is followed by one of B by itself.
-    private func runLeavingState(_ left: (name: String, removable: Bool)?, recorder: CleanupRecorder, in directory: URL) throws -> MutantExecutor {
+    /// With `passingControlsLeave`, each run without mutants that passes writes that file into the work copy.
+    private func runLeavingState(_ left: (name: String, removable: Bool)?, passingControlsLeave: String? = nil, recorder: CleanupRecorder,
+                                 in directory: URL) throws -> MutantExecutor {
         let copy = directory.appendingPathComponent("copy")
         try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
         let project = Project()
         project.leftoversRoot = copy
+        project.passingControlsLeave = passingControlsLeave
         project.suites = [0: "B", 1: "B"]
         project.behaviours = [0: .failsAndLeavesStateForB]
         if let left { project.leavesInTheWorkCopy = [0: left] }
         // A directory made read-only must be writable again before the temporary directory can be removed
         defer { if let left, !left.removable { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: copy.appendingPathComponent(left.name).path) } }
-        let executor = try run(project, mutants: 2, leftovers: WorkCopyLeftovers.snapshot(copy), progress: recorder.sink, in: directory)
+        var leftovers = WorkCopyLeftovers.snapshot(copy)
+        // A user who is root removes the read-only directory anyway (as in the Linux container of CI): there the
+        // removal of it fails as the permissions make it fail for anyone else
+        if let left, !left.removable, getuid() == 0 {
+            leftovers.remove = { url in
+                if url.lastPathComponent == left.name { throw CocoaError(.fileWriteNoPermission) }
+                try FileManager.default.removeItem(at: url)
+            }
+        }
+        let executor = try run(project, mutants: 2, leftovers: leftovers, progress: recorder.sink, in: directory)
         #expect((0..<2).map { executor.results[$0]?.status } == [.killed, .survived])
         #expect(project.log == ["m0", "c:T/B", "c:T/B", "m0", "c:T/B", "c", "m1"])
         return executor
@@ -658,7 +675,21 @@ struct ControlRunTests {
             #expect(recorder.count(Self.removedLine) == 0)
             #expect(recorder.count(Self.stateLine) == 1 && recorder.count(Self.againLine) == 1)
             let message = executor.warnings.first { $0.kind == "stateLeak" }?.message ?? ""
-            #expect(message.contains("Files that appeared in the work copy since the baseline: m0.d (not removed: they could not be removed)."), "\(message)")
+            #expect(message.contains("Files that appeared in the work copy since the baseline could not be removed: m0.d."), "\(message)")
+            #expect(!message.contains("after the last removal"), "\(message)")
+        }
+    }
+
+    /// A file that a run without mutants wrote after the removal (the run that passed): the warning says that it
+    /// appeared after the last removal, not that it could not be removed.
+    @Test func whatAppearedAfterTheRemovalIsNotSaidToBeUnremovable() throws {
+        try withTemporaryDirectory { directory in
+            let recorder = CleanupRecorder()
+            let executor = try runLeavingState(nil, passingControlsLeave: "cache.db", recorder: recorder, in: directory)
+            let message = executor.warnings.first { $0.kind == "stateLeak" }?.message ?? ""
+            #expect(message.contains("Files appeared in the work copy after the last removal and are there: cache.db."), "\(message)")
+            #expect(!message.contains("could not be removed"), "\(message)")
+            #expect(recorder.count(Self.notRemovedLine) == 0, "\(recorder.messages)")
         }
     }
 
