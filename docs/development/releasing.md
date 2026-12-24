@@ -110,7 +110,9 @@ calls.
    <files>`, continued with `SELF_MUTATION_OUT=… scripts/self-mutation.sh --resume`. That script ends with 0 whatever
    survives; judge each part as the check does with `scripts/run-checks.py --judge-self-mutation
    .build/self-mutation-<part>`, which fails on a Survived, on an exit code other than 0, and on a part that is not
-   complete; a part whose files changed no line with a mutant since the tag has nothing to judge and passes. If one fails, stop the release: the check's
+   complete; a part whose files changed no line with a mutant since the tag has nothing to judge and passes. On a Mac that others share, each part runs inside its own slot of
+   `scripts/heavy-slot.py` taken with `--class background`, which leaves the last slot to pull requests
+   ([CONTRIBUTING.md](../../CONTRIBUTING.md#what-to-run-for-which-change) has the command). If one fails, stop the release: the check's
    log and the reports in the run's artifact say what differed, and `git log --oneline v<previous version>..<the
    commit>` lists the pull requests to look among (those that changed the files the check is about first). Merge the
    fix and run this step again, with the regressions.
