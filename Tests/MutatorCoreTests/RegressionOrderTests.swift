@@ -137,7 +137,7 @@ import Testing
 
     /// Controlled faults: a failure of the last fixture only, outside the first group, keeps the run red and is listed;
     /// a failure in the first group does not stop the runs after it. The replay finds both complete and counts the miss.
-    @Test func aFailureOutsideTheFirstGroupIsListedAndRed() throws {
+    @Test func aFailureOutsideTheFirstGroupIsListedAndRed() async throws {
         let directory = Scratch.unique("regression-order")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -146,15 +146,20 @@ import Testing
         let late = directory.appendingPathComponent("late")
         try FileManager.default.createDirectory(at: late, withIntermediateDirectories: true)
         let lastRun = try #require(all.last)
-        let onlyLate = try Self.runAll(first: "SharedState StateLeak", failing: ["\(lastRun[0]) (\(lastRun[1]))"], in: late)
+        let early = directory.appendingPathComponent("early")
+        try FileManager.default.createDirectory(at: early, withIntermediateDirectories: true)
+        // The two runs of the script do not depend on each other (each has its stand-ins, its output and its scratch
+        // folder): side by side
+        let runs = try await concurrently([(failing: "\(lastRun[0]) (\(lastRun[1]))", in: late), (failing: "SharedState (workers)", in: early)],
+                                          width: 2) { run in
+            Result { try Self.runAll(first: "SharedState StateLeak", failing: [run.failing], in: run.in) }
+        }.map { try $0.get() }
+        let (onlyLate, inFirst) = (runs[0], runs[1])
         #expect(onlyLate.status == 1, "\(onlyLate.output)")
         #expect(onlyLate.output.contains("failures outside the first group (SharedState StateLeak):\n  \(lastRun[0]) (\(lastRun[1]))"),
                 "\(onlyLate.output)")
         #expect(onlyLate.output.contains("1 regression check(s) failed"), "\(onlyLate.output)")
 
-        let early = directory.appendingPathComponent("early")
-        try FileManager.default.createDirectory(at: early, withIntermediateDirectories: true)
-        let inFirst = try Self.runAll(first: "SharedState StateLeak", failing: ["SharedState (workers)"], in: early)
         #expect(inFirst.status == 1, "\(inFirst.output)")
         #expect(inFirst.output.contains("first failure: after"), "\(inFirst.output)")
         #expect(!inFirst.output.contains("failures outside the first group"), "\(inFirst.output)")

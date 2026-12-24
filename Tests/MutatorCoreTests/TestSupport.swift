@@ -153,6 +153,36 @@ func withTemporaryDirectory<T>(_ prefix: String = "xcmutate-tests", _ body: (URL
     return try body(directory)
 }
 
+/// Runs `body` with a new temporary directory and removes it afterwards, for a test that awaits.
+func withTemporaryDirectory<T>(_ prefix: String = "xcmutate-tests", _ body: (URL) async throws -> T) async throws -> T {
+    let directory = Scratch.unique(prefix)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    return try await body(directory)
+}
+
+/// Runs `body` on every element of `items`, `width` at a time (`ExecutionOracleTests.compileWidth` unless given), each
+/// on a thread of its own, and returns the results in the order of `items`, whatever order they finished in. For tests
+/// that compile or run programs that do not depend on each other: `body` starts processes and waits for them, which
+/// blocks its thread (on a thread of the cooperative pool, which the other suites run on, it would hold that thread
+/// from them). `body` records no issue: it returns what it saw, and the test checks that afterwards, in its own task.
+func concurrently<Item: Sendable, Result: Sendable>(_ items: [Item], width: Int = ExecutionOracleTests.compileWidth,
+                                                    _ body: @escaping @Sendable (Item) -> Result) async -> [Result] {
+    await withTaskGroup(of: (Int, Result).self) { group in
+        var results: [Int: Result] = [:]
+        for (index, item) in items.enumerated() {
+            if index >= max(1, width), let (done, result) = await group.next() { results[done] = result }
+            group.addTask {
+                await withCheckedContinuation { continuation in
+                    Thread { continuation.resume(returning: (index, body(item))) }.start()
+                }
+            }
+        }
+        for await (done, result) in group { results[done] = result }
+        return items.indices.map { results[$0]! }
+    }
+}
+
 /// Writes a script that a test runs as a program (a fake `gh`, `xcrun` or tool), executable, through a descriptor with
 /// `O_CLOEXEC`. Foundation's writes leave the descriptor inheritable: on Linux, a process that another test starts
 /// while the file is open keeps it open for writing for as long as it runs, and running the script then fails with

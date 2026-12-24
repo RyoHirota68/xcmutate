@@ -81,7 +81,7 @@ struct InlinableBodiesTests {
     /// prints against a library with that one change written into the source.
     @Test("In another module, a mutant of an @inlinable body acts as the same change written into the source",
           .enabled(if: swiftcAvailable))
-    func clientsSeeTheMutant() throws {
+    func clientsSeeTheMutant() async throws {
         let client = """
         import Ranges
         let window = Window(lower: 2, upper: 6)
@@ -91,35 +91,45 @@ struct InlinableBodiesTests {
         """
         let result = process(options: GeneratorOptions(operators: [.boundary, .ternarySwap, .logicalConnector]), Self.library)
         try #require(result.mutants.contains { $0.inlinable == true })
-        try withTemporaryDirectory("xcmutate-inlinable") { dir in
-            func build(_ library: String, _ name: String) throws -> String {
+        try await withTemporaryDirectory("xcmutate-inlinable") { dir in
+            /// Builds `library` and the client against it in the folder `name`: the client's path, or why there is none.
+            @Sendable func build(_ library: String, _ name: String) -> Result<String, BuildFailure> {
                 let folder = dir.appendingPathComponent(name)
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let libraryFile = folder.appendingPathComponent("Ranges.swift")
-                try library.write(to: libraryFile, atomically: true, encoding: .utf8)
-                let compiled = try #require(runSwiftc([
+                let clientFile = folder.appendingPathComponent("main.swift")
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try library.write(to: libraryFile, atomically: true, encoding: .utf8)
+                    try client.write(to: clientFile, atomically: true, encoding: .utf8)
+                } catch { return .failure(BuildFailure("\(name): \(error)")) }
+                guard let compiled = runSwiftc([
                     "-O", "-swift-version", "6", "-parse-as-library", "-emit-library", "-emit-module", "-module-name", "Ranges",
                     "-emit-module-path", folder.appendingPathComponent("Ranges.swiftmodule").path,
                     "-o", folder.appendingPathComponent(sharedLibraryFileName("Ranges")).path, libraryFile.path,
-                ]))
-                try #require(compiled.status == 0, "\(compiled.output)")
-                let clientFile = folder.appendingPathComponent("main.swift")
-                try client.write(to: clientFile, atomically: true, encoding: .utf8)
+                ]) else { return .failure(BuildFailure("\(name): swiftc could not be started")) }
+                guard compiled.status == 0 else { return .failure(BuildFailure("\(name): \(compiled.output)")) }
                 let executable = folder.appendingPathComponent("client").path
-                let linked = try #require(runSwiftc([
+                guard let linked = runSwiftc([
                     "-O", "-swift-version", "6", "-I", folder.path, "-L", folder.path, "-lRanges",
                     "-Xlinker", "-rpath", "-Xlinker", folder.path, "-o", executable, clientFile.path,
-                ]))
-                try #require(linked.status == 0, "\(linked.output)")
-                return executable
+                ]) else { return .failure(BuildFailure("\(name): swiftc could not be started")) }
+                guard linked.status == 0 else { return .failure(BuildFailure("\(name): \(linked.output)")) }
+                return .success(executable)
             }
-            let instrumented = try build(result.instrumented, "instrumented")
-            let original = try #require(runProcess(try build(Self.library, "original"), [])).output
+            let instrumented = try build(result.instrumented, "instrumented").get()
+            let original = try #require(runProcess(try build(Self.library, "original").get(), [])).output
             #expect(try #require(runProcess(instrumented, [])).output == original)
+            // Each mutant's library with the change written in is built and run on its own (`mutant-<ID>`), several at
+            // a time; the outputs are checked below in the mutants' order
+            let written = result.mutants.map { (id: $0.id, source: applySingle(Self.library, $0)) }
+            let outcomes = await concurrently(written) { mutant in
+                (direct: build(mutant.source, "mutant-\(mutant.id)").map { runProcess($0, [])?.output },
+                 viaSwitch: runProcess(instrumented, [], environment: [Instrumenter.environmentVariable: String(mutant.id)])?.output)
+            }
             var changed = 0
-            for mutant in result.mutants {
-                let direct = try #require(runProcess(try build(applySingle(Self.library, mutant), "mutant-\(mutant.id)"), [])).output
-                let viaSwitch = try #require(runProcess(instrumented, [], environment: [Instrumenter.environmentVariable: String(mutant.id)])).output
+            for (mutant, outcome) in zip(result.mutants, outcomes) {
+                let direct = try #require(try outcome.direct.get(), "mutant \(mutant.id): its client could not be started")
+                let viaSwitch = try #require(outcome.viaSwitch, "mutant \(mutant.id): the instrumented client could not be started")
                 #expect(viaSwitch == direct, "mutant \(mutant.id) (\(mutant.operator.rawValue) on line \(mutant.start.line))")
                 if direct != original { changed += 1 }
             }
@@ -127,4 +137,10 @@ struct InlinableBodiesTests {
             #expect(changed * 4 >= result.mutants.count * 3)
         }
     }
+}
+
+/// Why a program could not be built, as the error of a `Result`.
+struct BuildFailure: Error, CustomStringConvertible, Sendable {
+    let description: String
+    init(_ description: String) { self.description = description }
 }

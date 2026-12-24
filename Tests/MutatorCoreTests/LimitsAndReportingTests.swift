@@ -6,6 +6,17 @@ import Testing
 /// What a run in CI needs. Annotations for GitHub, a limit on the number of mutants, a limit on the time.
 @Suite("Annotations, --max-mutants, --time-limit, limits inside a run, reports")
 struct LimitsAndReportingTests {
+    /// Runs each script with `/bin/sh -c` under its watch, all at the same time, each with a log of its own in
+    /// `directory`, and returns the outcomes in the order of `runs`. The processes do not depend on each other, and
+    /// what a test checks is how each one is watched; one after the other, their sleeps added up to seconds per test.
+    static func sideBySide(_ runs: [(script: String, watch: LogWatch?)], in directory: URL) async throws -> [ProcessOutcome] {
+        let numbered = runs.enumerated().map { (log: directory.appendingPathComponent("out-\($0.offset).log").path, script: $0.element.script,
+                                                watch: $0.element.watch) }
+        return try await concurrently(numbered, width: numbered.count) { run in
+            Result { try Subprocess.run(["/bin/sh", "-c", run.script], logPath: run.log, timeout: 60, stop: .immediate, watch: run.watch) }
+        }.map { try $0.get() }
+    }
+
     @Test func gapHintsRespectSkippedTests() {
         var report = Self.report([(.survived, "A.swift", 1, .logicalConnector), (.notReached, "A.swift", 2, .boundary),
                                   (.killed, "A.swift", 3, .minMax)])
@@ -225,7 +236,7 @@ struct LimitsAndReportingTests {
     /// lines of its tests into the trace file, not into the log of xcodebuild: no limit inside a run was in use on
     /// the app. The trace file is watched too; if neither shows the tests, the times come from the result bundle;
     /// and a crash is stopped at without any of them.
-    @Test func theLimitsDoNotDependOnTheBaselineLogShowingItsTests() throws {
+    @Test func theLimitsDoNotDependOnTheBaselineLogShowingItsTests() async throws {
         // From the result bundle: 45 s of baseline, 20 s of them in tests (the longest suite 19.5 s)
         let fromResults = TimeoutPolicy.make(baselineSeconds: 45, suiteSeconds: ["T/A": 0.5, "T/B": 19.5], factor: 3, constant: 30)
         #expect(fromResults.startupSeconds == 25)
@@ -233,25 +244,27 @@ struct LimitsAndReportingTests {
         #expect(fromResults.limitsNotInUse == nil)
         #expect(fromResults.watch(for: nil)?.startupLimit == 105)
 
-        try withTemporaryDirectory { directory in
-            let log = directory.appendingPathComponent("out.log").path
+        try await withTemporaryDirectory { directory in
+            // The lines of the tests go to another file, as they do in the baseline (one for each run: they run side by side)
+            let unseenTrace = directory.appendingPathComponent("unseen.trace").path
             let trace = directory.appendingPathComponent("baseline.trace").path
-            // The lines of the tests go to another file, as they do in the baseline
-            let script = "echo launching; sleep 1; echo \"Test Case '-[AppTests.FormTests testSave]' started.\" >> '\(trace)'; sleep 2; echo \"Test Case '-[AppTests.FormTests testSave]' passed (2.000 seconds).\" >> '\(trace)'; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\" >> '\(trace)'; sleep 1"
-            let unseen = try Subprocess.run(["/bin/sh", "-c", script], logPath: log, timeout: 60, stop: .immediate, watch: LogWatch(stallLimit: .infinity))
+            func script(_ trace: String) -> String {
+                "echo launching; sleep 1; echo \"Test Case '-[AppTests.FormTests testSave]' started.\" >> '\(trace)'; sleep 2; echo \"Test Case '-[AppTests.FormTests testSave]' passed (2.000 seconds).\" >> '\(trace)'; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\" >> '\(trace)'; sleep 1"
+            }
+            // No time from the baseline at all: the first restart still stops the run
+            let crash = "echo \"Test Case '-[AppTests.FormTests testSave]' started.\"; sleep 1; echo \"Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.\"; sleep 30"
+            let outcomes = try await Self.sideBySide([
+                (script(unseenTrace), LogWatch(stallLimit: .infinity)),
+                (script(trace), LogWatch(stallLimit: .infinity, alsoWatch: [trace])),
+                (crash, TimeoutPolicy.make(baselineSeconds: 45, suiteSeconds: nil, factor: 3, constant: 30).watch(for: nil)),
+            ], in: directory)
+            let (unseen, seen, crashed) = (outcomes[0], outcomes[1], outcomes[2])
             #expect(unseen.firstMarkerAfter == nil)
-            try? FileManager.default.removeItem(atPath: trace)
-            let seen = try Subprocess.run(["/bin/sh", "-c", script], logPath: log, timeout: 60, stop: .immediate,
-                                          watch: LogWatch(stallLimit: .infinity, alsoWatch: [trace]))
             #expect((seen.firstMarkerAfter ?? 0) >= 0.9)
             #expect((seen.firstMarkerAfter ?? 99) < 3)
             #expect((seen.longestQuiet ?? 0) >= 1.5)
             #expect(TimeoutPolicy.longestTest(inLog: try String(contentsOfFile: trace, encoding: .utf8)) == 2)
 
-            // No time from the baseline at all: the first restart still stops the run
-            let crash = "echo \"Test Case '-[AppTests.FormTests testSave]' started.\"; sleep 1; echo \"Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.\"; sleep 30"
-            let crashed = try Subprocess.run(["/bin/sh", "-c", crash], logPath: log, timeout: 60, stop: .immediate,
-                                             watch: TimeoutPolicy.make(baselineSeconds: 45, suiteSeconds: nil, factor: 3, constant: 30).watch(for: nil))
             #expect(crashed.watchLimit == "crash")
             #expect(crashed.crashedIn == "FormTests/testSave()")
             #expect(crashed.duration < 10)
@@ -797,25 +810,24 @@ struct LimitsAndReportingTests {
 
     /// The two limits, on real processes: one that never writes the line of a test that starts, one that writes it
     /// and goes on for too long, and one that ends in time.
-    @Test func theLimitsStopAProcessThatDoesNotStartOrDoesNotEnd() throws {
-        try withTemporaryDirectory { directory in
-            let log = directory.appendingPathComponent("out.log").path
-            let silent = try Subprocess.run(["/bin/sh", "-c", "echo launching; sleep 30"], logPath: log, timeout: 60, stop: .immediate,
-                                            watch: LogWatch(startupLimit: 1, afterStart: 60))
+    @Test func theLimitsStopAProcessThatDoesNotStartOrDoesNotEnd() async throws {
+        try await withTemporaryDirectory { directory in
+            let outcomes = try await Self.sideBySide([
+                ("echo launching; sleep 30", LogWatch(startupLimit: 1, afterStart: 60)),
+                ("echo \"Test Suite 'All tests' started\"; sleep 30", LogWatch(startupLimit: 20, afterStart: 1)),
+                ("sleep 1; echo \"\u{25C7} Test run started.\"; sleep 1", LogWatch(startupLimit: 20, afterStart: 20)),
+            ], in: directory)
+            let (silent, endless, fine) = (outcomes[0], outcomes[1], outcomes[2])
             #expect(silent.timedOut)
             #expect(silent.watchLimit == "startup")
             #expect(silent.firstMarkerAfter == nil)
             #expect(silent.duration < 10)
 
-            let endless = try Subprocess.run(["/bin/sh", "-c", "echo \"Test Suite 'All tests' started\"; sleep 30"], logPath: log, timeout: 60, stop: .immediate,
-                                             watch: LogWatch(startupLimit: 20, afterStart: 1))
             #expect(endless.timedOut)
             #expect(endless.watchLimit == "afterStart")
             #expect((endless.firstMarkerAfter ?? 99) < 5)
             #expect(endless.duration < 10)
 
-            let fine = try Subprocess.run(["/bin/sh", "-c", "sleep 1; echo \"\u{25C7} Test run started.\"; sleep 1"], logPath: log, timeout: 60, stop: .immediate,
-                                          watch: LogWatch(startupLimit: 20, afterStart: 20))
             #expect(!fine.timedOut)
             #expect(fine.watchLimit == nil)
             #expect((fine.firstMarkerAfter ?? 0) >= 0.9)
@@ -826,29 +838,28 @@ struct LimitsAndReportingTests {
     /// is left, and a test that waits forever was waited for as long as all tests may take. The run is stopped at
     /// the first restart (a Crash, with the test that had started last), and when one test does not end within the
     /// time that a single test may take (repeated once before it is a Timeout).
-    @Test func aRunIsStoppedAtTheFirstCrashAndWhenOneTestDoesNotEnd() throws {
-        try withTemporaryDirectory { directory in
-            let log = directory.appendingPathComponent("out.log").path
+    @Test func aRunIsStoppedAtTheFirstCrashAndWhenOneTestDoesNotEnd() async throws {
+        try await withTemporaryDirectory { directory in
             let crash = "echo \"Test Case '-[AppTests.FormTests testSave]' started.\"; sleep 1; echo \"Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.\"; sleep 30"
-            let crashed = try Subprocess.run(["/bin/sh", "-c", crash], logPath: log, timeout: 60, stop: .immediate,
-                                             watch: LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 30, stopAtCrash: true))
+            let outcomes = try await Self.sideBySide([
+                (crash, LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 30, stopAtCrash: true)),
+                // Without the option the restart is waited through
+                (crash.replacingOccurrences(of: "sleep 30", with: "sleep 1"), LogWatch(startupLimit: 20, afterStart: 40)),
+                ("echo \"\u{25C7} Test load() started.\"; sleep 1; echo \"\u{2714} Test load() passed after 1 seconds.\"; echo \"\u{25C7} Test wait() started.\"; sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 2)),
+                // Tests that go on starting and ending are not stuck, however long the run is
+                ("for i in 1 2 3 4; do echo \"Test Case '-[T t$i]' started.\"; sleep 1; done", LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 2.5)),
+            ], in: directory)
+            let (crashed, waited, stuck, busy) = (outcomes[0], outcomes[1], outcomes[2], outcomes[3])
             #expect(crashed.watchLimit == "crash")
             #expect(crashed.crashedIn == "FormTests/testSave()")
             #expect(crashed.runningAtStop == ["FormTests/testSave()"])
             #expect(crashed.duration < 10)
-            // Without the option the restart is waited through
-            let waited = try Subprocess.run(["/bin/sh", "-c", crash.replacingOccurrences(of: "sleep 30", with: "sleep 1")], logPath: log, timeout: 60, stop: .immediate,
-                                            watch: LogWatch(startupLimit: 20, afterStart: 40))
             #expect(waited.watchLimit == nil)
 
-            let stuck = try Subprocess.run(["/bin/sh", "-c", "echo \"\u{25C7} Test load() started.\"; sleep 1; echo \"\u{2714} Test load() passed after 1 seconds.\"; echo \"\u{25C7} Test wait() started.\"; sleep 30"],
-                                           logPath: log, timeout: 60, stop: .immediate, watch: LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 2))
             #expect(stuck.watchLimit == "stall")
             #expect(stuck.crashedIn == "wait()")
             #expect(stuck.duration > 2.5 && stuck.duration < 10)
-            // Tests that go on starting and ending are not stuck, however long the run is
-            let busy = try Subprocess.run(["/bin/sh", "-c", "for i in 1 2 3 4; do echo \"Test Case '-[T t$i]' started.\"; sleep 1; done"], logPath: log, timeout: 60, stop: .immediate,
-                                          watch: LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 2.5))
             #expect(busy.watchLimit == nil)
             #expect((busy.longestQuiet ?? 0) > 0.5 && (busy.longestQuiet ?? 9) < 2.5)
         }
@@ -896,18 +907,20 @@ struct LimitsAndReportingTests {
 
     /// [second round, 4] The limit for one test ends where the tests end: what xcodebuild does after the last test
     /// (collecting results, the host going down) is not a test that is stuck, however long it takes.
-    @Test func theLimitForOneTestDoesNotApplyAfterTheTestsHaveEnded() throws {
-        try withTemporaryDirectory { directory in
-            let log = directory.appendingPathComponent("out.log").path
+    @Test func theLimitForOneTestDoesNotApplyAfterTheTestsHaveEnded() async throws {
+        try await withTemporaryDirectory { directory in
             let script = "echo \"Test Case '-[T t]' started.\"; echo \"Test Case '-[T t]' passed (0.001 seconds).\"; echo \"Test Suite 'All tests' passed at 2026\"; sleep 4"
-            let slowEnd = try Subprocess.run(["/bin/sh", "-c", script], logPath: log, timeout: 60, stop: .immediate, watch: LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 1.5))
+            // Swift Testing's run after XCTest's suites: tests are running again, and one that is stuck is found
+            let second = script.replacingOccurrences(of: "sleep 4", with: "echo \"\u{25C7} Test wait() started.\"; sleep 30")
+            let outcomes = try await Self.sideBySide([
+                (script, LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 1.5)),
+                (second, LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 1.5)),
+            ], in: directory)
+            let (slowEnd, stuck) = (outcomes[0], outcomes[1])
             #expect(!slowEnd.timedOut)
             #expect(slowEnd.watchLimit == nil)
             // … and the time after the end is not what the baseline takes for "the longest time without a line of a test"
             #expect((slowEnd.longestQuiet ?? 9) < 1.5)
-            // Swift Testing's run after XCTest's suites: tests are running again, and one that is stuck is found
-            let second = script.replacingOccurrences(of: "sleep 4", with: "echo \"\u{25C7} Test wait() started.\"; sleep 30")
-            let stuck = try Subprocess.run(["/bin/sh", "-c", second], logPath: log, timeout: 60, stop: .immediate, watch: LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 1.5))
             #expect(stuck.watchLimit == "stall")
             #expect(stuck.runningAtStop == ["wait()"])
         }
