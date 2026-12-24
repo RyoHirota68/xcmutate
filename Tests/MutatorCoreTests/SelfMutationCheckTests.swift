@@ -77,8 +77,7 @@ func repositoryIsAGitWorkTree() -> Bool {
         let fake = out.appendingPathComponent("fake-xcmutate")
         if !FileManager.default.fileExists(atPath: fake.path) {
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-            try fakeTool.write(to: fake, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+            try writeExecutable(fakeTool, to: fake)
         }
         let calls = out.appendingPathComponent("calls.jsonl")
         try? FileManager.default.removeItem(at: calls)
@@ -183,8 +182,7 @@ func repositoryIsAGitWorkTree() -> Bool {
     func aRunWithoutMutants(arguments: [String], checkBase: String, expected: Int32) throws {
         try withTemporaryDirectory { out in
             let fake = out.appendingPathComponent("fake-xcmutate")
-            try Self.fakeTool.write(to: fake, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+            try writeExecutable(Self.fakeTool, to: fake)
             let report = out.appendingPathComponent("fake-report.json")
             try Self.write(try Self.report([]), to: report)
             _ = try #require(runProcess("/bin/bash", [Self.script] + arguments, environment: Self.clean.merging([
@@ -204,8 +202,7 @@ func repositoryIsAGitWorkTree() -> Bool {
     @Test func aSignalWaitsForTheToolAndIsRecorded() throws {
         try withTemporaryDirectory { out in
             let fake = out.appendingPathComponent("fake-xcmutate")
-            try Self.fakeTool.write(to: fake, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+            try writeExecutable(Self.fakeTool, to: fake)
             let report = out.appendingPathComponent("fake-report.json")
             try Self.write(try Self.report(["Killed"], ["interrupted": true, "pendingKeys": ["k"]]), to: report)
             let calls = out.appendingPathComponent("calls.jsonl")
@@ -310,8 +307,7 @@ func repositoryIsAGitWorkTree() -> Bool {
     static func check(_ out: URL, report: [String: Any]) throws -> String {
         let fake = out.appendingPathComponent("fake-xcmutate")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        try fakeTool.write(to: fake, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        try writeExecutable(fakeTool, to: fake)
         let reportPath = out.appendingPathComponent("fake-report.json")
         try write(report, to: reportPath)
         let code = """
@@ -459,8 +455,7 @@ func repositoryIsAGitWorkTree() -> Bool {
         try withTemporaryDirectory { out in
             let fake = out.appendingPathComponent("fake-xcmutate")
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-            try Self.fakeTool.write(to: fake, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+            try writeExecutable(Self.fakeTool, to: fake)
             let report = out.appendingPathComponent("fake-report.json")
             try Self.write(try Self.report(statuses), to: report)
             var environment = Self.clean.merging(["XCMUTATE_BIN": fake.path, "SELF_MUTATION_OUT": out.path, "FAKE_STATUS": "\(exit)",

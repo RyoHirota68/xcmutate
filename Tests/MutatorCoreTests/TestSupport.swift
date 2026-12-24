@@ -153,6 +153,26 @@ func withTemporaryDirectory<T>(_ prefix: String = "xcmutate-tests", _ body: (URL
     return try body(directory)
 }
 
+/// Writes a script that a test runs as a program (a fake `gh`, `xcrun` or tool), executable, through a descriptor with
+/// `O_CLOEXEC`. Foundation's writes leave the descriptor inheritable: on Linux, a process that another test starts
+/// while the file is open keeps it open for writing for as long as it runs, and running the script then fails with
+/// ETXTBSY ("Text file busy").
+func writeExecutable(_ text: String, to url: URL) throws {
+    let descriptor = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o755)
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    defer { close(descriptor) }
+    var rest = Array(text.utf8)[...]
+    while !rest.isEmpty {
+        let written = rest.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
+        if written < 0 {
+            if errno == EINTR { continue }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        rest = rest.dropFirst(written)
+    }
+    guard fchmod(descriptor, 0o755) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+}
+
 /// Compiles `source` with `swiftc` (really compiles: errors that only appear after type checking, such as a
 /// missing return, are found). Returns the compiler's exit status and output, and the path of the executable.
 func compileSwift(_ source: String, in directory: URL, name: String, arguments: [String] = ["-swift-version", "6"]) throws -> (status: Int32, output: String, executable: String) {

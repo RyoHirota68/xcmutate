@@ -105,8 +105,7 @@ import Testing
                      options: [String] = []) throws -> Result {
         try withTemporaryDirectory { directory in
             let gh = directory.appendingPathComponent("gh")
-            try fakeGH.write(to: gh, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
+            try writeExecutable(fakeGH, to: gh)
             var state: [String: Any] = ["repo": "owner/repo", "responses": responses]
             if let heads { state["heads"] = heads }
             let statePath = directory.appendingPathComponent("state.json")

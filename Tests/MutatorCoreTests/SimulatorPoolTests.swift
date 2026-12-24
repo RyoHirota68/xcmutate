@@ -66,12 +66,9 @@ import Testing
             self.directory = directory
             let bin = directory.appendingPathComponent("bin")
             try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-            try SimulatorPoolTests.fakeXcrun.write(to: bin.appendingPathComponent("xcrun"), atomically: true, encoding: .utf8)
+            try writeExecutable(SimulatorPoolTests.fakeXcrun, to: bin.appendingPathComponent("xcrun"))
             // The JSON that the fake listapps prints is already what plutil would make of the real one
-            try "#!/bin/sh\ncat\n".write(to: bin.appendingPathComponent("plutil"), atomically: true, encoding: .utf8)
-            for tool in ["xcrun", "plutil"] {
-                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.appendingPathComponent(tool).path)
-            }
+            try writeExecutable("#!/bin/sh\ncat\n", to: bin.appendingPathComponent("plutil"))
             // A simulator that is not the pool's: nothing may touch it
             let other: [String: Any] = ["udid": "OTHER-SIMULATOR", "name": "someone-elses-simulator", "state": "Booted", "apps": []]
             // UDIDs of their own, since the tests run at the same time and a process naming a UDID keeps it held

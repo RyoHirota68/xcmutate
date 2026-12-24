@@ -516,8 +516,7 @@ import Testing
     static func run(_ state: [String: Any], _ options: [String] = ["--once"], head: String? = sha) throws -> (status: Int32, output: String, calls: [[String]]) {
         try withTemporaryDirectory { directory in
             let gh = directory.appendingPathComponent("gh")
-            try fakeGH.write(to: gh, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
+            try writeExecutable(fakeGH, to: gh)
             let statePath = directory.appendingPathComponent("state.json")
             try JSONSerialization.data(withJSONObject: state).write(to: statePath)
             let log = directory.appendingPathComponent("calls.log")
