@@ -329,6 +329,12 @@ struct SharedProcessTests {
         #expect(SharedProcess.xcrunOutput(["--find", "vtool"], deadline: Date().addingTimeInterval(-1))
             == .failure(SharedProcess.Unavailable("xcrun --find vtool was not started: the xcrun calls of the driver build took \(Int(SharedProcess.xcrunTimeout)) s")))
     }
+
+    /// A call that is still running at the deadline is stopped and named as out of time.
+    @Test func anXcrunCallThatOutlastsTheBudgetIsStopped() {
+        #expect(SharedProcess.xcrunOutput(["sleep", "30"], deadline: Date().addingTimeInterval(1))
+            == .failure(SharedProcess.Unavailable("xcrun sleep 30 did not finish within the \(Int(SharedProcess.xcrunTimeout)) s of the xcrun calls of the driver build")))
+    }
     #endif
 
     // MARK: The embedded helper in a shared process
