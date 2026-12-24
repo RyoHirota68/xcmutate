@@ -97,12 +97,12 @@ import Testing
         #expect(Self.number(rule["omitted_archive_execution"]) == (45 + 45 + 10 + 8 + 9 + 1 + 44 + 1 + 44) * 60 + 60)
         #expect(rule["omitted_archive_jobs"] as? Int == 13)
         // Runs of the same branch name that are another pull request's are not counted: two of an earlier one (one of
-        // them on the same commit), two from a fork (one of them on the same commit), and one that GitHub lists for
-        // another pull request
-        #expect(Self.pulls(report)[1]?["runs_left_out"] as? Int == 5)
-        // A run that lists no pull request while another one from the same branch was open could be either's, and so
-        // could one that lists this pull request and another
-        #expect(Self.pulls(report)[1]?["runs_not_told_apart"] as? Int == 2)
+        // them on the same commit) and two from a fork (one of them on the same commit)
+        #expect(Self.pulls(report)[1]?["runs_left_out"] as? Int == 4)
+        // Nor are those that could be another one's, counted apart: one that lists another pull request (a closed one
+        // is no longer listed), one that lists this and another, and one that lists none while another pull request
+        // from the same branch was open
+        #expect(Self.pulls(report)[1]?["runs_not_told_apart"] as? Int == 3)
         let runs = try #require(Self.pulls(report)[1]?["runs"] as? [[String: Any]])
         #expect(runs.map { $0["id"] as? Int } == [12, 10])
         #expect(runs.map { $0["replaced_commit"] as? Bool } == [true, false])
