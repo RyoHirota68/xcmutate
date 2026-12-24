@@ -495,6 +495,11 @@ public struct RunReport: Codable, Sendable {
     /// (`MacroTargets`). Their mutants take effect only in tests that run the macro implementation in the test process
     /// (macro-expansion tests), not in the compiler's expansions of the code under test. Absent when there is none.
     public var macroTargetFiles: [String: String]?
+    /// Files were given on the command line (also with `--since`, whose scope is then `diff`): their mutants were not
+    /// chosen by the default selection. Written by every run; absent in a report of `merge` and of earlier versions.
+    public var filesGiven: Bool?
+    /// `--retry-unresolved`: what became of each gap of the earlier report. Absent in other runs.
+    public var retry: RetryUnresolved.Summary?
 
     public struct Tool: Codable, Sendable {
         public var name = ToolInfo.name
@@ -718,7 +723,7 @@ public struct RunReport: Codable, Sendable {
 
     /// Whether the declarations' mutants may not all have been run: a diff, `--only`, a sample, or an interrupted run.
     public var declarationsIncomplete: Bool {
-        scope == "diff" || scope == "only" || sampling != nil || interrupted
+        scope == "diff" || scope == "only" || scope == "retry" || sampling != nil || interrupted
     }
 
     static func score(_ results: [MutantResult], reachedOnly: Bool) -> Double? {
@@ -758,6 +763,12 @@ public struct RunReport: Codable, Sendable {
     /// not be mutated (of which nothing is known).
     public var noMutantsNote: String? {
         guard results.isEmpty, pendingKeys.isEmpty, !interrupted, shard == nil else { return nil }
+        // --retry-unresolved: the files may hold mutants, only none with the keys of the earlier gaps
+        if let retry {
+            guard retry.gaps > 0 else { return "No mutation was evaluated: the earlier report holds no Survived or NotReached mutant to recheck." }
+            let skipped = skippedFiles.isEmpty ? "" : "; \(skippedFiles.count) file\(skippedFiles.count == 1 ? "" : "s") could not be mutated (\(skippedFiles.sorted { $0.key < $1.key }.prefix(3).map { "\($0.key): \($0.value)" }.joined(separator: "; "))\(skippedFiles.count > 3 ? "; and \(skippedFiles.count - 3) more" : ""))"
+            return "No mutation was evaluated: none of the \(retry.gaps) gaps of the earlier report got a result in this run (the reason for each is under the recheck)\(skipped)."
+        }
         let diff = scope == "diff"
         var parts: [String] = []
         if !skippedFiles.isEmpty {

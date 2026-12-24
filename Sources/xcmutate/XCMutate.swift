@@ -722,6 +722,9 @@ struct TargetOptions: ParsableArguments {
     @Option(help: "Run only the mutants with these stable keys (repeatable). The keys are in every report.")
     var only: [String] = []
 
+    @Option(help: "Run again the Survived and NotReached mutants of an earlier JSON report (of any scope, --since too), found by their stable keys in the current sources, and report what became of each: detected now, still undetected, accepted since, inconclusive, or no current match with the reason. Accepted mutants of that report are not run. Not with file arguments, --since, --only, --max-mutants or --shard. Never writes the accepted file.")
+    var retryUnresolved: String?
+
     @Option(help: "Leave these files out (repeatable, gitignore-style glob; a leading ! includes again). Adds to `exclude` in \(MutatorConfig.defaultName).")
     var exclude: [String] = []
 
@@ -967,6 +970,7 @@ struct Run: ParsableCommand {
     var files: [String] { target.files }
     var since: String? { target.since }
     var only: [String] { target.only }
+    var retryUnresolved: String? { target.retryUnresolved }
     var exclude: [String] { target.exclude }
     var root: String? { target.root }
 
@@ -1108,6 +1112,15 @@ struct Run: ParsableCommand {
                 throw ValidationError("--shard takes no gate (--fail-on-survived, --fail-under, --baseline-report, --stop-when-gate-decided; also from a profile of the config file): one shard's score says nothing about the run. Give the gates to `\(ToolInfo.name) merge`, which combines the reports of all shards.")
             }
         }
+        if retryUnresolved != nil {
+            // The gaps of the earlier report are the selection: another selection would mix them with mutants that
+            // were never gaps, or leave some of them out without saying so
+            let conflicting = [files.isEmpty ? nil : "file arguments", since.map { _ in "--since" }, only.isEmpty ? nil : "--only",
+                               maxMutants.map { _ in "--max-mutants" }, limits.shard.map { _ in "--shard" }].compactMap { $0 }
+            if !conflicting.isEmpty {
+                throw ValidationError("--retry-unresolved chooses the mutants itself (the gaps of the earlier report); leave out \(conflicting.joined(separator: ", ")) (on the command line or in the profile; `since`, `maxMutants` and `failUnder` of the config file's common `run` options, and `stopWhenGateDecided` also of a profile, are left out by themselves).")
+            }
+        }
         if let days = cleanUnusedAfter, days < 0 { throw ValidationError("--clean-unused-after takes a number of days, 0 or more (0: never remove).") }
         if let timeLimit, TimeLimit.parse(timeLimit) == nil { throw ValidationError("--time-limit takes a duration such as 90s, 45m, 2h or 1h30m (a bare number is seconds), got \(timeLimit).") }
     }
@@ -1160,6 +1173,17 @@ struct Run: ParsableCommand {
     }
 
     func run() throws {
+        // The files that the run writes besides its reports must not be the earlier report of --retry-unresolved,
+        // which the first of them (the progress file) would empty before it is read
+        if let retryUnresolved {
+            let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            let input = Paths.canonical(URL(fileURLWithPath: retryUnresolved, relativeTo: cwd))
+            for (option, path) in [("--progress-file", reports.progressFile), ("--history", reports.history), ("--write-impact-map", reports.writeImpactMap)] {
+                if let path, Paths.canonical(URL(fileURLWithPath: path, relativeTo: cwd)) == input {
+                    throw ValidationError("--retry-unresolved \(retryUnresolved): \(option) names the same file, which this run would write over; give it another path")
+                }
+            }
+        }
         // The progress file is written from the start: a run that stops early ends it with its exit code too
         if let progressFile = reports.progressFile {
             let url = URL(fileURLWithPath: progressFile, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
@@ -1221,6 +1245,18 @@ struct Run: ParsableCommand {
         }
         var excluded = RunReport.Excluded()
 
+        // --retry-unresolved: the gaps of the earlier report, read before anything else is done
+        var retrySource: RetryUnresolved.Source?
+        if let retryUnresolved {
+            let url = URL(fileURLWithPath: retryUnresolved, relativeTo: cwd)
+            guard let data = FileManager.default.contents(atPath: url.path) else { throw ValidationError("--retry-unresolved: cannot read \(url.path)") }
+            do {
+                retrySource = try RetryUnresolved.read(data)
+            } catch {
+                throw ValidationError("--retry-unresolved \(url.path): \(error)")
+            }
+        }
+
         var changed: [String: [ClosedRange<Int>]]?
         if let since {
             var map: [String: [ClosedRange<Int>]] = [:]
@@ -1247,6 +1283,8 @@ struct Run: ParsableCommand {
 
         var targetFiles = try files.map { try relativeToRoot($0) }
         let namedPaths = targetFiles.sorted()
+        /// --retry-unresolved: why a gap's file is not mutated now
+        var retryExcluded: [String: String] = [:]
         if targetFiles.isEmpty, !only.isEmpty {
             // The keys passed to --only start with the file path, so only those files are targeted (skipping analysis of all files)
             let fromKeys = Set(only.compactMap { $0.components(separatedBy: "::").first })
@@ -1260,7 +1298,56 @@ struct Run: ParsableCommand {
             let relative = try relativeToRoot(package)
             return relative.isEmpty || relative == "." || relative.hasPrefix("/") ? nil : relative
         }()
-        if targetFiles.isEmpty {
+        if let retrySource {
+            // The files of the gaps, mutated as named files (as with --only): the earlier run mutated them, by its
+            // own selection or because it was given them. Two things of this run's configuration leave a file out, and
+            // its gaps then have no current match with that reason: an `exclude` pattern that matches it now (after
+            // an earlier run of the whole project or of changed lines, which go by the patterns), and a --package
+            // directory that it is outside of (it would not be built)
+            // (A path that is not a file, a directory say, has no current match: it does not exist as a file)
+            var gapFiles = Set(retrySource.gaps.map(\.file)).filter { file in
+                var isDirectory: ObjCBool = false
+                return FileManager.default.fileExists(atPath: rootURL.appendingPathComponent(file).path, isDirectory: &isDirectory) && !isDirectory.boolValue
+            }
+            // Not a regular file (a pipe would block the run) or not UTF-8 text: not mutated, no current match
+            for file in gapFiles where !RetryUnresolved.passesThroughLink(file, under: rootURL) {
+                if let problem = RetryUnresolved.fileProblem(at: rootURL.appendingPathComponent(file)) { retryExcluded[file] = problem }
+            }
+            // A path of the report that goes through a symbolic link is not mutated: the work copy keeps the link, and
+            // the instrumented form would be written through it, possibly into the user's tree
+            for file in gapFiles where RetryUnresolved.passesThroughLink(file, under: rootURL) {
+                retryExcluded[file] = "its path goes through a symbolic link"
+            }
+            gapFiles = gapFiles.filter { retryExcluded[$0] == nil }
+            // Two spellings of one file (a volume that ignores case) would be instrumented twice into one file, and the
+            // second would remove the switches of the first
+            let spellings = Dictionary(grouping: gapFiles) { Paths.canonical(rootURL.appendingPathComponent($0)) }.values.filter { $0.count > 1 }
+            if let both = spellings.first {
+                throw ValidationError("--retry-unresolved \(retryUnresolved): the report names one file as \(both.sorted().joined(separator: " and ")); a report of one run names each file one way")
+            }
+            if let packageDirectory {
+                for file in gapFiles where !file.hasPrefix(packageDirectory + "/") {
+                    retryExcluded[file] = "outside --package \(packageDirectory), which this run builds"
+                }
+                gapFiles = gapFiles.filter { retryExcluded[$0] == nil }
+            }
+            if !retrySource.namedFiles, !gapFiles.isEmpty {
+                // Outside a git repository there is no list of files to match the patterns against: the files are
+                // mutated, as with --only. Any other failure of git stops the run, as it does for the default selection
+                var selection = FileSelector.Selection(included: gapFiles.sorted(), excluded: [])
+                do {
+                    selection = try WorkCopyFiles.select(root: rootURL, patterns: (mutatorConfig.exclude ?? []) + exclude)
+                } catch {
+                    guard (try? GitDiff.git(["-C", rootURL.path, "rev-parse", "--is-inside-work-tree"])) == nil else { throw error }
+                }
+                for file in selection.excluded where file.reason == "config-exclude" && gapFiles.contains(file.file) {
+                    retryExcluded[file.file] = "the pattern \(file.detail ?? "") of `exclude`"
+                }
+                gapFiles = gapFiles.filter { retryExcluded[$0] == nil }
+            }
+            targetFiles = gapFiles.sorted()
+        }
+        if targetFiles.isEmpty, retrySource == nil {
             // Default targets: the Swift files tracked by git (plus untracked ones that are not ignored), minus tests, generated code and the like.
             // Excluded files are not silently dropped but listed in the report. Those excluded although they are in the diff produce a warning
             var selection: FileSelector.Selection
@@ -1370,6 +1457,13 @@ struct Run: ParsableCommand {
             }
         }
         let outputs = try reportOutputs(workURL: workURL, cwd: cwd)
+        // The report of the recheck must not replace the report it rechecks: its gaps without a result would be lost
+        if let retryUnresolved {
+            let input = Paths.canonical(URL(fileURLWithPath: retryUnresolved, relativeTo: cwd))
+            if let same = outputs.first(where: { $0.path.map(Paths.canonical) == input }) {
+                throw ValidationError("--retry-unresolved \(retryUnresolved): the \(same.format) report of this run would be written to the same file and replace it; give the report another path (--report \(same.format):<path>, also in the config file)")
+            }
+        }
         var copyRoot: URL?
         if copyScope == .gitRoot,
            let top = try? GitDiff.git(["-C", rootURL.path, "rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines), !top.isEmpty {
@@ -1396,7 +1490,7 @@ struct Run: ParsableCommand {
             workingDirectory: workingDirectory)
         xcode.runner = runner
         var config = RunConfiguration(
-            root: rootURL, files: targetFiles, changedLines: changed, onlyKeys: only, xcode: xcode,
+            root: rootURL, files: targetFiles, changedLines: changed, onlyKeys: retrySource.map { $0.gaps.map(\.key) } ?? only, xcode: xcode,
             prepareCommand: prepare, workDirectory: workURL,
             timeoutFactor: timeoutFactor, timeoutConstant: timeoutConstant, maxRebuilds: maxRebuilds,
             keepResultBundles: keepResults,
@@ -1444,6 +1538,7 @@ struct Run: ParsableCommand {
         config.workers = workers ?? destination.count
         config.initialWarnings = initialWarnings
         config.excluded = excluded
+        config.retryingGaps = retrySource != nil
         let historyURL = reports.history.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL }
         config.historyPaths = Set(historyURL.map { [$0.path, Paths.canonical($0)] } ?? [])
         config.fingerprintIgnoredPaths = Set(outputs.compactMap { $0.path }.flatMap { [$0.standardizedFileURL.path, Paths.canonical($0)] }).union(config.historyPaths)
@@ -1476,7 +1571,19 @@ struct Run: ParsableCommand {
             throw ExitCode(error.isBaselineFailure ? ExitCodes.baselineFailed : ExitCodes.infrastructure)
         }
 
-        try Self.finish(runReport, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL,
+        var finalReport = runReport
+        if let retrySource, let retryUnresolved {
+            // A recheck of this report goes by the same rule for `exclude` as this one did
+            finalReport.filesGiven = retrySource.namedFiles
+            let operators = Set(config.generatorOptions.operators.map(\.rawValue))
+            finalReport.retry = RetryUnresolved.summarize(source: retrySource, reportPath: retryUnresolved, report: runReport) { gap in
+                var isDirectory: ObjCBool = false
+                let exists = FileManager.default.fileExists(atPath: rootURL.appendingPathComponent(gap.file).path, isDirectory: &isDirectory) && !isDirectory.boolValue
+                return RetryUnresolved.noMatchReason(gap: gap, exists: exists,
+                                              excluded: retryExcluded[gap.file], skipped: runReport.skippedFiles[gap.file], operators: operators)
+            }
+        }
+        try Self.finish(finalReport, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL,
                         history: historyURL,
                         historyTargets: Self.rootWithinRepository(rootURL) + namedPaths + (packageDirectory.map { ["--package " + $0] } ?? [])
                             + ((mutatorConfig.exclude ?? []) + exclude).map { "--exclude " + $0 }

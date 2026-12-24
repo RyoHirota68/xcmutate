@@ -9,8 +9,11 @@ public struct RunConfiguration: Sendable {
     public var files: [String]
     /// Line ranges of the `--since` diff (path relative to root → line ranges). If nil, whole files.
     public var changedLines: [String: [ClosedRange<Int>]]?
-    /// Stable keys from `--only`.
+    /// Stable keys from `--only`, or the keys of the gaps of `--retry-unresolved`.
     public var onlyKeys: [String]
+    /// `--retry-unresolved`: `onlyKeys` are the gaps of an earlier report. The scope is `retry`, and keys that name
+    /// no mutant are reported, not a reason to stop (the gaps without a current match are part of the result).
+    public var retryingGaps = false
     public var xcode: XcodeOptions
     /// Shell command run in the work copy before the build (XcodeGen, etc.).
     public var prepareCommand: String?
@@ -358,21 +361,23 @@ public final class RunSession {
             ignored += result.ignored
         }
         var selected = allMutants
-        if !config.onlyKeys.isEmpty {
+        // --retry-unresolved with no gaps selects nothing (an empty --only selects everything)
+        if !config.onlyKeys.isEmpty || config.retryingGaps {
             let keys = Set(config.onlyKeys)
             selected = allMutants.filter { keys.contains($0.key) }
             let unknown = keys.subtracting(selected.map(\.key)).sorted()
             // A key that names nothing is a mistake of the caller (a typing error, or the code changed and with it the key).
             // Reporting "0 mutants, nothing survived" would look like success
-            guard !selected.isEmpty else {
+            guard !selected.isEmpty || config.retryingGaps else {
                 throw RunError.stage("only", "none of the \(keys.count) keys given with --only names a mutant of this version of the sources (first: \(unknown.first ?? "")). A key changes when the code it names changes: run again without --only and take the keys from that report", log: nil)
             }
+            let option = config.retryingGaps ? "--retry-unresolved" : "--only"
             for key in unknown {
-                progress("warning: --only: no mutant with key \(key)")
-                warnings.append(RunWarning(kind: "unknownKey", message: "--only: no mutant with key \(key)", key: key))
+                progress("warning: \(option): no mutant with key \(RetryUnresolved.shown(key: key))")
+                warnings.append(RunWarning(kind: "unknownKey", message: "\(option): no mutant with key \(RetryUnresolved.shown(key: key))", key: key))
             }
             // The numbers side by side: a key that never reached the tool (a list cut short by the shell) shows here
-            progress("--only: \(config.onlyKeys.count) keys given\(keys.count < config.onlyKeys.count ? " (\(keys.count) different ones)" : ""), \(selected.count) mutants selected")
+            progress("\(option): \(config.onlyKeys.count) keys given\(keys.count < config.onlyKeys.count ? " (\(keys.count) different ones)" : ""), \(selected.count) mutants selected")
         }
         var sampling: RunReport.Sampling?
         /// The place of each sampled key in the order in which a sampled run runs its mutants (`MutantSample.ordered`)
@@ -441,7 +446,7 @@ public final class RunSession {
             }
             var report = RunReport(
                 inlinableBodies: true,
-                scope: config.onlyKeys.isEmpty ? (config.changedLines == nil ? (config.filesWereGiven ? "files" : "all") : "diff") : "only",
+                scope: config.retryingGaps ? "retry" : config.onlyKeys.isEmpty ? (config.changedLines == nil ? (config.filesWereGiven ? "files" : "all") : "diff") : "only",
                 root: config.root.path, files: config.files, skippedFiles: skipped, baseline: baseline,
                 durations: durations,
                 results: selected.compactMap { results[$0.id] },
@@ -464,6 +469,7 @@ public final class RunSession {
             report.reproduction = config.reproduction
             report.excluded = config.excluded
             report.macroTargetFiles = macroTargetFiles.isEmpty ? nil : macroTargetFiles
+            report.filesGiven = config.filesWereGiven
             return report
         }
 

@@ -37,6 +37,11 @@ public enum FileSelector {
         public var included: [String]
         public var excluded: [ExcludedFile]
 
+        public init(included: [String], excluded: [ExcludedFile]) {
+            self.included = included
+            self.excluded = excluded
+        }
+
         /// Only the files below `directory` (a path relative to the root, as the files are). `run --package <dir>` with
         /// a subdirectory and no `--root`: the root stays the git top level, so the keys, the accepted file, the
         /// config file and the work directory are those of a run without the narrowing.

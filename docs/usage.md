@@ -171,6 +171,7 @@ Which mutants:
 | `<files>…` | Swift files to mutate, instead of the default selection |
 | `--since <ref>` | Only lines changed since the merge base with this ref |
 | `--only <key>` | Only the mutants with these stable keys (repeatable). A key that names no mutant is a warning (`unknownKey`) and keeps a gate from passing. When none of the keys names a mutant, the run stops with exit code 2 |
+| `--retry-unresolved <report.json>` | Run again the Survived and NotReached mutants of an earlier JSON report, and report what became of each ([Rechecking the gaps of an earlier report](#rechecking-the-gaps-of-an-earlier-report---retry-unresolved)). Not with file arguments, `--since`, `--only`, `--max-mutants` or `--shard` |
 | `--exclude <pattern>` | File pattern to exclude, in addition to the config file (repeatable) |
 | `--arid <pattern>`, `--disable-operator <name>`, `--enable-operator <name>` | Added to what the config file says (repeatable) |
 | `--max-switches-per-expression <n>` | Default 12, or the config file |
@@ -432,6 +433,37 @@ The worktrees of a repository share the stored results ([configuration.md](confi
 Survived, NotReached, Crash, Timeout and everything else are always run again. In the report, a result that was taken over has `reused: true`, and `reuse` at the top has `reusedCount`, `storedCount` and, when nothing was taken over, `refusal` with the reason.
 
 The option assumes three things that it does not check: a test does not depend on code written in another file that declares tests, tests do not depend on each other's order or leftovers, and nothing outside the repository changed (the Xcode version is checked; the operating system and the simulator runtime are not). So make a full run without `--reuse` regularly, and when a reused result surprises you.
+
+### Rechecking the gaps of an earlier report: `--retry-unresolved`
+
+A run of changed lines (`--since`) leaves gaps: Survived and NotReached mutants that a later change of tests is meant to close. A later `--since` run does not look at them again when their production lines did not change, and copying their keys into `--only` by hand is easy to get wrong. `--retry-unresolved <report.json>` takes them from the earlier JSON report:
+
+```bash
+# The pull request that changed production code; its report is kept (an artifact of CI, say)
+xcmutate run --since origin/main --package . --scheme Shop --destination 'platform=macOS' \
+  --report json:pr-1234.json
+# Later, on a branch that adds tests for those gaps
+xcmutate run --retry-unresolved pr-1234.json --package . --scheme Shop --destination 'platform=macOS'
+```
+
+- **What is run.** The Survived and NotReached mutants of the earlier report, each key once. Mutants that report gives as Accepted are not run. What the earlier run did not examine (mutants not run because it was interrupted or reached its time limit, left out of a sample, without a verdict, removed with a declaration that did not compile, files it could not mutate, keys of `--only` that named nothing, the other shards of a `--shard` report) is not a gap of that report: the report of the recheck names it apart (`notExaminedThen`) and does not run it. A report of any scope is taken: a run of changed lines, of named files, of the whole project, or of `--only`. The report of an earlier recheck gives its gaps without a current match or without a verdict as gaps again, and a report of `--only` names its keys that named no mutant.
+- **How the mutants are found.** By their stable keys in the current sources, mutated with the current configuration (`xcmutate.yml`, the operators), as with `--only`. A key is never matched by its line number. The files of the gaps are mutated as named files, as with `--only`: the earlier run mutated them. Two things leave such a file out, and its gaps then have no current match with that reason: an `exclude` pattern (of `xcmutate.yml` or `--exclude`) that matches it now, when the earlier report is of a run of the whole project or of changed lines (scope `all`, or `diff` with `filesGiven: false`; a run that was given its files or keys did not go by the patterns: scope `files` or `only`, or `filesGiven: true` for `--since` with files; a report of changed lines from an earlier version, without `filesGiven`, counts as given its files; the report of a recheck has `filesGiven` as its earlier report was taken), and a `--package <dir>` that it is outside of, since the run builds that package only. A renamed or moved file, or a changed mutated expression or declaration, gives new keys: the old key then has no current match.
+- **What each gap became.** The report's `retry` lists every gap of the earlier report once, with its earlier status and line, its status and line in this run, and an `outcome`:
+
+| `outcome` | Meaning |
+|-----------|---------|
+| `detected` | This run detected the mutant with the key (Killed, Crash, Timeout) |
+| `stillUndetected` | Survived or NotReached in this run |
+| `acceptedSince` | Undetected, and listed in the accepted file now |
+| `inconclusive` | The key gives a mutant, but this run has no verdict for it (CompileError, NotActivated, RunnerError, or not run before the run was stopped), with the reason |
+| `noCurrentMatch` | No mutant of the current sources has the key, with what can be observed: the file does not exist under this run's root (deleted, renamed or moved, or the earlier run had another `--root`; the report then names the earlier root), is left out by an `exclude` pattern or `--package` now, could not be mutated, or the operator is off. Otherwise the reason says that the expression, its declaration or the path changed, or the mutant is ignored now. A gap without a match is never counted as detected |
+
+- **Scope and gates.** The report's `scope` is `retry`. It holds these mutants only: new gaps of a run of changed lines or of whole files are not looked for, and it does not replace such a run, the one before a release in particular. As a run of `--only`, a key without a current match is a warning (`unknownKey`) and keeps a gate from passing (exit code 7). Two things end the run with exit code 7 also without a gate, as a recheck that cannot answer whether the earlier gaps are closed: no gap gets a verdict (each has no current match or is inconclusive) in a run that was not stopped, and the earlier run did not examine everything (`notExaminedThen` is not empty: closing its gaps is not closing all of them). The agent report gives them as `retryNoVerdict` and `retryEarlierIncomplete` in `incompleteReasons`. A report with the scope `retry` is refused as a `--baseline-report`.
+- **Not with other selections.** File arguments, `--since`, `--only`, `--max-mutants` and `--shard`, on the command line or from a profile of the config file, are refused (exit code 64). So are a report that is not JSON, one without `results` or `keyVersion`, a result without a key, a file that is not a path inside the root (absolute, or with a `..` component), a file whose path holds a line break or another control character, one file named in two spellings, and keys of another scheme than this version's ([the JSON report](reports.md#the-json-report)). `since`, `maxMutants` and `failUnder` of the config file's common `run` options, and `stopWhenGateDecided` also from a profile, are not used, with a warning (a `--fail-under` on the command line judges the score of the rechecked gaps). A gap file whose path goes through a symbolic link, or that is not a regular file of UTF-8 text, is not mutated, and its gaps have no current match.
+- **The earlier report is kept.** A report of this run, `--progress-file`, `--history` or `--write-impact-map` at the same file is refused (exit code 64).
+- **The accepted file is not written.** To accept a gap that cannot be detected, use [`accept`](#accept).
+
+The text report adds a section that starts with `Recheck of <n> earlier gaps`: the counts per outcome, the earlier report's scope, commit and version, and each gap with its key. The Markdown and comment reports give the counts in one sentence and say that the gaps without a current match or not run have no result and are not among their mutants; the GitHub annotations and the Xcode warnings add one warning with the number of gaps that have no verdict in the run; the other formats show only the mutants that were run.
 
 ### Failures caused by state left behind
 

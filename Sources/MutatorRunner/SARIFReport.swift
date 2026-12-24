@@ -158,6 +158,7 @@ public struct SARIFReport: Encodable {
                 ? "The run stopped when the gate's result was decided (\(report.gateDecision ?? "")): \(report.pendingKeys.count) mutants were not run"
                 : "The run was interrupted: \(report.pendingKeys.count) mutants were not run")
         }
+        notes += RetryUnresolved.incompleteness(report).map(\.message)
         if report.sampling != nil { notes.append("The run took a sample of the mutants (--max-mutants)") }
         if let shard = report.shard { notes.append("The run is one shard (\(shard.index)/\(shard.count)); merge the shards (xcmutate merge, with --root in the checkout) and write this log from the merged report") }
         let notifications = notes.map { Notification(level: "warning", message: Text(text: $0 + ". Mutants that were not examined are not results, so code scanning would close their alerts: do not upload this log.")) }

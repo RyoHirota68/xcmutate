@@ -96,6 +96,7 @@ scripts/verify-action.sh                      # 2 to 5 minutes, macOS: the GitHu
 scripts/verify-action-compare.sh              # 2 to 4 minutes, macOS: the action's test-only-pull-requests: compare
 scripts/verify-init.sh                        # about 4 minutes: xcmutate init
 scripts/verify-test-scope.sh                  # about 4 minutes
+scripts/verify-retry-unresolved.sh            # 2 to 4 minutes: run --retry-unresolved
 scripts/verify-time-limit.sh                  # 15 to 20 minutes
 scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process   # about 10 minutes (15 to 16 on a GitHub runner); Fixtures/SampleApp, every expectation
 scripts/make-release.sh                       # builds and checks the universal archive; uploads nothing
