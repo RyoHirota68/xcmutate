@@ -1,0 +1,104 @@
+# One part of the Linux checks of a change, with one Swift toolchain, called by another workflow
+# (`uses: ./.github/workflows/linux-checks.yml`). The task `all` runs what the job `linux` of ci.yml runs, in the same
+# order; `unit` runs only the unit tests that need no Xcode, and `runner` only --runner swiftpm on Linux. Each call
+# has its own runner, checkout and build.
+#
+# For now only linux-layout-pilot.yml calls it: it compares the layout of ci.yml (both parts one after the other in
+# one job per toolchain) with the two parts in parallel jobs (#359). DevScriptsTests checks that the steps here run
+# the same commands as the job `linux` of ci.yml.
+name: Linux checks (called)
+
+on:
+  workflow_call:
+    inputs:
+      swift:
+        description: "The toolchain, the tag of the swift container: 6.3 or 6.4"
+        type: string
+        required: true
+      task:
+        description: "all (the unit tests, then the runner check), unit or runner"
+        type: string
+        required: true
+      ref:
+        description: "The commit to check out (empty: the commit of the event)"
+        type: string
+        default: ""
+      artifact-prefix:
+        description: "The start of the name of the artifact that keeps the logs of a failed or cancelled job"
+        type: string
+        required: true
+      inject-failure:
+        description: "For testing the jobs that collect results: fail at once, in the first attempt of the run only"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ inputs.task }}
+    runs-on: ubuntu-latest
+    container: swift:${{ inputs.swift }}
+    timeout-minutes: 30
+    env:
+      TASK: ${{ inputs.task }}
+    steps:
+      - name: The task is all, unit or runner
+        run: |
+          case "$TASK" in
+            all|unit|runner) ;;
+            *) echo "::error::linux-checks.yml: unknown task '$TASK' (all, unit or runner)"; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      # A re-run of the failed jobs (`gh run rerun --failed`) is attempt 2 or later and passes here
+      - name: Injected failure (first attempt only)
+        if: inputs.inject-failure && github.run_attempt == '1'
+        run: |
+          echo "::error::failure injected for testing, attempt ${{ github.run_attempt }}"
+          exit 1
+
+      - name: Build
+        id: build
+        run: swift build
+
+      # Some unit tests run the Python scripts of scripts/ and git in this clone, which the container's user does not own
+      - name: Install python3, and let git trust the clone
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends python3
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Unit tests that need no Xcode
+        if: inputs.task != 'runner'
+        run: scripts/portable-unit-tests.sh
+
+      # For reading only: a slow suite fails nothing
+      - name: Slowest suites
+        if: ${{ inputs.task != 'runner' && !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/slow-suites.py .build/portable-unit-tests/test.log >> "$GITHUB_STEP_SUMMARY" || true
+
+      # In the task all also when the unit tests failed: their result does not tell whether the runner works
+      - name: --runner swiftpm on Linux
+        if: ${{ inputs.task != 'unit' && !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify-swiftpm-runner.sh
+
+      # As in ci.yml: the reports, the output of each run of the tool, and the log and result files of each run of
+      # swift test. The name holds the toolchain, the task and the attempt, so no two jobs of a run write the same one
+      - name: Keep the logs and reports
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact-prefix }}-swift-${{ inputs.swift }}-${{ inputs.task }}-attempt-${{ github.run_attempt }}
+          path: |
+            .build/portable-unit-tests/
+            .build/swiftpm-runner/*.log
+            .build/swiftpm-runner/*.json
+            .build/swiftpm-runner/*.txt
+            .build/swiftpm-runner/work-*/logs/
+            .build/swiftpm-runner/work-*/results/
+          if-no-files-found: ignore
+          retention-days: 14
