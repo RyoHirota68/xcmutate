@@ -4,16 +4,47 @@ import Testing
 /// scripts/self-mutation-queue.py: the parts of a split self-mutation run, taken by workers as background slots of
 /// scripts/heavy-slot.py become free. The parts are run by a stand-in for scripts/self-mutation.sh and merged by a
 /// stand-in for `xcmutate merge` (scripts/fixtures/self-mutation-queue), so that no test builds or mutates anything.
+/// Each test copies the scripts into a git repository of its own (`repository`): the queue reads HEAD and the
+/// uncommitted changes of the checkout its script is in, and this checkout is not a git repository in the work copy
+/// of a self-mutation run, nor stays the same while other tests run.
 @Suite struct SelfMutationQueueTests {
-    static let script = repositoryRoot.appendingPathComponent("scripts/self-mutation-queue.py").path
-    static let slots = repositoryRoot.appendingPathComponent("scripts/heavy-slot.py").path
     static let fixtures = repositoryRoot.appendingPathComponent("scripts/fixtures/self-mutation-queue")
     /// The keys of the stand-in's selection
     static let keys = Set((0..<30).map { "K\($0)" })
 
+    /// <directory>/repo: a git repository with one commit that holds the scripts the queue runs.
+    @discardableResult
+    static func repository(_ directory: URL) throws -> URL {
+        let repository = directory.appendingPathComponent("repo")
+        let scripts = repository.appendingPathComponent("scripts")
+        if FileManager.default.fileExists(atPath: scripts.path) {
+            return repository
+        }
+        try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
+        for name in ["self-mutation-queue.py", "heavy-slot.py", "self-mutation-record.py", "run-checks.py"] {
+            try FileManager.default.copyItem(at: repositoryRoot.appendingPathComponent("scripts/\(name)"),
+                                             to: scripts.appendingPathComponent(name))
+        }
+        try ".build/\n".write(to: repository.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        for arguments in [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "scripts"]] {
+            let result = try #require(runProcess("/usr/bin/git", ["-C", repository.path] + arguments))
+            try #require(result.status == 0, "\(result.output)")
+        }
+        return repository
+    }
+
+    static func script(_ directory: URL) -> String {
+        directory.appendingPathComponent("repo/scripts/self-mutation-queue.py").path
+    }
+
+    static func slots(_ directory: URL) -> String {
+        directory.appendingPathComponent("repo/scripts/heavy-slot.py").path
+    }
+
     static func environment(_ directory: URL, slots: Int = 4, seconds: Double = 0.3,
                             extra: [String: String] = [:]) -> [String: String] {
-        ["XCMUTATE_HEAVY_LOCK": directory.appendingPathComponent("slot").path, "XCMUTATE_HEAVY_SLOTS": "\(slots)",
+        _ = try? repository(directory)
+        return ["XCMUTATE_HEAVY_LOCK": directory.appendingPathComponent("slot").path, "XCMUTATE_HEAVY_SLOTS": "\(slots)",
          "XCMUTATE_HEAVY_RESERVE": "1", "XCMUTATE_HEAVY_MAX_LOAD": "1000000",
          "XCMUTATE_HEAVY_LOG": directory.appendingPathComponent("slot.log").path,
          "SELF_MUTATION_QUEUE_COMMAND": fixtures.appendingPathComponent("fake-self-mutation.py").path,
@@ -21,8 +52,14 @@ import Testing
          "FAKE_SECONDS": "\(seconds)"].merging(extra) { $1 }
     }
 
+    /// Runs the queue of the repository that `environment` (of `environment(_:)`) belongs to.
     static func run(_ arguments: [String], _ environment: [String: String]) throws -> (status: Int32, output: String) {
-        try #require(runProcess("/usr/bin/python3", [script] + arguments, environment: environment))
+        try #require(runProcess("/usr/bin/python3", [script(of: environment)] + arguments, environment: environment))
+    }
+
+    static func script(of environment: [String: String]) throws -> String {
+        let lock = try #require(environment["XCMUTATE_HEAVY_LOCK"])
+        return script(URL(fileURLWithPath: lock).deletingLastPathComponent())
     }
 
     /// Starts the script in a process group of its own (so that a signal can reach it and its parts as Ctrl-C would).
@@ -30,7 +67,7 @@ import Testing
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         process.arguments = ["-c", "import os, sys; os.setpgid(0, 0); os.execv(sys.executable, [sys.executable] + sys.argv[1:])",
-                             script] + arguments
+                             try script(of: environment)] + arguments
         process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
         if let output {
             FileManager.default.createFile(atPath: output.path, contents: nil)
@@ -117,9 +154,9 @@ import Testing
             #expect(Self.waitUntil(30) { taken() == 2 })
             usleep(300_000)
             #expect(taken() == 2)
-            let background = try #require(runProcess("/usr/bin/python3", [Self.slots, "acquire", "--class", "background", "--no-wait", "another part"], environment: environment))
+            let background = try #require(runProcess("/usr/bin/python3", [Self.slots(directory), "acquire", "--class", "background", "--no-wait", "another part"], environment: environment))
             #expect(background.status == 1, "\(background.output)")
-            let pull = try #require(runProcess("/bin/sh", ["-c", "\"$0\" \"$1\" acquire --no-wait 'PR 1 checks' && \"$0\" \"$1\" release", "/usr/bin/python3", Self.slots], environment: environment))
+            let pull = try #require(runProcess("/bin/sh", ["-c", "\"$0\" \"$1\" acquire --no-wait 'PR 1 checks' && \"$0\" \"$1\" release", "/usr/bin/python3", Self.slots(directory)], environment: environment))
             #expect(pull.status == 0, "\(pull.output)")
             runner.waitUntilExit()
             #expect(runner.terminationStatus == 0)
@@ -336,7 +373,7 @@ import Testing
             let none = try Self.run(["run", queue.path], Self.environment(directory))
             #expect(none.status == 2 && none.output.contains("no plan"), "\(none.output)")
             // A directory in the checkout that git does not ignore would be copied into the parts' work copies
-            let inside = repositoryRoot.appendingPathComponent("queue-\(UUID().uuidString)")
+            let inside = try Self.repository(directory).appendingPathComponent("queue")
             let tracked = try Self.run(["run", inside.path, "--parts", "2", "--", "Sources/A.swift"], Self.environment(directory))
             #expect(tracked.status == 2 && tracked.output.contains("not ignored by git"), "\(tracked.output)")
             #expect(!FileManager.default.fileExists(atPath: inside.path))
