@@ -5,12 +5,14 @@ import Testing
 /// The default work directory: one per repository and root (shared by the worktrees), a further slot while one is
 /// in use, the move of a directory of earlier versions, and the removal of directories that were not used for long.
 @Suite struct WorkDirectorySharingTests {
-    /// A scratch directory (symlinks resolved, so that paths compare equal) that is removed afterwards.
+    /// A scratch directory (symlinks resolved, so that paths compare equal) that is removed afterwards. Its
+    /// `temporary` stands for the temporary directory where removals look for the lock files of `xcodebuild`.
     private func withScratch(_ body: (URL) throws -> Void) throws {
         let base = Scratch.unique("xcmutate-workdir-sharing")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let temporary = base.appendingPathComponent("temporary")
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: base) }
-        try body(base)
+        try PackageLockFiles.$directoryForTests.withValue(temporary) { try body(base) }
     }
 
     @discardableResult
@@ -360,14 +362,21 @@ import Testing
             #expect(WorkDirectoryLock.isHeld(directory))
             run.release()
 
-            // remove(_:holding:) leaves neither the directory nor its trash
+            // remove(_:holding:) leaves neither the directory nor its trash, nor the lock files of its DerivedData;
+            // those of another directory stay
             let other = cache.appendingPathComponent("ef01.noindex")
             try marker(other, root: "/gone", lastUsed: Date())
+            let temporary = base.appendingPathComponent("temporary")
+            func lockFile(_ directory: URL) -> URL {
+                temporary.appendingPathComponent((CanonicalPath.of(directory) + "/DerivedData/SourcePackages").replacingOccurrences(of: "/", with: "_") + "_Package.resolved.lock")
+            }
+            for directory in [other, directory] { try Data().write(to: lockFile(directory)) }
             let lock = try WorkDirectoryLock.acquire(other, purpose: "clean", createDirectory: false)
             try WorkDirectoryInfo.remove(other, holding: lock)
             lock.release()
             let left = try FileManager.default.contentsOfDirectory(atPath: cache.path)
             #expect(left == ["abcd.noindex"])
+            #expect(try FileManager.default.contentsOfDirectory(atPath: temporary.path) == [lockFile(directory).lastPathComponent])
 
             // A trash directory that a stopped removal left is deleted by the next run, also with removal turned off
             try FileManager.default.createDirectory(at: cache.appendingPathComponent(".xcmutate-trash-left"), withIntermediateDirectories: true)
