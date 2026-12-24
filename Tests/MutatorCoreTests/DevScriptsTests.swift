@@ -759,19 +759,43 @@ import Testing
         #expect(unread.output.contains("read again at the next poll"), "\(unread.output)")
         let recovered = try Self.run(state.merging(["event_errors": 1]) { $1 }, ["--interval", "0", "--ignore-check", "regressions@13"])
         #expect(recovered.status == 0 && Self.merges(recovered.calls).count == 1, "\(recovered.output)")
+        // An outage of three polls counts once per poll, however many jobs of the run need it: the fourth poll merges
+        let outage = try Self.run(state.merging(["event_errors": 3]) { $1 }, ["--interval", "0", "--ignore-check", "regressions@13"])
+        #expect(outage.status == 0 && Self.merges(outage.calls).count == 1, "\(outage.output)")
+        #expect(outage.calls.filter { $0.last == "repos/owner/repo/actions/runs/901" }.count == 4, "\(outage.calls)")
+
         // Errors that keep coming, or a run GitHub does not know, stop the script on the check as before
         let failing = try Self.run(state.merging(["event_errors": 99]) { $1 }, ["--interval", "0", "--ignore-check", "regressions@13"])
-        #expect(failing.status == 1 && failing.output.contains("could not read what started run 901 3 times in a row"), "\(failing.output)")
-        #expect(failing.output.contains("stopped: #5: regressions ended with failure on 01234567 (named with --ignore-check, but not in a run that is known to be started by hand"), "\(failing.output)")
+        #expect(failing.status == 1 && failing.output.contains("could not read what started run 901 in 4 polls in a row"), "\(failing.output)")
+        #expect(failing.calls.filter { $0.starts(with: ["pr", "view"]) }.count == 4, "\(failing.output)")
+        #expect(failing.output.contains("stopped: #5: build ended with cancelled"), "\(failing.output)")
         let deleted = try Self.run(state.merging(["deleted_runs": ["901"]]) { $1 }, ["--once", "--ignore-check", "regressions@13"])
         #expect(deleted.status == 1 && deleted.output.contains("stopped: #5: build ended with cancelled"), "\(deleted.output)")
         #expect(deleted.calls.filter { $0.last == "repos/owner/repo/actions/runs/901" }.count == 1, "\(deleted.calls)")
+
+        // A named job whose run is not known to be started by hand says why --ignore-check did not cover it
+        let unknownRun = try Self.run(state.merging(["deleted_runs": ["901"], "check_runs": Self.linuxPassed
+                                                     + [Self.manualRegressions[2]]]) { $1 }, ["--once", "--ignore-check", "regressions@13"])
+        #expect(unknownRun.status == 1 && unknownRun.output.contains("regressions ended with failure on 01234567 (named with --ignore-check, but not in a run that is known to be started by hand"), "\(unknownRun.output)")
 
         // A plain failure of a check that is not required, not named, is not read from GitHub: it stops at once
         let plain = try Self.run(state.merging(["event_errors": 99, "check_runs": Self.linuxPassed
                                                 + [Self.checkRun(3, "unit-tests", "completed", "failure")]]) { $1 })
         #expect(plain.status == 1 && plain.output.contains("stopped: #5: unit-tests ended with failure"), "\(plain.output)")
         #expect(!plain.calls.contains { $0.last?.contains("/actions/runs/") == true }, "\(plain.calls)")
+
+        // A job passed over at a later poll, after the comment and a refused merge, gets a comment of its own
+        let refused = "GraphQL: the base branch policy prohibits the merge (mergePullRequest)"
+        let first = Self.linuxPassed + [Self.manualRegressions[0]]
+        let later = first + [Self.checkRun(41, "lint", "completed", "cancelled", run: 902)]
+        let twice = try Self.run(state.merging(["run_events": ["901": "workflow_dispatch", "902": "workflow_dispatch"],
+                                                "check_runs": [first, later], "merge_results": [[1, refused], [0, ""]]]) { $1 },
+                                 ["--interval", "0"])
+        #expect(twice.status == 0, "\(twice.output)")
+        let comments = twice.calls.filter { $0.starts(with: ["pr", "comment"]) }.compactMap(\.last)
+        #expect(comments.count == 2, "\(comments)")
+        #expect(comments.first?.contains("- build ended with cancelled") == true && comments.first?.contains("lint") == false)
+        #expect(comments.last?.contains("- lint ended with cancelled") == true && comments.last?.contains("build") == false)
 
         // A name without its job is refused before anything is read
         let bare = try Self.run(state, ["--once", "--ignore-check", "regressions"])

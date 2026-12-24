@@ -183,8 +183,9 @@ class Watcher:
         self.ignored = {}       # job or check run id -> (name, a line about a check that did not stop the merge)
         self.events = {}        # workflow run -> the event that started it
         self.unstarted = {}     # job id -> whether it was cancelled before a runner took it
-        self.read_errors = {}   # API path -> reads of it that failed for a GitHub error
-        self.commented = False  # whether the checks that did not stop the merge are said on the pull request
+        self.read_errors = {}   # API path -> polls in a row in which reading it failed for a GitHub error
+        self.failed_now = {}    # API path -> the error of reading it in this poll: not read again in the same poll
+        self.posted = set()     # keys of self.ignored already said in a comment on the pull request
 
     def say(self, line):
         if line != self.last_line:
@@ -257,6 +258,7 @@ class Watcher:
 
     def poll(self):
         """One look. Returns True when merged; raises Stop; returns False to wait."""
+        self.failed_now = {}
         pr = self.wait_for_push(self.view())
         if pr["state"] == "MERGED":
             if pr["headRefOid"] != self.head:
@@ -380,13 +382,16 @@ class Watcher:
         """The answer of the API for `path`, read once into `cache`; None when GitHub does not know it. A GitHub error
         raises Unknown, so that the check waits for the next poll; after READ_RETRIES of them in a row it is None."""
         if key not in cache:
+            if path in self.failed_now:     # failed already in this poll: one failure per poll counts
+                raise Unknown(f"could not read {what}: {self.failed_now[path]}")
             try:
                 cache[key] = self.api_or_none(path)
             except (RuntimeError, json.JSONDecodeError) as error:
+                self.failed_now[path] = error
                 self.read_errors[path] = self.read_errors.get(path, 0) + 1
-                if self.read_errors[path] < READ_RETRIES:
+                if self.read_errors[path] <= READ_RETRIES:
                     raise Unknown(f"could not read {what}: {error}")
-                self.say(f"#{self.number}: could not read {what} {READ_RETRIES} times in a row ({error})")
+                self.say(f"#{self.number}: could not read {what} in {self.read_errors[path]} polls in a row ({error})")
                 cache[key] = None
         return cache[key]
 
@@ -427,8 +432,9 @@ class Watcher:
         """Just before the merge, says on the pull request which checks that are not required had not passed and did not
         stop it: those given with --ignore-check and the jobs of runs started by hand that were cancelled before they
         started. The comment is their record: when it cannot be posted, nothing is merged."""
-        lines = [line for _, line in self.ignored.values()]
-        if not lines or self.commented:
+        new = [key for key in self.ignored if key not in self.posted]   # a later poll can pass over more jobs
+        lines = [self.ignored[key][1] for key in new]
+        if not lines:
             return
         body = (f"merge-when-ready.py is merging this pull request at {sha}. It did not stop on these checks, which are "
                 "not required (each says why):\n\n" + "\n".join(f"- {line}" for line in lines))
@@ -438,7 +444,7 @@ class Watcher:
             raise Stop(f"#{self.number}: could not comment on the checks that did not stop the merge "
                        f"({(result.stderr or result.stdout).strip()}); nothing is merged, since the comment is their "
                        "record. Run the script again.")
-        self.commented = True
+        self.posted.update(new)
 
     def rerun_job(self, name, run):
         ids = job_ids(run)
