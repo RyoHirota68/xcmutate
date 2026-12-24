@@ -452,6 +452,10 @@ import Testing
             sys.exit(status)
         print(state.get("merge_stderr", ""), file=sys.stderr)
         sys.exit(state.get("merge_status", 0))
+    if args[:2] == ["run", "view"] and args[-1] == "event":    # the event that started the workflow run
+        out({"event": state.get("run_events", {}).get(args[2], "pull_request")})
+    if args[:2] == ["pr", "comment"]:
+        sys.exit(state.get("comment_status", 0))
     if args[:2] == ["run", "view"]:
         status = state.get("run_status", "completed")
         if isinstance(status, list):    # one status per call
@@ -490,10 +494,11 @@ import Testing
     sys.exit(1)
     """#
 
-    static func checkRun(_ id: Int, _ name: String, _ status: String, _ conclusion: String? = nil, annotations: Int = 0) -> [String: Any] {
+    static func checkRun(_ id: Int, _ name: String, _ status: String, _ conclusion: String? = nil, annotations: Int = 0,
+                         run: Int = 900) -> [String: Any] {
         ["id": id, "name": name, "status": status, "conclusion": conclusion ?? NSNull(),
-         "details_url": "https://github.com/owner/repo/actions/runs/900/job/\(id)",
-         "html_url": "https://github.com/owner/repo/actions/runs/900/job/\(id)",
+         "details_url": "https://github.com/owner/repo/actions/runs/\(run)/job/\(id)",
+         "html_url": "https://github.com/owner/repo/actions/runs/\(run)/job/\(id)",
          "output": ["title": NSNull(), "summary": NSNull(), "annotations_count": annotations]]
     }
 
@@ -659,6 +664,62 @@ import Testing
         #expect(result.output.contains("stopped: #5: \(name) ended with \(conclusion)"), "\(result.output)")
         #expect(Self.merges(result.calls).isEmpty)
         #expect(!result.calls.contains { $0.starts(with: ["run", "rerun"]) })
+    }
+
+    /// A run of the regressions started by hand on the head, cancelled while it waited for a macOS runner (#343): its
+    /// cancelled jobs are not required and do not stop the merge, but the failure of its last job does, unless that
+    /// check is named with --ignore-check (the regressions passed locally); the merge then says so on the pull request.
+    static var manualRegressions: [[String: Any]] {
+        [checkRun(11, "build", "completed", "cancelled", run: 901),
+         checkRun(12, "fixtures", "completed", "success", run: 901),
+         checkRun(13, "regressions", "completed", "failure", run: 901),
+         checkRun(14, "regression (${{ matrix.fixture }})", "completed", "cancelled", run: 901)]
+    }
+
+    @Test func doesNotStopOnACancelledJobOfARunStartedByHand() throws {
+        let state: [String: Any] = ["pr": Self.pullRequest(), "required": Self.required, "run_events": ["901": "workflow_dispatch"],
+                                    "check_runs": Self.linuxPassed + Self.manualRegressions]
+        let stopped = try Self.run(state)
+        #expect(stopped.status == 1, "\(stopped.output)")
+        #expect(stopped.output.contains("build ended with cancelled (not required, in a workflow run started by hand)"), "\(stopped.output)")
+        #expect(stopped.output.contains("stopped: #5: regressions ended with failure"), "\(stopped.output)")
+        #expect(Self.merges(stopped.calls).isEmpty)
+        #expect(!stopped.calls.contains { $0.starts(with: ["pr", "comment"]) })
+
+        let merged = try Self.run(state, ["--once", "--ignore-check", "regressions"])
+        #expect(merged.status == 0, "\(merged.output)")
+        #expect(merged.output.contains("regressions ended with failure (given with --ignore-check)"), "\(merged.output)")
+        #expect(Self.merges(merged.calls).count == 1)
+        let comment = try #require(merged.calls.filter { $0.starts(with: ["pr", "comment"]) }.only)
+        let body = try #require(comment.last)
+        #expect(body.contains("Merged at \(Self.sha)") && body.contains("- regressions ended with failure"), "\(body)")
+        #expect(body.contains("actions/runs/901/job/13"), "\(body)")
+        #expect(!body.contains("build"), "\(body)")
+        // The event of the run is read once, however many of its jobs were cancelled
+        #expect(merged.calls.filter { $0 == ["run", "view", "901", "--repo", "owner/repo", "--json", "event"] }.count == 1)
+
+        let noComment = try Self.run(state.merging(["comment_status": 1]) { $1 }, ["--once", "--ignore-check", "regressions"])
+        #expect(noComment.status == 0 && noComment.output.contains("could not comment on the ignored checks"), "\(noComment.output)")
+    }
+
+    /// A cancelled job of a run that a push or a pull request started is one of the pull request's checks and still
+    /// stops the merge; so does a cancelled required job of a run started by hand, and naming a required check with
+    /// --ignore-check.
+    @Test func stillStopsOnACancelledCheckOfThePullRequestOrARequiredOne() throws {
+        let unitTests = Self.checkRun(3, "unit-tests", "completed", "cancelled")
+        let pushed = try Self.run(["pr": Self.pullRequest(), "required": Self.required,
+                                   "check_runs": Self.linuxPassed + [unitTests]])
+        #expect(pushed.status == 1 && pushed.output.contains("stopped: #5: unit-tests ended with cancelled"), "\(pushed.output)")
+
+        let linux = Self.checkRun(2, "linux (swift 6.4)", "completed", "cancelled", run: 901)
+        let required = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "run_events": ["901": "workflow_dispatch"],
+                                     "check_runs": [Self.linuxPassed[0], linux]])
+        #expect(required.status == 1 && required.output.contains("stopped: #5: linux (swift 6.4) ended with cancelled"), "\(required.output)")
+
+        let named = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed],
+                                 ["--once", "--ignore-check", "linux (swift 6.3)"])
+        #expect(named.status == 1 && named.output.contains("--ignore-check names a required check (linux (swift 6.3))"), "\(named.output)")
+        #expect(Self.merges(named.calls).isEmpty)
     }
 
     @Test(arguments: [
