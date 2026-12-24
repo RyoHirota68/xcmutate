@@ -329,6 +329,9 @@ def plan_for(directory, parts, arguments):
                                                           capture_output=True).returncode != 0:
             # Each part copies the files of the checkout that git does not ignore: the parts' files would be mutated
             fail(f"{directory} is in the checkout and not ignored by git; use a directory below .build/ or outside")
+        if os.path.isdir(directory) and os.listdir(directory):
+            # The parts of an earlier split would count as done for this one, though run on other sources or tools
+            fail(f"{directory} holds files but no plan: plan a split in an empty or new directory")
         os.makedirs(directory, exist_ok=True)
         head, tree = git("rev-parse", "HEAD"), tree_digest(directory)
         tool, built_from = build_tool(directory)
@@ -559,10 +562,11 @@ def work(directory, worker):
             after, why = part_state(plan, directory, index)
             if after == RUNNING:
                 after, why = INTERRUPTED, "its self-mutation.sh still holds the lock of its directory"
-        # The shell did not run the part: no slot (75), or the plan did not hold any more (76)
-        refused = status == NO_SLOT and acquired is None or status == CHANGED and acquired is not None
-        log(directory, "end", worker=worker, part=index, status=status, state=after, stopped=stopping,
-            acquired=acquired, refused=refused)
+            # The shell did not run the part: no slot (75), or the plan did not hold any more (76)
+            refused = status == NO_SLOT and acquired is None or status == CHANGED and acquired is not None
+            # Under the lock that removed the claim: a worker that claims next counts this end
+            log(directory, "end", worker=worker, part=index, status=status, state=after, stopped=stopping,
+                acquired=acquired, refused=refused)
         if status == CHANGED and acquired is not None:
             check_plan(plan, directory)    # says what changed, and stops the worker
         if status == NO_SLOT and acquired is None and not stopping:

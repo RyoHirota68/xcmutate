@@ -378,6 +378,11 @@ import Testing
             let tracked = try Self.run(["run", inside.path, "--parts", "2", "--", "Sources/A.swift"], Self.environment(directory))
             #expect(tracked.status == 2 && tracked.output.contains("not ignored by git"), "\(tracked.output)")
             #expect(!FileManager.default.fileExists(atPath: inside.path))
+            // A directory with files of an earlier split
+            let used = directory.appendingPathComponent("used")
+            try FileManager.default.createDirectory(at: used.appendingPathComponent("part-1"), withIntermediateDirectories: true)
+            let reused = try Self.run(["run", used.path, "--parts", "2", "--", "Sources/A.swift"], Self.environment(directory))
+            #expect(reused.status == 2 && reused.output.contains("holds files but no plan"), "\(reused.output)")
             // Options that leave each session of a part cut short or sampled
             let limited = try Self.run(["run", queue.path, "--parts", "2", "--", "Sources/A.swift", "--time-limit=30m"], Self.environment(directory))
             #expect(limited.status == 2 && limited.output.contains("no --time-limit"), "\(limited.output)")
