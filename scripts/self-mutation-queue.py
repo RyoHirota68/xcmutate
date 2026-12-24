@@ -338,20 +338,23 @@ def plan_for(directory, parts, arguments):
             os.close(os.open(os.path.join(directory, ".planning"), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
         except FileExistsError:
             fail(f"another run plans a split in {directory}")
-        if set(os.listdir(directory)) != {".planning"}:
-            fail(f"{directory} holds files but no plan: plan a split in an empty or new directory")
-        head, tree = git("rev-parse", "HEAD"), tree_digest(directory)
-        tool, built_from = build_tool(directory)
-        if git("rev-parse", "HEAD") != head or tree_digest(directory) != tree:
-            fail("the checkout changed during the build of the tool; plan the split again")
-        ref = since_of(arguments)
-        plan = dict(parts=parts, arguments=arguments, head=head, tool=tool,
-                    since=ref, sinceCommit=git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") if ref else None,
-                    toolDigest=digest(tool), builtFrom=built_from, treeDigest=tree,
-                    createdAt=stamp())
-        write_json(path, plan)
-        log(directory, "plan", parts=parts)
-        os.remove(os.path.join(directory, ".planning"))
+        try:
+            if set(os.listdir(directory)) != {".planning"}:
+                fail(f"{directory} holds files but no plan: plan a split in an empty or new directory")
+            head, tree = git("rev-parse", "HEAD"), tree_digest(directory)
+            tool, built_from = build_tool(directory)
+            if git("rev-parse", "HEAD") != head or tree_digest(directory) != tree:
+                fail("the checkout changed during the build of the tool; plan the split again")
+            ref = since_of(arguments)
+            plan = dict(parts=parts, arguments=arguments, head=head, tool=tool,
+                        since=ref, sinceCommit=git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") if ref else None,
+                        toolDigest=digest(tool), builtFrom=built_from, treeDigest=tree,
+                        createdAt=stamp())
+            write_json(path, plan)
+            log(directory, "plan", parts=parts)
+        finally:
+            # Also when the build or a check failed: the next `run` may plan again
+            os.remove(os.path.join(directory, ".planning"))
         return plan
     if parts is not None and parts != plan["parts"]:
         fail(f"{directory} holds a split into {plan['parts']} parts; it is continued as it is, never renumbered"
