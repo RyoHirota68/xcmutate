@@ -75,6 +75,18 @@
       "acceptedAt" : "2026-12-24T00:53:39Z",
       "key" : "Sources/MutatorRunner/SharedProcess.swift::SharedProcess.inheritedEnvironment(caller:developerDirectory:isMacOS:isAppHosted:appBundleIdentifier:)::return-value::60d7b6eda51f24c5",
       "reason" : "Equivalent: environment is still empty at this return."
+    },
+    {
+      "acceptedAt" : "2026-12-24T11:02:00Z",
+      "key" : "Sources/MutatorRunner/SimulatorRestore.swift::SimulatorRestore.processInfo(_:)::boundary::1249a8ed697d467a",
+      "location" : "Sources/MutatorRunner/SimulatorRestore.swift:111:64 > -> >=",
+      "reason" : "Equivalent: when no process has the pid, sysctl succeeds with size 0 and leaves info zeroed, so p_pid is 0 and the check after it fails for every pid but 0. Pid 0 is the kernel's own process, which always exists, so the size is not 0 for it."
+    },
+    {
+      "acceptedAt" : "2026-12-24T11:02:00Z",
+      "key" : "Sources/MutatorRunner/TestFilterCheck.swift::TestFilterCheck.testTargets(describeOutput:)::boundary::1e30b1e73ae9e95e",
+      "location" : "Sources/MutatorRunner/TestFilterCheck.swift:148:98 < -> <=",
+      "reason" : "Equivalent: start is the index of a { and end that of a }, so the two are never the same index, and <= holds exactly when < does."
     }
   ],
   "keyVersion" : 2,
