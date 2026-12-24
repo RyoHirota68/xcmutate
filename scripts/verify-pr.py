@@ -129,6 +129,8 @@ READ_PATHS = [re.compile(OWNER_REPO + p + "$") for p in [
     rf"/commits/{SHA}/check-runs\?per_page=100&page=\d+",
     rf"/commits/{SHA}/status\?per_page=100",
     r"/check-runs/\d+/annotations",
+    r"/actions/runs/\d+",
+    r"/actions/jobs/\d+",
     r"/actions/workflows/regressions\.yml/runs\?branch=[A-Za-z0-9_./%-]+&per_page=50",
     r"/actions/workflows/checks\.yml/runs\?per_page=100&page=\d+",
 ]]
@@ -337,10 +339,12 @@ class Planner:
             if key not in latest or run["id"] > latest[key]["id"]:
                 latest[key] = run
         # As scripts/merge-when-ready.py: every check suite's newest run of each name counts, failed ones too; only a
-        # cancelled run that a newer run of the same name replaced (a new event on the same commit) is passed over
+        # cancelled run that a newer run of the same name, not cancelled itself, replaced (a new event on the same
+        # commit) is passed over
         return [run for run in sorted(latest.values(), key=lambda run: run["id"])
                 if not (run.get("conclusion") == "cancelled"
-                        and any(o["name"] == run["name"] and o["id"] > run["id"] for o in latest.values()))]
+                        and any(o["name"] == run["name"] and o["id"] > run["id"] and o.get("conclusion") != "cancelled"
+                                for o in latest.values()))]
 
     def check_status(self, runs, name, skipped_passes=False):
         """(status, words, the runs) of the check runs of one name on the head, over every check suite: one that
@@ -705,13 +709,20 @@ class Planner:
                               "needs something outside this repository; its result cannot be read here",
                               f"a person runs {check['command']} and quotes the result in the pull request"))
 
-        # A check run of the head that failed or was cancelled stops merge-when-ready.py, required or not
-        # (the jobs of a workflow run that an item reports are that item)
+        # A check run of the head that failed or was cancelled stops merge-when-ready.py, required or not, but for a
+        # job of a workflow run started by hand that was cancelled before it started (the jobs of a workflow run that
+        # an item reports are that item; a required check is an item of its own)
         for run in sorted(runs, key=lambda run: (run["name"], run["id"])):
             name = run["name"]
             if name in used or run_id(run) in reported:
                 continue
             status, words = self.classify_run(run, skipped_passes=True)
+            if status == "cancelled" and self.cancelled_unstarted_by_hand(run):
+                self.warnings.append(f"{name} was cancelled before it started in run {run_id(run)}, which was started "
+                                     "by hand: it tested nothing, and scripts/merge-when-ready.py does not stop on it "
+                                     f"(it lists it on the pull request just before the merge). {run.get('html_url') or ''}"
+                                     .rstrip())
+                continue
             if status in ("failed", "cancelled"):
                 items.append(item(f"check-run:{name}:{run['id']}", name, "ci", status, words,
                                   self.next_for_ci(status, run)))
@@ -756,6 +767,20 @@ class Planner:
             return "not-run", (f"{said}; its failing jobs got no runner ({', '.join(not_run)}): nothing was observed, "
                                f"`gh run rerun {run.get('id')} --failed`")
         return status, said
+
+    def cancelled_unstarted_by_hand(self, check_run):
+        """As scripts/merge-when-ready.py: whether the check run is a job of a workflow run started by hand
+        (workflow_dispatch) that no runner took and that ran no step."""
+        job = re.search(r"/actions/runs/(\d+)/job/(\d+)", check_run.get("details_url") or check_run.get("html_url") or "")
+        if not job:
+            return False
+        try:
+            if (self.source.get(self.path(f"actions/runs/{job.group(1)}")) or {}).get("event") != "workflow_dispatch":
+                return False
+            data = self.source.get(self.path(f"actions/jobs/{job.group(2)}")) or {}
+        except Failure:
+            return False    # not known: the cancelled job stays an item that needs attention
+        return not data.get("steps") and not data.get("runner_name")
 
     def classify_workflow_run(self, run, workflow):
         link = run.get("html_url") or ""

@@ -28,6 +28,27 @@ the checks that `gh pr checks --required` reports), on that commit.
   required is left as it is: running it again starts a new attempt of its workflow run, and while that attempt waits,
   the commit's check runs can leave out jobs of the run, required ones among them, so GitHub refuses the merge.
 - After it ran a job again, the script does not merge until that workflow run has ended.
+- A job that is not required and was cancelled before it started (no runner and no step) in a workflow run started
+  by hand (`workflow_dispatch`, such as a run of the regressions on GitHub that waited for a macOS runner and was
+  cancelled) does not stop the script: it tested nothing, such a run is not one of the pull request's checks, and
+  whatever the merge needs from it has to have passed before the script is started (see below). The script says so
+  once in its log and, just before the merge, in a comment on the pull request; when that comment cannot be posted,
+  nothing is merged. A job cancelled after it started (by hand, or at its `timeout-minutes`, which GitHub reports as a
+  cancellation) still stops it, and so does a cancelled required job.
+- --ignore-check NAME@JOB (it can be given more than once) names a check that is not required and the id of one job
+  of it, in a workflow run started by hand, that the person who starts the script has decided not to look at because
+  the same check passed in another way on the --head commit (such as all the regressions run locally while the GitHub
+  run of the regressions failed for want of a runner; the job id is the one that the script's stop message gives). A
+  failure or cancellation of that job does not stop the script: it is said in the log and in a comment on the pull
+  request just before the merge. Any other job of the check (another dispatch on the same commit, or a new attempt of the
+  same run, whose jobs may really have run) still stops it. It never covers a check of a run that a
+  push or the pull request started (the CI of the pull request, macOS `unit-tests` among them), and a required check
+  cannot be named: naming one stops the script.
+- When what started a workflow run, or a job, cannot be read for a GitHub error, the check waits for the next poll, at
+  most 3 times in a row; then, or at once when GitHub does not know the run or the job (HTTP 404 or 422), the check
+  counts as one that cannot be passed over. Only a cancelled check, or one named with --ignore-check, is read so.
+- A cancelled check run is passed over when a newer run of the same name that was not cancelled replaced it (a new
+  event on the same commit); a newer cancelled one does not hide it.
 - A check that failed, timed out or was cancelled for another reason stops the script with the check's name and link,
   whether it is required or not (a failing macOS `unit-tests` stops it too). So do a conflict with the base branch,
   a draft, a closed pull request, and a refused merge. A merge refused with "the base branch policy prohibits the
@@ -41,9 +62,12 @@ the checks that `gh pr checks --required` reports), on that commit.
 - Checks that are not required are not waited for: once the required ones have passed, the merge does not wait for one
   that is still queued or running (such as a macOS job waiting for a runner). Anything else the merge needs, such as a
   run of the regressions, has to have passed before the script is started.
-- It never uses `--admin`, never edits the pull request, and stops after --max-hours (default 24).
+- It never uses `--admin`, never edits the pull request (its only write besides the merge is the comment that lists
+  the checks that did not pass and did not stop it), and stops after --max-hours (default 24).
 
-Polling: one poll makes three or four API calls. Keep the interval at five minutes (GitHub allows 5,000 calls an hour
+Polling: one poll makes three or four API calls. A failed or cancelled check that is not required adds, once per
+workflow run, a read of what started the run, and for a cancelled job of a run started by hand, once per job, a read
+of the job. Keep the interval at five minutes (GitHub allows 5,000 calls an hour
 for an account, shared by everything that uses it).
 
 Exit status: 0 merged (or merged already at the --head commit), 1 stopped (the message says why), 2 usage, 3 still waiting (--once only).
@@ -65,6 +89,13 @@ BASE_MODIFIED = "Base branch was modified"
 BASE_MODIFIED_RETRIES = 3
 FAILED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"}
 PASSED = {"success", "neutral", "skipped"}
+
+
+READ_RETRIES = 3
+
+
+class Unknown(Exception):
+    """What started a workflow run, or a job, could not be read: looked at again at the next poll."""
 
 
 class Stop(Exception):
@@ -133,7 +164,7 @@ HEAD_SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 
 
 class Watcher:
-    def __init__(self, github, number, head, once=False, head_wait=120, head_poll=10):
+    def __init__(self, github, number, head, once=False, head_wait=120, head_poll=10, ignore=()):
         self.github = github
         self.number = number
         self.head = head        # the commit that the decision to merge was made for: no other is merged
@@ -148,6 +179,13 @@ class Watcher:
         self.refusals = 0       # merges refused by the branch policy in a row
         self.base_moves = 0     # merges refused because the base branch had just moved, in a row
         self.last_line = None
+        self.ignore = set(ignore)   # (check, job id) that the person chose not to look at: not required ones
+        self.ignored = {}       # job or check run id -> (name, a line about a check that did not stop the merge)
+        self.events = {}        # workflow run -> the event that started it
+        self.unstarted = {}     # job id -> whether it was cancelled before a runner took it
+        self.read_errors = {}   # API path -> polls in a row in which reading it failed for a GitHub error
+        self.failed_now = {}    # API path -> the error of reading it in this poll: not read again in the same poll
+        self.posted = set()     # keys of self.ignored already said in a comment on the pull request
 
     def say(self, line):
         if line != self.last_line:
@@ -220,6 +258,7 @@ class Watcher:
 
     def poll(self):
         """One look. Returns True when merged; raises Stop; returns False to wait."""
+        self.failed_now = {}
         pr = self.wait_for_push(self.view())
         if pr["state"] == "MERGED":
             if pr["headRefOid"] != self.head:
@@ -255,6 +294,10 @@ class Watcher:
             if key not in latest or run["id"] > latest[key]["id"]:
                 latest[key] = run
         names = {name for _, name in latest}
+        named_required = sorted({name for name, _ in self.ignore} & set(required))
+        if named_required:
+            raise Stop(f"#{self.number}: --ignore-check names a required check ({', '.join(named_required)}); a "
+                       "required check is never ignored.")
         waiting = []
         for (_, name), run in sorted(latest.items(), key=lambda item: (item[0][1], item[1]["id"])):
             if run["status"] != "completed":
@@ -272,10 +315,25 @@ class Watcher:
                     self.skip_job(name, run)
                 continue
             if conclusion == "cancelled" and any(other["name"] == name and other["id"] > run["id"]
+                                                 and other.get("conclusion") != "cancelled"
                                                  for other in latest.values()):
                 continue    # a newer run of the same check (a new event on the same commit) replaced it
+            try:
+                # The cheap tests first: only a cancelled job or a named one is read from GitHub
+                if conclusion in FAILED and name not in required and (
+                        self.named(name, run) or conclusion == "cancelled") and self.started_by_hand(run) and (
+                        self.named(name, run) or self.never_started(run)):
+                    self.ignore_run(name, conclusion, run)
+                    continue
+            except Unknown as error:
+                waiting.append(f"{name} ({error}; read again at the next poll)")
+                continue
             if conclusion in FAILED:
-                raise Stop(f"#{self.number}: {name} ended with {conclusion} on {sha[:8]}: {run.get('html_url') or ''}"
+                given = (" (named with --ignore-check, but not in a run that is known to be started by hand)"
+                         if self.named(name, run) else
+                         " (--ignore-check covers only the job it names, and only in a run started by hand)"
+                         if any(name == ignored for ignored, _ in self.ignore) else "")
+                raise Stop(f"#{self.number}: {name} ended with {conclusion} on {sha[:8]}{given}: {run.get('html_url') or ''}"
                            f"\n  read it with `gh run view --job {(job_ids(run) or ('', run['id']))[1]} --log-failed`, "
                            "fix it, review and push.")
         waiting += [f"{name} not started" for name in required if name not in names]
@@ -288,6 +346,7 @@ class Watcher:
             return False
 
         self.say(f"#{self.number} {sha[:8]}: {', '.join(required)} passed; merging")
+        self.comment_ignored(sha)
         merged = self.github.run("pr", "merge", str(self.number), "--repo", self.github.repo, "--squash",
                                  "--delete-branch", "--match-head-commit", sha, check=False)
         if merged.returncode != 0:
@@ -318,6 +377,74 @@ class Watcher:
             raise Stop(f"#{self.number}: gh pr merge refused: {message}")
         print(f"{time.strftime('%H:%M')} #{self.number} merged ({pr['url']}).", flush=True)
         return True
+
+    def read_once(self, cache, key, path, what):
+        """The answer of the API for `path`, read once into `cache`; None when GitHub does not know it. A GitHub error
+        raises Unknown, so that the check waits for the next poll; after READ_RETRIES of them in a row it is None."""
+        if key not in cache:
+            if path in self.failed_now:     # failed already in this poll: one failure per poll counts
+                raise Unknown(f"could not read {what}: {self.failed_now[path]}")
+            try:
+                cache[key] = self.api_or_none(path)
+            except (RuntimeError, json.JSONDecodeError) as error:
+                self.failed_now[path] = error
+                self.read_errors[path] = self.read_errors.get(path, 0) + 1
+                if self.read_errors[path] <= READ_RETRIES:
+                    raise Unknown(f"could not read {what}: {error}")
+                self.say(f"#{self.number}: could not read {what} in {self.read_errors[path]} polls in a row ({error})")
+                cache[key] = None
+        return cache[key]
+
+    def started_by_hand(self, run):
+        """Whether the check run is a job of a workflow run started by hand (workflow_dispatch)."""
+        ids = job_ids(run)
+        if ids is None:
+            return False
+        data = self.read_once(self.events, ids[0], f"repos/{self.github.repo}/actions/runs/{ids[0]}",
+                              f"what started run {ids[0]}")
+        return isinstance(data, dict) and data.get("event") == "workflow_dispatch"
+
+    def never_started(self, run):
+        """Whether the job of the check run was cancelled before a runner took it: it has no runner and no step (a job
+        that ran until its timeout-minutes is reported as cancelled too, but it ran on a runner)."""
+        ids = job_ids(run)
+        if ids is None:
+            return False
+        # A job that has ended does not change: read once
+        job = self.read_once(self.unstarted, ids[1], f"repos/{self.github.repo}/actions/jobs/{ids[1]}", f"job {ids[1]}")
+        return isinstance(job, dict) and not job.get("steps") and not job.get("runner_name")
+
+    def named(self, name, run):
+        """Whether --ignore-check names this job of the check."""
+        return (name, str((job_ids(run) or (None, run["id"]))[1])) in self.ignore
+
+    def ignore_run(self, name, conclusion, run):
+        key = (job_ids(run) or (None, run["id"]))[1]
+        if key in self.ignored:
+            return
+        why = ("given with --ignore-check" if self.named(name, run)
+               else "not required, cancelled before it started, in a workflow run started by hand")
+        line = f"{name} ended with {conclusion} ({why})" + (f": {run['html_url']}" if run.get("html_url") else "")
+        self.ignored[key] = (name, line)
+        print(f"{time.strftime('%H:%M')} #{self.number}: {line}; it does not stop the merge", flush=True)
+
+    def comment_ignored(self, sha):
+        """Just before the merge, says on the pull request which checks that are not required had not passed and did not
+        stop it: those given with --ignore-check and the jobs of runs started by hand that were cancelled before they
+        started. The comment is their record: when it cannot be posted, nothing is merged."""
+        new = [key for key in self.ignored if key not in self.posted]   # a later poll can pass over more jobs
+        lines = [self.ignored[key][1] for key in new]
+        if not lines:
+            return
+        body = (f"merge-when-ready.py is merging this pull request at {sha}. It did not stop on these checks, which are "
+                "not required (each says why):\n\n" + "\n".join(f"- {line}" for line in lines))
+        result = self.github.run("pr", "comment", str(self.number), "--repo", self.github.repo, "--body", body,
+                                 check=False)
+        if result.returncode != 0:
+            raise Stop(f"#{self.number}: could not comment on the checks that did not stop the merge "
+                       f"({(result.stderr or result.stdout).strip()}); nothing is merged, since the comment is their "
+                       "record. Run the script again.")
+        self.posted.update(new)
 
     def rerun_job(self, name, run):
         ids = job_ids(run)
@@ -370,6 +497,11 @@ def main():
     parser.add_argument("--head-wait", type=float, default=120, metavar="SECONDS",
                         help="how long to wait for a push of --head to reach the pull request while its head is an "
                              "ancestor of --head (default 120)")
+    parser.add_argument("--ignore-check", action="append", default=[], metavar="NAME@JOB",
+                        help="a check that is not required and the id of its job, in a run started by hand, that "
+                             "failed while the check passed in another way on --head (such as the regressions run "
+                             "locally): that job does not stop the merge; said in the log and in a comment on the pull "
+                             "request; may be given more than once")
     parser.add_argument("--head-poll", type=float, default=10, help=argparse.SUPPRESS)
     parser.add_argument("--gh", default=os.environ.get("MERGE_WHEN_READY_GH", "gh"), help=argparse.SUPPRESS)
     options = parser.parse_args()
@@ -380,6 +512,13 @@ def main():
         parser.error("--interval below 60 seconds spends GitHub's API limit; keep it at 300")
     if options.head_poll < 5 and options.gh == "gh":
         parser.error("--head-poll below 5 seconds spends GitHub's API limit")
+    ignore = set()
+    for given in options.ignore_check:
+        name, _, job = given.rpartition("@")
+        if not name or not job.isdigit():
+            parser.error(f"--ignore-check {given}: give NAME@JOB, the check's name and the id of its job that is not "
+                         "looked at (the number after /job/ in its link, which the stop message gives)")
+        ignore.add((name, job))
     if options.head_wait < 0:
         parser.error("--head-wait must not be negative")
 
@@ -391,7 +530,7 @@ def main():
         print(f"merge-when-ready: cannot tell the repository ({error}); give --repo owner/name", file=sys.stderr)
         return 2
     watcher = Watcher(GitHub(options.gh, repo), options.pr, options.head, once=options.once,
-                      head_wait=options.head_wait, head_poll=options.head_poll)
+                      head_wait=options.head_wait, head_poll=options.head_poll, ignore=ignore)
     deadline = time.time() + options.max_hours * 3600
     errors = 0
     while True:

@@ -431,7 +431,13 @@ commands for an agent.
    changed, apply step 5 to it (a later push that changes what decides a verdict needs a new run; a clean rebase or a
    change that does not affect verdicts does not), and start it again with the new head. Started right after the
    push, it first waits up to two minutes while GitHub still reports the head from before the push (an ancestor of
-   `--head`, or any commit while the branch on GitHub already points at `--head`, as after a force-push).
+   `--head`, or any commit while the branch on GitHub already points at `--head`, as after a force-push). A job
+   that is not required and was cancelled before it started in a workflow run started by hand (a run of the
+   regressions on GitHub that waited for a macOS runner) does not stop it; one cancelled after it started, such as at
+   its `timeout-minutes`, does. Each such job is listed in a comment on the pull request just before the merge. When such a run (started by hand) failed for a check that passed in another way on the
+   same commit (all the regressions run locally, quoted on the pull request), name that check with
+   `--ignore-check <name>@<job id>`, which covers that job only (not a new attempt or another dispatch): the script says so in its log and in a comment on the pull request just before the merge. A
+   required check cannot be named.
 
 A release is a tag on `main`. It runs `unit-tests`, the regressions and the checks that take hours on its commit
 before the tag ([docs/development/releasing.md](docs/development/releasing.md)).

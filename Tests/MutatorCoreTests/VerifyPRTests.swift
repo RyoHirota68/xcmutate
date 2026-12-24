@@ -223,6 +223,48 @@ import Testing
         #expect(stale.plan["status"] as? String == "incomplete")
     }
 
+    /// As merge-when-ready.py (#343): a job that is not required, cancelled before it started in a workflow run
+    /// started by hand, tested nothing and is a warning, not an item; one that ran on a runner (cancelled at its
+    /// timeout) or one of a run that a push started is an item that needs attention.
+    @Test func aJobCancelledBeforeItStartedInARunStartedByHandIsNotAnItem() throws {
+        let cancelled = Self.checkRun(31, "lint", "completed", "cancelled", runID: 901)
+        func plan(event: String, ran: Bool) throws -> Result {
+            try Self.plan(Self.responses(diff: "pr-294.diff", checkRuns: Self.linuxPassed + [cancelled], extra: [
+                "repos/owner/repo/actions/runs/901": ["id": 901, "event": event],
+                "repos/owner/repo/actions/jobs/31": ["id": 31, "runner_name": ran ? "runner 1" : NSNull(),
+                                                     "steps": ran ? [["name": "Set up job"]] : [] as [Any]],
+            ]))
+        }
+        let unstarted = try plan(event: "workflow_dispatch", ran: false)
+        #expect(unstarted.items["check-run:lint:31"] == nil, "\(unstarted.output)")
+        #expect(unstarted.plan["status"] as? String != "attention", "\(unstarted.output)")
+        #expect(((unstarted.plan["warnings"] as? [String]) ?? []).contains {
+            $0.contains("lint was cancelled before it started in run 901") && $0.contains("does not stop on it")
+        }, "\(unstarted.output)")
+
+        // A newer dispatch cancelled before it started does not hide an older job that ran and was cancelled
+        let older = Self.checkRun(30, "lint", "completed", "cancelled", runID: 900)
+        let both = try Self.plan(Self.responses(diff: "pr-294.diff", checkRuns: Self.linuxPassed + [older, cancelled], extra: [
+            "repos/owner/repo/actions/runs/900": ["id": 900, "event": "workflow_dispatch"],
+            "repos/owner/repo/actions/jobs/30": ["id": 30, "runner_name": "runner 1", "steps": [["name": "Set up job"]]],
+            "repos/owner/repo/actions/runs/901": ["id": 901, "event": "workflow_dispatch"],
+            "repos/owner/repo/actions/jobs/31": ["id": 31, "runner_name": NSNull(), "steps": [] as [Any]],
+        ]))
+        #expect(both.status(of: "check-run:lint:30") == "cancelled", "\(both.output)")
+        #expect(both.items["check-run:lint:31"] == nil, "\(both.output)")
+        #expect(both.plan["status"] as? String == "attention")
+
+        // A workflow run that cannot be read leaves the job an item, as before
+        let unknown = try Self.plan(Self.responses(diff: "pr-294.diff", checkRuns: Self.linuxPassed + [cancelled]))
+        #expect(unknown.status(of: "check-run:lint:31") == "cancelled", "\(unknown.output)")
+
+        for (event, ran) in [("workflow_dispatch", true), ("push", false)] {
+            let stops = try plan(event: event, ran: ran)
+            #expect(stops.status(of: "check-run:lint:31") == "cancelled", "\(event) \(ran): \(stops.output)")
+            #expect(stops.plan["status"] as? String == "attention")
+        }
+    }
+
     /// Evidence for another commit, a cancelled run and a failed one are each their own status; none turns green.
     @Test func staleCancelledAndFailedEvidence() throws {
         // checks.yml runs from main: its title names the ref it checked, a commit or, without a known commit, the branch
