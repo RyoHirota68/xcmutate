@@ -11,8 +11,22 @@
 #          step (result.sh) fails, and the comment (comment.sh, with a stand-in gh) names exactly the one lost key
 #   3. a pull request that also changes production code: one run as usual, no comparison
 #   4. an unknown value of the input: exit code 64 in the outputs
+#   5. a test with companions (README.md, CHANGELOG.md, docs/, changelog.d/): compared, the companions listed
+#   6. the shape of a pull request that changes tests and xcmutate.accepted.json: the assertions of testDiscount
+#      removed and the lost mutant accepted, with no accepted file at the merge base: the loss is still reported,
+#      both runs read one empty policy outside the checkout, and the accepted key is listed apart; with
+#      fail-on-lost the outputs say lost and the last step fails
+#   7. from a base whose accepted file accepts the boundary mutant: the file removed with a test that detects that
+#      mutant (no added detection), and a reason edited with a key added and a test that behaves the same (no added
+#      or lost detection)
+#   8. a malformed accepted file, --accepted in args naming the changed file, and a profile: one run, and the
+#      outputs say incomplete
+#   9. --accepted in args naming another file: kept, and no copy of the merge base's file
+#  10. one run as usual: a rename from docs/ to a folder that is not a companion, Markdown beside the tests, a
+#      workflow, documents alone and the accepted file alone
+#  Each case checks how many runs there were and that the checkout is clean, with no worktree left behind.
 #
-#   scripts/verify-action-compare.sh      (after swift build; uses .build/debug/xcmutate; 3 to 5 minutes)
+#   scripts/verify-action-compare.sh      (after swift build; uses .build/debug/xcmutate; 4 to 8 minutes)
 #
 # scripts/verify-action-gate.py checks the decisions of fail-on-lost for every other kind of comparison, without runs.
 set -euo pipefail
@@ -25,6 +39,9 @@ git_local() { git -c user.name=fixture -c user.email=fixture@example.invalid "$@
 
 cp -R "$root/Fixtures/Impact" "$tmp/shop"
 cd "$tmp/shop"
+mkdir docs
+echo "# Shop" >README.md
+echo "# Guide" >docs/guide.md
 git init -q -b main
 git add .
 git_local commit -qm base
@@ -32,11 +49,51 @@ git_local commit -qm base
 # Runs the action's run step as in a pull request from the current branch into main; $1 names the case
 run_case() {
   rm -rf mutation-report "$tmp/output"
-  GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=main INPUT_SINCE=main INPUT_TEST_ONLY_PULL_REQUESTS="${COMPARE:-compare}" INPUT_FAIL_ON_SURVIVED="${GATE:-false}" INPUT_FAIL_ON_LOST="${LOST_GATE:-false}" \
-    INPUT_PACKAGE=. INPUT_SCHEME=Shop INPUT_FILES=Sources/Shop/Price.swift INPUT_PULL_REQUEST_COMMENT=true \
+  GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF="${BASE:-main}" INPUT_SINCE="${BASE:-main}" INPUT_TEST_ONLY_PULL_REQUESTS="${COMPARE:-compare}" INPUT_FAIL_ON_SURVIVED="${GATE:-false}" INPUT_FAIL_ON_LOST="${LOST_GATE:-false}" \
+    INPUT_PACKAGE=. INPUT_SCHEME=Shop INPUT_FILES=Sources/Shop/Price.swift INPUT_PULL_REQUEST_COMMENT=true INPUT_ARGS="${ARGS:-}" \
     INPUT_WORK_DIR="$tmp/work-$1" GITHUB_OUTPUT="$tmp/output" "$root/action/run.sh" >"$tmp/log-$1" 2>&1 \
     || fail "$1: run.sh exited with $?: $(tail -20 "$tmp/log-$1")"
+  local runs
+  runs="$(grep -c '^xcmutate run ' "$tmp/log-$1" || true)"
+  [[ "$runs" == "${RUNS:-2}" ]] || fail "$1: $runs runs of the tool, not ${RUNS:-2}: $(grep 'test-only-pull-requests' "$tmp/log-$1")"
+  [[ -z "$(git status --porcelain --untracked-files=all -- . ':!mutation-report')" ]] || fail "$1: the checkout is not clean: $(git status --short)"
+  [[ "$(git worktree list | wc -l | tr -d ' ')" == 1 ]] || fail "$1: a worktree is left: $(git worktree list)"
 }
+# One run as usual for the pull request of the current branch, with the reason $2 in the log; $1 names the case
+one_run() {
+  RUNS=1 run_case "$1"
+  grep -F "one run as usual" "$tmp/log-$1" | grep -qF "$2" || fail "$1: no message about one run: $(grep 'test-only' "$tmp/log-$1" | tail -5)"
+  [[ ! -e mutation-report/comparison.json ]] || fail "$1: there is a comparison"
+  echo "  ok: $1: one run, no comparison"
+}
+accepted_file() {   # an accepted file with the keys and reasons of the arguments, as `xcmutate accept` writes it
+  /usr/bin/python3 - "$@" >xcmutate.accepted.json <<'PY'
+import json, sys
+pairs = list(zip(sys.argv[1::2], sys.argv[2::2]))
+entries = [{"acceptedAt": "2026-01-01T00:00:00Z", "key": key, "reason": reason} for key, reason in pairs]
+print(json.dumps({"accepted": entries, "keyVersion": 1, "version": 1}, indent=2, sort_keys=True))
+PY
+}
+changes() {   # the lengths of the lists of acceptance-changes.json, as "added removed reasonChanged"
+  /usr/bin/python3 -c 'import json; c = json.load(open("mutation-report/acceptance-changes.json")); print(len(c["added"]), len(c["removed"]), len(c["reasonChanged"]))'
+}
+counts() {   # the added and lost detections of comparison.json, as "added lost"
+  /usr/bin/python3 -c 'import json; c = json.load(open("mutation-report/comparison.json"))["counts"]; print(c.get("added", 0), c.get("lost", 0))'
+}
+key_of() {   # the stable key of the mutant of discounted(_:) with operator $1 in comparison.json
+  /usr/bin/python3 - "$1" <<'PY'
+import json, sys
+print(next(e["key"] for e in json.load(open("mutation-report/comparison.json"))["entries"]
+           if "discounted" in e["key"] and e["key"].split("::")[2] == sys.argv[1]))
+PY
+}
+accepted_arguments() {   # the values of --accepted in the commands of the log of case $1, one per line
+  grep '^xcmutate run ' "$tmp/log-$1" | grep -oE -- '--accepted [^ ]+' | cut -d' ' -f2 || true
+}
+add_assertion() { sed -i '' 's/XCTAssertEqual(Price.discounted(50), 50) }/XCTAssertEqual(Price.discounted(50), 50); XCTAssertEqual(Price.discounted(100), 100) }/' Tests/ShopTests/PriceTests.swift; }
+drop_assertions() { sed -i '' 's/XCTAssertEqual(Price.discounted(200), 190); XCTAssertEqual(Price.discounted(50), 50)/_ = Price.discounted(200)/' Tests/ShopTests/PriceTests.swift; }
+stage() { git add -A -- . ':!mutation-report'; }   # every change but the reports of the case before
+touch_test() { echo "// A comment" >>Tests/ShopTests/PriceTests.swift; }
 outcome() {   # the mutants of discounted(_:) with outcome $1, as "<operator> <before> <after>"
   /usr/bin/python3 - "$1" <<'PY'
 import json, sys
@@ -57,7 +114,7 @@ PY
 
 echo "== 1. a pull request that adds an assertion (added)"
 git switch -qc added main
-sed -i '' 's/XCTAssertEqual(Price.discounted(50), 50) }/XCTAssertEqual(Price.discounted(50), 50); XCTAssertEqual(Price.discounted(100), 100) }/' Tests/ShopTests/PriceTests.swift
+add_assertion
 git_local commit -qam "Test the discount at 100"
 run_case added
 grep -qx exit-code=0 "$tmp/output" || fail "added: $(cat "$tmp/output")"
@@ -71,7 +128,7 @@ echo "  ok: $(outcome added) (added); $(grep 'Detected\|Undetected' mutation-rep
 
 echo "== 2. a pull request that removes the assertions of a test (lost)"
 git switch -qc lost main
-sed -i '' 's/XCTAssertEqual(Price.discounted(200), 190); XCTAssertEqual(Price.discounted(50), 50)/_ = Price.discounted(200)/' Tests/ShopTests/PriceTests.swift
+drop_assertions
 git diff --quiet HEAD && fail "lost: the test did not change"
 git_local commit -qam "Drop the assertions of testDiscount"
 GATE=true run_case lost
@@ -81,6 +138,9 @@ grep -qx exit-code=0 "$tmp/output" || fail "lost: fail-on-survived was applied: 
 grep -q 'Detected before, not now: 1' mutation-report/comment.md || fail "lost: the comment does not show it"
 not_dirty lost
 echo "  ok: $(outcome lost | tr '\n' ';') (lost); $(grep 'Detected\|Undetected' mutation-report/comment.md | tr '\n' ' ')"
+lost_key="$(key_of ternary-swap)"
+boundary_key="$(key_of boundary)"
+[[ -z "$(accepted_arguments lost)" ]] || fail "lost: --accepted without a change of the accepted file"
 
 echo "== 2b. the same pull request with fail-on-lost"
 GATE=true LOST_GATE=true run_case lost-gate
@@ -111,15 +171,132 @@ git switch -qc mixed added
 sed -i '' 's/total > 100 ? total - 10 : total }/total > 100 ? total - 10 : total + 0 }/' Sources/Shop/Price.swift
 git diff --quiet HEAD && fail "mixed: the production file did not change"
 git_local commit -qam "Change production code too"
-run_case mixed
-grep -q 'changes Swift files that are not tests; one run as usual' "$tmp/log-mixed" || fail "mixed: no message about one run: $(tail -5 "$tmp/log-mixed")"
-[[ ! -e mutation-report/comparison.json ]] || fail "mixed: there is a comparison"
+one_run mixed "the pull request changes Swift files that are not tests"
 grep -qx exit-code=0 "$tmp/output" || fail "mixed: $(cat "$tmp/output")"
-echo "  ok: one run, no comparison"
 
 echo "== 4. an unknown value"
-COMPARE=yes run_case unknown
+RUNS=0 COMPARE=yes run_case unknown
 grep -qx exit-code=64 "$tmp/output" || fail "unknown: $(cat "$tmp/output")"
 echo "  ok: exit code 64"
+
+echo "== 5. a test with companions"
+git switch -qc companions main
+add_assertion
+echo "More." >>README.md
+echo "## Unreleased" >CHANGELOG.md
+echo "More." >>docs/guide.md
+mkdir -p docs/more changelog.d
+echo "# Testing" >docs/more/testing.md
+printf '### Added\n\n- A test.\n' >changelog.d/1.md
+stage
+git_local commit -qm "Test the discount at 100 and say so"
+run_case companions
+[[ "$(outcome added)" == "boundary Survived Killed" ]] || fail "companions: $(outcome added)"
+grep -qF 'companions of the tests, allowed: CHANGELOG.md, README.md, changelog.d/1.md, docs/guide.md, docs/more/testing.md' "$tmp/log-companions" \
+  || fail "companions: not listed: $(grep test-only "$tmp/log-companions")"
+grep -q 'Also changed by this pull request, besides tests: `CHANGELOG.md`' mutation-report/comment.md || fail "companions: the comment does not list them"
+[[ ! -e mutation-report/acceptance-changes.json ]] || fail "companions: acceptance-changes.json without a change of the file"
+echo "  ok: compared, $(grep -o 'allowed: .*' "$tmp/log-companions")"
+
+echo "== 6. tests and an accepted file in one pull request: the lost mutant accepted"
+git switch -qc accept-lost main
+drop_assertions
+accepted_file "$lost_key" "The assertions are gone"
+stage
+git_local commit -qm "Drop the assertions of testDiscount and accept its mutant"
+LOST_GATE=true run_case accept-lost
+[[ "$(value comparison-status)" == lost && "$(value comparison-lost)" == 1 ]] || fail "accept-lost: $(cat "$tmp/output")"
+if env EXIT_CODE="$(value exit-code)" FAIL_ON_LOST=true COMPARISON_STATUS="$(value comparison-status)" \
+    COMPARISON_LOST="$(value comparison-lost)" COMPARISON_REASON="$(value comparison-reason)" "$root/action/result.sh" >"$tmp/log-result" 2>&1; then
+  fail "accept-lost: the last step passed with fail-on-lost: $(cat "$tmp/log-result")"
+fi
+[[ "$(outcome lost)" == "ternary-swap Killed Survived" ]] || fail "accept-lost: the loss is hidden: lost $(outcome lost)"
+[[ "$(changes)" == "1 0 0" ]] || fail "accept-lost: acceptance changes $(changes)"
+grep -q 'Detected before, not now: 1' mutation-report/comment.md || fail "accept-lost: the comment does not show the loss"
+grep -q 'Accepted now, not before: 1' mutation-report/comment.md || fail "accept-lost: the comment does not show the accepted key"
+grep -q 'the merge base has no `xcmutate.accepted.json`' mutation-report/mutation.md || fail "accept-lost: the report does not name the policy"
+policy="$(accepted_arguments accept-lost | sort -u)"
+[[ "$(accepted_arguments accept-lost | wc -l | tr -d ' ')" == 2 && "$(wc -l <<<"$policy" | tr -d ' ')" == 1 ]] \
+  || fail "accept-lost: not one --accepted for both runs: $(accepted_arguments accept-lost)"
+[[ "$policy" == /* && "$policy" != "$tmp/shop"/* ]] || fail "accept-lost: the policy is not outside the checkout: $policy"
+not_dirty accept-lost
+echo "  ok: lost $(outcome lost), acceptance changes (added removed reason) $(changes), policy outside the checkout, fail-on-lost fails"
+
+echo "== 7. from a base that accepts the boundary mutant"
+git switch -qc accepting main
+accepted_file "$boundary_key" "Discounts start above 100"
+stage
+git_local commit -qm "Accept the boundary mutant"
+git switch -qc unaccept accepting
+add_assertion
+git rm -q xcmutate.accepted.json
+git_local commit -qam "Test the discount at 100 and accept nothing"
+BASE=accepting run_case unaccept
+[[ "$(counts)" == "0 0" ]] || fail "unaccept: (added lost) $(counts)"
+[[ "$(changes)" == "0 1 0" ]] || fail "unaccept: acceptance changes $(changes)"
+echo "  ok: file removed: (added lost) $(counts), acceptance changes $(changes)"
+git switch -qc reason accepting
+touch_test
+accepted_file "$boundary_key" "Prices of 100 and less have no discount" "$lost_key" "Also this one"
+git_local commit -qam "Explain the boundary mutant better and accept the swap"
+BASE=accepting run_case reason
+[[ "$(counts)" == "0 0" ]] || fail "reason: (added lost) $(counts)"
+[[ "$(value comparison-status)" == passed ]] || fail "reason: $(cat "$tmp/output")"
+[[ "$(changes)" == "1 0 1" ]] || fail "reason: acceptance changes $(changes)"
+grep -q 'Another reason: 1' mutation-report/comment.md || fail "reason: the comment does not show the edit"
+echo "  ok: reason edited and a key added, same tests: (added lost) $(counts), acceptance changes $(changes)"
+
+echo "== 8. a malformed accepted file; --accepted naming the changed file"
+git switch -qc malformed main
+touch_test
+echo '{"accepted": [' >xcmutate.accepted.json
+stage
+git_local commit -qm "Break the accepted file"
+one_run malformed "xcmutate.accepted.json of the pull request cannot be read"
+grep -q 'xcmutate.accepted.json of the pull request cannot be read' "$tmp/log-malformed" || fail "malformed: no reason"
+[[ "$(value comparison-status)" == incomplete ]] || fail "malformed: $(cat "$tmp/output")"
+git switch -q accept-lost
+ARGS=$'--accepted\nxcmutate.accepted.json' one_run explicit-root "not the one of the merge base"
+grep -q 'not the one of the merge base' "$tmp/log-explicit-root" || fail "explicit-root: no reason"
+INPUT_PROFILE=ci one_run profile "a profile or a config file of args may hold gates"
+grep -q 'a profile or a config file of args may hold gates' "$tmp/log-profile" || fail "profile: no reason"
+
+echo "== 9. --accepted in args naming another file, by a path relative to the checkout"
+# An ignored file, which the worktree of the merge base does not have
+mkdir -p ci && echo '{"accepted": [], "version": 1}' >ci/custom.json && echo /ci/ >>.git/info/exclude
+ARGS="--accepted=ci/custom.json" run_case explicit
+custom="$(pwd -P)/ci/custom.json"
+[[ "$(accepted_arguments explicit | sort -u)" == "$custom" && "$(accepted_arguments explicit | wc -l | tr -d ' ')" == 2 ]] \
+  || fail "explicit: not the file of args in both runs: $(accepted_arguments explicit)"
+grep '^xcmutate run ' "$tmp/log-explicit" | grep -q -- '--accepted=' && fail "explicit: --accepted twice in a run"
+grep -q 'both read the file given with --accepted in args' mutation-report/comment.md || fail "explicit: the comment does not name the file of args"
+[[ "$(changes)" == "1 0 0" ]] || fail "explicit: acceptance changes $(changes)"
+[[ "$(outcome lost)" == "ternary-swap Killed Survived" ]] || fail "explicit: lost $(outcome lost)"
+echo "  ok: the file of args in both runs, lost $(outcome lost)"
+
+echo "== 10. one run as usual"
+git switch -qc rename-out main
+touch_test
+mkdir -p notes && git mv docs/guide.md notes/guide.md
+git_local commit -qam "Move the guide"
+one_run rename-out "neither Swift tests nor companions (notes/guide.md)"
+git switch -qc test-markdown main
+touch_test
+echo "# Sample" >Tests/ShopTests/sample.md
+stage && git_local commit -qm "Add a Markdown fixture"
+one_run test-markdown "neither Swift tests nor companions (Tests/ShopTests/sample.md)"
+git switch -qc workflow main
+touch_test
+mkdir -p .github/workflows && echo "name: ci" >.github/workflows/ci.yml
+stage && git_local commit -qm "Add a workflow"
+one_run workflow "neither Swift tests nor companions (.github/workflows/ci.yml)"
+git switch -qc docs-only main
+echo "More." >>docs/guide.md
+git_local commit -qam "Say more"
+one_run docs-only "the pull request changes no Swift file (documents or accepted mutants alone)"
+git switch -qc accepted-only main
+accepted_file "$boundary_key" "Discounts start above 100"
+stage && git_local commit -qm "Accept the boundary mutant"
+one_run accepted-only "the pull request changes no Swift file (documents or accepted mutants alone)"
 
 echo "all checks of test-only-pull-requests passed"

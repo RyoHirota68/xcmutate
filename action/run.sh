@@ -63,7 +63,7 @@ if [[ -z "${INPUT_WORK_DIR:-}" && -n "${RUNNER_TEMP:-}" ]]; then INPUT_WORK_DIR=
 mkdir -p "$REPORTS"
 # Reports of an earlier run in the same directory (a self-hosted runner, a restored cache) must not be taken for
 # the reports of this one when this one fails before it writes any
-for old in mutation.json mutation.md mutation.html mutation.sarif agent.json progress.jsonl comment.md comparison.json before.json; do
+for old in mutation.json mutation.md mutation.html mutation.sarif agent.json progress.jsonl comment.md comparison.json before.json acceptance-changes.json; do
   if [[ -e "$REPORTS/$old" ]]; then rm -f "${REPORTS:?}/$old"; fi
 done
 if [[ -d "$REPORTS/warning-logs" ]]; then rm -rf "${REPORTS:?}/warning-logs"; fi
@@ -125,6 +125,8 @@ fi
 if [[ -n "${INPUT_SELECT_TESTS:-}" && "$INPUT_SELECT_TESTS" != "none" ]]; then arguments+=(--select-tests "$INPUT_SELECT_TESTS"); fi
 if [[ "${INPUT_SHARED_PROCESS:-auto}" == "true" ]]; then arguments+=(--shared-process); fi
 if [[ "${INPUT_SHARED_PROCESS:-auto}" == "false" ]]; then arguments+=(--shared-process off); fi
+# compare-tests.py: the accepted mutants of the merge base, for both runs, when the pull request changes the file
+if [[ -n "${XCMUTATE_COMPARISON_ACCEPTED:-}" ]]; then arguments+=(--accepted "$XCMUTATE_COMPARISON_ACCEPTED"); fi
 if [[ -n "${INPUT_BASELINE_REPORT:-}" ]]; then arguments+=(--baseline-report "$INPUT_BASELINE_REPORT"); fi
 if [[ -n "${INPUT_FAIL_UNDER:-}" ]]; then arguments+=(--fail-under "$INPUT_FAIL_UNDER"); fi
 if [[ "${INPUT_FAIL_ON_SURVIVED:-false}" == "true" ]]; then arguments+=(--fail-on-survived); fi

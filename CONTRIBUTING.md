@@ -174,7 +174,7 @@ It copies the fixture, adds the cases of `Fixtures/GuardCases` (mutants that cra
 ```bash
 scripts/verify-time-limit.sh     # 15 to 20 minutes; macOS only: --time-limit, --resume after it, --max-mutants
 scripts/verify-action.sh         # 2 to 5 minutes; macOS only: the steps of the GitHub Action, outside GitHub
-scripts/verify-action-compare.sh # 3 to 5 minutes; macOS only: the action's test-only-pull-requests: compare
+scripts/verify-action-compare.sh # 4 to 8 minutes; macOS only: the action's test-only-pull-requests: compare
 scripts/verify-action-gate.py    # seconds: the decisions of the action's fail-on-lost (swift test runs it)
 scripts/make-release.sh          # about 10 minutes: builds the universal archive and checks it; uploads nothing
 ```
