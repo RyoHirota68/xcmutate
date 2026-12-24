@@ -496,12 +496,16 @@ def claim(plan, directory, worker):
 # The shell that runs a part, in a session of its own: it takes the slot (so that the slot belongs to it and stays taken
 # while the part runs, also when the worker ended), writes when it got it, checks the plan again (the checkout may have
 # changed while it waited), runs self-mutation.sh and releases the slot. A signal from the worker reaches the whole
-# session; the shell's own trap does nothing, so that it lives on to release the slot when the part has ended.
+# session; the shell's own trap only notes it, so that the shell lives on to release the slot when the part has ended,
+# and does not start the part when the signal came before it.
 PART_SHELL = """
-trap : INT TERM HUP
+stop=
+trap 'stop=1' INT TERM HUP
 "$QUEUE_PYTHON" "$QUEUE_SLOTS" acquire --class background --interval "$QUEUE_INTERVAL" "$QUEUE_LABEL" >/dev/null || exit 75
 "$QUEUE_PYTHON" -c 'import time; print(time.time())' > "$QUEUE_ACQUIRED"
 "$QUEUE_PYTHON" "$QUEUE_SCRIPT" check "$QUEUE_DIRECTORY" || { "$QUEUE_PYTHON" "$QUEUE_SLOTS" release >/dev/null; exit 76; }
+# A signal that came after the slot and before the part: the part does not start
+[ -z "$stop" ] || { "$QUEUE_PYTHON" "$QUEUE_SLOTS" release >/dev/null; exit 130; }
 "$@"
 status=$?
 "$QUEUE_PYTHON" "$QUEUE_SLOTS" release >/dev/null
