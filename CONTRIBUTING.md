@@ -176,6 +176,7 @@ scripts/verify-time-limit.sh     # 15 to 20 minutes; macOS only: --time-limit, -
 scripts/verify-action.sh         # 2 to 5 minutes; macOS only: the steps of the GitHub Action, outside GitHub
 scripts/verify-action-compare.sh # 3 to 5 minutes; macOS only: the action's test-only-pull-requests: compare
 scripts/verify-action-gate.py    # seconds: the decisions of the action's fail-on-lost (swift test runs it)
+scripts/verify-retry-unresolved.sh # 2 to 4 minutes; macOS only: run --retry-unresolved after a change of tests only
 scripts/make-release.sh          # about 10 minutes: builds the universal archive and checks it; uploads nothing
 ```
 
@@ -300,6 +301,7 @@ background jobs end and the slot-minutes left idle while a job waited: from a fi
 | Interrupting, `--time-limit`, `--resume`, `--max-mutants` | `scripts/verify-time-limit.sh` |
 | `--select-tests impact`, `--write-impact-map` | `scripts/verify-impact.sh` |
 | `test-scope`, `compare` | `scripts/verify-test-scope.sh` |
+| `--retry-unresolved` | `scripts/verify-retry-unresolved.sh` |
 | `init`, run options in the config file | `scripts/verify-init.sh`, and `init` on the fixture app with a simulator of your own |
 | `--confirm-kills restore` | The full fixture check with `--confirm-kills restore` on a simulator of your own |
 | `examples/ci.sh`, `examples/ci-services/` | `scripts/verify-ci-services.sh <SIMULATOR-UDID> <checkout of xcmutate-action-test>`; say in the pull request that the examples were not run on the services |

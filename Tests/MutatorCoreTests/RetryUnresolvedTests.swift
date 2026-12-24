@@ -1,0 +1,387 @@
+import Foundation
+@testable import MutatorCore
+@testable import MutatorRunner
+import Testing
+
+/// `run --retry-unresolved`: reading the gaps of an earlier report, and what became of each of them. The runs
+/// themselves are checked by `scripts/verify-retry-unresolved.sh`.
+@Suite struct RetryUnresolvedTests {
+    static func result(_ key: String, _ status: String, file: String = "A.swift", line: Int = 3) -> [String: Any] {
+        ["mutant": ["key": key, "file": file, "start": ["line": line, "column": 1]], "status": status]
+    }
+
+    static func data(_ results: [[String: Any]], _ extra: [String: Any] = [:]) -> Data {
+        var json: [String: Any] = ["results": results, "keyVersion": MutantKeyScheme.version, "scope": "diff",
+                                   "tool": ["name": ToolInfo.name, "version": "0.21.0"], "commit": ["sha": "0123456789abcdef0123", "dirty": false]]
+        json.merge(extra) { _, new in new }
+        return try! JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+    }
+
+    /// Survived and NotReached are the gaps, each key once; Accepted and the mutants with a verdict are not.
+    @Test func theGapsAreTheSurvivedAndNotReachedMutants() throws {
+        let source = try RetryUnresolved.read(Self.data([
+            Self.result("A.swift::f()::boundary::1", "Survived"),
+            Self.result("A.swift::f()::boundary::1", "Survived"),
+            Self.result("B.swift::g()::return-value::2", "NotReached", file: "B.swift", line: 7),
+            Self.result("A.swift::f()::boundary::3", "Accepted"),
+            Self.result("A.swift::f()::boundary::4", "Killed"),
+            Self.result("A.swift::f()::boundary::5", "CompileError"),
+        ]))
+        #expect(source.gaps == [
+            RetryUnresolved.Gap(key: "A.swift::f()::boundary::1", file: "A.swift", line: 3, status: "Survived"),
+            RetryUnresolved.Gap(key: "B.swift::g()::return-value::2", file: "B.swift", line: 7, status: "NotReached"),
+        ])
+        #expect(source.duplicateKeys == 1)
+        #expect(source.acceptedThen == 1)
+        #expect(source.scope == "diff")
+        #expect(source.commit == "0123456789abcdef0123")
+        #expect(source.toolVersion == "0.21.0")
+        #expect(source.notExaminedThen.isEmpty)
+        // A report of changed lines without `filesGiven`: whether files were given is not known
+        #expect(source.namedFiles)
+        #expect(try RetryUnresolved.read(Self.data([], ["scope": "files"])).namedFiles)
+        #expect(try RetryUnresolved.read(Self.data([], ["scope": "only"])).namedFiles)
+        #expect(try !RetryUnresolved.read(Self.data([], ["scope": "retry"])).namedFiles)
+        #expect(try RetryUnresolved.read(Self.data([], ["scope": "retry", "filesGiven": true])).namedFiles)
+        #expect(try !RetryUnresolved.read(Self.data([], ["scope": "all"])).namedFiles)
+    }
+
+    /// A partial earlier report: what it did not examine is described, and none of it is a gap.
+    @Test func whatTheEarlierRunDidNotExamineIsDescribedApart() throws {
+        let source = try RetryUnresolved.read(Self.data([
+            Self.result("A.swift::f()::boundary::1", "Survived"),
+            Self.result("A.swift::f()::boundary::2", "RunnerError"),
+            Self.result("A.swift::f()::boundary::3", "NotActivated"),
+            Self.result("A.swift::f()::boundary::7", "CompileError").merging(["collateral": true]) { _, new in new },
+            Self.result("A.swift::f()::boundary::8", "CompileError"),
+        ], ["interrupted": true, "timeLimitReached": true, "pendingKeys": ["A.swift::f()::boundary::4", "A.swift::f()::boundary::5"],
+            "sampling": ["limit": 3, "candidates": 4, "omittedKeys": ["A.swift::f()::boundary::6"]],
+            "skippedFiles": ["C.swift": "parse-error"]]))
+        #expect(source.gaps.map(\.key) == ["A.swift::f()::boundary::1"])
+        #expect(source.notExaminedThen == [
+            "2 mutants were not run (the time limit was reached)",
+            "1 mutants were left out of a sample (--max-mutants)",
+            "3 mutants got no verdict (CompileError with the declaration 1, NotActivated 1, RunnerError 1)",
+            "1 files could not be mutated",
+        ])
+        let shard = try RetryUnresolved.read(Self.data([], ["shard": ["index": 1, "count": 4, "candidates": 40, "candidatesDigest": "x"]]))
+        #expect(shard.notExaminedThen.count == 1 && shard.notExaminedThen[0].hasPrefix("the report is of shard 1 of 4 (--shard)"))
+        #expect(try RetryUnresolved.read(Self.data([], ["shard": ["index": 1, "count": 4], "mergedShards": 4])).notExaminedThen.isEmpty)
+        let oldSample = try RetryUnresolved.read(Self.data([], ["sampling": ["limit": 50, "candidates": 400]]))
+        #expect(oldSample.notExaminedThen == ["the run was a sample (--max-mutants) whose left-out mutants the report does not list"])
+    }
+
+    /// A recheck's own report: its gaps without a current match or a verdict are gaps again; its detected ones are
+    /// not. A report of --only names its keys that named nothing; files given to --since make the files named.
+    @Test func theGapsLeftByARecheckOrByOnly() throws {
+        let entries: [[String: Any]] = [
+            ["key": "A.swift::f()::boundary::1", "file": "A.swift", "earlierStatus": "Survived", "earlierLine": 3, "outcome": "noCurrentMatch"],
+            ["key": "A.swift::f()::boundary::2", "file": "A.swift", "earlierStatus": "NotReached", "status": "RunnerError", "outcome": "inconclusive"],
+            ["key": "A.swift::f()::boundary::3", "file": "A.swift", "earlierStatus": "Survived", "status": "Killed", "outcome": "detected"],
+            ["key": "A.swift::f()::boundary::4", "file": "A.swift", "earlierStatus": "Survived", "outcome": "inconclusive"],
+        ]
+        let source = try RetryUnresolved.read(Self.data([
+            Self.result("A.swift::f()::boundary::2", "RunnerError"), Self.result("A.swift::f()::boundary::3", "Killed"),
+            Self.result("A.swift::f()::boundary::5", "Survived"),
+        ], ["scope": "retry", "retry": ["entries": entries], "pendingKeys": ["A.swift::f()::boundary::4"], "interrupted": true]))
+        #expect(source.gaps.map(\.key) == ["A.swift::f()::boundary::1", "A.swift::f()::boundary::2", "A.swift::f()::boundary::4", "A.swift::f()::boundary::5"])
+        #expect(source.gaps.map(\.status) == ["Survived", "NotReached", "Survived", "Survived"])
+        #expect(source.notExaminedThen.isEmpty)
+        #expect(throws: RetryUnresolved.ReadError.unsafePath("../B.swift")) {
+            try RetryUnresolved.read(Self.data([], ["scope": "retry", "retry": ["entries": [["key": "../B.swift::f()::boundary::1", "file": "../B.swift", "earlierStatus": "Survived", "outcome": "noCurrentMatch"]]]]))
+        }
+
+        let only = try RetryUnresolved.read(Self.data([Self.result("A.swift::f()::boundary::1", "Survived")],
+                                                     ["scope": "only", "warnings": [["kind": "unknownKey", "message": "m", "key": "k"]]]))
+        #expect(only.notExaminedThen == ["1 keys given with --only named no mutant"])
+        let given = try RetryUnresolved.read(Self.data([], ["scope": "diff", "filesGiven": true]))
+        #expect(given.namedFiles)
+        #expect(try !RetryUnresolved.read(Self.data([], ["scope": "diff", "filesGiven": false])).namedFiles)
+        // A report of changed lines from an earlier version does not say: its files count as named
+        #expect(try RetryUnresolved.read(Self.data([], ["scope": "diff"])).namedFiles)
+        #expect(try !RetryUnresolved.read(Self.data([], ["scope": "all"])).namedFiles)
+        // A recheck's report carries what the run before it did not examine
+        let again = try RetryUnresolved.read(Self.data([], ["scope": "retry", "skippedFiles": ["A.swift": "parse-error"],
+                                                            "retry": ["entries": [], "notExaminedThen": ["200 mutants were not run (the time limit was reached)"]]]))
+        #expect(again.notExaminedThen == ["200 mutants were not run (the time limit was reached)"])
+        // Its text is not trusted: one plain line, without Markdown or HTML
+        let crafted = try RetryUnresolved.read(Self.data([], ["scope": "retry", "retry": ["entries": [], "notExaminedThen": ["x\n\n### closed <!-- xcmutate: pull request comment --> @someone"]]]))
+        #expect(crafted.notExaminedThen == ["x   closed -- xcmutate: pull request comment -- someone"])
+    }
+
+    /// What cannot be read as a report of this key scheme is refused, with the reason.
+    @Test func reportsThatCannotBeReadAreRefused() {
+        #expect(throws: RetryUnresolved.ReadError.notJSON) { try RetryUnresolved.read(Data("{\"results\": [".utf8)) }
+        #expect(throws: RetryUnresolved.ReadError.notAReport) { try RetryUnresolved.read(Data("[]".utf8)) }
+        #expect(throws: RetryUnresolved.ReadError.notAReport) { try RetryUnresolved.read(Data("{\"results\": []}".utf8)) }
+        #expect(throws: RetryUnresolved.ReadError.notAReport) { try RetryUnresolved.read(Self.data([["status": "Survived"]])) }
+        #expect(throws: RetryUnresolved.ReadError.keyVersion(found: 1, tool: "0.21.0")) {
+            try RetryUnresolved.read(Self.data([Self.result("A.swift::f()::boundary::1", "Survived")], ["keyVersion": 1]))
+        }
+        // A file outside the root, in the result or in the key: the run would read and write there
+        for (file, key) in [("../x.swift", "../x.swift::f()::boundary::1"), ("/tmp/x.swift", "/tmp/x.swift::f()::boundary::1"),
+                            ("A.swift", "Sources/../../x.swift::f()::boundary::1")] {
+            #expect(throws: RetryUnresolved.ReadError.self) { try RetryUnresolved.read(Self.data([Self.result(key, "Survived", file: file)])) }
+        }
+        #expect(throws: RetryUnresolved.ReadError.unsafePath("../x.swift")) {
+            try RetryUnresolved.read(Self.data([Self.result("../x.swift::f()::boundary::1", "Survived", file: "../x.swift")]))
+        }
+        #expect(RetryUnresolved.ReadError.keyVersion(found: 1, tool: "0.9.0").description.contains("written by \(ToolInfo.name) 0.9.0 with stable keys of scheme 1"))
+    }
+
+    static func gap(_ index: Int, _ status: String = "Survived", file: String = "App/Cart.swift") -> RetryUnresolved.Gap {
+        RetryUnresolved.Gap(key: "\(file)::Cart.total()::boundary::\(index)", file: file, line: 9, status: status)
+    }
+
+    /// Each gap gets one outcome from the current run's result with its key, and only a detection is `detected`.
+    @Test func eachGapGetsTheOutcomeOfItsKey() {
+        var report = ConfigJournalAndReportTests.report([(.killed, "App/Cart.swift"), (.survived, "App/Cart.swift"), (.accepted, "App/Cart.swift"),
+                                                         (.runnerError, "App/Cart.swift"), (.notReached, "App/Cart.swift"), (.compileError, "App/Cart.swift")])
+        report.pendingKeys = ["App/Cart.swift::Cart.total()::boundary::6"]
+        report.interrupted = true
+        report.timeLimitReached = true
+        var source = RetryUnresolved.Source()
+        source.gaps = (0...7).map { Self.gap($0, $0 == 4 ? "NotReached" : "Survived") }
+        source.acceptedThen = 2
+        let summary = RetryUnresolved.summarize(source: source, reportPath: "earlier.json", report: report) { gap in
+            gap.key.hasSuffix("::7") ? "App/Cart.swift does not exist now" : nil
+        }
+        #expect(summary.entries.map(\.outcome) == [.detected, .stillUndetected, .acceptedSince, .inconclusive, .stillUndetected, .inconclusive, .inconclusive, .noCurrentMatch])
+        #expect(summary.entries.map(\.status) == ["Killed", "Survived", "Accepted", "RunnerError", "NotReached", "CompileError", nil, nil])
+        #expect(summary.entries[0].killedBy == ["AppTests/CartTests/testTotal()"])
+        #expect(summary.entries[3].reason == "no verdict in this run (RunnerError: simulator <down>)")
+        #expect(summary.entries[6].reason == "not run: the time limit was reached (--resume continues)")
+        #expect(summary.entries[7].reason == "App/Cart.swift does not exist now")
+        #expect(summary.gaps == 8)
+        #expect(summary.counts == ["detected": 1, "stillUndetected": 2, "acceptedSince": 1, "inconclusive": 3, "noCurrentMatch": 1])
+        #expect(summary.counts.values.reduce(0, +) == summary.gaps)
+        #expect(summary.acceptedThen == 2)
+    }
+
+    /// A key that the current sources do not give is never detected, whatever the reason; without one that the run
+    /// can see, the general reason says that disappearance is not detection.
+    @Test func aKeyWithoutAMatchIsNeverDetected() {
+        let report = ConfigJournalAndReportTests.report([(.killed, "App/Cart.swift")])
+        var source = RetryUnresolved.Source()
+        source.gaps = [Self.gap(5)]
+        let summary = RetryUnresolved.summarize(source: source, reportPath: "earlier.json", report: report) { _ in nil }
+        #expect(summary.entries.map(\.outcome) == [.noCurrentMatch])
+        #expect(summary.entries[0].reason?.contains("Disappearance is not detection") == true)
+    }
+
+    /// The reasons for a missing key that the run can observe, in the order in which they explain it.
+    @Test func theReasonsForAMissingKey() {
+        let gap = Self.gap(1)
+        let operators: Set<String> = ["boundary"]
+        #expect(RetryUnresolved.noMatchReason(gap: gap, exists: false, excluded: nil, skipped: nil, operators: operators)?.contains("does not exist as a file under the root of this run") == true)
+        #expect(RetryUnresolved.noMatchReason(gap: gap, exists: true, excluded: "the pattern Legacy/** of `exclude`", skipped: nil, operators: operators)
+            == "App/Cart.swift is not mutated in this run (the pattern Legacy/** of `exclude`)")
+        #expect(RetryUnresolved.noMatchReason(gap: gap, exists: true, excluded: nil, skipped: "parse-error", operators: operators)
+            == "App/Cart.swift could not be mutated in this run (parse-error)")
+        #expect(RetryUnresolved.noMatchReason(gap: gap, exists: true, excluded: nil, skipped: nil, operators: ["return-value"]) == "the operator boundary is off now")
+        #expect(RetryUnresolved.noMatchReason(gap: gap, exists: true, excluded: nil, skipped: nil, operators: operators) == nil)
+    }
+
+    /// A recheck that found none of the gaps is incomplete, with or without a gate; one that found some is judged
+    /// as a run of `--only` (keys without a mutant keep a gate from passing).
+    @Test func aRecheckThatFoundNoGapIsIncomplete() {
+        var empty = ConfigJournalAndReportTests.report([])
+        empty.scope = "retry"
+        empty.warnings = [RunWarning(kind: "unknownKey", message: "--retry-unresolved: no mutant with key k", key: "k")]
+        var source = RetryUnresolved.Source()
+        source.gaps = [Self.gap(1)]
+        empty.retry = RetryUnresolved.summarize(source: source, reportPath: "earlier.json", report: empty) { _ in nil }
+        #expect(Gate().evaluate(empty).map(\.exitCode) == [ExitCodes.incomplete])
+        #expect(Gate().evaluate(empty).first?.message.contains("none of the 1 gaps of the earlier report got a verdict") == true)
+        #expect(empty.noMutantsNote == "No mutation was evaluated: none of the 1 gaps of the earlier report got a result in this run (the reason for each is under the recheck).")
+        empty.skippedFiles = ["App/Cart.swift": "parse-error"]
+        #expect(empty.noMutantsNote?.hasSuffix("; 1 file could not be mutated (App/Cart.swift: parse-error).") == true)
+        #expect(Gate(failUnder: 0).evaluate(empty).map(\.exitCode) == [ExitCodes.incomplete])
+
+        var some = ConfigJournalAndReportTests.report([(.killed, "App/Cart.swift")])
+        some.scope = "retry"
+        some.warnings = empty.warnings
+        var both = source
+        both.gaps.append(Self.gap(0))
+        some.retry = RetryUnresolved.summarize(source: both, reportPath: "earlier.json", report: some) { _ in nil }
+        #expect(some.retry?.entries.map(\.outcome) == [.noCurrentMatch, .detected])
+        #expect(Gate().evaluate(some).isEmpty)
+        #expect(Gate(failUnder: 0).evaluate(some).map(\.exitCode) == [ExitCodes.incomplete])
+        // One gap without a match and one without a verdict: nothing was rechecked either
+        var unjudged = ConfigJournalAndReportTests.report([(.compileError, "App/Cart.swift")])
+        unjudged.scope = "retry"
+        var two = source
+        two.gaps.insert(Self.gap(0), at: 0)
+        unjudged.retry = RetryUnresolved.summarize(source: two, reportPath: "earlier.json", report: unjudged) { _ in nil }
+        #expect(unjudged.retry?.entries.map(\.outcome) == [.inconclusive, .noCurrentMatch])
+        #expect(Gate().evaluate(unjudged).map(\.exitCode) == [ExitCodes.incomplete])
+        // Stopped by the time limit before any gap ran: they are inconclusive, not without a match
+        var stopped = ConfigJournalAndReportTests.report([])
+        stopped.scope = "retry"
+        stopped.interrupted = true
+        stopped.timeLimitReached = true
+        stopped.pendingKeys = [Self.gap(1).key]
+        stopped.retry = RetryUnresolved.summarize(source: source, reportPath: "earlier.json", report: stopped) { _ in nil }
+        #expect(stopped.retry?.entries.map(\.outcome) == [.inconclusive])
+        #expect(Gate().evaluate(stopped).isEmpty)
+        // No gaps in the earlier report: nothing to recheck, and nothing missing
+        var none = ConfigJournalAndReportTests.report([])
+        none.retry = RetryUnresolved.summarize(source: RetryUnresolved.Source(), reportPath: "earlier.json", report: none) { _ in nil }
+        #expect(Gate().evaluate(none).isEmpty)
+        // …unless that report did not examine everything
+        var unexamined = RetryUnresolved.Source()
+        unexamined.notExaminedThen = ["3 mutants got no verdict (RunnerError 3)"]
+        none.retry = RetryUnresolved.summarize(source: unexamined, reportPath: "earlier.json", report: none) { _ in nil }
+        #expect(Gate().evaluate(none).map(\.exitCode) == [ExitCodes.incomplete])
+        #expect(Gate().evaluate(none).first?.message.contains("RunnerError 3") == true)
+        #expect(AgentReport(report: none).incompleteReasons == ["retryEarlierIncomplete"])
+        #expect(!SARIFReport(report: none, workspace: nil).complete && !CodeQualityReport(report: none, workspace: nil).complete)
+        #expect(GitHubReport.render(none, workspace: nil).contains("incomplete::--retry-unresolved: the earlier run did not examine everything"))
+        #expect(XcodeReport.render(none).contains("warning: xcmutate: --retry-unresolved: the earlier run did not examine everything"))
+        // …also when it had gaps and all of them are detected now
+        var closed = ConfigJournalAndReportTests.report([(.killed, "App/Cart.swift")])
+        unexamined.gaps = [Self.gap(0)]
+        closed.retry = RetryUnresolved.summarize(source: unexamined, reportPath: "earlier.json", report: closed) { _ in nil }
+        #expect(closed.retry?.counts["detected"] == 1)
+        #expect(Gate().evaluate(closed).map(\.exitCode) == [ExitCodes.incomplete])
+        #expect(AgentReport(report: empty).incompleteReasons == ["skippedFiles", "unknownKeys", "retryNoVerdict"])
+        #expect(AgentReport(report: some).incompleteReasons == ["unknownKeys"])
+    }
+
+    /// The report of a recheck is no baseline: it holds the earlier gaps only.
+    @Test func aRecheckIsNoBaseline() throws {
+        let data = Self.data([Self.result("A.swift::f()::boundary::1", "Survived")], ["scope": "retry"])
+        #expect(throws: Gate.GateError.self) { try Gate.earlierReport(data) }
+        do {
+            _ = try Gate.earlierReport(data)
+        } catch {
+            #expect("\(error)".contains("with --retry-unresolved"))
+        }
+        var report = ConfigJournalAndReportTests.report([(.survived, "App/Cart.swift")])
+        report.scope = "retry"
+        #expect(report.declarationsIncomplete)
+    }
+
+    /// The JSON report carries the summary; the text report says what was run, the counts, and each gap with its key.
+    @Test func theReportsShowEachGap() throws {
+        var report = ConfigJournalAndReportTests.report([(.killed, "App/Cart.swift")])
+        report.scope = "retry"
+        var source = RetryUnresolved.Source()
+        source.gaps = [Self.gap(0), Self.gap(1, "NotReached")]
+        source.scope = "diff"
+        source.commit = "0123456789abcdef0123"
+        source.acceptedThen = 1
+        source.root = "/ci/work/App"
+        source.notExaminedThen = ["2 mutants were not run (the run was interrupted)"]
+        report.retry = RetryUnresolved.summarize(source: source, reportPath: "earlier.json", report: report) { _ in "App/Cart.swift does not exist now" }
+        let json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: report))) as? [String: Any])
+        let retry = try #require(json["retry"] as? [String: Any])
+        #expect(retry["gaps"] as? Int == 2)
+        #expect((retry["entries"] as? [[String: Any]])?.map { $0["outcome"] as? String } == ["detected", "noCurrentMatch"])
+        let text = TextReport.render(report)
+        #expect(text.contains("Recheck of 2 earlier gaps (--retry-unresolved earlier.json): only these mutants were run"))
+        #expect(text.contains("  detected now 1, still undetected 0, accepted since 0, inconclusive 0, no current match 1"))
+        #expect(text.contains("  earlier report: scope diff, commit 0123456789ab"))
+        #expect(text.contains("  the earlier report's root was /ci/work/App, not this run's"))
+        #expect(report.retry?.earlierRoot == "/ci/work/App")
+        #expect(text.contains("  1 mutants were Accepted in the earlier report and are not rechecked"))
+        #expect(text.contains("  not examined by the earlier run, and not rechecked: 2 mutants were not run (the run was interrupted)"))
+        let lines = text.components(separatedBy: "\n")
+        let detected = try #require(lines.firstIndex(of: "  [detected now] App/Cart.swift:9 Survived -> Killed (line 3)"))
+        #expect(lines[detected + 1] == "    key: App/Cart.swift::Cart.total()::boundary::0")
+        #expect(text.contains("  [no current match] App/Cart.swift:9 NotReached: App/Cart.swift does not exist now"))
+        // The Markdown and comment reports say what the lists below leave out
+        for rendered in [MarkdownReport.render(report), CommentReport.render(report)] {
+            #expect(rendered.contains("Recheck of 2 earlier gaps (--retry-unresolved earlier.json): 1 detected now, 0 still undetected, 0 accepted since, 0 inconclusive, 1 with no current match. The 1 without a current match or not run have no result in this run and are not among the mutants below"))
+        }
+        // A run without the option has no such section
+        #expect(!TextReport.render(ConfigJournalAndReportTests.report([(.killed, "App/Cart.swift")])).contains("Recheck of"))
+    }
+}
+
+extension RetryUnresolvedTests {
+    /// `since` and `maxMutants` of the common `run` options are left out with --retry-unresolved, with a warning; those
+    /// of a profile are kept (and refused by the command), as are the other keys.
+    @Test func theCommonSelectionOfTheConfigFileIsLeftOut() throws {
+        try withTemporaryDirectory { directory in
+            let file = directory.appendingPathComponent("xcmutate.yml")
+            try "run:\n  scheme: App\n  since: origin/main\n  maxMutants: 50\n  failUnder: 80\n  stopWhenGateDecided: true\nprofiles:\n  pr:\n    since: main\n    stopWhenGateDecided: true\n".write(to: file, atomically: true, encoding: .utf8)
+            let retry = try RunProfile.expand(configAt: file, profile: nil, given: ["run", "--retry-unresolved", "r.json"])
+            #expect(retry.arguments == ["--scheme", "App"])
+            #expect(retry.overridden.sorted() == ["failUnder", "maxMutants", "since", "stopWhenGateDecided"])
+            #expect(retry.warnings.contains { $0.hasPrefix("xcmutate.yml: `since` (config) is not used with --retry-unresolved") })
+            #expect(try RunProfile.expand(configAt: file, profile: nil, given: ["run", "--retry-unresolved=r.json"]).arguments == ["--scheme", "App"])
+            let profile = try RunProfile.expand(configAt: file, profile: "pr", given: ["run", "--retry-unresolved", "r.json"])
+            #expect(profile.arguments.contains("--since") && profile.values["since"] == "main")
+            #expect(!profile.arguments.contains("--stop-when-gate-decided"))
+            let plain = try RunProfile.expand(configAt: file, profile: nil, given: ["run"])
+            #expect(plain.arguments.contains("--since") && plain.arguments.contains("--max-mutants") && plain.arguments.contains("--fail-under"))
+        }
+    }
+}
+
+extension RetryUnresolvedTests {
+    @Test func reportTextThatNoReportWritesIsRefusedOrKeptToOneLine() throws {
+        #expect(throws: RetryUnresolved.ReadError.controlCharacters("App/A\n")) {
+            try RetryUnresolved.read(Self.data([Self.result("App/A\n::error::x.swift::f::boundary::0", "Survived", file: "App/A.swift")]))
+        }
+        #expect(throws: RetryUnresolved.ReadError.unsafePath("./")) {
+            try RetryUnresolved.read(Self.data([Self.result("App/A.swift::f::boundary::0", "Survived", file: "./")]))
+        }
+        // A key of a declaration written over several lines, or a name with a joiner, is taken and shown on one line
+        let multiline = try RetryUnresolved.read(Self.data([Self.result("App/A.swift::T.(\n    low,\n    high\n)::boundary::0", "Survived", file: "App/./A.swift")]))
+        #expect(multiline.gaps.map(\.file) == ["App/A.swift"])
+        #expect(RetryUnresolved.shown(key: multiline.gaps[0].key) == "App/A.swift::T.(     low,     high )::boundary::0")
+        let long = "App/A.swift::" + String(repeating: "Nested.", count: 60) + "f()::boundary::0"
+        #expect(RetryUnresolved.shown(key: long) == long)
+        #expect(throws: RetryUnresolved.ReadError.notAReport) {
+            try RetryUnresolved.read(Self.data([], ["scope": "retry", "retry": ["entries": [["key": "App/A.swift::f::boundary::0", "file": "App/A.swift", "earlierStatus": "Killed", "outcome": "noCurrentMatch"]]]]))
+        }
+        let shown = try RetryUnresolved.read(Self.data([], ["root": "/a\n::warning::x", "scope": "all"]))
+        #expect(shown.root == "/a ::warning::x")
+        // Keys can hold `<` (`<top>`, `extension Array<Int>`); the Markdown report does not pass it on as HTML
+        var report = ConfigJournalAndReportTests.report([(.killed, "App/Cart.swift")])
+        report.warnings = [RunWarning(kind: "workerDropped", message: "run `xcrun simctl privacy <UDID> grant`")]
+        #expect(MarkdownReport.render(report).contains("run `xcrun simctl privacy <UDID> grant`"))
+        report.warnings = [RunWarning(kind: "unknownKey", message: "--retry-unresolved: no mutant with key A.swift::[x](https://h)::boundary::0", key: "A.swift::[x](https://h)::boundary::0")]
+        #expect(MarkdownReport.render(report).contains("- `unknownKey`: --retry-unresolved: no mutant with key `A.swift::[x](https://h)::boundary::0`"))
+    }
+
+    @Test func aSymbolicLinkIsFoundByItsComponentsNotByTheSpellingOfThePath() throws {
+        try withTemporaryDirectory { root in
+            let fm = FileManager.default
+            try fm.createDirectory(at: root.appendingPathComponent("Real"), withIntermediateDirectories: true)
+            try "".write(to: root.appendingPathComponent("Real/A.swift"), atomically: true, encoding: .utf8)
+            try fm.createSymbolicLink(atPath: root.appendingPathComponent("Linked").path, withDestinationPath: root.appendingPathComponent("Real").path)
+            #expect(RetryUnresolved.passesThroughLink("Linked/A.swift", under: root))
+            #expect(!RetryUnresolved.passesThroughLink("Real/A.swift", under: root))
+            // Another spelling of the same file (on a volume that ignores case) is no link
+            #expect(!RetryUnresolved.passesThroughLink("real/a.swift", under: root))
+        }
+    }
+}
+
+extension RetryUnresolvedTests {
+    @Test func aGapFileThatIsNotARegularTextFileIsNotRead() throws {
+        try withTemporaryDirectory { root in
+            let text = root.appendingPathComponent("A.swift"), latin = root.appendingPathComponent("B.swift"), pipe = root.appendingPathComponent("C.swift")
+            try "let a = 1\n".write(to: text, atomically: true, encoding: .utf8)
+            try Data([0x6C, 0x65, 0x74, 0xE9, 0xFF]).write(to: latin)
+            #expect(mkfifo(pipe.path, 0o600) == 0)
+            #expect(RetryUnresolved.fileProblem(at: text) == nil)
+            #expect(RetryUnresolved.fileProblem(at: latin) == "it is not UTF-8 text")
+            #expect(RetryUnresolved.fileProblem(at: pipe) == "it is not a regular file")
+        }
+    }
+
+    @Test func theGitHubAndXcodeFormatsNameTheGapsThatWereNotRechecked() {
+        var report = ConfigJournalAndReportTests.report([(.killed, "App/Cart.swift")])
+        var source = RetryUnresolved.Source()
+        source.gaps = [Self.gap(0), RetryUnresolved.Gap(key: "App/Gone.swift::f::boundary::1", file: "App/Gone.swift", line: 1, status: "Survived")]
+        report.retry = RetryUnresolved.summarize(source: source, reportPath: "earlier.json", report: report) { _ in "gone" }
+        let github = GitHubReport.render(report, workspace: nil)
+        #expect(github.contains("1 of the 2 earlier gaps have no verdict in this run (1 with no current match, 0 inconclusive)"))
+        #expect(!github.contains("No undetected mutants"))
+        #expect(XcodeReport.render(report).contains("warning: xcmutate: --retry-unresolved: 1 of the 2 earlier gaps have no verdict"))
+    }
+}

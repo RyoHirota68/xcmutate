@@ -72,6 +72,12 @@ public enum RunProfile {
     /// run, instead of being ignored, so that the build does not fail later for a step that was left out.
     static let commandLineOnlyKeys: [String: String] = ["prepare": "--prepare"]
 
+    /// Keys of the common `run` options that `--retry-unresolved` leaves out: they choose mutants, or judge the score
+    /// of a selection of the project, while its mutants are the gaps of an earlier report.
+    /// (`stopWhenGateDecided` goes with them, also from a profile: without `failUnder` it may have no gate left, which
+    /// is refused.)
+    static let retrySelectionKeys: Set<String> = ["since", "maxMutants", "failUnder", "stopWhenGateDecided"]
+
     /// Values that make verdicts weaker, which the file cannot hold (the command line still can). As with
     /// `--no-recheck-survivors` and `--trust-shared-survivors`, which have no key at all, weakening the evidence has
     /// to be asked for where the run is started.
@@ -235,6 +241,15 @@ public enum RunProfile {
             }
             if let weak = weakeningValues[name], let text = value as? String, weak.contains(text.lowercased()) {
                 throw Failure(description: "\(url.lastPathComponent): `\(name)` (\(source)) cannot be \"\(text)\": it makes verdicts weaker (a failing run would count as a kill without the tests passing again without mutants), so it can be given only on the command line (\(key.option) \(text))")
+            }
+            // The common `run` options apply to every run; `--retry-unresolved` chooses its mutants itself, and a
+            // selection there (a project whose every run is a run of changed lines) would make it impossible to use.
+            // A profile is asked for by name: its selection is refused with the option, as one on the command line
+            if source == "config" && retrySelectionKeys.contains(name) || name == "stopWhenGateDecided",
+               given.contains(where: { $0 == "--retry-unresolved" || $0.hasPrefix("--retry-unresolved=") }) {
+                result.overridden.append(name)
+                result.warnings.append("\(url.lastPathComponent): `\(name)` (\(source)) is not used with --retry-unresolved, whose mutants are the gaps of an earlier report, not a selection of the project")
+                continue
             }
             let flags = key.kind == .sharedProcess ? ["--shared-process", "--shared-process=auto", "--shared-process-auto", "--shared-process=off", "--shared-process-off"] : [key.option]
             if given.contains(where: { argument in flags.contains { argument == $0 || argument.hasPrefix($0 + "=") } }) {

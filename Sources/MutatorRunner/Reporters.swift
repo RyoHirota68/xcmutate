@@ -10,7 +10,7 @@ public struct JSONReport: Encodable {
     enum CodingKeys: String, CodingKey {
         case version, keyVersion, inlinableBodies, tool, startedAt, finishedAt, commit, scope, score, reachedScore, scoreInterval, scoreChange, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
              excluded, macroTargetFiles, baseline, durations, testSelection, acceptance, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, reproduction, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
-             results, ignored, ignoredByReason, warnings
+             filesGiven, retry, results, ignored, ignoredByReason, warnings
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -57,6 +57,8 @@ public struct JSONReport: Encodable {
         try c.encode(report.durations, forKey: .durations)
         try c.encodeIfPresent(report.testSelection, forKey: .testSelection)
         try c.encodeIfPresent(report.acceptance, forKey: .acceptance)
+        try c.encodeIfPresent(report.filesGiven, forKey: .filesGiven)
+        try c.encodeIfPresent(report.retry, forKey: .retry)
         try c.encode(report.results, forKey: .results)
         try c.encode(report.ignored, forKey: .ignored)
         try c.encode(report.warnings, forKey: .warnings)
@@ -223,6 +225,8 @@ public struct AgentReport: Encodable {
         if report.collateralCount > 0 { reasons.append("collateral") }
         if !report.skippedFiles.isEmpty { reasons.append("skippedFiles") }
         if report.warnings.contains(where: { $0.kind == "unknownKey" }) { reasons.append("unknownKeys") }
+        // --retry-unresolved: the conditions of its exit code 7
+        reasons += RetryUnresolved.incompleteness(report).map(\.reason)
         complete = reasons.isEmpty
         incompleteReasons = reasons.isEmpty ? nil : reasons
         testSelection = report.testSelection
@@ -441,6 +445,10 @@ public enum TextReport {
             }
         }
 
+        if let retry = report.retry {
+            out.append("")
+            out.append(contentsOf: RetryUnresolved.lines(retry))
+        }
         out.append(contentsOf: DeclarationText.lines(report))
         let survivors = report.results.filter { $0.status.isUndetected }
         if !survivors.isEmpty {
@@ -477,7 +485,7 @@ enum DeclarationText {
     static let maxListed = 20
 
     static func caveat(_ report: RunReport) -> String {
-        "Only the mutants of this run count\(report.declarationsIncomplete ? " (not all mutants of these declarations were run: \(report.scope == "diff" ? "changed lines only" : report.scope == "only" ? "--only" : report.sampling != nil ? "a sample" : "the run was cut short"))" : ""), and only the operators that were on: another mutant could still be detected."
+        "Only the mutants of this run count\(report.declarationsIncomplete ? " (not all mutants of these declarations were run: \(report.scope == "diff" ? "changed lines only" : report.scope == "only" ? "--only" : report.scope == "retry" ? "--retry-unresolved" : report.sampling != nil ? "a sample" : "the run was cut short"))" : ""), and only the operators that were on: another mutant could still be detected."
     }
 
     static func counts(_ d: RunReport.DeclarationSummary) -> String {
@@ -631,6 +639,8 @@ public enum XcodeReport {
             lines.append("\(root.appendingPathComponent(m.file).path):\(m.start.line):\(m.start.column): warning: mutant not evaluated (\(r.status.rawValue)): \(ReportText.oneLine(r.detail ?? ""))")
         }
         if let note = report.notRunNote { lines.append("warning: \(ToolInfo.name): \(note)") }
+        for found in RetryUnresolved.incompleteness(report) { lines.append("warning: \(ToolInfo.name): \(found.message)") }
+        if let note = RetryUnresolved.openNote(report) { lines.append("warning: \(ToolInfo.name): \(note)") }
         return lines.joined(separator: "\n")
     }
 }
@@ -662,6 +672,15 @@ public enum GitHubReport {
             lines.append("::warning title=\(property("\(ToolInfo.name): incomplete"))::" + data(note + "."))
             maxAnnotations -= 1
         }
+        for found in RetryUnresolved.incompleteness(report) {
+            lines.append("::warning title=\(property("\(ToolInfo.name): incomplete"))::" + data(found.message + "."))
+            maxAnnotations -= 1
+        }
+        let retryOpen = RetryUnresolved.openNote(report)
+        if let retryOpen {
+            lines.append("::warning title=\(property("\(ToolInfo.name): recheck"))::" + data(retryOpen + "."))
+            maxAnnotations -= 1
+        }
         for line in undetectedLines.prefix(maxAnnotations) {
             let r = line[0]
             let m = r.mutant
@@ -683,7 +702,7 @@ public enum GitHubReport {
             let leftMutants = left.reduce(0) { $0 + $1.count }
             lines.append("::notice title=\(property(ToolInfo.name))::" + data("\(leftMutants) more undetected \(leftMutants == 1 ? "mutant" : "mutants") on \(left.count) other \(left.count == 1 ? "line is" : "lines are") not shown as annotations (GitHub shows \(Self.maxAnnotations) per step; one per line). The Markdown and JSON reports list all \(undetectedCount)."))
         }
-        if undetectedCount == 0, !report.interrupted {
+        if undetectedCount == 0, !report.interrupted, retryOpen == nil {
             // Without it the output is empty, which does not tell a run that found nothing from one that did not write
             // Each kind with its count: "1 of 2 were detected" read as if one had been missed
             let counts: [(String, Int)] = [
@@ -784,6 +803,10 @@ public enum MarkdownReport {
             out.append("> **Merged** from \(shards) shards (`run --shard`). The times add up those of the shards.")
             out.append("")
         }
+        if let retry = report.retry {
+            out.append("> **Recheck**: " + RetryUnresolved.sentence(retry))
+            out.append("")
+        }
         if let note = report.noMutantsNote {
             out.append("> **No mutants**: " + note)
             out.append("")
@@ -872,7 +895,14 @@ public enum MarkdownReport {
             out.append("")
             out.append("### Warnings")
             out.append("")
-            for w in report.warnings { out.append("- `\(w.kind)`: \(w.message)") }
+            // A warning can quote a key from a report of another job (--retry-unresolved): the key as code
+            for w in report.warnings {
+                if let key = w.key.map(RetryUnresolved.shown(key:)), let range = w.message.range(of: key) {
+                    out.append("- `\(w.kind)`: \(w.message[..<range.lowerBound])\(ReproductionText.inlineCode(key))\(w.message[range.upperBound...])")
+                } else {
+                    out.append("- `\(w.kind)`: \(w.message)")
+                }
+            }
         }
         return out.joined(separator: "\n") + "\n"
     }
@@ -902,6 +932,7 @@ public enum CommentReport {
         if report.unevaluatedCount > 0 { summary += ", \(report.unevaluatedCount) not evaluated" }
         if !report.results.isEmpty { summary += "." }
         out.append(summary)
+        if let retry = report.retry { out.append(""); out.append("> " + RetryUnresolved.sentence(retry)) }
         if let change = report.scoreChange { out.append(""); out.append(ScoreHistory.sentence(change)) }
         if report.interrupted { out.append("") ; out.append("> \(report.pendingKeys.count) mutants were not run (\(report.timeLimitReached == true ? "time limit" : report.gateDecidedEarly == true ? "the gate was decided" : "interrupted")).") }
         if let note = report.notRunNote { out.append(""); out.append("> Incomplete: \(note).") }
@@ -1343,6 +1374,12 @@ public struct Gate: Sendable {
         if !isRequested, failures.isEmpty, let note = report.notRunNote {
             failures.append(Failure(exitCode: ExitCodes.incomplete, message: "the report is incomplete: " + note))
         }
+        // --retry-unresolved in which no earlier gap got a verdict (nothing was rechecked), or whose earlier run did not
+        // examine everything (closing its gaps is not closing all): no result for the question it asks, with or without
+        // a gate. (A run that a time limit or an interrupt stopped is left to the rules for those)
+        if failures.isEmpty, let first = RetryUnresolved.incompleteness(report).first {
+            failures.append(Failure(exitCode: ExitCodes.incomplete, message: first.message))
+        }
         return failures
     }
 
@@ -1385,7 +1422,7 @@ public struct Gate: Sendable {
         earlier.unknown.formUnion(json["pendingKeys"] as? [String] ?? [])
         // A run of changed lines, or of named mutants, knows nothing about any other mutant: every gap outside it
         // would look new
-        if let scope = json["scope"] as? String, scope == "diff" || scope == "only" { throw GateError.partialScope(scope) }
+        if let scope = json["scope"] as? String, scope == "diff" || scope == "only" || scope == "retry" { throw GateError.partialScope(scope) }
         // A sample: the mutants that were left out are not known (their keys are in the report since 0.13.0)
         if let sampling = json["sampling"] as? [String: Any] {
             guard let omitted = sampling["omittedKeys"] as? [String] else { throw GateError.sampleWithoutKeys }
@@ -1421,7 +1458,7 @@ public struct Gate: Sendable {
             case .notAReport:
                 "not a \(ToolInfo.name) JSON report (no `results` array, or no `keyVersion`)"
             case let .partialScope(scope):
-                "the report is of a run \(scope == "diff" ? "with --since" : "with --only") (scope `\(scope)`): it holds only the mutants \(scope == "diff" ? "on the lines that had changed then" : "that were named"), so every other undetected mutant would count as new. A baseline has to be a run of whole files (without --since and --only)"
+                "the report is of a run \(scope == "diff" ? "with --since" : scope == "retry" ? "with --retry-unresolved" : "with --only") (scope `\(scope)`): it holds only the mutants \(scope == "diff" ? "on the lines that had changed then" : scope == "retry" ? "of the gaps of an earlier report" : "that were named"), so every other undetected mutant would count as new. A baseline has to be a run of whole files (without --since, --only and --retry-unresolved)"
             case .sampleWithoutKeys:
                 "the report is of a sample (--max-mutants) and does not list the mutants that were left out, so they would all count as new. Make it again with this version"
             case let .keyVersion(found, tool):

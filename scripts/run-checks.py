@@ -89,6 +89,7 @@ CHECKS = {
     "time-limit": (dict(command=["scripts/verify-time-limit.sh"]), 15),
     "impact": (dict(command=["scripts/verify-impact.sh"]), 10),
     "test-scope": (dict(command=["scripts/verify-test-scope.sh"]), 5),
+    "retry-unresolved": (dict(command=["scripts/verify-retry-unresolved.sh"]), 5),
     "init": (dict(command=["scripts/verify-init.sh"]), 10),
     "init-fixture": (dict(command=None, simulator=True, xcodegen=True), 20),
     "action": (dict(command=["scripts/verify-action.sh"]), 10),
