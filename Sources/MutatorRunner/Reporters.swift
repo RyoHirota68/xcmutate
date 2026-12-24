@@ -189,6 +189,9 @@ public struct AgentReport: Encodable {
         /// For a `notDetected` gap, when it is known: `notInfected` (no test input made the mutated value differ: add an
         /// input) or `infected` (it differed and no test failed: add an assertion). See `fixes`.
         public var infection: String?
+        /// On an `infected` gap, when the trace of the run that compared the values shows it: a test while which the
+        /// mutated value differed (at most one). Where to add the missing assertion; `coveredBy` is unchanged.
+        public var infectedBy: [String]?
     }
 
     static let maxScopeLines = 80
@@ -298,7 +301,8 @@ public struct AgentReport: Encodable {
                 mutatedExpression: mutated.isEmpty || mutated == m.replacement ? nil : mutated,
                 coveredBy: r.coveredBy.map { Array($0.prefix(10)) },
                 narrowedOnly: r.narrowedOnly,
-                infection: r.infection?.rawValue))
+                infection: r.infection?.rawValue,
+                infectedBy: r.infectedBy))
             if r.narrowedOnly == true {
                 fixes["narrowedOnly"] = ReportText.narrowedOnlyHint
             }

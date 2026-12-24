@@ -437,11 +437,15 @@ public final class RunSession {
 
         // What the run after the verdicts learned about infection; nil until it passed (or with --no-record-infection)
         var infection: InfectionRecord?
+        // The test during which that run first saw a different value, for the survivors where its trace shows it
+        var infectedBy: [Int: String] = [:]
         func makeReport(baseline: RunReport.Baseline?) -> RunReport {
             durations.totalSeconds = Date().timeIntervalSince(totalStart)
             if config.recordInfection, baseline != nil {
                 for (id, result) in results where result.status == .survived {
-                    results[id]?.infection = Self.infection(of: result.mutant, observed: observing, record: infection)
+                    let known = Self.infection(of: result.mutant, observed: observing, record: infection)
+                    results[id]?.infection = known
+                    results[id]?.infectedBy = Self.infectedBy(of: result.mutant, infection: known, witnesses: infectedBy)
                 }
             }
             var report = RunReport(
@@ -1272,22 +1276,59 @@ public final class RunSession {
             let record = tracesDirectory.appendingPathComponent("infection")
             let infectionLog = logsDirectory.appendingPathComponent("infection.log")
             let infectionBundle = resultsDirectory.appendingPathComponent("infection.xcresult")
-            try? FileManager.default.removeItem(at: record)
-            // The helper opens the record for each line it appends and does not create it
-            FileManager.default.createFile(atPath: record.path, contents: nil)
-            RunProgress.begin("infection", hint: { RunProgress.testProgress(inLogs: RunProgress.testLogs(infectionLog.path))?.text("so far") })
+            // With --select-tests reach and xcodebuild, the test process writes its standard error into a trace of its
+            // own, as in the baseline, and the helper marks there the first difference of each switch between the lines
+            // of the tests: that names the test that saw it (`InfectionWitness`). Not with swift test, whose traced run
+            // is made of other commands
+            let witnessTrace = tracesDirectory.appendingPathComponent("infection.trace")
+            var tracesTests = config.selectTestsByReach && infectionXcode.options.runner != .swiftpm
+            RunProgress.begin("infection", hint: {
+                RunProgress.testProgress(inLogs: RunProgress.testLogs(infectionLog.path, trace: tracesTests ? witnessTrace.path : nil))?.text("so far")
+            })
             progress("infection: running \(whole ? "the selected tests" : "the \(suites.count) suites that reach them") once more without mutants, comparing the mutated values of \(observedSurvivors.count) Survived...")
-            let outcome = try? infectionXcode.testWithoutBuilding(
-                xctestrun: xctestrun, environment: ["TEST_RUNNER_\(names.infection)": record.path],
-                resultBundle: infectionBundle, log: infectionLog, timeout: baselineOutcome.duration * config.timeoutFactor + config.timeoutConstant)
-            let summary = TestSummary.load(infectionBundle)
-            if !config.keepResultBundles { try? FileManager.default.removeItem(at: infectionBundle) }
-            if let outcome, outcome.status == 0, !outcome.timedOut, let summary, summary.failedTests == 0, summary.totalTestCount > 0 {
+            func compare(traced: Bool) -> (outcome: ProcessOutcome?, summary: TestSummary?, passed: Bool) {
+                // The helper opens the record for each line it appends and does not create it
+                try? FileManager.default.removeItem(at: record)
+                FileManager.default.createFile(atPath: record.path, contents: nil)
+                var environment = ["TEST_RUNNER_\(names.infection)": record.path]
+                if traced {
+                    try? FileManager.default.removeItem(at: witnessTrace)
+                    environment["TEST_RUNNER_\(names.trace)"] = witnessTrace.path
+                    environment["TEST_RUNNER_\(names.testTrace)"] = "1"
+                }
+                let outcome = try? infectionXcode.testWithoutBuilding(
+                    xctestrun: xctestrun, environment: environment,
+                    resultBundle: infectionBundle, log: infectionLog, timeout: baselineOutcome.duration * config.timeoutFactor + config.timeoutConstant)
+                let summary = TestSummary.load(infectionBundle)
+                if !config.keepResultBundles { try? FileManager.default.removeItem(at: infectionBundle) }
+                let passed = outcome.map { $0.status == 0 && !$0.timedOut } == true && summary.map { $0.failedTests == 0 && $0.totalTestCount > 0 } == true
+                return (outcome, summary, passed)
+            }
+            var (outcome, _, passed) = compare(traced: tracesTests)
+            // The selection of this run is not the baseline's, so the test running when a file's first switch redirects
+            // the standard error may be another one, and a test that reads its own standard error can fail for it.
+            // Then the run is made once more as without the trace, so that only `infectedBy` is lost (not after a
+            // timeout or an interrupt)
+            if tracesTests, !passed, outcome?.timedOut != true, !InterruptState.isInterrupted {
+                let tracedLog = logsDirectory.appendingPathComponent("infection-traced.log")
+                try? FileManager.default.removeItem(at: tracedLog)
+                try? FileManager.default.moveItem(at: infectionLog, to: tracedLog)
+                progress("infection: the run with the trace of the tests did not pass (log: \(tracedLog.path)); running it again without that trace, so no test is named")
+                tracesTests = false
+                (outcome, _, passed) = compare(traced: false)
+            }
+            if let outcome, passed {
                 let parsed = InfectionRecord.parse((try? String(contentsOf: record, encoding: .utf8)) ?? "")
                 infection = parsed
+                let differed = parsed.infected.intersection(observedSurvivors)
                 progress(String(format: "infection: %.1fs; of %d Survived compared, %d never had another value, %d had one", outcome.duration,
                                 observedSurvivors.count, parsed.observed.intersection(observedSurvivors).subtracting(parsed.infected).count,
-                                parsed.infected.intersection(observedSurvivors).count))
+                                differed.count))
+                if tracesTests, !differed.isEmpty {
+                    let text = (try? Data(contentsOf: witnessTrace)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+                    infectedBy = InfectionWitness.parse(text).tests.filter { differed.contains($0.key) }
+                    progress("infection: the test that saw the other value is known for \(infectedBy.count) of them (trace: \(text.utf8.count) bytes)")
+                }
             } else {
                 warnings.append(RunWarning(kind: "infectionCheckDropped", message: "The run that compares the mutated values of the Survived did not pass\(outcome?.timedOut == true ? " (timed out)" : ""); they are reported without telling whether the tests changed the mutated value. The verdicts are not affected. Log: \(infectionLog.path)"))
             }
@@ -1827,6 +1868,13 @@ public final class RunSession {
         case nil:
             return nil
         }
+    }
+
+    /// The test that saw the mutated value of a Survived differ, as `infectedBy`: only for a value that the run after the
+    /// verdicts compared and found different, and only when its trace names the test (`InfectionWitness`).
+    static func infectedBy(of mutant: Mutant, infection: MutantResult.Infection?, witnesses: [Int: String]) -> [String]? {
+        guard infection == .infected, InfectionObservation.mode(for: mutant) == .compared, let test = witnesses[mutant.id] else { return nil }
+        return [test]
     }
 
     /// Rewrites the target files in the work copy with text in which only the specified mutants are instrumented.

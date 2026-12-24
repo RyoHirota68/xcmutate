@@ -46,7 +46,7 @@ OUT="${OUT:-$REPO/.build/regression}"
 CHECKER="${CHECKER:-$REPO/scripts/check-regression.py}"
 
 # The fixtures, in the default order. Each has a function fixture_<name> below with all its runs.
-FIXTURES="StateLeak WorkCopyLeftover SharedState Shapes StateAcrossSuites FlakyOutsideReach DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment"
+FIXTURES="StateLeak WorkCopyLeftover SharedState Shapes StateAcrossSuites FlakyOutsideReach DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment InfectionWitness"
 
 usage() { echo "usage: $0 [--list] [--first \"<fixture> ...\"] [<fixture>]"; }
 ONLY=""
@@ -274,6 +274,16 @@ fixture_InlinableBodies() {
   run InlinableBodies one-process-per-mutant InlinableBodies
   run InlinableBodies shared-process InlinableBodies --shared-process
   run InlinableBodies optimized InlinableBodies --build-arg=SWIFT_OPTIMIZATION_LEVEL=-O
+}
+
+# The test that saw a surviving mutant's value differ (infectedBy): named with --select-tests reach, where the run that
+# compares the values writes the trace of the tests; never named without it
+fixture_InfectionWitness() {
+  run InfectionWitness reach InfectionWitness --select-tests reach
+  run InfectionWitness reach-shared InfectionWitness --select-tests reach --shared-process
+  EXPECTED=expected-without-reach.json
+  run InfectionWitness one-process-per-mutant InfectionWitness
+  EXPECTED=expected.json
 }
 
 # A test process that the tool starts itself gets the environment that xcodebuild gives a test, not the tool's own:
