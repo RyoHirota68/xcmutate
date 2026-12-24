@@ -56,7 +56,8 @@ classifies each job). A run is decided by the diff of its own commit. It reports
 The required jobs are read from the branch protection of main, or given with --required.
 
 API calls: one for the pull request, its commits (pages of 100), the ci.yml runs of its branch (pages of 100), the
-jobs of each run (pages of 100) and the annotations of each archive job cancelled after its start; --merged lists closed pull requests in pages of 100 (CI_TIMING_PAGE_SIZE makes the
+jobs of each run (pages of 100) and the annotations of each archive job cancelled after its start or failed without
+a runner; --merged lists closed pull requests in pages of 100 (CI_TIMING_PAGE_SIZE makes the
 pages smaller, as for scripts/ci-timing.py). --record FILE keeps the answers and the git results, and --replay FILE
 answers from such a file (the tests use this); a git result that the file lacks counts as a diff that cannot be read.
 
@@ -331,10 +332,15 @@ def time_to(created, jobs, names):
 
 def archive_outcome(source, job):
     """failed (a failure, or stopped at its time limit), cancelled (after its start, for another reason), unknown (a
-    cancellation whose cause cannot be read, a job not finished when read, times that do not fit, another conclusion),
-    or None (passed, skipped, or never started)."""
-    if job["class"] in ("skipped", "no-runner"):
-        return None         # never started: no runner took it ("not acquired"), whatever its conclusion
+    cancellation whose cause cannot be read, a job not finished when read, times that do not fit, another conclusion,
+    a failure without a runner whose annotation does not say that no runner acquired it), or None (passed, skipped,
+    or never started)."""
+    if job["class"] == "skipped" or (job["class"] == "no-runner" and job["conclusion"] == "cancelled"):
+        return None         # never started
+    if job["class"] == "no-runner":
+        # Ended without a runner: it never ran only when its annotation says that no runner acquired it
+        messages = ct.annotations_of(source, {"id": job["id"]})
+        return None if messages is not None and any(ct.NOT_ACQUIRED in m for m in messages) else "unknown"
     if job["conclusion"] in FAILED:
         return "failed"
     if job["conclusion"] == "success":

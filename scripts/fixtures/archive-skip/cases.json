@@ -209,6 +209,23 @@
      "steps": []
     },
     {
+     "completed_at": "2026-12-01T10:46:00Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-01T10:44:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/111",
+     "id": 111,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 4,
+     "run_id": 0,
+     "runner_name": null,
+     "started_at": "2026-12-01T10:44:00Z",
+     "status": "completed",
+     "steps": []
+    },
+    {
      "completed_at": null,
      "conclusion": null,
      "created_at": "2026-12-01T10:44:00Z",
@@ -230,7 +247,7 @@
      ]
     }
    ],
-   "total_count": 10
+   "total_count": 11
   },
   "repos/o/r/actions/runs/12/jobs?filter=all&per_page=100&page=1": {
    "jobs": [
@@ -557,6 +574,16 @@
   "repos/o/r/check-runs/106/annotations": [
    {
     "message": "The operation was canceled."
+   }
+  ],
+  "repos/o/r/check-runs/110/annotations": [
+   {
+    "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+   }
+  ],
+  "repos/o/r/check-runs/111/annotations": [
+   {
+    "message": "Process completed with exit code 1."
    }
   ],
   "repos/o/r/check-runs/124/annotations": [
