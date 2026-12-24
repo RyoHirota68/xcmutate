@@ -179,12 +179,26 @@ enum SharedProcess {
     /// Runs `xcrun` with `arguments` for the driver build, until `deadline`: its output, or why there is none (a timeout
     /// is named as such).
     static func xcrunOutput(_ arguments: [String], deadline: Date) -> Result<String, Unavailable> {
+        xcrunOutput(arguments, deadline: deadline, directory: FileManager.default.temporaryDirectory, now: Date.init) { arguments, log, timeout in
+            try Subprocess.run(["/usr/bin/xcrun"] + arguments, logPath: log, timeout: timeout)
+        }
+    }
+
+    /// Starts an `xcrun` call: its arguments after `xcrun`, the file for its standard output and standard error, and
+    /// the seconds it may take.
+    typealias XcrunLauncher = (_ arguments: [String], _ logPath: String, _ timeout: TimeInterval) throws -> ProcessOutcome
+
+    /// `xcrunOutput(_:deadline:)` with its log in `directory`, the current time from `now` and the process started by
+    /// `launch`, so that tests can fix all three. The log is removed on every way out.
+    static func xcrunOutput(
+        _ arguments: [String], deadline: Date, directory: URL, now: () -> Date, launch: XcrunLauncher
+    ) -> Result<String, Unavailable> {
         let command = "xcrun " + arguments.joined(separator: " ")
-        let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-xcrun-\(UUID().uuidString).log").path
+        let log = directory.appendingPathComponent("\(ToolInfo.name)-xcrun-\(UUID().uuidString).log").path
         defer { try? FileManager.default.removeItem(atPath: log) }
-        let remaining = deadline.timeIntervalSinceNow
+        let remaining = deadline.timeIntervalSince(now())
         if remaining <= 0 { return .failure(Unavailable("\(command) was not started: the xcrun calls of the driver build took \(Int(xcrunTimeout)) s")) }
-        guard let outcome = try? Subprocess.run(["/usr/bin/xcrun"] + arguments, logPath: log, timeout: remaining) else {
+        guard let outcome = try? launch(arguments, log, remaining) else {
             return .failure(Unavailable("\(command) could not be started"))
         }
         if outcome.timedOut {

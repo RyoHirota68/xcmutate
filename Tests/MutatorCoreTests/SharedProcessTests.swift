@@ -300,6 +300,79 @@ struct SharedProcessTests {
         #expect(MachOBuildVersion.read(path: "/nonexistent/binary", architecture: "arm64") == nil)
     }
 
+    // MARK: An xcrun call of the driver build, with a fixed clock and a stand-in for the process
+
+    struct XcrunLaunch: Equatable {
+        var arguments: [String]
+        var log: String
+        var timeout: TimeInterval
+    }
+
+    struct LaunchFailed: Error {}
+
+    /// Calls `xcrunOutput` at a fixed time with `remaining` seconds to the deadline, in a directory of its own that holds
+    /// an unrelated file. A launch writes `log` to the log file and then ends as `end` says. Returns the result, the
+    /// launches and the names left in the directory, which is removed afterwards.
+    static func callXcrun(
+        remaining: TimeInterval, log text: String = "partial output\n",
+        end: @escaping () throws -> ProcessOutcome = { ProcessOutcome(status: 0, timedOut: false, duration: 0) }
+    ) throws -> (result: Result<String, SharedProcess.Unavailable>, launches: [XcrunLaunch], left: [String], directory: String) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-xcrun-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try "not the log\n".write(to: directory.appendingPathComponent("unrelated.txt"), atomically: false, encoding: .utf8)
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        var launches: [XcrunLaunch] = []
+        let result = SharedProcess.xcrunOutput(["--find", "vtool"], deadline: now.addingTimeInterval(remaining), directory: directory,
+                                               now: { now }) { arguments, log, timeout in
+            launches.append(XcrunLaunch(arguments: arguments, log: log, timeout: timeout))
+            try text.write(toFile: log, atomically: false, encoding: .utf8)
+            return try end()
+        }
+        let left = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+        return (result, launches, left, directory.path)
+    }
+
+    /// No call is started once the budget is spent, also at the very instant of the deadline.
+    @Test(arguments: [-1.0, 0.0])
+    func anXcrunCallIsNotStartedWithoutTimeLeft(remaining: TimeInterval) throws {
+        let call = try Self.callXcrun(remaining: remaining)
+        #expect(call.result == .failure(SharedProcess.Unavailable(
+            "xcrun --find vtool was not started: the xcrun calls of the driver build took \(Int(SharedProcess.xcrunTimeout)) s")))
+        #expect(call.launches.isEmpty)
+        #expect(call.left == ["unrelated.txt"])
+    }
+
+    /// A call with time left gets exactly that time as its timeout, its log in the given directory, and the output of a
+    /// call that succeeded although the log is removed.
+    @Test func anXcrunCallWithTimeLeftGetsItAsTheTimeout() throws {
+        let call = try Self.callXcrun(remaining: 42.5, log: "/usr/bin/vtool\n")
+        #expect(call.result == .success("/usr/bin/vtool\n"))
+        #expect(call.launches.map(\.arguments) == [["--find", "vtool"]])
+        #expect(call.launches.map(\.timeout) == [42.5])
+        let log = try #require(call.launches.first?.log)
+        #expect(log.hasPrefix(call.directory + "/"))
+        #expect(!log.dropFirst(call.directory.count + 1).contains("/"))
+        #expect(call.left == ["unrelated.txt"])
+    }
+
+    /// A call that could not be started, that failed or that ran out of time says so, and its log is removed and
+    /// nothing else.
+    @Test func anXcrunCallThatGaveNothingRemovesOnlyItsLog() throws {
+        let cases: [(end: () throws -> ProcessOutcome, problem: String)] = [
+            ({ throw LaunchFailed() }, "xcrun --find vtool could not be started"),
+            ({ ProcessOutcome(status: 1, timedOut: false, duration: 1) }, "xcrun --find vtool failed"),
+            ({ ProcessOutcome(status: 143, timedOut: true, duration: 42.5) },
+             "xcrun --find vtool did not finish within the \(Int(SharedProcess.xcrunTimeout)) s of the xcrun calls of the driver build"),
+        ]
+        for (end, problem) in cases {
+            let call = try Self.callXcrun(remaining: 42.5, end: end)
+            #expect(call.result == .failure(SharedProcess.Unavailable(problem)))
+            #expect(call.launches.count == 1, "\(problem)")
+            #expect(call.left == ["unrelated.txt"], "\(problem)")
+        }
+    }
+
     #if os(macOS)
     /// The same platform and minimum OS as `vtool -show-build` prints for real files.
     @Test func theLoadCommandsGiveWhatVtoolPrints() throws {
