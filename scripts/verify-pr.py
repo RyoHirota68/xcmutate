@@ -53,7 +53,7 @@ passed. Of several runs of a workflow on the head, the newest decides. A run of 
 title ("Checks of <ref>: <checks>") names the head commit (the plan gives `-f ref=<SHA>`) and it was started from the
 base branch, whose workflow it ran. One titled with the branch is stale: a run that the pull request started checked
 GitHub's merge commit, and a dispatch with the branch names no commit. A run of regressions.yml does not count when
-the change modifies that workflow. For a pull request from a fork, the regressions are looked for on regressions/pr-<number>, the branch a maintainer pushes its head to (CONTRIBUTING.md).
+the change modifies that workflow or scripts/regression-batches.py, which decides its job `regressions`. For a pull request from a fork, the regressions are looked for on regressions/pr-<number>, the branch a maintainer pushes its head to (CONTRIBUTING.md).
 The release's checks are listed and not needed.
 
 The status of the plan: `head-changed`; `attention` when an item failed, was cancelled or is blocked; `incomplete`
@@ -528,7 +528,9 @@ class Planner:
                                   "the pull request says why each changed, and the review reads them first "
                                   "(REVIEW.md, scripts/changed-gates.py, which also looks at assertions of tests)"))
         changes_checks = ".github/workflows/checks.yml" in selection["files"]
-        changes_regressions = ".github/workflows/regressions.yml" in selection["files"]
+        # The job regressions is decided by the branch's own regressions.yml and scripts/regression-batches.py
+        changes_regressions = any(f in selection["files"] for f in (".github/workflows/regressions.yml",
+                                                                    "scripts/regression-batches.py"))
         result["selection"] = selection
         result["diff_source"] = diff_source
         groups = selection["groups"]
@@ -669,9 +671,10 @@ class Planner:
                 words.append(f"{len(looked_into)} run(s) of one fixture on the head (not counted): "
                              + ", ".join(str(run.get("id")) for run in looked_into))
             if changes_regressions and regression_runs:
-                # Started on the branch, a run uses the branch's regressions.yml, which this change modifies
+                # Started on the branch, a run uses the branch's regressions.yml and regression-batches.py, which this
+                # change modifies
                 words.append(f"the runs of regressions.yml on {regressions_branch} ran the change's own version of the "
-                             "workflow: not counted")
+                             "workflow or of scripts/regression-batches.py: not counted")
                 at_head, regression_runs = [], []
             if at_head:
                 run = max(at_head, key=lambda run: run.get("id", 0))   # the newest run on the head decides
@@ -690,7 +693,7 @@ class Planner:
             dispatch = f"`gh workflow run regressions.yml --ref {regressions_branch}`"
             if changes_regressions:
                 # A run on the branch would use the changed workflow again: only a run on a Mac counts
-                dispatch = "no run of the changed regressions.yml counts"
+                dispatch = "no run of the changed regressions.yml or regression-batches.py counts"
             elif fork:
                 dispatch = (f"a maintainer pushes the head to regressions/pr-{self.number} and runs {dispatch}, as "
                             "CONTRIBUTING.md says for a fork (never when the change touches .github/)")

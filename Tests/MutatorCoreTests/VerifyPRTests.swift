@@ -469,6 +469,13 @@ import Testing
         #expect((result.items["merge:regressions"]?["evidence"] as? String)?.contains("not counted") == true)
         let next = result.items["merge:regressions"]?["next"] as? String ?? ""
         #expect(!next.contains("gh workflow run regressions.yml") && next.contains("scripts/verify-regressions.sh"), "\(next)")
+        // The same for scripts/regression-batches.py, which decides the job regressions of such a run
+        var batches = try Self.responses(diff: "pr-292.diff", checkRuns: Self.linuxPassed,
+                                         regressions: [Self.workflowRun(81, "Regressions of fix")])
+        batches["diff:" + Self.pulls] = (batches["diff:" + Self.pulls] as? String ?? "")
+            + "diff --git a/scripts/regression-batches.py b/scripts/regression-batches.py\n"
+            + "--- a/scripts/regression-batches.py\n+++ b/scripts/regression-batches.py\n@@ -1,1 +1,1 @@\n-a\n+b\n"
+        #expect(try Self.plan(batches).status(of: "merge:regressions") == "missing")
     }
 
     /// The local command keeps run-checks.py's status, and the dispatch names the base branch, whose workflow counts.

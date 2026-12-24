@@ -161,6 +161,10 @@ import Testing
         let fewer = try Self.run(case: "batched-fewer")
         #expect(fewer.notPassed == ["regressions": "incomplete"])
         #expect(fewer.reason("regressions").contains("missing: Beta"), "\(fewer.reason("regressions"))")
+        // A fixture that failed in a run of it alone on the candidate is not hidden by a run of all that passed
+        let failedAlone = try Self.run(case: "batched-one-fixture-failed")
+        #expect(failedAlone.notPassed == ["regressions": "failed"], "\(failedAlone.output)")
+        #expect(failedAlone.reason("regressions").contains("regressions (1: Beta)"), "\(failedAlone.reason("regressions"))")
     }
 
     @Test func aFixtureJobWithoutARunnerIsNotAFailedRegression() throws {

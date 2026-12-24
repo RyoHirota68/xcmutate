@@ -415,11 +415,11 @@ def without_earlier_failure(source, items, older, final=None):
             i["earlier"] = [run["id"] for run, _ in failed]
             if i["status"] != "failed":
                 run, bad = failed[0]
-                i.update(status="failed", reason=f"an earlier run on the candidate, {run['id']}, failed:"
+                i.update(status="failed", reason=f"another run on the candidate, {run['id']}, failed:"
                          f" {', '.join(bad)}; a later run does not hide it", url=run["html_url"],
                          source=f"{os.path.basename(run['path'])} run {run['id']}")
         elif going and i["status"] == "passed":
-            i.update(status="running", reason=f"an earlier run on the candidate, {going['id']}, has not ended; a job"
+            i.update(status="running", reason=f"another run on the candidate, {going['id']}, has not ended; a job"
                      " of it may still fail", url=going["html_url"],
                      source=f"{os.path.basename(going['path'])} run {going['id']}")
     return items
@@ -483,16 +483,20 @@ def regression_item(source, runs, listed, facts, candidate):
     if not whole:
         other = [r for r in listed if r["head_sha"] != candidate and "(only " not in (r.get("display_title") or "")]
         if diagnostic:
-            return item("regressions", "incomplete", f"only a run of one fixture ({diagnostic[0]['display_title']}),"
-                        " which does not stand for the regressions", source=f"regressions.yml run {diagnostic[0]['id']}",
-                        url=diagnostic[0]["html_url"], commit=candidate)
+            # A fixture that failed in it still fails the item, until that run's failed job is run again
+            return without_earlier_failure(source, [item(
+                "regressions", "incomplete", f"only a run of one fixture ({diagnostic[0]['display_title']}), which does"
+                " not stand for the regressions", source=f"regressions.yml run {diagnostic[0]['id']}",
+                url=diagnostic[0]["html_url"], commit=candidate)], diagnostic, final="regressions")[0]
         if other:
             return item("regressions", "stale", f"the newest run checked {other[0]['head_sha'][:12]}, not the candidate",
                         source=f"regressions.yml run {other[0]['id']}", url=other[0]["html_url"],
                         commit=other[0]["head_sha"])
         return item("regressions", "missing", "no run of regressions.yml on the candidate")
-    return without_earlier_failure(source, [newest_regression_item(source, whole[0], facts)], whole[1:],
-                                   final="regressions")[0]
+    # A run of one fixture does not pass the item, but a fixture that failed in it, before or after the newest run of
+    # all of them, is a failure on the candidate as well
+    return without_earlier_failure(source, [newest_regression_item(source, whole[0], facts)],
+                                   [r for r in mine if r is not whole[0]], final="regressions")[0]
 
 
 def newest_regression_item(source, run, facts):
@@ -1138,7 +1142,7 @@ def markdown(result):
         lines += [f"- Nothing left to start among the checks that take hours; what is running needs about"
                   f" {t['elapsed_minutes_left']} more minutes by its estimate."]
     if t["not_estimated"]:
-        lines += [f"- Not estimated here: {', '.join(t['not_estimated'])} (one macOS job per fixture or per platform)."]
+        lines += [f"- Not estimated here: {', '.join(t['not_estimated'])} (one macOS job per batch of fixtures, or per platform)."]
     lines += [f"- Machine minutes of the results read: {t['machine_minutes_of_evidence']}.", ""]
     if result["commands"]:
         lines += ["## Commands to start what is missing (not run by this script)", "", "```bash", *result["commands"],
