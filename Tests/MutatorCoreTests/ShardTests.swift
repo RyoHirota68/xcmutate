@@ -61,6 +61,16 @@ struct ShardTests {
         #expect(try ShardMerge.merge(Self.named(shards)).inlinableBodies == true)
     }
 
+    /// A shard that read options changed in the working tree marks the merged report so; shards that did not leave
+    /// it unmarked.
+    @Test func optionsChangedInOneShardMarkTheMerge() throws {
+        var shards = (1...2).map { Self.shard($0, of: 2) }
+        #expect(shards.allSatisfy { $0.commit != nil && $0.commit?.configChanged == nil })
+        #expect(try ShardMerge.merge(Self.named(shards)).commit?.configChanged == nil)
+        shards[1].commit?.configChanged = true
+        #expect(try ShardMerge.merge(Self.named(shards)).commit?.configChanged == true)
+    }
+
     /// A split into more shards than mutants leaves shards empty; they still count.
     @Test func emptyShardsAreFine() throws {
         let three = Array(Self.keys.prefix(3))

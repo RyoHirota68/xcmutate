@@ -46,6 +46,39 @@ struct SingleMutationTests {
         #expect(try #require(SingleMutation.apply(removal, to: Self.source)).contains("\n    \n    return sum"))
     }
 
+    /// A removed statement takes the `;` after it along, past spaces and tabs, in a closure as in a body; the only
+    /// statement of a `case` in a closure leaves `break`.
+    @Test func aRemovedStatementTakesItsSemicolonAlong() throws {
+        let source = """
+        func h() {}
+        func k(_ xs: [Int]) {
+            xs.forEach { _ in h() ; h() }
+            xs.forEach { _ in h()\t; h() }
+            xs.forEach { x in switch x { case 1: h() default: break }; h() }
+            h() ; h()
+        }
+        """
+        let mutants = FileProcessor(options: GeneratorOptions(operators: [.sideEffectRemoval, .closureStatementRemoval]))
+            .process(source: source, file: "A.swift", firstID: 0).mutants
+        func line(_ number: Int, of mutant: Mutant) throws -> String {
+            let mutated = try #require(SingleMutation.apply(mutant, to: source))
+            return String(mutated.split(separator: "\n", omittingEmptySubsequences: false)[number - 1])
+        }
+        func first(_ op: MutationOperator, line number: Int) throws -> Mutant {
+            try #require(mutants.filter { $0.operator == op && $0.start.line == number }.min { $0.start.column < $1.start.column })
+        }
+        #expect(try line(3, of: first(.closureStatementRemoval, line: 3)) == "    xs.forEach { _ in  h() }")
+        #expect(try line(4, of: first(.closureStatementRemoval, line: 4)) == "    xs.forEach { _ in  h() }")
+        let inCase = try first(.closureStatementRemoval, line: 5)
+        #expect(inCase.removedStatementReplacement == "break")
+        #expect(try line(5, of: inCase) == "    xs.forEach { x in switch x { case 1: break default: break }; h() }")
+        #expect(try line(6, of: first(.sideEffectRemoval, line: 6)) == "     h()")
+        // A source that ends after the statement and its spaces
+        let last = try #require(mutants.filter { $0.operator == .sideEffectRemoval && $0.start.line == 6 }.max { $0.start.column < $1.start.column })
+        let cut = String(decoding: Array(source.utf8)[..<last.region.end], as: UTF8.self) + "  "
+        #expect(SingleMutation.apply(last, to: cut) == String(decoding: Array(source.utf8)[..<last.region.start], as: UTF8.self) + "  ")
+    }
+
     /// The key names a mutant of the source it was made from: a source whose bytes at the region differ gives nothing.
     @Test func anotherSourceIsRefused() throws {
         let result = FileProcessor(options: GeneratorOptions()).process(source: Self.source, file: "A.swift", firstID: 0)

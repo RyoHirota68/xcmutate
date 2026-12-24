@@ -370,4 +370,13 @@ struct ConfigFileTests {
         let text = String(ConfigFile.yaml(value, indent: 0).dropFirst())
         #expect(ProjectSetup.sameValue(try Self.read(text), value))
     }
+
+    /// The comments that `init` writes: each line of the text wrapped by itself at 110 characters less the indent,
+    /// a blank line kept as `#`, and spaces between words collapsed.
+    @Test func commentsAreWrappedAtTheWidthLessTheIndent() {
+        let a = String(repeating: "a", count: 54), b = String(repeating: "b", count: 53)
+        #expect(ConfigFile.comment("\(a) \(b)", indent: 2) == "  # \(a) \(b)")
+        #expect(ConfigFile.comment("\(a) \(b)b", indent: 2) == "  # \(a)\n  # \(b)b")
+        #expect(ConfigFile.comment("one  two\n\nthree", indent: 0) == "# one two\n#\n# three")
+    }
 }

@@ -144,6 +144,10 @@ struct MacroTargetTests {
         #expect(narrowedText.contains("    Check the test selection (it may leave out the macro-expansion tests), or add a macro-expansion test"))
         #expect(narrowedText.contains("    A test input changes this value and no test fails: in the macro-expansion test that runs it, assert on the expansion"))
         #expect(MacroTargets.nextStep(.survived, infection: .notInfected).hasPrefix("No test input changes this value. Add a macro-expansion test"))
+        // A survivor that ran only against the narrowed tests is run again before anything else, in a macro target too
+        var onlyNarrowed = report
+        onlyNarrowed.results[1].narrowedOnly = true
+        #expect(ReportText.nextStep(onlyNarrowed.results[1], onlyNarrowed) == "Run again without --no-recheck-survivors before writing a test.")
 
         // The reports that give a next step per gap
         #expect(GitHubReport.render(report, workspace: nil).contains(MacroTargets.nextStep(.survived)))

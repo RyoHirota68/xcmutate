@@ -25,6 +25,36 @@
       "reason" : "Equivalent: the guard only saves work. Every way mayBeNoncopyable answers true needs a SuppressedTypeSyntax that spells ~Copyable (an inheritance clause, a generic requirement or the type itself), and the visitor sets suppressesCopyable at each one, so without ~Copyable no mutant is put in the set either way."
     },
     {
+      "acceptedAt" : "2026-12-24T08:01:43Z",
+      "key" : "Sources/MutatorRunner/CodeQualityReport.swift::RepositoryPaths.init(root:workspace:)::operand-removal::845460c3e2550110",
+      "location" : "Sources/MutatorRunner/CodeQualityReport.swift:82:100 root == $0 -> false",
+      "reason" : "Equivalent: when root equals the workspace, base is the workspace with the comparison and root without it (the fallback), which is the same path."
+    },
+    {
+      "acceptedAt" : "2026-12-24T08:01:43Z",
+      "key" : "Sources/MutatorRunner/MachOBuildVersion.swift::MachOBuildVersion.bigEndian32(_:at:)::boundary::aa9789a8e99a8fee",
+      "location" : "Sources/MutatorRunner/MachOBuildVersion.swift:105:22 >= -> >",
+      "reason" : "Equivalent: bigEndian32 is read at offset 4 and in the table of slices from offset 8 on, never at 0."
+    },
+    {
+      "acceptedAt" : "2026-12-24T08:01:43Z",
+      "key" : "Sources/MutatorRunner/MachOBuildVersion.swift::MachOBuildVersion.littleEndian32(_:at:)::boundary::63b42d8b04212e77",
+      "location" : "Sources/MutatorRunner/MachOBuildVersion.swift:99:39 <= -> <",
+      "reason" : "Equivalent: a read that ends exactly at the end of the data is the magic of a 4-byte file, the header fields of a file too short for its header, or the size of an 8-byte last command. parseThin returns nil in each case whether the read succeeds or not; the fields of LC_BUILD_VERSION end 8 bytes before its end."
+    },
+    {
+      "acceptedAt" : "2026-12-24T08:01:43Z",
+      "key" : "Sources/MutatorRunner/MachOBuildVersion.swift::MachOBuildVersion.parse(_:architecture:)::boundary::b7735eef17c0b331",
+      "location" : "Sources/MutatorRunner/MachOBuildVersion.swift:36:63 > -> >=",
+      "reason" : "Equivalent: with a count of 0 the loop adds no slice, so slices.first is nil and parse returns nil, as the guard does."
+    },
+    {
+      "acceptedAt" : "2026-12-24T08:01:43Z",
+      "key" : "Sources/MutatorRunner/MachOBuildVersion.swift::MachOBuildVersion.parseThin(_:)::boundary::595d572ec93aca43",
+      "location" : "Sources/MutatorRunner/MachOBuildVersion.swift:77:30 <= -> <",
+      "reason" : "Equivalent: offset + 8 == end leaves room only for a command of 8 bytes, which is not an LC_BUILD_VERSION (that needs 24); after it the commands end, so the loop returns nil either way."
+    },
+    {
       "acceptedAt" : "2026-12-24T00:53:38Z",
       "key" : "Sources/MutatorRunner/MutantExecutor.swift::MutantExecutor.ensureClean(_:scope:allowRestore:)::operand-removal::029510993cd54b7f",
       "reason" : "Equivalent: this line runs only after a run without mutants was due, and with controlsApply false one is due only when a RunnerError forced it (healthCheck true). !healthCheck || controlsApply is then the same as controlsApply."
@@ -33,6 +63,12 @@
       "acceptedAt" : "2026-12-24T00:53:38Z",
       "key" : "Sources/MutatorRunner/MutantExecutor.swift::MutantExecutor.runAlone(_:note:worker:provisional:paused:)::operand-removal::2821739cba75d20f",
       "reason" : "Equivalent: planned.selected is nil whenever rechecking holds the mutant. A recheck marks the mutant unnarrowed (queueRecheck), so plan gives no narrowed selection, and chooseFirstSuites gives none to a mutant that is being rechecked."
+    },
+    {
+      "acceptedAt" : "2026-12-24T08:01:43Z",
+      "key" : "Sources/MutatorRunner/RunModels.swift::MutantSample.inRunOrder(_:ranks:)::boundary::84d78aaf3dd1245f",
+      "location" : "Sources/MutatorRunner/RunModels.swift:913:69 < -> <=",
+      "reason" : "Equivalent: the tuples hold each mutant's offset in the list, which no two share, so no two tuples are equal and <= orders them as < does."
     },
     {
       "acceptedAt" : "2026-12-24T00:53:39Z",

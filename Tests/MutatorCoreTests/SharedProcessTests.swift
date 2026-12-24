@@ -373,6 +373,44 @@ struct SharedProcessTests {
         }
     }
 
+    /// Universal files in more shapes, the smallest load command, and a file too short for a magic number.
+    @Test func moreShapesOfMachOFilesAreRead() throws {
+        func be32(_ value: UInt32) -> [UInt8] { (0..<4).reversed().map { UInt8((value >> (8 * UInt32($0))) & 0xFF) } }
+        func be64(_ value: UInt64) -> [UInt8] { (0..<8).reversed().map { UInt8((value >> (8 * UInt64($0))) & 0xFF) } }
+        let intel = Self.thinMachO(cpuType: 0x0100_0007, commands: [Self.buildVersionCommand(platform: 1, minimumOS: 0x000D_0000)])
+        let arm = Self.thinMachO(cpuType: 0x0100_000C, commands: [Self.buildVersionCommand(platform: 7, minimumOS: 0x0011_0000)])
+        /// A universal file of `slices`: each entry names a CPU type and the index of its slice, or nil for an empty
+        /// slice at the end of the file.
+        func universal(_ entries: [(cpu: UInt32, slice: Int?)], _ slices: [Data], is64: Bool = false) -> Data {
+            var offsets: [Int] = []
+            var end = 8 + entries.count * (is64 ? 32 : 20)
+            for slice in slices { offsets.append(end); end += slice.count }
+            var data = Data(be32(is64 ? 0xCAFE_BABF : 0xCAFE_BABE) + be32(UInt32(entries.count)))
+            for entry in entries {
+                let offset = entry.slice.map { offsets[$0] } ?? end
+                let size = entry.slice.map { slices[$0].count } ?? 0
+                if is64 {
+                    data.append(contentsOf: be32(entry.cpu) + be32(0) + be64(UInt64(offset)) + be64(UInt64(size)) + be32(0) + be32(0))
+                } else {
+                    data.append(contentsOf: be32(entry.cpu) + be32(0) + be32(UInt32(offset)) + be32(UInt32(size)) + be32(0))
+                }
+            }
+            for slice in slices { data.append(slice) }
+            return data
+        }
+        // The slice of x86_64 when it is not the first, and the 64-bit table
+        #expect(MachOBuildVersion.parse(universal([(0x0100_000C, 0), (0x0100_0007, 1)], [arm, intel]), architecture: "x86_64")?.platform == "MACOS")
+        #expect(MachOBuildVersion.parse(universal([(0x0100_0007, 0), (0x0100_000C, 1)], [intel, arm], is64: true), architecture: "arm64")?.platform == "IOSSIMULATOR")
+        // An empty slice at the end of the file, and as many slices as are read (64) but not more
+        #expect(MachOBuildVersion.parse(universal([(0x0100_0007, nil), (0x0100_000C, 0)], [arm]), architecture: "arm64")?.platform == "IOSSIMULATOR")
+        #expect(MachOBuildVersion.parse(universal(Array(repeating: (0x0100_000C, 0), count: 64), [arm]), architecture: "arm64")?.platform == "IOSSIMULATOR")
+        #expect(MachOBuildVersion.parse(universal(Array(repeating: (0x0100_000C, 0), count: 65), [arm]), architecture: "arm64") == nil)
+        // A load command of 8 bytes, the smallest, before LC_BUILD_VERSION
+        let small = Self.thinMachO(cpuType: 0x0100_000C, commands: [[0x19, 8], Self.buildVersionCommand(platform: 7, minimumOS: 0x0012_0000)])
+        #expect(MachOBuildVersion.parse(small, architecture: "arm64")?.platform == "IOSSIMULATOR")
+        #expect(MachOBuildVersion.parse(Data([0xCA, 0xFE]), architecture: "arm64") == nil)
+    }
+
     #if os(macOS)
     /// The same platform and minimum OS as `vtool -show-build` prints for real files.
     @Test func theLoadCommandsGiveWhatVtoolPrints() throws {
