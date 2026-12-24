@@ -57,7 +57,7 @@ for mode in "${MODES[@]}"; do
     blind-reach-shared) options=(--select-tests reach --shared-process); expected=expected-narrowed.json; blind=1 ;;
     end-once) options=(--select-tests reach --shared-process); expected=expected-narrowed.json; echo "${GUARD_END_AFTER:-1000}" > "$COUNTER" ;;
     default) options=(); expected=expected-all-tests.json ;;
-    shared) options=(--shared-process); expected=expected-all-tests.json ;;
+    shared) options=(--shared-process); expected=expected-shared.json ;;
     reach) options=(--select-tests reach); expected=expected-narrowed.json ;;
     reach-shared) options=(--select-tests reach --shared-process); expected=expected-narrowed.json ;;
     reach-shared-xcodebuild) options=(--select-tests reach --shared-process --no-direct-launch); expected=expected-narrowed.json ;;
