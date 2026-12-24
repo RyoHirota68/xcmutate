@@ -244,6 +244,8 @@ struct UnitsAndDirectLaunchTests {
         #expect(launch.environment["PATH"] == "/X/Contents/Developer/usr/bin:/usr/bin:/bin")
         #expect(launch.environment["HOME"] == "/home/u" && launch.environment["TMPDIR"] == "/t/" && launch.environment["USER"] == "u")
         #expect(launch.environment["MODE"] == "fast" && launch.environment["TEST_RUNNER_MODE"] == nil && launch.environment[""] == nil)
+        // Only TEST_RUNNER_<name>: no other variable of the caller loses its first characters into the environment
+        #expect(SharedProcess.testRunnerVariables(caller: caller) == ["MODE": "fast"])
         #expect(launch.environment["FROM_SCHEME"] == "1" && launch.environment["XCMUTATE_SESSION"] == "/s/1")
         // TEST_RUNNER_<name> wins over the variable of the scheme, as under xcodebuild
         var both = unit
