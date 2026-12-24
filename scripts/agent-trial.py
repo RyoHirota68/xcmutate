@@ -212,7 +212,7 @@ def prepare(directory, arm=None, for_agent=True):
         with open(target, "wb") as f:
             f.write(content)
     run(["git", "init", "-q"], directory, check=True)
-    run(["git", "add", "-A"], directory, check=True)
+    run(["git", "add", "-A", "-f"], directory, check=True)  # every file of the fixture, whatever excludes apply
     run(["git", *IDENTITY, "commit", "-q", "-m", "Start of the trial"], directory, check=True)
     run(["git", *IDENTITY, "tag", START_TAG], directory, check=True)
     if arm:
