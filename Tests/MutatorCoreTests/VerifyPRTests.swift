@@ -565,6 +565,13 @@ import Testing
                                            Self.checkRun(10, "regressions", "completed", "failure", runID: 87)],
             regressions: [Self.workflowRun(87, "Regressions of fix", conclusion: "failure")]))
         #expect(refusedOnly.status(of: "merge:regressions") == "missing", "\(refusedOnly.output)")
+        // The same for a run of one fixture whose name the plan did not know
+        let refusedFixture = try Self.plan(Self.responses(
+            diff: "pr-292.diff",
+            checkRuns: Self.linuxPassed + [Self.checkRun(9, "plan", "completed", "failure", runID: 88)],
+            regressions: [Self.workflowRun(88, "Regressions of fix (only Shpaes)", conclusion: "failure")]))
+        #expect((refusedFixture.items["check-run:plan:9"]?["next"] as? String)?.contains("--ignore-check plan@9") == true,
+                "\(refusedFixture.output)")
     }
 
     /// A pull request whose head repository GitHub does not name (a deleted fork) is taken for a fork.

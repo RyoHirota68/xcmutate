@@ -180,6 +180,9 @@ import Testing
         // ...but a fixture that failed in an earlier attempt of that run still counts
         let failedBefore = try Self.run(case: "batched-one-fixture-failed-then-build-failed")
         #expect(failedBefore.notPassed == ["regressions": "failed"], "\(failedBefore.output)")
+        // ...also when the later attempt of the fixture's job started and was cancelled
+        let cancelledLater = try Self.run(case: "batched-one-fixture-failed-then-cancelled")
+        #expect(cancelledLater.notPassed == ["regressions": "failed"], "\(cancelledLater.output)")
         // The batches of a run older than the build's artifact (7 days) are run again with the build
         let longAgo = try Self.run(case: "batched-one-fixture-failed-long-ago")
         let longAgoCommands = longAgo.report["commands"] as? [String] ?? []

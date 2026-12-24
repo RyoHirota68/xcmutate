@@ -669,14 +669,15 @@ class Planner:
             at_head = [run for run in regression_runs if (run.get("head_sha") or "").lower() == self.head]
             # A run whose job plan refused its inputs (a fixture that does not exist, batches out of range) tested
             # nothing, and a rerun fails the same way: the run before it decides
-            refused = [run for run in at_head if self.refused_regressions(run)]
+            looked_into = [run for run in diagnostic_runs if (run.get("head_sha") or "").lower() == self.head]
+            refused = [run for run in at_head + looked_into if self.refused_regressions(run)]
             if refused:
                 words.append(f"{len(refused)} run(s) on the head whose job plan refused the inputs (not counted): "
                              + ", ".join(str(run.get("id")) for run in refused))
                 at_head = [run for run in at_head if run not in refused]
+                looked_into = [run for run in looked_into if run not in refused]
                 regression_runs = [run for run in regression_runs if run not in refused]
                 refused_runs.update(str(run.get("id")) for run in refused)
-            looked_into = [run for run in diagnostic_runs if (run.get("head_sha") or "").lower() == self.head]
             if looked_into:
                 words.append(f"{len(looked_into)} run(s) of one fixture on the head (not counted): "
                              + ", ".join(str(run.get("id")) for run in looked_into))

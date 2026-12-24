@@ -533,10 +533,12 @@ def refused_regression_run(source, run):
 
 
 def newest_ran(jobs):
-    """Of the jobs of every attempt, for each name the newest that ran on a runner (else the newest)."""
+    """Of the jobs of every attempt, for each name the newest that ended passed or failed (else the newest): an
+    attempt cancelled, out of time or without a runner does not replace what an earlier one showed."""
     newest = {}
+    ended = lambda job: job_state(job) in ("passed", "failed")
     for j in sorted(jobs, key=lambda j: j["id"]):
-        if j.get("runner_name") or j["name"] not in newest or not newest[j["name"]].get("runner_name"):
+        if ended(j) or j["name"] not in newest or not ended(newest[j["name"]]):
             newest[j["name"]] = j
     return list(newest.values())
 
