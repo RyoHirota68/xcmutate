@@ -228,6 +228,29 @@ The job summary has a line of result for each check, which a pull request can qu
 
 On a Mac that several people or agents share, take a slot before a long check, in the same shell that runs it: `scripts/heavy-slot.py acquire "<who and what>" && { scripts/run-checks.py <names>; r=$?; scripts/heavy-slot.py release; (exit $r); }` (the last part keeps the checks' exit status). `acquire` waits until one of the slots (`XCMUTATE_HEAVY_SLOTS`, default 4) is free and the load average is at most `XCMUTATE_HEAVY_MAX_LOAD` (default 60). A slot belongs to the shell that took it and is free again when that shell ends, also without `release`; `scripts/heavy-slot.py status` shows who holds what.
 
+A long job that is not the check of a pull request, such as one part of a self-mutation run that is split by file,
+takes its slot with `--class background`. Background owners hold at most all slots but `XCMUTATE_HEAVY_RESERVE`
+(default 1, at least one slot for them), so that a pull request that arrives while they run takes the last slot instead
+of waiting for one of them to end; no owner is interrupted. Each part takes its own slot in its own shell:
+
+```bash
+part=1   # 2, 3, ...: the files of each part as in docs/development/releasing.md
+scripts/heavy-slot.py acquire --class background "self-mutation part $part" && {
+  SELF_MUTATION_OUT=.build/self-mutation-$part scripts/self-mutation.sh --since <tag> <files of the part>; r=$?
+  scripts/heavy-slot.py release; (exit $r); }
+```
+
+`XCMUTATE_HEAVY_RESERVE=0` in the environment of the background parts turns the reservation off, for example when
+the parts of a release must end first and no pull request is waiting, or when the replay below shows that the slot
+kept free costs the background jobs more than pull requests gain. The script appends each request, wait, acquisition
+and release to a local log (`XCMUTATE_HEAVY_LOG`, default `/tmp/xcmutate-heavy.lock.log`; the labels and PIDs are in
+it). `scripts/heavy-slot.py summary` prints from it, per class, how long requests waited for a slot and how long slots
+were held, without labels, paths or PIDs, so that the output can be quoted in an issue. `scripts/heavy-slot-replay.py`
+replays the same arrivals with the reservation and without it and compares the waits of pull requests, when the
+background jobs end and the slot-minutes left idle while a job waited: from a file of arrivals
+(`scripts/fixtures/heavy-slot/release-pilot.txt` is an example), from the log (`--from-log`), simulated or, with
+`--live`, with the real script and sleeps in a temporary directory.
+
 | Change | Run |
 |--------|-----|
 | Documentation only | Relative links and anchors must resolve; CI checks them in every Markdown file (`DocumentationLinkTests`) |

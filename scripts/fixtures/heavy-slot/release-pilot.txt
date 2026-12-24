@@ -1,0 +1,14 @@
+# Arrivals for scripts/heavy-slot-replay.py: <minute> <class> <minutes held>.
+# A self-mutation run split into four parts starts at once (background, one to two hours each), while pull requests
+# arrive and each takes a slot for its regressions and checks (foreground, 20 to 45 minutes).
+0 background 120
+0 background 110
+1 background 90
+1 background 100
+10 foreground 25
+35 foreground 40
+50 foreground 20
+90 foreground 30
+140 foreground 45
+150 foreground 25
+200 foreground 30

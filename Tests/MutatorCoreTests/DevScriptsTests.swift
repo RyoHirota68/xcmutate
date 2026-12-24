@@ -5,10 +5,45 @@ import Testing
 @Suite struct HeavySlotTests {
     static let script = repositoryRoot.appendingPathComponent("scripts/heavy-slot.py").path
 
-    static func run(_ prefix: URL, _ arguments: [String], slots: Int = 2, maxLoad: String = "1000000") throws -> (status: Int32, output: String) {
-        try #require(runProcess("/usr/bin/python3", [script] + arguments, environment: [
-            "XCMUTATE_HEAVY_LOCK": prefix.path, "XCMUTATE_HEAVY_SLOTS": "\(slots)", "XCMUTATE_HEAVY_MAX_LOAD": maxLoad,
-        ]))
+    static func run(_ prefix: URL, _ arguments: [String], slots: Int = 2, maxLoad: String = "1000000",
+                    environment: [String: String] = [:]) throws -> (status: Int32, output: String) {
+        try #require(runProcess("/usr/bin/python3", [script] + arguments, environment: Self.environment(prefix, slots: slots, maxLoad: maxLoad).merging(environment) { $1 }))
+    }
+
+    /// The environment of the script: its slots below `prefix` and a load limit that the Mac's load does not reach.
+    static func environment(_ prefix: URL, slots: Int, maxLoad: String = "1000000") -> [String: String] {
+        ["XCMUTATE_HEAVY_LOCK": prefix.path, "XCMUTATE_HEAVY_SLOTS": "\(slots)", "XCMUTATE_HEAVY_MAX_LOAD": maxLoad,
+         "XCMUTATE_HEAVY_RESERVE": "1", "XCMUTATE_HEAVY_LOG": prefix.path + ".log"]
+    }
+
+    /// Starts the script without waiting for it; its output goes nowhere.
+    static func start(_ prefix: URL, _ arguments: [String], slots: Int) throws -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = [script] + arguments
+        process.environment = ProcessInfo.processInfo.environment.merging(environment(prefix, slots: slots)) { $1 }
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        return process
+    }
+
+    /// Waits up to `seconds` for `process` to end; stops it and returns false when it does not.
+    static func ends(_ process: Process, within seconds: Double) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while process.isRunning && Date() < deadline {
+            usleep(50_000)
+        }
+        if process.isRunning {
+            stop(process)
+            return false
+        }
+        return true
+    }
+
+    /// The slots below `prefix` that exist (taken).
+    static func taken(_ prefix: URL, slots: Int) -> [String] {
+        (1...slots).map { $0 == 1 ? prefix.path : prefix.path + "\($0)" }.filter { FileManager.default.fileExists(atPath: $0) }
     }
 
     /// A process that runs until it is stopped (`stop`): the owner of a slot. Its output goes nowhere: a process that
@@ -155,6 +190,229 @@ import Testing
             #expect(status.output.contains("\(prefix.path)2: free"))
             #expect(status.output.contains("\(prefix.path)6: taken"), "\(status.output)")
             #expect(!status.output.contains("\(prefix.path)3"))
+        }
+    }
+
+    /// With four slots, background owners take three; the fourth is left to a foreground check, and a background job
+    /// that waits goes on when a background owner releases its slot.
+    @Test func keepsTheLastSlotFromBackgroundOwners() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let a = try Self.owner(), b = try Self.owner(), c = try Self.owner(), d = try Self.owner(), e = try Self.owner()
+            defer { Self.stop(a, b, c, d, e) }
+            for process in [a, b, c] {
+                let taken = try Self.run(prefix, ["acquire", "part", "--class", "background", "--no-wait",
+                                                  "--pid", "\(process.processIdentifier)"], slots: 4)
+                #expect(taken.status == 0, "\(taken.output)")
+            }
+            let fourth = try Self.run(prefix, ["acquire", "part 4", "--class", "background", "--no-wait",
+                                               "--pid", "\(d.processIdentifier)"], slots: 4)
+            #expect(fourth.status == 1 && fourth.output.contains("background checks hold 3 of the 4 slots"), "\(fourth.output)")
+            let pullRequest = try Self.run(prefix, ["acquire", "PR 5", "--no-wait", "--pid", "\(e.processIdentifier)"], slots: 4)
+            #expect(pullRequest.status == 0 && pullRequest.output == prefix.path + "4\n", "\(pullRequest.output)")
+            let status = try Self.run(prefix, ["status"], slots: 4)
+            #expect(status.output.contains("at most 3 for background checks"), "\(status.output)")
+            #expect(status.output.contains("background, 0 min") && status.output.contains("foreground, 0 min"), "\(status.output)")
+
+            // A foreground slot opening does not let a background job in; a background one does
+            let waiter = try Self.start(prefix, ["acquire", "part 4", "--class", "background", "--interval", "0.1",
+                                                 "--pid", "\(d.processIdentifier)"], slots: 4)
+            _ = try Self.run(prefix, ["release", "--pid", "\(e.processIdentifier)"], slots: 4)
+            usleep(600_000)
+            #expect(waiter.isRunning)
+            _ = try Self.run(prefix, ["release", "--pid", "\(b.processIdentifier)"], slots: 4)
+            #expect(Self.ends(waiter, within: 30) && waiter.terminationStatus == 0)
+            #expect(Self.owner(of: prefix.path + "2").contains("pid \(d.processIdentifier)\n"))
+            #expect(Self.taken(prefix, slots: 4) == [prefix.path, prefix.path + "2", prefix.path + "3"])
+
+            // XCMUTATE_HEAVY_RESERVE=0 turns the reservation off
+            let off = try Self.run(prefix, ["acquire", "part 5", "--class", "background", "--no-wait",
+                                            "--pid", "\(e.processIdentifier)"], slots: 4, environment: ["XCMUTATE_HEAVY_RESERVE": "0"])
+            #expect(off.status == 0 && off.output == prefix.path + "4\n", "\(off.output)")
+        }
+    }
+
+    /// Callers that try at the same moment never hold more than the slots, nor background owners more than their share.
+    @Test func simultaneousAttemptsKeepTheLimits() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let owners = try (0..<10).map { _ in try Self.owner() }
+            defer { owners.forEach { Self.stop($0) } }
+            let background = try owners[0..<6].map {
+                try Self.start(prefix, ["acquire", "part", "--class", "background", "--no-wait", "--pid", "\($0.processIdentifier)"], slots: 4)
+            }
+            #expect(background.allSatisfy { Self.ends($0, within: 60) })
+            #expect(background.filter { $0.terminationStatus == 0 }.count == 3)
+            let foreground = try owners[6...].map {
+                try Self.start(prefix, ["acquire", "PR", "--no-wait", "--pid", "\($0.processIdentifier)"], slots: 4)
+            }
+            #expect(foreground.allSatisfy { Self.ends($0, within: 60) })
+            #expect(foreground.filter { $0.terminationStatus == 0 }.count == 1)
+            #expect(Self.taken(prefix, slots: 4).count == 4)
+        }
+    }
+
+    /// A background owner that ended holds nothing; slots taken by hand or by an earlier version (no class) are taken
+    /// and count as foreground, so they do not use up the background owners' share.
+    @Test func countsDeadAndLegacyOwnersAsTheyAre() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let a = try Self.owner(), x = try Self.owner(), y = try Self.owner(), z = try Self.owner()
+            defer { Self.stop(a, x, y, z) }
+            let reserveTwo = ["XCMUTATE_HEAVY_RESERVE": "2"]    // of 4 slots, at most 2 for background owners
+            _ = try Self.run(prefix, ["acquire", "crashed part", "--class", "background", "--no-wait",
+                                      "--pid", "\(try Self.endedPID())"], slots: 4, environment: reserveTwo)
+            try FileManager.default.createDirectory(atPath: prefix.path + "2", withIntermediateDirectories: false)
+            try "PR 7 by hand Wed Dec 23 10:00:00 JST 2026\n".write(toFile: prefix.path + "2/owner", atomically: true, encoding: .utf8)
+            try FileManager.default.createDirectory(atPath: prefix.path + "3", withIntermediateDirectories: false)
+            let since = Int(Date().timeIntervalSince1970)
+            try "PR 8 2026-12-23 10:00:00 JST\npid \(a.processIdentifier)\nsince \(since)\n"
+                .write(toFile: prefix.path + "3/owner", atomically: true, encoding: .utf8)
+
+            let status = try Self.run(prefix, ["status"], slots: 4, environment: reserveTwo)
+            #expect(status.output.contains("no class: counts as foreground"), "\(status.output)")
+            let first = try Self.run(prefix, ["acquire", "part 1", "--class", "background", "--no-wait",
+                                              "--pid", "\(x.processIdentifier)"], slots: 4, environment: reserveTwo)
+            #expect(first.status == 0 && first.output == prefix.path + "\n", "\(first.output)")
+            let second = try Self.run(prefix, ["acquire", "part 2", "--class", "background", "--no-wait",
+                                               "--pid", "\(y.processIdentifier)"], slots: 4, environment: reserveTwo)
+            #expect(second.status == 0 && second.output == prefix.path + "4\n", "\(second.output)")
+            let full = try Self.run(prefix, ["acquire", "PR 9", "--no-wait", "--pid", "\(z.processIdentifier)"],
+                                    slots: 4, environment: reserveTwo)
+            #expect(full.status == 1 && full.output.contains("all 4 slots are taken"), "\(full.output)")
+            #expect(Self.owner(of: prefix.path + "2").hasPrefix("PR 7 by hand"))
+            #expect(Self.owner(of: prefix.path + "3").hasPrefix("PR 8"))
+
+            let summary = try Self.run(prefix, ["summary"], slots: 4)
+            #expect(summary.output.contains("background: 3 requests, 3 acquired"), "\(summary.output)")
+            #expect(summary.output.contains("unknown for 3"), "\(summary.output)")
+        }
+    }
+
+    @Test func aHighLoadOrOneSlotTreatsBothClassesAlike() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let a = try Self.owner(), b = try Self.owner()
+            defer { Self.stop(a, b) }
+            for kind in ["foreground", "background"] {
+                let high = try Self.run(prefix, ["acquire", "x", "--class", kind, "--no-wait", "--pid", "\(a.processIdentifier)"],
+                                        maxLoad: "60", environment: ["XCMUTATE_HEAVY_TEST_LOAD": "100"])
+                #expect(high.status == 1 && high.output.contains("the load average is 100, above 60"), "\(high.output)")
+            }
+            let low = try Self.run(prefix, ["acquire", "x", "--class", "background", "--no-wait", "--pid", "\(a.processIdentifier)"],
+                                   slots: 1, maxLoad: "60", environment: ["XCMUTATE_HEAVY_TEST_LOAD": "59"])
+            #expect(low.status == 0 && low.output == prefix.path + "\n", "\(low.output)")
+            let second = try Self.run(prefix, ["acquire", "y", "--no-wait", "--pid", "\(b.processIdentifier)"], slots: 1)
+            #expect(second.status == 1 && second.output.contains("all 1 slots are taken"), "\(second.output)")
+
+            // Only the owner releases: another PID frees nothing
+            let wrong = try Self.run(prefix, ["release", "--pid", "\(b.processIdentifier)"], slots: 1)
+            #expect(wrong.output.contains("holds no slot") && FileManager.default.fileExists(atPath: prefix.path), "\(wrong.output)")
+            _ = try Self.run(prefix, ["release", "--pid", "\(a.processIdentifier)"], slots: 1)
+            let foreground = try Self.run(prefix, ["acquire", "y", "--no-wait", "--pid", "\(b.processIdentifier)"], slots: 1)
+            #expect(foreground.status == 0, "\(foreground.output)")
+        }
+    }
+
+    /// The log records each step with the time; the summary gives waits and holding times per class without labels,
+    /// paths or PIDs, and says which holding times are unknown.
+    @Test func logsRequestsAndSummarizesThemWithoutLabels() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let a = try Self.owner()
+            defer { Self.stop(a) }
+            let clock = ["XCMUTATE_HEAVY_TEST_NOW": "1000"]
+            _ = try Self.run(prefix, ["acquire", "PR 4 checks", "--no-wait", "--pid", "\(a.processIdentifier)"], environment: clock)
+            _ = try Self.run(prefix, ["release", "--pid", "\(a.processIdentifier)"], environment: clock)
+            let events = try String(contentsOfFile: prefix.path + ".log", encoding: .utf8).split(separator: "\n").map {
+                try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
+            }
+            #expect(events.map { $0["event"] as? String } == ["request", "acquire", "release"])
+            #expect(events.allSatisfy { $0["time"] as? Double == 1000 && $0["class"] as? String == "foreground" })
+            #expect(events[0]["label"] as? String == "PR 4 checks" && Set(events.compactMap { $0["id"] as? String }).count == 1)
+
+            // A log written by hand: waits of ten minutes, a refusal, a slot reclaimed and a request cancelled
+            let log = directory.appendingPathComponent("hand.log")
+            let lines = [
+                #"{"time": 0, "event": "request", "id": "f1", "class": "foreground", "label": "PR 9 private-name", "pid": 4242}"#,
+                #"{"time": 0, "event": "wait", "id": "f1", "class": "foreground", "reason": "slots"}"#,
+                #"{"time": 600, "event": "acquire", "id": "f1", "class": "foreground", "waited": ["slots"]}"#,
+                #"{"time": 1800, "event": "release", "id": "f1", "class": "foreground"}"#,
+                #"{"time": 0, "event": "request", "id": "b1", "class": "background", "label": "work-dir/part-label", "pid": 4343}"#,
+                #"{"time": 60, "event": "acquire", "id": "b1", "class": "background", "waited": ["reserved"]}"#,
+                #"{"time": 9000, "event": "reclaim", "id": "b1", "class": "background"}"#,
+                #"{"time": 0, "event": "request", "id": "b2", "class": "background", "label": "x", "pid": 4444}"#,
+                #"{"time": 0, "event": "busy", "id": "b2", "class": "background", "reason": "load"}"#,
+                #"{"time": 0, "event": "request", "id": "b3", "class": "background", "label": "y", "pid": 4545}"#,
+                #"{"time": 30, "event": "cancel", "id": "b3", "class": "background"}"#,
+                "not json",
+            ]
+            try lines.joined(separator: "\n").write(to: log, atomically: true, encoding: .utf8)
+            let summary = try Self.run(prefix, ["summary", "--log", log.path])
+            #expect(summary.status == 0, "\(summary.output)")
+            #expect(summary.output.contains("foreground: 1 requests, 1 acquired (1 after waiting)"), "\(summary.output)")
+            #expect(summary.output.contains("longest 10.0 min"), "\(summary.output)")
+            #expect(summary.output.contains("held: median 20.0 min"), "\(summary.output)")
+            #expect(summary.output.contains("background: 3 requests, 1 acquired (1 after waiting), 1 refused (--no-wait), 1 cancelled"), "\(summary.output)")
+            #expect(summary.output.contains("reserved 1, load 1"), "\(summary.output)")
+            #expect(summary.output.contains("unknown for 1"), "\(summary.output)")
+            for hidden in ["private-name", "part-label", "4242", "4343", "f1", "b1"] {
+                #expect(!summary.output.contains(hidden), "\(hidden) in \(summary.output)")
+            }
+        }
+    }
+}
+
+/// scripts/heavy-slot-replay.py: the same arrivals with the reservation and without it.
+@Suite struct HeavySlotReplayTests {
+    static let script = repositoryRoot.appendingPathComponent("scripts/heavy-slot-replay.py").path
+
+    @Test func comparesWaitsWithAndWithoutTheReservation() throws {
+        try withTemporaryDirectory { directory in
+            let arrivals = directory.appendingPathComponent("arrivals.txt")
+            try "# two long parts and a pull request\n0 background 60\n0 background 60\n10 foreground 10\n"
+                .write(to: arrivals, atomically: true, encoding: .utf8)
+            let result = try #require(runProcess("/usr/bin/python3", [Self.script, arrivals.path, "--slots", "2", "--json"]))
+            #expect(result.status == 0, "\(result.output)")
+            let json = try #require(JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
+            let results = try #require(json["results"] as? [String: [String: Any]])
+            let reserved = try #require(results["reserve 1"]), open = try #require(results["reserve 0"])
+            // Reserved: the second part waits for the first; the pull request starts at once
+            #expect((reserved["foreground"] as? [String: Any])?["longest"] as? Double == 0)
+            #expect(reserved["background_done"] as? Double == 120)
+            #expect(reserved["idle_slot_minutes_while_waiting"] as? Double == 50)
+            // Not reserved: both parts start; the pull request waits until one ends
+            #expect((open["foreground"] as? [String: Any])?["longest"] as? Double == 50)
+            #expect(open["background_done"] as? Double == 60)
+            #expect(open["all_done"] as? Double == 70)
+            #expect(open["idle_slot_minutes_while_waiting"] as? Double == 0)
+
+            let bad = directory.appendingPathComponent("bad.txt")
+            try "0 sideways 10\n".write(to: bad, atomically: true, encoding: .utf8)
+            let refused = try #require(runProcess("/usr/bin/python3", [Self.script, bad.path]))
+            #expect(refused.status != 0 && refused.output.contains("bad.txt:1"), "\(refused.output)")
+        }
+    }
+
+    /// The arrivals of a log: each request at its time, held as long as it held its slot.
+    @Test func replaysTheRequestsOfALog() throws {
+        try withTemporaryDirectory { directory in
+            let log = directory.appendingPathComponent("log")
+            let lines = [
+                #"{"time": 0, "event": "request", "id": "a", "class": "background", "label": "x", "pid": 1}"#,
+                #"{"time": 0, "event": "acquire", "id": "a", "class": "background", "waited": []}"#,
+                #"{"time": 3600, "event": "release", "id": "a", "class": "background"}"#,
+                #"{"time": 600, "event": "request", "id": "b", "class": "foreground", "label": "y", "pid": 2}"#,
+                #"{"time": 600, "event": "acquire", "id": "b", "class": "foreground", "waited": []}"#,
+                #"{"time": 1200, "event": "release", "id": "b", "class": "foreground"}"#,
+                #"{"time": 700, "event": "request", "id": "c", "class": "foreground", "label": "z", "pid": 3}"#,
+            ]
+            try lines.joined(separator: "\n").write(to: log, atomically: true, encoding: .utf8)
+            let result = try #require(runProcess("/usr/bin/python3", [Self.script, "--from-log", log.path, "--slots", "1"]))
+            #expect(result.status == 0, "\(result.output)")
+            #expect(result.output.contains("2 jobs (1 background), 1 slots, simulated"), "\(result.output)")
+            #expect(result.output.contains("1 requests of the log left out"), "\(result.output)")
+            #expect(result.output.contains("foreground wait, longest") && result.output.contains("50.0"), "\(result.output)")
         }
     }
 }
