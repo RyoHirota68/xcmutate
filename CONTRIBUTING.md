@@ -143,6 +143,8 @@ scripts/verify-reuse.sh [<SIMULATOR-UDID>]
 
 On a copy of `Fixtures/LogicKit` (and of `Fixtures/SampleApp` when a simulator is given) it runs four states with and without `--reuse` and compares the verdicts: nothing changed, a test file added, a test file changed, product code changed. It also checks how many results were taken over in each.
 
+`scripts/verify-reuse.sh --two-states` runs instead an experiment ([#303](https://github.com/RyoHirota68/xcmutate/issues/303)): whether a work directory that kept the latest results of two states would help when switching between branches. The tool keeps one store, which a run in another state replaces. `scripts/reuse-two-states.py` emulates the two-entry store outside the tool: before each run it puts the archived store of the same state (tool version, product and support state, options) in the work directory, and the tool decides every mutant as usual. On a copy of `Fixtures/LogicKit`, each step of A, B, back to A and B, a removed killing test, an unreadable archived store, a changed helper, changed options (where the tool itself must refuse a store of the same state made with the earlier options), an unseen state C and an evicted state runs without `--reuse`, with the single store and with the two-entry store; every verdict must equal the one without `--reuse`. The table (`.build/reuse-check/reports/two-states.md`) has the results taken over, the mutants executed, build and mutant time, the lookup and the stored bytes.
+
 ## Regressions found by reviews
 
 ```bash
