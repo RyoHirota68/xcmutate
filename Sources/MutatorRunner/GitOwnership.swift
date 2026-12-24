@@ -50,8 +50,9 @@ public enum GitOwnership {
             return String(gitError[marker.upperBound..<end.lowerBound])
         }
         guard let marker = gitError.range(of: "in repository at '") else { return nil }
-        // Up to the end of the line, whose last character closes the quote (the path may hold quotes itself)
-        let line = gitError[marker.upperBound...].prefix { $0 != "\n" && $0 != "\r" }
+        // Up to the end of the line, whose last character closes the quote (the path may hold quotes itself). In a
+        // String "\r\n" is one Character, equal to neither "\n" nor "\r", so the end of a line is found by isNewline.
+        let line = gitError[marker.upperBound...].prefix { !$0.isNewline }
         guard line.count > 1, line.last == "'" else { return nil }
         return String(line.dropLast())
     }
