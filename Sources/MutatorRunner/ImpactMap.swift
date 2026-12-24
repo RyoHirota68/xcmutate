@@ -23,9 +23,26 @@ public struct ImpactMap: Codable, Sendable, Equatable {
     public var suites: [String]
     /// Mutated file (relative to the root) → the suites whose tests evaluated a switch in it, or [`everything`].
     public var files: [String: [String]]
+    /// Whether the run had every mutant of each of its files: false for a run with --since, --only, --max-mutants or
+    /// --shard, whose map records a suite's reach only through the lines that had mutants. Nil in a map of an earlier
+    /// version, which did not say.
+    public var wholeFiles: Bool?
+    /// Whether every test of each suite in `suites` ran: false with --only-testing of single tests, --skip-testing, a
+    /// test plan (which may skip tests) or tests skipped at run time (XCTSkip, `.disabled`), whose map records a suite's reach only through the tests that ran.
+    public var wholeSuites: Bool?
+    /// The settings that decide which mutants exist (operators, arid calls, excluded declarations, switches per
+    /// expression, the platform), as the report's `generator` has them: a run with other settings has other mutants, which the
+    /// map's suites may reach in files that the map does not list for them.
+    public var generator: [String]?
+    /// The tests that the run's baseline ran, and of those the skipped ones: a later run of the same commit that runs
+    /// other tests (another test plan, other filters, tests skipped on one machine and not another) is not described
+    /// by the map.
+    public var testCount: Int?
+    public var skippedTests: Int?
 
     /// The map of a baseline with per-test reach.
-    static func make(reach: TestReach, suites: [TestSuiteInfo], mutants: [Mutant], commit: String, dirty: Bool) -> ImpactMap {
+    static func make(reach: TestReach, suites: [TestSuiteInfo], mutants: [Mutant], commit: String, dirty: Bool, wholeFiles: Bool,
+                     wholeSuites: Bool, generator: [String], testCount: Int, skippedTests: Int) -> ImpactMap {
         var files: [String: Set<String>] = [:]
         for mutant in mutants {
             if files[mutant.file] == nil { files[mutant.file] = [] }
@@ -45,7 +62,8 @@ public struct ImpactMap: Codable, Sendable, Equatable {
         }
         return ImpactMap(tool: ToolInfo.version, commit: commit, dirty: dirty,
                          suites: Array(Set(suites.filter { !$0.identifier.isEmpty }.map(\.onlyTestingIdentifier))).sorted(),
-                         files: files.mapValues { $0.contains(everything) ? [everything] : $0.sorted() })
+                         files: files.mapValues { $0.contains(everything) ? [everything] : $0.sorted() }, wholeFiles: wholeFiles,
+                         wholeSuites: wholeSuites, generator: generator, testCount: testCount, skippedTests: skippedTests)
     }
 
     /// The tests a later run selects for files changed since the map's commit, or why it runs all of them.
@@ -118,5 +136,16 @@ extension JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return encoder
+    }
+}
+
+extension GeneratorOptions {
+    /// `ScoreHistory.generatorDescription` of these options: what the report's and the impact map's `generator` hold.
+    /// With the platform, which decides the branches of `#if` that get mutants.
+    public var settingsDescription: [String] {
+        let platform = targetPlatform.map { "platform \($0.os)\($0.isSimulator ? " simulator" : "")\($0.isMacCatalyst ? " catalyst" : "")" }
+        return ScoreHistory.generatorDescription(operators: operators.map(\.rawValue), aridCalls: aridCallPatterns,
+                                                 excludedDeclarations: excludedDeclarationPatterns, maxSwitches: maxSwitchesPerExpression)
+            + [platform ?? "platform unknown"]
     }
 }

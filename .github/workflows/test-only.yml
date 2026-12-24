@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths: ['action/compare-tests.py', 'action/run.sh', 'action/comparison-gate.sh', 'action/result.sh', 'action/comment.sh',
-             'scripts/verify-action-compare.sh', '.github/workflows/test-only.yml']
+             'scripts/verify-action-compare.sh', 'scripts/verify-action-scope.py', '.github/workflows/test-only.yml']
 
 permissions:
   contents: read

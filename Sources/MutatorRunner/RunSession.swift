@@ -452,7 +452,7 @@ public final class RunSession {
                 results: selected.compactMap { results[$0.id] },
                 // With --only, only the specified mutants are targeted, so the list of exclusions is not included
                 ignored: config.onlyKeys.isEmpty ? ignored : [], warnings: warnings,
-                testSelection: testSelection, acceptance: acceptance)
+                testSelection: testSelection, acceptance: acceptance, generator: config.generatorOptions.settingsDescription)
             report.startedAt = formatter.string(from: totalStart)
             report.finishedAt = formatter.string(from: Date())
             report.commit = commit
@@ -857,7 +857,14 @@ public final class RunSession {
             selector = made
             if let mapURL = config.writeImpactMap {
                 if made.usable, let (commit, changes) = Self.commit(of: config.root, ignoring: ownPaths, configFiles: configPaths) {
-                    let map = ImpactMap.make(reach: reach, suites: made.suites, mutants: active, commit: commit.sha, dirty: commit.dirty)
+                    // Every mutant of each file: no changed lines only, no --only, no sample, no shard
+                    let wholeFiles = config.changedLines == nil && config.onlyKeys.isEmpty && sampling == nil && shardInfo == nil
+                    // Every test of each suite: no single tests, no skipped tests (by option or at run time), no test plan
+                    let wholeSuites = config.xcode.skipTesting.isEmpty && config.xcode.testPlan == nil && summary.skippedTests == 0
+                        && config.xcode.onlyTesting.allSatisfy { $0.split(separator: "/").count <= 2 }
+                    let map = ImpactMap.make(reach: reach, suites: made.suites, mutants: active, commit: commit.sha, dirty: commit.dirty,
+                                             wholeFiles: wholeFiles, wholeSuites: wholeSuites, generator: config.generatorOptions.settingsDescription,
+                                             testCount: summary.totalTestCount, skippedTests: summary.skippedTests)
                     do {
                         try FileManager.default.createDirectory(at: mapURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try JSONEncoder.sortedPretty.encode(map).write(to: mapURL)

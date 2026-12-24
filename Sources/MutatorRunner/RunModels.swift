@@ -554,6 +554,10 @@ public struct RunReport: Codable, Sendable {
     public var testSelection: TestSelection?
     /// Among the accepted mutants, those that are now detected and those that no longer exist.
     public var acceptance: Acceptance?
+    /// The settings that decide which mutants exist (`GeneratorOptions.settingsDescription`): operators, arid calls,
+    /// excluded declarations and switches per expression, from the command line and the config file together, and the
+    /// platform of the destination.
+    public var generator: [String]? = nil
 
     public struct TestSelection: Codable, Sendable {
         /// `auto` (searched for the tests corresponding to the changed files) / `reach` (ran, for each mutant, only the suites of the

@@ -274,5 +274,11 @@ struct RunnerTests {
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: report))) as? [String: Any]
         #expect(json?["score"] as? Double == 1.0 / 3.0)
         #expect((json?["results"] as? [Any])?.count == 4)
+        // The settings that made the mutants, which test-only-impact-map compares with those of the map's run
+        #expect(json?["generator"] == nil)
+        var withSettings = report
+        withSettings.generator = ["operators default", "platform iOS simulator"]
+        let settings = try JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: withSettings))) as? [String: Any]
+        #expect(settings?["generator"] as? [String] == ["operators default", "platform iOS simulator"])
     }
 }

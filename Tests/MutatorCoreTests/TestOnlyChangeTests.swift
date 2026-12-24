@@ -36,6 +36,67 @@ struct TestOnlyChangeTests {
         #expect(TestScope.testFile(path: "Specs/CartSpec.swift", source: "", target: "AppSpecs").target == "AppSpecs")
     }
 
+    @Test func whatAChangedFileNoLongerDeclaresIsNamed() {
+        let old = "final class PriceTests: XCTestCase { func testA() {} }\nfinal class ReceiptTests: XCTestCase { func testB() {} }\n@Test func free() {}"
+        let edited = TestScope.testFile(path: "AppTests/PriceTests.swift", source: "final class PriceTests: XCTestCase { func testA() {} }",
+                                        target: nil, atBase: .source(old))
+        #expect(edited.removedTests == ["ReceiptTests", "free()"])
+        let plan = TestScope.plan(changedTests: [edited], changedProduction: [], explicitTests: [], map: Self.map, mapProblem: nil,
+                                  changedSinceMap: [], allFiles: Self.all)
+        #expect(plan.omissions.contains { $0.contains("no longer declares ReceiptTests, free()") }, "\(plan.omissions)")
+        let removed = TestScope.testFile(path: "AppTests/PriceTests.swift", source: nil, target: nil, atBase: .source(old))
+        #expect(removed.removed && removed.removedTests == ["PriceTests", "ReceiptTests", "free()"])
+        let unchanged = TestScope.testFile(path: "AppTests/PriceTests.swift", source: old + "\n// more", target: nil, atBase: .source(old))
+        #expect(unchanged.removedTests == [])
+        #expect(TestScope.testFile(path: "AppTests/NewTests.swift", source: old, target: nil, atBase: .absent).removedTests == [])
+        #expect(TestScope.testFile(path: "AppTests/NewTests.swift", source: old, target: nil).removedTests == nil)
+    }
+
+    @Test func whatATestFileOffersOtherFilesIsNamed() {
+        let source = """
+        import XCTest
+        @testable import Shop
+        final class PriceTests: XCTestCase { func testA() {} }
+        extension PriceTests { func testB() {} }
+        class BaseTests: XCTestCase { func testC() {} }
+        extension Cart { static var sample: Cart { Cart() } }
+        func makeOrder() -> Int { 1 }
+        private func hidden() {}
+        fileprivate struct Local {}
+        struct Fixture { var total = 0 }
+        let shared = 1
+        """
+        let declarations = TestDeclarations.scan(source: source)
+        #expect(declarations.sharedDeclarations == ["extension Cart", "func makeOrder", "struct Fixture", "var shared"])
+        #expect(declarations.openTestClasses == ["BaseTests"])
+        let plain = TestDeclarations.scan(source: """
+        import Testing
+        @Suite struct S { let sut = 1; init() {}; @Test func t() {}; private func help() {} }
+        @Test func free() {}
+        final class C: XCTestCase { var value = 0; override func setUp() {}; func testA() {} }
+        """)
+        #expect(plain.sharedDeclarations.isEmpty && plain.openTestClasses.isEmpty, "\(plain.sharedDeclarations)")
+        // Members of a test type that other files can call, and an extension of a test type declared elsewhere
+        let members = TestDeclarations.scan(source: """
+        final class PriceTests: XCTestCase { static func fixture() -> Int { 1 }; func make() {}; var computed: Int { 1 }; struct Row {}; func testA() {} }
+        extension OtherTests { func testNew() {} }
+        """)
+        #expect(members.sharedDeclarations == ["PriceTests.fixture", "PriceTests.make", "PriceTests.computed", "PriceTests.Row", "extension OtherTests"])
+        let readable = TestDeclarations.scan(source: """
+        final class PriceTests: XCTestCase { private(set) static var sample = 1; static func testData() -> Int { 1 }; func testWith(_ a: Int) {}; func testA() {} }
+        private(set) var shared = 1
+        """)
+        #expect(readable.sharedDeclarations == ["PriceTests.sample", "PriceTests.testData", "PriceTests.testWith", "var shared"])
+        let sameName = TestDeclarations.scan(source: "import Testing\n@Test func total() {}\nfunc total(_ items: [Int]) -> Int { 0 }")
+        #expect(sameName.sharedDeclarations == ["func total"])
+        // A helper that the merge base's version offered and the change removed
+        let file = TestScope.testFile(path: "Tests/ShopTests/PriceTests.swift",
+                                      source: "import XCTest\nfinal class PriceTests: XCTestCase { func testA() {} }",
+                                      target: nil,
+                                      atBase: .source("import XCTest\nfinal class PriceTests: XCTestCase { func testA() {} }\nfunc makeCart() {}"))
+        #expect(file.sharedDeclarations == ["func makeCart at the merge base"])
+    }
+
     static let map = ImpactMap(tool: "0", commit: "abc", dirty: false,
                                suites: ["AppTests/CartTests", "AppTests/PriceTests"],
                                files: ["App/Cart.swift": ["AppTests/CartTests"], "App/Price.swift": ["AppTests/CartTests", "AppTests/PriceTests"],

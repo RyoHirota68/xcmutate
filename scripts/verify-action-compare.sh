@@ -25,7 +25,14 @@
 #   9. --accepted in args naming another file: kept, and no copy of the merge base's file
 #  10. one run as usual: a rename from docs/ to a folder that is not a companion, Markdown beside the tests, a
 #      workflow, documents alone and the accepted file alone
+#  11. test-only-impact-map, with a map that a run of whole files wrote on main: the pull requests of 1 and 2 without
+#      the input files, once with every file and once narrowed by the map. The narrowed runs take Price.swift only on
+#      both sides and are labelled partial; their added and lost keys are those of the full comparison within
+#      Price.swift. The narrowed runs read the map from inside the checkout, and neither report is of a dirty checkout;
+#      the output comparison-scope says full and partial. The file counts, mutants and times of both are printed
 #  Each case checks how many runs there were and that the checkout is clean, with no worktree left behind.
+#
+# scripts/verify-action-scope.py runs first: the files that each kind of map and change gives the runs, in seconds.
 #
 #   scripts/verify-action-compare.sh      (after swift build; uses .build/debug/xcmutate; 4 to 8 minutes)
 #
@@ -36,6 +43,8 @@ export PATH="$root/.build/debug:$PATH"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+echo "== 0. the files of the runs, for each kind of map and change (verify-action-scope.py)"
+"$root/scripts/verify-action-scope.py" || fail "verify-action-scope.py"
 git_local() { git -c user.name=fixture -c user.email=fixture@example.invalid "$@"; }
 
 cp -R "$root/Fixtures/Impact" "$tmp/shop"
@@ -51,7 +60,7 @@ git_local commit -qm base
 run_case() {
   rm -rf mutation-report "$tmp/output"
   GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF="${BASE:-main}" INPUT_SINCE="${BASE:-main}" INPUT_TEST_ONLY_PULL_REQUESTS="${COMPARE:-compare}" INPUT_FAIL_ON_SURVIVED="${GATE:-false}" INPUT_FAIL_ON_LOST="${LOST_GATE:-false}" \
-    INPUT_PACKAGE=. INPUT_SCHEME=Shop INPUT_FILES=Sources/Shop/Price.swift INPUT_PULL_REQUEST_COMMENT=true INPUT_ARGS="${ARGS:-}" \
+    INPUT_PACKAGE=. INPUT_SCHEME=Shop INPUT_FILES="${FILES-Sources/Shop/Price.swift}" INPUT_TEST_ONLY_IMPACT_MAP="${MAP:-}" INPUT_PULL_REQUEST_COMMENT=true INPUT_ARGS="${ARGS:-}" \
     INPUT_WORK_DIR="$tmp/work-$1" GITHUB_OUTPUT="$tmp/output" "$root/action/run.sh" >"$tmp/log-$1" 2>&1 \
     || fail "$1: run.sh exited with $?: $(tail -20 "$tmp/log-$1")"
   local runs
@@ -312,5 +321,66 @@ git switch -qc accepted-only main
 accepted_file "$boundary_key" "Discounts start above 100"
 stage && git_local commit -qm "Accept the boundary mutant"
 one_run accepted-only "the pull request changes no Swift file (documents or accepted mutants alone)"
+
+echo "== 11. test-only-impact-map: the full comparison and the one narrowed by a map of main"
+# The map comes from a clean clone of main, as a workflow on the base branch would write it (this checkout holds the
+# report directories of the cases above)
+git clone -q --branch main "$tmp/shop" "$tmp/map-clone"
+start=$SECONDS
+(cd "$tmp/map-clone" && xcmutate run --package . --scheme Shop --destination platform=macOS --no-caffeinate --select-tests reach \
+  --work-dir "$tmp/work-map" --reporter json --json-output "$tmp/map-run.json" --write-impact-map "$tmp/impact.json") >"$tmp/log-map" 2>&1 \
+  || fail "map: the run of whole files failed: $(tail -20 "$tmp/log-map")"
+echo "  (the map: $((SECONDS - start)) s)"
+/usr/bin/python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); assert not m["dirty"] and m["wholeFiles"] is True and m["wholeSuites"] is True and m["generator"] and m["commit"] == sys.argv[2], m' \
+  "$tmp/impact.json" "$(git rev-parse main)" || fail "map: not a clean map of main: $(head -c 600 "$tmp/impact.json")"
+# "<outcome> <key>" of every entry of Price.swift whose outcome is added or lost, sorted
+keys() { /usr/bin/python3 -c '
+import json, sys
+for e in sorted(json.load(open(sys.argv[1]))["entries"], key=lambda e: e["key"]):
+    if e["outcome"] in ("added", "lost") and e["key"].startswith("Sources/Shop/Price.swift::"):
+        print(e["outcome"], e["key"])' "$1"; }
+measure() {   # measure <branch>: runs the full and the narrowed comparison of a branch and compares them
+  local branch="$1" seconds
+  git switch -q "$branch"
+  for kind in full narrowed; do
+    seconds=$SECONDS
+    if [[ "$kind" == full ]]; then
+      FILES= run_case "$branch-$kind"
+    else   # the map inside the checkout, by a relative path, as a workflow may download it
+      mkdir -p impact && cp "$tmp/impact.json" impact/impact.json
+      FILES= MAP=impact/impact.json run_case "$branch-$kind"
+      rm -rf impact
+    fi
+    seconds=$((SECONDS - seconds))
+    not_dirty "$branch-$kind"
+    expected=full; [[ "$kind" == narrowed ]] && expected=partial
+    [[ "$(sed -n 's/^comparison-scope=//p' "$tmp/output")" == "$expected" ]] || fail "$branch-$kind: comparison-scope: $(cat "$tmp/output")"
+    cp mutation-report/comparison.json "$tmp/$branch-$kind.json"
+    cp mutation-report/comparison-scope.json "$tmp/$branch-$kind-scope.json"
+    cp mutation-report/comment.md "$tmp/$branch-$kind-comment.md"
+    /usr/bin/python3 - "$tmp/$branch-$kind.json" "$tmp/$branch-$kind-scope.json" "$kind" "$seconds" <<'PY'
+import json, sys
+result, scope = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+files = sorted({e["key"].split("::")[0] for e in result["entries"]})
+print(f"  {sys.argv[3]}: {scope['basis']}, {scope['selected']} of {scope['total']} files ({', '.join(files)}), "
+      f"{len(result['entries'])} mutants compared, {sys.argv[4]} s for both runs; {result['counts']}")
+PY
+  done
+  /usr/bin/python3 - "$tmp/$branch-full-scope.json" "$tmp/$branch-narrowed-scope.json" "$tmp/$branch-narrowed.json" <<'PY' \
+    || fail "$branch: the scopes: $(cat "$tmp/$branch-full-scope.json" "$tmp/$branch-narrowed-scope.json")"
+import json, sys
+full, narrowed, result = (json.load(open(path)) for path in sys.argv[1:])
+assert full["basis"] == "full" and full["selected"] == 2, full
+assert narrowed["basis"] == "impact-map" and narrowed["files"] == ["Sources/Shop/Price.swift"] and narrowed["partial"], narrowed
+assert {e["key"].split("::")[0] for e in result["entries"]} == {"Sources/Shop/Price.swift"}, "the narrowed runs mutated other files"
+PY
+  grep -q 'Partial comparison' "$tmp/$branch-narrowed-comment.md" || fail "$branch: the comment does not say partial"
+  [[ "$(keys "$tmp/$branch-full.json")" == "$(keys "$tmp/$branch-narrowed.json")" ]] \
+    || fail "$branch: the added and lost keys of Price.swift differ: full $(keys "$tmp/$branch-full.json"); narrowed $(keys "$tmp/$branch-narrowed.json")"
+  [[ -n "$(keys "$tmp/$branch-full.json")" ]] || fail "$branch: no added or lost key to compare"
+  echo "  ok: the same added and lost keys within Price.swift: $(keys "$tmp/$branch-narrowed.json" | tr '\n' ';')"
+}
+measure added
+measure lost
 
 echo "all checks of test-only-pull-requests passed"

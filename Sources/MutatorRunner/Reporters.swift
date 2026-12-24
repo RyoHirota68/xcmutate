@@ -9,7 +9,7 @@ public struct JSONReport: Encodable {
 
     enum CodingKeys: String, CodingKey {
         case version, keyVersion, inlinableBodies, tool, startedAt, finishedAt, commit, scope, score, reachedScore, scoreInterval, scoreChange, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
-             excluded, macroTargetFiles, baseline, durations, testSelection, acceptance, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, reproduction, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
+             excluded, macroTargetFiles, baseline, durations, testSelection, acceptance, generator, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, reproduction, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
              filesGiven, retry, results, ignored, ignoredByReason, warnings
     }
 
@@ -59,6 +59,7 @@ public struct JSONReport: Encodable {
         try c.encodeIfPresent(report.acceptance, forKey: .acceptance)
         try c.encodeIfPresent(report.filesGiven, forKey: .filesGiven)
         try c.encodeIfPresent(report.retry, forKey: .retry)
+        try c.encodeIfPresent(report.generator, forKey: .generator)
         try c.encode(report.results, forKey: .results)
         try c.encode(report.ignored, forKey: .ignored)
         try c.encode(report.warnings, forKey: .warnings)
