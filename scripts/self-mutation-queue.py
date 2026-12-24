@@ -26,10 +26,11 @@ The arguments after `--` are those of scripts/self-mutation.sh (files, --since <
   ended without a report and not on a signal (a failed build or baseline), or that was cut short twice while nothing
   stopped its worker, is `failed` and is not taken again; --retry-failed gives each failed part one more start from
   the beginning.
-- A worker takes a slot with `heavy-slot.py acquire --class background` only while a part waits, claims a part under a
-  lock of <dir> (so that two workers never claim the same part), and releases the slot after each part: it holds no
-  slot while it has nothing to run, a pull request gets the reserved slot, and a part never interrupts anything. A
-  claim belongs to the worker's process: when that ends, the part can be claimed again.
+- A worker claims the next part that waits under a lock of <dir> (so that two workers never claim the same part) and
+  starts a shell for it that takes a slot with `heavy-slot.py acquire --class background`, runs the part and
+  releases the slot: nothing holds a slot without a part to run, a pull request gets the reserved slot, and a part
+  never interrupts anything. The slot and the claim belong to that shell, so that they stay taken while the part runs
+  also when its worker ended; when the shell ends, the part can be claimed again.
 - `run` starts --workers workers (default: the slots that background checks may hold, XCMUTATE_HEAVY_SLOTS minus
   XCMUTATE_HEAVY_RESERVE) and waits for them and for the parts that other workers run; `work` adds one when more
   slots become free. Workers and parts run in
@@ -199,6 +200,9 @@ def part_state(plan, directory, index, cut=0):
         return RUNNING, "a self-mutation.sh without a worker runs it"
     record = read_json(os.path.join(path, "selection.json"))
     if record is None:
+        if cut >= CUT_LIMIT:
+            return FAILED, (f"ended {cut} times without starting (see part-{index}/queue-part.log); --retry-failed"
+                            " starts it again")
         return PENDING, "not started"
     if record.get("arguments") != shard_arguments(plan, index):
         return FAILED, "its selection.json records other arguments than the plan's"
@@ -239,7 +243,8 @@ def history(directory):
             if entry.get("mode") == "retry":
                 cut[part] = 0      # started again by --retry-failed: the earlier cuts do not count
             retry.discard(part)
-        elif entry.get("event") == "end" and entry.get("state") == INTERRUPTED and not entry.get("stopped"):
+        elif entry.get("event") == "end" and entry.get("state") in (PENDING, INTERRUPTED) and not entry.get("stopped"):
+            # Ended without finishing (or without starting: self-mutation.sh refused) while nothing stopped it
             cut[part] = cut.get(part, 0) + 1
     return cut, retry
 
@@ -302,7 +307,9 @@ def plan_for(directory, parts, arguments):
             fail(f"{directory} is in the checkout and not ignored by git; use a directory below .build/ or outside")
         os.makedirs(directory, exist_ok=True)
         tool, built_from = build_tool(directory)
+        ref = since_of(arguments)
         plan = dict(parts=parts, arguments=arguments, head=git("rev-parse", "HEAD"), tool=tool,
+                    since=ref, sinceCommit=git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") if ref else None,
                     toolDigest=digest(tool), builtFrom=built_from, treeDigest=tree_digest(directory),
                     createdAt=stamp())
         write_json(path, plan)
@@ -331,11 +338,27 @@ def tree_digest(directory):
     return hasher.hexdigest()
 
 
+def since_of(arguments):
+    """The ref that --since names in self-mutation.sh's arguments, as scripts/self-mutation-record.py reads it."""
+    for position, word in enumerate(arguments):
+        if word == "--since" and position + 1 < len(arguments):
+            return arguments[position + 1]
+        if word.startswith("--since="):
+            return word[len("--since="):]
+    return None
+
+
 def check_plan(plan, directory):
-    """Refuses (exit 2) to run a part when HEAD, the uncommitted changes or the tool differ from the plan's."""
+    """Refuses (exit 2) to run a part when HEAD, the commit that --since names, the uncommitted changes or the tool
+    differ from the plan's."""
     head = git("rev-parse", "HEAD")
     if head != plan["head"]:
         fail(f"HEAD is {head}, but the split was planned at {plan['head']}: its parts must all run at one commit")
+    if plan.get("since"):
+        since = git("rev-parse", "--verify", "--quiet", f"{plan['since']}^{{commit}}")
+        if since != plan.get("sinceCommit"):
+            fail(f"--since {plan['since']} names {since}, but {plan.get('sinceCommit')} when the split was planned: its"
+                 " parts must all compare with one commit (give a tag or a SHA)")
     if tree_digest(directory) != plan["treeDigest"]:
         fail("the checkout's uncommitted changes differ from those when the split was planned: its parts must all"
              " run on the same sources")
@@ -385,16 +408,6 @@ def on_signals():
         signal.signal(number, forward)
 
 
-def slot(action, label=None):
-    command = [sys.executable, SLOTS, action, "--pid", str(os.getpid())]
-    if action == "acquire":
-        command += ["--class", heavy.BACKGROUND, "--interval", os.environ.get("SELF_MUTATION_QUEUE_INTERVAL", "60"),
-                    label]
-        # Stopped by the signal that stops the worker while it waits
-        return wait(subprocess.Popen(command, stdout=subprocess.DEVNULL))
-    return subprocess.run(command, stdout=subprocess.DEVNULL).returncode
-
-
 def mode_of(plan, directory, index, state):
     """How a claimed part runs: start (not started), resume (cut short, with a report that names mutants not run),
     restart (stopped before its report, or with a whole report but no exit status, which --resume refuses) or retry
@@ -409,8 +422,8 @@ def mode_of(plan, directory, index, state):
     return "resume" if resumable else "restart"
 
 
-def claim(plan, directory, worker, waited):
-    """Claims the first part that waits, logs its start and returns (its index, how it runs), or None when no part
+def claim(plan, directory, worker):
+    """Claims the first part that waits, logs the claim and returns (its index, how it runs), or None when no part
     waits."""
     with Lock(directory):
         _, retry = history(directory)
@@ -421,63 +434,84 @@ def claim(plan, directory, worker, waited):
                 write_json(os.path.join(path, "claim.json"),
                            dict(pid=os.getpid(), since=now(), worker=worker))
                 mode = mode_of(plan, directory, index, state)
-                log(directory, "start", worker=worker, part=index, mode=mode, resume=mode == "resume",
-                    waited=round(waited, 3))
+                log(directory, "start", worker=worker, part=index, mode=mode, resume=mode == "resume")
                 return index, mode
     return None
 
 
-def run_part(plan, directory, index, mode):
+# The shell that runs a part, in a session of its own: it takes the slot (so that the slot belongs to it and stays taken
+# while the part runs, also when the worker ended), writes when it got it, checks the plan again (the checkout may have
+# changed while it waited), runs self-mutation.sh and releases the slot. A signal from the worker reaches the whole
+# session; the shell's own trap does nothing, so that it lives on to release the slot when the part has ended.
+PART_SHELL = """
+trap : INT TERM HUP
+"$QUEUE_PYTHON" "$QUEUE_SLOTS" acquire --class background --interval "$QUEUE_INTERVAL" "$QUEUE_LABEL" >/dev/null || exit 75
+"$QUEUE_PYTHON" -c 'import time; print(time.time())' > "$QUEUE_ACQUIRED"
+"$QUEUE_PYTHON" "$QUEUE_SCRIPT" check "$QUEUE_DIRECTORY" || { "$QUEUE_PYTHON" "$QUEUE_SLOTS" release >/dev/null; exit 76; }
+"$@"
+status=$?
+"$QUEUE_PYTHON" "$QUEUE_SLOTS" release >/dev/null
+exit $status
+"""
+NO_SLOT, CHANGED = 75, 76
+
+
+def run_part(plan, directory, index, mode, worker):
+    """Runs part `index` in the shell of PART_SHELL; returns (its exit status, when it got its slot or None)."""
     path = part_directory(directory, index)
     command = os.environ.get("SELF_MUTATION_QUEUE_COMMAND") or os.path.join(REPO, "scripts", "self-mutation.sh")
     arguments = ["--resume"] if mode == "resume" else shard_arguments(plan, index)
-    environment = dict(os.environ, SELF_MUTATION_OUT=path, XCMUTATE_BIN=plan["tool"])
+    acquired = os.path.join(path, ".slot-acquired")
+    if os.path.exists(acquired):
+        os.remove(acquired)
+    environment = dict(os.environ, SELF_MUTATION_OUT=path, XCMUTATE_BIN=plan["tool"], QUEUE_PYTHON=sys.executable,
+                       QUEUE_SLOTS=SLOTS, QUEUE_SCRIPT=os.path.abspath(__file__), QUEUE_DIRECTORY=directory,
+                       QUEUE_ACQUIRED=acquired, QUEUE_INTERVAL=os.environ.get("SELF_MUTATION_QUEUE_INTERVAL", "60"),
+                       QUEUE_LABEL=f"self-mutation part {index}/{plan['parts']} of {os.path.basename(directory)}")
     environment.pop("SELF_MUTATION_BUILT_FROM", None)
     if plan.get("builtFrom"):
         environment["SELF_MUTATION_BUILT_FROM"] = plan["builtFrom"]
     with open(os.path.join(path, "queue-part.log"), "a") as output:
         output.write(f"--- {stamp()} {command} {' '.join(arguments)}\n")
         output.flush()
-        # In a session of its own: a signal reaches the part once, from the worker (forward)
-        return wait(subprocess.Popen([command, *arguments], cwd=REPO, env=environment, stdout=output,
-                                     stderr=subprocess.STDOUT, start_new_session=True), group=True)
+        process = subprocess.Popen(["/bin/sh", "-c", PART_SHELL, "sh", command, *arguments], cwd=REPO,
+                                   env=environment, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+        # The claim belongs to the shell from now on: it stays while the part runs, also when the worker ended
+        with Lock(directory):
+            write_json(os.path.join(path, "claim.json"), dict(pid=process.pid, since=now(), worker=worker))
+        status = wait(process, group=True)
+    try:
+        with open(acquired) as file:
+            return status, float(file.read().strip())
+    except (OSError, ValueError):
+        return status, None
 
 
 def work(directory, worker):
     """One worker: takes parts until none waits. Returns 0, or 1 when it stopped on a signal."""
     plan = plan_for(directory, None, [])
-    label = f"self-mutation part of {os.path.basename(os.path.abspath(directory))}"
     while not stopping:
         check_plan(plan, directory)
-        with Lock(directory):
-            _, retry = history(directory)
-            waiting = any(claimable(index, state, retry) for index, (state, _) in states(plan, directory).items())
-        if not waiting:
+        taken = claim(plan, directory, worker)
+        if taken is None:
+            log(directory, "idle", worker=worker)
             break
-        requested = now()
-        if slot("acquire", label) != 0:
-            if stopping:
-                break
+        index, mode = taken
+        status, acquired = run_part(plan, directory, index, mode, worker)
+        with Lock(directory):
+            claim_path = os.path.join(part_directory(directory, index), "claim.json")
+            if os.path.exists(claim_path):
+                os.remove(claim_path)
+            after, why = part_state(plan, directory, index)
+            if after == RUNNING:
+                after, why = INTERRUPTED, "its self-mutation.sh still holds the lock of its directory"
+        log(directory, "end", worker=worker, part=index, status=status, state=after, stopped=stopping,
+            acquired=acquired)
+        if status == CHANGED and acquired is not None:
+            check_plan(plan, directory)    # says what changed, and stops the worker
+        if status == NO_SLOT and acquired is None and not stopping:
             fail("heavy-slot.py acquire failed", 1)
-        acquired = now()
-        try:
-            # The checkout may have changed while the worker waited for its slot
-            check_plan(plan, directory)
-            taken = claim(plan, directory, worker, acquired - requested) if not stopping else None
-            if taken is None:
-                log(directory, "idle", worker=worker, waited=round(acquired - requested, 3))
-                break
-            index, mode = taken
-            status = run_part(plan, directory, index, mode)
-            with Lock(directory):
-                os.remove(os.path.join(part_directory(directory, index), "claim.json"))
-                after, why = part_state(plan, directory, index)
-                if after == RUNNING:
-                    after, why = INTERRUPTED, "its self-mutation.sh still holds the lock of its directory"
-            log(directory, "end", worker=worker, part=index, status=status, state=after, stopped=stopping)
-            print(f"self-mutation-queue: part {index}/{plan['parts']}: {after} ({why})", flush=True)
-        finally:
-            slot("release")
+        print(f"self-mutation-queue: part {index}/{plan['parts']}: {after} ({why})", flush=True)
     return 1 if stopping else 0
 
 
@@ -518,31 +552,34 @@ def command_work(options):
 
 
 def timings(plan, directory):
-    """The times of the run from queue.log, in minutes."""
+    """The times of the run from queue.log, in minutes: wall (from the first claim to the last end, pauses between
+    sessions included), machine (the time parts held slots), slot_wait (from a claim to its slot), starts, resumes and
+    idle_at_end (the time workers had no part while other parts still ran)."""
     entries = read_log(directory)
     starts = [entry for entry in entries if entry["event"] == "start"]
     ends = [entry for entry in entries if entry["event"] == "end"]
     if not starts:
         return None
     first, last = min(entry["time"] for entry in starts), max([entry["time"] for entry in ends] or [now()])
-    open_starts = {}
-    machine = 0.0
+    claimed = {}
+    machine = waited = 0.0
     for entry in sorted(starts + ends, key=lambda entry: entry["time"]):
-        key = (entry["worker"], entry["part"])
+        key = (entry.get("worker"), entry.get("part"))
         if entry["event"] == "start":
-            open_starts[key] = entry["time"]
-        elif key in open_starts:
-            machine += entry["time"] - open_starts.pop(key)
-    # Workers that had no part while others still ran: from their last end (or idle) to the last end of all
+            claimed[key] = entry["time"]
+        elif key in claimed:
+            begun = claimed.pop(key)
+            acquired = entry.get("acquired")
+            if isinstance(acquired, (int, float)):
+                waited += max(0.0, acquired - begun)
+                machine += max(0.0, entry["time"] - acquired)
     last_of_worker = {}
     for entry in entries:
         if entry["event"] in ("end", "idle") and "worker" in entry:
             last_of_worker[entry["worker"]] = max(last_of_worker.get(entry["worker"], 0), entry["time"])
     idle = sum(max(0.0, last - moment) for moment in last_of_worker.values())
-    return dict(wall=(last - first) / 60, machine=machine / 60,
-                slot_wait=sum(entry.get("waited", 0) for entry in starts) / 60,
-                starts=len(starts), resumes=sum(1 for entry in starts if entry.get("resume")),
-                idle_at_end=idle / 60)
+    return dict(wall=(last - first) / 60, machine=machine / 60, slot_wait=waited / 60, starts=len(starts),
+                resumes=sum(1 for entry in starts if entry.get("mode") == "resume"), idle_at_end=idle / 60)
 
 
 def print_status(plan, directory, as_json=False):
@@ -627,6 +664,8 @@ def main():
     status.add_argument("--json", action="store_true")
     merge = commands.add_parser("merge", help="merge the parts and judge the result")
     merge.add_argument("directory")
+    check = commands.add_parser("check", help=argparse.SUPPRESS)
+    check.add_argument("directory")
     words = sys.argv[1:]
     # The arguments of self-mutation.sh follow `--` and are not parsed here
     split = words.index("--") if "--" in words else len(words)
@@ -639,6 +678,10 @@ def main():
         if options.workers is not None and options.workers < 1:
             parser.error("--workers must be at least 1")
         return command_run(options)
+    if options.command == "check":
+        # The shell of a part, before it starts: exit 2 when the plan does not hold any more
+        check_plan(plan_for(options.directory, None, []), options.directory)
+        return 0
     return dict(work=command_work, status=command_status, merge=command_merge)[options.command](options)
 
 

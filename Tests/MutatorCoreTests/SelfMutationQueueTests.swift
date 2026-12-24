@@ -113,10 +113,9 @@ import Testing
             let environment = Self.environment(directory, slots: 3, seconds: 2)
             let runner = try Self.start(["run", queue.path, "--parts", "4", "--workers", "3", "--", "Sources/A.swift"], environment)
             let taken = { ["slot", "slot2", "slot3"].filter { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }.count }
-            // Two of the three slots go to parts; the third stays free while the third worker waits
-            #expect(Self.waitUntil(30) {
-                (try? Self.events(queue).filter { $0["event"] as? String == "start" }.count) == 2
-            })
+            // Two of the three slots go to parts; the third stays free while the third part waits for a slot
+            #expect(Self.waitUntil(30) { taken() == 2 })
+            usleep(300_000)
             #expect(taken() == 2)
             let background = try #require(runProcess("/usr/bin/python3", [Self.slots, "acquire", "--class", "background", "--no-wait", "another part"], environment: environment))
             #expect(background.status == 1, "\(background.output)")
@@ -178,11 +177,13 @@ import Testing
             #expect(added.status == 0, "\(added.output)")
             runner.waitUntilExit()
             let events = try Self.events(queue)
-            var running = 0, most = 0
-            for event in events {
-                if event["event"] as? String == "start" { running += 1; most = max(most, running) }
-                if event["event"] as? String == "end" { running -= 1 }
+            // The times parts held slots: from the acquisition to the end
+            let held = events.filter { $0["event"] as? String == "end" }.compactMap { event -> (Double, Double)? in
+                guard let from = event["acquired"] as? Double, let to = event["time"] as? Double else { return nil }
+                return (from, to)
             }
+            #expect(held.count == 4, "\(events)")
+            let most = held.map { span in held.filter { $0.0 <= span.0 && span.0 < $0.1 }.count }.max()
             #expect(most == 2, "\(events)")
             #expect(Set(events.compactMap { $0["event"] as? String == "start" ? $0["part"] as? Int : nil }) == [1, 2, 3, 4])
         }
@@ -254,6 +255,37 @@ import Testing
             #expect(again.status == 0, "\(again.output)")
             let modes = try Self.events(queue).filter { $0["event"] as? String == "start" }.compactMap { $0["mode"] as? String }
             #expect(modes == ["start", "restart"], "\(modes)")
+        }
+    }
+
+    /// A worker that is killed leaves its part running in its shell, which keeps the slot and the claim until the
+    /// part ends; then the split goes on.
+    @Test func aPartOutlivesItsKilledWorkerAndKeepsItsSlot() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let environment = Self.environment(directory, seconds: 3)
+            let planned = try Self.run(["run", queue.path, "--parts", "2", "--workers", "1", "--", "Sources/A.swift"],
+                                       Self.environment(directory, seconds: 0.1, extra: ["SELF_MUTATION_QUEUE_COMMAND": "/usr/bin/false"]))
+            // A command that ends without starting the part: the part fails after two such ends, not in a loop
+            #expect(planned.status == 1)
+            #expect(try Self.states(queue, environment) == ["1": "failed", "2": "failed"])
+            try FileManager.default.removeItem(at: queue.appendingPathComponent("queue.log"))
+            for part in ["part-1", "part-2"] {
+                try? FileManager.default.removeItem(at: queue.appendingPathComponent(part))
+            }
+            let worker = try Self.start(["work", queue.path], environment)
+            let slot = directory.appendingPathComponent("slot").path
+            #expect(Self.waitUntil(30) {
+                FileManager.default.fileExists(atPath: queue.appendingPathComponent("part-1/selection.json").path)
+            })
+            kill(worker.processIdentifier, SIGKILL)
+            worker.waitUntilExit()
+            #expect(FileManager.default.fileExists(atPath: slot))
+            #expect(try Self.states(queue, environment)["1"] == "running")
+            #expect(Self.waitUntil(30) { !FileManager.default.fileExists(atPath: slot) })
+            let rest = try Self.run(["run", queue.path, "--workers", "1"], Self.environment(directory, seconds: 0.1))
+            #expect(rest.status == 0, "\(rest.output)")
+            #expect(try Self.states(queue, environment).values.allSatisfy { $0 == "done" })
         }
     }
 
