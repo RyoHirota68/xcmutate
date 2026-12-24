@@ -1,0 +1,930 @@
+{
+ "facts": {
+  "git v0.21.0 3a1c4a0f86833d20742a3603d739833a83f5cc08": {
+   "baseCommit": "46b207922f52d9e627b08946f54e7a59593e3f0e",
+   "baseIsAncestor": true,
+   "baseVersion": "0.21.0",
+   "candidateDate": "2026-12-23T23:32:26+09:00",
+   "candidateFound": true,
+   "changelogEntries": [
+    "README.md"
+   ],
+   "changelogHeadings": [
+    "## [0.22.0] - 2026-12-24",
+    "## [0.21.0] - 2026-12-21",
+    "## [0.20.0] - 2026-12-16",
+    "## [0.19.0] - 2026-12-14",
+    "## [0.18.0] - 2026-12-11",
+    "## [0.17.0] - 2026-12-02",
+    "## [0.16.0] - 2026-12-01",
+    "## [0.15.1] - 2026-11-30",
+    "## [0.15.0] - 2026-11-28",
+    "## [0.14.0] - 2026-11-26",
+    "## [0.13.0] - 2026-11-24"
+   ],
+   "onOriginMain": true,
+   "originMain": "ca75a16c0556e53ce48ed07282215a7c92eeb97f",
+   "regressionFixtures": [
+    "DependentSuites",
+    "FlakyOutsideReach",
+    "HiddenByOtherSuite",
+    "InlinableBodies",
+    "KillerSuitesFirst",
+    "LeftoverElsewhere",
+    "OnceOutsideGate",
+    "Shapes",
+    "SharedState",
+    "StateAcrossSuites",
+    "StateLeak",
+    "ToolEnvironment",
+    "UnevenInOneTarget",
+    "WorkCopyLeftover"
+   ],
+   "releaseNames": [
+    "fixture",
+    "fixture-one-process",
+    "generated-programs",
+    "public-corpus",
+    "self-mutation",
+    "muter",
+    "muter-shared",
+    "compare-reports"
+   ],
+   "tagCommit": null,
+   "version": "0.22.0"
+  }
+ },
+ "repo": "RyoHirota68/xcmutate",
+ "responses": {
+  "repos/RyoHirota68/xcmutate/actions/jobs/158667600110/logs": "2026-12-23T14:33:23.1044390Z Xcode 26.6\n2026-12-23T14:33:26.6418570Z Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)\n2026-12-23T14:33:26.6605890Z checking 3a1c4a0f86833d20742a3603d739833a83f5cc08 Release 0.22.0 (#253)\n2026-12-23T14:33:32.9995100Z   CHECKS: fixture fixture-one-process compare-reports\n2026-12-23T14:33:32.9996150Z   BASE: v0.21.0\n2026-12-23T14:43:48.7333060Z run-checks: fixture (log: .build/checks/fixture.log)\n2026-12-23T15:00:22.3145030Z run-checks: fixture: passed, 17 min: fixture comparison: 526/526 expectations matched, 0 results without expectations\n2026-12-23T15:00:22.3148510Z run-checks: fixture-one-process (log: .build/checks/fixture-one-process.log)\n2026-12-23T17:47:52.2888210Z run-checks: fixture-one-process: passed, 167 min: fixture comparison: 526/526 expectations matched, 0 results without expectations\n2026-12-23T17:47:52.2912070Z run-checks: compare-reports (log: .build/checks/compare-reports.log)\n2026-12-23T17:47:52.3569900Z run-checks: compare-reports: passed, 0 min: other: total 983s, build 186s, mutants 600s (1.40s per mutant, 428 run); shared processes 10: 356 killed there, 43 passed there, 25 runs alone\n",
+  "repos/RyoHirota68/xcmutate/actions/jobs/158667600230/logs": "2026-12-23T14:43:34.6095620Z Xcode 26.6\n2026-12-23T14:43:39.2315850Z Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)\n2026-12-23T14:43:39.2553140Z checking 3a1c4a0f86833d20742a3603d739833a83f5cc08 Release 0.22.0 (#253)\n2026-12-23T14:43:39.2730540Z   CHECKS: generated-programs public-corpus\n2026-12-23T14:43:39.2730890Z   BASE: v0.21.0\n2026-12-23T14:45:55.0181260Z run-checks: generated-programs (log: .build/checks/generated-programs.log)\n2026-12-23T14:47:46.3899140Z run-checks: generated-programs: passed, 2 min: generated programs: no difference found\n2026-12-23T14:47:46.3900050Z run-checks: public-corpus (log: .build/checks/public-corpus.log)\n2026-12-23T14:53:45.1941600Z run-checks: public-corpus: passed, 6 min: public corpus: all checks passed\n",
+  "repos/RyoHirota68/xcmutate/actions/runs/51357051503/jobs?filter=latest&per_page=100": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T14:38:26Z",
+     "conclusion": "success",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357051503/job/158667216570",
+     "id": 158667216570,
+     "labels": [
+      "macos-latest"
+     ],
+     "name": "unit-tests",
+     "runner_name": "GitHub Actions 1000003744",
+     "started_at": "2026-12-23T14:32:34Z",
+     "status": "completed"
+    },
+    {
+     "completed_at": "2026-12-23T14:37:08Z",
+     "conclusion": "success",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357051503/job/158667217388",
+     "id": 158667217388,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "runner_name": "GitHub Actions 1000003747",
+     "started_at": "2026-12-23T14:32:38Z",
+     "status": "completed"
+    },
+    {
+     "completed_at": "2026-12-23T14:36:45Z",
+     "conclusion": "success",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357051503/job/158667217446",
+     "id": 158667217446,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "runner_name": "GitHub Actions 1000003745",
+     "started_at": "2026-12-23T14:32:37Z",
+     "status": "completed"
+    },
+    {
+     "completed_at": "2026-12-23T14:32:52Z",
+     "conclusion": "success",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357051503/job/158667217454",
+     "id": 158667217454,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "release-publish",
+     "runner_name": "GitHub Actions 1000003746",
+     "started_at": "2026-12-23T14:32:39Z",
+     "status": "completed"
+    },
+    {
+     "completed_at": "2026-12-23T14:32:31Z",
+     "conclusion": "skipped",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357051503/job/158667219768",
+     "id": 158667219768,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "changelog",
+     "runner_name": null,
+     "started_at": "2026-12-23T14:32:31Z",
+     "status": "completed"
+    },
+    {
+     "completed_at": "2026-12-23T14:32:31Z",
+     "conclusion": "skipped",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357051503/job/158667220202",
+     "id": 158667220202,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift ${{ matrix.swift }})",
+     "runner_name": null,
+     "started_at": "2026-12-23T14:32:31Z",
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51357117193/jobs?filter=latest&per_page=100": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T14:33:02Z",
+     "conclusion": "success",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357117193/job/158667459793",
+     "id": 158667459793,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "plan",
+     "runner_name": "GitHub Actions 1000003748",
+     "started_at": "2026-12-23T14:32:58Z",
+     "status": "completed"
+    },
+    {
+     "completed_at": "2026-12-23T14:48:05Z",
+     "conclusion": "cancelled",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357117193/job/158667600001",
+     "id": 158667600001,
+     "labels": [
+      "macos-latest"
+     ],
+     "name": "checks (muter, muter-shared, compare-reports)",
+     "runner_name": "",
+     "started_at": "2026-12-23T14:33:03Z",
+     "status": "completed"
+    },
+    {
+     "completed_at": "2026-12-23T17:48:06Z",
+     "conclusion": "success",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357117193/job/158667600110",
+     "id": 158667600110,
+     "labels": [
+      "macos-latest"
+     ],
+     "name": "checks (fixture, fixture-one-process, compare-reports)",
+     "runner_name": "GitHub Actions 1000003750",
+     "started_at": "2026-12-23T14:33:16Z",
+     "status": "completed"
+    },
+    {
+     "completed_at": "2026-12-23T14:53:53Z",
+     "conclusion": "success",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357117193/job/158667600230",
+     "id": 158667600230,
+     "labels": [
+      "macos-latest"
+     ],
+     "name": "checks (generated-programs, public-corpus)",
+     "runner_name": "GitHub Actions 1000003756",
+     "started_at": "2026-12-23T14:43:28Z",
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs?head_sha=3a1c4a0f86833d20742a3603d739833a83f5cc08&per_page=100": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T14:32:49Z",
+     "display_title": "Checks of 3a1c4a0f86833d20742a3603d739833a83f5cc08: fixture fixture-one-process generated-programs public-corpus muter muter-shared compare-reports",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357117193",
+     "id": 51357117193,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T17:48:07Z"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:32:30Z",
+     "display_title": "Release 0.22.0 (#253)",
+     "event": "push",
+     "head_branch": "main",
+     "head_sha": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357051503",
+     "id": 51357051503,
+     "path": ".github/workflows/ci.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T14:38:27Z"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&created=%3E%3D2026-12-23": {
+   "total_count": 16,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T20:47:37Z",
+     "display_title": "Checks of self-mutation-resume: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "self-mutation-resume",
+     "head_sha": "85ac3c705271508a5299d9546278f9cc33c9e485",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51434570465",
+     "id": 51434570465,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T21:02:52Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T20:23:27Z",
+     "display_title": "Checks of self-mutation-resume: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "self-mutation-resume",
+     "head_sha": "b84544a83d0b638fe2cfc266548e6b68228387e4",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51429935512",
+     "id": 51429935512,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T20:38:50Z"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T19:23:10Z",
+     "display_title": "Checks of auto-job-count: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "auto-job-count",
+     "head_sha": "4ddc07d548e2fa60f94d7e173cc04f6bb5eba977",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51418006764",
+     "id": 51418006764,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T19:51:44Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T18:55:01Z",
+     "display_title": "Checks of self-mutation-resume: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "self-mutation-resume",
+     "head_sha": "f5b18868cecb35568feeff00ae044cc546e21361",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51412296262",
+     "id": 51412296262,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T19:15:36Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T18:30:10Z",
+     "display_title": "Checks of fix-259-compare-missing-reports: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "fix-259-compare-missing-reports",
+     "head_sha": "0e0c2a28078fbe605a8d323a19bb4e0d7f6aeb21",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51407290949",
+     "id": 51407290949,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T18:49:26Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T18:22:35Z",
+     "display_title": "Checks of agent-report-loop-check: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "agent-report-loop-check",
+     "head_sha": "8afadbde9877c14e18c38ba1346ff03eaf5438b1",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405741596",
+     "id": 51405741596,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T18:44:35Z"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:13:37Z",
+     "display_title": "Checks of fix-257-compare-muter-detection: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "fix-257-compare-muter-detection",
+     "head_sha": "db667297495738b32cee1f1f8f3967c33b35b401",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403889755",
+     "id": 51403889755,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T18:44:26Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T17:52:08Z",
+     "display_title": "Checks of self-mutation-resume: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "self-mutation-resume",
+     "head_sha": "99d0fc58f198647e28ba61bb4c9e4ae073516f8a",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51399464295",
+     "id": 51399464295,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T18:07:23Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T16:53:32Z",
+     "display_title": "Checks of auto-job-count: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "auto-job-count",
+     "head_sha": "9a5206aca942f99113f12b49a15bd3733f0a0cd1",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51387254195",
+     "id": 51387254195,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T17:19:19Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T16:36:32Z",
+     "display_title": "Checks of agent-report-loop-check: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "agent-report-loop-check",
+     "head_sha": "50ced874d4228e382ce8776da53d6de73588b9e5",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383672677",
+     "id": 51383672677,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T17:09:05Z"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:31:45Z",
+     "display_title": "Checks of fix-259-compare-missing-reports: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "fix-259-compare-missing-reports",
+     "head_sha": "12f6335213bafab138e844a6528052db83d94d08",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382640993",
+     "id": 51382640993,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T16:57:02Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T15:53:49Z",
+     "display_title": "Checks of fix-257-compare-muter-detection: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "fix-257-compare-muter-detection",
+     "head_sha": "b9a80c43858892ebac14bd72ad1537dde5b5e23e",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51374470211",
+     "id": 51374470211,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T16:09:06Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T14:32:49Z",
+     "display_title": "Checks of 3a1c4a0f86833d20742a3603d739833a83f5cc08: fixture fixture-one-process generated-programs public-corpus muter muter-shared compare-reports",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51357117193",
+     "id": 51357117193,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T17:48:07Z"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T05:23:08Z",
+     "display_title": "Checks of fix-223-script-followups: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "fix-223-script-followups",
+     "head_sha": "eb27215e07b8c2614ef7519be5772881e9a83b13",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51255682679",
+     "id": 51255682679,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T05:47:19Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T04:34:28Z",
+     "display_title": "Checks of sim-pool: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "sim-pool",
+     "head_sha": "ac867757f4e745395d14259a8d5af334b9802c2f",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51248161092",
+     "id": 51248161092,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 2,
+     "status": "completed",
+     "updated_at": "2026-12-23T07:38:46Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T02:47:18Z",
+     "display_title": "Checks of changelog-fragments-release-checks: test-scope fixture",
+     "event": "pull_request",
+     "head_branch": "changelog-fragments-release-checks",
+     "head_sha": "56d6ac70714c84ec9240fb08e7b3eb168da2d3db",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51231397539",
+     "id": 51231397539,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-23T03:02:31Z"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=2026-11-23..2026-12-22": {
+   "total_count": 20,
+   "workflow_runs": [
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T07:41:40Z",
+     "display_title": "Checks of checks/macro-validation-hint: fixture-one-process fixture compare-reports",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "f53137ccf985e290929f92f5f9d692e5126c55c6",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51002699791",
+     "id": 51002699791,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T08:38:34Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T07:38:10Z",
+     "display_title": "Checks of checks/small-fixes-140: fixture-restore self-mutation swiftpm-runner action",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "f53137ccf985e290929f92f5f9d692e5126c55c6",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51002120327",
+     "id": 51002120327,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T10:50:50Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T06:10:05Z",
+     "display_title": "Checks of checks/init-test-filter-warning: swiftpm-runner",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "f53137ccf985e290929f92f5f9d692e5126c55c6",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50987614855",
+     "id": 50987614855,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T10:35:41Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T05:42:30Z",
+     "display_title": "Checks of checks/swiftpm-unfinished-swift-testing-2: swiftpm-runner",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "f53137ccf985e290929f92f5f9d692e5126c55c6",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50983387810",
+     "id": 50983387810,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T09:44:51Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T05:34:41Z",
+     "display_title": "Checks of checks/macro-validation-hint: fixture compare-reports init init-fixture",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "f53137ccf985e290929f92f5f9d692e5126c55c6",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50982208900",
+     "id": 50982208900,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T07:36:10Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T05:33:43Z",
+     "display_title": "Checks of checks/swiftpm-unfinished-swift-testing: fixture self-mutation muter compare-reports swiftpm-runner",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "f53137ccf985e290929f92f5f9d692e5126c55c6",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50982060431",
+     "id": 50982060431,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T10:10:38Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T05:27:08Z",
+     "display_title": "Checks of checks/fix-171-noncopyable-infection: fixture generated-programs public-corpus muter compare-reports",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "f53137ccf985e290929f92f5f9d692e5126c55c6",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50981050689",
+     "id": 50981050689,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T08:40:04Z"
+    },
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T05:26:14Z",
+     "display_title": "Checks of checks/fix-171-noncopyable-infection: fixture generated-programs public-corpus muter compare-reports test-scope",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "f53137ccf985e290929f92f5f9d692e5126c55c6",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50980920594",
+     "id": 50980920594,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T05:26:45Z"
+    },
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T05:25:25Z",
+     "display_title": "Checks of checks/fix-171-noncopyable-infection: fixture generated-programs public-corpus muter compare-reports",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "f53137ccf985e290929f92f5f9d692e5126c55c6",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50980796811",
+     "id": 50980796811,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T05:25:52Z"
+    },
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T05:23:40Z",
+     "display_title": "Checks of checks/macro-validation-hint: fixture compare-reports init init-fixture",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "f53137ccf985e290929f92f5f9d692e5126c55c6",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50980531047",
+     "id": 50980531047,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T05:28:12Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T04:58:48Z",
+     "display_title": "Checks of checks/fix-linux-small-messages: fixture compare-reports swiftpm-runner",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "d315d12d753926f915a976b8e0f8b221d63be58e",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50976739571",
+     "id": 50976739571,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 2,
+     "status": "completed",
+     "updated_at": "2026-12-22T11:21:42Z"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-22T03:53:33Z",
+     "display_title": "Checks of checks/fix-170-case-only-statement: fixture generated-programs public-corpus muter",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "f4820e3b88a87734495499c3a38e8cfad6bc30a6",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50967093472",
+     "id": 50967093472,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T06:36:01Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T02:15:05Z",
+     "display_title": "Checks of checks/init-test-filter-warning: fixture compare-reports swiftpm-runner init init-fixture",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "fc499d377ff3abf18f80214d0304f0206d0ac5eb",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50952134126",
+     "id": 50952134126,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T05:01:52Z"
+    },
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T02:03:14Z",
+     "display_title": "Checks of checks/small-fixes-140: fixture fixture-one-process fixture-units fixture-units-shared fixture-restore self-mutation muter muter-shared compare-reports swiftpm-runner time-limit action",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "fc499d377ff3abf18f80214d0304f0206d0ac5eb",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50950270829",
+     "id": 50950270829,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 2,
+     "status": "completed",
+     "updated_at": "2026-12-22T07:38:05Z"
+    },
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T02:01:37Z",
+     "display_title": "Checks of checks/small-fixes-140: fixture fixture-one-process fixture-units fixture-units-shared fixture-restore self-mutation muter muter-shared compare-reports swiftpm-runner time-limit action",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "fc499d377ff3abf18f80214d0304f0206d0ac5eb",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50950016129",
+     "id": 50950016129,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T02:03:12Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T02:00:38Z",
+     "display_title": "Checks of checks/small-fixes-140: fixture fixture-one-process fixture-units fixture-units-shared fixture-restore self-mutation muter muter-shared compare-reports swiftpm-runner time-limit action",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "fc499d377ff3abf18f80214d0304f0206d0ac5eb",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50949851206",
+     "id": 50949851206,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T02:01:22Z"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-22T01:26:12Z",
+     "display_title": "Checks of checks/ci-linux-swiftpm-logs: fixture swiftpm-runner",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "3518a5a6f7afd4cfe0469604a69a47d0d9150525",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50944575759",
+     "id": 50944575759,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T02:37:01Z"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-22T01:19:48Z",
+     "display_title": "Checks of git-ownership-message: fixture test-scope",
+     "event": "workflow_dispatch",
+     "head_branch": "git-ownership-message",
+     "head_sha": "421a1c8cdaa7ba88a0fc84574e9fcf9bcda29deb",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50943543489",
+     "id": 50943543489,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T02:01:41Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T01:14:42Z",
+     "display_title": "Checks of main: fixture fixture-one-process fixture-units fixture-units-shared muter muter-shared compare-reports",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "3518a5a6f7afd4cfe0469604a69a47d0d9150525",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50942735228",
+     "id": 50942735228,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 3,
+     "status": "completed",
+     "updated_at": "2026-12-22T06:23:19Z"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-21T18:35:18Z",
+     "display_title": "Checks of checks/change-skill: test-scope",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "920780ca5b4be0da203df99a37015df7e611bb42",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50870808662",
+     "id": 50870808662,
+     "path": ".github/workflows/checks.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-21T19:04:55Z"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/regressions.yml/runs?per_page=100&created=%3E%3D2026-12-23": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T19:02:19Z",
+     "display_title": "Regressions of main",
+     "event": "workflow_dispatch",
+     "head_branch": "main",
+     "head_sha": "a98c5dd3962dcb2b75e590bde286ba8ef170a303",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51413758572",
+     "id": 51413758572,
+     "path": ".github/workflows/regressions.yml",
+     "run_attempt": 2,
+     "status": "completed",
+     "updated_at": "2026-12-23T19:48:33Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T19:02:17Z",
+     "display_title": "Regressions of regressions-batches",
+     "event": "workflow_dispatch",
+     "head_branch": "regressions-batches",
+     "head_sha": "7b5653a298f4664e6a2fbbe936d9ddb4ed8082bd",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51413751748",
+     "id": 51413751748,
+     "path": ".github/workflows/regressions.yml",
+     "run_attempt": 2,
+     "status": "completed",
+     "updated_at": "2026-12-23T19:47:23Z"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/regressions.yml/runs?per_page=100&event=workflow_dispatch&created=2026-11-23..2026-12-22": {
+   "total_count": 10,
+   "workflow_runs": [
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T05:43:03Z",
+     "display_title": "Regressions of swiftpm-unfinished-swift-testing",
+     "event": "workflow_dispatch",
+     "head_branch": "swiftpm-unfinished-swift-testing",
+     "head_sha": "3268b7b78b895db3638a418f18ac3b56164c552e",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50983473411",
+     "id": 50983473411,
+     "path": ".github/workflows/regressions.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T10:46:28Z"
+    },
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T05:39:41Z",
+     "display_title": "Regressions of macro-validation-hint",
+     "event": "workflow_dispatch",
+     "head_branch": "macro-validation-hint",
+     "head_sha": "bdca406f4591a4dfa437ff346305f203304732b3",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50982955319",
+     "id": 50982955319,
+     "path": ".github/workflows/regressions.yml",
+     "run_attempt": 2,
+     "status": "completed",
+     "updated_at": "2026-12-22T08:38:49Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T05:28:00Z",
+     "display_title": "Regressions of init-test-filter-warning",
+     "event": "workflow_dispatch",
+     "head_branch": "init-test-filter-warning",
+     "head_sha": "2bf8b6e1cbd74bcfd151f8681b982861e0da4ffa",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50981185205",
+     "id": 50981185205,
+     "path": ".github/workflows/regressions.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T11:46:31Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T05:27:53Z",
+     "display_title": "Regressions of small-fixes-140",
+     "event": "workflow_dispatch",
+     "head_branch": "small-fixes-140",
+     "head_sha": "45eeb545313132606f4034e6d176c68e8eb6b0c0",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50981166616",
+     "id": 50981166616,
+     "path": ".github/workflows/regressions.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T11:50:39Z"
+    },
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T05:27:10Z",
+     "display_title": "Regressions of checks/fix-171-noncopyable-infection",
+     "event": "workflow_dispatch",
+     "head_branch": "checks/fix-171-noncopyable-infection",
+     "head_sha": "72391d1004238c38afa6fa100b69238caeccd2d5",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50981056510",
+     "id": 50981056510,
+     "path": ".github/workflows/regressions.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T09:24:10Z"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-22T05:19:56Z",
+     "display_title": "Regressions of fix-linux-small-messages",
+     "event": "workflow_dispatch",
+     "head_branch": "fix-linux-small-messages",
+     "head_sha": "774e4bcb8ad464ae9a738d03670377d4042d625a",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50979958826",
+     "id": 50979958826,
+     "path": ".github/workflows/regressions.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T11:51:38Z"
+    },
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T05:18:08Z",
+     "display_title": "Regressions",
+     "event": "workflow_dispatch",
+     "head_branch": "fix-170-case-only-statement",
+     "head_sha": "1d12e12153e13f295641ffb7e3dce73f4f0b666e",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50979692819",
+     "id": 50979692819,
+     "path": ".github/workflows/regressions.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T08:40:09Z"
+    },
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T03:58:36Z",
+     "display_title": "Regressions",
+     "event": "workflow_dispatch",
+     "head_branch": "fix-170-case-only-statement",
+     "head_sha": "1d12e12153e13f295641ffb7e3dce73f4f0b666e",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50967825977",
+     "id": 50967825977,
+     "path": ".github/workflows/regressions.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T04:58:30Z"
+    },
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T01:31:57Z",
+     "display_title": "Regressions of regressions-on-demand",
+     "event": "workflow_dispatch",
+     "head_branch": "regressions-on-demand",
+     "head_sha": "2902b2035367076582d5c64c7604180b6d2f57a7",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50945477780",
+     "id": 50945477780,
+     "path": ".github/workflows/regressions.yml",
+     "run_attempt": 1,
+     "status": "completed",
+     "updated_at": "2026-12-22T08:17:58Z"
+    },
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-22T01:13:08Z",
+     "display_title": "Regressions",
+     "event": "workflow_dispatch",
+     "head_branch": "swiftpm-parallel-exit",
+     "head_sha": "7b2d050b054c8836680ded7adc012011ef3401b4",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/50942492483",
+     "id": 50942492483,
+     "path": ".github/workflows/regressions.yml",
+     "run_attempt": 2,
+     "status": "completed",
+     "updated_at": "2026-12-22T08:43:10Z"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/branches/main": {
+   "commit": {
+    "sha": "ca75a16c0556e53ce48ed07282215a7c92eeb97f"
+   }
+  }
+ }
+}

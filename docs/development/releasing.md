@@ -121,6 +121,24 @@ calls.
    ([CONTRIBUTING.md](../../CONTRIBUTING.md#from-a-branch-to-main), step 6), so every job of `ci.yml`, `unit-tests`
    among them, must have passed on the commit of the tag: `gh run list --workflow ci.yml --commit <the commit>`, or `gh workflow run ci.yml --ref main`
    when the run of the push is missing or was cancelled. If it fails, stop the release as above.
+   **What is still missing.** `scripts/release-readiness.py --base v<previous version> --candidate <the full SHA>`
+   reads git and the Actions API, changes nothing, and prints for that one commit each item of steps 1 and 3 with its
+   evidence and a status: passed, failed, running, incomplete, stale (only on another commit or another base) or
+   missing. A run of `checks.yml` counts for the commit that its job checked out (the line `checking <sha>` of its
+   log), not for its title or its conclusion: a job that ended without a check's line of result leaves that check
+   incomplete, also when the job passed. A failure on the candidate is not hidden by a later pass: once its cause is
+   known, the failed jobs of its own run are run again (`gh run rerun <id> --failed`), and their latest attempt
+   decides. That works for a run of `checks.yml` given the candidate's full SHA. A run given a branch would check out
+   the branch's head again, so a new run given the candidate's SHA takes the place of the rerun: a later pass there
+   replaces the branch run's failure on the candidate; until then the failure stays in the report. A listing of runs or a
+   log of a job that cannot be read whole keeps the report from being ready (its warning says which). The report ends with the time left (the estimated minutes of what has yet to
+   start, as machine time and as the longest job; `--now <the planned tag time>` measures what is running from then)
+   and the commands that would start what is missing; it never starts them. Results of `scripts/run-checks.py` on a
+   Mac count with `--local .build/checks/results.jsonl` of a worktree at the candidate, and a directory of
+   `scripts/self-mutation.sh` with `--self-mutation-dir <dir>`, judged as the check judges it; a part of a run split
+   by file, a shard or a sample is reported as incomplete until merged parts can be validated
+   ([#264](https://github.com/RyoHirota68/xcmutate/issues/264)). `scripts/verify-regressions.sh` on a Mac leaves no
+   record that it can read: the regressions count only from `regressions.yml`. The tag waits until every line passed.
 4. **The tag.** On the commit of step 3, the merged `main`. `changelog.d/` must hold only its README there: an entry
    of a pull request merged after the release pull request is collected into the same section with
    `scripts/collect-changelog.py --version <version> --date <the same date>` in a small pull request, and step 3 runs
@@ -164,3 +182,26 @@ calls.
 
 8. **After the release.** The next changes are collected in `changelog.d/` until the next release; `CHANGELOG.md`
    gets no new `## [Unreleased]` section. The release notes come from `CHANGELOG.md`.
+
+## Starting the long checks early (a manual pilot)
+
+The checks of step 3 take hours, and a release waits for the last of them. To have them done when the release is
+planned:
+
+1. Merge the release pull request (step 1). Its merged commit on `main` is the candidate.
+2. Run `scripts/release-readiness.py --base v<previous version> --candidate <the full SHA>` and start what it lists as
+   missing, on that exact commit: `checks.yml` with `ref=<the full SHA>`, and `regressions.yml` and `ci.yml` on `main`
+   while `main` is still at the candidate (they check out the ref they are started on; once `main` has moved, the
+   report says how to start them on a branch at the candidate instead). A run on an earlier commit, such as a
+   scheduled run of `main`, is early feedback only: the report lists it as stale.
+3. Checks run on a Mac go in a worktree checked out at the candidate (`git worktree add --detach <dir> <the full
+   SHA>`), each in a slot of `scripts/heavy-slot.py`, with `scripts/run-checks.py --base v<previous version> <names>`;
+   their results are then read with `--local <dir>/.build/checks/results.jsonl`. A result counts only when the
+   worktree had no uncommitted change and no untracked file that git does not ignore when `run-checks.py` started:
+   when a check left such files behind, `git status` shows them; remove them before the next invocation, or its
+   results are reported as stale.
+4. Run the report again before the planned tag time, with `--now <that time>`, and put its Markdown in the release
+   pull request or its issue. When another pull request reaches `main` before the tag (step 4), its merge is a new
+   candidate, judged on its own evidence: nothing of the earlier candidate counts for it.
+
+The tag, the workflow, the attestations and the tap (steps 4 to 7) do not change.
