@@ -12,6 +12,8 @@ and complete, merges their reports with `xcmutate merge` and judges the merged r
 
 The arguments after `--` are those of scripts/self-mutation.sh (files, --since <tag>, options of `xcmutate run`).
 
+- `<dir>` is outside the checkout or in a part of it that git ignores (such as .build/): each part copies the files
+  of the checkout that git does not ignore, and would copy the other parts' files.
 - `run` writes <dir>/plan.json with the number of parts, the arguments (files or --since: self-mutation.sh's default
   files are not taken with --shard), HEAD, a digest of the uncommitted changes and the SHA-256 of the tool, which it
   builds once (`swift build`, copied to <dir>/xcmutate; XCMUTATE_BIN names another build). Every part runs that tool
@@ -211,6 +213,9 @@ def part_state(plan, directory, index, cut=0):
             return INTERRUPTED, "stopped before its report; started again from the beginning"
         return FAILED, f"ended with exit {status} without a report (see part-{index}/queue-part.log)"
     if status is None:
+        if cut >= CUT_LIMIT:
+            return FAILED, (f"ended {cut} times before it recorded an exit status (see part-{index}/queue-part.log);"
+                            " --retry-failed starts it again")
         return INTERRUPTED, "ended before it recorded an exit status"
     if report.get("interrupted") or report.get("pendingKeys") or report.get("timeLimitReached"):
         if cut >= CUT_LIMIT:
@@ -290,6 +295,11 @@ def plan_for(directory, parts, arguments):
         if not arguments:
             # self-mutation.sh takes its default files only when it gets no argument, and each part gets --shard
             fail("give the files or --since <tag> after --: self-mutation.sh's default files are not taken with --shard")
+        inside = os.path.relpath(directory, REPO)
+        if not inside.startswith("..") and subprocess.run(["git", "-C", REPO, "check-ignore", "-q", inside + "/"],
+                                                          capture_output=True).returncode != 0:
+            # Each part copies the files of the checkout that git does not ignore: the parts' files would be mutated
+            fail(f"{directory} is in the checkout and not ignored by git; use a directory below .build/ or outside")
         os.makedirs(directory, exist_ok=True)
         tool, built_from = build_tool(directory)
         plan = dict(parts=parts, arguments=arguments, head=git("rev-parse", "HEAD"), tool=tool,
@@ -308,15 +318,12 @@ def plan_for(directory, parts, arguments):
 
 def tree_digest(directory):
     """SHA-256 of the checkout's uncommitted changes: the diff against HEAD and the untracked files that git does not
-    ignore, with their contents (those below the split's directory left out). Each part copies the checkout as it is."""
+    ignore, with their contents. Each part copies the checkout as it is."""
     hasher = hashlib.sha256()
     diff = subprocess.run(["git", "-C", REPO, "diff", "HEAD", "--binary"], capture_output=True)
     hasher.update(diff.stdout)
     listed = subprocess.run(["git", "-C", REPO, "ls-files", "--others", "--exclude-standard", "-z"], capture_output=True)
-    inside = os.path.relpath(directory, REPO)
     for name in sorted(filter(None, listed.stdout.decode(errors="replace").split("\0"))):
-        if inside != "." and not inside.startswith("..") and (name == inside or name.startswith(inside + os.sep)):
-            continue
         hasher.update(name.encode() + b"\0")
         path = os.path.join(REPO, name)
         if os.path.isfile(path) and not os.path.islink(path):
@@ -340,8 +347,25 @@ def check_plan(plan, directory):
 children = []
 
 
-def wait(process, group=False):
+def signal_child(process, group, number):
+    try:
+        if group:
+            os.killpg(process.pid, number)
+        else:
+            process.send_signal(number)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def adopt(process, group=False):
+    """Passes signals on to `process` from now on; one that came while it was being started is passed on now."""
     children.append((process, group))
+    if stopping:
+        signal_child(process, group, signal.SIGINT)
+
+
+def wait(process, group=False):
+    adopt(process, group)
     try:
         return process.wait()
     finally:
@@ -353,13 +377,7 @@ def forward(number, _):
     global stopping
     stopping = True
     for process, group in list(children):
-        try:
-            if group:
-                os.killpg(process.pid, number)
-            else:
-                process.send_signal(number)
-        except (ProcessLookupError, PermissionError):
-            pass
+        signal_child(process, group, number)
 
 
 def on_signals():
@@ -378,13 +396,17 @@ def slot(action, label=None):
 
 
 def mode_of(plan, directory, index, state):
-    """How a claimed part runs: start (not started), resume (cut short with a report), restart (stopped before its
-    report) or retry (failed, started again by --retry-failed)."""
+    """How a claimed part runs: start (not started), resume (cut short, with a report that names mutants not run),
+    restart (stopped before its report, or with a whole report but no exit status, which --resume refuses) or retry
+    (failed, started again by --retry-failed)."""
     if state == FAILED:
         return "retry"
     if state == PENDING:
         return "start"
-    return "resume" if os.path.exists(os.path.join(part_directory(directory, index), "report.json")) else "restart"
+    report = read_json(os.path.join(part_directory(directory, index), "report.json"))
+    resumable = isinstance(report, dict) and bool(report.get("interrupted") or report.get("pendingKeys")
+                                                   or report.get("timeLimitReached"))
+    return "resume" if resumable else "restart"
 
 
 def claim(plan, directory, worker, waited):
@@ -469,10 +491,12 @@ def command_run(options):
     on_signals()
     workers = []
     for number in range(1, count + 1):
+        if stopping:
+            break
         command = [sys.executable, os.path.abspath(__file__), "work", options.directory, "--worker", f"w{number}"]
         # In sessions of their own: a signal reaches each worker once, from here, and each passes it on to its part
         workers.append(subprocess.Popen(command, start_new_session=True))
-    children.extend((process, False) for process in workers)
+        adopt(workers[-1])
     statuses = [process.wait() for process in workers]
     # Parts that workers of `work` still run: the split ends with them
     interval = float(os.environ.get("SELF_MUTATION_QUEUE_INTERVAL", "60"))

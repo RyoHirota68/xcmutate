@@ -236,6 +236,27 @@ import Testing
         }
     }
 
+    /// A part with a whole report but no exit status (its script was killed after the report) cannot be resumed: it
+    /// starts again from the beginning, and is failed when that keeps happening.
+    @Test func aWholeReportWithoutAnExitStatusStartsAgain() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let environment = Self.environment(directory, seconds: 0.1)
+            let first = try Self.run(["run", queue.path, "--parts", "1", "--workers", "1", "--", "Sources/A.swift"], environment)
+            #expect(first.status == 0, "\(first.output)")
+            // As if the script had been killed between the report and the record of its exit status
+            let selection = queue.appendingPathComponent("part-1/selection.json")
+            var record = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: selection)) as? [String: Any])
+            record.removeValue(forKey: "exitStatus")
+            try JSONSerialization.data(withJSONObject: record).write(to: selection)
+            #expect(try Self.states(queue, environment) == ["1": "interrupted"])
+            let again = try Self.run(["run", queue.path, "--workers", "1"], environment)
+            #expect(again.status == 0, "\(again.output)")
+            let modes = try Self.events(queue).filter { $0["event"] as? String == "start" }.compactMap { $0["mode"] as? String }
+            #expect(modes == ["start", "restart"], "\(modes)")
+        }
+    }
+
     /// --retry-failed gives a failed part one more start, whatever the number of workers.
     @Test func aRetryIsUsedOnce() throws {
         try withTemporaryDirectory { directory in
@@ -259,6 +280,11 @@ import Testing
             #expect(result.status == 2 && result.output.contains("take no --shard or --resume"), "\(result.output)")
             let none = try Self.run(["run", queue.path], Self.environment(directory))
             #expect(none.status == 2 && none.output.contains("no plan"), "\(none.output)")
+            // A directory in the checkout that git does not ignore would be copied into the parts' work copies
+            let inside = repositoryRoot.appendingPathComponent("queue-\(UUID().uuidString)")
+            let tracked = try Self.run(["run", inside.path, "--parts", "2", "--", "Sources/A.swift"], Self.environment(directory))
+            #expect(tracked.status == 2 && tracked.output.contains("not ignored by git"), "\(tracked.output)")
+            #expect(!FileManager.default.fileExists(atPath: inside.path))
             // self-mutation.sh takes its default files only without arguments, and each part gets --shard
             let defaults = try Self.run(["run", queue.path, "--parts", "2"], Self.environment(directory))
             #expect(defaults.status == 2 && defaults.output.contains("give the files or --since"), "\(defaults.output)")
