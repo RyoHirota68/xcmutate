@@ -272,6 +272,7 @@ Warnings appear on stderr, in the text report and in `warnings` of the JSON repo
 | `possibleStateLeak` | A process ended without a result directly after a mutant's run that did not pass. That run may have left data of the app on the destination (files, a database, settings). The run was made again, and no verdict depends on it; the message names the mutant |
 | `acceptedButKilled` / `staleAccepted` | An accepted mutant is detected now / no longer exists. Remove it from `xcmutate.accepted.json` (the warning names the key) |
 | `unknownKey` | A key given to `--only` matches no mutant. Keeps a gate from passing |
+| `onlyFileNotMutated` | `--only`: the file of a key is not mutated because its path goes through a symbolic link to a directory, it is a symbolic link to a file outside the root that git does not list, or it is not a regular file of UTF-8 text. Its keys get `unknownKey` |
 | `excludedChangedFile` | A file in the diff was excluded from mutation |
 | `excludedTestCode` | A file outside the test directories imports a test framework and was excluded as test code |
 | `sinceWholeFile` / `sinceUnknownPath` / `sinceNothingMutated` | `--since`: a file whose changes git hides counts as changed in every line / the diff names a path that does not exist / Swift files changed and none is mutated, with the reason |

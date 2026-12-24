@@ -152,6 +152,94 @@ import Testing
         }
     }
 
+    /// The file of a key of --only is checked as those of --retry-unresolved are (#337): a path outside the root or
+    /// with control characters is a usage error before anything is read, a file reached through a symbolic link is
+    /// not mutated, one file is not instrumented twice, and a key of a file inside the root selects its mutant as before.
+    @Test(.enabled(if: available)) func onlyTakesKeysOfFilesInsideTheRootOnly() throws {
+        try withRepository { directory in
+            let outside = directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + "-outside.swift")
+            let text = "func keep(_ a: Int) -> Bool {\n    return a == 0\n}\n"
+            try text.write(to: outside, atomically: true, encoding: .utf8)
+            defer { try? FileManager.default.removeItem(at: outside) }
+            let listed = try run(["list", "--keys", "--root", ".", "Sources/A.swift"], in: directory)
+            let key = try #require(listed.output.split(separator: "\n").first.flatMap { $0.split(separator: " ").last }.map(String.init))
+            let tail = String(key.dropFirst("Sources/A.swift".count))
+            for file in ["../" + outside.lastPathComponent, "Sources/../../" + outside.lastPathComponent, outside.path, "Sources/A\n.swift"] {
+                let result = try run(runArguments(directory, ["--only", file + tail]), in: directory)
+                #expect(result.status == 64, "\(file.debugDescription): \(result.output)")
+                #expect(result.output.contains("the key names the file"), "\(result.output)")
+                #expect(!result.output.contains("work copy"), "\(result.output)")
+            }
+            // A link to the file outside that the project does not hold (git ignores it): not mutated (and not by the
+            // default selection either), the file is untouched
+            try FileManager.default.createSymbolicLink(atPath: directory.appendingPathComponent("Sources/L.swift").path, withDestinationPath: outside.path)
+            try "Sources/L.swift\n".write(to: directory.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+            let linked = try run(runArguments(directory, ["--only", "Sources/L.swift" + tail]), in: directory)
+            #expect(linked.status == 2, "\(linked.output)")
+            #expect(linked.output.contains("--only: Sources/L.swift is not mutated (it is a symbolic link to a file outside the root that the project does not hold); its keys name no mutant in this run"), "\(linked.output)")
+            #expect(linked.output.contains("none of the 1 keys given with --only names a mutant"), "\(linked.output)")
+            #expect(try String(contentsOf: outside, encoding: .utf8) == text)
+            // Two spellings of one file: one file, the key in the form of a report selects its mutant
+            let spelled = try run(runArguments(directory, ["--only", "./Sources/A.swift" + tail, "--only", key]), in: directory)
+            #expect(spelled.output.contains("--only: 2 keys given (1 different ones), 1 mutants selected"), "\(spelled.output)")
+            #expect(spelled.output.contains("1 mutant in 1 file"), "\(spelled.output)")
+            #expect(!spelled.output.contains("no mutant with key"), "\(spelled.output)")
+            let dotted = try run(runArguments(directory, ["--only", "./Sources//A.swift" + tail]), in: directory)
+            #expect(dotted.output.contains("--only: 1 keys given, 1 mutants selected"), "\(dotted.output)")
+            if FileManager.default.fileExists(atPath: directory.appendingPathComponent("sources/a.swift").path) {
+                let cased = try run(runArguments(directory, ["--only", "sources/a.swift" + tail, "--only", key]), in: directory)
+                #expect(cased.status == 64, "\(cased.output)")
+                #expect(cased.output.contains("--only: the keys name one file as Sources/A.swift and sources/a.swift"), "\(cased.output)")
+            }
+            let plain = try run(runArguments(directory, ["--only", key]), in: directory)
+            #expect(plain.output.contains("--only: 1 keys given, 1 mutants selected"), "\(plain.output)")
+            // show and apply take the same keys (#338): the file outside, directly or through the link, is neither
+            // read nor written
+            for command in ["show", "apply"] {
+                for file in ["../" + outside.lastPathComponent, outside.path] {
+                    let result = try run([command, "--root", ".", file + tail], in: directory)
+                    #expect(result.status == 64, "\(command) \(file): \(result.output)")
+                    #expect(result.output.contains("\(command) \(file + tail): the key names the file \(file), which is not a path inside the root"), "\(result.output)")
+                }
+                let linkedKey = try run([command, "--root", ".", "Sources/L.swift" + tail], in: directory)
+                #expect(linkedKey.status == 64, "\(command): \(linkedKey.output)")
+                #expect(linkedKey.output.contains("\(command): the key names the file Sources/L.swift, which is not read: it is a symbolic link to a file outside the root that the project does not hold"), "\(linkedKey.output)")
+            }
+            #expect(try String(contentsOf: outside, encoding: .utf8) == text)
+            let shown = try run(["show", "--root", ".", key], in: directory)
+            #expect(shown.status == 0 && shown.output.contains("+++ "), "\(shown.output)")
+            // A file that links to a file under the root: its keys work as those of the run of all files
+            try FileManager.default.createSymbolicLink(atPath: directory.appendingPathComponent("Sources/LA.swift").path, withDestinationPath: "A.swift")
+            let inside = "Sources/LA.swift" + tail
+            #expect(try run(["show", "--root", ".", inside], in: directory).status == 0)
+            let insideRun = try run(runArguments(directory, ["--only", inside]), in: directory)
+            #expect(insideRun.output.contains("--only: 1 keys given, 1 mutants selected"), "\(insideRun.output)")
+            // A link to the file outside that git tracks: the run of all files mutates it and reports its keys, which
+            // --only and show take; the file it points to is read, never written
+            try FileManager.default.createSymbolicLink(atPath: directory.appendingPathComponent("Sources/Shared.swift").path, withDestinationPath: outside.path)
+            try git(["add", "Sources/Shared.swift"], in: directory)
+            try git(["commit", "-q", "-m", "shared"], in: directory)
+            let sharedKey = "Sources/Shared.swift" + tail
+            #expect(try run(["list", "--keys", "--root", ".", "Sources/Shared.swift"], in: directory).output.contains(sharedKey))
+            let shared = try run(runArguments(directory, ["--only", sharedKey]), in: directory)
+            #expect(shared.output.contains("--only: 1 keys given, 1 mutants selected"), "\(shared.output)")
+            #expect(try run(["show", "--root", ".", sharedKey], in: directory).status == 0)
+            #expect(try String(contentsOf: outside, encoding: .utf8) == text)
+            // ... also beside the keys of the file it points to: two files, as in the run of all files
+            let pair = try run(runArguments(directory, ["--only", inside, "--only", key]), in: directory)
+            #expect(pair.output.contains("--only: 2 keys given, 2 mutants selected"), "\(pair.output)")
+            // The rest of a key may hold a line break: a message shows the key on one line
+            let broken = "Sources/A.swift::x\n::error file=README.md::forged\n::boundary::0"
+            let none = try run(runArguments(directory, ["--only", broken]), in: directory)
+            #expect(none.status == 2 && none.output.contains("(first: Sources/A.swift::x ::error file=README.md::forged ::boundary::0)"), "\(none.output)")
+            for command in ["show", "apply"] {
+                let result = try run([command, "--root", ".", broken], in: directory)
+                #expect(result.status == 64 && result.output.contains("has the key Sources/A.swift::x ::error file=README.md::forged ::boundary::0."), "\(result.output)")
+                #expect(!result.output.contains("\n::error"), "\(result.output)")
+            }
+        }
+    }
+
     /// A file that the tool's parser rejects although the compiler accepts it: named, and no gate passes.
     @Test(.enabled(if: available)) func aFileThatCannotBeParsedIsNamedAndFailsTheGate() throws {
         try withRepository { directory in

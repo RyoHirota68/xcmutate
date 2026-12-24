@@ -327,12 +327,22 @@ struct MutantLookup {
     var source: String
     var mutated: String
 
-    static func find(_ key: String, common: MutationOptions) throws -> MutantLookup {
+    /// - Parameter command: `show` or `apply`, for the messages.
+    static func find(_ key: String, command: String, common: MutationOptions) throws -> MutantLookup {
         guard let separator = key.range(of: "::"), !key[..<separator.lowerBound].isEmpty else {
-            throw ValidationError("\(key) is not a stable key (`<file>::<declaration>::<operator>::<hash>`). Take the key from a report or from `\(ToolInfo.name) list --keys <file>`.")
+            throw ValidationError("\(RetryUnresolved.shown(key: key)) is not a stable key (`<file>::<declaration>::<operator>::<hash>`). Take the key from a report or from `\(ToolInfo.name) list --keys <file>`.")
         }
+        // The checks of the keys of --only and --retry-unresolved: a key built from a report or a comment must not make
+        // the command read a file outside the root, or `apply` write into one
+        if let problem = RetryUnresolved.keyProblem(key, command: command) { throw ValidationError(problem) }
         let relative = String(key[..<separator.lowerBound])
         let file = common.rootURL.appendingPathComponent(relative)
+        if let problem = RetryUnresolved.linkProblem(relative, under: common.rootURL) {
+            throw ValidationError("\(command): the key names the file \(relative), which is not read: \(problem)")
+        }
+        if let problem = RetryUnresolved.fileProblem(at: file) {
+            throw ValidationError("\(command): the key names the file \(relative), which is not read: \(problem)")
+        }
         let source: String
         do {
             source = try SourceText.read(file)
@@ -345,7 +355,7 @@ struct MutantLookup {
         OperatorDeclarationSources.apply(to: &options, root: common.rootURL, extraFiles: [file.path])
         let result = FileProcessor(options: options).process(source: source, file: relative, firstID: 0)
         guard let mutant = result.mutants.first(where: { $0.key == key }) else {
-            throw ValidationError("No mutant of the current \(relative) has the key \(key). Either the code that the key names changed since the report (a key changes with the code of its declaration), or the options differ from those of the run (operators turned on or off on the command line). Run again, or look the key up with `\(ToolInfo.name) list --keys \(relative)`.")
+            throw ValidationError("No mutant of the current \(relative) has the key \(RetryUnresolved.shown(key: key)). Either the code that the key names changed since the report (a key changes with the code of its declaration), or the options differ from those of the run (operators turned on or off on the command line). Run again, or look the key up with `\(ToolInfo.name) list --keys \(relative)`.")
         }
         guard let mutated = SingleMutation.apply(mutant, to: source) else {
             throw ValidationError("The mutant \(key) cannot be written into \(relative): its range does not hold the code it was made from. Please report this as a bug.")
@@ -374,7 +384,7 @@ struct Show: ParsableCommand {
     @OptionGroup var common: MutationOptions
 
     func run() throws {
-        let found = try MutantLookup.find(key, common: common)
+        let found = try MutantLookup.find(key, command: "show", common: common)
         print(found.diff, terminator: "")
     }
 }
@@ -401,7 +411,7 @@ struct Apply: ParsableCommand {
     @OptionGroup var common: MutationOptions
 
     func run() throws {
-        let found = try MutantLookup.find(key, common: common)
+        let found = try MutantLookup.find(key, command: "apply", common: common)
         let directory = found.file.deletingLastPathComponent().path
         let status: String
         do {
@@ -1257,6 +1267,14 @@ struct Run: ParsableCommand {
             }
         }
 
+        // --only: the file of every key is checked as the files of a report's keys are, before anything is read or
+        // written (the keys are typed, or built by a script or an agent from a report or a comment)
+        for key in only {
+            if let problem = RetryUnresolved.keyProblem(key, command: "--only") { throw ValidationError(problem) }
+        }
+        // The file of a key as the tool writes it: the mutants are made under that path, and their keys must match
+        let onlyKeys = only.map(RetryUnresolved.normalizedKey)
+
         var changed: [String: [ClosedRange<Int>]]?
         if let since {
             var map: [String: [ClosedRange<Int>]] = [:]
@@ -1286,10 +1304,18 @@ struct Run: ParsableCommand {
         /// --retry-unresolved: why a gap's file is not mutated now
         var retryExcluded: [String: String] = [:]
         if targetFiles.isEmpty, !only.isEmpty {
-            // The keys passed to --only start with the file path, so only those files are targeted (skipping analysis of all files)
-            let fromKeys = Set(only.compactMap { $0.components(separatedBy: "::").first })
-                .filter { FileManager.default.fileExists(atPath: rootURL.appendingPathComponent($0).path) }
-            targetFiles = fromKeys.sorted()
+            // The keys passed to --only start with the file path, so only those files are targeted (skipping analysis
+            // of all files), as the files of a report's gaps are: one spelling each, and not through a symbolic link
+            let fromKeys = RetryUnresolved.keyFiles(Set(onlyKeys.map(RetryUnresolved.file(ofKey:))), under: rootURL)
+            if let both = fromKeys.oneFile {
+                throw ValidationError("--only: the keys name one file as \(both.joined(separator: " and ")); give each file's keys with one spelling of its path")
+            }
+            for (file, why) in fromKeys.notMutated.sorted(by: { $0.key < $1.key }) {
+                let message = "--only: \(file) is not mutated (\(why)); its keys name no mutant in this run"
+                warn(message)
+                initialWarnings.append(RunWarning(kind: "onlyFileNotMutated", message: message, file: file))
+            }
+            targetFiles = fromKeys.mutated.sorted()
         }
         // --package with a subdirectory and no --root: the default targets are the files of that package only. The root
         // (and with it the keys, the accepted file, the config file and the work directory) stays the git top level
@@ -1305,25 +1331,13 @@ struct Run: ParsableCommand {
             // an earlier run of the whole project or of changed lines, which go by the patterns), and a --package
             // directory that it is outside of (it would not be built)
             // (A path that is not a file, a directory say, has no current match: it does not exist as a file)
-            var gapFiles = Set(retrySource.gaps.map(\.file)).filter { file in
-                var isDirectory: ObjCBool = false
-                return FileManager.default.fileExists(atPath: rootURL.appendingPathComponent(file).path, isDirectory: &isDirectory) && !isDirectory.boolValue
-            }
-            // Not a regular file (a pipe would block the run) or not UTF-8 text: not mutated, no current match
-            for file in gapFiles where !RetryUnresolved.passesThroughLink(file, under: rootURL) {
-                if let problem = RetryUnresolved.fileProblem(at: rootURL.appendingPathComponent(file)) { retryExcluded[file] = problem }
-            }
-            // A path of the report that goes through a symbolic link is not mutated: the work copy keeps the link, and
-            // the instrumented form would be written through it, possibly into the user's tree
-            for file in gapFiles where RetryUnresolved.passesThroughLink(file, under: rootURL) {
-                retryExcluded[file] = "its path goes through a symbolic link"
-            }
-            gapFiles = gapFiles.filter { retryExcluded[$0] == nil }
-            // Two spellings of one file (a volume that ignores case) would be instrumented twice into one file, and the
-            // second would remove the switches of the first
-            let spellings = Dictionary(grouping: gapFiles) { Paths.canonical(rootURL.appendingPathComponent($0)) }.values.filter { $0.count > 1 }
-            if let both = spellings.first {
-                throw ValidationError("--retry-unresolved \(retryUnresolved): the report names one file as \(both.sorted().joined(separator: " and ")); a report of one run names each file one way")
+            // Through a symbolic link, not a regular file (a pipe would block the run) or not UTF-8 text: not
+            // mutated, no current match (`RetryUnresolved.keyFiles`, as for --only)
+            let fromGaps = RetryUnresolved.keyFiles(Set(retrySource.gaps.map(\.file)), under: rootURL)
+            retryExcluded = fromGaps.notMutated
+            var gapFiles = fromGaps.mutated
+            if let both = fromGaps.oneFile {
+                throw ValidationError("--retry-unresolved \(retryUnresolved): the report names one file as \(both.joined(separator: " and ")); a report of one run names each file one way")
             }
             if let packageDirectory {
                 for file in gapFiles where !file.hasPrefix(packageDirectory + "/") {
@@ -1347,7 +1361,9 @@ struct Run: ParsableCommand {
             }
             targetFiles = gapFiles.sorted()
         }
-        if targetFiles.isEmpty, retrySource == nil {
+        // With --only the keys choose the files: none of them a file that is mutated leaves no file (and the run
+        // stops, as no key names a mutant), not the default selection, which would take a file left out above
+        if targetFiles.isEmpty, retrySource == nil, only.isEmpty {
             // Default targets: the Swift files tracked by git (plus untracked ones that are not ignored), minus tests, generated code and the like.
             // Excluded files are not silently dropped but listed in the report. Those excluded although they are in the diff produce a warning
             var selection: FileSelector.Selection
@@ -1490,7 +1506,7 @@ struct Run: ParsableCommand {
             workingDirectory: workingDirectory)
         xcode.runner = runner
         var config = RunConfiguration(
-            root: rootURL, files: targetFiles, changedLines: changed, onlyKeys: retrySource.map { $0.gaps.map(\.key) } ?? only, xcode: xcode,
+            root: rootURL, files: targetFiles, changedLines: changed, onlyKeys: retrySource.map { $0.gaps.map(\.key) } ?? onlyKeys, xcode: xcode,
             prepareCommand: prepare, workDirectory: workURL,
             timeoutFactor: timeoutFactor, timeoutConstant: timeoutConstant, maxRebuilds: maxRebuilds,
             keepResultBundles: keepResults,
