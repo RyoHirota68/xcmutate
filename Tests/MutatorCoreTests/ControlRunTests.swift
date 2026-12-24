@@ -359,13 +359,14 @@ struct ControlRunTests {
         var reach = TestReach()
         // Switch 0: reached by an XCTest suite; switch 1: by a Swift Testing suite with a display name, whose test the
         // log names by its display name too
-        reach.suites = [0: ["ObservableTakeTest"], 1: ["Pricing"], 2: ["Unknown"]]
+        reach.suites = [0: ["ObservableTakeTest"], 1: ["Pricing"], 2: ["Unknown"], 4: ["PriceTests"], 5: ["Free"]]
         reach.tests = [0: ["ObservableTakeTest/testTake_Complete_After", "ObservableTakeTest/testTake_Zero"], 1: ["Pricing/Adds tax"], 2: ["Unknown/a"]]
         let selector = ReachSelector(reach: reach, suites: [
             TestSuiteInfo(bundle: "T", name: "ObservableTakeTest", identifier: "ObservableTakeTest", testCount: 2, seconds: 1),
             TestSuiteInfo(bundle: "T", name: "ObservableThrottleTest", identifier: "ObservableThrottleTest", testCount: 1, seconds: 1),
             TestSuiteInfo(bundle: "T", name: "Pricing", identifier: "PriceTests", testCount: 1, seconds: 1),
-        ], totalTestCount: 4)
+            TestSuiteInfo(bundle: "T", name: "Free", identifier: "", testCount: 1, seconds: 1),
+        ], totalTestCount: 5)
         #expect(selector.failedOnlyOutsideReach(of: 0, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
         #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["ObservableTakeTest/testTake_Complete_After()"]))
         // A test of a suite of the reach that did not itself reach the switch is not outside either
@@ -382,6 +383,12 @@ struct ControlRunTests {
         #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["Module.ObservableThrottleTest/test_ThrottleTimeSpan()"]))
         #expect(!selector.failedOnlyOutsideReach(of: 2, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
         #expect(!selector.failedOnlyOutsideReach(of: 3, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
+        // The reach may name a suite by its identifier
+        #expect(selector.failedOnlyOutsideReach(of: 4, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
+        // A suite of the reach without an identifier cannot be told apart
+        #expect(!selector.failedOnlyOutsideReach(of: 5, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
+        // A failure that is not named Suite/test is not known to be outside
+        #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["ObservableThrottleTest"]))
     }
 
     /// A suite that passes in a run of all tests and fails when it is run by itself (it needs what

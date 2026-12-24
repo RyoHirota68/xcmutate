@@ -85,6 +85,12 @@ struct SimulatorRestoreTests {
         // Two items of text: not one
         let two = Self.fromAnApp + "Item 2: public.utf8-plain-text: Promised\n"
         #expect(Self.pasteboard(two, "x") != Self.text("x"))
+        // Compared with its text too: another text on the same items is another value
+        #expect(Self.pasteboard(two, "x") != Self.pasteboard(two, "y"))
+        // A type without the way it is held is still a type of the item
+        #expect(Self.pasteboard("Item 1: public.png\n", "") != Self.text(""))
+        // A line that is not an item, before the items, is passed over
+        #expect(Self.pasteboard("Pasteboard has 1 item\n" + Self.fromTheMac, "x") == Self.fromMac)
         // Empty, and an item with empty text (what writing back empty text gives): the same value, not from the Mac
         #expect(Self.pasteboard("Pasteboard is empty.\n", "") == Self.text(""))
         #expect(Self.pasteboard(Self.fromAnApp, "") == Self.text(""))

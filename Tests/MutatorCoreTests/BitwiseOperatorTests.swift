@@ -49,6 +49,7 @@ struct BitwiseOperatorTests {
         func f(_ a: UInt8, _ b: UInt8, _ c: UInt8) -> UInt8 { a | b | c }
         func g(_ a: UInt8, _ b: UInt8, _ c: UInt8) -> UInt8 { a | b & c }
         func h(_ a: UInt8, _ n: UInt8, _ c: UInt8) -> UInt8 { a << n | c }
+        func k(_ a: UInt8, _ b: UInt8, _ c: UInt8) -> UInt8 { a & b & c }
 
         """
         let result = generate(source, options: options)
@@ -56,6 +57,8 @@ struct BitwiseOperatorTests {
         #expect(expressions.contains("(a | b) & c"))
         #expect(expressions.contains("a & (b & c)"))
         #expect(expressions.contains("(a << n) & c"))
+        // `&` → `|` wraps its operands too, so that the replacement reads as the tree it is
+        #expect(expressions.contains("(a & b) | c"))
         expectValidInstrumentation(process(source, options: options))
     }
 
@@ -67,13 +70,35 @@ struct BitwiseOperatorTests {
         func f(_ flags: UInt8) -> UInt8 {
             register((Service & Logging).self)
             register((Swift.Codable & Sendable & Logging).self)
-            let types: [Any.Type] = [(any Service & Logging).self]
+            let types: [Any.Type] = [(any Service & Logging).self, (Service & any Logging).self]
             _ = types
             return flags & Self.mask
         }
 
         """
         #expect(changes(source) == ["bitwise & -> |"])
+    }
+
+    @Test func aCompositionNeedsATypeOnBothSidesOfAnAmpersand() {
+        // A capitalized value on one side only, or `|` between two: values, mutated. Members are types only when
+        // their own name and every base are capitalized.
+        let source = """
+        func f(_ a: UInt8, _ values: Values) -> UInt8 {
+            let x = a & Mask
+            let y = Mask & a
+            let z = Low | High
+            let p = Permissions.read & Permissions.write
+            let q = values.Low & values.High
+            let r = a & Mask & Other
+            let s = Mask & a & Other
+            return x | y
+        }
+
+        """
+        #expect(changes(source) == [
+            "bitwise & -> |", "bitwise & -> |", "bitwise | -> &", "bitwise & -> |", "bitwise & -> |",
+            "bitwise & -> |", "bitwise & -> |", "bitwise & -> |", "bitwise & -> |", "bitwise | -> &",
+        ])
     }
 
     @Test func doesNotShiftByZeroOrMutateConstants() {
@@ -89,6 +114,13 @@ struct BitwiseOperatorTests {
 
         """
         #expect(changes(source) == ["bitwise | -> &", "bitwise << -> >>"])
+        // Right shifts by zero, and zeros written in binary and octal, are left alone too; a literal shifted by a
+        // variable is not a constant
+        let more = """
+        func f(_ flags: Int, _ n: Int) -> Int { (flags >> 0) | (flags &>> 0) | (flags << 0b0) | (flags << 0o0) | (1 << n) }
+
+        """
+        #expect(changes(more) == ["bitwise | -> &", "bitwise | -> &", "bitwise | -> &", "bitwise | -> &", "bitwise << -> >>"])
     }
 
     @Test func compoundAssignmentsAreReplacedAsStatements() {

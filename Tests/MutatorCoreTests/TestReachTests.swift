@@ -194,6 +194,11 @@ struct TestReachTests {
         ambiguous.append(TestSuiteInfo(bundle: "OtherTests", name: "CartTests", identifier: "CartTests", testCount: 1))
         let other = ReachSelector(reach: reach, suites: ambiguous, totalTestCount: 6)
         #expect(other.selection(for: 1) == nil)
+        #expect(other.narrowing(for: 1) == .unknown)
+        // The same identifier in another bundle, under another name: the name still means one suite
+        var clash = suites
+        clash.append(TestSuiteInfo(bundle: "OtherTests", name: "Other prices", identifier: "PriceTests", testCount: 1))
+        #expect(ReachSelector(reach: reach, suites: clash, totalTestCount: 6).selection(for: 3, evenlyEvaluated: true)?.onlyTesting == ["AppTests/PriceTests"])
         #expect(ReachSelector(reach: twice, suites: ambiguous, totalTestCount: 6).selection(for: 3)?.onlyTesting == ["AppTests/PriceTests"])
         // An unreliable trace: nothing is narrowed.
         var unreliable = reach
@@ -228,6 +233,9 @@ struct TestReachTests {
         // A single suite: every mutant that it reaches is reached by every suite, even one that one test evaluated
         let cart = ReachSelector(reach: reach, suites: named.filter { $0.identifier == "CartTests" }, totalTestCount: 2)
         #expect(cart.hasOneSuite)
+        // Not when the suites do not add up to the tests, or the one suite has no identifier
+        #expect(!ReachSelector(reach: reach, suites: cart.suites, totalTestCount: 3).hasOneSuite)
+        #expect(!ReachSelector(reach: reach, suites: suites.filter { $0.identifier.isEmpty }, totalTestCount: 1).hasOneSuite)
         #expect(cart.narrowing(for: 1) == .allSuites)
         // Not attributed reliably: not known, and not a single suite either
         #expect(!ReachSelector(reach: reach, suites: named, totalTestCount: 5).hasOneSuite)

@@ -53,7 +53,12 @@ struct MacroTargetTests {
             try write("Packages/Kit/Package@swift-5.9.swift", ".macro(name: \"OldMacros\")")
             // A nested package with a target of the same name: its own manifest decides
             try write("Packages/Kit/Nested/Package.swift", ".target(name: \"KitMacros\")")
+            // Other Swift files and other files beside the manifest are not manifests
+            try write("Packages/Kit/Helpers.swift", ".macro(name: \"StrayMacros\")")
+            try write("Packages/Kit/Package@swift-6.0.swift.orig", ".macro(name: \"BackupMacros\")")
             let files = [
+                // A file outside any package does not end the search
+                "App/View.swift",
                 "Packages/Kit/Sources/KitMacros/Plugin.swift",
                 "Packages/Kit/Sources/KitMacros/Helpers/Names.swift",
                 "Packages/Kit/Sources/Kit/Kit.swift",
@@ -61,7 +66,8 @@ struct MacroTargetTests {
                 "Packages/Kit/Plugins/Other/Other.swift",
                 "Packages/Kit/Source/OldMacros/Old.swift",
                 "Packages/Kit/Nested/Sources/KitMacros/N.swift",
-                "App/View.swift",
+                "Packages/Kit/Sources/StrayMacros/S.swift",
+                "Packages/Kit/Sources/BackupMacros/B.swift",
             ]
             #expect(MacroTargets.locate(files: files, root: root) == [
                 "Packages/Kit/Sources/KitMacros/Plugin.swift": "KitMacros",
@@ -82,6 +88,10 @@ struct MacroTargetTests {
             // A package at the root
             try write("Package.swift", ".macro(name: \"RootMacros\")")
             #expect(MacroTargets.locate(files: ["Sources/RootMacros/M.swift", "Sources/Root/R.swift"], root: root) == ["Sources/RootMacros/M.swift": "RootMacros"])
+            // A target whose directory is the package's own, at the root, with a file among its sources
+            try write("Package.swift", ".macro(name: \"RootMacros\", path: \".\", sources: [\"Macros\", \"Names.swift\"])")
+            #expect(MacroTargets.locate(files: ["Macros/A.swift", "Names.swift", "NamesX.swift", "Other/B.swift"], root: root)
+                    == ["Macros/A.swift": "RootMacros", "Names.swift": "RootMacros"])
         }
     }
 
