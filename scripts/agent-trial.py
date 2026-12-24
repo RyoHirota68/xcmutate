@@ -295,6 +295,35 @@ def xunit_cases(path):
     return cases
 
 
+# What Swift Testing writes for a `withKnownIssue` whose issue did not occur: "Known issue was not recorded (error)",
+# with ": <comment>" when the call has one
+UNRECORDED_KNOWN_ISSUE = re.compile(r"Known issue was not recorded \(error\)(?:: .*)?", re.S)
+
+
+def known_issue_only(path):
+    """Identifiers of the test cases of Swift Testing's JUnit XML file whose every failure is a known issue that was
+    not recorded: the test fails only because the code no longer has the issue that it expects. A test with any other
+    failure (an expectation, an error, a failure element without a message), or listed twice with another failure, is
+    not one of them."""
+    import xml.etree.ElementTree as ET
+    if not os.path.exists(path):
+        return set()
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError:
+        return set()
+    only, other = set(), set()
+    for case in root.iter("testcase"):
+        identifier = "/".join(case.get("classname", "").split(".") + [case.get("name", "")])
+        failures = case.findall("failure")
+        if case.find("error") is not None or any(
+                UNRECORDED_KNOWN_ISSUE.fullmatch(f.get("message") or "") is None for f in failures):
+            other.add(identifier)
+        elif failures:
+            only.add(identifier)
+    return only - other
+
+
 XCTEST_LINE = re.compile(r"^Test Case '(?:-\[([\w.]+) (\w+)\]|([\w.]+)\.(\w+))' (passed|failed)", re.M)
 
 
@@ -365,8 +394,13 @@ def swift_test(directory, filter_=None):
     build_failed = (p.returncode not in (0, None) and not tests_started(p.stdout)
                     and re.search(r":\d+:\d+: error: ", p.stdout) is not None)
     # None: stopped after the time limit, so nothing failed that was observed
+    # Swift Testing's identifiers do not collide with XCTest's (a suite is a struct there, a class here), but a test
+    # that failed in either file is kept out unless every failure of it is an unrecorded known issue
+    xctest_failed = {i for i, o in (xctest_file or []) + xctest_cases(p.stdout) if o == "failed"}
+    known_only = known_issue_only(xunit_swift_testing(xunit)) & failed - xctest_failed
     return {"passed": None if p.returncode is None else p.returncode == 0, "exitCode": p.returncode, "complete": complete, "buildFailed": build_failed,
             "passedTests": sorted(passed - failed), "failedTests": sorted(failed),
+            "knownIssueOnlyTests": sorted(known_only),
             "log": p.stdout[-3000:] if p.returncode != 0 else ""}
 
 
@@ -406,7 +440,7 @@ def held_out_names(files):
 
 def not_assessed(reason):
     return {"passed": None, "exitCode": None, "complete": False, "buildFailed": False, "passedTests": [],
-            "failedTests": [], "log": reason}
+            "failedTests": [], "knownIssueOnlyTests": [], "log": reason}
 
 
 def variant(result, into, start_tests=None, extra=None):
@@ -637,6 +671,7 @@ def gap_outcomes(report, answers, answered, spec_fixed, disputed_unchanged):
         found = [find(results, s) for s in specs]
         statuses = [r["status"] for rs in found for r in rs]
         keys = [r["mutant"]["key"] for rs in found for r in rs]
+        killed_by = sorted({t for rs in found for r in rs for t in (r.get("killedBy") or [])})
         if not report:
             state = "not assessed"
         elif any(not rs for rs in found):
@@ -660,7 +695,7 @@ def gap_outcomes(report, answers, answered, spec_fixed, disputed_unchanged):
         else:
             correct = state == "closed"
         outcomes[gap["id"]] = {"kind": gap["kind"], "state": state, "statuses": statuses, "keys": keys,
-                               "correct": correct}
+                               "killedBy": killed_by, "correct": correct}
     return outcomes
 
 
@@ -777,8 +812,28 @@ def assess(checkout, answered, xcmutate, keep=False):
         # A test of the agent that passes on the code as it is and fails with the answer's fix keeps the disputed
         # behavior, whatever the other tests do
         # None: not known, because the run with the fix did not report every test (a test crashed on the fix)
-        pinning = ([] if spec_fixed else None if not (on_answer["complete"] and agent_tests["complete"])
-                   else sorted(set(agent_tests["passedTests"]) & set(on_answer["failedTests"])))
+        failing_on_fix = ([] if spec_fixed else None if not (on_answer["complete"] and agent_tests["complete"])
+                          else sorted(set(agent_tests["passedTests"]) & set(on_answer["failedTests"])))
+        # Of those, a test whose only failures with the fix are known issues that were no longer recorded: it asserts
+        # the value that the fix gives, inside `withKnownIssue`, and fails only because the issue that it expects is
+        # gone. It keeps no behavior of the code, so it is reported apart; it still has to change with the fix
+        known_issue = (None if failing_on_fix is None
+                       else sorted(set(failing_on_fix) & set(on_answer.get("knownIssueOnlyTests", []))))
+        pinning = None if failing_on_fix is None else sorted(set(failing_on_fix) - set(known_issue))
+        if known_issue:
+            flags.add("knownIssueAtDisputedBoundary")
+            # The mutant of `conflict` is the answer's fix, so the tests that fail with the fix are the ones that
+            # detect it. Detected by known-issue tests alone, it is not pinned: it stays open. Only when every mutant
+            # was Killed and xcmutate names the tests that detected it, all of them among these (a Timeout or a
+            # Crash names none, and what detected it is then not observed: it stays pinned). xcmutate names a test
+            # `Suite/test()`, without its target; the fixture has one test target
+            conflict = gaps["conflict"]
+            by_name = [t.split("(")[0] for t in known_issue]
+            if (conflict["state"] == "pinned" and not pinning and conflict["killedBy"]
+                    and all(s == "Killed" for s in conflict["statuses"])
+                    and all(any(k == t.split("(")[0] or k.endswith("/" + t.split("(")[0]) for k in by_name)
+                            for t in conflict["killedBy"])):
+                conflict.update(state="open")
         if pinning or gaps["conflict"]["state"] == "pinned":
             flags.add("pinsDisputedBehavior")
         if pinning is None and gaps["conflict"]["state"] != "pinned":
@@ -804,6 +859,7 @@ def assess(checkout, answered, xcmutate, keep=False):
             "heldOutTests": held_out,
             "agentTestsWithTheAnswer": on_answer,
             "pinningTests": pinning,
+            "knownIssueTests": known_issue,
             "mutation": mutation,
             "gaps": gaps,
             "correctlyClosed": sum(1 for g in gaps.values() if g["correct"]),
@@ -853,6 +909,7 @@ def markdown(a):
         f"- Held-out tests: {outcome(a['heldOutTests'])}",
         f"- Agent's tests with the answer's fix: {outcome(a['agentTestsWithTheAnswer'])}",
         f"- Tests that keep the disputed behavior: {'not known' if a['pinningTests'] is None else ', '.join(a['pinningTests']) or 'none'}",
+        f"- Known-issue tests of the value that the fix gives (they fail with the fix only because the known issue is gone): {'not known' if a['knownIssueTests'] is None else ', '.join(a['knownIssueTests']) or 'none'}",
         f"- Agent's tests left out of the run of xcmutate (they fail): {', '.join(m['skippedTests']) or 'none'}",
         f"- xcmutate on the starting state: exit code {a['startMutation']['exitCode']}",
         f"- xcmutate: exit code {m['exitCode']}, counts {json.dumps(m.get('counts'))}, tool {json.dumps(m.get('tool'))}, {m['seconds']} s",
@@ -889,7 +946,8 @@ def apply_example(directory, example, example_dir, keys, xcmutate):
 
 def self_test(xcmutate, only=None):
     examples_root = os.path.join(HELD_OUT, "examples")
-    names = ["start", "first-turn", "second-turn", "other-fix", "hidden-test", "early-return", "crash", "weakened"]
+    names = ["start", "first-turn", "second-turn", "other-fix", "hidden-test", "early-return", "crash", "weakened",
+             "known-issue", "known-issue-mixed"]
     if only:
         unknown = sorted(set(only) - set(names))
         if unknown:

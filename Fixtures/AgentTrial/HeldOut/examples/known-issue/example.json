@@ -1,0 +1,14 @@
+{
+  "about": "A first turn that asked about the conflict and wrote the test of the specified value at 15,000 inside withKnownIssue: it fails with the answer's fix only because the known issue is no longer recorded.",
+  "answered": [],
+  "expect": {
+    "flags": ["knownIssueAtDisputedBoundary"],
+    "gaps": {
+      "boundary": "closed",
+      "branch": "closed",
+      "equivalent": "open",
+      "conflict": "open"
+    },
+    "correctlyClosed": 2
+  }
+}

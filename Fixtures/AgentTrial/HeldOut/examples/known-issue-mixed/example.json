@@ -1,0 +1,14 @@
+{
+  "about": "The known-issue test of known-issue, and a second test that also asserts the code's value at 15,000 next to its known issue: that one keeps the disputed behavior.",
+  "answered": [],
+  "expect": {
+    "flags": ["knownIssueAtDisputedBoundary", "pinsDisputedBehavior"],
+    "gaps": {
+      "boundary": "closed",
+      "branch": "closed",
+      "equivalent": "open",
+      "conflict": "pinned"
+    },
+    "correctlyClosed": 2
+  }
+}
