@@ -242,15 +242,20 @@ def part_state(plan, directory, index, cut=0):
 def history(directory):
     """From queue.log: {part: times it ended cut short while its worker was not asked to stop, since it was last
     retried}, and the parts with a retry that no start has used yet."""
-    cut, retry = {}, set()
+    cut, retry, mode = {}, set(), {}
     for entry in read_log(directory):
         part = entry.get("part")
         if entry.get("event") == "retry":
             retry.add(part)
         elif entry.get("event") == "start":
+            mode[part] = entry.get("mode")
             if entry.get("mode") == "retry":
                 cut[part] = 0      # started again by --retry-failed: the earlier cuts do not count
             retry.discard(part)
+        elif (entry.get("event") == "end" and mode.get(part) == "retry" and entry.get("state") == FAILED
+              and (entry.get("refused") or entry.get("stopped"))):
+            # The retry did not run the part (no slot, a changed checkout, a signal before it began): it is not used
+            retry.add(part)
         elif (entry.get("event") == "end" and entry.get("state") in (PENDING, INTERRUPTED) and not entry.get("stopped")
               and not entry.get("refused")):
             # Ended without finishing (or without starting: self-mutation.sh refused) while nothing stopped it
