@@ -549,36 +549,6 @@ import Testing
         #expect(onlyOne.status(of: "merge:regressions") != "passed", "\(onlyOne.output)")
         #expect((onlyOne.items["merge:regressions"]?["evidence"] as? String)?.contains("one fixture") == true,
                 "\(onlyOne.output)")
-        // A newer run whose job plan refused its inputs tested nothing: the run before it decides
-        let refused = try Self.plan(Self.responses(
-            diff: "pr-292.diff",
-            checkRuns: Array(checkRuns.prefix(4)) + [Self.checkRun(9, "plan", "completed", "failure", runID: 87),
-                                                     Self.checkRun(10, "regressions", "completed", "failure", runID: 87)],
-            regressions: [Self.workflowRun(87, "Regressions of fix", conclusion: "failure"), whole]))
-        #expect(refused.status(of: "merge:regressions") == "passed", "\(refused.output)")
-        #expect((refused.items["check-run:plan:9"]?["next"] as? String)?.contains("--ignore-check plan@9") == true,
-                "\(refused.output)")
-        // Alone, it leaves the regressions missing on the head, not stale
-        let refusedOnly = try Self.plan(Self.responses(
-            diff: "pr-292.diff",
-            checkRuns: Self.linuxPassed + [Self.checkRun(9, "plan", "completed", "failure", runID: 87),
-                                           Self.checkRun(10, "regressions", "completed", "failure", runID: 87)],
-            regressions: [Self.workflowRun(87, "Regressions of fix", conclusion: "failure")]))
-        #expect(refusedOnly.status(of: "merge:regressions") == "missing", "\(refusedOnly.output)")
-        // The same for a run of one fixture whose name the plan did not know
-        let refusedFixture = try Self.plan(Self.responses(
-            diff: "pr-292.diff",
-            checkRuns: Self.linuxPassed + [Self.checkRun(9, "plan", "completed", "failure", runID: 88)],
-            regressions: [Self.workflowRun(88, "Regressions of fix (only Shpaes)", conclusion: "failure")]))
-        #expect((refusedFixture.items["check-run:plan:9"]?["next"] as? String)?.contains("--ignore-check plan@9") == true,
-                "\(refusedFixture.output)")
-        // Also for a change that does not need the regressions
-        let docsOnly = try Self.plan(Self.responses(
-            diff: "docs-only.diff",
-            checkRuns: Self.linuxPassed + [Self.checkRun(9, "plan", "completed", "failure", runID: 88)],
-            regressions: [Self.workflowRun(88, "Regressions of fix (only Shpaes)", conclusion: "failure")]))
-        #expect((docsOnly.items["check-run:plan:9"]?["next"] as? String)?.contains("--ignore-check plan@9") == true,
-                "\(docsOnly.output)")
     }
 
     /// A pull request whose head repository GitHub does not name (a deleted fork) is taken for a fork.

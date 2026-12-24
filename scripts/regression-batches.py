@@ -56,6 +56,9 @@ TIMEOUT_FACTOR = 2
 TIMEOUT_MARGIN = 20
 TIMEOUT_MAX = 360
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# The start of a line that says the plan refused an input of the dispatch (scripts/release-readiness.py reads it):
+# not for a problem of the tree, which a change fixes
+REFUSED = "refused input: "
 
 
 def fixtures(root=FIXTURES):
@@ -90,14 +93,14 @@ def plan(names, batches, minutes=None):
 def command_plan(args):
     names = fixtures(args.root)
     if args.batches < 1:
-        raise SystemExit("--batches must be 1 or more")
+        raise SystemExit(f"{REFUSED}--batches must be 1 or more")
     minutes = None
     if args.minutes:
         with open(args.minutes) as f:
             minutes = json.load(f)
     if args.only:
         if args.only not in names:
-            raise SystemExit(f"--only {args.only}: no such fixture in Fixtures/Regression ({', '.join(names)})")
+            raise SystemExit(f"{REFUSED}--only {args.only}: no such fixture in Fixtures/Regression ({', '.join(names)})")
         batches = plan([args.only], 1, minutes)
     else:
         batches = plan(names, args.batches, minutes)

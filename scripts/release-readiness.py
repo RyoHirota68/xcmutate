@@ -84,7 +84,7 @@ STATUSES = ("passed", "failed", "running", "incomplete", "stale", "missing")
 LOG_LINE = re.compile(r"^\S+Z (checking [0-9a-f]{40}\b.*|Xcode \d.*|Apple Swift version .*|Swift version .*"
                       r"|  (?:BASE|CHECKS): .*|run-checks: [A-Za-z0-9_-]+(?: \(log: .*\)|: .*)"
                       r"|[A-Za-z0-9][A-Za-z0-9._-]*: (?:passed|FAILED|MISSING|DUPLICATED|NOT IN THE PLAN).*"
-                      r"|all \d+ planned fixture\(s\) passed .*)$")
+                      r"|all \d+ planned fixture\(s\) passed .*|refused input: .*)$")
 # The lines of `scripts/regression-batches.py check` in the log of the job `regressions`, one per planned fixture
 # (a fixture's name as scripts/regression-batches.py allows it)
 FIXTURE_LINE = re.compile(r"^\S+Z ([A-Za-z0-9][A-Za-z0-9._-]*): passed(?:, [\d.]+ min)?$")
@@ -523,15 +523,24 @@ def regression_item(source, runs, listed, facts, candidate):
 
 
 def refused_regression_run(source, run):
-    """Whether a run of regressions.yml ended with its job plan failed, and no other job of it (the summing job
-    `regressions` aside) ran on a runner in any attempt: it tested nothing. A plan that failed in a later attempt of a
-    run whose earlier attempt ran fixtures does not hide what they showed."""
+    """Whether a run of regressions.yml ended with its job plan refusing an input of the dispatch (its line
+    "refused input: ..."), and no other job of it (the summing job `regressions` aside) ran on a runner in any
+    attempt: it tested nothing, and a rerun fails the same way. A plan that failed otherwise (out of time, a checkout,
+    a fixture's name that the tree got wrong) counts as a failure, and so does a run whose earlier attempt ran
+    fixtures."""
     if run["status"] != "completed" or run.get("conclusion") == "success":
         return False
-    if not any(j["name"] == REGRESSIONS_PLAN and job_state(j) == "failed" for j in jobs_of(source, run["id"])):
+    plans = [j for j in jobs_of(source, run["id"]) if j["name"] == REGRESSIONS_PLAN and job_state(j) == "failed"]
+    if not plans:
         return False
-    return not any(j["name"] not in (REGRESSIONS_PLAN, "regressions") and j.get("runner_name")
-                   for j in jobs_of(source, run["id"], every_attempt=True))
+    if any(j["name"] not in (REGRESSIONS_PLAN, "regressions") and j.get("runner_name")
+           for j in jobs_of(source, run["id"], every_attempt=True)):
+        return False
+    try:
+        log = log_of(source, plans[0]["id"])
+    except Failure:
+        return False
+    return any(re.match(r"^\S+Z refused input: ", l) for l in log.splitlines())
 
 
 def newest_ran(jobs):

@@ -171,6 +171,9 @@ import Testing
         // Nor does a newest run of all fixtures that its plan refused: the run of all before it decides
         let newestRefused = try Self.run(case: "batched-newest-refused")
         #expect(newestRefused.status == 0, "\(newestRefused.output)")
+        // A plan that failed without refusing an input (out of time, a checkout) is a failure
+        let planFailed = try Self.run(case: "batched-newest-plan-failed")
+        #expect(planFailed.notPassed == ["regressions": "failed"], "\(planFailed.output)")
         // A plan that failed only in a later attempt does not make the run one that tested nothing
         let refusedLater = try Self.run(case: "batched-newest-refused-after-a-failure")
         #expect(refusedLater.status("regressions") != "passed", "\(refusedLater.output)")
