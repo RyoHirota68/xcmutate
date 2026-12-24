@@ -17,6 +17,14 @@ both runs and its loss is shown. The accepted mutants that the pull request adds
 own, and a gate on whole files would fail a pull request for gaps that it did not touch.
 
 
+With the input test-only-impact-map (an impact map that the workflow supplies, written by a run of whole files on
+the base branch), an advisory comparison (without fail-on-lost, and without the input files) runs only the production
+files that the map says the changed suites reached, chosen once, before either run. Whenever the map cannot answer
+for the change (it cannot be read, it is of a dirty working tree or of a commit that is not an ancestor of the merge
+base, test-scope falls back, a test file is a helper, was removed or renamed, or no longer declares a suite that it
+declared at the merge base, or the selection is empty), both runs take the full scope instead. A narrowed comparison
+is labelled partial: a test can reach code that the map's run did not see it reach.
+
 In any other case, or when the comparison cannot be prepared, run.sh runs once as usual. A comparison that fails
 gives a warning and leaves the result of the run alone.
 
@@ -32,6 +40,7 @@ import json
 import os
 import re
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -39,7 +48,7 @@ RUN = Path(__file__).resolve().with_name("run.sh")
 PREFIX = "xcmutate: test-only-pull-requests:"
 # The inputs of the comparison itself, which the runs of run.sh must not see (run.sh refuses fail-on-lost without
 # test-only-pull-requests)
-COMPARISON_INPUTS = ("INPUT_TEST_ONLY_PULL_REQUESTS", "INPUT_FAIL_ON_LOST")
+COMPARISON_INPUTS = ("INPUT_TEST_ONLY_PULL_REQUESTS", "INPUT_FAIL_ON_LOST", "INPUT_TEST_ONLY_IMPACT_MAP")
 # The verdicts that count as detected (MutantStatus.isDetected)
 DETECTED = {"Killed", "Crash", "Timeout"}
 # The verdicts of a mutant that was observed not to be detected, or that is never run (accepted, does not compile):
@@ -103,14 +112,24 @@ def one_line(text):
     return " ".join(str(text).split())
 
 
-def record(path, status, reason="", lost=None):
-    """The outputs of the comparison, for comment.sh and result.sh (action.yml)."""
+def record(path, status, reason="", lost=None, scope=""):
+    """The outputs of the comparison, for comment.sh and result.sh (action.yml), and comparison-scope: full, files,
+    partial (narrowed by test-only-impact-map: status and lost cover only the files that ran), or empty without a
+    comparison."""
     if not path:
         return
     with open(path, "a") as stream:
         stream.write(f"comparison-status={status}\n")
         stream.write(f"comparison-lost={'' if lost is None else lost}\n")
         stream.write(f"comparison-reason={one_line(reason)}\n")
+        stream.write(f"comparison-scope={scope}\n")
+
+
+def scope_output(scope):
+    """The value of comparison-scope for a comparison with this scope."""
+    if scope.get("basis") == "files":
+        return "files"
+    return "partial" if scope.get("partial") else "full"
 
 
 def plain_run(env, why, status):
@@ -144,11 +163,33 @@ def keys(lines, rows):
         lines.append("")
 
 
-def summary(result):
+def scope_lines(scope):
+    """What the job summary and the comment say about the production files of the comparison."""
+    if not scope:
+        return []
+    basis, selected, total = scope["basis"], scope["selected"], scope.get("total")
+    if basis == "files":
+        lines = ["Production files: those of the input `files`."]
+    elif basis == "impact-map":
+        lines = [f"Production files: {selected} of {total}, chosen by the impact map of commit "
+                 f"`{scope['mapCommit'][:12]}` (`test-only-impact-map`)."]
+        if scope["partial"]:
+            lines[0] += (f" **Partial comparison**: the mutants of the other {total - selected} files were not run. "
+                         "A test can reach code that the map's run did not see it reach, so a detection added or lost "
+                         "there is not shown; leave out `test-only-impact-map` for the full comparison.")
+    else:
+        lines = [f"Production files: all {selected} that a run of whole files would mutate."]
+    lines += [f"- {one_line(note)}" for note in scope.get("notes", [])]
+    lines += [f"- The impact map was not used: {one_line(reason)}" for reason in scope.get("fallbackReasons", [])]
+    lines += [f"- {one_line(omission)}" for omission in scope.get("omissions", [])]
+    return lines + [""]
+
+
+def summary(result, scope=None):
     counts = result["counts"]
     lines = ["", "### Tests before and after this pull request", "",
              "The same production files, run with the tests of the base branch and with the tests of this pull "
-             "request (`xcmutate compare`).", ""]
+             "request (`xcmutate compare`).", ""] + scope_lines(scope)
     for key, label in (("added", "Detected now, not before"), ("lost", "Detected before, not now"),
                        ("undetected", "Undetected before and now")):
         rows = [entry for entry in result["entries"] if entry["outcome"] == key]
@@ -215,11 +256,8 @@ def plan_comparison(env):
     if not swift:
         return None, None, NOT_APPLICABLE, ("the pull request changes no Swift file (documents or accepted mutants "
                                             "alone)")
-    command = ["xcmutate", "test-scope", "--since", base, "--format", "json"]
-    if env.get("INPUT_PACKAGE"):
-        command += ["--package", env["INPUT_PACKAGE"]]
     try:
-        plan = json.loads(output(*command))["plan"]
+        plan = test_scope(env, base)
     except (subprocess.CalledProcessError, ValueError, KeyError) as error:
         return None, None, INCOMPLETE, f"xcmutate test-scope failed ({error})"
     if swift != {test["path"] for test in plan["testFiles"]}:
@@ -459,27 +497,202 @@ def append_to_reports(text, reports, env):
                 stream.write(text)
 
 
-def ignore_progress_files(reports):
-    """Keeps the progress files of the report directory out of `git status`, through .git/info/exclude.
+def test_scope(env, base, *extra):
+    command = ["xcmutate", "test-scope", "--since", base, "--format", "json", *extra]
+    if env.get("INPUT_PACKAGE"):
+        command += ["--package", env["INPUT_PACKAGE"]]
+    return json.loads(output(*command))["plan"]
 
-    The tool records whether the checkout has uncommitted changes after it opens its progress file, and compare
-    refuses a report of a checkout with uncommitted changes. The progress files stay in the report directory, so
-    that the artifact of a job that is cancelled or times out shows how far each run got.
+
+def map_problems(path, base, version):
+    """Why the impact map at path cannot narrow a comparison from the merge base base (empty: it can be tried)."""
+    try:
+        data = json.loads(Path(path).read_text())
+        commit = data["commit"]
+        if not isinstance(commit, str) or not commit:
+            raise ValueError("no commit")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return [f"the impact map {path} could not be read ({one_line(error)})"]
+    problems = []
+    if data.get("tool") != version:
+        problems.append(f"the map was written by xcmutate {data.get('tool')}, this run is {version}: another version "
+                        "may make other mutants")
+    if data.get("wholeFiles") is not True:
+        problems.append("the map does not say that its run mutated every line of its files (a run with since, --only, "
+                        "--max-mutants or --shard, or a map of an earlier version): it records what a suite reaches "
+                        "only through the lines that had mutants")
+    if data.get("wholeSuites") is not True or data.get("skippedTests") != 0:
+        problems.append("the map does not say that its run ran every test of its suites (a run with --only-testing of "
+                        "single tests, --skip-testing, a test plan or skipped tests, or a map of an earlier version)")
+    if not isinstance(data.get("generator"), list):
+        problems.append("the map does not say which settings made its mutants (a map of an earlier version)")
+    if data.get("dirty") is not False:
+        problems.append("the map was written from a working tree with uncommitted changes, so no commit says what it "
+                        "recorded")
+    if subprocess.run(["git", "merge-base", "--is-ancestor", commit, base], stdout=subprocess.DEVNULL,
+                      stderr=subprocess.DEVNULL).returncode != 0:
+        problems.append(f"the map's commit {commit[:12]} is not an ancestor of the merge base {base[:12]} (a commit of "
+                        "the pull request or of another branch, or one this clone does not have)")
+    return problems
+
+
+def outside_the_build(path):
+    """Files that neither the build nor a test reads: the companions of the tests (README.md, CHANGELOG.md, Markdown
+    under docs/ and changelog.d/, the accepted file), CI settings and the license. Markdown elsewhere, beside the
+    tests say, may be a resource that a test reads."""
+    return is_companion(path) or path.startswith(".github/") or path in ("LICENSE", "LICENSE.md", "LICENSE.txt")
+
+
+def changes_since_map(commit, base):
+    """Why the map may not describe the merge base: files besides documentation changed between the two. The map
+    recorded what the tests of its commit reached in the code of its commit; a change of production code, of a test
+    (which may hold helpers that other suites use), of a resource or of the project can change that."""
+    between = set(output("git", "diff", "--name-only", "-z", "--no-renames", commit, base).split("\0")) - {""}
+    changed = sorted(path for path in between if not outside_the_build(path))
+    if not changed:
+        return []
+    shown = ", ".join(changed[:3]) + (f" and {len(changed) - 3} more" if len(changed) > 3 else "")
+    return [f"files changed on the base branch after the map's commit ({shown}): the map recorded what the tests "
+            "reached before those changes"]
+
+
+def changed_test_problems(plan):
+    """What in the changed test files a selection from the map cannot answer for."""
+    problems = []
+    for file in plan.get("testFiles", []):
+        path = file.get("path")
+        if file.get("removed"):
+            problems.append(f"{path} was removed or renamed: the suites that it declared are not selected")
+        elif file.get("helper"):
+            problems.append(f"{path} declares no tests: any test of its target may use it")
+        shared = file.get("sharedDeclarations")
+        if shared is None or shared:
+            problems.append(f"{path} also declares what other files can use ({', '.join((shared or ['unknown'])[:3])}): "
+                            "its change can change tests that it does not declare")
+        for name in file.get("openTestClasses", []):
+            # A class that another file may inherit from, with its tests: any class declaration whose inheritance
+            # clause names it (a loose match, so that a doubt leads to every file)
+            found = subprocess.run(["git", "grep", "-lzF", name, "--", "*.swift"], capture_output=True, text=True)
+            pattern = re.compile(rf"\bclass\b[^:{{]*:[^{{]*\b{re.escape(name)}\b")
+            others = sorted(other for other in set(found.stdout.split("\0")) - {"", path}
+                            if pattern.search(Path(other).read_text(errors="replace")))
+            if found.returncode not in (0, 1) or others:
+                problems.append(f"{name} of {path} is a class without final that "
+                                + (f"{', '.join(others[:3])} may inherit from" if others else "git grep could not look for")
+                                + ": the tests of its subclasses are not selected")
+        if "removedTests" not in file or file["removedTests"] is None:
+            problems.append(f"what {path} declared at the merge base could not be read")
+        elif file["removedTests"] and not file.get("removed"):
+            problems.append(f"{path} no longer declares {', '.join(file['removedTests'])}, which it declared at the "
+                            "merge base: what those tests detected may lie outside the map's selection")
+    return problems
+
+
+def selection_problems(env):
+    """Why the runs may choose their tests from the files they mutate (select-tests: auto or impact), so that narrowed
+    runs would not run the tests of the map's run (none and reach run the same tests either way). The input, the
+    arguments, a profile and the config files are read loosely: a doubt leads to every file."""
+    found = []
+    if env.get("INPUT_SELECT_TESTS") in ("auto", "impact"):
+        found.append(f"select-tests: {env['INPUT_SELECT_TESTS']}")
+    args = env.get("INPUT_ARGS", "")
+    if re.search(r"--select-tests[\s=]+(?!none\b|reach\b)", args) or "--profile" in args or "--config" in args:
+        found.append("the input args choose the tests or the settings")
+    if env.get("INPUT_PROFILE"):
+        found.append(f"the profile {env['INPUT_PROFILE']}")
+    listed = subprocess.run(["git", "ls-files", "-z", "--", "*xcmutate.yml", "*xcmutate.yaml", "*xcmutate.config.json"],
+                            capture_output=True, text=True)
+    for path in filter(None, listed.stdout.split("\0")):
+        text = Path(path).read_text(errors="replace") if Path(path).is_file() else ""
+        if re.search(r"select[-_]?tests\W+(?!none\b|reach\b)\w", text, re.IGNORECASE):
+            found.append(f"{path} sets the selection of tests")
+    if found:
+        return [f"{', '.join(found)}: a selection that chooses the tests from the mutated files (auto, impact) would "
+                "not run the tests of the map's run in narrowed runs"]
+    return []
+
+
+def choose_scope(env, base, plan, impact_map):
+    """The production files of both runs, chosen once before either run, and what the summary says about them.
+
+    The input files win. Without it, the full scope of test-scope (every file that a run of whole files would mutate),
+    unless an impact map is given for an advisory comparison and can answer for every changed test: then the files
+    that the map's run saw the changed suites reach. Any doubt keeps the full scope."""
+    full = sorted(plan["files"])
+    if env.get("INPUT_FILES"):
+        notes = ["the input files take precedence over test-only-impact-map"] if impact_map else []
+        return None, {"basis": "files", "selected": None, "total": None, "partial": False, "notes": notes}
+    scope = {"basis": "full", "selected": len(full), "total": len(full), "partial": False, "notes": []}
+    if not impact_map:
+        return full, scope
+    scope["map"] = str(impact_map)
+    if env.get("INPUT_FAIL_ON_LOST") == "true":
+        scope["notes"].append("test-only-impact-map was not used: fail-on-lost needs the full scope, since a map of an "
+                              "earlier run cannot show that no detection was lost outside its selection (give the "
+                              "input files to choose the files of the gate)")
+        return full, scope
+    try:
+        version = output("xcmutate", "--version").strip()
+    except (subprocess.CalledProcessError, OSError):
+        version = None
+    problems = map_problems(impact_map, base, version)
+    problems += selection_problems(env)
+    if not problems:
+        problems += changes_since_map(json.loads(Path(impact_map).read_text())["commit"], base)
+    narrowed = None
+    if not problems:
+        try:
+            narrowed = test_scope(env, base, "--impact-map", str(impact_map))
+        except (subprocess.CalledProcessError, ValueError, KeyError) as error:
+            problems.append(f"xcmutate test-scope with the map failed ({one_line(error)})")
+    if narrowed is not None:
+        if narrowed.get("basis") != "map":
+            problems += narrowed.get("fallbackReasons") or ["test-scope did not choose from the map"]
+        problems += changed_test_problems(narrowed)
+        files = sorted(narrowed.get("files") or [])
+        if not files:
+            problems.append("the map selected no production file")
+        elif not set(files) <= set(full):
+            problems.append("the map selected files outside the full scope: " + ", ".join(sorted(set(files) - set(full))))
+    if problems:
+        scope["fallbackReasons"] = problems
+        return full, scope
+    data = json.loads(Path(impact_map).read_text())
+    scope.update(basis="impact-map", selected=len(files), partial=len(files) < len(full), mapCommit=data["commit"],
+                 mapGenerator=data["generator"], mapTests=[data.get("testCount"), data.get("skippedTests")],
+                 omissions=narrowed.get("omissions", []), addedFiles=narrowed.get("addedFiles", {}), files=files)
+    return files, scope
+
+
+def exclude_from_status(path, name, comment):
+    """Keeps path/name (name may be a pattern) out of `git status`, through .git/info/exclude, when path lies in the
+    checkout.
+
+    The tool records whether the checkout has uncommitted changes when a run starts, and compare refuses a report of
+    a checkout with uncommitted changes: a file that the comparison puts into the checkout must not count as one.
     """
     try:
         top = Path(output("git", "rev-parse", "--show-toplevel").strip()).resolve()
-        relative = reports.relative_to(top).as_posix()
+        relative = Path(path).resolve().relative_to(top).as_posix()
     except (subprocess.CalledProcessError, OSError, ValueError):
-        return   # the report directory is outside the checkout
+        return   # outside the checkout
+    # The characters that a pattern of .gitignore reads as its own, taken literally
+    relative = re.sub(r"([*?\[\\!#])", r"\\\1", relative)
+    pattern = "/" + "/".join(part for part in (relative if relative != "." else "", name) if part)
     exclude = Path(output("git", "rev-parse", "--git-path", "info/exclude").strip())
-    pattern = f"/{relative}/progress*.jsonl"
     if pattern not in (exclude.read_text().splitlines() if exclude.is_file() else []):
         exclude.parent.mkdir(parents=True, exist_ok=True)
         with open(exclude, "a") as stream:
-            stream.write(f"\n# xcmutate action: the progress files of test-only-pull-requests\n{pattern}\n")
+            stream.write(f"\n# xcmutate action: {comment}\n{pattern}\n")
 
 
-def compare_and_report(old, new, reports, env):
+def ignore_progress_files(reports):
+    """Keeps the progress files of the report directory out of `git status`. They stay in the report directory, so
+    that the artifact of a job that is cancelled or times out shows how far each run got."""
+    exclude_from_status(reports, "progress*.jsonl", "the progress files of test-only-pull-requests")
+
+
+def compare_and_report(old, new, reports, env, scope=None):
     """compare of the two reports, added to the Markdown report, the comment and the job summary; its result."""
     (reports / "before.json").write_bytes(old.read_bytes())
     data = output("xcmutate", "compare", str(old), str(new), "--root", os.getcwd(), "--format", "json")
@@ -490,12 +703,30 @@ def compare_and_report(old, new, reports, env):
     print(f"{PREFIX} compare: {result['counts']}")
     for reason in sorted({entry.get("reason") for entry in result["entries"] if entry.get("reason")}):
         print(f"{PREFIX} no conclusion: {one_line(reason)[:300]}")
-    text = summary(result)
-    for file in (reports / "comment.md", reports / "mutation.md", env.get("GITHUB_STEP_SUMMARY")):
-        if file and Path(file).is_file():
-            with open(file, "a") as stream:
-                stream.write(text)
+    append_to_reports(summary(result, scope), reports, env)
     return result
+
+
+def map_mismatch(scope, before, after):
+    """Why a narrowed comparison is not one: its runs made their mutants with other settings than the map's run, or
+    the run of the merge base (the map's code) ran other tests than the map's run, so the selected suites may reach
+    mutants in files that the map does not list for them. None when both agree."""
+    try:
+        generator = json.loads(Path(after).read_text()).get("generator")
+        baseline = json.loads(Path(before).read_text()).get("baseline") or {}
+    except (OSError, ValueError) as error:
+        return f"the reports of the runs cannot be read ({one_line(error)})"
+    tests = [baseline.get("testCount"), baseline.get("skippedTests")]
+    if None in scope.get("mapTests", [None]) or tests != scope["mapTests"]:
+        return (f"the run with the tests before the change ran {tests[0]} tests ({tests[1]} skipped), the run of the "
+                f"impact map {scope['mapTests'][0]} ({scope['mapTests'][1]} skipped): the map does not describe the "
+                "tests that ran (another test plan or filter, or tests skipped on one machine and not on another)")
+    if generator != scope.get("mapGenerator"):
+        return ("the runs made their mutants with other settings than the run of the impact map (" +
+                "; ".join(sorted(set(map(str, generator or [])) ^ set(map(str, scope.get("mapGenerator") or [])))) +
+                "), so the files that the map selected may leave out mutants that the changed suites reach; run "
+                "without test-only-impact-map, or make the map with the settings of these runs")
+    return None
 
 
 def exit_code(outputs):
@@ -510,17 +741,33 @@ def exit_code(outputs):
 
 def main():
     env = dict(os.environ)
+    # The map, by its path from the checkout, before anything switches directories
+    impact_map = (env.get("INPUT_TEST_ONLY_IMPACT_MAP") or "").strip()
+    impact_map = Path(impact_map).expanduser().absolute() if impact_map else None
+    fail_on_lost = env.get("INPUT_FAIL_ON_LOST")
+    if impact_map:
+        # A map that the workflow put into the checkout is not a change of the pull request, for the comparison's
+        # runs or for the usual run (run.sh does the same before it starts this script)
+        try:
+            exclude_from_status(impact_map.parent, impact_map.name, "the map of test-only-impact-map")
+        except Exception as error:
+            print(f"::warning::{PREFIX} the impact map could not be kept out of git status ({error!r}); a run may be "
+                  "recorded as one of uncommitted changes.")
     for name in COMPARISON_INPUTS:
         env.pop(name, None)
     env.pop("XCMUTATE_COMPARISON_ACCEPTED", None)
     reports = Path(env.get("INPUT_REPORT_DIRECTORY") or "mutation-report").resolve()
-    # The progress of a run before from an earlier comparison (run.sh removes the other reports of earlier runs)
+    # The progress of a run before, and the scope, from an earlier comparison (run.sh removes the other reports of
+    # earlier runs)
     (reports / "progress-before.jsonl").unlink(missing_ok=True)
+    (reports / "comparison-scope.json").unlink(missing_ok=True)
     try:
         base, plan, status, why = plan_comparison(env)
     except Exception as error:   # anything unexpected: the usual run, which records its exit code
         base, plan, status, why = None, None, INCOMPLETE, f"the comparison could not be prepared ({error!r})"
     if why:
+        if impact_map:
+            print(f"{PREFIX} test-only-impact-map is not used: there is no comparison.")
         plain_run(env, why, status)
     if plan["companions"]:
         print(f"{PREFIX} companions of the tests, allowed: {', '.join(plan['companions'])}", flush=True)
@@ -536,6 +783,12 @@ def main():
         env["XCMUTATE_COMPARISON_ACCEPTED"] = accepted
         env["INPUT_ARGS"] = without_argument(env.get("INPUT_ARGS", ""), "--accepted")
     print(f"{PREFIX} accepted mutants in both runs: {policy.replace('`', '')}", flush=True)
+    try:
+        files, scope = choose_scope(dict(env, INPUT_FAIL_ON_LOST=fail_on_lost or ""), base, plan, impact_map)
+    except Exception as error:   # the full scope, as without a map
+        files, scope = sorted(plan["files"]), {"basis": "full", "selected": len(plan["files"]),
+                                               "total": len(plan["files"]), "partial": False, "notes": [],
+                                               "fallbackReasons": [f"the map could not be used ({error!r})"]}
 
     reports.mkdir(parents=True, exist_ok=True)
     try:
@@ -547,8 +800,14 @@ def main():
     # since the pull request has no mutated line of its own and the second run would judge the files as a whole
     env.update(INPUT_SINCE="none", INPUT_FAIL_UNDER="", INPUT_FAIL_ON_SURVIVED="false", INPUT_BASELINE_REPORT="",
                INPUT_STOP_WHEN_GATE_DECIDED="false")
-    if not env.get("INPUT_FILES"):
-        env["INPUT_FILES"] = "\n".join(plan["files"]) + "\n"   # one per line, so that a path may hold spaces
+    if files is not None:
+        env["INPUT_FILES"] = "\n".join(files) + "\n"   # one per line, so that a path may hold spaces
+    for line in scope_lines(scope):
+        if line:
+            print(f"{PREFIX} {line.removeprefix('- ')}")
+    if scope.get("fallbackReasons"):
+        print(f"::notice::{PREFIX} the impact map was not used, the comparison takes every file: "
+              + one_line("; ".join(scope["fallbackReasons"]))[:900])
     print(f"{PREFIX} the pull request changes only tests; the production files are run twice, with the tests "
           "before and after it, without the gates.", flush=True)
 
@@ -592,6 +851,9 @@ def main():
                 if code_after is None:   # run.sh ended before it recorded one
                     stream.write(f"exit-code={status or 2}\n")
 
+        # The scope in the artifact, written after the runs: a file of the checkout's report directory that exists
+        # when a run starts would count as an uncommitted change
+        (reports / "comparison-scope.json").write_text(json.dumps(scope, indent=2, sort_keys=True) + "\n")
         old, new = tmp / "reports" / "mutation.json", reports / "mutation.json"
         result = None
         if code_after not in COMPLETE_RUN:
@@ -601,10 +863,20 @@ def main():
         elif not old.is_file():
             problem = problem or "the run with the tests before the change wrote no report"
         else:
-            try:
-                result = compare_and_report(old, new, reports, env)
-            except Exception as error:
-                problem = problem or f"the comparison failed ({error!r})"
+            # A narrowed comparison whose runs made other mutants than the map's run is not shown: the map's files
+            # may leave out what the changed suites reach
+            mismatch = map_mismatch(scope, old, new) if scope.get("partial") else None
+            if mismatch:
+                problem = problem or mismatch
+                # The comment and the summary say what ran and why the comparison is not shown
+                text = "\n".join(["", "### Tests before and after this pull request", ""] + scope_lines(scope)
+                                 + [f"No comparison is shown: {one_line(mismatch)}.", ""]) + "\n"
+                append_to_reports(text, reports, env)
+            else:
+                try:
+                    result = compare_and_report(old, new, reports, env, scope)
+                except Exception as error:
+                    problem = problem or f"the comparison failed ({error!r})"
         # Which accepted mutants the run used, also without a comparison: the report of the pull request's run
         # judged with them
         if new.is_file():
@@ -621,11 +893,12 @@ def main():
         if problem:
             print(f"::warning::{PREFIX} the comparison is incomplete: {problem}. The result of the run stands.")
             lost = state(result)[1] if result else None
-            record(outputs, INCOMPLETE, problem, lost)
+            record(outputs, INCOMPLETE, problem, lost, scope_output(scope))
         else:
             verdict, lost, why = state(result)
-            print(f"{PREFIX} comparison: {verdict}" + (f" ({why})" if why else "") + f"; lost: {lost}")
-            record(outputs, verdict, why, lost)
+            print(f"{PREFIX} comparison: {verdict}" + (f" ({why})" if why else "") + f"; lost: {lost}"
+                  + ("; partial: only the files that the impact map selected ran" if scope.get("partial") else ""))
+            record(outputs, verdict, why, lost, scope_output(scope))
     return status
 
 

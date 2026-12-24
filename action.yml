@@ -57,6 +57,14 @@ inputs:
       comment. Two runs instead of one; needs python3 and
       actions/checkout with fetch-depth: 0. Empty: the usual run.
     default: ""
+  test-only-impact-map:
+    description: >-
+      Experimental. With test-only-pull-requests: compare and without fail-on-lost and files: the path of an impact
+      map (run --write-impact-map) that the workflow supplies, written by a run of whole files at the merge base
+      (or at a commit that differs from it only in documents such as README.md and docs/) with the same version of the tool. Both runs of the comparison then take only the production files that the map says the changed
+      suites reached, and the comparison is labelled partial. When the map cannot answer for the change, both runs
+      take every file, and the summary says why. The action does not fetch or build the map. Empty: every file.
+    default: ""
   fail-on-lost:
     description: >-
       Needs test-only-pull-requests: compare. true: fail the job when the tests of a pull request of tests only no
@@ -167,6 +175,12 @@ outputs:
   comparison-lost:
     description: "With test-only-pull-requests: compare, the number of mutants detected before the pull request and not now (empty when unknown)."
     value: ${{ steps.run.outputs.comparison-lost }}
+  comparison-scope:
+    description: >-
+      With test-only-pull-requests: compare, the production files of a comparison that ran: full (every file that a
+      run of whole files would mutate), files (the input files) or partial (the files that test-only-impact-map
+      selected; comparison-status and comparison-lost then cover only those). Empty when no comparison ran.
+    value: ${{ steps.run.outputs.comparison-scope }}
 
 runs:
   using: composite
@@ -228,6 +242,7 @@ runs:
         DESTINATION_MODE: ${{ steps.inputs.outputs.destination-mode }}
         INPUT_TEST_ONLY_PULL_REQUESTS: ${{ inputs.test-only-pull-requests }}
         INPUT_FAIL_ON_LOST: ${{ inputs.fail-on-lost }}
+        INPUT_TEST_ONLY_IMPACT_MAP: ${{ inputs.test-only-impact-map }}
         INPUT_SINCE: ${{ inputs.since }}
         INPUT_FILES: ${{ inputs.files }}
         INPUT_SELECT_TESTS: ${{ inputs.select-tests }}

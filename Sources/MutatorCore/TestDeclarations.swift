@@ -37,6 +37,12 @@ public struct TestDeclarations: Sendable, Equatable {
     /// Types that hold tests in this file: marked `@Suite`, or holding a `@Test` function or a method named `test…`
     /// in a class or an extension.
     public var testTypes: Set<String> = []
+    /// Declarations at file level that other files can use besides the test types and their extensions: functions,
+    /// variables, other types and extensions of other types that are not `private` or `fileprivate` ("func make",
+    /// "extension Cart"). A change of such a file can change what tests elsewhere do.
+    public var sharedDeclarations: [String] = []
+    /// Test types declared as classes without `final`: other files may subclass them and inherit their tests.
+    public var openTestClasses: Set<String> = []
 
     public static func scan(source: String) -> TestDeclarations {
         final class Visitor: SyntaxVisitor {
@@ -94,9 +100,95 @@ public struct TestDeclarations: Sendable, Equatable {
                 return .visitChildren
             }
         }
+        let tree = Parser.parse(source: source)
         let visitor = Visitor(viewMode: .sourceAccurate)
-        visitor.walk(Parser.parse(source: source))
-        return visitor.result
+        visitor.walk(tree)
+        var result = visitor.result
+        // What the file offers other files, once the test types are known
+        // `private(set)` hides only the setter: other files can still read the value
+        func hidden(_ modifiers: DeclModifierListSyntax) -> Bool {
+            modifiers.contains { ["private", "fileprivate"].contains($0.name.text) && $0.detail == nil }
+        }
+        let declaredHere = Set(tree.statements.compactMap { item -> String? in
+            guard let decl = item.item.as(DeclSyntax.self) else { return nil }
+            return decl.as(ClassDeclSyntax.self)?.name.text ?? decl.as(StructDeclSyntax.self)?.name.text
+                ?? decl.as(EnumDeclSyntax.self)?.name.text ?? decl.as(ActorDeclSyntax.self)?.name.text
+        })
+        /// The members of a test type that other files can use: static and class members, methods that are not
+        /// tests, and nested types, unless private. Stored instance properties, initializers and overrides (setUp)
+        /// are the suite's own state, which other files would reach only through an instance of the suite.
+        func sharedMembers(of type: String, _ members: MemberBlockItemListSyntax, isClass: Bool) {
+            for member in members {
+                let decl = member.decl
+                if let function = decl.as(FunctionDeclSyntax.self) {
+                    let names = function.attributes.compactMap { element -> String? in
+                        guard case let .attribute(attribute) = element else { return nil }
+                        return attribute.attributeName.trimmedDescription
+                    }
+                    let modifiers = function.modifiers.map(\.name.text)
+                    // XCTest runs instance methods named test… without parameters, of classes only
+                    let isTest = names.contains { $0 == "Test" || $0 == "Testing.Test" }
+                        || (isClass && function.name.text.hasPrefix("test") && function.signature.parameterClause.parameters.isEmpty
+                            && !modifiers.contains("static") && !modifiers.contains("class"))
+                    if isTest || hidden(function.modifiers) || modifiers.contains("override") { continue }
+                    result.sharedDeclarations.append("\(type).\(function.name.text)")
+                } else if let variable = decl.as(VariableDeclSyntax.self) {
+                    let modifiers = variable.modifiers.map(\.name.text)
+                    let computed = variable.bindings.contains { $0.accessorBlock != nil }
+                    guard !hidden(variable.modifiers), !modifiers.contains("override"),
+                          modifiers.contains("static") || modifiers.contains("class") || computed else { continue }
+                    result.sharedDeclarations.append("\(type)." + variable.bindings.map { $0.pattern.trimmedDescription }.joined(separator: ", "))
+                } else if decl.is(InitializerDeclSyntax.self) || decl.is(DeinitializerDeclSyntax.self) {
+                    continue
+                } else if let nested = decl.asProtocol(NamedDeclSyntax.self), !(decl.asProtocol(WithModifiersSyntax.self).map { hidden($0.modifiers) } ?? false) {
+                    result.sharedDeclarations.append("\(type).\(nested.name.text)")
+                } else if !decl.is(PoundSourceLocationSyntax.self), !(decl.asProtocol(WithModifiersSyntax.self).map { hidden($0.modifiers) } ?? false) {
+                    result.sharedDeclarations.append("\(type): " + (decl.trimmedDescription.split(separator: "\n").first.map { String($0.prefix(60)) } ?? "a member"))
+                }
+            }
+        }
+        for item in tree.statements {
+            guard let decl = item.item.as(DeclSyntax.self) else { continue }
+            if decl.is(ImportDeclSyntax.self) { continue }
+            if let node = decl.as(ClassDeclSyntax.self) {
+                if result.testTypes.contains(node.name.text) {
+                    if !node.modifiers.contains(where: { $0.name.text == "final" }) { result.openTestClasses.insert(node.name.text) }
+                    sharedMembers(of: node.name.text, node.memberBlock.members, isClass: true)
+                } else if !hidden(node.modifiers) { result.sharedDeclarations.append("class \(node.name.text)") }
+            } else if let node = decl.as(StructDeclSyntax.self) {
+                if result.testTypes.contains(node.name.text) { sharedMembers(of: node.name.text, node.memberBlock.members, isClass: false) }
+                else if !hidden(node.modifiers) { result.sharedDeclarations.append("struct \(node.name.text)") }
+            } else if let node = decl.as(EnumDeclSyntax.self) {
+                if result.testTypes.contains(node.name.text) { sharedMembers(of: node.name.text, node.memberBlock.members, isClass: false) }
+                else if !hidden(node.modifiers) { result.sharedDeclarations.append("enum \(node.name.text)") }
+            } else if let node = decl.as(ActorDeclSyntax.self) {
+                if result.testTypes.contains(node.name.text) { sharedMembers(of: node.name.text, node.memberBlock.members, isClass: false) }
+                else if !hidden(node.modifiers) { result.sharedDeclarations.append("actor \(node.name.text)") }
+            } else if let node = decl.as(ExtensionDeclSyntax.self) {
+                let name = node.extendedType.trimmedDescription.split(separator: ".").last.map(String.init) ?? ""
+                if !result.testTypes.contains(name) || !declaredHere.contains(name) {
+                    // An extension of another type, or of a test type declared in another file (whose subclasses,
+                    // elsewhere, inherit the tests it adds)
+                    if !hidden(node.modifiers) { result.sharedDeclarations.append("extension \(name)") }
+                } else {
+                    // An extension of a class declared in this file
+                    let isClass = tree.statements.contains { $0.item.as(ClassDeclSyntax.self)?.name.text == name }
+                    sharedMembers(of: name, node.memberBlock.members, isClass: isClass)
+                }
+            } else if let node = decl.as(FunctionDeclSyntax.self) {
+                let isTest = node.attributes.contains { element in
+                    guard case let .attribute(attribute) = element else { return false }
+                    return ["Test", "Testing.Test"].contains(attribute.attributeName.trimmedDescription)
+                }
+                if !isTest, !hidden(node.modifiers) { result.sharedDeclarations.append("func \(node.name.text)") }
+            } else if let node = decl.as(VariableDeclSyntax.self) {
+                if !hidden(node.modifiers) { result.sharedDeclarations.append("var " + node.bindings.map { $0.pattern.trimmedDescription }.joined(separator: ", ")) }
+            } else if !(decl.is(PoundSourceLocationSyntax.self)) {
+                // Type aliases, protocols, operators, macros, #if blocks: whatever they are, other files may use them
+                result.sharedDeclarations.append(decl.trimmedDescription.split(separator: "\n").first.map { String($0.prefix(60)) } ?? "a declaration")
+            }
+        }
+        return result
     }
 
     /// The tokens that start on the given lines, joined by a space: the text of a declaration without comments,

@@ -106,7 +106,7 @@ struct TestScopeCommand: ParsableCommand {
                 if let packagePrefix, !path.hasPrefix(packagePrefix) { continue }
                 if TestScope.isTestPath(path) {
                     let source = try? String(contentsOf: rootURL.appendingPathComponent(path), encoding: .utf8)
-                    changedTests.append(TestScope.testFile(path: path, source: source, target: testTarget))
+                    changedTests.append(TestScope.testFile(path: path, source: source, target: testTarget, atBase: Self.version(of: path, at: found, in: top)))
                 } else {
                     changedProduction.append(path)
                 }
@@ -128,6 +128,9 @@ struct TestScopeCommand: ParsableCommand {
                     map = decoded
                     changedSinceMap = try changed(since: decoded.commit).filter { $0.hasSuffix(".swift") && !TestScope.isTestPath($0) }
                     if decoded.dirty { mapNotes.append("the map was written from a working tree with uncommitted changes") }
+                    if decoded.wholeFiles == false {
+                        mapNotes.append("the map's run did not mutate whole files (--since, --only, --max-mutants or --shard): it records a suite's reach only through the lines that had mutants")
+                    }
                 }
             } else {
                 mapProblem = "the impact map \(url.path) could not be read"
@@ -145,6 +148,17 @@ struct TestScopeCommand: ParsableCommand {
         case .text:
             print(Self.text(plan, base: base, since: since, package: package, rootURL: rootURL, cwd: cwd))
         }
+    }
+
+    /// A file's contents at a commit: absent when git says that the commit has no such file, unknown when it cannot
+    /// be read (then the caller cannot tell what the file declared there).
+    static func version(of path: String, at commit: String, in top: String) -> TestScope.BaseVersion {
+        let object = "\(commit):\(path)"
+        if let source = try? GitDiff.git(["show", object], cwd: top) { return .source(source) }
+        // The commit exists and its tree lists no such path: the file was added since
+        guard (try? GitDiff.git(["rev-parse", "--verify", "--quiet", commit + "^{commit}"], cwd: top)) != nil,
+              (try? GitDiff.git(["ls-tree", "--name-only", commit, "--", path], cwd: top))?.isEmpty == true else { return .unknown }
+        return .absent
     }
 
     struct Output: Encodable {
@@ -178,6 +192,7 @@ struct TestScopeCommand: ParsableCommand {
                     what = (file.suites.map { "suite \($0)" } + file.topLevelTests.map { "@Test \($0)()" }).joined(separator: ", ")
                 }
                 lines.append("  \(file.path) [\(file.target ?? "target unknown")]: \(what)")
+                if let gone = file.removedTests, !gone.isEmpty { lines.append("    declared at the merge base and not now: \(gone.joined(separator: ", "))") }
             }
         }
         lines.append("tests (\(plan.tests.count)): " + (plan.tests.isEmpty ? "none" : plan.tests.joined(separator: " ")))

@@ -177,6 +177,7 @@ scripts/verify-action.sh         # 2 to 5 minutes; macOS only: the steps of the 
 scripts/verify-action-compare.sh # 4 to 8 minutes; macOS only: the action's test-only-pull-requests: compare
 scripts/verify-action-gate.py    # seconds: the decisions of the action's fail-on-lost (swift test runs it)
 scripts/verify-retry-unresolved.sh # 2 to 4 minutes; macOS only: run --retry-unresolved after a change of tests only
+scripts/verify-action-scope.py   # seconds, after swift build: the files of the action's test-only-impact-map (verify-action-compare.sh runs it)
 scripts/make-release.sh          # about 10 minutes: builds the universal archive and checks it; uploads nothing
 ```
 

@@ -33,6 +33,24 @@ if [[ "${INPUT_FAIL_ON_LOST:-false}" == true && "${INPUT_SINCE:-}" == none && "$
   echo "exit-code=64" >>"$GITHUB_OUTPUT"
   exit 0
 fi
+if [[ -n "${INPUT_TEST_ONLY_IMPACT_MAP:-}" && -f "$INPUT_TEST_ONLY_IMPACT_MAP" ]] \
+  && [[ -n "$(git ls-files --others --exclude-standard -- "$INPUT_TEST_ONLY_IMPACT_MAP" 2>/dev/null)" ]]; then
+  # A map that the workflow downloaded into the checkout is not a change of the pull request: a run that found it in
+  # git status would be recorded as one of uncommitted changes, whether or not a comparison runs. The characters that
+  # a pattern of .gitignore reads as its own are taken literally
+  map_dir="$(dirname "$INPUT_TEST_ONLY_IMPACT_MAP")"
+  map_path="$(git -C "$map_dir" rev-parse --show-prefix 2>/dev/null)$(basename "$INPUT_TEST_ONLY_IMPACT_MAP")"
+  map_pattern="/$(printf '%s' "$map_path" | sed 's/[][*?\\!#]/\\&/g')"
+  map_exclude="$(git rev-parse --git-path info/exclude)"
+  if ! grep -qxF -- "$map_pattern" "$map_exclude" 2>/dev/null; then
+    mkdir -p "$(dirname "$map_exclude")"
+    printf '\n# xcmutate action: the map of test-only-impact-map\n%s\n' "$map_pattern" >>"$map_exclude"
+  fi
+fi
+if [[ -n "${INPUT_TEST_ONLY_IMPACT_MAP:-}" && "${INPUT_TEST_ONLY_PULL_REQUESTS:-}" != compare ]]; then
+  # The map only narrows the comparison: the usual run is the same with or without it
+  echo "::warning::xcmutate: test-only-impact-map is used only with test-only-pull-requests: compare; it is ignored."
+fi
 if [[ -n "${INPUT_TEST_ONLY_PULL_REQUESTS:-}" ]]; then
   if [[ "$INPUT_TEST_ONLY_PULL_REQUESTS" != compare ]]; then
     echo "::error::the input test-only-pull-requests is empty or compare, not \"$INPUT_TEST_ONLY_PULL_REQUESTS\"."
@@ -50,12 +68,13 @@ if [[ -n "${INPUT_TEST_ONLY_PULL_REQUESTS:-}" ]]; then
       exit 0
     fi
     echo "::warning::xcmutate: test-only-pull-requests: there is no python3 on this runner, which the comparison needs; one run as usual."
-    printf 'comparison-status=incomplete\ncomparison-lost=\ncomparison-reason=there is no python3 on this runner, which the comparison needs\n' >>"$GITHUB_OUTPUT"
+    printf 'comparison-status=incomplete\ncomparison-lost=\ncomparison-reason=there is no python3 on this runner, which the comparison needs\ncomparison-scope=\n' >>"$GITHUB_OUTPUT"
   else
-    printf 'comparison-status=not-applicable\ncomparison-lost=\ncomparison-reason=the event is %s, not pull_request\n' "${GITHUB_EVENT_NAME:-unknown}" >>"$GITHUB_OUTPUT"
+    printf 'comparison-status=not-applicable\ncomparison-lost=\ncomparison-reason=the event is %s, not pull_request\ncomparison-scope=\n' "${GITHUB_EVENT_NAME:-unknown}" >>"$GITHUB_OUTPUT"
   fi
   unset INPUT_TEST_ONLY_PULL_REQUESTS INPUT_FAIL_ON_LOST
 fi
+unset INPUT_TEST_ONLY_IMPACT_MAP
 
 REPORTS="${INPUT_REPORT_DIRECTORY:-mutation-report}"
 # The default work directory is under the runner's temporary directory, as the environment names it (inside a container, too)
@@ -63,7 +82,7 @@ if [[ -z "${INPUT_WORK_DIR:-}" && -n "${RUNNER_TEMP:-}" ]]; then INPUT_WORK_DIR=
 mkdir -p "$REPORTS"
 # Reports of an earlier run in the same directory (a self-hosted runner, a restored cache) must not be taken for
 # the reports of this one when this one fails before it writes any
-for old in mutation.json mutation.md mutation.html mutation.sarif agent.json progress.jsonl comment.md comparison.json before.json acceptance-changes.json; do
+for old in mutation.json mutation.md mutation.html mutation.sarif agent.json progress.jsonl comment.md comparison.json before.json acceptance-changes.json comparison-scope.json; do
   if [[ -e "$REPORTS/$old" ]]; then rm -f "${REPORTS:?}/$old"; fi
 done
 if [[ -d "$REPORTS/warning-logs" ]]; then rm -rf "${REPORTS:?}/warning-logs"; fi

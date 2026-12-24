@@ -186,7 +186,7 @@ class Bench:
 def expect(name, got, status, final, lost=None, exit_code="0", comment=(), final_text=(), runs=2):
     """The common checks of a case: the state, the outputs written once, the last step and the comment."""
     ok = check(name, got["status"] == status, f"comparison-status {got['status']!r}, not {status!r}\n{got['log']}")
-    for key in ("exit-code", "comparison-status", "comparison-lost", "comparison-reason"):
+    for key in ("exit-code", "comparison-status", "comparison-lost", "comparison-reason", "comparison-scope"):
         ok &= check(name, len(got["outputs"].get(key, [])) == 1, f"{key} recorded {got['outputs'].get(key)}")
     ok &= check(name, got["exit"] == exit_code, f"exit-code {got['exit']!r}, not {exit_code}")
     if lost is not None:

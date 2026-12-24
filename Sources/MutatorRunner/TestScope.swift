@@ -21,6 +21,25 @@ public enum TestScope {
         public var helper: Bool
         /// The file was removed: its tests are gone.
         public var removed: Bool
+        /// Suites and top-level `@Test` functions that the file declared at the merge base and no longer declares
+        /// (all of them for a removed file): a selection from the current file cannot name what they detected.
+        /// Empty for a file that did not exist at the merge base; nil when its version there could not be read (or
+        /// there is no merge base: tests given with --test only).
+        public var removedTests: [String]?
+        /// Declarations at file level that other files can use (`TestDeclarations.sharedDeclarations`): a change of
+        /// the file can change tests that it does not declare.
+        public var sharedDeclarations: [String] = []
+        /// Its test types that are classes without `final`, which other files may subclass.
+        public var openTestClasses: [String] = []
+    }
+
+    /// A changed test file's contents at the merge base.
+    public enum BaseVersion: Sendable, Equatable {
+        /// Not known: no merge base, or git could not read the file there.
+        case unknown
+        /// The file did not exist at the merge base.
+        case absent
+        case source(String)
     }
 
     /// Where the production files came from.
@@ -62,14 +81,40 @@ public enum TestScope {
     /// Whether a path is a test file by the rules that `run` uses to leave test files out.
     public static func isTestPath(_ path: String) -> Bool { TestSelector.isTestPath(path) }
 
-    /// Reads one changed test file.
-    public static func testFile(path: String, source: String?, target given: String?) -> TestFile {
+    /// Reads one changed test file, and with its version at the merge base, what it no longer declares.
+    public static func testFile(path: String, source: String?, target given: String?, atBase: BaseVersion = .unknown) -> TestFile {
         let target = target(of: path, given: given)
-        guard let source else { return TestFile(path: path, target: target, suites: [], topLevelTests: [], helper: false, removed: true) }
+        let removedTests: [String]?
+        // What the merge base's version offered other files and this one no longer does: a removed helper changes
+        // the tests that used it as much as a changed one
+        var sharedBefore: [String] = []
+        var openBefore: Set<String> = []
+        switch atBase {
+        case .unknown:
+            removedTests = nil
+        case .absent:
+            removedTests = []
+        case .source(let old):
+            let before = TestDeclarations.scan(source: old)
+            let now = source.map { TestDeclarations.scan(source: $0) }
+            removedTests = (before.testTypes.subtracting(now?.testTypes ?? []).sorted()
+                            + before.topLevelTests.subtracting(now?.topLevelTests ?? []).sorted().map { "\($0)()" })
+            sharedBefore = before.sharedDeclarations.filter { !(now?.sharedDeclarations ?? []).contains($0) }
+                .map { "\($0) at the merge base" }
+            openBefore = before.openTestClasses
+        }
+        guard let source else {
+            return TestFile(path: path, target: target, suites: [], topLevelTests: [], helper: false, removed: true, removedTests: removedTests)
+        }
         let declarations = TestDeclarations.scan(source: source)
-        guard declarations.declaresTests else { return TestFile(path: path, target: target, suites: [], topLevelTests: [], helper: true, removed: false) }
+        guard declarations.declaresTests else {
+            return TestFile(path: path, target: target, suites: [], topLevelTests: [], helper: true, removed: false, removedTests: removedTests,
+                            sharedDeclarations: declarations.sharedDeclarations + sharedBefore, openTestClasses: openBefore.sorted())
+        }
         let suites = declarations.testTypes.sorted()
-        return TestFile(path: path, target: target, suites: suites, topLevelTests: declarations.topLevelTests.sorted(), helper: false, removed: false)
+        return TestFile(path: path, target: target, suites: suites, topLevelTests: declarations.topLevelTests.sorted(), helper: false, removed: false,
+                        removedTests: removedTests, sharedDeclarations: declarations.sharedDeclarations + sharedBefore,
+                        openTestClasses: declarations.openTestClasses.union(openBefore).sorted())
     }
 
     /// The identifiers that select the tests of changed test files: `Target/Suite` per suite, `Target/function()`
@@ -97,6 +142,9 @@ public enum TestScope {
 
         for file in changedTests {
             if file.removed { omissions.append("\(file.path) was removed: what its tests detected is no longer checked, and nothing here says what that was"); continue }
+            if let gone = file.removedTests, !gone.isEmpty {
+                omissions.append("\(file.path) no longer declares \(gone.joined(separator: ", ")), which it declared at the merge base: what those tests detected is not selected here")
+            }
             if file.target == nil { fallback.append("\(file.path): its test target cannot be told from the path (give --test-target)") }
             if file.helper { fallback.append("\(file.path) declares no tests: any test of \(file.target ?? "its target") may use it, so the whole target runs") }
         }

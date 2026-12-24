@@ -37,7 +37,7 @@ Options checked on few projects:
 
 Experimental commands:
 
-- `test-scope` and `compare` are experimental. They were checked on small Swift packages on macOS (`scripts/verify-test-scope.sh`), not on an iOS app, and the GitHub Action uses them with the experimental input [`test-only-pull-requests: compare`](ci.md#pull-requests-that-change-only-tests), checked on a Swift package on macOS. A changed test file selects all of its tests, not only the edited ones. With tests that are `@Test` functions outside a type, an impact map cannot narrow the production files ([usage.md](usage.md#pull-requests-that-change-only-tests-test-scope-and-compare-experimental)).
+- `test-scope` and `compare` are experimental. They were checked on small Swift packages on macOS (`scripts/verify-test-scope.sh`), not on an iOS app, and the GitHub Action uses them with the experimental input [`test-only-pull-requests: compare`](ci.md#pull-requests-that-change-only-tests), checked on a Swift package on macOS. Its input `test-only-impact-map` narrows the comparison to the files that an earlier run saw the changed suites reach; a test that reaches other code since is not seen there, so such a comparison is labelled partial. A changed test file selects all of its tests, not only the edited ones. With tests that are `@Test` functions outside a type, an impact map cannot narrow the production files ([usage.md](usage.md#pull-requests-that-change-only-tests-test-scope-and-compare-experimental)).
 
 Speed:
 
