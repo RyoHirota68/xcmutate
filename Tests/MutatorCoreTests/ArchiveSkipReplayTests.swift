@@ -23,7 +23,10 @@ import Testing
     static func json(_ arguments: [String], pageSize: Int = 100) throws -> [String: Any] {
         let result = try run(arguments + ["--json", "-"], pageSize: pageSize)
         #expect(result.status == 0, "\(result.output)")
-        return try #require(try JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
+        // Warnings on standard error ("ci-timing: ... the cause stays unknown") come first in the same output
+        let json = result.output.split(separator: "\n", omittingEmptySubsequences: false)
+            .drop { !$0.hasPrefix("{") }.joined(separator: "\n")
+        return try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
     }
 
     static func pulls(_ report: [String: Any]) -> [Int: [String: Any]] {
@@ -80,14 +83,16 @@ import Testing
         let rule = Self.rule(report, "narrow")
         #expect(rule["eligible_pulls"] as? [Int] == [1])
         // A job that hit its time limit counts as a failure, also when it ended as cancelled with the annotation of
-        // the limit, and also on a commit that a rebase replaced. One cancelled by a newer push is counted apart
+        // the limit, and also on a commit that a rebase replaced; so does a failure whose start time is missing. One
+        // cancelled by a newer push is counted apart, and one whose annotations cannot be read is not told apart
         let hidden = try #require(rule["hidden_failures"] as? [[String: Any]])
-        #expect(hidden.map { $0["job"] as? Int } == [123, 124, 103])
-        #expect(hidden.map { $0["conclusion"] as? String } == ["timed_out", "cancelled at its time limit", "failure"])
+        #expect(hidden.map { $0["job"] as? Int } == [123, 124, 103, 108])
+        #expect(hidden.map { $0["conclusion"] as? String } == ["timed_out", "cancelled at its time limit", "failure", "failure"])
         #expect(rule["cancelled_archive_jobs"] as? Int == 1)
-        // Execution only: the failed job waited 3 minutes and ran 10; the second attempt counts too
-        #expect(Self.number(rule["omitted_archive_execution"]) == (45 + 45 + 10 + 8 + 9 + 1) * 60)
-        #expect(rule["omitted_archive_jobs"] as? Int == 6)
+        #expect((rule["unknown_archive_jobs"] as? [[String: Any]])?.map { $0["job"] as? Int } == [107])
+        // Execution only: the failed job waited 3 minutes and ran 10; the later attempts count too
+        #expect(Self.number(rule["omitted_archive_execution"]) == (45 + 45 + 10 + 8 + 9 + 1 + 1) * 60)
+        #expect(rule["omitted_archive_jobs"] as? Int == 8)
         // Runs of the same branch name that are another pull request's are not counted: an earlier one, one from a
         // fork, and one that GitHub lists for another pull request
         #expect(Self.pulls(report)[1]?["runs_left_out"] as? Int == 3)
@@ -95,7 +100,7 @@ import Testing
         #expect(runs.map { $0["id"] as? Int } == [12, 10])
         #expect(runs.map { $0["replaced_commit"] as? Bool } == [true, false])
         #expect(Self.number(runs[1]["to_required"]) == 7 * 60)
-        #expect(Self.number(runs[1]["to_archives"]) == 30 * 60)
+        #expect(Self.number(runs[1]["to_archives"]) == 37 * 60)
     }
 
     @Test func theLastMergedAreFoundPastAnOldPullRequestUpdatedLater() throws {

@@ -45,7 +45,8 @@ classifies each job). A run is decided by the diff of its own commit. It reports
 - the pull requests whose last commit could leave out the archives, with the paths that decided each one;
 - the runs that could have left them out, and the archive jobs of those runs that failed or hit their time limit (a
   failure that the rule would have hidden; a job stopped at its time limit can end as cancelled, and is told apart by
-  its annotation), apart from those cancelled after their start for another reason, such as a newer push;
+  its annotation), apart from those cancelled after their start for another reason, such as a newer push, and from
+  those that cannot be told apart (a cancellation whose annotations cannot be read, a job whose times do not fit);
 - the runner time of those archive jobs: execution only, from the start of a job to its end; queue time is not
   counted;
 - per run, the time from its creation to the end of the last required job (time until required CI completed) and to
@@ -59,7 +60,8 @@ jobs of each run (pages of 100) and the annotations of each archive job cancelle
 pages smaller, as for scripts/ci-timing.py). --record FILE keeps the answers and the git results, and --replay FILE
 answers from such a file (the tests use this); a git result that the file lacks counts as a diff that cannot be read.
 
-Exit status: 0 report written, 1 a call to GitHub failed or a replayed answer for it is missing, 2 usage.
+Exit status: 0 report written, 1 a call to GitHub failed or a replayed answer for it is missing (except annotations:
+without them the cause of a cancellation is not told apart, and the report says so), 2 usage.
 """
 
 import argparse
@@ -324,16 +326,19 @@ def time_to(created, jobs, names):
 
 
 def archive_outcome(source, job):
-    """failed (a failure, or a time limit), cancelled (after its start, for another reason or one that cannot be read),
-    or None."""
-    if job["class"] != "assigned":
-        return None
+    """failed (a failure, or stopped at its time limit), cancelled (after its start, for another reason), unknown (a
+    cancellation whose cause cannot be read, or a job whose times do not fit), or None (passed, skipped, or never
+    started)."""
     if job["conclusion"] in FAILED:
         return "failed"
-    if job["conclusion"] != "cancelled":
+    if job["class"] == "unknown" and job["conclusion"] != "success":
+        return "unknown"
+    if job["class"] != "assigned" or job["conclusion"] != "cancelled":
         return None
     messages = ct.annotations_of(source, {"id": job["id"]})
-    if messages is not None and any(TIME_LIMIT in m for m in messages):
+    if messages is None:
+        return "unknown"
+    if any(TIME_LIMIT in m for m in messages):
         job["conclusion"] = "cancelled at its time limit"
         return "failed"
     return "cancelled"
@@ -353,6 +358,7 @@ def measure_run(source, run, jobs, required):
         "archive_execution": sum(j["execution"] or 0 for j in archives),
         "archive_failed": [j["id"] for j in archives if outcomes[j["id"]] == "failed"],
         "archive_cancelled": [j["id"] for j in archives if outcomes[j["id"]] == "cancelled"],
+        "archive_unknown": [j["id"] for j in archives if outcomes[j["id"]] == "unknown"],
         "to_required": time_to(run.get("created_at"), jobs, required),
         "to_archives": time_to(run.get("created_at"), jobs, archive_names) if archive_names else None,
     }
@@ -413,6 +419,10 @@ def totals(pulls):
                                 for r in omitted for j in r["archive_jobs"] if j["id"] in r["archive_failed"]],
             # Cancelled after their start for another reason (a newer push), or one that could not be read
             "cancelled_archive_jobs": sum(len(r["archive_cancelled"]) for r in omitted),
+            # Neither passed nor told apart: a cancellation whose annotations could not be read, or inconsistent times
+            "unknown_archive_jobs": [{"run": r["id"], "job": j["id"], "name": j["name"], "conclusion": j["conclusion"],
+                                      "url": j["url"]}
+                                     for r in omitted for j in r["archive_jobs"] if j["id"] in r["archive_unknown"]],
             "median_to_required": median(r["to_required"] for r in omitted),
             "median_to_archives": median(r["to_archives"] for r in omitted),
             "archives_ended_after_required": sum(1 for r in omitted if r["to_required"] is not None
@@ -444,22 +454,30 @@ def markdown(scope, required, pulls, total):
            "Times: median over the runs, from the run's creation to the end of the last required job and of the last "
            "archive job (all attempts).", "",
            "| Rule | Eligible pull requests | Runs | Archive jobs left out | Their execution | Failed archive jobs "
-           "left out | Cancelled ones left out | To required | To archives | Archives ended after required |",
-           "| --- | --- | ---: | ---: | --- | ---: | ---: | --- | --- | ---: |"]
+           "left out | Cancelled ones left out | Ones not told apart | To required | To archives | "
+           "Archives ended after required |",
+           "| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | --- | ---: |"]
     for rule, t in total["rules"].items():
         eligible = ", ".join(f"#{n}" for n in t["eligible_pulls"]) or "none"
         out.append(f"| {rule} | {len(t['eligible_pulls'])} of {total['pulls']}: {eligible} | {t['omitted_runs']} | "
                    f"{t['omitted_archive_jobs']} | {d(t['omitted_archive_execution'])} | {len(t['hidden_failures'])} | "
-                   f"{t['cancelled_archive_jobs']} | "
+                   f"{t['cancelled_archive_jobs']} | {len(t['unknown_archive_jobs'])} | "
                    f"{d(t['median_to_required'])} | {d(t['median_to_archives'])} | "
                    f"{t['archives_ended_after_required']} |")
-    out.append(f"| all runs | | {total['runs']} | {total['archive_jobs']} | {d(total['archive_execution'])} | | | "
+    out.append(f"| all runs | | {total['runs']} | {total['archive_jobs']} | {d(total['archive_execution'])} | | | | "
                f"{d(total['median_to_required'])} | {d(total['median_to_archives'])} | |")
     hidden = [(rule, h) for rule, t in total["rules"].items() for h in t["hidden_failures"]]
     if hidden:
         out += ["", "## Failed archive jobs that a rule would have left out", "", "| Rule | Run | Job | Conclusion |",
                 "| --- | --- | --- | --- |"]
         out += [f"| {rule} | {h['run']} | [{h['name']}]({h['url']}) | {h['conclusion']} |" for rule, h in hidden]
+    unknown = [(rule, h) for rule, t in total["rules"].items() for h in t["unknown_archive_jobs"]]
+    if unknown:
+        out += ["", "## Archive jobs left out whose result is not told apart", "",
+                "Cancelled jobs whose annotations could not be read (a time limit or another cause), and jobs whose "
+                "times do not fit: each may be a failure that the rule would have hidden.", "",
+                "| Rule | Run | Job | Conclusion |", "| --- | --- | --- | --- |"]
+        out += [f"| {rule} | {h['run']} | [{h['name']}]({h['url']}) | {h['conclusion']} |" for rule, h in unknown]
     out += ["", "## Pull requests", "",
             "The decision for the last commit; the paths shown are those that decided it (at most three).", "",
             "| Pull request | Changed paths | narrow | wide | Runs | Archive execution | To required | To archives |",
