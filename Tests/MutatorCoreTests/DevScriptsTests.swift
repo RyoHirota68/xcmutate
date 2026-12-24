@@ -454,6 +454,10 @@ import Testing
         sys.exit(state.get("merge_status", 0))
     if args[:2] == ["run", "view"] and args[-1] == "event":    # the event that started the workflow run
         out({"event": state.get("run_events", {}).get(args[2], "pull_request")})
+    if args[0] == "api" and "/actions/jobs/" in args[-1]:    # a job that ran has a runner and steps
+        job = args[-1].rsplit("/", 1)[1]
+        ran = job in state.get("jobs_that_ran", [])
+        out({"id": int(job), "runner_name": "runner 1" if ran else "", "steps": [{"name": "Set up job"}] if ran else []})
     if args[:2] == ["pr", "comment"]:
         sys.exit(state.get("comment_status", 0))
     if args[:2] == ["run", "view"]:
@@ -681,7 +685,7 @@ import Testing
                                     "check_runs": Self.linuxPassed + Self.manualRegressions]
         let stopped = try Self.run(state)
         #expect(stopped.status == 1, "\(stopped.output)")
-        #expect(stopped.output.contains("build ended with cancelled (not required, in a workflow run started by hand)"), "\(stopped.output)")
+        #expect(stopped.output.contains("build ended with cancelled (not required, cancelled before it started, in a workflow run started by hand)"), "\(stopped.output)")
         #expect(stopped.output.contains("stopped: #5: regressions ended with failure"), "\(stopped.output)")
         #expect(Self.merges(stopped.calls).isEmpty)
         #expect(!stopped.calls.contains { $0.starts(with: ["pr", "comment"]) })
@@ -715,6 +719,14 @@ import Testing
         let required = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "run_events": ["901": "workflow_dispatch"],
                                      "check_runs": [Self.linuxPassed[0], linux]])
         #expect(required.status == 1 && required.output.contains("stopped: #5: linux (swift 6.4) ended with cancelled"), "\(required.output)")
+
+        // A job of a run started by hand that ran until its timeout-minutes is reported as cancelled too: it tested
+        // something and stops the merge
+        let timedOut = Self.checkRun(3, "unit-tests", "completed", "cancelled", run: 901)
+        let ran = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "run_events": ["901": "workflow_dispatch"],
+                                "jobs_that_ran": ["3"], "check_runs": Self.linuxPassed + [timedOut]])
+        #expect(ran.status == 1 && ran.output.contains("stopped: #5: unit-tests ended with cancelled"), "\(ran.output)")
+        #expect(Self.merges(ran.calls).isEmpty)
 
         let named = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed],
                                  ["--once", "--ignore-check", "linux (swift 6.3)"])

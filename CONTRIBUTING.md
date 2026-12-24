@@ -432,8 +432,9 @@ commands for an agent.
    change that does not affect verdicts does not), and start it again with the new head. Started right after the
    push, it first waits up to two minutes while GitHub still reports the head from before the push (an ancestor of
    `--head`, or any commit while the branch on GitHub already points at `--head`, as after a force-push). A job
-   that is not required and was cancelled in a workflow run started by hand (a run of the regressions on GitHub that
-   waited for a macOS runner) does not stop it. When such a run failed for a check that passed in another way on the
+   that is not required and was cancelled before it started in a workflow run started by hand (a run of the
+   regressions on GitHub that waited for a macOS runner) does not stop it; one cancelled after it started, such as at
+   its `timeout-minutes`, does. When such a run failed for a check that passed in another way on the
    same commit (all the regressions run locally, quoted on the pull request), name that check with
    `--ignore-check <name>`: the script says so in its log and in a comment on the pull request after the merge. A
    required check cannot be named.

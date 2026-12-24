@@ -28,10 +28,12 @@ the checks that `gh pr checks --required` reports), on that commit.
   required is left as it is: running it again starts a new attempt of its workflow run, and while that attempt waits,
   the commit's check runs can leave out jobs of the run, required ones among them, so GitHub refuses the merge.
 - After it ran a job again, the script does not merge until that workflow run has ended.
-- A job that is not required and was cancelled in a workflow run started by hand (`workflow_dispatch`, such as a run
-  of the regressions on GitHub that waited for a macOS runner and was cancelled) does not stop the script: such a run is
-  not one of the pull request's checks, and whatever the merge needs from it has to have passed before the script is
-  started (see below). The script says so once in its log. A cancelled required job still stops it.
+- A job that is not required and was cancelled before it started (no runner and no step) in a workflow run started
+  by hand (`workflow_dispatch`, such as a run of the regressions on GitHub that waited for a macOS runner and was
+  cancelled) does not stop the script: it tested nothing, such a run is not one of the pull request's checks, and
+  whatever the merge needs from it has to have passed before the script is started (see below). The script says so
+  once in its log. A job cancelled after it started (by hand, or at its `timeout-minutes`, which GitHub reports as a
+  cancellation) still stops it, and so does a cancelled required job.
 - --ignore-check NAME (it can be given more than once) names a check that is not required and that the person who
   starts the script has decided not to look at, because the same check passed in another way on the --head commit
   (such as all the regressions run locally while the GitHub run of the regressions failed for want of a runner). A
@@ -291,7 +293,7 @@ class Watcher:
                                                  for other in latest.values()):
                 continue    # a newer run of the same check (a new event on the same commit) replaced it
             if conclusion in FAILED and name not in required and (name in self.ignore or (
-                    conclusion == "cancelled" and self.started_by_hand(run))):
+                    conclusion == "cancelled" and self.started_by_hand(run) and self.never_started(run))):
                 self.ignore_run(name, conclusion, run)
                 continue
             if conclusion in FAILED:
@@ -350,12 +352,21 @@ class Watcher:
             self.events[ids[0]] = (data or {}).get("event")
         return self.events[ids[0]] == "workflow_dispatch"
 
+    def never_started(self, run):
+        """Whether the job of the check run was cancelled before a runner took it: it has no runner and no step (a job
+        that ran until its timeout-minutes is reported as cancelled too, but it ran on a runner)."""
+        ids = job_ids(run)
+        if ids is None:
+            return False
+        job = self.github.api(f"repos/{self.github.repo}/actions/jobs/{ids[1]}") or {}
+        return not job.get("steps") and not job.get("runner_name")
+
     def ignore_run(self, name, conclusion, run):
         key = (job_ids(run) or (None, run["id"]))[1]
         if key in self.ignored:
             return
         why = ("given with --ignore-check" if name in self.ignore
-               else "not required, in a workflow run started by hand")
+               else "not required, cancelled before it started, in a workflow run started by hand")
         line = f"{name} ended with {conclusion} ({why})" + (f": {run['html_url']}" if run.get("html_url") else "")
         self.ignored[key] = (name, line)
         print(f"{time.strftime('%H:%M')} #{self.number}: {line}; it does not stop the merge", flush=True)
