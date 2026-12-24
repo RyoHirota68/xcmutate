@@ -133,13 +133,35 @@ def refusal(kind, taken, background, count, reserve):
 
 
 def alive(pid):
+    """Whether `pid` runs. A zombie (a process that has ended and that its parent has not reaped) does not: an owner
+    whose parent ended before it is reaped by PID 1, and a PID 1 that reaps nothing (`tail -f /dev/null` in a Docker
+    container, as in GitHub's container jobs) leaves it a zombie for good, which `kill(pid, 0)` still finds."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
-    return True
+    return not zombie(pid)
+
+
+def zombie(pid):
+    """Whether `pid` is a zombie, or has ended since `kill(pid, 0)` found it: from /proc where there is one (Linux),
+    else from ps; False when unknown."""
+    try:
+        with open(f"/proc/{pid}/stat") as file:
+            # pid (command) state ...: the command may hold spaces and parentheses
+            return file.read().rpartition(")")[2].split()[:1] == ["Z"]
+    except FileNotFoundError:
+        if os.path.isdir("/proc/self"):
+            return True
+    except OSError:
+        return False
+    try:
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return False
+    return state.startswith("Z")
 
 
 Owner = collections.namedtuple("Owner", "label pid since kind request limits holder started holder_started command",

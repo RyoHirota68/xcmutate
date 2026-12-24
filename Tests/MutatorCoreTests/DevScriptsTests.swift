@@ -142,6 +142,40 @@ import Testing
         }
     }
 
+    /// An owner that has ended but was not reaped (a zombie) no longer holds its slot: in a container whose PID 1
+    /// reaps nothing, as in the Linux jobs of CI, an owner whose parent ended first stays a zombie for good.
+    @Test func aSlotOfAZombieOwnerIsFree() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let file = directory.appendingPathComponent("zombie")
+            // A parent that does not reap its child, which ends at once
+            let parent = Process()
+            parent.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            parent.arguments = ["-c", "import os, sys, time\npid = os.fork()\nif pid == 0:\n    os._exit(0)\n"
+                                + "open(sys.argv[1] + '.tmp', 'w').write(str(pid))\nos.rename(sys.argv[1] + '.tmp', sys.argv[1])\n"
+                                + "time.sleep(600)", file.path]
+            parent.standardOutput = FileHandle.nullDevice
+            parent.standardError = FileHandle.nullDevice
+            try parent.run()
+            defer { Self.stop(parent) }
+            let deadline = Date().addingTimeInterval(30)
+            while !FileManager.default.fileExists(atPath: file.path) && Date() < deadline {
+                usleep(50_000)
+            }
+            let zombie = try String(contentsOf: file, encoding: .utf8)
+            #expect(kill(try #require(Int32(zombie)), 0) == 0)    // kill(pid, 0) finds it
+            _ = try Self.run(prefix, ["acquire", "ended part", "--no-wait", "--pid", zombie], slots: 1)
+            #expect(Self.owner(of: prefix.path).hasPrefix("ended part "))
+            let status = try Self.run(prefix, ["status"], slots: 1)
+            #expect(status.output.contains("\(prefix.path): free (owner ended): ended part"), "\(status.output)")
+            let a = try Self.owner()
+            defer { Self.stop(a) }
+            let taken = try Self.run(prefix, ["acquire", "next", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1)
+            #expect(taken.status == 0 && taken.output == prefix.path + "\n", "\(taken.output)")
+            #expect(Self.owner(of: prefix.path).hasPrefix("next "))
+        }
+    }
+
     @Test func releasesOnlyTheCallersSlot() throws {
         try withTemporaryDirectory { directory in
             let prefix = directory.appendingPathComponent("lock")

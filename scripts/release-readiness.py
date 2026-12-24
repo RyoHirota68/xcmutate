@@ -34,7 +34,8 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   (the commit, whether the tree had uncommitted changes, the base, the toolchain, the outcome). `--self-mutation-dir`
   judges a directory of scripts/self-mutation.sh with the check's own judgement (scripts/run-checks.py) against the
   candidate. A part of a run split by file, a shard or a sample is not the whole run: until merged results of parts
-  can be validated (#264), such evidence is reported as incomplete.
+  can be validated (#264), such evidence is reported as incomplete, and so is a merged result of
+  scripts/self-mutation-queue.py (`mergedParts` in its selection.json) while the release does not take it (#305).
 
 Each check is passed, failed, running, incomplete, stale (evidence only on another commit or another base) or missing.
 A job of a run on a branch that left no log (no runner took it) names no commit: its evidence is unverified and does
@@ -772,6 +773,11 @@ def self_mutation_dir_items(directories, facts, candidate, base, source):
                               f" not with {base}", **common))
         elif status != 0:
             items.append(item("self-mutation", "failed", line, **common))
+        elif record.get("mergedParts"):
+            # A merged result of scripts/self-mutation-queue.py: the release does not take one yet (#305)
+            items.append(item("self-mutation", "incomplete", f"{line}; a merged result of"
+                              f" {record.get('mergedParts')} parts (scripts/self-mutation-queue.py), which the release"
+                              " does not count yet (#305)", **common))
         elif not whole or record.get("note") or report.get("shard") or report.get("sampling"):
             # A part of a run split by file (or a shard or a sample): not the run on everything since the base
             items.append(item("self-mutation", "incomplete", f"{line}; a part of the run (given"

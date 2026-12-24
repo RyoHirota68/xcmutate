@@ -112,7 +112,11 @@ calls.
    .build/self-mutation-<part>`, which fails on a Survived, on an exit code other than 0, and on a part that is not
    complete; a part whose files changed no line with a mutant since the tag has nothing to judge and passes. On a Mac that others share, each part runs inside its own slot of
    `scripts/heavy-slot.py` taken with `--class background`, which leaves the last slot to pull requests
-   ([CONTRIBUTING.md](../../CONTRIBUTING.md#what-to-run-for-which-change) has the command). If one fails, stop the release: the check's
+   ([CONTRIBUTING.md](../../CONTRIBUTING.md#what-to-run-for-which-change) has the command). Instead of a split by
+   file, `scripts/self-mutation-queue.py run <dir> --parts <n> -- --since v<previous version>` splits the mutants
+   into n shards that workers take as background slots become free, and `scripts/self-mutation-queue.py merge <dir>`
+   judges the merged result; [#305](https://github.com/RyoHirota68/xcmutate/issues/305) has the measurements, and
+   `scripts/release-readiness.py` does not count a merged result yet. If one fails, stop the release: the check's
    log and the reports in the run's artifact say what differed, and `git log --oneline v<previous version>..<the
    commit>` lists the pull requests to look among (those that changed the files the check is about first). Merge the
    fix and run this step again, with the regressions.

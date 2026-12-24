@@ -616,7 +616,7 @@ import Testing
     /// A directory of scripts/self-mutation.sh: its selection.json and report.json.
     static func selfMutationDirectory(in parent: URL, _ name: String, head: String? = nil, checkBase: String? = "v0.22.0",
                                       arguments: [String] = ["--since", "v0.22.0"], note: String? = nil,
-                                      exitStatus: Int? = 0, builtFromHead: Bool = true,
+                                      exitStatus: Int? = 0, builtFromHead: Bool = true, mergedParts: Int? = nil,
                                       report extra: [String: Any] = [:]) throws -> String {
         let directory = parent.appendingPathComponent(name)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -631,6 +631,7 @@ import Testing
         }
         if let checkBase { selection["checkBase"] = checkBase }
         if let note { selection["note"] = note }
+        if let mergedParts { selection["mergedParts"] = mergedParts }
         let results: [[String: Any]] = [["status": "Killed", "mutant": ["key": "Sources/A.swift::f()::op::1"]],
                                         ["status": "NotReached", "mutant": ["key": "Sources/A.swift::f()::op::2"]]]
         let report: [String: Any] = ["results": results, "commit": ["sha": head], "interrupted": false,
@@ -659,6 +660,10 @@ import Testing
                                                              arguments: ["--since", "v0.22.0", "Sources/A.swift"]))
             #expect(part.status("self-mutation") == "incomplete")
             #expect(part.reason("self-mutation").contains("#264"))
+            // The merged parts of scripts/self-mutation-queue.py are not counted yet, though their judgement passes
+            let merged = try judged(Self.selfMutationDirectory(in: directory, "merged", checkBase: nil, mergedParts: 6))
+            #expect(merged.status("self-mutation") == "incomplete", "\(merged.reason("self-mutation"))")
+            #expect(merged.reason("self-mutation").contains("6 parts") && merged.reason("self-mutation").contains("#305"))
             // A whole run by hand since the base, and the check's run on the fallback file, count as the check does
             let byHand = try judged(Self.selfMutationDirectory(in: directory, "by-hand", checkBase: nil))
             #expect(byHand.status("self-mutation") == "passed", "\(byHand.reason("self-mutation"))")
