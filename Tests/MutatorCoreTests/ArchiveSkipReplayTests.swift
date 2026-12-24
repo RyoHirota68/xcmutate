@@ -84,23 +84,24 @@ import Testing
         #expect(rule["eligible_pulls"] as? [Int] == [1])
         // A job that hit its time limit counts as a failure, also when it ended as cancelled with the annotation of
         // the limit, and also on a commit that a rebase replaced; so does a failure whose start time is missing. One
-        // cancelled by a newer push is counted apart, and one whose annotations cannot be read is not told apart
+        // cancelled by a newer push is counted apart; one whose annotations cannot be read and one still running are
+        // not told apart
         let hidden = try #require(rule["hidden_failures"] as? [[String: Any]])
         #expect(hidden.map { $0["job"] as? Int } == [123, 124, 103, 108])
         #expect(hidden.map { $0["conclusion"] as? String } == ["timed_out", "cancelled at its time limit", "failure", "failure"])
         #expect(rule["cancelled_archive_jobs"] as? Int == 1)
-        #expect((rule["unknown_archive_jobs"] as? [[String: Any]])?.map { $0["job"] as? Int } == [107])
+        #expect((rule["unknown_archive_jobs"] as? [[String: Any]])?.map { $0["job"] as? Int } == [107, 109])
         // Execution only: the failed job waited 3 minutes and ran 10; the later attempts count too
         #expect(Self.number(rule["omitted_archive_execution"]) == (45 + 45 + 10 + 8 + 9 + 1 + 1) * 60)
-        #expect(rule["omitted_archive_jobs"] as? Int == 8)
-        // Runs of the same branch name that are another pull request's are not counted: an earlier one, one from a
-        // fork, and one that GitHub lists for another pull request
-        #expect(Self.pulls(report)[1]?["runs_left_out"] as? Int == 3)
+        #expect(rule["omitted_archive_jobs"] as? Int == 9)
+        // Runs of the same branch name that are another pull request's are not counted: two of an earlier one (one of
+        // them on the same commit), one from a fork, and one that GitHub lists for another pull request
+        #expect(Self.pulls(report)[1]?["runs_left_out"] as? Int == 4)
         let runs = try #require(Self.pulls(report)[1]?["runs"] as? [[String: Any]])
         #expect(runs.map { $0["id"] as? Int } == [12, 10])
         #expect(runs.map { $0["replaced_commit"] as? Bool } == [true, false])
         #expect(Self.number(runs[1]["to_required"]) == 7 * 60)
-        #expect(Self.number(runs[1]["to_archives"]) == 37 * 60)
+        #expect(runs[1]["to_archives"] is NSNull)    // an archive job had not ended
     }
 
     @Test func theLastMergedAreFoundPastAnOldPullRequestUpdatedLater() throws {

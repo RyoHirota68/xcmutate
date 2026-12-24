@@ -286,21 +286,24 @@ def branch_runs(source, pr):
 
 
 def runs_of(source, pr, commits):
-    """The ci.yml runs of the pull request, and how many runs of its branch name were left out. A run counts when its
-    commit is one of the pull request's, or when it ran from the same repository while the pull request was open and
-    GitHub lists no other pull request for it: a commit that a rebase or a force push replaced is no longer among the
-    pull request's commits (such runs are marked). A run of the same branch name from another repository (a fork) or
-    outside that time is another pull request's."""
+    """The ci.yml runs of the pull request, and how many runs of its branch name were left out. A run counts when it
+    was created while the pull request was open, GitHub lists no other pull request for it, and its commit is one of
+    the pull request's or it ran from the same repository: a commit that a rebase or a force push replaced is no longer
+    among the pull request's commits (such runs are marked). A run of the same branch name from another repository (a
+    fork) or outside that time is another pull request's."""
     shas = set(commits) | {pr["head"]["sha"]}
     opened, closed = ct.when(pr.get("created_at")), ct.when(pr.get("closed_at"))
     chosen, left_out = [], 0
     for run in branch_runs(source, pr):
         created = ct.when(run.get("created_at"))
-        if run.get("head_sha") in shas:
+        # Also for a run on one of its commits: a pull request closed and opened again from the same branch has the
+        # same commits, and the earlier one's runs are not this one's
+        its_own = ((not run.get("pull_requests") or pr["number"] in run["pull_requests"])
+                   and created and opened and opened <= created and (closed is None or created <= closed))
+        if its_own and run.get("head_sha") in shas:
             chosen.append(dict(run, replaced_commit=False))
-        elif (pr["head"]["repo"]["full_name"] and run.get("head_repository") == pr["head"]["repo"]["full_name"]
-              and (not run.get("pull_requests") or pr["number"] in run["pull_requests"])
-              and created and opened and opened <= created and (closed is None or created <= closed)):
+        elif (its_own and pr["head"]["repo"]["full_name"]
+              and run.get("head_repository") == pr["head"]["repo"]["full_name"]):
             chosen.append(dict(run, replaced_commit=True))
         else:
             left_out += 1
@@ -327,14 +330,14 @@ def time_to(created, jobs, names):
 
 def archive_outcome(source, job):
     """failed (a failure, or stopped at its time limit), cancelled (after its start, for another reason), unknown (a
-    cancellation whose cause cannot be read, or a job whose times do not fit), or None (passed, skipped, or never
-    started)."""
+    cancellation whose cause cannot be read, a job not finished when read, times that do not fit, another conclusion),
+    or None (passed, skipped, or never started)."""
     if job["conclusion"] in FAILED:
         return "failed"
-    if job["class"] == "unknown" and job["conclusion"] != "success":
-        return "unknown"
-    if job["class"] != "assigned" or job["conclusion"] != "cancelled":
+    if job["conclusion"] == "success" or job["class"] in ("skipped", "no-runner"):
         return None
+    if job["class"] != "assigned" or job["conclusion"] != "cancelled":
+        return "unknown"    # unfinished, times that do not fit, or another conclusion (neutral, stale, ...)
     messages = ct.annotations_of(source, {"id": job["id"]})
     if messages is None:
         return "unknown"
