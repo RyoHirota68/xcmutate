@@ -8,7 +8,7 @@ import Testing
 @Suite struct VerifyPRRunTests {
     static let fakeRunChecks = #"""
     #!/usr/bin/python3
-    # A fake of scripts/run-checks.py, which accepts "--results"
+    # A fake of scripts/run-checks.py, which accepts "--results" and "swift-test"
     import json, os, subprocess, sys
     args = sys.argv[1:]
     held = os.path.isdir(os.environ["XCMUTATE_HEAVY_LOCK"])
@@ -25,8 +25,11 @@ import Testing
     except (OSError, ValueError):
         data = {"results": []}
     for name in rest:
-        data["results"].append({"check": name, "commit": commit, "clean": True,
-                                "result": "failed" if name in failing else "passed", "line": f"{name}: fake"})
+        entry = {"check": name, "commit": commit, "clean": True,
+                 "result": "failed" if name in failing else "passed", "line": f"{name}: fake"}
+        if name == "swift-test":
+            entry.update({"platform": "macOS", "full": True, "tests": 1034})
+        data["results"].append(entry)
     os.makedirs(os.path.dirname(results), exist_ok=True)
     json.dump(data, open(results, "w"))
     sys.exit(1 if any(name in failing for name in rest) else 0)
@@ -54,11 +57,14 @@ import Testing
     }
 
     /// A repository with the fake run-checks.py, `.build/` ignored, and two commits; it is left at the last one.
-    static func makeCheckout(in directory: URL) throws -> Checkout {
+    /// `knowsSwiftTest: false` gives a run-checks.py from before swift-test.
+    static func makeCheckout(in directory: URL, knowsSwiftTest: Bool = true) throws -> Checkout {
         let checkout = directory.appendingPathComponent("checkout")
         try FileManager.default.createDirectory(at: checkout.appendingPathComponent("scripts"),
                                                 withIntermediateDirectories: true)
-        try writeExecutable(fakeRunChecks, to: checkout.appendingPathComponent("scripts/run-checks.py"))
+        try writeExecutable(knowsSwiftTest ? fakeRunChecks
+                            : fakeRunChecks.replacingOccurrences(of: "\"swift-test\"", with: "'unknown'"),
+                            to: checkout.appendingPathComponent("scripts/run-checks.py"))
         try ".build/\n".write(to: checkout.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
         _ = try git(checkout, ["init", "-q"])
         var commits: [String] = []
@@ -91,10 +97,10 @@ import Testing
 
     /// verify-pr.py --run against `responses` for the head `head`, in `checkout`.
     static func run(_ responses: [String: Any], head: String, checkout: Checkout, in directory: URL,
-                    fail: String = "", options: [String] = []) throws -> Run {
+                    fail: String = "", options: [String] = [], heads: [String]? = nil) throws -> Run {
         let log = directory.appendingPathComponent("run-checks.log")
         let slot = directory.appendingPathComponent("slot")
-        let result = try VerifyPRTests.plan(responses, options: options, head: head,
+        let result = try VerifyPRTests.plan(responses, heads: heads, options: options, head: head,
                                             mode: ["--run", "--checkout", checkout.directory.path], environment: [
                                                 "FAKE_RUN_LOG": log.path, "FAKE_RUN_FAIL": fail,
                                                 "XCMUTATE_HEAVY_LOCK": slot.path,
@@ -278,5 +284,173 @@ import Testing
         let planned = try #require(runProcess("/usr/bin/python3", [
             repositoryRoot.appendingPathComponent("scripts/run-checks.py").path, "--plan", "1", "regressions"]))
         #expect(planned.status == 64 && planned.output.contains("on a Mac only"), "\(planned.output)")
+    }
+
+    // MARK: swift test on macOS (the item macos-unit-tests)
+
+    static let notAcquired = [["message": "The job was not acquired by Runner of type hosted even after multiple attempts"]]
+
+    /// A document only, so that nothing but the unit tests could run; `unitTests` are the check runs of unit-tests.
+    static func unitTestResponses(_ head: String, unitTests: [[String: Any]], pr: [String: Any] = [:]) throws
+        -> [String: Any] {
+        try VerifyPRTests.responses(diff: "docs-only.diff", checkRuns: VerifyPRTests.linuxPassed + unitTests, pr: pr,
+                                    extra: ["repos/owner/repo/check-runs/3/annotations": notAcquired,
+                                            "repos/owner/repo/actions/workflows/regressions.yml/runs?branch=regressions%2Fpr-5&per_page=50":
+                                                ["workflow_runs": [] as [Any]]], head: head)
+    }
+
+    static func writeResults(_ checkout: Checkout, _ entries: [[String: Any]]) throws {
+        try FileManager.default.createDirectory(at: checkout.results.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: ["results": entries]).write(to: checkout.results)
+    }
+
+    static func unitTests(_ run: Run) -> [String: Any] { run.plan["macosUnitTests"] as? [String: Any] ?? [:] }
+
+    /// No runner took unit-tests: on a Mac it runs swift-test in the slot, and the plan after it counts the local
+    /// result while still giving GitHub's conclusion apart. Elsewhere it leaves it for a Mac.
+    @Test func runsSwiftTestWhenNoRunnerTookUnitTests() throws {
+        try withTemporaryDirectory { directory in
+            let checkout = try Self.makeCheckout(in: directory)
+            let head = checkout.commits[1]
+            let responses = try Self.unitTestResponses(head, unitTests: [
+                VerifyPRTests.checkRun(3, "unit-tests", "completed", "cancelled", annotations: 1)])
+            let run = try Self.run(responses, head: head, checkout: checkout, in: directory)
+            #expect(run.result.status == 0, "\(run.result.output)")
+            let unitTests = Self.unitTests(run)
+            #expect((unitTests["github"] as? [String: Any])?["status"] as? String == "not-run", "\(unitTests)")
+            #expect(unitTests["sha"] as? String == head)
+            if Self.regressionsHere {
+                #expect(checkout.arguments(run.calls.only) == ["--results", "RESULTS", "swift-test"], "\(run.calls)")
+                #expect(run.calls.first?["slot"] as? Bool == true)
+                #expect(run.status(of: "macos-unit-tests") == "passed", "\(run.result.output)")
+                let local = unitTests["local"] as? [String: Any]
+                #expect(local?["origin"] as? String == "local macOS" && local?["outcome"] as? String == "passed"
+                        && local?["tests"] as? Int == 1034, "\(unitTests)")
+                let line = unitTests["line"] as? String ?? ""
+                #expect(line.contains(head) && line.contains("passed on a local Mac, 1034 tests")
+                        && line.contains("GitHub `unit-tests`: not-run"), "\(line)")
+            } else {
+                #expect(run.calls.isEmpty, "\(run.calls)")
+                #expect(run.status(of: "macos-unit-tests") == "not-run")
+                #expect(run.result.output.contains("swift-test: the evidence of the macOS job unit-tests needs a Mac"))
+                #expect(unitTests["local"] is NSNull, "\(unitTests)")
+            }
+            #expect(!run.slotLeft, "the slot is released")
+        }
+    }
+
+    /// A clean pass of the head made before the push is used as it is; one of an older commit (before a rebase) or
+    /// of a checkout that was not clean, or of part of the tests, is not, and swift-test runs again.
+    @Test func reusesOnlyAValidResultOfTheHead() throws {
+        try withTemporaryDirectory { directory in
+            let checkout = try Self.makeCheckout(in: directory)
+            let head = checkout.commits[1]
+            let responses = try Self.unitTestResponses(head, unitTests: [])
+            try Self.writeResults(checkout, [["check": "swift-test", "commit": head, "result": "passed", "clean": true,
+                                              "platform": "macOS", "full": true, "tests": 990, "line": "990 tests"]])
+            let reused = try Self.run(responses, head: head, checkout: checkout, in: directory)
+            #expect(reused.result.status == 0, "\(reused.result.output)")
+            #expect(reused.calls.isEmpty, "\(reused.calls)")
+            #expect(reused.result.output.contains("nothing to run"))
+            #expect(reused.status(of: "macos-unit-tests") == "passed", "\(reused.result.output)")
+            #expect(((Self.unitTests(reused)["local"] as? [String: Any])?["tests"] as? Int) == 990)
+
+            for (label, entry) in [
+                ("an older commit", ["check": "swift-test", "commit": checkout.commits[0], "result": "passed",
+                                     "clean": true] as [String: Any]),
+                ("a checkout that was not clean", ["check": "swift-test", "commit": head, "result": "passed",
+                                                   "clean": false]),
+                ("part of the tests", ["check": "swift-test", "commit": head, "result": "passed", "clean": true,
+                                       "full": false]),
+                ("an interrupted run", ["check": "swift-test", "commit": head, "result": "interrupted", "clean": true]),
+            ] {
+                try Self.writeResults(checkout, [entry])
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent("run-checks.log"))
+                let run = try Self.run(responses, head: head, checkout: checkout, in: directory)
+                if Self.regressionsHere {
+                    #expect(checkout.arguments(run.calls.only) == ["--results", "RESULTS", "swift-test"],
+                            "\(label): \(run.calls)")
+                    #expect(run.status(of: "macos-unit-tests") == "passed", "\(label): \(run.result.output)")
+                } else {
+                    #expect(run.calls.isEmpty, "\(label)")
+                    #expect(["stale", "missing"].contains(run.status(of: "macos-unit-tests") ?? ""), "\(label)")
+                }
+            }
+        }
+    }
+
+    /// A unit-tests job that runs, failed, timed out or was cancelled after it started (or for no stated reason) is
+    /// left as it is: swift-test does not run, and a local pass of the head does not change the item.
+    @Test func leavesAUnitTestsJobThatRanOrRuns() throws {
+        try withTemporaryDirectory { directory in
+            let checkout = try Self.makeCheckout(in: directory)
+            let head = checkout.commits[1]
+            for (label, job, expected) in [
+                ("pending", VerifyPRTests.checkRun(3, "unit-tests", "in_progress"), "pending"),
+                ("failed", VerifyPRTests.checkRun(3, "unit-tests", "completed", "failure"), "failed"),
+                ("timed out", VerifyPRTests.checkRun(3, "unit-tests", "completed", "timed_out"), "failed"),
+                ("cancelled", VerifyPRTests.checkRun(3, "unit-tests", "completed", "cancelled"), "cancelled"),
+            ] {
+                for local in [[[String: Any]](), [["check": "swift-test", "commit": head, "result": "passed",
+                                                    "clean": true, "full": true, "platform": "macOS", "tests": 5]]] {
+                    try Self.writeResults(checkout, local)
+                    let run = try Self.run(Self.unitTestResponses(head, unitTests: [job]), head: head,
+                                           checkout: checkout, in: directory)
+                    #expect(run.calls.isEmpty, "\(label): \(run.calls)")
+                    #expect(run.status(of: "macos-unit-tests") == expected, "\(label): \(run.result.output)")
+                    #expect(run.result.output.contains("swift-test: unit-tests is \(expected), not run here"),
+                            "\(label): \(run.result.output)")
+                    #expect((Self.unitTests(run)["github"] as? [String: Any])?["status"] as? String == expected)
+                    #expect(run.plan["status"] as? String != "complete", "\(label)")
+                }
+            }
+        }
+    }
+
+    /// The head of the pull request moved while --run waited for its slot: nothing runs, the slot is released.
+    @Test func runsNothingWhenTheHeadChangedWhileQueued() throws {
+        try withTemporaryDirectory { directory in
+            let checkout = try Self.makeCheckout(in: directory)
+            let head = checkout.commits[1]
+            // The plan reads the pull request twice; the third read is the one after the slot was taken
+            let run = try Self.run(Self.responses(head), head: head, checkout: checkout, in: directory,
+                                   heads: [head, head, VerifyPRTests.other])
+            #expect(run.result.status == 1, "\(run.result.output)")
+            #expect(run.result.output.contains("read after the wait for a slot"), "\(run.result.output)")
+            #expect(run.calls.isEmpty, "\(run.calls)")
+            #expect(run.slotLog.contains("\"event\": \"acquire\"") && run.slotLog.contains("\"event\": \"release\""),
+                    "\(run.slotLog)")
+            #expect(!run.slotLeft)
+        }
+    }
+
+    /// A fork's pull request runs nothing, swift-test included.
+    @Test func runsNoSwiftTestForAFork() throws {
+        try withTemporaryDirectory { directory in
+            let checkout = try Self.makeCheckout(in: directory)
+            let head = checkout.commits[1]
+            let run = try Self.run(Self.unitTestResponses(head, unitTests: [], pr: [
+                "head": ["sha": head, "ref": "fix", "repo": ["full_name": "someone/repo"]]]),
+                                   head: head, checkout: checkout, in: directory)
+            #expect(run.result.status == 1 && run.result.output.contains("comes from a fork"), "\(run.result.output)")
+            #expect(run.calls.isEmpty && !run.slotLeft)
+        }
+    }
+
+    /// A checkout whose run-checks.py predates swift-test: it is left with the reason, and nothing else is stopped.
+    @Test func leavesSwiftTestToAnOlderRunChecks() throws {
+        try withTemporaryDirectory { directory in
+            let checkout = try Self.makeCheckout(in: directory, knowsSwiftTest: false)
+            let head = checkout.commits[1]
+            let run = try Self.run(Self.unitTestResponses(head, unitTests: []), head: head, checkout: checkout,
+                                   in: directory)
+            #expect(run.calls.isEmpty, "\(run.calls)")
+            #expect(run.status(of: "macos-unit-tests") == "missing")
+            if Self.regressionsHere {
+                #expect(run.result.output.contains("cannot run it: rebase the branch on origin/main"),
+                        "\(run.result.output)")
+            }
+        }
     }
 }

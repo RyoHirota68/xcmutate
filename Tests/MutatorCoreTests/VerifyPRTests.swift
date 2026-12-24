@@ -223,6 +223,53 @@ import Testing
         #expect(stale.plan["status"] as? String == "incomplete")
     }
 
+    /// The local result of swift-test and GitHub's unit-tests are given apart, with a line to paste: a local pass
+    /// stands for a job that no runner took, never for one that failed; a run of part of the tests, or not on macOS,
+    /// is no evidence.
+    @Test func aLocalSwiftTestIsGivenApartFromGitHub() throws {
+        let annotations = [["message": "The job was not acquired by Runner of type hosted even after multiple attempts"]]
+        let notAcquired = try Self.responses(
+            diff: "pr-294.diff", checkRuns: Self.linuxPassed + [Self.checkRun(3, "unit-tests", "completed", "cancelled", annotations: 1)],
+            extra: ["repos/owner/repo/check-runs/3/annotations": annotations])
+        let full: [String: Any] = ["check": "swift-test", "commit": Self.head, "result": "passed", "clean": true,
+                                   "platform": "macOS", "full": true, "tests": 1034,
+                                   "line": "1034 tests: ✔ Test run with 1034 tests in 96 suites passed after 68.5 seconds."]
+        let local = try Self.plan(notAcquired, local: [full])
+        #expect(local.status(of: "macos-unit-tests") == "passed", "\(local.output)")
+        let unitTests = try #require(local.plan["macosUnitTests"] as? [String: Any], "\(local.output)")
+        #expect(unitTests["sha"] as? String == Self.head)
+        #expect((unitTests["local"] as? [String: Any])?["outcome"] as? String == "passed")
+        #expect((unitTests["local"] as? [String: Any])?["tests"] as? Int == 1034)
+        #expect((unitTests["github"] as? [String: Any])?["status"] as? String == "not-run")
+        #expect((unitTests["line"] as? String)?.hasPrefix(
+            "`swift test` on macOS at \(Self.head): passed on a local Mac, 1034 tests; GitHub `unit-tests`: not-run") == true,
+                "\(unitTests)")
+        let markdown = try Self.plan(notAcquired, local: [full], json: false)
+        #expect(markdown.output.contains("Verification line for the description"), "\(markdown.output)")
+        #expect(markdown.output.contains("- `swift test` on macOS at \(Self.head): passed on a local Mac, 1034 tests"))
+
+        for (label, changed, words) in [
+            ("part of the tests", ["full": false] as [String: Any], "part of the tests"),
+            ("Linux", ["platform": "Linux"], "a run on Linux, not on macOS"),
+        ] {
+            let partial = try Self.plan(notAcquired, local: [full.merging(changed) { $1 }])
+            #expect(partial.status(of: "macos-unit-tests") == "not-run", "\(label): \(partial.output)")
+            #expect((partial.items["macos-unit-tests"]?["evidence"] as? String)?.contains(words) == true,
+                    "\(label): \(partial.output)")
+            #expect(((partial.plan["macosUnitTests"] as? [String: Any])?["local"] as? [String: Any])?["outcome"]
+                    as? String == "unusable", "\(label)")
+        }
+
+        // A failed job stays failed beside a local pass, and the line says both
+        let failed = try Self.plan(Self.responses(diff: "pr-294.diff", checkRuns: Self.linuxPassed
+                                                  + [Self.checkRun(3, "unit-tests", "completed", "failure")]),
+                                   local: [full])
+        #expect(failed.status(of: "macos-unit-tests") == "failed", "\(failed.output)")
+        #expect(((failed.plan["macosUnitTests"] as? [String: Any])?["line"] as? String)?
+                    .contains("passed on a local Mac, 1034 tests; GitHub `unit-tests`: failed") == true, "\(failed.output)")
+        #expect(failed.plan["status"] as? String == "attention")
+    }
+
     /// As merge-when-ready.py (#343): a job that is not required, cancelled before it started in a workflow run
     /// started by hand, tested nothing and is a warning, not an item; one that ran on a runner (cancelled at its
     /// timeout) or one of a run that a push started is an item that needs attention.

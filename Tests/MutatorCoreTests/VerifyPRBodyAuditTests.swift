@@ -55,6 +55,27 @@ import Testing
         #expect(result.status(of: "merge:regressions") == "missing")
     }
 
+    /// A claim of `swift test` backed by a local result of swift-test for the head is supported when no runner took
+    /// unit-tests; after a rebase the same claim, with the result of the commit before it, is stale.
+    @Test func aLocalSwiftTestResultBacksTheClaim() throws {
+        let rows = "- [x] `swift test` passed on a Mac: 1034 tests\n"
+        let annotations = [["message": "The job was not acquired by Runner of type hosted even after multiple attempts"]]
+        let responses = try V.responses(
+            diff: "pr-294.diff", checkRuns: V.linuxPassed + [V.checkRun(3, "unit-tests", "completed", "cancelled", annotations: 1)],
+            pr: ["body": Self.body(rows)], extra: ["repos/owner/repo/check-runs/3/annotations": annotations])
+        let entry: [String: Any] = ["check": "swift-test", "result": "passed", "clean": true, "platform": "macOS",
+                                    "full": true, "tests": 1034, "line": "1034 tests"]
+        let supported = try V.plan(responses, local: [entry.merging(["commit": V.head]) { $1 }], options: ["--audit-body"])
+        #expect(Self.kind(supported, row: 1) == "supported", "\(supported.output)")
+        #expect(Self.finding(supported, row: 1)?["item"] as? String == "macos-unit-tests")
+        // The local pass, and the link of the job that no runner took
+        #expect(Self.finding(supported, row: 1)?["evidence_from"] as? String == "local and GitHub",
+                "\(supported.output)")
+        let stale = try V.plan(responses, local: [entry.merging(["commit": V.older]) { $1 }], options: ["--audit-body"])
+        #expect(Self.kind(stale, row: 1) != "supported", "\(stale.output)")
+        #expect(stale.status(of: "macos-unit-tests") == "not-run", "\(stale.output)")
+    }
+
     /// A result for the head before a force push is stale, and a check that failed is not a pass because a row says so.
     @Test func aPriorHeadAndAFailedCheckMarkedPassed() throws {
         let rows = """
