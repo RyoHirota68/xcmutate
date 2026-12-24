@@ -598,6 +598,15 @@ struct ControlRunTests {
         (Failure(namesAFailedTest: false, takenAsItIs: true), true),   // a model, no test named: taken as it is
     ]
 
+    /// A model runner that does not say otherwise keeps the contract of the models: what it says is taken as it is.
+    @Test func aModelIsTakenAsItIsUnlessItSaysOtherwise() {
+        struct Plain: MutantRunning {
+            func execute(_ mutant: Mutant, worker: Int, attempt: Int) throws -> (MutantObservation, log: String) { throw CocoaError(.featureUnsupported) }
+            func control(worker: Int, only: [String]?) -> (passed: Bool, failed: [String], log: String, seconds: Double) { (true, [], "", 0) }
+        }
+        #expect(!Plain().readsLikeXcodebuild)
+    }
+
     @Test func onlyANamedTestOrAModelsWordShowsAFailedTest() {
         for (failure, shows) in Self.failures { #expect(failure.showsAFailedTest == shows, "\(failure)") }
     }
