@@ -593,6 +593,8 @@ enum SharedProcessDriverSource {
                 var finished = false
                 // With `stopAtFirstFailure`: the suites that have started and not ended, and whether the run is to stop
                 var openSuites = 0
+                var started: Set<String> = []
+                var cut: Set<String> = []
                 var stopDue = false
                 var cancelled = false
             }
@@ -621,19 +623,26 @@ enum SharedProcessDriverSource {
                         if let testID {
                             XCMutateAppState.lastTest.update { $0 = testID }
                             testLog.update { $0?.write(Data((testID + "\n").utf8)) }
-                            state.update { if !$0.functions.contains(testID) { $0.openSuites += 1 } }
+                            state.update {
+                                $0.started.insert(testID)
+                                if !$0.functions.contains(testID) { $0.openSuites += 1 }
+                            }
                         }
                     case "testEnded", "testSkipped":
                         if let testID {
                             var cancel = false
                             state.update {
-                                $0.ended.insert(testID)
+                                // After the driver's own cancellation, only a test that started and was not cancelled
+                                // has run (Xcode 26.6 starts the next test and cancels it before its body runs)
+                                if !$0.cancelled || ($0.started.contains(testID) && !$0.cut.contains(testID)) { $0.ended.insert(testID) }
                                 // A skipped suite did not start
                                 if payloadKind == "testEnded", !$0.functions.contains(testID) { $0.openSuites -= 1 }
                                 if stops, $0.stopDue, !$0.cancelled, $0.openSuites <= 0 { $0.cancelled = true; cancel = true }
                             }
                             if cancel { running.get()?.cancel() }
                         }
+                    case "testCancelled":
+                        if let testID { state.update { if $0.cancelled { $0.cut.insert(testID) } } }
                     case "issueRecorded":
                         let issue = payload["issue"] as? [String: Any]
                         let known = issue?["isKnown"] as? Bool ?? false
@@ -655,7 +664,8 @@ enum SharedProcessDriverSource {
                 RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.002))
             }
             let final = state.get()
-            if !final.runEnded { result.completed = false }
+            // A run that the driver cancelled after a failure has ended there, whether or not the end was reported
+            if !final.runEnded, !(final.cancelled && !final.failed.isEmpty) { result.completed = false }
             result.tests += final.ended.intersection(final.functions).count
             var seen: Set<String> = []
             for id in final.failed where seen.insert(id).inserted {
