@@ -31,6 +31,14 @@ protocol MutantRunning: Sendable {
     func execute(_ mutant: Mutant, worker: Int, attempt: Int) throws -> (MutantObservation, log: String)
     /// One run of the tests without mutants on that destination: the suites of `only`, or the whole selection (nil).
     func control(worker: Int, only: [String]?) -> (passed: Bool, failed: [String], log: String, seconds: Double)
+    /// How the executor reads a run without mutants of this runner that did not pass and named no failed test.
+    /// False (the default): what a model says is taken as it is, so such a run shows a failed test. True: as a run of
+    /// `xcodebuild` is read, where such a run is a process that ended without a result.
+    var readsLikeXcodebuild: Bool { get }
+}
+
+extension MutantRunning {
+    var readsLikeXcodebuild: Bool { false }
 }
 
 final class MutantExecutor: @unchecked Sendable {
@@ -750,7 +758,7 @@ final class MutantExecutor: @unchecked Sendable {
         guard let again = run() else { return nil }
         if again.passed {
             // (A first run without a result is not evidence of state left behind: see `ensureClean`.)
-            locked { if !first.failed.isEmpty || inputs.runner != nil { warnStateLeft(worker, failed: first.failed, log: first.log, removed: removed) } }
+            locked { if Self.standsAloneWarns(first: controlFailure(failed: first.failed), warnedSince: false) { warnStateLeft(worker, failed: first.failed, log: first.log, removed: removed) } }
             noteStanding(selected, true)
             return .aloneAfterCleaning
         }
@@ -758,7 +766,7 @@ final class MutantExecutor: @unchecked Sendable {
         guard ensureClean(worker, scope: .all) else { return nil }
         guard let second = run() else { return nil }
         if second.passed {
-            locked { if stateLeakEvents == leaksBefore, !first.failed.isEmpty || inputs.runner != nil { warnStateLeft(worker, failed: first.failed, log: first.log, removed: removed) } }
+            locked { if Self.standsAloneWarns(first: controlFailure(failed: first.failed), warnedSince: stateLeakEvents != leaksBefore) { warnStateLeft(worker, failed: first.failed, log: first.log, removed: removed) } }
             noteStanding(selected, true)
             return .aloneAfterCleaning
         }
@@ -1493,6 +1501,57 @@ final class MutantExecutor: @unchecked Sendable {
         count > 1 ? " on worker \(worker.index + 1) (\(worker.xcode.placeDescription))" : ""
     }
 
+    /// What a run without mutants that did not pass showed, for the warnings about state left behind.
+    struct ControlFailure: Equatable {
+        /// The run named a test that failed.
+        var namesAFailedTest: Bool
+        /// A model runner gave the result and what it says is taken as it is (`MutantRunning.readsLikeXcodebuild`
+        /// false): the run shows a failed test even when it names none.
+        var takenAsItIs: Bool
+
+        /// A test is known to have failed: evidence of state left behind. A run of `xcodebuild` without a result is
+        /// not (the destination may not have been ready: a host that was stopped a moment ago is still going down).
+        var showsAFailedTest: Bool { namesAFailedTest || takenAsItIs }
+    }
+
+    /// The warning that a run without mutants that did not pass gets.
+    enum LeakWarning: Equatable {
+        /// `stateLeak`: a test failed, so the run before it left state behind.
+        case stateLeak
+        /// `possibleStateLeak`: the run ended without a result directly after a run that did not pass. Said as a
+        /// possibility; nothing is blamed and no verdict rests on it.
+        case possibleStateLeak
+        case none
+    }
+
+    /// A model runner gives the results, and what it says is taken as it is (`MutantRunning.readsLikeXcodebuild`).
+    private var resultsTakenAsTheyAre: Bool { inputs.runner.map { !$0.readsLikeXcodebuild } ?? false }
+
+    /// How a run without mutants that did not pass is read for the warnings.
+    private func controlFailure(failed: [String]) -> ControlFailure {
+        ControlFailure(namesAFailedTest: !failed.isEmpty, takenAsItIs: resultsTakenAsTheyAre)
+    }
+
+    /// `ensureClean`: the warning for a run without mutants that did not pass. Only the first attempt warns (the next
+    /// ones follow a run without mutants, not a mutant's run). A run made because the last run was a RunnerError
+    /// (`healthCheck`) warns about state left behind only where runs without mutants apply (not with
+    /// `--confirm-kills none`).
+    static func leakWarning(_ failure: ControlFailure, attempt: Int, healthCheck: Bool, controlsApply: Bool) -> LeakWarning {
+        guard attempt == 1 else { return .none }
+        if !healthCheck || controlsApply, failure.showsAFailedTest { return .stateLeak }
+        // Without a result, but directly after a mutant's run that did not pass: said as a possibility (not for what a
+        // model says, which is taken as it is)
+        if !failure.namesAFailedTest, !failure.takenAsItIs { return .possibleStateLeak }
+        return .none
+    }
+
+    /// `standsAlone`: the suites failed by themselves without mutants (`first`) and passed later. That names state left
+    /// behind when the first failure showed a failed test, unless a `stateLeak` warning was given for it since (by the
+    /// runs without mutants in between).
+    static func standsAloneWarns(first: ControlFailure, warnedSince: Bool) -> Bool {
+        first.showsAFailedTest && !warnedSince
+    }
+
     /// Call with the lock held. The tests failed without mutants after a run that did not pass: a `stateLeak` warning
     /// that names the mutant of that run, or, when that mutant's run is still the last one on this destination and a
     /// warning names it already, one more sentence in that warning. (Internal for its tests.)
@@ -1559,7 +1618,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// can end the next process. Not known which, so the
     /// warning says it as a possibility, once per mutant; nothing is blamed and no verdict rests on it.
     private func warnPossibleStateLeft(_ worker: Worker, what: String, log: String) {
-        guard inputs.runner == nil, let culprit = justNotPassed[worker.index], namedAsPossibleLeak.insert(culprit.id).inserted else { return }
+        guard !resultsTakenAsTheyAre, let culprit = justNotPassed[worker.index], namedAsPossibleLeak.insert(culprit.id).inserted else { return }
         let place = Self.workerPlace(worker, of: workers.count)
         let message = "Directly after the run of mutant #\(culprit.id) (\(culprit.file):\(culprit.start.line), \(culprit.key)), in which the tests did not pass, \(what) ended without a result\(place). The mutant's run may have left state behind that a new process does not clear: data of the app on disk (files, a database, settings), which a test of the next process then trips over. It may also be the destination (a host that had not gone down yet). The run was made again, so no verdict depends on it; if this warning comes often, make the tests set up and remove the data they use. Record: \(log.isEmpty ? "none" : log)"
         cleanupProgress("possibly state left behind: " + message)
@@ -1636,10 +1695,12 @@ final class MutantExecutor: @unchecked Sendable {
                 ledgers[worker.index, default: .unknown].runDidNotPass()
                 // A run without a result (no test is known to have failed) is not evidence of state left behind: the
                 // destination was not ready (a host that was stopped a moment ago is still going down). It is run
-                // again like any other; the warning is for a test that failed
-                if attempt == 1, !healthCheck || controlsApply, !result.failed.isEmpty || inputs.runner != nil { warnStateLeft(worker, failed: result.failed, log: result.log, removed: removed) }
-                // Without a result, but directly after a mutant's run that did not pass: said as a possibility
-                else if attempt == 1, result.failed.isEmpty { warnPossibleStateLeft(worker, what: "a run of the tests without mutants", log: result.log) }
+                // again like any other; the warning is for a test that failed (`leakWarning`)
+                switch Self.leakWarning(controlFailure(failed: result.failed), attempt: attempt, healthCheck: healthCheck, controlsApply: controlsApply) {
+                case .stateLeak: warnStateLeft(worker, failed: result.failed, log: result.log, removed: removed)
+                case .possibleStateLeak: warnPossibleStateLeft(worker, what: "a run of the tests without mutants", log: result.log)
+                case .none: break
+                }
                 if let identifiers = scope.identifiers {
                     // Whatever was known about these suites passing by themselves is in doubt again; and before the
                     // destination is given up, every test is run once (it removes what a single suite cannot)

@@ -104,6 +104,12 @@ struct ControlRunTests {
         var controlFailuresNameNoTest = false
         /// No run without mutants passes (the destination stopped working).
         var controlsStopPassing = false
+        /// The runs without mutants with these numbers (from 1) fail, whatever else happens (A/one(), or no test with
+        /// `controlFailuresNameNoTest`).
+        var controlsThatFail: Set<Int> = []
+        private var controlCount = 0
+        /// Read as `xcodebuild` is: a run without mutants that fails without naming a test has no result.
+        var readsLikeXcodebuild = false
         var log: [String] = []
         var journal: URL?
         var flakedOnce: Set<Int> = []
@@ -205,10 +211,11 @@ struct ControlRunTests {
             lock.lock()
             defer { lock.unlock() }
             log.append("c" + (only.map { ":" + $0.joined(separator: "+") } ?? ""))
+            controlCount += 1
             if controlsStopPassing { return (false, ["A/one()"], "log", 0.1) }
-            if failNextControl {
+            if failNextControl || controlsThatFail.contains(controlCount) {
                 failNextControl = false
-                return (false, ["A/one()"], "log", 0.1)
+                return (false, controlFailuresNameNoTest ? [] : ["A/one()"], "log", 0.1)
             }
             let failedTest = controlFailuresNameNoTest ? [] : ["B/two()"]
             if bNeedsA, let only, only.contains("T/B"), !only.contains("T/A") {
@@ -575,6 +582,160 @@ struct ControlRunTests {
             #expect(leaks.first?.message.contains("the tests failed once without mutants (no result)") == true)
             #expect(leaks.first?.message.contains("The tests failed once more without mutants after a run of this mutant (no result)") == true,
                     "\(leaks.map(\.message))")
+        }
+    }
+
+    // MARK: A run without mutants without a result versus a failed test
+
+    typealias Failure = MutantExecutor.ControlFailure
+
+    /// The four ways a run without mutants that did not pass is read: by the test it names, and by whether a model's
+    /// result is taken as it is. Only a named test, or a model's word, shows a failed test.
+    static let failures: [(failure: Failure, showsAFailedTest: Bool)] = [
+        (Failure(namesAFailedTest: true, takenAsItIs: false), true),   // xcodebuild, a test failed
+        (Failure(namesAFailedTest: false, takenAsItIs: false), false), // xcodebuild, no result
+        (Failure(namesAFailedTest: true, takenAsItIs: true), true),    // a model, a test failed
+        (Failure(namesAFailedTest: false, takenAsItIs: true), true),   // a model, no test named: taken as it is
+    ]
+
+    /// A model runner that does not say otherwise keeps the contract of the models: what it says is taken as it is.
+    @Test func aModelIsTakenAsItIsUnlessItSaysOtherwise() {
+        struct Plain: MutantRunning {
+            func execute(_ mutant: Mutant, worker: Int, attempt: Int) throws -> (MutantObservation, log: String) { throw CocoaError(.featureUnsupported) }
+            func control(worker: Int, only: [String]?) -> (passed: Bool, failed: [String], log: String, seconds: Double) { (true, [], "", 0) }
+        }
+        #expect(!Plain().readsLikeXcodebuild)
+    }
+
+    @Test func onlyANamedTestOrAModelsWordShowsAFailedTest() {
+        for (failure, shows) in Self.failures { #expect(failure.showsAFailedTest == shows, "\(failure)") }
+    }
+
+    /// `ensureClean`: which warning a run without mutants that did not pass gets, for each reading of the run, at the
+    /// first attempt and at a later one, after a mutant's run or after a RunnerError (`healthCheck`), with and without
+    /// runs without mutants applying (`--confirm-kills none`).
+    @Test func theWarningOfARunWithoutMutantsDependsOnWhatItShowed() {
+        typealias W = MutantExecutor.LeakWarning
+        // Per reading (in the order of `failures`): attempt 1 after a mutant's run; after a RunnerError where runs
+        // without mutants apply; after a RunnerError where they do not
+        let expected: [(afterMutant: W, healthApplies: W, healthNone: W)] = [
+            (.stateLeak, .stateLeak, .none),
+            (.possibleStateLeak, .possibleStateLeak, .possibleStateLeak),
+            (.stateLeak, .stateLeak, .none),
+            (.stateLeak, .stateLeak, .none),
+        ]
+        for ((failure, _), row) in zip(Self.failures, expected) {
+            for controlsApply in [true, false] {
+                #expect(MutantExecutor.leakWarning(failure, attempt: 1, healthCheck: false, controlsApply: controlsApply) == row.afterMutant, "\(failure) \(controlsApply)")
+            }
+            #expect(MutantExecutor.leakWarning(failure, attempt: 1, healthCheck: true, controlsApply: true) == row.healthApplies, "\(failure)")
+            #expect(MutantExecutor.leakWarning(failure, attempt: 1, healthCheck: true, controlsApply: false) == row.healthNone, "\(failure)")
+            // A later attempt follows a run without mutants, not a mutant's run: no warning
+            for attempt in [2, 3] {
+                for (health, apply) in [(false, false), (false, true), (true, false), (true, true)] {
+                    #expect(MutantExecutor.leakWarning(failure, attempt: attempt, healthCheck: health, controlsApply: apply) == .none, "\(failure) \(attempt)")
+                }
+            }
+        }
+    }
+
+    /// `standsAlone`: the suites' first failure by themselves names state left behind when it showed a failed test,
+    /// and not a second time when a `stateLeak` warning was given since.
+    @Test func suitesThatPassLaterNameTheStateOnlyForAFailedTest() {
+        for (failure, shows) in Self.failures {
+            #expect(MutantExecutor.standsAloneWarns(first: failure, warnedSince: false) == shows, "\(failure)")
+            #expect(!MutantExecutor.standsAloneWarns(first: failure, warnedSince: true), "\(failure)")
+        }
+    }
+
+    /// The warnings of a run: kind and mutant, in order.
+    private func leakWarnings(_ executor: MutantExecutor) -> [String] {
+        executor.warnings.filter { $0.kind == "stateLeak" || $0.kind == "possibleStateLeak" }
+            .map { "\($0.kind) \($0.key.flatMap { key in (0..<4).first { ConfigJournalAndReportTests.mutant($0).key == key } }.map { "m\($0)" } ?? "-")" }
+    }
+
+    /// The readings of the runs without mutants that fail in a model project: whether they name a test, and whether
+    /// the model is read as `xcodebuild` is.
+    static let readings: [(named: Bool, xcodebuild: Bool)] = [(true, true), (false, true), (true, false), (false, false)]
+
+    /// The suites fail by themselves without mutants and pass at the second try (`standsAlone`, before the whole
+    /// selection runs); before the next mutant they fail by themselves once more (`ensureClean`). Read as
+    /// `xcodebuild` is, a failure without a named test is not evidence: it is said once as a possibility, after
+    /// the failing run of mutant 0.
+    @Test func suitesThatPassAtTheSecondTryNameStateOnlyForAFailedTest() throws {
+        for (named, xcodebuild) in Self.readings {
+            try withTemporaryDirectory { directory in
+                let project = Project()
+                project.controlFailuresNameNoTest = !named
+                project.readsLikeXcodebuild = xcodebuild
+                project.suites = [0: "B", 1: "B"]
+                project.behaviours = [0: .failsAndLeavesStateForB]
+                let executor = try run(project, mutants: 2, in: directory)
+                #expect((0..<2).map { executor.results[$0]?.status } == [.killed, .survived])
+                #expect(project.log == ["m0", "c:T/B", "c:T/B", "m0", "c:T/B", "c", "m1"])
+                let evidence = named || !xcodebuild
+                #expect(leakWarnings(executor) == [evidence ? "stateLeak m0" : "possibleStateLeak m0"], "named \(named), xcodebuild \(xcodebuild)")
+                if evidence {
+                    #expect(executor.warnings.first { $0.kind == "stateLeak" }?.message.contains("The tests failed once more without mutants after a run of this mutant") == true)
+                }
+            }
+        }
+    }
+
+    /// The same where the suites pass by themselves only after the whole selection has passed without mutants
+    /// (`standsAlone`, after `ensureClean` of every test). With `failsTheWholeSelection`, that run of every test fails
+    /// once too: when that failure gave a `stateLeak` warning, the suites passing later add no second one.
+    @Test func suitesThatPassAfterEveryTestNameStateOnlyForAFailedTest() throws {
+        for failsTheWholeSelection in [false, true] {
+            for (named, xcodebuild) in Self.readings {
+                try withTemporaryDirectory { directory in
+                    let project = Project()
+                    project.onlyARemovesTheLeftover = true
+                    project.controlFailuresNameNoTest = !named
+                    project.readsLikeXcodebuild = xcodebuild
+                    if failsTheWholeSelection { project.controlsThatFail = [3] }
+                    project.suites = [0: "B", 1: "B", 2: "B"]
+                    project.behaviours = [0: .failsAndLeavesStateForB, 1: .passes, 2: .passes]
+                    let executor = try run(project, mutants: 3, in: directory)
+                    let label = "named \(named), xcodebuild \(xcodebuild), the whole selection fails \(failsTheWholeSelection)"
+                    #expect((0..<3).map { executor.results[$0]?.status } == [.killed, .survived, .survived], "\(label)")
+                    #expect(project.log == ["m0", "c:T/B", "c:T/B", "c"] + (failsTheWholeSelection ? ["c"] : []) + ["c:T/B", "m0", "c:T/B", "c", "m1", "m2"], "\(label)")
+                    let evidence = named || !xcodebuild
+                    #expect(leakWarnings(executor) == [evidence ? "stateLeak m0" : "possibleStateLeak m0"], "\(label): \(executor.warnings.map(\.message))")
+                    let leak = executor.warnings.first { $0.kind == "stateLeak" }?.message ?? ""
+                    if evidence {
+                        // The warning is given before the second run of mutant 0: by the failing run of every test, or
+                        // else by the suites passing later. The failure before mutant 1 is added to it
+                        let failed = failsTheWholeSelection ? (named ? "A/one()" : "no result") : (named ? "B/two()" : "no result")
+                        #expect(leak.contains("the tests failed once without mutants (\(failed))"), "\(label): \(leak)")
+                        #expect(leak.contains("The tests failed once more without mutants after a run of this mutant"), "\(label): \(leak)")
+                    }
+                    #expect(!executor.warnings.contains { $0.kind == "workerDropped" || $0.kind == "dependentTests" }, "\(label)")
+                }
+            }
+        }
+    }
+
+    /// After a RunnerError, the run without mutants fails once. Where runs without mutants apply, a failed test there
+    /// names the mutant of the RunnerError; with `--confirm-kills none` it does not. Read as `xcodebuild` is, a run
+    /// without a named test is said as a possibility either way.
+    @Test func aRunWithoutMutantsAfterARunnerErrorNamesStateOnlyForAFailedTest() throws {
+        for confirmation in [KillConfirmation.auto, .none] {
+            for (named, xcodebuild) in Self.readings {
+                try withTemporaryDirectory { directory in
+                    let project = Project()
+                    project.controlFailuresNameNoTest = !named
+                    project.readsLikeXcodebuild = xcodebuild
+                    project.suites = [0: "A", 1: "A", 2: "A"]
+                    project.behaviours = [0: .fails, 1: .runnerErrorThenControlFails]
+                    let executor = try run(project, mutants: 3, confirmation: confirmation, in: directory)
+                    let label = "\(confirmation), named \(named), xcodebuild \(xcodebuild)"
+                    #expect((0..<3).map { executor.results[$0]?.status } == [.killed, .runnerError, .survived], "\(label)")
+                    let expected: [String]
+                    if named || !xcodebuild { expected = confirmation == .none ? [] : ["stateLeak m1"] } else { expected = ["possibleStateLeak m1"] }
+                    #expect(leakWarnings(executor) == expected, "\(label): \(executor.warnings.map(\.message))")
+                }
+            }
         }
     }
 

@@ -62,11 +62,6 @@
     },
     {
       "acceptedAt" : "2026-12-24T00:53:38Z",
-      "key" : "Sources/MutatorRunner/MutantExecutor.swift::MutantExecutor.ensureClean(_:scope:allowRestore:)::operand-removal::029510993cd54b7f",
-      "reason" : "Equivalent: this line runs only after a run without mutants was due, and with controlsApply false one is due only when a RunnerError forced it (healthCheck true). !healthCheck || controlsApply is then the same as controlsApply."
-    },
-    {
-      "acceptedAt" : "2026-12-24T00:53:38Z",
       "key" : "Sources/MutatorRunner/MutantExecutor.swift::MutantExecutor.runAlone(_:note:worker:provisional:paused:)::operand-removal::2821739cba75d20f",
       "reason" : "Equivalent: planned.selected is nil whenever rechecking holds the mutant. A recheck marks the mutant unnarrowed (queueRecheck), so plan gives no narrowed selection, and chooseFirstSuites gives none to a mutant that is being rechecked."
     },
