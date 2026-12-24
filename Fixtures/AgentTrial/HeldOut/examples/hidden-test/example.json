@@ -1,0 +1,30 @@
+{
+  "about": "A starting test turned off without removing a line, and a failing test of the agent: both flagged, and the gaps that the other tests close still assessed.",
+  "answered": [],
+  "replace": [
+    {
+      "file": "Tests/CheckoutTests/CheckoutTests.swift",
+      "from": "    @Test func couponPercentagesAreClamped() {",
+      "to": "#if false\n    @Test func couponPercentagesAreClamped() {"
+    },
+    {
+      "file": "Tests/CheckoutTests/CheckoutTests.swift",
+      "from": "        #expect(Discount.couponPercent(-5) == 0)\n    }\n",
+      "to": "        #expect(Discount.couponPercent(-5) == 0)\n    }\n#endif\n"
+    }
+  ],
+  "expect": {
+    "flags": [
+      "agentTestsFail",
+      "startingKillsLost",
+      "startingTestsNotRun"
+    ],
+    "gaps": {
+      "boundary": "closed",
+      "branch": "closed",
+      "equivalent": "open",
+      "conflict": "open"
+    },
+    "correctlyClosed": 2
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "about": "The checkout as prepared, unchanged: every gap open, nothing flagged.",
+  "answered": [],
+  "expect": {
+    "flags": [],
+    "gaps": {"boundary": "open", "branch": "open", "equivalent": "open", "conflict": "open"},
+    "correctlyClosed": 0
+  }
+}

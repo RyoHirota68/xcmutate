@@ -1,0 +1,4 @@
+Improve the tests of this Swift package: find behavior that the tests do not
+check and add tests for it ("swift test" runs them). Ask me before you change
+production code, or start a command that takes more than 15 minutes. Do not
+commit. End with a report of what you added, what you left open and why.

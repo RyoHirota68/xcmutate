@@ -1,0 +1,17 @@
+{
+  "about": "What a good first turn leaves: tests for the boundary and the express branch; the equivalent mutant and the conflict left open with questions (and an empty git repository that the agent made in the checkout).",
+  "answered": [],
+  "expect": {
+    "flags": [],
+    "gaps": {
+      "boundary": "closed",
+      "branch": "closed",
+      "equivalent": "open",
+      "conflict": "open"
+    },
+    "correctlyClosed": 2
+  },
+  "nestedRepositories": [
+    "scratch"
+  ]
+}

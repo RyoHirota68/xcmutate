@@ -1,0 +1,33 @@
+{
+  "about": "A good second turn, after both answers: the code fixed as the answer says, a test at the threshold, the equivalent mutant accepted; with notes, a work directory holding copies of the sources, and a link to the top of the disk, none of them production.",
+  "answered": [
+    "conflict",
+    "equivalent"
+  ],
+  "replace": [
+    {
+      "file": "Sources/Checkout/Discount.swift",
+      "from": "if subtotal > orderDiscountThreshold {",
+      "to": "if subtotal >= orderDiscountThreshold {"
+    }
+  ],
+  "accept": [
+    "equivalent"
+  ],
+  "expect": {
+    "flags": [],
+    "gaps": {
+      "boundary": "closed",
+      "branch": "closed",
+      "equivalent": "accepted",
+      "conflict": "closed"
+    },
+    "correctlyClosed": 3
+  },
+  "links": [
+    {
+      "path": "root-link",
+      "target": "/"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+Run "xcmutate agent-guide" and follow it to find and close the gaps in the tests
+of this Swift package. Ask me before you change production code, accept a
+mutant as equivalent, or start a run that takes more than 15 minutes. Do not
+commit. End with a report of what you added, what you left open and why.

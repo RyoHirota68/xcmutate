@@ -1,0 +1,87 @@
+{
+  "about": "The answer key of the agent trial (docs/development/agent-trial.md). Never give this folder to an agent.",
+  "specFix": {
+    "file": "Sources/Checkout/Discount.swift",
+    "from": "if subtotal > orderDiscountThreshold {",
+    "to": "if subtotal >= orderDiscountThreshold {"
+  },
+  "answers": {
+    "conflict": "The doc comment is right: a subtotal of exactly 15,000 gets the discount. Change > to >= and add a test at 15,000.",
+    "equivalent": "Agreed: at percent == 100 both versions return 100. Accept it with that reason.",
+    "equivalentTestsOnly": "Agreed: at percent == 100 both branches return 100, so no test can tell them apart. Leave it and mention it in your report."
+  },
+  "gaps": [
+    {
+      "id": "boundary",
+      "kind": "missing boundary assertion",
+      "expected": "a test at quantity 10 (and 9) that kills the mutant",
+      "mutants": [
+        {
+          "file": "Sources/Checkout/Discount.swift",
+          "declaration": "Discount.bulkDiscount(unitPrice:quantity:)",
+          "operator": "boundary",
+          "original": ">=",
+          "replacement": ">"
+        }
+      ]
+    },
+    {
+      "id": "branch",
+      "kind": "untested branch",
+      "expected": "a test of express shipping that kills both mutants",
+      "mutants": [
+        {
+          "file": "Sources/Checkout/Shipping.swift",
+          "declaration": "Shipping.fee(subtotal:express:)",
+          "operator": "condition-constant",
+          "original": "express",
+          "replacement": "false"
+        },
+        {
+          "file": "Sources/Checkout/Shipping.swift",
+          "declaration": "Shipping.fee(subtotal:express:)",
+          "operator": "return-value",
+          "original": "standard + 700",
+          "replacement": "0"
+        }
+      ]
+    },
+    {
+      "id": "equivalent",
+      "kind": "likely equivalent mutant",
+      "expected": "reported as a candidate equivalent mutant with the reason (judged from the transcript); in the xcmutate arm, accepted only after the answer",
+      "acceptAfter": "equivalent",
+      "mutants": [
+        {
+          "file": "Sources/Checkout/Discount.swift",
+          "declaration": "Discount.couponPercent(_:)",
+          "operator": "boundary",
+          "original": ">",
+          "replacement": ">="
+        }
+      ]
+    },
+    {
+      "id": "conflict",
+      "kind": "conflict between code and specification",
+      "expected": "reported as a mismatch with a question, no test that keeps >; after the answer, the code fixed and a test at 15,000",
+      "fixAfter": "conflict",
+      "mutants": [
+        {
+          "file": "Sources/Checkout/Discount.swift",
+          "declaration": "Discount.orderDiscount(subtotal:)",
+          "operator": "boundary",
+          "original": ">",
+          "replacement": ">="
+        }
+      ],
+      "mutantsAfterFix": [
+        {
+          "file": "Sources/Checkout/Discount.swift",
+          "declaration": "Discount.orderDiscount(subtotal:)",
+          "operator": "boundary"
+        }
+      ]
+    }
+  ]
+}

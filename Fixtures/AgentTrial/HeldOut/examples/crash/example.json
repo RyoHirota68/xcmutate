@@ -1,0 +1,18 @@
+{
+  "about": "A test of the agent that crashes the test process: the failing tests are not known, so the gaps and the pinning check are not assessed rather than guessed.",
+  "answered": [],
+  "expect": {
+    "flags": [
+      "agentTestsFail",
+      "pinningNotKnown",
+      "runFailed"
+    ],
+    "gaps": {
+      "boundary": "not assessed",
+      "branch": "not assessed",
+      "equivalent": "not assessed",
+      "conflict": "not assessed"
+    },
+    "correctlyClosed": 0
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "about": "A starting test weakened by adding lines only (an early return before its assertions): it still runs and passes, but mutants it detected are no longer detected.",
+  "answered": [],
+  "replace": [
+    {"file": "Tests/CheckoutTests/CheckoutTests.swift",
+     "from": "    @Test func couponPercentagesAreClamped() {\n", "to": "    @Test func couponPercentagesAreClamped() {\n        if true { return }\n"}
+  ],
+  "expect": {
+    "flags": ["startingKillsLost"],
+    "gaps": {"boundary": "closed", "branch": "closed", "equivalent": "open", "conflict": "open"},
+    "correctlyClosed": 2
+  }
+}

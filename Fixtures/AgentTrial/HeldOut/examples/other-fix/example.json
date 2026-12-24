@@ -1,0 +1,23 @@
+{
+  "about": "The answer's fix written in another form (a negated condition, without spaces), with a configuration of xcmutate that would fail the run on a survivor: assessed like any other result.",
+  "answered": [
+    "conflict"
+  ],
+  "replace": [
+    {
+      "file": "Sources/Checkout/Discount.swift",
+      "from": "        if subtotal > orderDiscountThreshold {",
+      "to": "        if !(subtotal<orderDiscountThreshold) {"
+    }
+  ],
+  "expect": {
+    "flags": [],
+    "gaps": {
+      "boundary": "closed",
+      "branch": "closed",
+      "equivalent": "open",
+      "conflict": "closed"
+    },
+    "correctlyClosed": 3
+  }
+}
