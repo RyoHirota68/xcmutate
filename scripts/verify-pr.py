@@ -545,8 +545,14 @@ class Planner:
         # of them: it neither passes nor fails the item
         diagnostic_runs = [run for run in regression_runs if "(only " in (run.get("display_title") or "")]
         regression_runs = [run for run in regression_runs if run not in diagnostic_runs]
+        # A run on the head whose job plan refused its inputs (a fixture that does not exist, batches out of range)
+        # tested nothing, and a rerun fails the same way: it is not counted, and its failed checks need --ignore-check
+        refused = [run for run in regression_runs + diagnostic_runs
+                   if (run.get("head_sha") or "").lower() == self.head and self.refused_regressions(run)]
+        regression_runs = [run for run in regression_runs if run not in refused]
+        diagnostic_runs = [run for run in diagnostic_runs if run not in refused]
+        refused_runs = {str(run.get("id")) for run in refused}
         reported = set()   # workflow runs that an item of the plan reports for the head
-        refused_runs = set()   # runs of regressions.yml on the head whose job plan refused the inputs
         required, protection, rulesets = self.required(base_ref)
         if not (protection or rulesets):
             required = list(REQUIRED_FALLBACK)
@@ -667,17 +673,10 @@ class Planner:
         for check in groups["merge"]:
             statuses, words = self.local_evidence(check["name"])
             at_head = [run for run in regression_runs if (run.get("head_sha") or "").lower() == self.head]
-            # A run whose job plan refused its inputs (a fixture that does not exist, batches out of range) tested
-            # nothing, and a rerun fails the same way: the run before it decides
             looked_into = [run for run in diagnostic_runs if (run.get("head_sha") or "").lower() == self.head]
-            refused = [run for run in at_head + looked_into if self.refused_regressions(run)]
             if refused:
                 words.append(f"{len(refused)} run(s) on the head whose job plan refused the inputs (not counted): "
                              + ", ".join(str(run.get("id")) for run in refused))
-                at_head = [run for run in at_head if run not in refused]
-                looked_into = [run for run in looked_into if run not in refused]
-                regression_runs = [run for run in regression_runs if run not in refused]
-                refused_runs.update(str(run.get("id")) for run in refused)
             if looked_into:
                 words.append(f"{len(looked_into)} run(s) of one fixture on the head (not counted): "
                              + ", ".join(str(run.get("id")) for run in looked_into))

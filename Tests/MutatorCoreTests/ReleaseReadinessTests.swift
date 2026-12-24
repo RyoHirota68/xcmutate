@@ -183,6 +183,9 @@ import Testing
         // ...also when the later attempt of the fixture's job started and was cancelled
         let cancelledLater = try Self.run(case: "batched-one-fixture-failed-then-cancelled")
         #expect(cancelledLater.notPassed == ["regressions": "failed"], "\(cancelledLater.output)")
+        // ...while an attempt of it that still runs leaves the item running
+        let rerunning = try Self.run(case: "batched-one-fixture-failed-then-rerunning")
+        #expect(rerunning.notPassed == ["regressions": "running"], "\(rerunning.output)")
         // The batches of a run older than the build's artifact (7 days) are run again with the build
         let longAgo = try Self.run(case: "batched-one-fixture-failed-long-ago")
         let longAgoCommands = longAgo.report["commands"] as? [String] ?? []

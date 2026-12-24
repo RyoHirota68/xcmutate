@@ -572,6 +572,13 @@ import Testing
             regressions: [Self.workflowRun(88, "Regressions of fix (only Shpaes)", conclusion: "failure")]))
         #expect((refusedFixture.items["check-run:plan:9"]?["next"] as? String)?.contains("--ignore-check plan@9") == true,
                 "\(refusedFixture.output)")
+        // Also for a change that does not need the regressions
+        let docsOnly = try Self.plan(Self.responses(
+            diff: "docs-only.diff",
+            checkRuns: Self.linuxPassed + [Self.checkRun(9, "plan", "completed", "failure", runID: 88)],
+            regressions: [Self.workflowRun(88, "Regressions of fix (only Shpaes)", conclusion: "failure")]))
+        #expect((docsOnly.items["check-run:plan:9"]?["next"] as? String)?.contains("--ignore-check plan@9") == true,
+                "\(docsOnly.output)")
     }
 
     /// A pull request whose head repository GitHub does not name (a deleted fork) is taken for a fork.
