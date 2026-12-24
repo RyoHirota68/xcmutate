@@ -26,14 +26,21 @@ import Testing
     }
 
     /// Starts the script in a process group of its own (so that a signal can reach it and its parts as Ctrl-C would).
-    static func start(_ arguments: [String], _ environment: [String: String]) throws -> Process {
+    static func start(_ arguments: [String], _ environment: [String: String], output: URL? = nil) throws -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         process.arguments = ["-c", "import os, sys; os.setpgid(0, 0); os.execv(sys.executable, [sys.executable] + sys.argv[1:])",
                              script] + arguments
         process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        if let output {
+            FileManager.default.createFile(atPath: output.path, contents: nil)
+            let handle = try FileHandle(forWritingTo: output)
+            process.standardOutput = handle
+            process.standardError = handle
+        } else {
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+        }
         try process.run()
         return process
     }
@@ -73,13 +80,14 @@ import Testing
         try withTemporaryDirectory { directory in
             let queue = directory.appendingPathComponent("queue")
             let environment = Self.environment(directory, slots: 6, seconds: 0.5)
-            let runner = try Self.start(["run", queue.path, "--parts", "6", "--workers", "3", "--", "Sources/A.swift"], environment)
+            let log = directory.appendingPathComponent("run.log")
+            let runner = try Self.start(["run", queue.path, "--parts", "6", "--workers", "3", "--", "Sources/A.swift"], environment, output: log)
             #expect(Self.waitUntil(30) { FileManager.default.fileExists(atPath: queue.appendingPathComponent("plan.json").path) })
             let extra = try (0..<2).map { _ in try Self.start(["work", queue.path], environment) }
             for process in [runner] + extra {
                 process.waitUntilExit()
             }
-            #expect(runner.terminationStatus == 0)
+            #expect(runner.terminationStatus == 0, "\((try? String(contentsOf: log, encoding: .utf8)) ?? "")")
             let starts = try Self.events(queue).filter { $0["event"] as? String == "start" }
             let parts = starts.compactMap { $0["part"] as? Int }
             #expect(parts.sorted() == Array(1...6), "\(starts)")
@@ -120,8 +128,8 @@ import Testing
         }
     }
 
-    /// A signal to the run's process group cuts the parts short; `run` again continues them with --resume, and the
-    /// merged result holds every key once.
+    /// A signal to `run` alone cuts the parts short; `run` again continues them with --resume, and the merged result
+    /// holds every key once.
     @Test func anInterruptedRunIsContinuedAndMergedOnce() throws {
         try withTemporaryDirectory { directory in
             let queue = directory.appendingPathComponent("queue")
@@ -132,7 +140,7 @@ import Testing
                 (1...6).filter { FileManager.default.fileExists(atPath: queue.appendingPathComponent("part-\($0)/selection.json").path) }.count == 3
             })
             usleep(500_000)
-            kill(-runner.processIdentifier, SIGTERM)
+            kill(runner.processIdentifier, SIGTERM)
             runner.waitUntilExit()
             #expect(runner.terminationStatus == 1)
             let cut = try Self.states(queue, environment)
@@ -207,6 +215,43 @@ import Testing
         }
     }
 
+    /// Parts stopped before their report (in a build or baseline) start again from the beginning, not as failed.
+    @Test func aPartStoppedBeforeItsReportStartsAgain() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let environment = Self.environment(directory, seconds: 5, extra: ["FAKE_STOP_BEFORE_REPORT": "1"])
+            let runner = try Self.start(["run", queue.path, "--parts", "2", "--workers", "2", "--", "Sources/A.swift"], environment)
+            #expect(Self.waitUntil(30) {
+                (1...2).allSatisfy { FileManager.default.fileExists(atPath: queue.appendingPathComponent("part-\($0)/selection.json").path) }
+            })
+            usleep(500_000)
+            kill(runner.processIdentifier, SIGINT)
+            runner.waitUntilExit()
+            let stopped = try Self.run(["status", queue.path], environment)
+            #expect(stopped.output.contains("part 1: interrupted (stopped before its report"), "\(stopped.output)")
+            let again = try Self.run(["run", queue.path], Self.environment(directory, seconds: 0.1))
+            #expect(again.status == 0, "\(again.output)")
+            let modes = try Self.events(queue).filter { $0["event"] as? String == "start" }.compactMap { $0["mode"] as? String }
+            #expect(modes.sorted() == ["restart", "restart", "start", "start"], "\(modes)")
+        }
+    }
+
+    /// --retry-failed gives a failed part one more start, whatever the number of workers.
+    @Test func aRetryIsUsedOnce() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let fail = directory.appendingPathComponent("fail")
+            try "2 2 2".write(to: fail, atomically: true, encoding: .utf8)
+            let environment = Self.environment(directory, seconds: 0.1, extra: ["FAKE_FAIL": fail.path])
+            _ = try Self.run(["run", queue.path, "--parts", "2", "--workers", "1", "--", "Sources/A.swift"], environment)
+            let retried = try Self.run(["run", queue.path, "--workers", "3", "--retry-failed"], environment)
+            #expect(retried.status == 1, "\(retried.output)")
+            let part2 = try Self.events(queue).filter { $0["event"] as? String == "start" && $0["part"] as? Int == 2 }
+            #expect(part2.compactMap { $0["mode"] as? String } == ["start", "retry"], "\(part2)")
+            #expect(try Self.states(queue, environment)["2"] == "failed")
+        }
+    }
+
     @Test func refusesArgumentsThatTheQueueGives() throws {
         try withTemporaryDirectory { directory in
             let queue = directory.appendingPathComponent("queue")
@@ -214,6 +259,9 @@ import Testing
             #expect(result.status == 2 && result.output.contains("take no --shard or --resume"), "\(result.output)")
             let none = try Self.run(["run", queue.path], Self.environment(directory))
             #expect(none.status == 2 && none.output.contains("no plan"), "\(none.output)")
+            // self-mutation.sh takes its default files only without arguments, and each part gets --shard
+            let defaults = try Self.run(["run", queue.path, "--parts", "2"], Self.environment(directory))
+            #expect(defaults.status == 2 && defaults.output.contains("give the files or --since"), "\(defaults.output)")
         }
     }
 }

@@ -2,7 +2,8 @@
 # A stand-in for scripts/self-mutation.sh in the tests of scripts/self-mutation-queue.py (SELF_MUTATION_QUEUE_COMMAND):
 # records selection.json with the real scripts/self-mutation-record.py, sleeps FAKE_SECONDS, writes a report of the
 # mutants of its shard (FAKE_KEYS keys K0 …, split with ShardAssignment's hash; a run cut short holds half of them and
-# names the rest as pending) and records its exit status. A part named in the file FAKE_CUT is cut short once per
+# names the rest as pending) and records its exit status. With FAKE_STOP_BEFORE_REPORT, SIGTERM ends it without a
+# report, as in a build or baseline. A part named in the file FAKE_CUT is cut short once per
 # mention; one named in FAKE_FAIL fails once per mention (exit 1, no report). SIGTERM cuts the run short.
 import hashlib, json, os, signal, subprocess, sys, time
 out = os.environ["SELF_MUTATION_OUT"]; os.makedirs(out, exist_ok=True)
@@ -42,6 +43,9 @@ if once("FAKE_FAIL"):
 end = time.time() + float(os.environ.get("FAKE_SECONDS", "0.5"))
 while time.time() < end and not stopped: time.sleep(0.05)
 interrupted = bool(stopped) or cut
+if stopped and os.environ.get("FAKE_STOP_BEFORE_REPORT"):
+    # As a run stopped in its build or baseline: no report
+    record("finish", "130"); sys.exit(130)
 results = [dict(mutant=dict(key=key), status="Killed", durationSeconds=1) for key in mine]
 report = dict(results=results if not interrupted else results[: len(results) // 2],
               pendingKeys=[] if not interrupted else mine[len(mine) // 2:], interrupted=interrupted,

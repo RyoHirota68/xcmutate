@@ -12,21 +12,27 @@ and complete, merges their reports with `xcmutate merge` and judges the merged r
 
 The arguments after `--` are those of scripts/self-mutation.sh (files, --since <tag>, options of `xcmutate run`).
 
-- `run` writes <dir>/plan.json with the number of parts, the arguments, HEAD and the SHA-256 of the tool, which it
+- `run` writes <dir>/plan.json with the number of parts, the arguments (files or --since: self-mutation.sh's default
+  files are not taken with --shard), HEAD, a digest of the uncommitted changes and the SHA-256 of the tool, which it
   builds once (`swift build`, copied to <dir>/xcmutate; XCMUTATE_BIN names another build). Every part runs that tool
-  at that commit with those arguments; `run` and `work` refuse when HEAD, the tool or the arguments differ from the
-  plan, and a plan's number of parts never changes: a split that is going is continued, not renumbered.
+  on those sources with those arguments: a worker refuses to start a part when HEAD, the uncommitted changes (the
+  diff against HEAD and the untracked files that git does not ignore) or the tool differ from the plan, and a plan's
+  number of parts never changes: a split that is going is continued, not renumbered.
 - Part k runs in <dir>/part-k (SELF_MUTATION_OUT): its own work directory, journal, reports and selection.json.
-  A part that was cut short (a signal, a worker that ended) is continued there with `self-mutation.sh --resume`. A
-  part whose run ended without a report (a failed build or baseline) is `failed` and is not taken again; with
-  --retry-failed, `run` and `work` start it again from the beginning.
+  A part that was cut short (a signal, a worker that ended) is continued there with `self-mutation.sh --resume`, or
+  started again from the beginning when it stopped before its report (in its build or baseline). A part whose run
+  ended without a report and not on a signal (a failed build or baseline), or that was cut short twice while nothing
+  stopped its worker, is `failed` and is not taken again; --retry-failed gives each failed part one more start from
+  the beginning.
 - A worker takes a slot with `heavy-slot.py acquire --class background` only while a part waits, claims a part under a
   lock of <dir> (so that two workers never claim the same part), and releases the slot after each part: it holds no
   slot while it has nothing to run, a pull request gets the reserved slot, and a part never interrupts anything. A
   claim belongs to the worker's process: when that ends, the part can be claimed again.
 - `run` starts --workers workers (default: the slots that background checks may hold, XCMUTATE_HEAVY_SLOTS minus
-  XCMUTATE_HEAVY_RESERVE) and waits for them; `work` adds one when more slots become free. A signal (Ctrl-C, SIGTERM)
-  reaches the parts that run; they write their reports, and the workers take no further part.
+  XCMUTATE_HEAVY_RESERVE) and waits for them and for the parts that other workers run; `work` adds one when more
+  slots become free. Workers and parts run in
+  sessions of their own: a signal to `run` or to a worker (Ctrl-C, SIGTERM, SIGHUP) is passed on once to each part
+  that runs, which writes its reports as after Ctrl-C, and the workers take no further part.
 - Each claim, start and end is appended to <dir>/queue.log (JSON lines). `status` reads it: the wall time from the
   first claim to the last end, the machine time of the parts, the time workers waited for a slot, how many times a part
   was started (each start builds and runs the baseline again) and the slot-minutes the workers sat without a part
@@ -66,6 +72,8 @@ _spec.loader.exec_module(heavy)
 PENDING, RUNNING, INTERRUPTED, FAILED, DONE = "pending", "running", "interrupted", "failed", "done"
 # A part that ends cut short this many times while its worker was not asked to stop is failed, not taken again
 CUT_LIMIT = 2
+# The exit statuses of a self-mutation.sh whose run a signal stopped (SIGHUP, SIGINT, SIGTERM)
+SIGNALLED = (129, 130, 143)
 stopping = False
 
 
@@ -195,12 +203,13 @@ def part_state(plan, directory, index, cut=0):
     status = record.get("exitStatus")
     report = read_json(os.path.join(path, "report.json"))
     if report is None:
-        if status is None:
+        if status is None or status in SIGNALLED:
             if cut >= CUT_LIMIT:
-                return FAILED, (f"ended {cut} times without an exit status or a report (see part-{index}/"
-                                "queue-part.log); --retry-failed starts it again")
-            return INTERRUPTED, "ended before it recorded an exit status"
-        return FAILED, f"ended with exit {status} without a report (see its log)"
+                return FAILED, (f"ended {cut} times without a report (see part-{index}/queue-part.log);"
+                                " --retry-failed starts it again")
+            # Stopped before its first result (in its build or baseline): started again from the beginning
+            return INTERRUPTED, "stopped before its report; started again from the beginning"
+        return FAILED, f"ended with exit {status} without a report (see part-{index}/queue-part.log)"
     if status is None:
         return INTERRUPTED, "ended before it recorded an exit status"
     if report.get("interrupted") or report.get("pendingKeys") or report.get("timeLimitReached"):
@@ -213,20 +222,41 @@ def part_state(plan, directory, index, cut=0):
     return DONE, f"exit {status}"
 
 
-def states(plan, directory):
-    cut = {}
+def history(directory):
+    """From queue.log: {part: times it ended cut short while its worker was not asked to stop, since it was last
+    retried}, and the parts with a retry that no start has used yet."""
+    cut, retry = {}, set()
     for entry in read_log(directory):
-        if entry.get("event") == "start" and not entry.get("resume"):
-            cut[entry.get("part")] = 0     # started from the beginning: earlier cuts do not count
+        part = entry.get("part")
+        if entry.get("event") == "retry":
+            retry.add(part)
+        elif entry.get("event") == "start":
+            if entry.get("mode") == "retry":
+                cut[part] = 0      # started again by --retry-failed: the earlier cuts do not count
+            retry.discard(part)
         elif entry.get("event") == "end" and entry.get("state") == INTERRUPTED and not entry.get("stopped"):
-            cut[entry.get("part")] = cut.get(entry.get("part"), 0) + 1
+            cut[part] = cut.get(part, 0) + 1
+    return cut, retry
+
+
+def states(plan, directory):
+    cut, _ = history(directory)
     return {index: part_state(plan, directory, index, cut.get(index, 0)) for index in range(1, plan["parts"] + 1)}
 
 
 def claimable(index, state, retry):
-    """Whether a worker may claim the part: pending, interrupted, or failed and in `retry` (the parts that had failed
-    when the worker started with --retry-failed, so that a part that fails again is not started over and over)."""
+    """Whether a worker may claim the part: pending, interrupted, or failed with a retry that no start has used
+    (`retry`; one per failed part and --retry-failed, so that a part that fails again is not started over and over)."""
     return state in (PENDING, INTERRUPTED) or (state == FAILED and index in retry)
+
+
+def request_retries(plan, directory):
+    """--retry-failed: one retry for each failed part that has none waiting."""
+    with Lock(directory):
+        _, waiting = history(directory)
+        for index, (state, _) in states(plan, directory).items():
+            if state == FAILED and index not in waiting:
+                log(directory, "retry", part=index)
 
 
 def build_tool(directory):
@@ -257,10 +287,14 @@ def plan_for(directory, parts, arguments):
             fail("--parts must be at least 1")
         if any(word == "--shard" or word.startswith("--shard=") or word == "--resume" for word in arguments):
             fail("the arguments take no --shard or --resume: the queue gives them")
+        if not arguments:
+            # self-mutation.sh takes its default files only when it gets no argument, and each part gets --shard
+            fail("give the files or --since <tag> after --: self-mutation.sh's default files are not taken with --shard")
         os.makedirs(directory, exist_ok=True)
         tool, built_from = build_tool(directory)
         plan = dict(parts=parts, arguments=arguments, head=git("rev-parse", "HEAD"), tool=tool,
-                    toolDigest=digest(tool), builtFrom=built_from, createdAt=stamp())
+                    toolDigest=digest(tool), builtFrom=built_from, treeDigest=tree_digest(directory),
+                    createdAt=stamp())
         write_json(path, plan)
         log(directory, "plan", parts=parts)
         return plan
@@ -272,12 +306,65 @@ def plan_for(directory, parts, arguments):
     return plan
 
 
-def check_plan(plan):
+def tree_digest(directory):
+    """SHA-256 of the checkout's uncommitted changes: the diff against HEAD and the untracked files that git does not
+    ignore, with their contents (those below the split's directory left out). Each part copies the checkout as it is."""
+    hasher = hashlib.sha256()
+    diff = subprocess.run(["git", "-C", REPO, "diff", "HEAD", "--binary"], capture_output=True)
+    hasher.update(diff.stdout)
+    listed = subprocess.run(["git", "-C", REPO, "ls-files", "--others", "--exclude-standard", "-z"], capture_output=True)
+    inside = os.path.relpath(directory, REPO)
+    for name in sorted(filter(None, listed.stdout.decode(errors="replace").split("\0"))):
+        if inside != "." and not inside.startswith("..") and (name == inside or name.startswith(inside + os.sep)):
+            continue
+        hasher.update(name.encode() + b"\0")
+        path = os.path.join(REPO, name)
+        if os.path.isfile(path) and not os.path.islink(path):
+            hasher.update(digest(path).encode())
+    return hasher.hexdigest()
+
+
+def check_plan(plan, directory):
+    """Refuses (exit 2) to run a part when HEAD, the uncommitted changes or the tool differ from the plan's."""
     head = git("rev-parse", "HEAD")
     if head != plan["head"]:
         fail(f"HEAD is {head}, but the split was planned at {plan['head']}: its parts must all run at one commit")
+    if tree_digest(directory) != plan["treeDigest"]:
+        fail("the checkout's uncommitted changes differ from those when the split was planned: its parts must all"
+             " run on the same sources")
     if not os.path.exists(plan["tool"]) or digest(plan["tool"]) != plan["toolDigest"]:
         fail(f"{plan['tool']} is not the tool the split was planned with")
+
+
+# The children that a signal is passed on to: (process, whether it leads a process group of its own)
+children = []
+
+
+def wait(process, group=False):
+    children.append((process, group))
+    try:
+        return process.wait()
+    finally:
+        children.remove((process, group))
+
+
+def forward(number, _):
+    """Ctrl-C, SIGTERM or SIGHUP: take no further part, and pass the signal on to what runs now, once."""
+    global stopping
+    stopping = True
+    for process, group in list(children):
+        try:
+            if group:
+                os.killpg(process.pid, number)
+            else:
+                process.send_signal(number)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+def on_signals():
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, forward)
 
 
 def slot(action, label=None):
@@ -285,28 +372,43 @@ def slot(action, label=None):
     if action == "acquire":
         command += ["--class", heavy.BACKGROUND, "--interval", os.environ.get("SELF_MUTATION_QUEUE_INTERVAL", "60"),
                     label]
+        # Stopped by the signal that stops the worker while it waits
+        return wait(subprocess.Popen(command, stdout=subprocess.DEVNULL))
     return subprocess.run(command, stdout=subprocess.DEVNULL).returncode
 
 
-def claim(plan, directory, retry, worker):
-    """Claims the first part that waits and returns (its index, its state), or None when no part waits."""
+def mode_of(plan, directory, index, state):
+    """How a claimed part runs: start (not started), resume (cut short with a report), restart (stopped before its
+    report) or retry (failed, started again by --retry-failed)."""
+    if state == FAILED:
+        return "retry"
+    if state == PENDING:
+        return "start"
+    return "resume" if os.path.exists(os.path.join(part_directory(directory, index), "report.json")) else "restart"
+
+
+def claim(plan, directory, worker, waited):
+    """Claims the first part that waits, logs its start and returns (its index, how it runs), or None when no part
+    waits."""
     with Lock(directory):
+        _, retry = history(directory)
         for index, (state, _) in states(plan, directory).items():
             if claimable(index, state, retry):
-                if state == FAILED:
-                    retry.discard(index)
                 path = part_directory(directory, index)
                 os.makedirs(path, exist_ok=True)
                 write_json(os.path.join(path, "claim.json"),
                            dict(pid=os.getpid(), since=now(), worker=worker))
-                return index, state
+                mode = mode_of(plan, directory, index, state)
+                log(directory, "start", worker=worker, part=index, mode=mode, resume=mode == "resume",
+                    waited=round(waited, 3))
+                return index, mode
     return None
 
 
-def run_part(plan, directory, index, state):
+def run_part(plan, directory, index, mode):
     path = part_directory(directory, index)
     command = os.environ.get("SELF_MUTATION_QUEUE_COMMAND") or os.path.join(REPO, "scripts", "self-mutation.sh")
-    arguments = ["--resume"] if state == INTERRUPTED else shard_arguments(plan, index)
+    arguments = ["--resume"] if mode == "resume" else shard_arguments(plan, index)
     environment = dict(os.environ, SELF_MUTATION_OUT=path, XCMUTATE_BIN=plan["tool"])
     environment.pop("SELF_MUTATION_BUILT_FROM", None)
     if plan.get("builtFrom"):
@@ -314,20 +416,19 @@ def run_part(plan, directory, index, state):
     with open(os.path.join(path, "queue-part.log"), "a") as output:
         output.write(f"--- {stamp()} {command} {' '.join(arguments)}\n")
         output.flush()
-        return subprocess.run([command, *arguments], cwd=REPO, env=environment, stdout=output,
-                              stderr=subprocess.STDOUT).returncode
+        # In a session of its own: a signal reaches the part once, from the worker (forward)
+        return wait(subprocess.Popen([command, *arguments], cwd=REPO, env=environment, stdout=output,
+                                     stderr=subprocess.STDOUT, start_new_session=True), group=True)
 
 
-def work(directory, retry_failed, worker):
+def work(directory, worker):
     """One worker: takes parts until none waits. Returns 0, or 1 when it stopped on a signal."""
     plan = plan_for(directory, None, [])
     label = f"self-mutation part of {os.path.basename(os.path.abspath(directory))}"
-    with Lock(directory):
-        retry = {index for index, (state, _) in states(plan, directory).items() if state == FAILED} if retry_failed \
-            else set()
     while not stopping:
-        check_plan(plan)
+        check_plan(plan, directory)
         with Lock(directory):
+            _, retry = history(directory)
             waiting = any(claimable(index, state, retry) for index, (state, _) in states(plan, directory).items())
         if not waiting:
             break
@@ -338,14 +439,14 @@ def work(directory, retry_failed, worker):
             fail("heavy-slot.py acquire failed", 1)
         acquired = now()
         try:
-            taken = claim(plan, directory, retry, worker) if not stopping else None
+            # The checkout may have changed while the worker waited for its slot
+            check_plan(plan, directory)
+            taken = claim(plan, directory, worker, acquired - requested) if not stopping else None
             if taken is None:
                 log(directory, "idle", worker=worker, waited=round(acquired - requested, 3))
                 break
-            index, state = taken
-            log(directory, "start", worker=worker, part=index, resume=state == INTERRUPTED,
-                waited=round(acquired - requested, 3))
-            status = run_part(plan, directory, index, state)
+            index, mode = taken
+            status = run_part(plan, directory, index, mode)
             with Lock(directory):
                 os.remove(os.path.join(part_directory(directory, index), "claim.json"))
                 after, why = part_state(plan, directory, index)
@@ -358,25 +459,25 @@ def work(directory, retry_failed, worker):
     return 1 if stopping else 0
 
 
-def on_signal(number, _):
-    global stopping
-    stopping = True
-
-
 def command_run(options):
     plan = plan_for(options.directory, options.parts, options.arguments)
-    check_plan(plan)
+    check_plan(plan, options.directory)
+    if options.retry_failed:
+        request_retries(plan, options.directory)
     count = options.workers or heavy.background_limit(heavy.setting("XCMUTATE_HEAVY_SLOTS", 4, int),
                                                       heavy.setting("XCMUTATE_HEAVY_RESERVE", 1, int))
+    on_signals()
     workers = []
     for number in range(1, count + 1):
         command = [sys.executable, os.path.abspath(__file__), "work", options.directory, "--worker", f"w{number}"]
-        if options.retry_failed:
-            command.append("--retry-failed")
-        workers.append(subprocess.Popen(command))
-    signal.signal(signal.SIGINT, on_signal)
-    signal.signal(signal.SIGTERM, on_signal)
-    statuses = [worker.wait() for worker in workers]
+        # In sessions of their own: a signal reaches each worker once, from here, and each passes it on to its part
+        workers.append(subprocess.Popen(command, start_new_session=True))
+    children.extend((process, False) for process in workers)
+    statuses = [process.wait() for process in workers]
+    # Parts that workers of `work` still run: the split ends with them
+    interval = float(os.environ.get("SELF_MUTATION_QUEUE_INTERVAL", "60"))
+    while not stopping and any(state == RUNNING for state, _ in states(plan, options.directory).values()):
+        time.sleep(min(interval, 10))
     print_status(plan, options.directory)
     left = [index for index, (state, _) in states(plan, options.directory).items() if state != DONE]
     if left:
@@ -386,9 +487,10 @@ def command_run(options):
 
 
 def command_work(options):
-    signal.signal(signal.SIGINT, on_signal)
-    signal.signal(signal.SIGTERM, on_signal)
-    return work(options.directory, options.retry_failed, options.worker or f"pid{os.getpid()}")
+    on_signals()
+    if options.retry_failed:
+        request_retries(plan_for(options.directory, None, []), options.directory)
+    return work(options.directory, options.worker or f"pid{os.getpid()}")
 
 
 def timings(plan, directory):
@@ -427,7 +529,7 @@ def print_status(plan, directory, as_json=False):
                               states={str(index): dict(state=state, why=why) for index, (state, why) in parts.items()},
                               times=times), indent=2, sort_keys=True))
         return
-    print(f"split into {plan['parts']} parts of {' '.join(plan['arguments']) or '(the default files)'}"
+    print(f"split into {plan['parts']} parts of {' '.join(plan['arguments'])}"
           f" at {plan['head'][:12]}")
     for index, (state, why) in parts.items():
         print(f"  part {index}: {state} ({why})")
