@@ -242,6 +242,10 @@ import Testing
             $0.contains("lint was cancelled before it started in run 901") && $0.contains("does not stop on it")
         }, "\(unstarted.output)")
 
+        // A workflow run that cannot be read leaves the job an item, as before
+        let unknown = try Self.plan(Self.responses(diff: "pr-294.diff", checkRuns: Self.linuxPassed + [cancelled]))
+        #expect(unknown.status(of: "check-run:lint:31") == "cancelled", "\(unknown.output)")
+
         for (event, ran) in [("workflow_dispatch", true), ("push", false)] {
             let stops = try plan(event: event, ran: ran)
             #expect(stops.status(of: "check-run:lint:31") == "cancelled", "\(event) \(ran): \(stops.output)")

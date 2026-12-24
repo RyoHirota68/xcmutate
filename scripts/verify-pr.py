@@ -772,9 +772,12 @@ class Planner:
         job = re.search(r"/actions/runs/(\d+)/job/(\d+)", check_run.get("details_url") or check_run.get("html_url") or "")
         if not job:
             return False
-        if (self.source.get(self.path(f"actions/runs/{job.group(1)}")) or {}).get("event") != "workflow_dispatch":
-            return False
-        data = self.source.get(self.path(f"actions/jobs/{job.group(2)}")) or {}
+        try:
+            if (self.source.get(self.path(f"actions/runs/{job.group(1)}")) or {}).get("event") != "workflow_dispatch":
+                return False
+            data = self.source.get(self.path(f"actions/jobs/{job.group(2)}")) or {}
+        except Failure:
+            return False    # not known: the cancelled job stays an item that needs attention
         return not data.get("steps") and not data.get("runner_name")
 
     def classify_workflow_run(self, run, workflow):
