@@ -93,6 +93,7 @@ import Testing
             let result = try Self.python("""
                 print(json.dumps(module.accepted_changes(\(String(reflecting: base)), \(String(reflecting: head))), sort_keys=True))
                 print(json.dumps(module.accepted_changes(None, \(String(reflecting: head)))["added"]))
+                assert module.accepted_changes('{"accepted": [{"acceptedAt": "t", "key": "a", "reason": "r"}], "version": 1}', \(String(reflecting: head)))
                 print(json.dumps(module.accepted_changes(\(String(reflecting: base)), None)["removed"]))
                 """, in: directory)
             #expect(result.status == 0, "\(result.output)")
@@ -160,7 +161,8 @@ import Testing
                 print(json.dumps(policy("HEAD~1", "--root\\nSub")))
                 outcomes = []
                 for env in ({"INPUT_PROFILE": "ci"}, {"INPUT_ARGS": "--profile\\nci"}, {"INPUT_ARGS": "--config=c.yml"},
-                            {"INPUT_ARGS": "--fail-on-survived"}, {"INPUT_ARGS": "--fail-under\\n80"}):
+                            {"INPUT_ARGS": "--fail-on-survived"}, {"INPUT_ARGS": "--fail-under\\n80"},
+                            {"INPUT_ARGS": "--baseline\\nmain.json"}):
                     try:
                         module.acceptance_policy("HEAD~1", {"companions": ["xcmutate.accepted.json"]}, env, "x")
                         outcomes.append("compared")

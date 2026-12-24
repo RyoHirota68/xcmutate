@@ -52,7 +52,7 @@ COMPLETE_RUN = {"0", "3", "4", "5"}
 ACCEPTED = "xcmutate.accepted.json"
 CONFIGS = ("xcmutate.yml", "xcmutate.yaml", "xcmutate.config.json")   # the names that the tool looks for
 GATE_KEYS = ("failUnder", "failOnSurvived", "baselineReport", "stopWhenGateDecided")
-GATE_OPTIONS = ("--fail-under", "--fail-on-survived", "--baseline-report", "--stop-when-gate-decided")
+GATE_OPTIONS = ("--fail-under", "--fail-on-survived", "--baseline-report", "--baseline", "--stop-when-gate-decided")
 # The files besides tests that a pull request may change and still be compared, by their paths from the top of the
 # repository: they do not change what a run mutates or how its tests run. Anything else (source, manifests,
 # workflows, configuration, resources, Markdown elsewhere, symbolic links) takes the usual single run
@@ -276,7 +276,7 @@ def accepted_changes(base_text, head_text):
     (before, before_version), (after, after_version) = (
         parse_accepted(text, where) if text is not None else ({}, None)
         for text, where in ((base_text, "the merge base"), (head_text, "the pull request")))
-    if before and after and before_version != after_version:
+    if before and after and None not in (before_version, after_version) and before_version != after_version:
         raise Incomplete(f"the keys of {ACCEPTED} have the scheme {before_version} at the merge base and "
                          f"{after_version} in the pull request; they cannot be matched")
     return {"added": [{"key": key, "reason": after[key]} for key in sorted(after.keys() - before.keys())],
