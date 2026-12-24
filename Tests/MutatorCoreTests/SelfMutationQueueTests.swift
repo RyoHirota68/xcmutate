@@ -1,0 +1,265 @@
+import Foundation
+import Testing
+
+/// scripts/self-mutation-queue.py: the parts of a split self-mutation run, taken by workers as background slots of
+/// scripts/heavy-slot.py become free. The parts are run by a stand-in for scripts/self-mutation.sh and merged by a
+/// stand-in for `xcmutate merge` (scripts/fixtures/self-mutation-queue), so that no test builds or mutates anything.
+@Suite struct SelfMutationQueueTests {
+    static let script = repositoryRoot.appendingPathComponent("scripts/self-mutation-queue.py").path
+    static let slots = repositoryRoot.appendingPathComponent("scripts/heavy-slot.py").path
+    static let fixtures = repositoryRoot.appendingPathComponent("scripts/fixtures/self-mutation-queue")
+    /// The keys of the stand-in's selection
+    static let keys = Set((0..<30).map { "K\($0)" })
+
+    static func environment(_ directory: URL, slots: Int = 4, seconds: Double = 0.3,
+                            extra: [String: String] = [:]) -> [String: String] {
+        ["XCMUTATE_HEAVY_LOCK": directory.appendingPathComponent("slot").path, "XCMUTATE_HEAVY_SLOTS": "\(slots)",
+         "XCMUTATE_HEAVY_RESERVE": "1", "XCMUTATE_HEAVY_MAX_LOAD": "1000000",
+         "XCMUTATE_HEAVY_LOG": directory.appendingPathComponent("slot.log").path,
+         "SELF_MUTATION_QUEUE_COMMAND": fixtures.appendingPathComponent("fake-self-mutation.py").path,
+         "SELF_MUTATION_QUEUE_INTERVAL": "0.1", "XCMUTATE_BIN": fixtures.appendingPathComponent("fake-xcmutate.py").path,
+         "FAKE_SECONDS": "\(seconds)"].merging(extra) { $1 }
+    }
+
+    static func run(_ arguments: [String], _ environment: [String: String]) throws -> (status: Int32, output: String) {
+        try #require(runProcess("/usr/bin/python3", [script] + arguments, environment: environment))
+    }
+
+    /// Starts the script in a process group of its own (so that a signal can reach it and its parts as Ctrl-C would).
+    static func start(_ arguments: [String], _ environment: [String: String]) throws -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-c", "import os, sys; os.setpgid(0, 0); os.execv(sys.executable, [sys.executable] + sys.argv[1:])",
+                             script] + arguments
+        process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        return process
+    }
+
+    static func waitUntil(_ seconds: Double, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition() && Date() < deadline {
+            usleep(50_000)
+        }
+        return condition()
+    }
+
+    static func events(_ queue: URL) throws -> [[String: Any]] {
+        let text = try String(contentsOf: queue.appendingPathComponent("queue.log"), encoding: .utf8)
+        return text.split(separator: "\n").compactMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }
+    }
+
+    /// The keys of the merged report, each as often as it occurs.
+    static func mergedKeys(_ queue: URL) throws -> [String] {
+        let data = try Data(contentsOf: queue.appendingPathComponent("merged/report.json"))
+        let report = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let results = try #require(report["results"] as? [[String: Any]])
+        return results.compactMap { ($0["mutant"] as? [String: Any])?["key"] as? String }
+    }
+
+    static func states(_ queue: URL, _ environment: [String: String]) throws -> [String: String] {
+        let result = try run(["status", queue.path, "--json"], environment)
+        let json = try #require(JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
+        let states = try #require(json["states"] as? [String: [String: String]])
+        return states.mapValues { $0["state"] ?? "" }
+    }
+
+    /// Several workers that start at once, from `run` and from `work` in other processes, claim every part once.
+    @Test func workersThatClaimAtOnceRunEveryPartOnce() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let environment = Self.environment(directory, slots: 6, seconds: 0.5)
+            let runner = try Self.start(["run", queue.path, "--parts", "6", "--workers", "3", "--", "Sources/A.swift"], environment)
+            #expect(Self.waitUntil(30) { FileManager.default.fileExists(atPath: queue.appendingPathComponent("plan.json").path) })
+            let extra = try (0..<2).map { _ in try Self.start(["work", queue.path], environment) }
+            for process in [runner] + extra {
+                process.waitUntilExit()
+            }
+            #expect(runner.terminationStatus == 0)
+            let starts = try Self.events(queue).filter { $0["event"] as? String == "start" }
+            let parts = starts.compactMap { $0["part"] as? Int }
+            #expect(parts.sorted() == Array(1...6), "\(starts)")
+            #expect(Set(starts.compactMap { $0["worker"] as? String }).count > 1)
+            #expect(try Self.states(queue, environment).values.allSatisfy { $0 == "done" })
+
+            let merged = try Self.run(["merge", queue.path], environment)
+            #expect(merged.status == 0, "\(merged.output)")
+            #expect(merged.output.contains("30 mutants: 30 Killed"), "\(merged.output)")
+            let keys = try Self.mergedKeys(queue)
+            #expect(keys.count == Self.keys.count && Set(keys) == Self.keys)
+            let selection = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: queue.appendingPathComponent("merged/selection.json"))) as? [String: Any])
+            #expect(selection["arguments"] as? [String] == ["Sources/A.swift"])
+            #expect(selection["mergedParts"] as? Int == 6)
+            #expect(selection["exitStatus"] as? Int == 0)
+        }
+    }
+
+    /// Background parts leave the reserved slot to a pull request, which takes it while they run.
+    @Test func aPullRequestTakesTheReservedSlotDuringTheRun() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let environment = Self.environment(directory, slots: 3, seconds: 2)
+            let runner = try Self.start(["run", queue.path, "--parts", "4", "--workers", "3", "--", "Sources/A.swift"], environment)
+            let taken = { ["slot", "slot2", "slot3"].filter { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }.count }
+            // Two of the three slots go to parts; the third stays free while the third worker waits
+            #expect(Self.waitUntil(30) {
+                (try? Self.events(queue).filter { $0["event"] as? String == "start" }.count) == 2
+            })
+            #expect(taken() == 2)
+            let background = try #require(runProcess("/usr/bin/python3", [Self.slots, "acquire", "--class", "background", "--no-wait", "another part"], environment: environment))
+            #expect(background.status == 1, "\(background.output)")
+            let pull = try #require(runProcess("/bin/sh", ["-c", "\"$0\" \"$1\" acquire --no-wait 'PR 1 checks' && \"$0\" \"$1\" release", "/usr/bin/python3", Self.slots], environment: environment))
+            #expect(pull.status == 0, "\(pull.output)")
+            runner.waitUntilExit()
+            #expect(runner.terminationStatus == 0)
+            #expect(try Self.states(queue, environment).values.allSatisfy { $0 == "done" })
+        }
+    }
+
+    /// A signal to the run's process group cuts the parts short; `run` again continues them with --resume, and the
+    /// merged result holds every key once.
+    @Test func anInterruptedRunIsContinuedAndMergedOnce() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let environment = Self.environment(directory, seconds: 5)
+            let runner = try Self.start(["run", queue.path, "--parts", "6", "--workers", "3", "--", "Sources/A.swift"], environment)
+            // Once the three parts have started (each has its selection.json) and the stand-in waits for its end
+            #expect(Self.waitUntil(30) {
+                (1...6).filter { FileManager.default.fileExists(atPath: queue.appendingPathComponent("part-\($0)/selection.json").path) }.count == 3
+            })
+            usleep(500_000)
+            kill(-runner.processIdentifier, SIGTERM)
+            runner.waitUntilExit()
+            #expect(runner.terminationStatus == 1)
+            let cut = try Self.states(queue, environment)
+            #expect(cut.values.filter { $0 == "interrupted" }.count == 3 && cut.values.filter { $0 == "pending" }.count == 3, "\(cut)")
+            let early = try Self.run(["merge", queue.path], environment)
+            #expect(early.status == 2 && early.output.contains("not every part is done"), "\(early.output)")
+            #expect(!FileManager.default.fileExists(atPath: queue.appendingPathComponent("merged").path))
+
+            let again = try Self.run(["run", queue.path], Self.environment(directory, seconds: 0.2))
+            #expect(again.status == 0, "\(again.output)")
+            let starts = try Self.events(queue).filter { $0["event"] as? String == "start" }
+            #expect(starts.filter { $0["resume"] as? Bool == true }.count == 3)
+            let merged = try Self.run(["merge", queue.path], environment)
+            #expect(merged.status == 0, "\(merged.output)")
+            let keys = try Self.mergedKeys(queue)
+            #expect(keys.count == Self.keys.count && Set(keys) == Self.keys)
+        }
+    }
+
+    /// A worker added with more slots runs parts beside the first; a split that is going is never renumbered.
+    @Test func moreSlotsAddWorkersButNeverRenumberTheSplit() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            // Two slots: one for background parts
+            let runner = try Self.start(["run", queue.path, "--parts", "4", "--", "Sources/A.swift"], Self.environment(directory, slots: 2, seconds: 2))
+            #expect(Self.waitUntil(30) {
+                (try? Self.events(queue).filter { $0["event"] as? String == "start" }.count) == 1
+            })
+            let renumbered = try Self.run(["run", queue.path, "--parts", "3"], Self.environment(directory))
+            #expect(renumbered.status == 2 && renumbered.output.contains("never renumbered"), "\(renumbered.output)")
+            let other = try Self.run(["run", queue.path, "--", "Sources/B.swift"], Self.environment(directory))
+            #expect(other.status == 2 && other.output.contains("give no arguments to continue it"), "\(other.output)")
+            // Three slots: a second background part may run
+            let added = try Self.run(["work", queue.path], Self.environment(directory, slots: 3, seconds: 1))
+            #expect(added.status == 0, "\(added.output)")
+            runner.waitUntilExit()
+            let events = try Self.events(queue)
+            var running = 0, most = 0
+            for event in events {
+                if event["event"] as? String == "start" { running += 1; most = max(most, running) }
+                if event["event"] as? String == "end" { running -= 1 }
+            }
+            #expect(most == 2, "\(events)")
+            #expect(Set(events.compactMap { $0["event"] as? String == "start" ? $0["part"] as? Int : nil }) == [1, 2, 3, 4])
+        }
+    }
+
+    /// A part that fails (no report) or is cut short twice by itself is not taken again until --retry-failed.
+    @Test func failedPartsWaitForRetryFailed() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let fail = directory.appendingPathComponent("fail"), cut = directory.appendingPathComponent("cut")
+            try "2".write(to: fail, atomically: true, encoding: .utf8)
+            try "3 3".write(to: cut, atomically: true, encoding: .utf8)
+            let environment = Self.environment(directory, seconds: 0.1, extra: ["FAKE_FAIL": fail.path, "FAKE_CUT": cut.path])
+            let first = try Self.run(["run", queue.path, "--parts", "3", "--workers", "1", "--", "Sources/A.swift"], environment)
+            #expect(first.status == 1, "\(first.output)")
+            #expect(try Self.states(queue, environment) == ["1": "done", "2": "failed", "3": "failed"])
+            let status = try Self.run(["status", queue.path], environment)
+            #expect(status.output.contains("ended with exit 1 without a report"), "\(status.output)")
+            #expect(status.output.contains("cut short 2 times without a signal"), "\(status.output)")
+            let refused = try Self.run(["merge", queue.path], environment)
+            #expect(refused.status == 2 && refused.output.contains("part 2 failed"), "\(refused.output)")
+            // Without --retry-failed nothing waits
+            let idle = try Self.run(["run", queue.path, "--workers", "1"], environment)
+            #expect(idle.status == 1)
+            let retried = try Self.run(["run", queue.path, "--workers", "1", "--retry-failed"], environment)
+            #expect(retried.status == 0, "\(retried.output)")
+            let merged = try Self.run(["merge", queue.path], environment)
+            #expect(merged.status == 0, "\(merged.output)")
+            #expect(Set(try Self.mergedKeys(queue)) == Self.keys)
+        }
+    }
+
+    @Test func refusesArgumentsThatTheQueueGives() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let result = try Self.run(["run", queue.path, "--parts", "2", "--", "--shard", "1/2"], Self.environment(directory))
+            #expect(result.status == 2 && result.output.contains("take no --shard or --resume"), "\(result.output)")
+            let none = try Self.run(["run", queue.path], Self.environment(directory))
+            #expect(none.status == 2 && none.output.contains("no plan"), "\(none.output)")
+        }
+    }
+}
+
+/// scripts/self-mutation-split-replay.py: one selection split into n parts on the slots of heavy-slot.py.
+@Suite struct SelfMutationSplitReplayTests {
+    static let script = repositoryRoot.appendingPathComponent("scripts/self-mutation-split-replay.py").path
+
+    @Test func comparesSplitsOfARecordedSelection() throws {
+        try withTemporaryDirectory { directory in
+            // Eight mutants of a minute each, in a report of one session whose mutant phase took ten minutes, two of
+            // them the first shared test process: the eight minutes are those of the mutants
+            let results = (0..<8).map { #"{"mutant": {"key": "K\#($0)"}, "status": "Killed", "durationSeconds": 30}"# }
+            let report = directory.appendingPathComponent("report.json")
+            try #"{"results": [\#(results.joined(separator: ","))], "durations": {"mutantPhaseSeconds": 600, "breakdown": {"startupRunSeconds": 120}}}"#
+                .write(to: report, atomically: true, encoding: .utf8)
+            let result = try #require(runProcess("/usr/bin/python3", [Self.script, report.path, "--parts", "1,2,3", "--setup", "5", "--slots", "3", "--reserve", "1", "--json"]))
+            #expect(result.status == 0, "\(result.output)")
+            let json = try #require(JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
+            #expect(json["mutants"] as? Int == 8)
+            #expect(json["mutant_minutes"] as? Double == 8)
+            #expect(json["background_slots"] as? Int == 2)
+            let splits = try #require(json["splits"] as? [[String: Any]])
+            #expect(splits.map { $0["machine"] as? Double } == [13, 18, 23])
+            #expect(splits.map { $0["waves"] as? Int } == [1, 1, 2])
+            let one = splits[0]
+            #expect(one["wall"] as? Double == 13 && one["tail_idle_slot_minutes"] as? Double == 13)
+            // Three parts in two background slots: the third starts when the first ends
+            let three = splits[2]
+            let longest = try #require(three["longest_part"] as? Double)
+            #expect(try #require(three["wall"] as? Double) > longest)
+
+            let shard = directory.appendingPathComponent("shard.json")
+            try #"{"results": [], "shard": {"index": 1, "count": 2}}"#.write(to: shard, atomically: true, encoding: .utf8)
+            let refused = try #require(runProcess("/usr/bin/python3", [Self.script, shard.path]))
+            #expect(refused.status != 0 && refused.output.contains("a shard or a merged report"), "\(refused.output)")
+        }
+    }
+
+    @Test func aSyntheticSelectionHasSlowOutliers() throws {
+        let result = try #require(runProcess("/usr/bin/python3", [Self.script, "--synthetic", "200", "--parts", "3", "--json"]))
+        #expect(result.status == 0, "\(result.output)")
+        let json = try #require(JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
+        #expect(json["mutants"] as? Int == 200)
+        let minutes = try #require(json["mutant_minutes"] as? Double)
+        // 85 % at 4 s, 13 % at 5 min and 2 % at 25 min would be about 241 minutes; the seed fixes the draw
+        #expect(minutes > 180 && minutes < 300, "\(minutes)")
+    }
+}

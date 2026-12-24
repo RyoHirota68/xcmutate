@@ -287,6 +287,17 @@ background jobs end and the slot-minutes left idle while a job waited: from a fi
 (`scripts/fixtures/heavy-slot/release-pilot.txt` is an example), from the log (`--from-log`), simulated or, with
 `--live`, with the real script and sleeps in a temporary directory.
 
+`scripts/self-mutation-queue.py` runs a self-mutation selection split into n parts by the tool's `--shard k/n` on
+those background slots: `run <dir> --parts n -- <arguments of self-mutation.sh>` records the split (the number of
+parts, the arguments, HEAD and one build of the tool) and starts workers, each of which takes a slot, claims the next
+part that is not done, runs it in `<dir>/part-k` and releases the slot, until no part is left. A part that was cut
+short is continued there with `--resume`; `run <dir>` continues a split, `work <dir>` adds a worker when more slots
+become free, and the number of parts never changes. `merge <dir>` refuses until every part is done, merges the
+reports with `xcmutate merge` (which refuses a missing or repeated shard) and judges the merged result as the check
+judges a run. `scripts/self-mutation-split-replay.py` replays a selection (the reports of earlier runs, or a made-up
+one with slow outliers) split into 3, 4, 6, 12 and 24 parts on the slots and compares the wall time, the machine time
+and the slot-minutes left idle at the end. Both scripts describe the details.
+
 | Change | Run |
 |--------|-----|
 | Documentation only | Relative links and anchors must resolve; CI checks them in every Markdown file (`DocumentationLinkTests`) |
