@@ -282,6 +282,105 @@ struct DisableCommentTests {
         #expect(DisableComments.marker == "xcmutate:")
     }
 
+    /// #286: a comment that quotes the tool's output or names a directive inside a sentence directs nothing and is
+    /// not warned about.
+    @Test func theMarkerQuotedInsideACommentIsNotADirective() {
+        let source = """
+        func f(_ a: Int) -> Bool {
+            /// What a run said when it stopped (`xcmutate: stopped: [stage] …` and the indented lines after it).
+            let x = a > 1
+            // A CI log line such as xcmutate: stopped: [build] the build failed means the build broke.
+            let y = a > 2
+            // Writing `xcmutate:disable-next-line` here would hide the next line.
+            let z = a > 3
+            /* The tool prints "xcmutate: warning: …" for this. */
+            let w = a > 4
+            // Put `// xcmutate:disable-line` or "/* xcmutate:disable-line */" after the code instead.
+            let v = a > 5
+            /// ```
+            /// xcmutate: stopped: [build] the build failed
+            /// ```
+            let u = a > 6
+            /// For example `foo() // xcmutate:disable -- reason`, or “xcmutate:disable-line”.
+            let t = a > 7
+            return x && y && z && w && v && u && t
+        }
+
+        """
+        let result = generate(source, options: GeneratorOptions(operators: [.boundary]))
+        #expect(result.warnings.isEmpty, "\(result.warnings)")
+        #expect(result.ignored.isEmpty)
+        #expect(result.mutants.map(\.start.line) == [3, 5, 7, 9, 11, 15, 17])
+    }
+
+    /// Every place a directive can start a comment keeps working.
+    @Test func aDirectiveThatStartsACommentWorksInEveryKindOfComment() {
+        let source = """
+        func f(_ a: Int) -> Bool {
+            //xcmutate:disable-next-line
+            let b = a > 1
+            /// xcmutate:disable-next-line boundary -- in a doc comment
+            let c = a > 2
+            /** xcmutate:disable-next-line */
+            let d = a > 3
+            /*
+             * xcmutate:disable-next-line -- on a line inside a block comment */
+            let e = a > 4
+            let g = a > 5 // swiftlint:disable:this identifier_name // xcmutate:disable-line
+            // xcmutate: disable-next-line
+            let h = a > 6
+            /*** xcmutate:disable-next-line */
+            let i = a > 7
+            let j = a > 8 //\u{3000}xcmutate:disable-line
+            let k = a > 9 ? "a > b" : "a"// xcmutate:disable-line
+            let m = a > 10 ? /* c */ "a" : "b"// xcmutate:disable-line
+            let n = a > 11 // see "x"// xcmutate:disable-line
+            let o = a > 12 ? "`" : "http://x"// xcmutate:disable-line
+            let p = a > 13 // checked against the users' // xcmutate:disable-line
+            let q = a > 14 // xcmutate: stopped: [build] // xcmutate:disable-line
+            return b && c && d && e && g && h && i && j && !k.isEmpty && !m.isEmpty && n && !o.isEmpty && p && q
+        }
+
+        """
+        let result = generate(source, options: GeneratorOptions(operators: [.boundary]))
+        #expect(result.ignored.map(\.start.line) == [3, 5, 7, 10, 11, 13, 15, 16, 17, 18, 19, 20, 21, 22])
+        #expect(result.mutants.isEmpty)
+        #expect(result.warnings.isEmpty, "\(result.warnings)")
+        // The public initializer reads only comment text too
+        let alone = DisableComments(source: "let c = \"`\" + \"a\\\"b\" // xcmutate:disable-line\n")
+        #expect(alone.isDisabled(line: 1, operator: .boundary))
+        #expect(alone.warnings.isEmpty)
+        #expect(!DisableComments(source: "/// prints `xcmutate: stopped: …`\nlet c = 1 > 0\n").isDisabled(line: 2, operator: .boundary))
+    }
+
+    /// A misspelled directive, and a known one that does not start its comment (it was read before #286), are
+    /// warned about; neither disables anything.
+    @Test func aDirectiveThatDirectsNothingIsWarnedAbout() {
+        let source = """
+        func f(_ a: Int) -> Bool {
+            // xcmutate:disabel
+            let b = a > 1
+            let c = a > 2 // TODO xcmutate:disable-line boundary
+            // xcmutate:disable
+            let d = a > 3
+            // end of the section, xcmutate:enable
+            let e = a > 4
+            // xcmutate:enable
+            let f = a > 5 // TODO xcmutate: disable-line
+            let g = a > 6 // TODO xcmutate:disable-line--flaky
+            let h = a > 7 // TODO (xcmutate:disable-line)
+            return b && c && d && e && f && g && h
+        }
+
+        """
+        let result = generate(source, options: GeneratorOptions(operators: [.boundary]))
+        #expect(result.mutants.map(\.start.line) == [3, 4, 10, 11, 12])
+        #expect(result.ignored.map(\.start.line) == [6, 8])
+        #expect(result.warnings.map(\.line) == [2, 4, 7, 10, 11, 12], "\(result.warnings)")
+        #expect(result.warnings.first?.message.contains("unknown directive `xcmutate:disabel`") == true)
+        #expect(result.warnings[2].message.contains("`xcmutate:enable` does not start the comment"))
+    }
+
     @Test func blockWithoutNamesDisablesEverythingUntilEnable() {
         let source = "// xcmutate:disable\nlet a = 1 > 0\n// xcmutate:enable\nlet b = 2 > 1\n"
         let result = generate(source, options: GeneratorOptions(operators: [.boundary]))

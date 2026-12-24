@@ -78,6 +78,8 @@ Otherwise the candidates are the Swift files that git tracks, plus untracked fil
 | `// xcmutate:disable-line [operators…]` | The same line |
 | `// xcmutate:disable [operators…]` … `// xcmutate:enable [operators…]` | The lines in between, both ends included |
 
+- `xcmutate:` must start the comment: right after `//`, `///`, `/*` or `/**`, or at the start of a line inside a block comment. After another tool's directive, start a new comment: `// swiftlint:disable:this force_cast // xcmutate:disable-line`. A directive elsewhere in a comment, inside a sentence included (`// TODO xcmutate:disable-line`), disables nothing and is reported as a warning.
+- Text that quotes the tool is not a directive and is not warned about: `xcmutate:` inside a code span (``/// prints `xcmutate: stopped: …` ``) or between quotation marks `"` in the comment, or right after `'`, `“` or `‘`, and `xcmutate:` followed by a space and something other than a directive, anywhere in a comment (the tool's output, `xcmutate: stopped: [build] …`, in a sentence or in a code block). A misspelled directive with no space, such as `// xcmutate:disabel`, is reported as a warning.
 - With operator names (separated by spaces or commas) only those operators are disabled; without names, all are.
 - A reason goes after ` -- `: `// xcmutate:disable-next-line boundary -- the boundary is covered by an integration test`.
 - An unknown operator name is a warning and that directive disables nothing. With a typo such as `boundry`, hiding nothing and warning is the visible failure; hiding everything would not be. The warning appears on stderr and in the report (`warnings`, kind `disableComment`).
