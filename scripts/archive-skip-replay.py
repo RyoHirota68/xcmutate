@@ -287,8 +287,8 @@ def branch_runs(source, pr):
 
 def runs_of(source, pr, commits):
     """The ci.yml runs of the pull request, and how many runs of its branch name were left out. A run counts when it
-    was created while the pull request was open, GitHub lists no other pull request for it, and its commit is one of
-    the pull request's or it ran from the same repository: a commit that a rebase or a force push replaced is no longer
+    was created while the pull request was open from the pull request's repository (when that is known), GitHub lists
+    no other pull request for it, and its commit is one of the pull request's or the repository is known: a commit that a rebase or a force push replaced is no longer
     among the pull request's commits (such runs are marked). A run of the same branch name from another repository (a
     fork) or outside that time is another pull request's."""
     shas = set(commits) | {pr["head"]["sha"]}
@@ -300,10 +300,11 @@ def runs_of(source, pr, commits):
         # same commits, and the earlier one's runs are not this one's
         its_own = ((not run.get("pull_requests") or pr["number"] in run["pull_requests"])
                    and created and opened and opened <= created and (closed is None or created <= closed))
-        if its_own and run.get("head_sha") in shas:
+        repo = pr["head"]["repo"]["full_name"]    # None when the fork is gone
+        same_repo = run.get("head_repository") == repo
+        if its_own and run.get("head_sha") in shas and (same_repo or repo is None):
             chosen.append(dict(run, replaced_commit=False))
-        elif (its_own and pr["head"]["repo"]["full_name"]
-              and run.get("head_repository") == pr["head"]["repo"]["full_name"]):
+        elif its_own and repo and same_repo:
             chosen.append(dict(run, replaced_commit=True))
         else:
             left_out += 1
@@ -332,9 +333,11 @@ def archive_outcome(source, job):
     """failed (a failure, or stopped at its time limit), cancelled (after its start, for another reason), unknown (a
     cancellation whose cause cannot be read, a job not finished when read, times that do not fit, another conclusion),
     or None (passed, skipped, or never started)."""
+    if job["class"] in ("skipped", "no-runner"):
+        return None         # never started: no runner took it ("not acquired"), whatever its conclusion
     if job["conclusion"] in FAILED:
         return "failed"
-    if job["conclusion"] == "success" or job["class"] in ("skipped", "no-runner"):
+    if job["conclusion"] == "success":
         return None
     if job["class"] != "assigned" or job["conclusion"] != "cancelled":
         return "unknown"    # unfinished, times that do not fit, or another conclusion (neutral, stale, ...)
