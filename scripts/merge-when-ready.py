@@ -32,7 +32,7 @@ the checks that `gh pr checks --required` reports), on that commit.
   by hand (`workflow_dispatch`, such as a run of the regressions on GitHub that waited for a macOS runner and was
   cancelled) does not stop the script: it tested nothing, such a run is not one of the pull request's checks, and
   whatever the merge needs from it has to have passed before the script is started (see below). The script says so
-  once in its log. A job cancelled after it started (by hand, or at its `timeout-minutes`, which GitHub reports as a
+  once in its log and, after the merge, in a comment on the pull request. A job cancelled after it started (by hand, or at its `timeout-minutes`, which GitHub reports as a
   cancellation) still stops it, and so does a cancelled required job.
 - --ignore-check NAME (it can be given more than once) names a check that is not required and that the person who
   starts the script has decided not to look at, because the same check passed in another way on the --head commit
@@ -53,7 +53,7 @@ the checks that `gh pr checks --required` reports), on that commit.
   that is still queued or running (such as a macOS job waiting for a runner). Anything else the merge needs, such as a
   run of the regressions, has to have passed before the script is started.
 - It never uses `--admin`, never edits the pull request (its only write besides the merge is the comment that lists
-  the checks ignored with --ignore-check), and stops after --max-hours (default 24).
+  the checks that did not pass and did not stop it), and stops after --max-hours (default 24).
 
 Polling: one poll makes three or four API calls. Keep the interval at five minutes (GitHub allows 5,000 calls an hour
 for an account, shared by everything that uses it).
@@ -372,12 +372,13 @@ class Watcher:
         print(f"{time.strftime('%H:%M')} #{self.number}: {line}; it does not stop the merge", flush=True)
 
     def comment_ignored(self, sha):
-        """After the merge, says on the pull request which checks given with --ignore-check had not passed."""
-        lines = [line for name, line in self.ignored.values() if name in self.ignore]
+        """After the merge, says on the pull request which checks that are not required had not passed and did not stop
+        it: those given with --ignore-check and the jobs of runs started by hand that were cancelled before they started."""
+        lines = [line for _, line in self.ignored.values()]
         if not lines:
             return
-        body = (f"Merged at {sha} by merge-when-ready.py, which did not look at these checks that are not required, "
-                "as asked with --ignore-check:\n\n" + "\n".join(f"- {line}" for line in lines))
+        body = (f"Merged at {sha} by merge-when-ready.py, which did not stop on these checks that are not required "
+                "(each says why):\n\n" + "\n".join(f"- {line}" for line in lines))
         result = self.github.run("pr", "comment", str(self.number), "--repo", self.github.repo, "--body", body,
                                  check=False)
         if result.returncode != 0:

@@ -690,6 +690,15 @@ import Testing
         #expect(Self.merges(stopped.calls).isEmpty)
         #expect(!stopped.calls.contains { $0.starts(with: ["pr", "comment"]) })
 
+        // Every job of the run cancelled before it started, its last one too: the merge goes on, and the comment names
+        // each job that did not stop it
+        let cancelled = Self.manualRegressions.map { $0.merging(["conclusion": "cancelled"]) { $1 } }
+        let unrun = try Self.run(state.merging(["check_runs": Self.linuxPassed + cancelled]) { $1 })
+        #expect(unrun.status == 0, "\(unrun.output)")
+        let unrunComment = try #require(unrun.calls.filter { $0.starts(with: ["pr", "comment"]) }.only?.last)
+        #expect(unrunComment.contains("- regressions ended with cancelled (not required, cancelled before it started"), "\(unrunComment)")
+        #expect(unrunComment.contains("- build ended with cancelled"), "\(unrunComment)")
+
         let merged = try Self.run(state, ["--once", "--ignore-check", "regressions"])
         #expect(merged.status == 0, "\(merged.output)")
         #expect(merged.output.contains("regressions ended with failure (given with --ignore-check)"), "\(merged.output)")
@@ -698,7 +707,7 @@ import Testing
         let body = try #require(comment.last)
         #expect(body.contains("Merged at \(Self.sha)") && body.contains("- regressions ended with failure"), "\(body)")
         #expect(body.contains("actions/runs/901/job/13"), "\(body)")
-        #expect(!body.contains("build"), "\(body)")
+        #expect(body.contains("- build ended with cancelled (not required, cancelled before it started"), "\(body)")
         // The event of the run is read once, however many of its jobs were cancelled
         #expect(merged.calls.filter { $0 == ["run", "view", "901", "--repo", "owner/repo", "--json", "event"] }.count == 1)
 
