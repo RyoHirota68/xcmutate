@@ -10,9 +10,9 @@ compare` then says which mutants the changed tests detect that the tests before 
 the checkout is the run of the action: its reports and outputs are the usual ones, and the comparison is added to its
 Markdown report, the job summary and the pull-request comment.
 
-When the pull request changes xcmutate.accepted.json, both runs read the file of the merge base (one copy outside both
-checkouts, --accepted), so that a mutant that the pull request accepts is still judged as before and its loss is
-shown. The accepted mutants that the pull request adds, removes or explains anew are listed apart from the comparison
+When the pull request changes xcmutate.accepted.json, both runs read the entries that both ends accept (one file
+outside both checkouts, --accepted), so that a mutant that the pull request accepts or stops accepting is judged in
+both runs and its loss is shown. The accepted mutants that the pull request adds, removes or explains anew are listed apart from the comparison
 (acceptance-changes.json). Neither run applies the gates of the inputs: the pull request has no mutated line of its
 own, and a gate on whole files would fail a pull request for gaps that it did not touch.
 
@@ -298,12 +298,18 @@ def names_gate(name, text):
     # YAML is not parsed. The lines of the top-level key run (to the next top-level key): a gate's name followed by
     # a colon anywhere outside a whole-line comment counts, also in a string or a trailing comment
     lines, block = text.removeprefix("\ufeff").splitlines(), []
+    content = [line for line in lines if not line.lstrip().startswith("#")]
+    # Explicit keys and escapes can spell a key that a search of names does not see: no comparison on a guess
+    if any(re.match(r"\s*\?(\s|$)", line) or "\\" in line for line in content):
+        return True
     for index, line in enumerate(lines):
         if re.match(r"[\"']?run[\"']?\s*:", line):
             block = [line] + [following for following in itertools.takewhile(
                 lambda following: not following or following[0] in " \t#", lines[index + 1:])]
             break
     # No top-level run line (a flow mapping, an indented document) or an alias or merge key in it: the whole file
+    if block and block[0].count("{") + block[0].count("[") > block[0].count("}") + block[0].count("]"):
+        block = []   # a flow mapping of run that goes on below its line
     if not block or any(re.search(r"(^|[\s,{\[:])[*&]|<<\s*:", line) for line in block
                         if not line.lstrip().startswith("#")):
         block = lines
@@ -366,15 +372,15 @@ def acceptance_policy(base, plan, env, directory):
                          "that this pull request changes")
     if env.get("INPUT_PROFILE") or argument(env, "--profile") is not None or argument(env, "--config") is not None:
         raise Incomplete(f"a profile or a config file of args may hold gates, which the run of the pull request "
-                         f"would apply with the {ACCEPTED} of the merge base")
+                         f"would apply with the accepted mutants of the comparison, not those of {ACCEPTED}")
     gates = [option for option in GATE_OPTIONS if argument(env, option) is not None]
     if gates:
         raise Incomplete(f"args give {', '.join(gates)}, which the run of the pull request would apply with the "
-                         f"{ACCEPTED} of the merge base")
+                         f"accepted mutants of the comparison, not those of {ACCEPTED}")
     config = config_with_gates()
     if config:
         raise Incomplete(f"{config} names a gate ({', '.join(GATE_KEYS)}), which the run of the pull request would "
-                         f"apply with the {ACCEPTED} of the merge base")
+                         f"apply with the accepted mutants of the comparison, not those of {ACCEPTED}")
     if explicit is not None:
         top = Path(output("git", "rev-parse", "--show-toplevel").strip()).resolve()
         root_file = top / ACCEPTED
@@ -382,16 +388,19 @@ def acceptance_policy(base, plan, env, directory):
             else Path(given) == root_file
         if same:
             raise Incomplete(f"args give --accepted {code(explicit)}, the {ACCEPTED} that this pull request changes: "
-                             "both runs would read the version of the pull request, not the one of the merge base")
+                             "both runs would read the version of the pull request, not the keys that both ends accept")
         return given, label, changes
+    # The entries that both ends accept, from the file of the merge base: a key that the pull request adds or
+    # removes is judged in both runs, so that neither can hide or blur a loss. Without a file at the merge base, the
+    # tool's empty policy, written out so that both runs get the same path
     path = Path(directory) / ACCEPTED
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Without a file at the merge base, the tool's empty policy, written out so that both runs get the same path
-    path.write_text(base_text if base_text is not None else '{"accepted": [], "version": 1}\n')
-    if base_text is None:
-        return (str(path), f"no accepted mutants: the merge base has no `{ACCEPTED}`, which this pull request adds",
-                changes)
-    return str(path), f"`{ACCEPTED}` of the merge base, which this pull request changes", changes
+    policy = json.loads(base_text) if base_text is not None else {"accepted": [], "version": 1}
+    removed = {row["key"] for row in changes["removed"]}
+    policy["accepted"] = [entry for entry in policy["accepted"] if entry["key"] not in removed]
+    path.write_text(json.dumps(policy, indent=2, sort_keys=True) + "\n")
+    return (str(path), f"{len(policy['accepted'])} that `{ACCEPTED}` accepts both at the merge base and in this pull "
+            "request, which changes it", changes)
 
 
 def acceptance_summary(policy, changes, companions, from_args=False):
@@ -407,8 +416,9 @@ def acceptance_summary(policy, changes, companions, from_args=False):
     lines += ["### Accepted mutants that this pull request changes", "",
               f"Not applied to the runs: both read the file given with --accepted in args, not `{ACCEPTED}`."
               if from_args else
-              "Not applied to the runs: both read the accepted mutants of the merge base. A mutant that this pull "
-              "request accepts and its tests no longer detect is in the comparison as detected before and not now.",
+              "Not applied to the runs: both read only the keys accepted both at the merge base and in this pull "
+              "request. A mutant that this pull request accepts or stops accepting is judged in both runs, and when "
+              "its tests no longer detect it, it is in the comparison as detected before and not now.",
               ""]
     for name, label in (("added", "Accepted now, not before"), ("removed", "Accepted before, not now"),
                         ("reasonChanged", "Another reason")):

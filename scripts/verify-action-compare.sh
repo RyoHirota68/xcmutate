@@ -17,8 +17,9 @@
 #      both runs read one empty policy outside the checkout, and the accepted key is listed apart; with
 #      fail-on-lost the outputs say lost and the last step fails
 #   7. from a base whose accepted file accepts the boundary mutant: the file removed with a test that detects that
-#      mutant (no added detection), and a reason edited with a key added and a test that behaves the same (no added
-#      or lost detection)
+#      mutant (added: no run accepts it), and a reason edited with a key added and a test that behaves the same (no
+#      added or lost detection); from a base that accepts the swap, which its tests kill: the key removed with the
+#      assertions (lost, not incomplete)
 #   8. a malformed accepted file, --accepted in args naming the changed file, and a profile: one run, and the
 #      outputs say incomplete
 #   9. --accepted in args naming another file: kept, and no copy of the merge base's file
@@ -214,7 +215,7 @@ fi
 [[ "$(changes)" == "1 0 0" ]] || fail "accept-lost: acceptance changes $(changes)"
 grep -q 'Detected before, not now: 1' mutation-report/comment.md || fail "accept-lost: the comment does not show the loss"
 grep -q 'Accepted now, not before: 1' mutation-report/comment.md || fail "accept-lost: the comment does not show the accepted key"
-grep -q 'the merge base has no `xcmutate.accepted.json`' mutation-report/mutation.md || fail "accept-lost: the report does not name the policy"
+grep -q 'Accepted mutants in both runs: 0 that `xcmutate.accepted.json` accepts both' mutation-report/mutation.md || fail "accept-lost: the report does not name the policy"
 policy="$(accepted_arguments accept-lost | sort -u)"
 [[ "$(accepted_arguments accept-lost | wc -l | tr -d ' ')" == 2 && "$(wc -l <<<"$policy" | tr -d ' ')" == 1 ]] \
   || fail "accept-lost: not one --accepted for both runs: $(accepted_arguments accept-lost)"
@@ -232,9 +233,10 @@ add_assertion
 git rm -q xcmutate.accepted.json
 git_local commit -qam "Test the discount at 100 and accept nothing"
 BASE=accepting run_case unaccept
-[[ "$(counts)" == "0 0" ]] || fail "unaccept: (added lost) $(counts)"
+[[ "$(outcome added)" == "boundary Survived Killed" ]] || fail "unaccept: added $(outcome added)"
+[[ "$(counts)" == "1 0" ]] || fail "unaccept: (added lost) $(counts)"
 [[ "$(changes)" == "0 1 0" ]] || fail "unaccept: acceptance changes $(changes)"
-echo "  ok: file removed: (added lost) $(counts), acceptance changes $(changes)"
+echo "  ok: file removed and the mutant detected: (added lost) $(counts), acceptance changes $(changes)"
 git switch -qc reason accepting
 touch_test
 accepted_file "$boundary_key" "Prices of 100 and less have no discount" "$lost_key" "Also this one"
@@ -245,6 +247,18 @@ BASE=accepting run_case reason
 [[ "$(changes)" == "1 0 1" ]] || fail "reason: acceptance changes $(changes)"
 grep -q 'Another reason: 1' mutation-report/comment.md || fail "reason: the comment does not show the edit"
 echo "  ok: reason edited and a key added, same tests: (added lost) $(counts), acceptance changes $(changes)"
+git switch -qc accepting-killed main
+accepted_file "$lost_key" "Accepted, though the tests kill it"
+stage
+git_local commit -qm "Accept the swap"
+git switch -qc unaccept-lost accepting-killed
+drop_assertions
+git rm -q xcmutate.accepted.json
+git_local commit -qam "Stop accepting the swap and drop the assertions that kill it"
+BASE=accepting-killed LOST_GATE=true run_case unaccept-lost
+[[ "$(outcome lost)" == "ternary-swap Killed Survived" ]] || fail "unaccept-lost: lost $(outcome lost)"
+[[ "$(value comparison-status)" == lost ]] || fail "unaccept-lost: $(cat "$tmp/output")"
+echo "  ok: a key no longer accepted whose detection is lost: lost $(outcome lost)"
 
 echo "== 8. a malformed accepted file; --accepted naming the changed file"
 git switch -qc malformed main
@@ -256,8 +270,8 @@ one_run malformed "xcmutate.accepted.json of the pull request cannot be read"
 grep -q 'xcmutate.accepted.json of the pull request cannot be read' "$tmp/log-malformed" || fail "malformed: no reason"
 [[ "$(value comparison-status)" == incomplete ]] || fail "malformed: $(cat "$tmp/output")"
 git switch -q accept-lost
-ARGS=$'--accepted\nxcmutate.accepted.json' one_run explicit-root "not the one of the merge base"
-grep -q 'not the one of the merge base' "$tmp/log-explicit-root" || fail "explicit-root: no reason"
+ARGS=$'--accepted\nxcmutate.accepted.json' one_run explicit-root "not the keys that both ends accept"
+grep -q 'not the keys that both ends accept' "$tmp/log-explicit-root" || fail "explicit-root: no reason"
 INPUT_PROFILE=ci one_run profile "a profile or a config file of args may hold gates"
 grep -q 'a profile or a config file of args may hold gates' "$tmp/log-profile" || fail "profile: no reason"
 

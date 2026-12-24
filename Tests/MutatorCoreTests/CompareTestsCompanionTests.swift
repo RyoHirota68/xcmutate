@@ -127,8 +127,8 @@ import Testing
         }
     }
 
-    /// Both runs read one copy of the merge base's file, outside the checkout; the empty policy when the base has
-    /// none. --accepted in args is kept, unless it names the root file that the pull request changes.
+    /// Both runs read the entries that both ends accept, from one file outside the checkout; the empty policy when
+    /// the base has none. --accepted in args is kept, unless it names the root file that the pull request changes.
     @Test func choosesThePolicyOfTheMergeBase() throws {
         try withTemporaryDirectory { directory in
             let repository = directory.appendingPathComponent("repo")
@@ -174,9 +174,9 @@ import Testing
             guard lines.count == 7 else { return }
             let path = "\(policies)/xcmutate.accepted.json"
             #expect(lines[0] == """
-                ["\(path)", "no accepted mutants: the merge base has no `xcmutate.accepted.json`, which this pull request adds", {"added": 2, "removed": 0, "reasonChanged": 0}, {"accepted": [], "version": 1}]
+                ["\(path)", "0 that `xcmutate.accepted.json` accepts both at the merge base and in this pull request, which changes it", {"added": 2, "removed": 0, "reasonChanged": 0}, {"accepted": [], "version": 1}]
                 """)
-            #expect(lines[1].hasPrefix("[\"\(path)\", \"`xcmutate.accepted.json` of the merge base, which this pull request changes\", {\"added\": 1, \"removed\": 0, \"reasonChanged\": 0}, {\"accepted\": [{\"acceptedAt\": \"t\", \"key\": \"a\""), "\(lines[1])")
+            #expect(lines[1].hasPrefix("[\"\(path)\", \"1 that `xcmutate.accepted.json` accepts both at the merge base and in this pull request, which changes it\", {\"added\": 1, \"removed\": 0, \"reasonChanged\": 0}, {\"accepted\": [{\"acceptedAt\": \"t\", \"key\": \"a\""), "\(lines[1])")
             #expect(lines[2] == "\"incomplete\"")
             // An absolute path in the checkout (realpath: /private/var for /var on macOS)
             #expect(lines[3].hasPrefix("[\"/") && lines[3].hasSuffix("""
@@ -266,6 +266,41 @@ import Testing
                 """, in: directory)
             #expect(result.status == 0, "\(result.output)")
             #expect(result.output == "False True True True True\nFalse True False\nFalse True True\nFalse `docs/a ::error::x.md` True True\n", "\(result.output)")
+        }
+    }
+
+    /// A key that the pull request removes is not accepted in either run, nor one that it adds; the keys of both
+    /// ends keep the entry of the merge base.
+    @Test func acceptsInBothRunsOnlyTheKeysOfBothEnds() throws {
+        try withTemporaryDirectory { directory in
+            let repository = directory.appendingPathComponent("repo")
+            try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
+            try Self.git(repository, "init", "-q", "-b", "main")
+            try Self.write(Self.accepted([("a", "old", "t"), ("b", "r", "t")]), "xcmutate.accepted.json", in: repository)
+            try Self.git(repository, "add", "-A")
+            try Self.git(repository, "commit", "-qm", "base")
+            try Self.write(Self.accepted([("a", "new", "u"), ("c", "r", "t")]), "xcmutate.accepted.json", in: repository)
+            try Self.git(repository, "commit", "-qam", "head")
+            let policies = directory.appendingPathComponent("policies").path
+            let result = try Self.python("""
+                path, label, changes = module.acceptance_policy("HEAD~1", {"companions": ["xcmutate.accepted.json"]}, {}, \(String(reflecting: policies)))
+                print(json.dumps([(e["key"], e["reason"]) for e in json.load(open(path))["accepted"]]), label.split(" ")[0])
+                """, in: repository)
+            #expect(result.output == "[[\"a\", \"old\"]] 1\n", "\(result.output)")
+        }
+    }
+
+    /// YAML that spells a key in a way a search of names may not see (an explicit key, an escape, a flow mapping of
+    /// run continued below its line) counts as a gate.
+    @Test func countsUnusualYAMLAsAGate() throws {
+        try withTemporaryDirectory { directory in
+            let result = try Self.python("""
+                print(module.names_gate("xcmutate.yml", "run:\\n  ? failUnder\\n  : 80\\n"),
+                      module.names_gate("xcmutate.yml", "run:\\n  \\"fail\\\\u0055nder\\": 80\\n"),
+                      module.names_gate("xcmutate.yml", "run: {scheme: App,\\nfailUnder: 80}\\nprofiles: {}\\n"),
+                      module.names_gate("xcmutate.yml", "run:\\n  scheme: App\\n"))
+                """, in: directory)
+            #expect(result.output == "True True True False\n", "\(result.output)")
         }
     }
 }

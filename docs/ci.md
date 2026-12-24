@@ -266,7 +266,7 @@ Anything else takes the usual single run: Swift that is not a test, Markdown els
 
 ##### Accepted mutants in the comparison
 
-When the pull request changes `xcmutate.accepted.json`, both runs read the file of the merge base: the action takes it from git into a temporary directory outside both checkouts and passes that one path to both runs with `--accepted`. A merge base without the file gives both runs the empty policy. Both checkouts stay as they are. A mutant that the pull request accepts is therefore still run and judged in both runs, and when its test no longer detects it, the comparison lists it as detected before and not now. Rewording a reason cannot add a detection.
+When the pull request changes `xcmutate.accepted.json`, both runs accept only the keys that both ends accept: the action takes the file of the merge base from git, leaves out the entries that the pull request removes, writes it into a temporary directory outside both checkouts and passes that one path to both runs with `--accepted`. A merge base without the file gives both runs the empty policy. Both checkouts stay as they are. A mutant that the pull request accepts, or stops accepting, is therefore run and judged in both runs: when its tests no longer detect it, the comparison lists it as detected before and not now, and when a new test detects a mutant that the pull request stops accepting, as detected now and not before. Rewording a reason changes nothing in either run.
 
 The comparison counts only what the two runs show. The changes of the accepted file are listed apart, by stable key, in `acceptance-changes.json` of the artifact and in a section of the comment: keys accepted now and not before, keys no longer accepted, and keys with another reason. Changes of `acceptedAt` or `location` alone are not listed. Both the comment and `mutation.md` say which accepted mutants the runs used. An example, for a pull request that removes the assertions of a test and accepts the mutant that they detected:
 
@@ -274,11 +274,11 @@ The comparison counts only what the two runs show. The changes of the accepted f
 **Detected before, not now: 1**
 - `Sources/Shop/Price.swift::Price.discounted(_:)::ternary-swap::…`
 
-Accepted mutants in both runs: no accepted mutants: the merge base has no `xcmutate.accepted.json`, which this pull request adds.
+Accepted mutants in both runs: 0 that `xcmutate.accepted.json` accepts both at the merge base and in this pull request, which changes it.
 
 ### Accepted mutants that this pull request changes
 
-Not applied to the runs: both read the accepted mutants of the merge base. …
+Not applied to the runs: both read only the keys accepted both at the merge base and in this pull request. …
 
 **Accepted now, not before: 1**
 - `Sources/Shop/Price.swift::Price.discounted(_:)::ternary-swap::…`: `The assertions are gone`
@@ -286,14 +286,14 @@ Not applied to the runs: both read the accepted mutants of the merge base. …
 **Another reason: 0**
 ```
 
-The run of the pull request is the one that gives the outputs and the comment, so its report judges with the accepted mutants of the merge base too: a mutant that the pull request accepts is listed there as undetected, and the section above says why. The section is added even when there is no comparison (when the first run or `compare` fails).
+The run of the pull request is the one that gives the outputs and the comment, so its report judges with those keys too: a mutant that the pull request accepts is listed there as undetected, and the section above says why. The section is added even when there is no comparison (when the first run or `compare` fails).
 
 `--accepted` in `args` is kept: both runs read that file, by its absolute path in the checkout, and the action adds no file of its own. The section on the changes of `xcmutate.accepted.json` then says that the runs did not read it. A relative path is resolved in the checkout, so the run of the merge base reads the same file, even one that git does not track.
 
 There is no comparison when the pull request changes `xcmutate.accepted.json` and one of these holds. The usual single run follows, a warning gives the reason, and the comparison is incomplete (`comparison-status: incomplete`, which fails the job with `fail-on-lost`):
 
 - `args` give `--accepted` with that same file (both runs would read the version of the pull request) or `--root` (the runs would not read the file at the top).
-- A gate could apply outside the inputs that the comparison clears: a profile is given (the input `profile`, or `--profile` or `--config` in `args`), `args` give a gate (`--fail-under`, `--fail-on-survived`, `--baseline-report`, `--stop-when-gate-decided`), or the `run` object of the config file of the checkout (`xcmutate.yml`, `xcmutate.yaml` or `xcmutate.config.json`, tracked or not) names one (`failUnder`, `failOnSurvived`, `baselineReport`, `stopWhenGateDecided`). Gates of profiles do not count, since no profile applies here. In YAML, any such name followed by a colon in the lines of `run` counts, except on a line that is a comment, so the gates that `xcmutate init` writes as comments do not; without a top-level `run` line (a flow mapping, an indented document) or with an alias or a merge key in `run`, the whole file is searched. In JSON, keys that start with `_` do not count. Such a gate would judge the run of the pull request with the accepted mutants of the merge base.
+- A gate could apply outside the inputs that the comparison clears: a profile is given (the input `profile`, or `--profile` or `--config` in `args`), `args` give a gate (`--fail-under`, `--fail-on-survived`, `--baseline-report`, `--stop-when-gate-decided`), or the `run` object of the config file of the checkout (`xcmutate.yml`, `xcmutate.yaml` or `xcmutate.config.json`, tracked or not) names one (`failUnder`, `failOnSurvived`, `baselineReport`, `stopWhenGateDecided`). Gates of profiles do not count, since no profile applies here. In YAML, any such name followed by a colon in the lines of `run` counts, except on a line that is a comment, so the gates that `xcmutate init` writes as comments do not; without a top-level `run` line (a flow mapping, an indented document), with a flow mapping of `run` that goes on below its line, or with an alias or a merge key in `run`, the whole file is searched; an explicit key (`?`) or a backslash anywhere outside a comment counts as a gate. In JSON, keys that start with `_` do not count. Such a gate would judge the run of the pull request with the keys of both ends, not with the accepted mutants of the pull request.
 - The file of the merge base or of the pull request cannot be read as the tool reads it, holds one key twice with different reasons, or has keys of another scheme (`keyVersion`) than the other.
 
 It costs two runs instead of one. Any other pull request (one that changes production code or files that are neither Swift tests nor companions, or none), any other event, and `since: none` give the usual single run, with a line in the log that says why. So does a runner without `python3` (with a warning), which the step needs: the macOS runners and `ubuntu-latest` have it, the `swift` Docker images do not. When the first run or `compare` fails, a warning says so and the result of the second run stands. Without `fail-on-lost`, the comparison never changes the result of the job. [examples.md](examples.md) links a pull request that shows it.
@@ -335,7 +335,7 @@ The two runs are those of the comparison above: the same production files, every
 | Tests only; at least one mutant detected before is undetected now | `lost` | Fails. The comment and the job summary list the lost keys (ten; `comparison.json` of the artifact has them all) |
 | The merge base with the base branch cannot be found (a checkout without `fetch-depth: 0`): what the pull request changes is not known | `incomplete` | Fails, for every pull request: give `actions/checkout` `fetch-depth: 0` |
 | Swift files only (with companions), and `test-scope` fails: whether they are tests is not known | `incomplete` | Fails, with the error of `test-scope` |
-| Tests and `xcmutate.accepted.json`, and the two runs cannot use the accepted mutants of the merge base (an accepted file that cannot be read, a profile or another gate outside the inputs, `--accepted` naming that file; [above](#accepted-mutants-in-the-comparison)) | `incomplete` | Fails, with the reason; the usual single run decides the rest |
+| Tests and `xcmutate.accepted.json`, and the two runs cannot use the keys that both ends accept (an accepted file that cannot be read, a profile or another gate outside the inputs, `--accepted` naming that file; [above](#accepted-mutants-in-the-comparison)) | `incomplete` | Fails, with the reason; the usual single run decides the rest |
 | Tests only, and no complete comparison: `test-scope` chooses no production file, a run ends with an exit code other than 0 or that of a gate of a profile (3, 4, 5), a report is missing or unreadable, `compare` fails, the runs selected tests differently, or a mutant that was detected before, or not examined before (`max-mutants`, `time-limit`, RunnerError, NotActivated), has no conclusion now (`skipped`, `unmatched` or `unavailable`) | `incomplete` | Fails, with the reason in the comment, the job summary and the log (`comparison-reason`) |
 
 - A failure of the run of the checkout keeps its exit code (the output `exit-code`) and its message; the gate adds nothing to it except a loss next to a failed gate of a profile.
