@@ -12,7 +12,8 @@ same production files, never none, and what the scope file and the summary say:
   - the input files with a map: the input files; fail-on-lost with a map: every file, and why
   - no map, an unreadable map, a map of another format version, a dirty map, a map of a commit that only the pull
     request has: every file, and why
-  - a production file changed between the map and the merge base: every file, and why; only documents: the map
+  - a production file changed between the map and the merge base: every file, and why; only documents under docs/: the map is used
+  - Markdown beside the tests changed between the map and the merge base (a resource a test may read): every file
   - a new suite, a changed helper, a removed test file, a suite removed from a file that stays: every file, and why
   - a changed test file that also declares what other files can use (also a member of a test type, or an extension of
     a test type of another file), or whose suite another file inherits from: every file, and why
@@ -324,6 +325,17 @@ def main():
         bench.edit("Tests/ShopTests/PriceTests.swift", *assertion)
         bench.git("commit", "-qam", "Test the discount at 100")
         expect("only documents changed since the map", bench.run("docs-since-map", docs_map), [PRICE], "impact-map")
+        # Markdown beside the tests changed since the map: it may be a resource that a test reads
+        bench.git("switch", "-q", "main")
+        bench.write("Tests/ShopTests/expected.md", "Expected\n")
+        bench.git("add", "Tests/ShopTests/expected.md")
+        bench.git("commit", "-qm", "A fixture")
+        resource_map = bench.map("resource.json", bench.git("rev-parse", "HEAD~1"))
+        bench.branch("price-resource")
+        bench.edit("Tests/ShopTests/PriceTests.swift", *assertion)
+        bench.git("commit", "-qam", "Test the discount at 100")
+        expect("Markdown beside the tests changed since the map", bench.run("resource-since-map", resource_map),
+               [PRICE, CART], "full", reasons=["(Tests/ShopTests/expected.md)"])
         good = bench.map("current.json", bench.git("rev-parse", "main"))   # a map of main as it is now
 
         bench.branch("new-suite", "main")

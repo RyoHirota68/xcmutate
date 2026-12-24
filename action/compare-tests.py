@@ -537,9 +537,10 @@ def map_problems(path, base, version):
 
 
 def outside_the_build(path):
-    """Files that are not part of what is built: documentation and CI settings (ImpactMap.outsideTheBuild)."""
-    lower = path.lower()
-    return lower.endswith(".md") or lower.startswith(".github/") or lower.startswith("docs/") or lower == "license"
+    """Files that neither the build nor a test reads: the companions of the tests (README.md, CHANGELOG.md, Markdown
+    under docs/ and changelog.d/, the accepted file), CI settings and the license. Markdown elsewhere, beside the
+    tests say, may be a resource that a test reads."""
+    return is_companion(path) or path.startswith(".github/") or path in ("LICENSE", "LICENSE.md", "LICENSE.txt")
 
 
 def changes_since_map(commit, base):
