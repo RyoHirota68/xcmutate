@@ -343,16 +343,25 @@ struct InitAndTimingTests {
         #expect(ProjectSetup.saysDiskFull(trial + "xcodebuild: error: failed to write: No space left on device\n", errorLinesOnly: true))
         #expect(ProjectSetup.saysDiskFull("xcmutate: the work copy could not be made: ENOSPC\n", errorLinesOnly: true))
         #expect(!ProjectSetup.saysDiskFull("error: the cart is out of space\n", errorLinesOnly: true))
-        try withTemporaryDirectory { work in
-            let fm = FileManager.default
-            try fm.createDirectory(at: work.appendingPathComponent("DerivedData/Build"), withIntermediateDirectories: true)
-            try "log".write(to: work.appendingPathComponent("build.log"), atomically: true, encoding: .utf8)
-            try "{}".write(to: work.appendingPathComponent("plain.json"), atomically: true, encoding: .utf8)
-            try fm.createDirectory(at: work.appendingPathComponent("plain-logs"), withIntermediateDirectories: true)
-            ProjectSetup.cleanUp(work, keepLogs: true)
-            #expect(try fm.contentsOfDirectory(atPath: work.path).sorted() == ["build.log", "plain-logs"])
-            ProjectSetup.cleanUp(work, keepLogs: false)
-            #expect(!fm.fileExists(atPath: work.path))
+        try withTemporaryDirectory { temporary in
+            // The lock files are looked for in `temporary`, not in the temporary directory of the machine
+            try PackageLockFiles.$directoryForTests.withValue(temporary) {
+                try withTemporaryDirectory { work in
+                    let fm = FileManager.default
+                    try fm.createDirectory(at: work.appendingPathComponent("DerivedData/Build"), withIntermediateDirectories: true)
+                    try "log".write(to: work.appendingPathComponent("build.log"), atomically: true, encoding: .utf8)
+                    try "{}".write(to: work.appendingPathComponent("plain.json"), atomically: true, encoding: .utf8)
+                    try fm.createDirectory(at: work.appendingPathComponent("plain-logs"), withIntermediateDirectories: true)
+                    let prefix = (CanonicalPath.of(work) + "/DerivedData/SourcePackages").replacingOccurrences(of: "/", with: "_") + "_"
+                    let lockFiles = [prefix + "Package.resolved.lock", prefix + "workspace-state.json.lock"]
+                    for name in lockFiles + ["other.lock"] { try Data().write(to: temporary.appendingPathComponent(name)) }
+                    ProjectSetup.cleanUp(work, keepLogs: true)
+                    #expect(try fm.contentsOfDirectory(atPath: work.path).sorted() == ["build.log", "plain-logs"])
+                    #expect(try fm.contentsOfDirectory(atPath: temporary.path) == ["other.lock"])
+                    ProjectSetup.cleanUp(work, keepLogs: false)
+                    #expect(!fm.fileExists(atPath: work.path))
+                }
+            }
         }
         let derivedData = URL(fileURLWithPath: "/work/w/DerivedData")
         let names = ["_work_w_DerivedData_SourcePackages_Package.resolved.lock", "_work_w_DerivedData_SourcePackages_workspace-state.json.lock",
@@ -915,7 +924,10 @@ struct InitAndTimingTests {
             let alive = base.appendingPathComponent("\(ProjectSetup.workPrefix)1")   // launchd
             let other = base.appendingPathComponent("unrelated-\(finished.processIdentifier)")
             for directory in [dead, mine, alive, other] { try fm.createDirectory(at: directory.appendingPathComponent("DerivedData"), withIntermediateDirectories: true) }
-            ProjectSetup.removeOrphanWork(in: base)
+            // The lock files are looked for in a directory of the test, not in the temporary directory of the machine
+            let temporary = base.appendingPathComponent("temporary")
+            try fm.createDirectory(at: temporary, withIntermediateDirectories: true)
+            PackageLockFiles.$directoryForTests.withValue(temporary) { ProjectSetup.removeOrphanWork(in: base) }
             #expect(!fm.fileExists(atPath: dead.path))
             #expect(fm.fileExists(atPath: mine.path) && fm.fileExists(atPath: alive.path) && fm.fileExists(atPath: other.path))
         }
