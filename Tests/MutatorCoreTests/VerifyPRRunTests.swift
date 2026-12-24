@@ -91,11 +91,11 @@ import Testing
 
     /// verify-pr.py --run against `responses` for the head `head`, in `checkout`.
     static func run(_ responses: [String: Any], head: String, checkout: Checkout, in directory: URL,
-                    fail: String = "") throws -> Run {
+                    fail: String = "", options: [String] = []) throws -> Run {
         let log = directory.appendingPathComponent("run-checks.log")
         let slot = directory.appendingPathComponent("slot")
-        let result = try VerifyPRTests.plan(responses, head: head, mode: ["--run", "--checkout", checkout.directory.path],
-                                            environment: [
+        let result = try VerifyPRTests.plan(responses, options: options, head: head,
+                                            mode: ["--run", "--checkout", checkout.directory.path], environment: [
                                                 "FAKE_RUN_LOG": log.path, "FAKE_RUN_FAIL": fail,
                                                 "XCMUTATE_HEAVY_LOCK": slot.path,
                                                 "XCMUTATE_HEAVY_LOG": slot.path + ".log",
@@ -161,6 +161,22 @@ import Testing
 
     /// A failed result at the head is not run again (a later pass would hide it); what is missing runs, and its
     /// failure makes the exit status 3 and the plan `attention`.
+    /// With --audit-body, the plan printed after the run compares the description with the results of the run.
+    @Test func thePlanAfterTheRunHasTheAudit() throws {
+        try withTemporaryDirectory { directory in
+            let checkout = try Self.makeCheckout(in: directory)
+            let head = checkout.commits[1]
+            let body = "## How it was checked\n\n- [x] `fixture` passed\n"
+            let run = try Self.run(Self.responses(head, pr: ["body": body]), head: head, checkout: checkout,
+                                   in: directory, options: ["--audit-body"])
+            #expect(run.result.status == 0, "\(run.result.output)")
+            let audit = try #require(run.plan["bodyAudit"] as? [String: Any], "\(run.result.output)")
+            let findings = (audit["findings"] as? [[String: Any]]) ?? []
+            #expect(findings.first { $0["item"] as? String == "run:fixture" }?["finding"] as? String == "supported",
+                    "\(run.result.output)")
+        }
+    }
+
     @Test func aFailedCheckIsLeftAndANewFailureIsReported() throws {
         try withTemporaryDirectory { directory in
             let checkout = try Self.makeCheckout(in: directory)

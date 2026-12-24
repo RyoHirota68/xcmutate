@@ -83,6 +83,14 @@ A failed or cancelled item is left as it is: a later passed run on the same comm
 does not stop it, and stays: the plan after the run is still incomplete. It never dispatches a workflow, comments or
 merges; it ends by printing the plan again with the new results. scripts/merge-when-ready.py makes the merge.
 
+--audit-body adds `bodyAudit` (JSON) or a section "Claims in the description" (Markdown): each ticked row of the
+description's "How it was checked" that names a check, holds a placeholder or says that all checks passed, compared with
+the evidence of the plan for the head (docs/development/pr-description-audit.md). It is advisory: the plan, its status
+and the exit status stay as they are, a result pasted in the description is never evidence, and nothing of the
+description is run, opened or evaluated. With --run it audits the plan printed after the run. It uses the description
+of the pull request as already read; when the head changed the audit is discarded, and when the description or the
+base changed during the read it asks for a new plan.
+
 --replay FILE answers from a JSON file instead of GitHub (the tests use it): {"repo": "owner/name", "responses":
 {"<path>": <answer>, "diff:<path>": "<diff text>", "<path>": {"error": 404, "message": "Branch not protected"}}}.
 
@@ -218,6 +226,7 @@ class Planner:
         self.base_ref = "main"
         self.diff_text = ""   # the diff the selection was read from (with git, of Tests/ only)
         self.commit_runs = {}   # commit -> its check runs, for the jobs of workflow runs
+        self.first_pull = self.last_pull = None   # the pull request as read first and last (--audit-body)
 
     def path(self, rest):
         return f"repos/{self.repo}/{rest}"
@@ -452,7 +461,7 @@ class Planner:
     # --- the plan
 
     def make(self):
-        pr = self.pull()
+        pr = self.first_pull = self.pull()
         head_now = ((pr.get("head") or {}).get("sha") or "").lower()
         base_ref = (pr.get("base") or {}).get("ref") or "main"
         self.base_ref = base_ref
@@ -708,7 +717,8 @@ class Planner:
                                   self.next_for_ci(status, run)))
 
         # The head again, before any status: evidence read while a push came in may belong to another commit
-        head_after = ((self.pull().get("head") or {}).get("sha") or "").lower()
+        self.last_pull = self.pull()
+        head_after = ((self.last_pull.get("head") or {}).get("sha") or "").lower()
         if head_after != self.head:
             return self.head_changed(result, head_after)
 
@@ -851,6 +861,540 @@ def read_local(paths):
     return results
 
 
+# --- the audit of the description (--audit-body)
+
+# The template's section, and what in it is read: rows of a task list, outside code fences, quotes and HTML comments
+SECTION = re.compile(r"^#{1,6}\s+How it was checked\s*#*\s*$", re.IGNORECASE)
+HEADING = re.compile(r"^\s{0,3}#{1,6}(\s|$)")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+TASK = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+\[([ xX])\](?:\s+(.*))?$")
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
+CODE = re.compile(r"`+([^`\n]+?)`+")
+# Rows of the template: one that says what was not run claims nothing; the files row names files, not checks
+NOT_RUN_ROW = re.compile(r"^\W*not run\b", re.IGNORECASE)
+GATES_ROW = re.compile(r"^\W*files that decide whether a change passes\b", re.IGNORECASE)
+EMPTY_LABEL = re.compile(r"^\W*(?:the checks for this kind of change|files that decide whether a change passes)\s*:\s*$",
+                         re.IGNORECASE)
+DOCS_ONLY = re.compile(r"^\W*docs[ -]only\b", re.IGNORECASE)
+# Placeholders for a result to be pasted, outside inline code: in code, `${UDID}`, `${{ github.sha }}`, `<UDID>` and
+# `GITHUB_OUTPUT` are a command's own syntax. A name such as SELF_MUTATION_RESULT counts in code too (not GITHUB_*).
+NAMED_PLACEHOLDER = re.compile(r"(?<![${])\b(?!GITHUB_|RUNNER_)[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:RESULTS?|LINES?|OUTPUT|SHA|COMMIT|COUNT)\b(?!\s*=)")
+PLACEHOLDERS = [re.compile(r"\b(?:TBD|TODO|FIXME|XXX)\b"),
+                re.compile(r"(?<![$\w])\{\{[^{}\n]*\}\}"),
+                # <result line>, not an autolink <https://...> nor an HTML tag
+                re.compile(r"<(?![A-Za-z][A-Za-z0-9+.-]*:)(?!/?(?:a|b|i|em|strong|code|kbd|pre|br|p|div|span|details|"
+                           r"summary|sub|sup|img|ul|ol|li|table|tr|td|th)[\s/>])[^<>\n]*\b(?:[Rr]esults?|[Oo]utput|[Ll]ine|"
+                           r"SHA|sha|[Cc]ommit|[Cc]ount|[Nn]umber)\b[^<>\n]*>")]
+# A clause that says a check did not pass, was not run or is still to come claims no pass
+NEGATION = re.compile(r"\b(?:not|never|neither|nor|skip|skipped|deferred|pending|later|will|follows?|fail|fails|failed|"
+                      r"failing|failures?|instead of|timed out|time ?out|crash|crashed|crashes|errored|unable|blocked|aborted|"
+                      r"cancell?ed|interrupted)\b|n't\b|\bto be (?:run|done|added|filled)\b|"
+                      r"\b(?:no|without)\s+(?:(?:a|an|the|any)\s+)?(?:runs?|results?|evidence|record|simulators?|"
+                      r"Macs?|runners?|devices?|time|access)\b", re.IGNORECASE)
+PASSED = re.compile(r"\b(?:pass|passes|passed|passing|succeeded|succeeds|green)\b", re.IGNORECASE)
+# "no", "nothing", "without" right before a mention negate it ("no regressions"); elsewhere they describe a result
+NEGATED_MENTION = re.compile(r"\b(?:no|nothing|none|without|nor|not)\s+(?:the\s+|any\s+)?[`\"']*$", re.IGNORECASE)
+# A `.` ends a clause only before a space or the end (not in regressions.yml)
+# A `,` before a count of failures does not end it either: "`swift test`: 906 tests, 3 failed"
+CLAUSE = re.compile(r"\.(?=\s|$)|[;()\n]|,(?!\s*\d+\s+(?:[\w-]+\s+)?(?:failed|failures?|errors?)\b)|\b(?:but|while|whereas|although|though)\b", re.IGNORECASE)
+# Counts that say nothing failed are no negation: "no failures", "0 failed", "without retries"
+BENIGN = re.compile(r"\b(?:no|zero|0)\s+(?:failures?|failed|errors?|differences?|problems?|issues?|crash(?:es)?)\b|"
+                    r"\bwithout\s+(?:retries|failures?|errors?|differences?|problems?)\b|"
+                    r"\b(?:failures?|failed|errors?)\s*[:=]?\s*0\b|"
+                    r"\bno\s+(?:[\w-]+\s+){0,3}(?:was|were|got|is|are)?\s*(?:skipped|failed|failing)\b|"
+                    r"\bnone\s+(?:failed|skipped)\b|\b(?:did not|didn't|never)\s+fail(?:ed)?\b|"
+                    # counts of a result that passed: "3 skipped", "3 not reached" ("2 failed" is a failure)
+                    r"\b\d+\s+(?:[\w-]+\s+)?(?:skipped|not reached|survived)\b|\bnot reached\b",
+                    re.IGNORECASE)
+BROAD = [re.compile(r"\b(?:all|every)(?:\s+[\w-]+){0,2}?\s+(?:checks?|jobs?)\b[^.;\n]*?\b(?:pass\w*|green|succeed\w*)\b",
+                    re.IGNORECASE),
+         re.compile(r"\b(?:CI|everything)\s+(?:is\s+)?(?:green|pass(?:es|ed)?)\b|\ball\s+green\b", re.IGNORECASE)]
+# Not the hash of a mutant's stable key (`path::declaration::operator::<16 hex>`) nor a part of a UUID
+SHA_LIKE = re.compile(r"(?<![0-9A-Za-z:-])([0-9a-f]{7,40})(?![0-9A-Za-z-])")
+# Words before a commit that make it a base of a comparison, not the commit that was tested
+BASE_WORDS = re.compile(r"(?:--since|--base|\bsince|\bonto|\bon top of|\brebased? on(?:to)?|\bbased on|\bbase|"
+                        r"\bmerge[- ]base|\b(?:diff|changes|compared?)\s+(?:from|with|to)|\bbranched off|\bleft \S+ at)"
+                        r"(?:\s+(?:at|of|to|origin/\S+|main|\S+/\S+)){0,3}[\s=`:'\"(]*$", re.IGNORECASE)
+# Other names of checks: the macOS job, the unit tests and the workflow of the regressions
+ALIASES = {"unit-tests": "swift-test", "links": "swift-test", "swift build && swift test": "swift-test",
+           "swift test": "swift-test", "regressions.yml": "regressions", "verify-regressions.sh": "regressions"}
+DISPATCHERS = ("run-checks.py", "checks.yml")
+
+
+def command_options(command):
+    """(the scripts, the options) of a command line: options and the plain word after one (`--select-tests reach`),
+    with `--x=y` read as `--x y`; placeholders (<UDID>, $UDID) and trailing punctuation left out."""
+    command = re.sub(r"<[^<>]*>", " ", command).replace('"', "").replace("'", "")
+    tokens = []
+    for token in command.split():
+        token = token.strip(",;:")
+        if token.startswith("--") and "=" in token:
+            tokens += token.split("=", 1)
+        elif token:
+            tokens.append(token)
+    scripts = [os.path.basename(t) for t in tokens if re.search(r"\.(sh|py)$", t)]
+    options, previous = set(), None
+    for token in tokens:
+        if token.startswith("-") or ("=" in token and not token.startswith("$")):
+            options.add(token)
+        elif previous and previous.startswith("--") and re.fullmatch(r"[a-z]+", token) and token not in ("for", "and"):
+            options.add(token)
+        previous = token
+    return scripts, options
+
+
+def check_commands():
+    """{script name: [(check, its options)]} from the commands of checks-for-change.py."""
+    scripts = {}
+    for name, (command, kind) in checks_for_change.CHECKS.items():
+        found, options = command_options(command)
+        if found and name != "regressions":
+            # The command of a check that needs a person is a sentence ("with and without --shared-process")
+            scripts.setdefault(found[0], []).append((name, set() if kind == "manual" else options))
+    return scripts
+
+
+def mentioned_checks(text, names, required):
+    """[(check, the start and the end of its mention, whether it is a bare name in code such as `init`)] that a text names: in inline code by its name or script (the most
+    specific command wins), and in prose `swift test`, the regressions and the required jobs."""
+    found, commands = [], check_commands()
+    for match in CODE.finditer(text):
+        code = match.group(1).strip()
+        tokens = code.split()
+        scripts = list(dict.fromkeys(os.path.basename(token) for token in tokens))
+        hits, bare = [], False
+        if code in ALIASES:
+            # `links` and `unit-tests` are words too ("moved the `links` test"): checks only as checks
+            hits, bare = [ALIASES[code]], " " not in code and "." not in code
+        elif code in names or code in required:
+            hits, bare = [code], code in names
+
+        elif re.match(r"(?:swift build\s*&&\s*)?swift test\b", code) and "--filter" not in code:
+            hits = ["swift-test"]   # `swift test --parallel`; with --filter it runs some suites only
+        elif any(script in DISPATCHERS for script in scripts):
+            if re.search(r"\s--(?:plan|list)\b", code):
+                continue   # it only shows what would run
+            # The names given to scripts/run-checks.py, or to checks.yml as -f checks="<names>": not every word of the
+            # command (`scripts/heavy-slot.py release` around it names no check)
+            given = re.findall(r"run-checks\.py([^;&|}]*)", code)
+            given += re.findall(r"checks=[\"']?([A-Za-z0-9 ,-]+)", code)
+            hits = [word for part in given for word in re.split(r"[\s,]+", part) if word in names]
+        else:
+            for script in scripts:
+                if script in ALIASES and "." in script:   # verify-regressions.sh, regressions.yml; not docs/links
+                    hits.append(ALIASES[script])
+                elif script in commands:
+                    # The variant whose options the command has, most first; none when the command has an option of
+                    # another variant that this one lacks (`verify-fixture.sh --shared-process` is no known check)
+                    _, given = command_options(code)
+                    fitting = sorted(((len(options), name, options) for name, options in commands[script]
+                                      if options <= given), reverse=True)
+                    known = set().union(*(options for _, options in commands[script]))
+                    if fitting and not (given & known) - fitting[0][2]:
+                        hits.append(fitting[0][1])
+        found += [(hit, match.start(), match.end(), bare) for hit in hits]
+    prose = CODE.sub(lambda m: " " * len(m.group(0)), text)
+    # The regressions as the check ("the regressions passed", "regressions.yml"), not the word ("fixes regressions in",
+    # "covers the regressions reported in #300")
+    for match in re.finditer(r"\bswift test\b(?!\s+--filter)|\blinux \(swift [0-9.]+\)|"
+                             r"\bregressions(?=\.yml\b|\s*:|\s+(?:check|checks|workflow|run|runs|ran|pass|passes|passed)\b)",
+                             prose, re.IGNORECASE):
+        word = match.group(0).lower()
+        found.append(("swift-test" if word == "swift test" else word if word.startswith("linux") else "regressions",
+                      match.start(), match.end(), False))
+    return found
+
+
+def negated(text, position, after=None):
+    """Whether the clause of a mention (from position to after) says the check did not pass, was not run or is still
+    to come."""
+    # Words of the prose only: a pasted result line in code ("3 tests skipped") is no negation
+    plain = CODE.sub(lambda m: " " * len(m.group(0)), text)
+    if after is None:
+        after = position
+    # A parenthesis right after the mention is about it: "`fixture` (not run, no simulator)"
+    aside = re.match(r"\s*\(([^()]*)\)", plain[after:])
+    start, end = clause_bounds(text, position)
+    if aside:
+        # The clause goes on after the parenthesis: "`fixture` (48 of 48 before the push) was not run at the head"
+        end = clause_bounds(text, after + aside.end())[1]
+    # A pass said right after the mention decides: later words describe something else ("passes with the new test that
+    # fails without the fix"); a negation before that pass still counts ("did not pass")
+    # (a pass inside the parenthesis is not one about the head: "`fixture` (passed before the rebase) was not run")
+    said = PASSED.search(plain, after + aside.end() if aside else position, end)
+    if aside and NEGATION.search(BENIGN.sub(" ", aside.group(1))):
+        if not said:
+            return True
+        # A pass after it decides; the parenthesis describes something else ("`fixture` (the new test fails without
+        # the fix) passed")
+        return bool(NEGATION.search(BENIGN.sub(" ", plain[after + aside.end():said.start()])))
+    if said and said.group(0).lower() == "pass" and NEGATION.search(BENIGN.sub(" ", plain[start:position])):
+        return True   # "could not get `fixture` to pass", "unable to make `swift test` pass"
+    if said:
+        # ...and words before the mention describe what came before ("the previously failing `swift test` now passes")
+        start, end = position, said.start()
+    return bool(NEGATION.search(BENIGN.sub(" ", plain[start:end])) or NEGATED_MENTION.search(text[:position]))
+
+
+def clause_bounds(text, position):
+    """The start and end of the clause of a mention, between delimiters outside inline code (a script's `.sh` ends no clause) and outside
+    the name of a required job such as "linux (swift 6.4)"."""
+    plain = CODE.sub(lambda m: "`" * len(m.group(0)), text)
+    plain = re.sub(r"\(swift [0-9.]+\)", lambda m: " " * len(m.group(0)), plain, flags=re.IGNORECASE)
+    starts = [m.end() for m in CLAUSE.finditer(plain, 0, position)]
+    end = CLAUSE.search(plain, position)
+    return starts[-1] if starts else 0, end.start() if end else len(text)
+
+
+def claimed_commits(text):
+    """The commits a text names as tested, leaving out a base of a comparison (--since, onto, ...)."""
+    tested = []
+    for match in SHA_LIKE.finditer(text):
+        sha = match.group(1)
+        if len(sha) != 40 and not (re.search(r"[0-9]", sha) and re.search(r"[a-f]", sha)):
+            continue    # a word or a number, not a commit
+        if BASE_WORDS.search(text[max(0, match.start() - 48):match.start()]):
+            continue
+        if (re.search(r"\b[A-Za-z_][A-Za-z0-9_]*=['\"]?$", text[:match.start()])
+                and not re.search(r"\bref=['\"]?$", text[:match.start()])):   # -f ref=<sha> names the commit tested
+            continue   # the value of a variable (MUTER_COMMIT=<sha>), not the commit tested
+        if sha not in tested:
+            tested.append(sha)
+    return tested
+
+
+def without_comments(line, comment):
+    """(the line without HTML comments outside inline code, whether a comment is still open at its end)."""
+    out, i = [], 0
+    while i < len(line):
+        if comment:
+            end = line.find("-->", i)
+            if end < 0:
+                return "".join(out), True
+            i, comment = end + 3, False
+            continue
+        code = CODE.match(line, i)
+        if code:
+            out.append(code.group(0))
+            i = code.end()
+        elif line.startswith("<!--", i):
+            comment, i = True, i + 4
+        else:
+            out.append(line[i])
+            i += 1
+    return "".join(out), comment
+
+
+def section_rows(body):
+    """(whether the section is there, whether it says docs only, its rows, its other lines). A row: {"row", "line",
+    "checked", "text", "details"}, where text is the row's own line and details its nested lines."""
+    # Typographic apostrophes as ASCII ones: "didn’t" is "didn't"
+    lines = (body or "").replace("\r\n", "\n").replace("\u2019", "'").replace("\u2018", "'").split("\n")
+    found, docs_only, rows, prose = False, False, [], []
+    inside, fence, row, comment, level = False, None, None, False, 0
+    for number, line in enumerate(lines, 1):
+        if comment or not fence:
+            # HTML comments outside fences and inline code (a `<!--` in code opens none)
+            line, comment = without_comments(line, comment)
+        opening = FENCE.match(line)
+        if fence:
+            if opening and opening.group(1)[0] == fence[0] and len(opening.group(1)) >= len(fence):
+                fence = None
+            continue
+        if opening:
+            fence = opening.group(1)
+            continue
+        heading = HEADING.match(line)
+        if heading:
+            depth = len(line.strip()) - len(line.strip().lstrip("#"))
+            if SECTION.match(line.strip()):
+                inside, found, level = True, True, depth
+            elif inside and depth <= level:
+                inside = False   # a subheading of the section stays in it
+            row = None
+            continue
+        if not inside or re.match(r"^\s*>", line):
+            continue
+        task = TASK.match(line)
+        if task:
+            indent = len(task.group(1))
+            # A task nested under another one belongs to it: an unticked or "Not run" parent covers its children
+            parent = next((r for r in reversed(rows) if r["indent"] < indent), None) if row else None
+            row = {"row": len(rows) + 1, "line": number, "indent": indent, "checked": task.group(2) != " ",
+                   "text": task.group(3) or "", "details": [], "children": 0, "parent": parent, "last": number}
+            if parent:
+                parent["children"] += 1
+            rows.append(row)
+        elif row and line.strip() and (len(line) - len(line.lstrip()) > row["indent"]
+                                       or (row["last"] == number - 1 and not LIST_ITEM.match(line)
+                                           and not DOCS_ONLY.match(line))):
+            # A nested list item is a detail; a wrapped line continues the row's own text, also without an indent right
+            # after the row's last line (a lazy continuation; not after a fence or a quote, nor "docs only")
+            row["last"] = number
+            if LIST_ITEM.match(line):
+                row["details"].append(line.strip())
+            elif row["details"]:
+                row["details"][-1] += " " + line.strip()
+            else:
+                row["text"] += " " + line.strip()
+        elif line.strip():
+            row = None
+            if DOCS_ONLY.match(line):
+                docs_only = True
+            else:
+                prose.append((number, line.strip()))
+    return found, docs_only, rows, prose
+
+
+def evidence_source(i):
+    if i["status"] == "manual":
+        return "person"
+    if i["status"] in ("missing", "not-run"):
+        return "none"   # the evidence says what was looked for, not what was observed
+    local = bool(re.search(r"on a Mac|a local result for", i["evidence"]))
+    github = bool(re.search(r"https://", i["evidence"]))
+    return "local and GitHub" if local and github else "local" if local else "GitHub" if github else "none"
+
+
+# The groups of items that are checks (not the selection, the pull request's state or a check of a person)
+CHECK_GROUPS = ("required", "ci", "run", "merge")
+VERDICTS = {"passed": "supported", "failed": "conflicting-result", "cancelled": "conflicting-result",
+            "stale": "stale-evidence", "pending": "pending", "missing": "no-evidence", "not-run": "no-evidence",
+            "manual": "needs-a-person", "blocked": "conflicting-result"}
+
+
+def audit_body(plan, planner):
+    """The claims of the section "How it was checked" of the description, each against the plan's evidence for the
+    head. Advisory: it never changes the plan, and text of the description never counts as evidence."""
+    first, last = planner.first_pull or {}, planner.last_pull or {}
+    audit = {"schema": 1, "advisory": True, "status": "", "section": False, "docs_only": False, "rows": 0,
+             "findings": []}
+    if plan["status"] == "head-changed":
+        return dict(audit, status="discarded",
+                    note="the head changed: a description read for another commit is not audited")
+    base_of = lambda pr: ((pr.get("base") or {}).get("ref"), (pr.get("base") or {}).get("sha"))
+    if (first.get("body") or "") != (last.get("body") or "") or base_of(first) != base_of(last):
+        return dict(audit, status="read-changed",
+                    note="the description or the base changed while the plan was read: plan again")
+    head, short = plan["head"], plan["head"][:12]
+    found, docs_only, rows, prose = section_rows(first.get("body") or "")
+    audit.update(section=found, docs_only=docs_only, rows=len(rows))
+    if not found:
+        return dict(audit, status="no-section", note="the description has no section \"How it was checked\"")
+    items = {i["id"]: i for i in plan["items"]}
+    names = set(checks_for_change.CHECKS)
+    required = set(plan.get("required") or [])
+    findings = audit["findings"]
+
+    def finding(row, kind, check, item_id, claim, evidence, next_step, source=None):
+        findings.append({"row": row["row"] if row else None, "line": row["line"] if row else None, "check": check,
+                         "item": item_id, "finding": kind, "claim": claim[:200], "evidence": evidence,
+                         "evidence_from": source or (evidence_source(items[item_id]) if item_id in items else "none"),
+                         "next": next_step})
+
+    def sources_of(compared):
+        found = sorted({evidence_source(i) for i in compared} - {"none"})
+        return " and ".join(found) or "none"
+
+    def item_of(check):
+        if check in ("swift-test", "links"):
+            return "macos-unit-tests"
+        for key in (f"required:{check}", f"run:{check}", f"ci:{check}", f"merge:{check}", f"manual:{check}"):
+            if key in items:
+                return key
+        return None
+
+    def claims_nothing(row):
+        """An unchecked or deferred task, what was not run, or a task nested under "Not run" (a ticked task under an
+        unticked label still claims)."""
+        if not row["checked"]:
+            return True
+        while row:
+            if NOT_RUN_ROW.match(row["text"]):
+                return True
+            row = row["parent"]
+        return False
+
+    for row in rows:
+        if claims_nothing(row):
+            continue
+        text = row["text"]
+        if DOCS_ONLY.match(text):
+            docs_only = audit["docs_only"] = True   # "- [x] Docs only": the response, ticked
+            continue
+        whole = " ".join([text] + row["details"])
+        holes = [m.group(0) for m in NAMED_PLACEHOLDER.finditer(whole)]
+        holes += [m.group(0) for p in PLACEHOLDERS for m in p.finditer(CODE.sub(" ", whole))]
+        if EMPTY_LABEL.match(text) and not row["details"] and not row["children"]:
+            holes.append("nothing after the template's label")
+        if holes:
+            # Flagged, and the row's claims are still compared with the evidence below
+            finding(row, "placeholder", None, None, text, f"unresolved: {', '.join(dict.fromkeys(holes))}",
+                    f"replace it with the result line of a run at {short}, or uncheck the row")
+        if GATES_ROW.match(text):
+            continue
+        # The row's own text and each of its nested items (a list of checks under the template's label) claim
+        # One claim per item of the plan (swift-test and links are both the unit tests), with every commit that the
+        # parts claiming it name
+        claims = {}
+        for part in [text] + row["details"]:
+            # A nested item claims the check it starts with ("- `fixture`: 48 of 48"), not one its prose mentions
+            lead = len(LIST_ITEM.match(part).group(0)) if part is not text and LIST_ITEM.match(part) else None
+            mentions = sorted(mentioned_checks(part, names, required), key=lambda mention: mention[1])
+            starts = sorted({position for _, position, _, _ in mentions})
+            # In a list of checks, what is said after the last one is said of all ("`fixture`, `init`: not run")
+            denied = {}
+            for index in range(len(mentions) - 1, -1, -1):
+                _, position, after, _ = mentions[index]
+                following = mentions[index + 1] if index + 1 < len(mentions) else None
+                listed = following and re.fullmatch(r"(?:\s*(?:,|/|&|\band\b|\bor\b))*\s*", part[after:following[1]],
+                                                    re.IGNORECASE)
+                denied[index] = negated(part, position, after) or bool(listed and denied[index + 1])
+            # ...and what is said before the first is said of the rest ("Skipped `fixture`, `init` and `muter`")
+            for index in range(len(mentions) - 1):
+                after, following = mentions[index][2], mentions[index + 1][1]
+                plain = CODE.sub(lambda m: " " * len(m.group(0)), part)
+                own_pass = PASSED.search(plain, mentions[index + 1][2],
+                                         clause_bounds(part, mentions[index + 1][1])[1])
+                if denied[index] and not own_pass and re.fullmatch(r"(?:\s*(?:,|/|&|\band\b|\bor\b))*\s*",
+                                                                   part[after:following], re.IGNORECASE):
+                    denied[index + 1] = True
+            for index, (check, position, after, bare) in enumerate(mentions):
+                if lead is not None and position != lead:
+                    continue
+                # A bare name in code (`init`, `release`) is a check only as one: at the start of a nested item, in
+                # the template's row of checks, before a colon or a parenthesis, or with a pass in its clause
+                if bare and lead is None and not (
+                        re.match(r"^\W*the checks for this kind of change\b", part, re.IGNORECASE)
+                        or re.match(r"\s*[:(]", part[after:])
+                        or PASSED.search(CODE.sub(lambda m: " " * len(m.group(0)), part), after,
+                                         clause_bounds(part, position)[1])):
+                    continue
+                if not denied[index]:
+                    claim = claims.setdefault(item_of(check) or check, [check, part, []])
+                    # The commits said between this mention and the next one (the first mention also takes the text
+                    # before it): two checks of one row may name two commits
+                    later = [p for p in starts if p > position]
+                    near = part[0 if position == starts[0] else position:later[0] if later else len(part)]
+                    claim[2] += [sha for sha in claimed_commits(near) if sha not in claim[2]]
+        for check, part, commits in claims.values():
+            others = [sha for sha in commits if not head.startswith(sha)]
+            revision = ("ambiguous" if len(commits) > 1 and others else
+                        f"another commit ({others[0]})" if others else "")
+            item_id, source = item_of(check), None
+            if item_id:
+                i = items[item_id]
+                kind, evidence = VERDICTS.get(i["status"], "no-evidence"), f"{i['status']}: {i['evidence']}"
+                next_step = i["next"]
+            else:
+                # A check the plan does not need: only a matching result for the head counts
+                statuses, words = planner.local_evidence(check)
+                status = combine(statuses)
+                kind = "supported" if status == "passed" else "unverified" if status == "missing" else VERDICTS[status]
+                source = "local" if statuses else "none"
+                evidence = (f"not needed by the plan; {'; '.join(words) or 'no local result for it'}")
+                next_step = "" if kind == "supported" else (
+                    f"give its result at {short} with --local, or say in the row which commit it ran on")
+            if kind == "no-evidence":
+                evidence += " (no result was found for the head; that is not a failure)"
+                next_step = next_step or f"run it at {short} and give the result, or uncheck the row"
+            if revision and kind == "supported":
+                kind = "ambiguous-commit" if revision == "ambiguous" else "other-commit"
+                next_step = (f"the row names {revision}, not the head {short}: say which commit was tested, "
+                             "or run it again at the head")
+            elif revision:
+                evidence += f"; the row names {revision}, not the head"
+            finding(row, kind, check, item_id, part, evidence, next_step, source)
+
+    # A claim that everything passed: every item of the plan that did not pass
+    if docs_only:
+        # "docs only" is no claim of a check, but it is one about the change: the plan says what the change needs
+        groups = (plan.get("selection") or {}).get("groups") or {}
+        needed = [c["name"] for kind in ("run", "merge", "manual") for c in groups.get(kind) or []]
+        needed += ["swift-test"] if any(c["name"] == "swift-test" for c in groups.get("ci") or []) else []
+        if needed:
+            open_items = [i for i in plan["items"] if i["status"] != "passed" and i["group"] in CHECK_GROUPS]
+            finding({"row": None, "line": None}, "docs-only-claim", None, None, "docs only",
+                     f"the change needs {', '.join(needed)}"
+                     + ("; not passed at the head: " + "; ".join(f"{i['id']} {i['status']}" for i in open_items)
+                        if open_items else ""),
+                     "replace \"docs only\" with the checks of the template and their results")
+
+    claiming = [r for r in rows if not claims_nothing(r)]
+    sentences = [(row, part) for row in claiming for part in [row["text"]] + row["details"]]
+    sentences += [({"row": None, "line": number}, line) for number, line in prose]
+    for row, text in sentences:
+        # "All other checks passed", "except `fixture`, all checks passed": a claim about some checks, which ones the
+        # sentence says in words the audit does not read
+        if re.search(r"\b(?:other|others|remaining|rest|except|excepting|apart from|aside from|besides|but for)\b", text,
+                     re.IGNORECASE):
+            continue
+        claimed = [m.group(0) for p in BROAD for m in p.finditer(text) if not negated(text, m.start())]
+        # "All required checks" is about the required checks; "CI is green", "all CI jobs" or "all jobs" about the
+        # required checks and CI's jobs; "all checks" about every check of the plan. Items that are no check (the
+        # selection, the pull request's state, a check that needs a person) are not compared with a claim of passes.
+        # Each claim of a sentence has its own scope; the widest decides.
+        scopes = {"required" if re.search(r"\brequired\b", said, re.IGNORECASE) else
+                  "ci" if re.search(r"\b(?:CI|GitHub|jobs?)\b", said, re.IGNORECASE) else "all" for said in claimed}
+        if not scopes:
+            continue
+        scope = "all" if "all" in scopes else "ci" if "ci" in scopes else "required"
+        open_items = [i for i in plan["items"] if i["status"] != "passed" and i["group"] in CHECK_GROUPS
+                      and (scope == "all" or i["group"] == "required" or (scope == "ci" and i["group"] == "ci"))]
+        compared = [i for i in plan["items"] if i["group"] in CHECK_GROUPS
+                    and (scope == "all" or i["group"] == "required" or (scope == "ci" and i["group"] == "ci"))]
+        what = {"required": "required check", "ci": "required check or CI job", "all": "check"}[scope]
+        if open_items:
+            finding(row, "broad-claim", None, None, text,
+                    "not passed at the head: " + "; ".join(f"{i['id']} {i['status']}" for i in open_items),
+                    "say which checks passed, or wait for the items above (see the plan's Next)", sources_of(open_items))
+        elif not compared:
+            finding(row, "unverified", None, None, text, f"the plan has no {what} to compare the claim with",
+                    "name the checks that passed instead")
+        elif scope == "all" and [i for i in plan["items"] if i["status"] != "passed" and i["group"] not in CHECK_GROUPS]:
+            # Every check passed, but what needs a person (a check of a person, the selection itself) is not observed
+            unseen = [i for i in plan["items"] if i["status"] != "passed" and i["group"] not in CHECK_GROUPS]
+            finding(row, "unverified", None, None, text,
+                    f"every check of the plan passed at {short}, but these are not observed: "
+                    + "; ".join(f"{i['id']} {i['status']}" for i in unseen),
+                    "say which checks passed, and how each of the items above was confirmed", sources_of(compared))
+        else:
+            # Only the items of the claim's scope: others of the plan may still be missing
+            finding(row, "supported", None, None, text,
+                    f"every {what} of the plan passed at {short}: " + ", ".join(i["id"] for i in compared), "",
+                    sources_of(compared))
+    if any(f["finding"] != "supported" for f in findings):
+        audit["status"] = "findings"
+    elif findings or docs_only:
+        audit["status"] = "clean"
+    else:
+        # Nothing was read as a claim: that says nothing about the checks
+        audit.update(status="no-claims", note="no ticked row named a check or said that all checks passed (a row "
+                                              "claims only when ticked, and names a check as described in "
+                                              "docs/development/pr-description-audit.md)")
+    return audit
+
+
+def audit_markdown(audit):
+    lines = ["", "### Claims in the description (advisory)", ""]
+    if audit["status"] in ("discarded", "read-changed", "no-section"):
+        return lines + [f"Not audited: {audit['note']}."]
+    if audit["status"] == "no-claims":
+        return lines + [f"{audit['rows']} row(s) read in \"How it was checked\"; no claim to compare: {audit['note']}."]
+    open_findings = [f for f in audit["findings"] if f["finding"] != "supported"]
+    supported = len(audit["findings"]) - len(open_findings)
+    lines.append(f"{audit['rows']} row(s) read in "
+                 f"\"How it was checked\"; {supported} claim(s) match evidence for the head"
+                 + (", the rest below." if open_findings else ", nothing to correct.")
+                 + " A result pasted in the description is not evidence; a claim without evidence is not a failure.")
+    if open_findings:
+        lines += ["", "| Row | Check | Finding | Evidence | Next |", "|---|---|---|---|---|"]
+        for f in open_findings:
+            lines.append(f"| {f['row'] or 'line ' + str(f['line'])} | {cell(f['item'] or f['check'] or '')} | "
+                         f"**{f['finding']}** | {cell(f['evidence'])} | {cell(f['next'])} |")
+    return lines
+
+
 def cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
 
@@ -881,6 +1425,8 @@ def markdown(plan):
         lines += ["", "Notes:"] + [f"- {w}" for w in plan["warnings"]]
     if plan.get("next"):
         lines += ["", "Next:"] + [f"- {n}" for n in plan["next"]]
+    if "bodyAudit" in plan:
+        lines += audit_markdown(plan["bodyAudit"])
     return "\n".join(lines)
 
 
@@ -944,6 +1490,15 @@ def to_run(plan):
     return names, left
 
 
+def make_plan(args, source, head, local):
+    """The plan of the head, with the audit of the description when --audit-body asks for it."""
+    planner = Planner(source, args.pr, head, local, args.diff_file)
+    plan = planner.make()
+    if args.audit_body:
+        plan["bodyAudit"] = audit_body(plan, planner)
+    return plan
+
+
 def run_missing(args, source, head):
     """--run: plans, runs what is missing in one heavy slot, plans again. The exit status of main."""
     say = lambda text: print(f"verify-pr: {text}", file=sys.stderr, flush=True)
@@ -954,7 +1509,7 @@ def run_missing(args, source, head):
         return 1
     results = os.path.join(checkout, RESULTS)
     files = args.local + ([results] if os.path.exists(results) else [])
-    plan = Planner(source, args.pr, head, read_local(files), args.diff_file).make()
+    plan = make_plan(args, source, head, read_local(files))
     if plan["status"] == "head-changed":
         print(json.dumps(plan, indent=1) if args.json else markdown(plan))
         return 1
@@ -989,7 +1544,7 @@ def run_missing(args, source, head):
         finally:
             subprocess.run([slot, "release"], stdout=sys.stderr)
         files = args.local + ([results] if os.path.exists(results) else [])
-    plan = Planner(source, args.pr, head, read_local(files), args.diff_file).make()
+    plan = make_plan(args, source, head, read_local(files))
     print(json.dumps(plan, indent=1) if args.json else markdown(plan))
     if plan["status"] == "head-changed":
         return 1
@@ -1009,6 +1564,8 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true", help="print JSON instead of Markdown")
     parser.add_argument("--local", action="append", default=[], metavar="FILE", help="results of checks run on a Mac")
     parser.add_argument("--diff-file", help="read the change from this diff instead of git or GitHub")
+    parser.add_argument("--audit-body", action="store_true",
+                        help="also compare the claims of the description's \"How it was checked\" with the evidence")
     parser.add_argument("--repo", help="owner/name (default: the repository of this checkout)")
     parser.add_argument("--replay", metavar="FILE", help="answer from this file instead of GitHub")
     args = parser.parse_args(argv)
@@ -1022,7 +1579,7 @@ def main(argv=None):
         source = Source(args.repo, args.replay)
         if args.run:
             return run_missing(args, source, head)
-        plan = Planner(source, args.pr, head, local, args.diff_file).make()
+        plan = make_plan(args, source, head, local)
     except (Failure, OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
         print(f"verify-pr: {error}", file=sys.stderr)
         return 1
