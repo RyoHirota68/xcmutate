@@ -37,13 +37,15 @@ not docs/ or the scripts above. docs/agent-guide.md is the source of a generated
 alone fails the comparison in repository-checks, and with the generated file it changes Sources/.
 
 For each pull request it reads the ci.yml runs of the pull_request event of its branch whose commit belongs to the
-pull request, or that were created while it was open (a commit that a rebase or a force push replaced is no longer
-among its commits; the report counts these runs), and their jobs of every attempt (through scripts/ci-timing.py, which
+pull request, or that ran from its repository while it was open and that GitHub lists for no other pull request (a
+commit that a rebase or a force push replaced is no longer among its commits; the report counts these runs, and the
+runs of the branch name that it left out), and their jobs of every attempt (through scripts/ci-timing.py, which
 classifies each job). A run is decided by the diff of its own commit. It reports, per rule:
 
 - the pull requests whose last commit could leave out the archives, with the paths that decided each one;
 - the runs that could have left them out, and the archive jobs of those runs that failed or hit their time limit (a
-  failure that the rule would have hidden);
+  failure that the rule would have hidden; a job stopped at its time limit can end as cancelled, and is told apart by
+  its annotation), apart from those cancelled after their start for another reason, such as a newer push;
 - the runner time of those archive jobs: execution only, from the start of a job to its end; queue time is not
   counted;
 - per run, the time from its creation to the end of the last required job (time until required CI completed) and to
@@ -52,8 +54,8 @@ classifies each job). A run is decided by the diff of its own commit. It reports
 
 The required jobs are read from the branch protection of main, or given with --required.
 
-API calls: one for the pull request, its commits (pages of 100), the ci.yml runs of its branch (pages of 100) and the
-jobs of each run (pages of 100); --merged lists closed pull requests in pages of 100 (CI_TIMING_PAGE_SIZE makes the
+API calls: one for the pull request, its commits (pages of 100), the ci.yml runs of its branch (pages of 100), the
+jobs of each run (pages of 100) and the annotations of each archive job cancelled after its start; --merged lists closed pull requests in pages of 100 (CI_TIMING_PAGE_SIZE makes the
 pages smaller, as for scripts/ci-timing.py). --record FILE keeps the answers and the git results, and --replay FILE
 answers from such a file (the tests use this); a git result that the file lacks counts as a diff that cannot be read.
 
@@ -94,8 +96,10 @@ POLICY = ["scripts/archive-skip-replay.py", "scripts/fixtures/archive-skip/",
 PACKAGING = ["Package.swift", "Package.resolved", "Sources/", "action/", "action.yml", "scripts/make-linux-release.sh",
              "LICENSE", "THIRD_PARTY_NOTICES.md", ".github/workflows/ci.yml", ".github/workflows/release.yml"]
 PR_FIELDS = ["number", "title", "html_url", "created_at", "closed_at", "merged_at", "merge_commit_sha"]
-# Conclusions of an archive job that ran and did not pass: what a rule that leaves the job out would have hidden
+# Conclusions of an archive job that ran and did not pass: what a rule that leaves the job out would have hidden. A job
+# that exceeds its timeout-minutes can also end as cancelled: then the annotation of the job says so
 FAILED = {"failure", "timed_out"}
+TIME_LIMIT = "exceeded the maximum execution time"
 
 
 def covered(path, patterns):
@@ -241,7 +245,8 @@ def pull(source, number):
     path = f"repos/{source.repo}/pulls/{number}"
     answer = source.get(path)
     kept = ct.pick(answer, PR_FIELDS)
-    kept["head"] = {"sha": answer["head"]["sha"], "ref": answer["head"]["ref"]}
+    kept["head"] = {"sha": answer["head"]["sha"], "ref": answer["head"]["ref"],
+                    "repo": {"full_name": (answer["head"].get("repo") or {}).get("full_name")}}
     kept["base"] = {"sha": answer["base"]["sha"], "ref": answer["base"]["ref"]}
     source.keep(path, kept)
     commits, page = [], 1
@@ -256,22 +261,48 @@ def pull(source, number):
     return kept, commits
 
 
-def runs_of(source, pr, commits):
-    """The ci.yml runs of the pull request: those of its branch on one of its commits, and those of its branch on
-    another commit created while it was open (a commit replaced by a rebase or a force push, which the list of its
-    commits no longer has; each is marked). A run of the same branch name outside that time is another pull request's."""
+def branch_runs(source, pr):
+    """The ci.yml runs of the pull_request event of the pull request's branch name, with the repository each ran from
+    and the pull requests GitHub lists for it (the list is empty for a run of a fork and once a pull request closed)."""
     query = urllib.parse.urlencode({"event": "pull_request", "branch": pr["head"]["ref"]})
-    runs, _ = ct.paged(source, f"repos/{source.repo}/actions/workflows/ci.yml/runs?{query}", "workflow_runs")
+    runs, page = {}, 1
+    while True:
+        path = f"repos/{source.repo}/actions/workflows/ci.yml/runs?{query}&per_page={ct.PAGE}&page={page}"
+        answer = source.get(path) or {}
+        # Kept in the shape of the API, so that a replayed answer reads the same
+        batch = [dict(ct.pick(r, ct.RUN_FIELDS),
+                      head_repository={"full_name": (r.get("head_repository") or {}).get("full_name")},
+                      pull_requests=[{"number": p.get("number")} for p in r.get("pull_requests") or []])
+                 for r in answer.get("workflow_runs") or []]
+        source.keep(path, {"total_count": answer.get("total_count"), "workflow_runs": batch})
+        for run in batch:
+            runs.setdefault(run["id"], dict(run, head_repository=run["head_repository"]["full_name"],
+                                            pull_requests=[p["number"] for p in run["pull_requests"]]))
+        if len(batch) < ct.PAGE or len(runs) >= (answer.get("total_count") or 0):
+            return list(runs.values())
+        page += 1
+
+
+def runs_of(source, pr, commits):
+    """The ci.yml runs of the pull request, and how many runs of its branch name were left out. A run counts when its
+    commit is one of the pull request's, or when it ran from the same repository while the pull request was open and
+    GitHub lists no other pull request for it: a commit that a rebase or a force push replaced is no longer among the
+    pull request's commits (such runs are marked). A run of the same branch name from another repository (a fork) or
+    outside that time is another pull request's."""
     shas = set(commits) | {pr["head"]["sha"]}
     opened, closed = ct.when(pr.get("created_at")), ct.when(pr.get("closed_at"))
-    chosen = []
-    for run in runs:
+    chosen, left_out = [], 0
+    for run in branch_runs(source, pr):
         created = ct.when(run.get("created_at"))
         if run.get("head_sha") in shas:
             chosen.append(dict(run, replaced_commit=False))
-        elif created and opened and opened <= created and (closed is None or created <= closed):
+        elif (pr["head"]["repo"]["full_name"] and run.get("head_repository") == pr["head"]["repo"]["full_name"]
+              and (not run.get("pull_requests") or pr["number"] in run["pull_requests"])
+              and created and opened and opened <= created and (closed is None or created <= closed)):
             chosen.append(dict(run, replaced_commit=True))
-    return sorted(chosen, key=lambda r: (r.get("created_at") or "", r["id"]))
+        else:
+            left_out += 1
+    return sorted(chosen, key=lambda r: (r.get("created_at") or "", r["id"])), left_out
 
 
 # --- measuring -------------------------------------------------------------------------------------------------------
@@ -292,8 +323,25 @@ def time_to(created, jobs, names):
     return ct.seconds(ct.when(created), max(ct.when(j["completed_at"]) for j in chosen))
 
 
-def measure_run(run, jobs, required):
+def archive_outcome(source, job):
+    """failed (a failure, or a time limit), cancelled (after its start, for another reason or one that cannot be read),
+    or None."""
+    if job["class"] != "assigned":
+        return None
+    if job["conclusion"] in FAILED:
+        return "failed"
+    if job["conclusion"] != "cancelled":
+        return None
+    messages = ct.annotations_of(source, {"id": job["id"]})
+    if messages is not None and any(TIME_LIMIT in m for m in messages):
+        job["conclusion"] = "cancelled at its time limit"
+        return "failed"
+    return "cancelled"
+
+
+def measure_run(source, run, jobs, required):
     archives = [j for j in jobs if j["name"].startswith(ARCHIVE_JOB)]
+    outcomes = {j["id"]: archive_outcome(source, j) for j in archives}
     archive_names = sorted({j["name"] for j in archives})
     return {
         "id": run["id"], "url": run.get("html_url"), "head_sha": run.get("head_sha"),
@@ -303,7 +351,8 @@ def measure_run(run, jobs, required):
                           "conclusion": j["conclusion"], "execution": j["execution"], "queue": j["queue"],
                           "url": j["url"]} for j in archives],
         "archive_execution": sum(j["execution"] or 0 for j in archives),
-        "archive_failed": [j["id"] for j in archives if j["class"] == "assigned" and j["conclusion"] in FAILED],
+        "archive_failed": [j["id"] for j in archives if outcomes[j["id"]] == "failed"],
+        "archive_cancelled": [j["id"] for j in archives if outcomes[j["id"]] == "cancelled"],
         "to_required": time_to(run.get("created_at"), jobs, required),
         "to_archives": time_to(run.get("created_at"), jobs, archive_names) if archive_names else None,
     }
@@ -324,15 +373,16 @@ def analyse(source, git, numbers, required):
             return diffs[head]
 
         runs = []
-        for run in runs_of(source, pr, commits):
+        chosen, left_out = runs_of(source, pr, commits)
+        for run in chosen:
             jobs = [ct.classify(j, []) for j in ct.jobs_of(source, run)]
-            measured = measure_run(run, jobs, required)
+            measured = measure_run(source, run, jobs, required)
             measured["rules"] = {rule: d["decision"] for rule, d in decisions(run["head_sha"])["rules"].items()}
             runs.append(measured)
         last = decisions(pr["head"]["sha"])
         pulls.append({"number": number, "title": pr.get("title"), "url": pr.get("html_url"),
                       "merged_at": pr.get("merged_at"), "base": base, "head_sha": pr["head"]["sha"],
-                      "merge_base": last["merge_base"], "paths": last["paths"], "diff_error": last["error"],
+                      "runs_left_out": left_out, "merge_base": last["merge_base"], "paths": last["paths"], "diff_error": last["error"],
                       "rules": last["rules"], "runs": runs})
     return pulls
 
@@ -345,6 +395,7 @@ def median(values):
 def totals(pulls):
     runs = [r for p in pulls for r in p["runs"]]
     out = {"pulls": len(pulls), "runs": len(runs), "runs_on_replaced_commits": sum(r["replaced_commit"] for r in runs),
+           "runs_left_out": sum(p["runs_left_out"] for p in pulls),
            "archive_jobs": sum(len(r["archive_jobs"]) for r in runs),
            "archive_execution": sum(r["archive_execution"] for r in runs),
            "median_to_required": median(r["to_required"] for r in runs),
@@ -360,6 +411,8 @@ def totals(pulls):
             "hidden_failures": [{"run": r["id"], "job": j["id"], "name": j["name"], "conclusion": j["conclusion"],
                                  "url": j["url"]}
                                 for r in omitted for j in r["archive_jobs"] if j["id"] in r["archive_failed"]],
+            # Cancelled after their start for another reason (a newer push), or one that could not be read
+            "cancelled_archive_jobs": sum(len(r["archive_cancelled"]) for r in omitted),
             "median_to_required": median(r["to_required"] for r in omitted),
             "median_to_archives": median(r["to_archives"] for r in omitted),
             "archives_ended_after_required": sum(1 for r in omitted if r["to_required"] is not None
@@ -383,22 +436,24 @@ def markdown(scope, required, pulls, total):
     d = ct.duration
     out = [f"# Linux archive jobs that a rule could leave out: {scope}", "",
            f"{total['pulls']} pull requests, {total['runs']} ci.yml runs of the pull_request event "
-           f"({total['runs_on_replaced_commits']} of them on a commit that a rebase or force push replaced), "
+           f"({total['runs_on_replaced_commits']} of them on a commit that a rebase or force push replaced; "
+           f"{total['runs_left_out']} runs of the same branch names left out as another pull request's), "
            f"{total['archive_jobs']} archive jobs with {d(total['archive_execution'])} of execution "
            f"(queue time not counted). Required jobs: {', '.join(required)}.", "",
            "## Rules", "",
            "Times: median over the runs, from the run's creation to the end of the last required job and of the last "
            "archive job (all attempts).", "",
            "| Rule | Eligible pull requests | Runs | Archive jobs left out | Their execution | Failed archive jobs "
-           "left out | To required | To archives | Archives ended after required |",
-           "| --- | --- | ---: | ---: | --- | ---: | --- | --- | ---: |"]
+           "left out | Cancelled ones left out | To required | To archives | Archives ended after required |",
+           "| --- | --- | ---: | ---: | --- | ---: | ---: | --- | --- | ---: |"]
     for rule, t in total["rules"].items():
         eligible = ", ".join(f"#{n}" for n in t["eligible_pulls"]) or "none"
         out.append(f"| {rule} | {len(t['eligible_pulls'])} of {total['pulls']}: {eligible} | {t['omitted_runs']} | "
                    f"{t['omitted_archive_jobs']} | {d(t['omitted_archive_execution'])} | {len(t['hidden_failures'])} | "
+                   f"{t['cancelled_archive_jobs']} | "
                    f"{d(t['median_to_required'])} | {d(t['median_to_archives'])} | "
                    f"{t['archives_ended_after_required']} |")
-    out.append(f"| all runs | | {total['runs']} | {total['archive_jobs']} | {d(total['archive_execution'])} | | "
+    out.append(f"| all runs | | {total['runs']} | {total['archive_jobs']} | {d(total['archive_execution'])} | | | "
                f"{d(total['median_to_required'])} | {d(total['median_to_archives'])} | |")
     hidden = [(rule, h) for rule, t in total["rules"].items() for h in t["hidden_failures"]]
     if hidden:

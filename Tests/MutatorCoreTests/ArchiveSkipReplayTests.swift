@@ -79,14 +79,18 @@ import Testing
         let report = try Self.json(["--replay", Self.cases, "--pr", "1"])
         let rule = Self.rule(report, "narrow")
         #expect(rule["eligible_pulls"] as? [Int] == [1])
-        // A job that hit its time limit counts as a failure, also on a commit that a rebase replaced
+        // A job that hit its time limit counts as a failure, also when it ended as cancelled with the annotation of
+        // the limit, and also on a commit that a rebase replaced. One cancelled by a newer push is counted apart
         let hidden = try #require(rule["hidden_failures"] as? [[String: Any]])
-        #expect(hidden.map { $0["job"] as? Int } == [123, 103])
-        #expect(hidden.map { $0["conclusion"] as? String } == ["timed_out", "failure"])
+        #expect(hidden.map { $0["job"] as? Int } == [123, 124, 103])
+        #expect(hidden.map { $0["conclusion"] as? String } == ["timed_out", "cancelled at its time limit", "failure"])
+        #expect(rule["cancelled_archive_jobs"] as? Int == 1)
         // Execution only: the failed job waited 3 minutes and ran 10; the second attempt counts too
-        #expect(Self.number(rule["omitted_archive_execution"]) == (45 + 10 + 8 + 9) * 60)
-        #expect(rule["omitted_archive_jobs"] as? Int == 4)
-        // The run of an earlier pull request with the same branch name is not counted
+        #expect(Self.number(rule["omitted_archive_execution"]) == (45 + 45 + 10 + 8 + 9 + 1) * 60)
+        #expect(rule["omitted_archive_jobs"] as? Int == 6)
+        // Runs of the same branch name that are another pull request's are not counted: an earlier one, one from a
+        // fork, and one that GitHub lists for another pull request
+        #expect(Self.pulls(report)[1]?["runs_left_out"] as? Int == 3)
         let runs = try #require(Self.pulls(report)[1]?["runs"] as? [[String: Any]])
         #expect(runs.map { $0["id"] as? Int } == [12, 10])
         #expect(runs.map { $0["replaced_commit"] as? Bool } == [true, false])

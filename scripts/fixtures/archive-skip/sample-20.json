@@ -3539,10 +3539,14 @@
      "conclusion": "success",
      "created_at": "2026-12-23T18:22:35Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "8afadbde9877c14e18c38ba1346ff03eaf5438b1",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405741604",
      "id": 51405741604,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3550,10 +3554,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T16:36:32Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "50ced874d4228e382ce8776da53d6de73588b9e5",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383672725",
      "id": 51383672725,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3566,10 +3574,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-24T00:20:57Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "0a038851878fe41667165c754cb9dc3563339089",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51472097416",
      "id": 51472097416,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3582,10 +3594,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T18:59:57Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "06f2ccf77c29c97b3a42ee817a58091cdabaf9f7",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51413259742",
      "id": 51413259742,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3593,10 +3609,14 @@
      "conclusion": "success",
      "created_at": "2026-12-23T16:59:11Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "59ec8ede9ce519ac67f6ade1b8489e60bac4b8fb",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51388398808",
      "id": 51388398808,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3609,10 +3629,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T19:23:10Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "4ddc07d548e2fa60f94d7e173cc04f6bb5eba977",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51418007257",
      "id": 51418007257,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3620,10 +3644,14 @@
      "conclusion": "success",
      "created_at": "2026-12-23T16:53:32Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "9a5206aca942f99113f12b49a15bd3733f0a0cd1",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51387253796",
      "id": 51387253796,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3636,10 +3664,14 @@
      "conclusion": "success",
      "created_at": "2026-12-23T18:08:12Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "89d786ecf02440426ac9ca540fd664a06b62c400",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51402768865",
      "id": 51402768865,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3647,10 +3679,14 @@
      "conclusion": "success",
      "created_at": "2026-12-23T14:25:30Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "0c0c70784d46d449428660c2ed59d2a54cb9a682",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355572282",
      "id": 51355572282,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3663,10 +3699,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T18:17:31Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "74304e1fa950e1aa8fd0436bc9ee37e540f934bb",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51404702856",
      "id": 51404702856,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3674,10 +3714,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T16:34:08Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "ee88d18f68c8c5b266d3d4774f4ab2e84d23659e",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383154431",
      "id": 51383154431,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3690,10 +3734,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T18:13:37Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "db667297495738b32cee1f1f8f3967c33b35b401",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403889676",
      "id": 51403889676,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3701,10 +3749,14 @@
      "conclusion": "success",
      "created_at": "2026-12-23T15:53:49Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "b9a80c43858892ebac14bd72ad1537dde5b5e23e",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51374470075",
      "id": 51374470075,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3717,10 +3769,14 @@
      "conclusion": "success",
      "created_at": "2026-12-23T18:30:10Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "0e0c2a28078fbe605a8d323a19bb4e0d7f6aeb21",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51407290183",
      "id": 51407290183,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3728,10 +3784,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T16:31:45Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "12f6335213bafab138e844a6528052db83d94d08",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382641028",
      "id": 51382641028,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3744,10 +3804,14 @@
      "conclusion": "success",
      "created_at": "2026-12-23T18:45:09Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "8e081752038b04605f868a89284348fcbd31b942",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51410329030",
      "id": 51410329030,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3760,10 +3824,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T23:39:32Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "18efffa6a7bbd9d360dce940b99496c0fc814a03",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51465477869",
      "id": 51465477869,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3771,10 +3839,14 @@
      "conclusion": "cancelled",
      "created_at": "2026-12-23T23:38:16Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "c9fd285f58627066d1b86584b1d91cac2b72730d",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51465275393",
      "id": 51465275393,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3787,10 +3859,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-24T00:41:09Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "9e34dcbe20c275891f02f9ec440132c30fa8970e",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51475290539",
      "id": 51475290539,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3803,10 +3879,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T18:42:02Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "a59b5a97888a8007abe98108486ddf36b68026e8",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51409710184",
      "id": 51409710184,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3814,10 +3894,14 @@
      "conclusion": "success",
      "created_at": "2026-12-23T18:21:52Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "687503fcbb04d24ea68ea4cc7c3c1346c9206d43",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405588914",
      "id": 51405588914,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3830,10 +3914,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T18:25:37Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "d91460fa5d29d00c2566e5609a05ae0617e79f51",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51406361010",
      "id": 51406361010,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3841,10 +3929,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T16:30:59Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "91f1396b4d596e311573d2c7063568173081f95b",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382474478",
      "id": 51382474478,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3857,10 +3949,14 @@
      "conclusion": "success",
      "created_at": "2026-12-23T18:11:45Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "962600bea5a48615af277b2ed0aef83c7c55feb3",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403502629",
      "id": 51403502629,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3868,10 +3964,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T14:55:42Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "678b7523eee0b2ba4e35772658f2bf4906d026af",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51361922573",
      "id": 51361922573,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3884,10 +3984,14 @@
      "conclusion": "success",
      "created_at": "2026-12-23T20:37:09Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "28f51b9ee50dde97489b1af3e097dc9ffab6062b",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51432578498",
      "id": 51432578498,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3900,10 +4004,14 @@
      "conclusion": "success",
      "created_at": "2026-12-23T20:47:37Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "85ac3c705271508a5299d9546278f9cc33c9e485",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51434570503",
      "id": 51434570503,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3911,10 +4019,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T20:23:27Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "b84544a83d0b638fe2cfc266548e6b68228387e4",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51429935665",
      "id": 51429935665,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3922,10 +4034,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T18:55:01Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "f5b18868cecb35568feeff00ae044cc546e21361",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51412296321",
      "id": 51412296321,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     },
@@ -3933,10 +4049,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T17:52:08Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "99d0fc58f198647e28ba61bb4c9e4ae073516f8a",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51399464006",
      "id": 51399464006,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3949,10 +4069,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-24T02:13:39Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "d072883b1b0a01b197bb66492ca3c6dc1534f948",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51489485171",
      "id": 51489485171,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3965,10 +4089,14 @@
      "conclusion": "success",
      "created_at": "2026-12-24T05:01:39Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "8b78fa500fe3206efd6c31a31bb4c30099ab6995",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51514033854",
      "id": 51514033854,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 2,
      "status": "completed"
     }
@@ -3981,10 +4109,14 @@
      "conclusion": "failure",
      "created_at": "2026-12-23T22:44:01Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "c4193ecf72f21862af6104260c8b86b555e5d36d",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51456120724",
      "id": 51456120724,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -3997,10 +4129,14 @@
      "conclusion": "success",
      "created_at": "2026-12-24T03:56:41Z",
      "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
      "head_sha": "2d88eaeb3f104030d282ebd3ec4f1993fc4b7c54",
      "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51504729263",
      "id": 51504729263,
      "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
@@ -4012,6 +4148,22 @@
     "linux (swift 6.4)"
    ]
   },
+  "repos/RyoHirota68/xcmutate/check-runs/159040531702/annotations": [
+   {
+    "message": "Canceling since a higher priority waiting request for ci-refs/pull/287/merge exists"
+   },
+   {
+    "message": "The operation was canceled."
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/check-runs/159040531857/annotations": [
+   {
+    "message": "Canceling since a higher priority waiting request for ci-refs/pull/287/merge exists"
+   },
+   {
+    "message": "The operation was canceled."
+   }
+  ],
   "repos/RyoHirota68/xcmutate/pulls/252": {
    "base": {
     "ref": "main",
@@ -4021,6 +4173,9 @@
    "created_at": "2026-12-23T14:25:26Z",
    "head": {
     "ref": "checks-regressions-help-only",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "89d786ecf02440426ac9ca540fd664a06b62c400"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/252",
@@ -4043,6 +4198,9 @@
    "created_at": "2026-12-23T14:55:38Z",
    "head": {
     "ref": "merge-head-binding",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "962600bea5a48615af277b2ed0aef83c7c55feb3"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/256",
@@ -4065,6 +4223,9 @@
    "created_at": "2026-12-23T15:53:45Z",
    "head": {
     "ref": "fix-257-compare-muter-detection",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "db667297495738b32cee1f1f8f3967c33b35b401"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/258",
@@ -4087,6 +4248,9 @@
    "created_at": "2026-12-23T16:30:54Z",
    "head": {
     "ref": "linux-portable-tests",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "d91460fa5d29d00c2566e5609a05ae0617e79f51"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/268",
@@ -4109,6 +4273,9 @@
    "created_at": "2026-12-23T16:31:40Z",
    "head": {
     "ref": "fix-259-compare-missing-reports",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "0e0c2a28078fbe605a8d323a19bb4e0d7f6aeb21"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/269",
@@ -4131,6 +4298,9 @@
    "created_at": "2026-12-23T16:34:03Z",
    "head": {
     "ref": "ci-timing-report",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "74304e1fa950e1aa8fd0436bc9ee37e540f934bb"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/271",
@@ -4153,6 +4323,9 @@
    "created_at": "2026-12-23T16:36:28Z",
    "head": {
     "ref": "agent-report-loop-check",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "8afadbde9877c14e18c38ba1346ff03eaf5438b1"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/272",
@@ -4175,6 +4348,9 @@
    "created_at": "2026-12-23T16:53:28Z",
    "head": {
     "ref": "auto-job-count",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "4ddc07d548e2fa60f94d7e173cc04f6bb5eba977"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/274",
@@ -4197,6 +4373,9 @@
    "created_at": "2026-12-23T16:59:06Z",
    "head": {
     "ref": "agent-workflow-255",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "06f2ccf77c29c97b3a42ee817a58091cdabaf9f7"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/276",
@@ -4219,6 +4398,9 @@
    "created_at": "2026-12-23T17:52:05Z",
    "head": {
     "ref": "self-mutation-resume",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "85ac3c705271508a5299d9546278f9cc33c9e485"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/277",
@@ -4244,6 +4426,9 @@
    "created_at": "2026-12-23T18:21:47Z",
    "head": {
     "ref": "linux-more-unit-tests",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "a59b5a97888a8007abe98108486ddf36b68026e8"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/279",
@@ -4266,6 +4451,9 @@
    "created_at": "2026-12-23T18:45:06Z",
    "head": {
     "ref": "fix-280-merge-head-wait",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "8e081752038b04605f868a89284348fcbd31b942"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/281",
@@ -4288,6 +4476,9 @@
    "created_at": "2026-12-23T20:37:04Z",
    "head": {
     "ref": "progress-final-stages",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "28f51b9ee50dde97489b1af3e097dc9ffab6062b"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/283",
@@ -4313,6 +4504,9 @@
    "created_at": "2026-12-23T22:43:57Z",
    "head": {
     "ref": "test-284-self-mutation-gaps",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "c4193ecf72f21862af6104260c8b86b555e5d36d"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/285",
@@ -4335,6 +4529,9 @@
    "created_at": "2026-12-23T23:38:12Z",
    "head": {
     "ref": "fix-286-quoted-disable-comment",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "18efffa6a7bbd9d360dce940b99496c0fc814a03"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/287",
@@ -4375,6 +4572,9 @@
    "created_at": "2026-12-24T00:20:54Z",
    "head": {
     "ref": "agent-trial-protocol",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "0a038851878fe41667165c754cb9dc3563339089"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/288",
@@ -4460,6 +4660,9 @@
    "created_at": "2026-12-24T00:41:06Z",
    "head": {
     "ref": "fix-swiftpm-skip-labeled",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "9e34dcbe20c275891f02f9ec440132c30fa8970e"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/291",
@@ -4485,6 +4688,9 @@
    "created_at": "2026-12-24T02:13:36Z",
    "head": {
     "ref": "self-mutation-speed",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "d072883b1b0a01b197bb66492ca3c6dc1534f948"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/292",
@@ -4507,6 +4713,9 @@
    "created_at": "2026-12-24T03:56:38Z",
    "head": {
     "ref": "test-self-mutation-gaps-290",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "2d88eaeb3f104030d282ebd3ec4f1993fc4b7c54"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/293",
@@ -4529,6 +4738,9 @@
    "created_at": "2026-12-24T05:01:36Z",
    "head": {
     "ref": "stable-key-tests-parallel",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
     "sha": "8b78fa500fe3206efd6c31a31bb4c30099ab6995"
    },
    "html_url": "https://github.com/RyoHirota68/xcmutate/pull/294",
