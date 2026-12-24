@@ -1,0 +1,480 @@
+#!/usr/bin/python3
+"""Replays a proposed rule for leaving out the two Linux release archive jobs of ci.yml, without changing any job.
+
+    scripts/archive-skip-replay.py --merged 20                       # the 20 pull requests merged last
+    scripts/archive-skip-replay.py --pr 294 --pr 291 --json out.json
+    scripts/archive-skip-replay.py --base origin/main --head HEAD     # one diff of a clone, no GitHub
+
+The jobs `linux-archive (swift 6.3)` and `linux-archive (swift 6.4)` build the release archive with
+scripts/make-linux-release.sh and install and run it with the action's steps, on every pull request. This script
+only measures which pull requests would not have needed them; it decides nothing for CI, and the jobs keep running.
+
+The diff that a rule looks at is the one a check in the pull request would see: from the merge base of the base
+branch and the commit that CI ran on, to that commit (`git diff --no-renames --name-status`). A rename counts as the
+deletion of the old path and the addition of the new one, so moving a file from Sources/ to Tests/ touches Sources/.
+For a merged pull request the base branch is the first parent of its merge commit (main when it was merged), for an
+open one the base commit that GitHub gives. A commit that is not in the clone is fetched from the remote by its id.
+
+A pull request may leave out the archives under a rule only when every changed path is covered by the rule. These
+always need both archives, with the path and the reason in the output:
+
+- the diff cannot be read (a commit that cannot be fetched, no merge base, git failing) or is empty;
+- the policy itself: this script, its fixtures and its tests;
+- packaging inputs: what scripts/make-linux-release.sh builds, copies or runs (Package.swift, Package.resolved,
+  Sources/, action/, action.yml, the script itself, LICENSE, THIRD_PARTY_NOTICES.md) and the workflows that run it;
+- any other path that the rule does not name.
+
+The rules (a path that ends in / covers everything under it):
+
+- narrow: Tests/, docs/, changelog.d/, AGENTS.md, CONTRIBUTING.md, .claude/skills/change-to-main/SKILL.md;
+- wide: the narrow rule and the maintenance scripts listed in WIDE_SCRIPTS below.
+
+Why these do not reach the archive: the archive job runs `swift build -c release --product xcmutate`, which compiles
+only the targets of Sources/; the test target is part of the package graph, but a change under Tests/ that breaks the
+graph or the build breaks `swift build` in the required `linux` jobs as well. The archive holds the executable,
+LICENSE and THIRD_PARTY_NOTICES.md, and the install and run steps read action/ and the pinned checkout of example 8,
+not docs/ or the scripts above. docs/agent-guide.md is the source of a generated file of Sources/: a change to it
+alone fails the comparison in repository-checks, and with the generated file it changes Sources/.
+
+For each pull request it reads the ci.yml runs of the pull_request event whose commit belongs to the pull request,
+and their jobs of every attempt (through scripts/ci-timing.py, which classifies each job). It reports, per rule:
+
+- the pull requests whose last commit could leave out the archives, with the paths that decided each one;
+- the runs that could have left them out, and the archive jobs of those runs that failed (a failure that the rule
+  would have hidden);
+- the runner time of those archive jobs: execution only, from the start of a job to its end; queue time is not
+  counted;
+- per run, the time from its creation to the end of the last required job (time until required CI completed) and to
+  the end of the last archive job, over all attempts. Merging waits only for the required jobs, so leaving out the
+  archives shortens it only when they hold runners that the required jobs wait for, which this does not measure.
+
+The required jobs are read from the branch protection of main, or given with --required.
+
+API calls: one for the pull request, its commits (pages of 100), the ci.yml runs of its branch (pages of 100) and the
+jobs of each run (pages of 100); --merged lists closed pull requests in pages of 100. --record FILE keeps the answers
+and the git results, and --replay FILE answers from such a file (the tests use this); a git result that the file lacks
+counts as a diff that cannot be read.
+
+Exit status: 0 report written, 1 a call to GitHub failed or a replayed answer for it is missing, 2 usage.
+"""
+
+import argparse
+import importlib.util
+import json
+import os
+import statistics
+import subprocess
+import sys
+import urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+
+def _load_ci_timing():
+    spec = importlib.util.spec_from_file_location("ci_timing", os.path.join(HERE, "ci-timing.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ct = _load_ci_timing()
+
+ARCHIVE_JOB = "linux-archive"
+NARROW = ["Tests/", "docs/", "changelog.d/", "AGENTS.md", "CONTRIBUTING.md", ".claude/skills/change-to-main/SKILL.md"]
+WIDE_SCRIPTS = ["scripts/ci-timing.py", "scripts/fixtures/ci-timing/", "scripts/merge-when-ready.py",
+                "scripts/checks-for-change.py", "scripts/compare-reports.py", "scripts/run-checks.py",
+                "scripts/self-mutation-record.py", "scripts/self-mutation.sh", "scripts/check-agent-report.py",
+                "scripts/verify-agent-report.sh"]
+RULES = {"narrow": NARROW, "wide": NARROW + WIDE_SCRIPTS}
+POLICY = ["scripts/archive-skip-replay.py", "scripts/fixtures/archive-skip/",
+          "Tests/MutatorCoreTests/ArchiveSkipReplayTests.swift"]
+PACKAGING = ["Package.swift", "Package.resolved", "Sources/", "action/", "action.yml", "scripts/make-linux-release.sh",
+             "LICENSE", "THIRD_PARTY_NOTICES.md", ".github/workflows/ci.yml", ".github/workflows/release.yml"]
+PR_FIELDS = ["number", "title", "html_url", "created_at", "merged_at", "merge_commit_sha"]
+
+
+def covered(path, patterns):
+    return any(path.startswith(p) if p.endswith("/") else path == p for p in patterns)
+
+
+def parse_name_status(text):
+    """The paths of `git diff --name-status -z`: every path of every entry, both of a rename or a copy."""
+    fields = text.split("\0")
+    paths, i = [], 0
+    while i < len(fields):
+        status = fields[i]
+        if not status:
+            i += 1
+            continue
+        count = 2 if status[0] in "RC" else 1
+        paths += fields[i + 1:i + 1 + count]
+        i += 1 + count
+    return list(dict.fromkeys(p for p in paths if p))
+
+
+def decide(paths, rule, unavailable=None):
+    """{"decision": "omit" or "build", "reasons": [{"path", "why"}]}. paths is None when the diff cannot be read."""
+    if paths is None:
+        return {"decision": "build", "reasons": [{"path": None, "why": f"diff unavailable: {unavailable}"}]}
+    if not paths:
+        return {"decision": "build", "reasons": [{"path": None, "why": "no changed path"}]}
+    reasons = []
+    for path in paths:
+        if covered(path, POLICY):
+            reasons.append({"path": path, "why": "the policy itself"})
+        elif covered(path, PACKAGING):
+            reasons.append({"path": path, "why": "packaging input"})
+        elif not covered(path, RULES[rule]):
+            reasons.append({"path": path, "why": "not covered by the rule"})
+    if reasons:
+        return {"decision": "build", "reasons": reasons}
+    return {"decision": "omit", "reasons": [{"path": p, "why": "covered"} for p in paths]}
+
+
+# --- git -------------------------------------------------------------------------------------------------------------
+
+class Git:
+    """git in this clone; its results are kept with the API answers by --record and read back by --replay."""
+
+    def __init__(self, source, remote, clone=ROOT):
+        self.source, self.remote, self.clone = source, remote, clone
+
+    def _git(self, *args):
+        result = subprocess.run(["git", "-C", self.clone, *args], capture_output=True, text=True)
+        return result.returncode, result.stdout, (result.stderr or "").strip()
+
+    def _answer(self, key, compute):
+        if self.source.answers is not None:
+            return self.source.answers.get(key, {"error": "the replayed file has no git result for this"})
+        value = compute()
+        self.source.keep(key, value)
+        return value
+
+    def _have(self, sha):
+        if self._git("cat-file", "-e", f"{sha}^{{commit}}")[0] == 0:
+            return None
+        code, _, err = self._git("fetch", "-q", "--no-tags", self.remote, sha)
+        if code != 0 or self._git("cat-file", "-e", f"{sha}^{{commit}}")[0] != 0:
+            return f"commit {sha[:12]} is not in the clone and cannot be fetched ({err or 'no such commit'})"
+        return None
+
+    def first_parent(self, sha):
+        def compute():
+            error = self._have(sha)
+            if error:
+                return {"error": error}
+            code, out, err = self._git("rev-parse", "--verify", f"{sha}^1")
+            return {"sha": out.strip()} if code == 0 else {"error": f"no parent of {sha[:12]}: {err}"}
+        return self._answer(f"git first-parent {sha}", compute)
+
+    def diff(self, base, head):
+        """{"paths": [...]} or {"error": why}: the paths changed from the merge base of base and head to head."""
+        def compute():
+            for sha in (base, head):
+                error = self._have(sha)
+                if error:
+                    return {"error": error}
+            code, out, err = self._git("merge-base", base, head)
+            if code != 0 or not out.strip():
+                return {"error": f"no merge base of {base[:12]} and {head[:12]}"}
+            merge_base = out.strip()
+            code, out, err = self._git("diff", "--no-renames", "--name-status", "-z", merge_base, head)
+            if code != 0:
+                return {"error": f"git diff failed: {err}"}
+            return {"merge_base": merge_base, "paths": parse_name_status(out)}
+        return self._answer(f"git diff {base}...{head}", compute)
+
+
+def local_diff(base, head, clone):
+    """The diff of one pair of revisions of a clone, for --base/--head."""
+    def rev(name):
+        code = subprocess.run(["git", "-C", clone, "rev-parse", "--verify", f"{name}^{{commit}}"],
+                              capture_output=True, text=True)
+        return code.stdout.strip() if code.returncode == 0 else None
+    b, h = rev(base), rev(head)
+    if not b or not h:
+        return {"error": f"cannot resolve {base if not b else head}"}
+    return Git(_NoSource(), "origin", clone).diff(b, h)
+
+
+class _NoSource:
+    answers = None
+
+    def keep(self, key, value):
+        pass
+
+
+# --- GitHub ----------------------------------------------------------------------------------------------------------
+
+def required_jobs(source, given):
+    if given:
+        return given
+    path = f"repos/{source.repo}/branches/main/protection/required_status_checks"
+    try:
+        answer = source.get(path)
+    except ct.Failure as e:
+        raise ct.Failure(f"{e}; give the required jobs with --required")
+    names = sorted({c.get("context") for c in answer.get("checks") or [] if c.get("context")}
+                   | set(answer.get("contexts") or []))
+    source.keep(path, {"contexts": names})
+    if not names:
+        raise ct.Failure("the branch protection names no required checks; give them with --required")
+    return names
+
+
+def merged_pulls(source, count):
+    numbers, page = [], 1
+    while len(numbers) < count:
+        path = f"repos/{source.repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page={page}"
+        answer = source.get(path) or []
+        source.keep(path, [{"number": p["number"], "merged_at": p.get("merged_at")} for p in answer])
+        numbers += [(p["merged_at"], p["number"]) for p in answer if p.get("merged_at")]
+        if len(answer) < 100:
+            break
+        page += 1
+    return [n for _, n in sorted(numbers, reverse=True)[:count]]
+
+
+def pull(source, number):
+    path = f"repos/{source.repo}/pulls/{number}"
+    answer = source.get(path)
+    kept = ct.pick(answer, PR_FIELDS)
+    kept["head"] = {"sha": answer["head"]["sha"], "ref": answer["head"]["ref"]}
+    kept["base"] = {"sha": answer["base"]["sha"], "ref": answer["base"]["ref"]}
+    source.keep(path, kept)
+    commits, page = [], 1
+    while True:
+        path = f"repos/{source.repo}/pulls/{number}/commits?per_page=100&page={page}"
+        batch = source.get(path) or []
+        source.keep(path, [{"sha": c["sha"]} for c in batch])
+        commits += [c["sha"] for c in batch]
+        if len(batch) < 100:
+            break
+        page += 1
+    return kept, commits
+
+
+def runs_of(source, pr, commits):
+    query = urllib.parse.urlencode({"event": "pull_request", "branch": pr["head"]["ref"]})
+    runs, _ = ct.paged(source, f"repos/{source.repo}/actions/workflows/ci.yml/runs?{query}", "workflow_runs")
+    shas = set(commits) | {pr["head"]["sha"]}
+    return sorted((r for r in runs if r.get("head_sha") in shas), key=lambda r: (r.get("created_at") or "", r["id"]))
+
+
+# --- measuring -------------------------------------------------------------------------------------------------------
+
+def last_attempts(jobs):
+    """Each job name's jobs of its last attempt."""
+    latest = {}
+    for job in jobs:
+        latest[job["name"]] = max(latest.get(job["name"], 0), job.get("attempt") or 1)
+    return [j for j in jobs if (j.get("attempt") or 1) == latest[j["name"]]]
+
+
+def time_to(created, jobs, names):
+    """Seconds from the run's creation to the end of the last of these jobs' last attempts; None unless each ended."""
+    chosen = [j for j in last_attempts(jobs) if j["name"] in names]
+    if not chosen or {j["name"] for j in chosen} != set(names) or any(not j.get("completed_at") for j in chosen):
+        return None
+    return ct.seconds(ct.when(created), max(ct.when(j["completed_at"]) for j in chosen))
+
+
+def measure_run(run, jobs, required):
+    archives = [j for j in jobs if j["name"].startswith(ARCHIVE_JOB)]
+    archive_names = sorted({j["name"] for j in archives})
+    return {
+        "id": run["id"], "url": run.get("html_url"), "head_sha": run.get("head_sha"),
+        "created_at": run.get("created_at"), "attempts": run.get("run_attempt"), "conclusion": run.get("conclusion"),
+        "archive_jobs": [{"id": j["id"], "name": j["name"], "attempt": j["attempt"], "class": j["class"],
+                          "conclusion": j["conclusion"], "execution": j["execution"], "queue": j["queue"],
+                          "url": j["url"]} for j in archives],
+        "archive_execution": sum(j["execution"] or 0 for j in archives),
+        "archive_failed": [j["id"] for j in archives if j["class"] == "assigned" and j["conclusion"] == "failure"],
+        "to_required": time_to(run.get("created_at"), jobs, required),
+        "to_archives": time_to(run.get("created_at"), jobs, archive_names) if archive_names else None,
+    }
+
+
+def analyse(source, git, numbers, required):
+    pulls = []
+    for number in numbers:
+        pr, commits = pull(source, number)
+        if pr.get("merged_at") and pr.get("merge_commit_sha"):
+            parent = git.first_parent(pr["merge_commit_sha"])
+            base, base_error = parent.get("sha"), parent.get("error")
+        else:
+            base, base_error = pr["base"]["sha"], None
+        diffs = {}
+
+        def decisions(head):
+            if head not in diffs:
+                d = git.diff(base, head) if base else {"error": base_error}
+                diffs[head] = {"merge_base": d.get("merge_base"), "paths": d.get("paths"), "error": d.get("error"),
+                               "rules": {rule: decide(d.get("paths"), rule, d.get("error")) for rule in RULES}}
+            return diffs[head]
+
+        runs = []
+        for run in runs_of(source, pr, commits):
+            jobs = [ct.classify(j, []) for j in ct.jobs_of(source, run)]
+            measured = measure_run(run, jobs, required)
+            measured["rules"] = {rule: d["decision"] for rule, d in decisions(run["head_sha"])["rules"].items()}
+            runs.append(measured)
+        last = decisions(pr["head"]["sha"])
+        pulls.append({"number": number, "title": pr.get("title"), "url": pr.get("html_url"),
+                      "merged_at": pr.get("merged_at"), "base": base, "head_sha": pr["head"]["sha"],
+                      "merge_base": last["merge_base"], "paths": last["paths"], "diff_error": last["error"],
+                      "rules": last["rules"], "runs": runs})
+    return pulls
+
+
+def median(values):
+    values = [v for v in values if v is not None]
+    return statistics.median(values) if values else None
+
+
+def totals(pulls):
+    runs = [r for p in pulls for r in p["runs"]]
+    out = {"pulls": len(pulls), "runs": len(runs),
+           "archive_jobs": sum(len(r["archive_jobs"]) for r in runs),
+           "archive_execution": sum(r["archive_execution"] for r in runs),
+           "median_to_required": median(r["to_required"] for r in runs),
+           "median_to_archives": median(r["to_archives"] for r in runs), "rules": {}}
+    for rule in RULES:
+        eligible = [p for p in pulls if p["rules"][rule]["decision"] == "omit"]
+        omitted = [r for r in runs if r["rules"][rule] == "omit"]
+        out["rules"][rule] = {
+            "eligible_pulls": [p["number"] for p in eligible],
+            "omitted_runs": len(omitted),
+            "omitted_archive_jobs": sum(len(r["archive_jobs"]) for r in omitted),
+            "omitted_archive_execution": sum(r["archive_execution"] for r in omitted),
+            "hidden_failures": [{"run": r["id"], "job": j["id"], "name": j["name"], "url": j["url"]}
+                                for r in omitted for j in r["archive_jobs"] if j["id"] in r["archive_failed"]],
+            "median_to_required": median(r["to_required"] for r in omitted),
+            "median_to_archives": median(r["to_archives"] for r in omitted),
+            "archives_ended_after_required": sum(1 for r in omitted if r["to_required"] is not None
+                                                 and r["to_archives"] is not None
+                                                 and r["to_archives"] > r["to_required"]),
+        }
+    return out
+
+
+# --- output ----------------------------------------------------------------------------------------------------------
+
+def why(decision):
+    if decision["decision"] == "omit":
+        return f"omit ({len(decision['reasons'])} covered paths)"
+    shown = [f"{r['why']}: `{r['path']}`" if r["path"] else r["why"] for r in decision["reasons"][:3]]
+    more = len(decision["reasons"]) - 3
+    return "build: " + "; ".join(shown) + (f"; {more} more" if more > 0 else "")
+
+
+def markdown(scope, required, pulls, total):
+    d = ct.duration
+    out = [f"# Linux archive jobs that a rule could leave out: {scope}", "",
+           f"{total['pulls']} pull requests, {total['runs']} ci.yml runs of the pull_request event, "
+           f"{total['archive_jobs']} archive jobs with {d(total['archive_execution'])} of execution "
+           f"(queue time not counted). Required jobs: {', '.join(required)}.", "",
+           "## Rules", "",
+           "Times: median over the runs, from the run's creation to the end of the last required job and of the last "
+           "archive job (all attempts).", "",
+           "| Rule | Eligible pull requests | Runs | Archive jobs left out | Their execution | Failed archive jobs "
+           "left out | To required | To archives | Archives ended after required |",
+           "| --- | --- | ---: | ---: | --- | ---: | --- | --- | ---: |"]
+    for rule, t in total["rules"].items():
+        eligible = ", ".join(f"#{n}" for n in t["eligible_pulls"]) or "none"
+        out.append(f"| {rule} | {len(t['eligible_pulls'])} of {total['pulls']}: {eligible} | {t['omitted_runs']} | "
+                   f"{t['omitted_archive_jobs']} | {d(t['omitted_archive_execution'])} | {len(t['hidden_failures'])} | "
+                   f"{d(t['median_to_required'])} | {d(t['median_to_archives'])} | "
+                   f"{t['archives_ended_after_required']} |")
+    out.append(f"| all runs | | {total['runs']} | {total['archive_jobs']} | {d(total['archive_execution'])} | | "
+               f"{d(total['median_to_required'])} | {d(total['median_to_archives'])} | |")
+    hidden = [(rule, h) for rule, t in total["rules"].items() for h in t["hidden_failures"]]
+    if hidden:
+        out += ["", "## Failed archive jobs that a rule would have left out", "", "| Rule | Run | Job |",
+                "| --- | --- | --- |"]
+        out += [f"| {rule} | {h['run']} | [{h['name']}]({h['url']}) |" for rule, h in hidden]
+    out += ["", "## Pull requests", "",
+            "The decision for the last commit; the paths shown are those that decided it (at most three).", "",
+            "| Pull request | Changed paths | narrow | wide | Runs | Archive execution | To required | To archives |",
+            "| --- | ---: | --- | --- | ---: | --- | --- | --- |"]
+    for p in pulls:
+        runs = p["runs"]
+        changed = len(p["paths"]) if p["paths"] is not None else "—"
+        out.append(f"| [#{p['number']}]({p['url']}) | {changed} | {why(p['rules']['narrow'])} | "
+                   f"{why(p['rules']['wide'])} | {len(runs)} | {d(sum(r['archive_execution'] for r in runs))} | "
+                   f"{d(median(r['to_required'] for r in runs))} | {d(median(r['to_archives'] for r in runs))} |")
+    return "\n".join(out) + "\n"
+
+
+def local_report(base, head, clone):
+    diff = local_diff(base, head, clone)
+    result = {"base": base, "head": head, "merge_base": diff.get("merge_base"), "paths": diff.get("paths"),
+              "error": diff.get("error"),
+              "rules": {rule: decide(diff.get("paths"), rule, diff.get("error")) for rule in RULES}}
+    return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Which pull requests a rule could exempt from the Linux archive "
+                                                 "jobs, and what that would save (read-only).")
+    parser.add_argument("--repo", help="OWNER/NAME (default: the repository of the current directory)")
+    parser.add_argument("--pr", action="append", type=int, help="a pull request number (repeatable)")
+    parser.add_argument("--merged", type=int, metavar="N", help="the N pull requests merged into main last")
+    parser.add_argument("--required", action="append", metavar="JOB",
+                        help="a required job name (repeatable; default: the branch protection of main)")
+    parser.add_argument("--base", help="with --head: classify the diff of two revisions of this clone, no GitHub")
+    parser.add_argument("--head", help="see --base")
+    parser.add_argument("--clone", default=ROOT, help="the git clone to read diffs in (default: this repository)")
+    parser.add_argument("--remote", default="origin", help="the remote to fetch missing commits from (default origin)")
+    parser.add_argument("--json", metavar="FILE", help="also write the figures as JSON ('-': to standard output, no Markdown)")
+    parser.add_argument("--record", metavar="FILE", help="keep the answers and git results in FILE")
+    parser.add_argument("--replay", metavar="FILE", help="answer from FILE (written by --record) instead of GitHub and git")
+    args = parser.parse_args(argv)
+    if bool(args.base) != bool(args.head):
+        parser.error("--base and --head go together")
+    if args.base:
+        if args.pr or args.merged or args.replay or args.record:
+            parser.error("--base/--head classify one local diff: no --pr, --merged, --record or --replay")
+        result = local_report(args.base, args.head, args.clone)
+        if args.json:
+            data = json.dumps(result, indent=1)
+            if args.json == "-":
+                print(data)
+                return 0
+            with open(args.json, "w") as f:
+                f.write(data + "\n")
+        for rule, decision in result["rules"].items():
+            print(f"{rule}: {decision['decision']}")
+            for r in decision["reasons"]:
+                print(f"  {r['why']}: {r['path']}" if r["path"] else f"  {r['why']}")
+        return 0
+    if not args.pr and not args.merged:
+        parser.error("give --pr, --merged, or --base and --head")
+    try:
+        source = ct.Source(args.repo, replay=args.replay)
+        git = Git(source, args.remote, args.clone)
+        required = required_jobs(source, args.required)
+        numbers = list(dict.fromkeys((merged_pulls(source, args.merged) if args.merged else []) + (args.pr or [])))
+        pulls = analyse(source, git, numbers, required)
+    except ct.Failure as e:
+        print(f"archive-skip-replay: {e}", file=sys.stderr)
+        return 1
+    if args.record:
+        source.write(args.record)
+    scope = f"{source.repo}, " + (f"the {args.merged} pull requests merged last" if args.merged else "")
+    scope += (" and " if args.merged and args.pr else "") + (", ".join(f"#{n}" for n in args.pr) if args.pr else "")
+    total = totals(pulls)
+    if args.json:
+        data = json.dumps({"scope": scope, "required": required, "totals": total, "pulls": pulls}, indent=1)
+        if args.json == "-":
+            print(data)
+            return 0
+        with open(args.json, "w") as f:
+            f.write(data + "\n")
+    sys.stdout.write(markdown(scope, required, pulls, total))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

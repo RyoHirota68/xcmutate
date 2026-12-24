@@ -309,6 +309,24 @@ details. `--record` keeps what it read in a file and `--replay` makes the report
 `scripts/fixtures/ci-timing` has the cases that `CITimingTests` checks, among them the release dry run and the checks
 before the tag of 0.22.0.
 
+Every pull request also builds the Linux release archives (the jobs `linux-archive (swift 6.3)` and
+`linux-archive (swift 6.4)`). `scripts/archive-skip-replay.py` measures which pull requests a rule could exempt from
+them, without changing any job: for each pull request it reads the diff from the merge base to the commit that CI ran
+on (a rename counts as both of its paths), decides under two proposed rules, and reports the runner time of the
+archive jobs that would have been left out (execution only, no queue time), the failed archive jobs among them, and
+the time until the required jobs ended. A path that the rule does not name, a packaging input (`Sources/`,
+`Package.swift`, `Package.resolved`, `action/`, the workflows that build the archive, ...), the policy's own files,
+and a diff that cannot be read always need the archives; the script's description lists the rules and the reasons.
+
+```bash
+scripts/archive-skip-replay.py --merged 20                          # the 20 pull requests merged last
+scripts/archive-skip-replay.py --pr <number> --json replay.json     # some pull requests; JSON as well
+scripts/archive-skip-replay.py --base origin/main --head HEAD        # one local diff, no GitHub
+```
+
+`ArchiveSkipReplayTests` replays a recording of 20 pull requests (`scripts/fixtures/archive-skip`) and checks
+renames, a changed lockfile and a missing merge base in a repository that it makes.
+
 The jobs of `ci.yml` that run the unit tests (`unit-tests` and `linux`) end with a table of the slowest suites and the
 time of the whole run in their summary, from `scripts/slow-suites.py`; the same works on a local log
 (`swift test 2>&1 | tee test.log; scripts/slow-suites.py test.log`). The table is for reading: no time limit fails a

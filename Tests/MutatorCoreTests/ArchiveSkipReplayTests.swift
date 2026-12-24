@@ -1,0 +1,190 @@
+import Foundation
+import Testing
+
+/// scripts/archive-skip-replay.py: which pull requests a rule could exempt from the Linux archive jobs. Offline: it
+/// answers from the files of scripts/fixtures/archive-skip, or reads diffs of a git repository made by the test.
+@Suite struct ArchiveSkipReplayTests {
+    static let script = repositoryRoot.appendingPathComponent("scripts/archive-skip-replay.py").path
+    static let fixtures = repositoryRoot.appendingPathComponent("scripts/fixtures/archive-skip")
+    /// Twenty pull requests merged before 0.22.0, as recorded (only the archive and required jobs kept)
+    static let sample = fixtures.appendingPathComponent("sample-20.json").path
+    static let sampleNumbers = [294, 285, 291, 279, 293, 292, 288, 287, 283, 277, 274, 276, 281, 268, 269, 272, 258,
+                                271, 252, 256]
+    static let cases = fixtures.appendingPathComponent("cases.json").path
+
+    static func run(_ arguments: [String]) throws -> (status: Int32, output: String) {
+        try #require(runProcess("/usr/bin/python3", [script] + arguments, environment: ["CI_TIMING_GH": "/nonexistent/gh"]))
+    }
+
+    static func json(_ arguments: [String]) throws -> [String: Any] {
+        let result = try run(arguments + ["--json", "-"])
+        #expect(result.status == 0, "\(result.output)")
+        return try #require(try JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
+    }
+
+    static func pulls(_ report: [String: Any]) -> [Int: [String: Any]] {
+        Dictionary(uniqueKeysWithValues: (report["pulls"] as? [[String: Any]] ?? []).map { ($0["number"] as! Int, $0) })
+    }
+
+    static func rule(_ report: [String: Any], _ name: String) -> [String: Any] {
+        ((report["totals"] as? [String: Any])?["rules"] as? [String: Any])?[name] as? [String: Any] ?? [:]
+    }
+
+    static func decision(_ item: [String: Any]?, _ rule: String) -> String? {
+        ((item?["rules"] as? [String: Any])?[rule] as? [String: Any])?["decision"] as? String
+    }
+
+    static func reasons(_ item: [String: Any]?, _ rule: String) -> [String] {
+        (((item?["rules"] as? [String: Any])?[rule] as? [String: Any])?["reasons"] as? [[String: Any]] ?? []).map {
+            "\($0["why"] as? String ?? ""): \($0["path"] as? String ?? "-")"
+        }
+    }
+
+    static func number(_ value: Any?) -> Int? { (value as? NSNumber).map { Int($0.doubleValue) } }
+
+    @Test func theRecordedSampleSplitsAsReviewed() throws {
+        let report = try Self.json(["--replay", Self.sample] + Self.sampleNumbers.flatMap { ["--pr", String($0)] })
+        let pulls = Self.pulls(report)
+        #expect(report["required"] as? [String] == ["linux (swift 6.3)", "linux (swift 6.4)"])
+        #expect(Self.rule(report, "narrow")["eligible_pulls"] as? [Int] == [294, 285])
+        #expect(Self.rule(report, "wide")["eligible_pulls"] as? [Int] == [294, 285, 277, 281, 269, 272, 258, 271, 252, 256])
+        // Changes only to tests and the changelog leave out the archives under both rules
+        for number in [294, 285] {
+            #expect(Self.decision(pulls[number], "narrow") == "omit")
+        }
+        // Sources/, the workflow that runs the archive jobs, and a file that no rule names need them
+        #expect(Self.reasons(pulls[291], "wide").contains("packaging input: Sources/MutatorRunner/Xcode.swift"))
+        #expect(Self.reasons(pulls[279], "wide").contains("packaging input: .github/workflows/ci.yml"))
+        #expect(Self.reasons(pulls[293], "wide") == ["not covered by the rule: xcmutate.accepted.json"])
+        for number in [291, 279, 293] {
+            #expect(Self.decision(pulls[number], "narrow") == "build")
+            #expect(Self.decision(pulls[number], "wide") == "build")
+        }
+        let wide = Self.rule(report, "wide")
+        #expect(wide["omitted_runs"] as? Int == 11)
+        #expect(wide["omitted_archive_jobs"] as? Int == 24)
+        #expect(Self.number(wide["omitted_archive_execution"]) == 10655)
+        #expect((wide["hidden_failures"] as? [Any])?.isEmpty == true)
+    }
+
+    @Test func aFailedArchiveJobOfAnEligibleRunIsReported() throws {
+        let report = try Self.json(["--replay", Self.cases, "--pr", "1"])
+        let rule = Self.rule(report, "narrow")
+        #expect(rule["eligible_pulls"] as? [Int] == [1])
+        let hidden = try #require(rule["hidden_failures"] as? [[String: Any]])
+        #expect(hidden.map { $0["job"] as? Int } == [103])
+        // Execution only: the failed job waited 2 minutes and ran 10; the second attempt counts too
+        #expect(Self.number(rule["omitted_archive_execution"]) == (10 + 8 + 9) * 60)
+        #expect(rule["omitted_archive_jobs"] as? Int == 3)
+        let run = try #require((Self.pulls(report)[1]?["runs"] as? [[String: Any]])?.only)
+        #expect(run["id"] as? Int == 10)    // the run of another commit on a branch of the same name is not counted
+        #expect(Self.number(run["to_required"]) == 7 * 60)
+        #expect(Self.number(run["to_archives"]) == 30 * 60)
+    }
+
+    @Test func aDiffThatCannotBeReadOrAMissingRequiredJobIsNotGuessed() throws {
+        let report = try Self.json(["--replay", Self.cases, "--merged", "2", "--pr", "3"])
+        let pulls = Self.pulls(report)
+        #expect(Array(pulls.keys).sorted() == [1, 2, 3])
+        #expect(Self.decision(pulls[2], "wide") == "build")
+        #expect(Self.reasons(pulls[2], "wide").first?.hasPrefix("diff unavailable: ") == true)
+        #expect(Self.reasons(pulls[3], "narrow") == ["packaging input: Package.resolved"])
+        // The open pull request's run has no job of 6.4: its time until required CI completed is unknown
+        let run = try #require((pulls[3]?["runs"] as? [[String: Any]])?.only)
+        #expect(run["to_required"] is NSNull)
+    }
+
+    // --- diffs of a repository made here -----------------------------------------------------------------------------
+
+    final class Repository {
+        let directory: URL
+
+        init() throws {
+            directory = FileManager.default.temporaryDirectory.appendingPathComponent("archive-skip-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try git(["init", "-q", "-b", "main"])
+            try write("Sources/MutatorCore/A.swift", "let a = 1\n")
+            try write("Package.resolved", "{}\n")
+            try write("Tests/MutatorCoreTests/ATests.swift", "// a\n")
+            try commit("base")
+        }
+
+        deinit { try? FileManager.default.removeItem(at: directory) }
+
+        @discardableResult
+        func git(_ arguments: [String]) throws -> String {
+            let result = try #require(runProcess("/usr/bin/git", ["-C", directory.path, "-c", "user.email=test@example.com",
+                                                                  "-c", "user.name=Test"] + arguments))
+            #expect(result.status == 0, "git \(arguments): \(result.output)")
+            return result.output
+        }
+
+        func write(_ path: String, _ text: String) throws {
+            let url = directory.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+
+        func commit(_ message: String) throws {
+            try git(["add", "-A"])
+            try git(["commit", "-qm", message])
+        }
+
+        func classify(_ base: String = "main", _ head: String = "HEAD") throws -> [String: Any] {
+            try ArchiveSkipReplayTests.json(["--clone", directory.path, "--base", base, "--head", head])
+        }
+    }
+
+    @Test func aRenameFromSourcesToTestsCountsBothSides() throws {
+        let repository = try Repository()
+        try repository.git(["checkout", "-qb", "change"])
+        try repository.git(["mv", "Sources/MutatorCore/A.swift", "Tests/MutatorCoreTests/A.swift"])
+        try repository.commit("move")
+        let result = try repository.classify()
+        #expect(result["paths"] as? [String] == ["Sources/MutatorCore/A.swift", "Tests/MutatorCoreTests/A.swift"])
+        #expect(Self.decision(result, "narrow") == "build")
+        #expect(Self.reasons(result, "wide") == ["packaging input: Sources/MutatorCore/A.swift"])
+    }
+
+    @Test func aRenameInsideTestsLeavesOutTheArchives() throws {
+        let repository = try Repository()
+        try repository.git(["checkout", "-qb", "change"])
+        try repository.git(["mv", "Tests/MutatorCoreTests/ATests.swift", "Tests/MutatorCoreTests/BTests.swift"])
+        try repository.write("docs/usage.md", "usage\n")
+        try repository.commit("move")
+        let result = try repository.classify()
+        #expect(Self.decision(result, "narrow") == "omit")
+        #expect(Self.decision(result, "wide") == "omit")
+    }
+
+    @Test func aChangedLockfileOrThePolicyItselfNeedsTheArchives() throws {
+        let repository = try Repository()
+        try repository.git(["checkout", "-qb", "change"])
+        try repository.write("Package.resolved", "{\"pins\": []}\n")
+        try repository.write("Tests/MutatorCoreTests/ArchiveSkipReplayTests.swift", "// changed\n")
+        try repository.write("scripts/run-checks.py", "# changed\n")
+        try repository.commit("lockfile")
+        let result = try repository.classify()
+        #expect(Self.reasons(result, "wide") == ["packaging input: Package.resolved",
+                                                 "the policy itself: Tests/MutatorCoreTests/ArchiveSkipReplayTests.swift"])
+        #expect(Self.reasons(result, "narrow").contains("not covered by the rule: scripts/run-checks.py"))
+    }
+
+    @Test func noMergeBaseMeansTheDiffIsUnavailable() throws {
+        let repository = try Repository()
+        try repository.git(["checkout", "-q", "--orphan", "unrelated"])
+        try repository.git(["rm", "-rqf", "."])
+        try repository.write("docs/usage.md", "usage\n")
+        try repository.commit("unrelated")
+        let result = try repository.classify()
+        #expect(result["paths"] is NSNull)
+        #expect(Self.decision(result, "narrow") == "build")
+        #expect(Self.reasons(result, "wide").only?.hasPrefix("diff unavailable: no merge base of ") == true)
+    }
+
+    @Test func anEmptyDiffDecidesNothing() throws {
+        let repository = try Repository()
+        let result = try repository.classify("main", "main")
+        #expect(Self.reasons(result, "wide") == ["no changed path: -"])
+    }
+}
