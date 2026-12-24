@@ -2,12 +2,6 @@
   "accepted" : [
     {
       "acceptedAt" : "2026-12-24T08:41:02Z",
-      "key" : "Sources/MutatorCore/Infection.swift::InfectionObservation.mode(for:)::switch-case-removal::83726086f2cc3446",
-      "location" : "Sources/MutatorCore/Infection.swift:36:14 case .bitwise, .bitwiseAssignment -> default",
-      "reason" : "Equivalent: without the case a bitwise mutant reaches the default checks, which also give nil. Its mutated expression is either an operation with &, |, << or >> (not inert: only comparison operators are) or the operand of a removed ~, which is not a constant (~ of number literals is not mutated) while the original ~x is not inert. bitwise-assignment mutants are statements, which return nil before the switch."
-    },
-    {
-      "acceptedAt" : "2026-12-24T08:41:02Z",
       "key" : "Sources/MutatorCore/Infection.swift::InfectionObservation.observable(_:source:)::guard-removal::72c4e9ff971048a7",
       "location" : "Sources/MutatorCore/Infection.swift:96:15 !compared.isEmpty -> true",
       "reason" : "Equivalent: the guard only saves work. With no compared mutant, NoncopyableValues.mutants gets an empty list and returns an empty set, and the empty set minus it is the same empty set."
