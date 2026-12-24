@@ -303,4 +303,30 @@ import Testing
             #expect(result.output == "True True True False\n", "\(result.output)")
         }
     }
+
+    /// What the tool reads is read: a null location, a version written as 1.0, a byte order mark. With --accepted in
+    /// args, the gates do not stop the comparison: neither run reads the root file.
+    @Test func readsWhatTheToolReadsAndLetsTheFileOfArgsBeJudgedByTheGates() throws {
+        try withTemporaryDirectory { directory in
+            try Self.git(directory, "init", "-q", "-b", "main")
+            try Self.write("run:\n  failUnder: 80\n", "xcmutate.yml", in: directory)
+            try Self.git(directory, "add", "-A")
+            try Self.git(directory, "commit", "-qm", "base")
+            try Self.write("\u{FEFF}{\"accepted\": [{\"acceptedAt\": \"t\", \"key\": \"a\", \"location\": null, \"reason\": \"r\"}], \"version\": 1.0}",
+                           "xcmutate.accepted.json", in: directory)
+            try Self.git(directory, "add", "-A")
+            try Self.git(directory, "commit", "-qm", "accept")
+            let result = try Self.python("""
+                print(module.accepted_changes(None, open("xcmutate.accepted.json", encoding="utf-8").read())["added"][0]["key"])
+                path, label, changes = module.acceptance_policy("HEAD~1", {"companions": ["xcmutate.accepted.json"]},
+                                                                {"INPUT_ARGS": "--accepted=other.json\\n--fail-on-survived", "INPUT_PROFILE": "ci"}, "p")
+                print(path.endswith("/other.json"), len(changes["added"]))
+                try:
+                    module.acceptance_policy("HEAD~1", {"companions": ["xcmutate.accepted.json"]}, {}, "p")
+                except module.Incomplete as error:
+                    print("incomplete:", str(error).split(" ")[0])
+                """, in: directory)
+            #expect(result.output == "a\nTrue 1\nincomplete: xcmutate.yml\n", "\(result.output)")
+        }
+    }
 }

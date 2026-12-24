@@ -233,22 +233,28 @@ def plan_comparison(env):
     return base, plan, None, None
 
 
+def whole_number(value):
+    """Whether JSONDecoder reads the value as an Int: an integer, or a number with no fraction (1.0)."""
+    return not isinstance(value, bool) and (isinstance(value, int) or isinstance(value, float) and value.is_integer())
+
+
 def parse_accepted(text, where):
     """{key: reason} of the text of an accepted file, checked as the tool reads it; Incomplete when it cannot be.
     Also its keyVersion. acceptedAt and location are left out: they do not change what is accepted."""
     try:
-        data = json.loads(text)
-        if not isinstance(data, dict) or not isinstance(data.get("version"), int) \
+        data = json.loads(text.removeprefix("\ufeff"))
+        if not isinstance(data, dict) or not whole_number(data.get("version")) \
                 or not isinstance(data.get("accepted"), list):
             raise ValueError("no version or no list accepted")
         key_version = data.get("keyVersion")
-        if key_version is not None and not isinstance(key_version, int):
+        if key_version is not None and not whole_number(key_version):
             raise ValueError("keyVersion is not a number")
+        key_version = None if key_version is None else int(key_version)
         reasons = {}
         for entry in data["accepted"]:
             if not isinstance(entry, dict) or not all(isinstance(entry.get(name), str)
                                                       for name in ("key", "reason", "acceptedAt")) \
-                    or not isinstance(entry.get("location", ""), str):
+                    or not isinstance(entry.get("location") or "", str):
                 raise ValueError(f"an entry without the strings key, reason and acceptedAt: {code(repr(entry)[:200])}")
             if reasons.get(entry["key"], entry["reason"]) != entry["reason"]:
                 raise ValueError(f"the key {code(repr(entry['key'])[:200])} twice, with different reasons")
@@ -286,7 +292,7 @@ def names_gate(name, text):
     comparison is not made on a guess."""
     if name.endswith(".json"):
         try:
-            data = json.loads(text)
+            data = json.loads(text.removeprefix("\ufeff"))
         except ValueError:
             return True
         def walk(value):
@@ -366,8 +372,23 @@ def acceptance_policy(base, plan, env, directory):
             return given, label, None
         return None, f"`{ACCEPTED}` if there is one, which this pull request does not change", None
     base_text = accepted_text(base)
+    # The file of args: both runs read it and not the root file, so the gates judge with what the pull request
+    # asks for, and the changes of the root file are only listed
+    if explicit is not None:
+        try:
+            changes = accepted_changes(base_text, accepted_text("HEAD"))
+        except Incomplete:
+            changes = None
+        top = Path(output("git", "rev-parse", "--show-toplevel").strip()).resolve()
+        root_file = top / ACCEPTED
+        same = os.path.samefile(given, root_file) if os.path.exists(given) and root_file.exists() \
+            else Path(given) == root_file
+        if same:
+            raise Incomplete(f"args give --accepted {code(explicit)}, the {ACCEPTED} that this pull request changes: "
+                             "both runs would read the version of the pull request, not the keys that both ends accept")
+        return given, label, changes
     changes = accepted_changes(base_text, accepted_text("HEAD"))
-    if explicit is None and argument(env, "--root") is not None:
+    if argument(env, "--root") is not None:
         raise Incomplete(f"args give --root, so the runs would not read the {ACCEPTED} at the top of the repository "
                          "that this pull request changes")
     if env.get("INPUT_PROFILE") or argument(env, "--profile") is not None or argument(env, "--config") is not None:
@@ -381,21 +402,12 @@ def acceptance_policy(base, plan, env, directory):
     if config:
         raise Incomplete(f"{config} names a gate ({', '.join(GATE_KEYS)}), which the run of the pull request would "
                          f"apply with the accepted mutants of the comparison, not those of {ACCEPTED}")
-    if explicit is not None:
-        top = Path(output("git", "rev-parse", "--show-toplevel").strip()).resolve()
-        root_file = top / ACCEPTED
-        same = os.path.samefile(given, root_file) if os.path.exists(given) and root_file.exists() \
-            else Path(given) == root_file
-        if same:
-            raise Incomplete(f"args give --accepted {code(explicit)}, the {ACCEPTED} that this pull request changes: "
-                             "both runs would read the version of the pull request, not the keys that both ends accept")
-        return given, label, changes
     # The entries that both ends accept, from the file of the merge base: a key that the pull request adds or
     # removes is judged in both runs, so that neither can hide or blur a loss. Without a file at the merge base, the
     # tool's empty policy, written out so that both runs get the same path
     path = Path(directory) / ACCEPTED
     path.parent.mkdir(parents=True, exist_ok=True)
-    policy = json.loads(base_text) if base_text is not None else {"accepted": [], "version": 1}
+    policy = json.loads(base_text.removeprefix("\ufeff")) if base_text is not None else {"accepted": [], "version": 1}
     removed = {row["key"] for row in changes["removed"]}
     policy["accepted"] = [entry for entry in policy["accepted"] if entry["key"] not in removed]
     path.write_text(json.dumps(policy, indent=2, sort_keys=True) + "\n")
