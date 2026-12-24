@@ -154,6 +154,15 @@ import Testing
         #expect(fewer.reason("regressions").contains("1 of 2 fixtures"))
     }
 
+    @Test func aBatchedRunPassesWithALineForEveryFixtureInTheLogOfItsLastJob() throws {
+        let batched = try Self.run(case: "batched")
+        #expect(batched.status == 0, "\(batched.output)")
+        #expect(batched.reason("regressions").contains("2 fixtures passed"))
+        let fewer = try Self.run(case: "batched-fewer")
+        #expect(fewer.notPassed == ["regressions": "incomplete"])
+        #expect(fewer.reason("regressions").contains("missing: Beta"), "\(fewer.reason("regressions"))")
+    }
+
     @Test func aFixtureJobWithoutARunnerIsNotAFailedRegression() throws {
         let result = try Self.run(case: "fixture-no-runner")
         #expect(result.notPassed == ["regressions": "incomplete"])

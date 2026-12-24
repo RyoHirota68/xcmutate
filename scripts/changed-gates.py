@@ -37,6 +37,7 @@ KINDS = [
     ("checks", "scripts that run or select the checks, the git hook, the merge helper",
      ["scripts/verify-*", "scripts/check-*", "scripts/compare-*", "scripts/muter/compare-*",
       "scripts/fuzz/*_check.py", "scripts/build-fixture.sh", "scripts/make-guard-fixture.sh", "scripts/run-checks.py", "scripts/checks-for-change.py",
+      "scripts/regression-batches.py",
       "scripts/self-mutation.sh", "scripts/agent-stop-check.sh", "scripts/changed-gates.py",
       "scripts/merge-when-ready.py", "scripts/git-hooks/*", "scripts/collect-changelog.py",
       "scripts/generate-agent-guide.py", "Package.swift"]),

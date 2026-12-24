@@ -525,6 +525,25 @@ import Testing
         #expect(failed.status(of: "merge:regressions") == "failed", "\(failed.output)")
     }
 
+    /// A newer run of one fixture on the head, to look into it, neither replaces the run of all fixtures nor stands
+    /// for it.
+    @Test func aRunOfOneFixtureDoesNotDecideTheRegressions() throws {
+        let checkRuns = Self.linuxPassed + [
+            Self.checkRun(5, "regressions (1: Shapes and 6 more)", "completed", "success", runID: 85),
+            Self.checkRun(6, "regressions", "completed", "success", runID: 85),
+            Self.checkRun(7, "regressions (1: Shapes)", "completed", "success", runID: 86),
+            Self.checkRun(8, "regressions", "completed", "skipped", runID: 86)]
+        let whole = Self.workflowRun(85, "Regressions of fix")
+        let one = Self.workflowRun(86, "Regressions of fix (only Shapes)")
+        let both = try Self.plan(Self.responses(diff: "pr-292.diff", checkRuns: checkRuns, regressions: [one, whole]))
+        #expect(both.status(of: "merge:regressions") == "passed", "\(both.output)")
+        let onlyOne = try Self.plan(Self.responses(diff: "pr-292.diff", checkRuns: Array(checkRuns.prefix(2) + checkRuns.suffix(2)),
+                                                   regressions: [one]))
+        #expect(onlyOne.status(of: "merge:regressions") != "passed", "\(onlyOne.output)")
+        #expect((onlyOne.items["merge:regressions"]?["evidence"] as? String)?.contains("one fixture") == true,
+                "\(onlyOne.output)")
+    }
+
     /// A pull request whose head repository GitHub does not name (a deleted fork) is taken for a fork.
     @Test func anUnknownHeadRepositoryIsAFork() throws {
         var responses = try Self.responses(diff: "pr-292.diff", checkRuns: Self.linuxPassed,

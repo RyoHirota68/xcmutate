@@ -45,7 +45,8 @@ The items: each required check of the base branch (from its branch protection an
 read, the jobs that CONTRIBUTING.md names, with an item `manual`); `swift test` with every unit test on macOS, from the job `unit-tests` or a
 local result of `swift-test`; the other checks of the group "CI runs these" that have a job of their own; each check
 of the group "Run these" (from a local result or a run of checks.yml on the head whose title names it); the group
-"must pass before the merge" (`regressions`, from a run of regressions.yml on the head or a local result); and the
+"must pass before the merge" (`regressions`, from a run of regressions.yml on the head or a local result; a run of one
+fixture, titled "(only <fixture>)", does not count); and the
 group of checks that need a person. A check run of the head that failed or was cancelled is an item too, required or
 not, as scripts/merge-when-ready.py stops on it; so is any check suite's run of a check whose name another suite's run
 passed. Of several runs of a workflow on the head, the newest decides. A run of checks.yml counts for the head when its
@@ -538,6 +539,10 @@ class Planner:
         # pull request that changes it on the pull request's head, titled with its branch
         checks_runs = [run for run in (self.workflow_runs("checks.yml") if names("run") else []) if checks_ref(run)]
         regression_runs = self.workflow_runs("regressions.yml", regressions_branch) if regressions_branch else []
+        # A run of one fixture, to look into it ("Regressions of <branch> (only <fixture>)"), is not the check of all
+        # of them: it neither passes nor fails the item
+        diagnostic_runs = [run for run in regression_runs if "(only " in (run.get("display_title") or "")]
+        regression_runs = [run for run in regression_runs if run not in diagnostic_runs]
         reported = set()   # workflow runs that an item of the plan reports for the head
         required, protection, rulesets = self.required(base_ref)
         if not (protection or rulesets):
@@ -659,6 +664,10 @@ class Planner:
         for check in groups["merge"]:
             statuses, words = self.local_evidence(check["name"])
             at_head = [run for run in regression_runs if (run.get("head_sha") or "").lower() == self.head]
+            looked_into = [run for run in diagnostic_runs if (run.get("head_sha") or "").lower() == self.head]
+            if looked_into:
+                words.append(f"{len(looked_into)} run(s) of one fixture on the head (not counted): "
+                             + ", ".join(str(run.get("id")) for run in looked_into))
             if changes_regressions and regression_runs:
                 # Started on the branch, a run uses the branch's regressions.yml, which this change modifies
                 words.append(f"the runs of regressions.yml on {regressions_branch} ran the change's own version of the "

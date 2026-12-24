@@ -21,7 +21,8 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   job must have passed or been skipped. `unit-tests` (macOS) is reported on its own line: a job that failed and a job
   that never got a runner are told apart.
 - **The regressions** (step 3): the newest run of regressions.yml on the candidate. Its job `regressions` must have
-  passed, and every directory of Fixtures/Regression at the candidate must have had its job (a run of one fixture, to
+  passed, and every directory of Fixtures/Regression at the candidate must have passed: its own job, or, since the
+  fixtures run in batches, its line `<name>: passed` in the log of the job `regressions` (a run of one fixture, to
   look into it, does not count).
 - **The checks that take hours** (step 3): the names of `scripts/checks-for-change.py --release-names` of the
   candidate. A run of checks.yml counts only for the commit that its job checked out (the line `checking <sha>` of the
@@ -74,7 +75,11 @@ REGRESSIONS = ".github/workflows/regressions.yml"
 CHECKS = ".github/workflows/checks.yml"
 STATUSES = ("passed", "failed", "running", "incomplete", "stale", "missing")
 LOG_LINE = re.compile(r"^\S+Z (checking [0-9a-f]{40}\b.*|Xcode \d.*|Apple Swift version .*|Swift version .*"
-                      r"|  (?:BASE|CHECKS): .*|run-checks: [A-Za-z0-9_-]+(?: \(log: .*\)|: .*))$")
+                      r"|  (?:BASE|CHECKS): .*|run-checks: [A-Za-z0-9_-]+(?: \(log: .*\)|: .*)"
+                      r"|[A-Za-z0-9_-]+: (?:passed|FAILED|MISSING|DUPLICATED|NOT IN THE PLAN).*"
+                      r"|all \d+ planned fixture\(s\) passed .*)$")
+# The lines of `scripts/regression-batches.py check` in the log of the job `regressions`, one per planned fixture
+FIXTURE_LINE = re.compile(r"^\S+Z ([A-Za-z0-9_-]+): passed(?:, [\d.]+ min)?$")
 CHECK_END = re.compile(r"run-checks: ([A-Za-z0-9_-]+): (passed|FAILED[^,]*), (\d+) min: ?(.*)$")
 TITLE = re.compile(r"^Checks of (\S+): (.*)$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -495,7 +500,9 @@ def newest_regression_item(source, run, facts):
     where = dict(source=f"regressions.yml run {run['id']} (attempt {run['run_attempt']})", url=run["html_url"],
                  commit=run["head_sha"])
     final = next((j for j in jobs if j["name"] == "regressions"), None)
+    # One job per fixture, `regression (<name>)`, before the fixtures ran in batches, `regressions (<n>: <label>)`
     per_fixture = {m.group(1): j for j in jobs if (m := re.match(r"^regression \((.+)\)$", j["name"]))}
+    batched = any(re.match(r"^regressions \(\d+: .*\)$", j["name"]) for j in jobs)
     # The job regressions fails whenever a job before it did not pass, also when no runner took that job: a
     # failure counts only from a job that ran on a runner, before the final one
     before = [j for j in jobs if j is not final]
@@ -513,6 +520,20 @@ def newest_regression_item(source, run, facts):
     if final is None or job_state(final) != "passed":
         return item("regressions", "incomplete", "the job regressions did not pass (cancelled, or no runner)", **where)
     expected = facts["regressionFixtures"]
+    if batched:
+        # A batch's label names only its first fixture: the job `regressions` prints one line per planned fixture
+        try:
+            log = log_of(source, final["id"])
+        except Failure as error:
+            # An expired log: what the run covered can no longer be shown
+            return item("regressions", "incomplete", f"the log of the job regressions cannot be read ({error})",
+                        **where)
+        passed = sorted({m.group(1) for l in log.splitlines() if (m := FIXTURE_LINE.match(l))})
+        if passed != expected:
+            missing = sorted(set(expected) - set(passed))
+            return item("regressions", "incomplete", f"{len(set(passed) & set(expected))} of {len(expected)} fixtures"
+                        f" passed in the log of the job regressions; missing: {', '.join(missing) or 'none'}", **where)
+        return item("regressions", "passed", f"{len(passed)} fixtures passed", **where)
     # Each directory of Fixtures/Regression must have had its job `regression (<name>)`; a run whose jobs are named
     # otherwise does not show which fixtures it ran
     if sorted(per_fixture) != expected:

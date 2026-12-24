@@ -327,6 +327,154 @@
  },
  "candidate": "5ca1ab1e00000000000000000000000000000000",
  "cases": {
+  "batched": {
+   "responses": {
+    "repos/RyoHirota68/xcmutate/actions/jobs/205/logs": "2026-12-30T11:59:00.0000000Z Alpha: passed, 3.5 min\n2026-12-30T11:59:00.0000000Z Beta: passed, 4 min\n2026-12-30T11:59:00.0000000Z all 2 planned fixture(s) passed (2 of 2 in the tree)\n",
+    "repos/RyoHirota68/xcmutate/actions/runs/200/jobs?filter=latest&per_page=100": {
+     "jobs": [
+      {
+       "completed_at": "2026-12-30T12:00:00Z",
+       "conclusion": "success",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/0/job/201",
+       "id": 201,
+       "labels": [
+        "ubuntu-latest"
+       ],
+       "name": "plan",
+       "runner_name": "GitHub Actions 1",
+       "started_at": "2026-12-30T11:01:00Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-30T12:00:00Z",
+       "conclusion": "success",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/0/job/202",
+       "id": 202,
+       "labels": [
+        "ubuntu-latest"
+       ],
+       "name": "build",
+       "runner_name": "GitHub Actions 1",
+       "started_at": "2026-12-30T11:01:00Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-30T12:00:00Z",
+       "conclusion": "success",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/0/job/203",
+       "id": 203,
+       "labels": [
+        "ubuntu-latest"
+       ],
+       "name": "regressions (1: Alpha)",
+       "runner_name": "GitHub Actions 1",
+       "started_at": "2026-12-30T11:01:00Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-30T12:00:00Z",
+       "conclusion": "success",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/0/job/204",
+       "id": 204,
+       "labels": [
+        "ubuntu-latest"
+       ],
+       "name": "regressions (2: Beta)",
+       "runner_name": "GitHub Actions 1",
+       "started_at": "2026-12-30T11:01:00Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-30T12:00:00Z",
+       "conclusion": "success",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/0/job/205",
+       "id": 205,
+       "labels": [
+        "ubuntu-latest"
+       ],
+       "name": "regressions",
+       "runner_name": "GitHub Actions 1",
+       "started_at": "2026-12-30T11:01:00Z",
+       "status": "completed"
+      }
+     ]
+    }
+   }
+  },
+  "batched-fewer": {
+   "responses": {
+    "repos/RyoHirota68/xcmutate/actions/jobs/205/logs": "2026-12-30T11:59:00.0000000Z Alpha: passed, 3.5 min\n2026-12-30T11:59:00.0000000Z all 1 planned fixture(s) passed (1 of 2 in the tree)\n",
+    "repos/RyoHirota68/xcmutate/actions/runs/200/jobs?filter=latest&per_page=100": {
+     "jobs": [
+      {
+       "completed_at": "2026-12-30T12:00:00Z",
+       "conclusion": "success",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/0/job/201",
+       "id": 201,
+       "labels": [
+        "ubuntu-latest"
+       ],
+       "name": "plan",
+       "runner_name": "GitHub Actions 1",
+       "started_at": "2026-12-30T11:01:00Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-30T12:00:00Z",
+       "conclusion": "success",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/0/job/202",
+       "id": 202,
+       "labels": [
+        "ubuntu-latest"
+       ],
+       "name": "build",
+       "runner_name": "GitHub Actions 1",
+       "started_at": "2026-12-30T11:01:00Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-30T12:00:00Z",
+       "conclusion": "success",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/0/job/203",
+       "id": 203,
+       "labels": [
+        "ubuntu-latest"
+       ],
+       "name": "regressions (1: Alpha)",
+       "runner_name": "GitHub Actions 1",
+       "started_at": "2026-12-30T11:01:00Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-30T12:00:00Z",
+       "conclusion": "success",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/0/job/204",
+       "id": 204,
+       "labels": [
+        "ubuntu-latest"
+       ],
+       "name": "regressions (2: Beta)",
+       "runner_name": "GitHub Actions 1",
+       "started_at": "2026-12-30T11:01:00Z",
+       "status": "completed"
+      },
+      {
+       "completed_at": "2026-12-30T12:00:00Z",
+       "conclusion": "success",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/0/job/205",
+       "id": 205,
+       "labels": [
+        "ubuntu-latest"
+       ],
+       "name": "regressions",
+       "runner_name": "GitHub Actions 1",
+       "started_at": "2026-12-30T11:01:00Z",
+       "status": "completed"
+      }
+     ]
+    }
+   }
+  },
   "branch-compare-then-sha": {
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/311/logs": "2026-12-30T11:02:00.0000000Z Xcode 26.6\n2026-12-30T11:02:00.0000000Z Apple Swift version 6.3.3\n2026-12-30T11:02:00.0000000Z checking 5ca1ab1e00000000000000000000000000000000 Release 0.23.0\n2026-12-30T11:02:00.0000000Z   CHECKS: fixture fixture-one-process compare-reports\n2026-12-30T11:02:00.0000000Z   BASE: v0.22.0\n2026-12-30T11:02:00.0000000Z run-checks: fixture (log: .build/checks/fixture.log)\n2026-12-30T11:02:00.0000000Z run-checks: fixture: passed, 17 min: fixture comparison: 526/526 expectations matched\n2026-12-30T11:02:00.0000000Z run-checks: fixture-one-process (log: .build/checks/fixture-one-process.log)\n2026-12-30T11:02:00.0000000Z run-checks: fixture-one-process: passed, 160 min: fixture comparison: 526/526 expectations matched\n2026-12-30T11:02:00.0000000Z run-checks: compare-reports (log: .build/checks/compare-reports.log)\n2026-12-30T11:02:00.0000000Z run-checks: compare-reports: FAILED (exit 1), 0 min: fixture: 1 difference\n",
