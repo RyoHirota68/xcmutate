@@ -45,8 +45,9 @@ classifies each job). A run is decided by the diff of its own commit. It reports
 - the pull requests whose last commit could leave out the archives, with the paths that decided each one;
 - the runs that could have left them out, and the archive jobs of those runs that failed or hit their time limit (a
   failure that the rule would have hidden; a job stopped at its time limit can end as cancelled, and is told apart by
-  its annotation), apart from those cancelled after their start for another reason, such as a newer push, and from
-  those that cannot be told apart (a cancellation whose annotations cannot be read, a job whose times do not fit);
+  its annotation), apart from those cancelled after their start for another reason (an annotation of a cancellation,
+  such as a newer push's, or a run that ended well before the limit), and from those that cannot be told apart (a
+  cancellation with neither, a job unfinished when read or whose times do not fit);
 - the runner time of those archive jobs: execution only, from the start of a job to its end; queue time is not
   counted;
 - per run, the time from its creation to the end of the last required job (time until required CI completed) and to
@@ -69,6 +70,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -103,6 +105,10 @@ PR_FIELDS = ["number", "title", "html_url", "created_at", "closed_at", "merged_a
 # that exceeds its timeout-minutes can also end as cancelled: then the annotation of the job says so
 FAILED = {"failure", "timed_out"}
 TIME_LIMIT = "exceeded the maximum execution time"
+CANCELLED = re.compile(r"cancel", re.IGNORECASE)    # "The operation was canceled.", "Canceling since a higher priority ..."
+# timeout-minutes of the job linux-archive in .github/workflows/ci.yml (ArchiveSkipReplayTests compares them): a job that
+# ran a minute or more less than this did not stop at the limit
+ARCHIVE_TIME_LIMIT = 45 * 60
 
 
 def covered(path, patterns):
@@ -347,13 +353,13 @@ def archive_outcome(source, job):
         return None
     if job["class"] != "assigned" or job["conclusion"] != "cancelled":
         return "unknown"    # unfinished, times that do not fit, or another conclusion (neutral, stale, ...)
-    messages = ct.annotations_of(source, {"id": job["id"]})
-    if messages is None:
-        return "unknown"
+    messages = ct.annotations_of(source, {"id": job["id"]}) or []
     if any(TIME_LIMIT in m for m in messages):
         job["conclusion"] = "cancelled at its time limit"
         return "failed"
-    return "cancelled"
+    # Another cause only when it is seen: an annotation of a cancellation, or a run too short to reach the limit
+    short = job["execution"] is not None and job["execution"] < ARCHIVE_TIME_LIMIT - 60
+    return "cancelled" if short or any(CANCELLED.search(m) for m in messages) else "unknown"
 
 
 def measure_run(source, run, jobs, required):

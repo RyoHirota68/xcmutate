@@ -83,18 +83,19 @@ import Testing
         let rule = Self.rule(report, "narrow")
         #expect(rule["eligible_pulls"] as? [Int] == [1])
         // A job that hit its time limit counts as a failure, also when it ended as cancelled with the annotation of
-        // the limit, and also on a commit that a rebase replaced; so does a failure whose start time is missing. One
-        // cancelled by a newer push is counted apart; one whose annotations cannot be read and one still running are
-        // not told apart, and so is a failure without a runner that no annotation explains. One that its annotation
-        // says no runner took never ran, and is none of these
+        // the limit, and also on a commit that a rebase replaced; so does a failure whose start time is missing.
+        // Cancelled for another cause: one with an annotation of a cancellation (a newer push), one that ended long
+        // before the limit. Not told apart: one cancelled long enough to have reached the limit with no annotation,
+        // one still running, and a failure without a runner that no annotation explains. One that its annotation says
+        // no runner took never ran, and is none of these
         let hidden = try #require(rule["hidden_failures"] as? [[String: Any]])
         #expect(hidden.map { $0["job"] as? Int } == [123, 124, 103, 108])
         #expect(hidden.map { $0["conclusion"] as? String } == ["timed_out", "cancelled at its time limit", "failure", "failure"])
-        #expect(rule["cancelled_archive_jobs"] as? Int == 1)
+        #expect(rule["cancelled_archive_jobs"] as? Int == 2)
         #expect((rule["unknown_archive_jobs"] as? [[String: Any]])?.map { $0["job"] as? Int } == [107, 111, 109])
-        // Execution only: the failed job waited 3 minutes and ran 10; the later attempts count too
-        #expect(Self.number(rule["omitted_archive_execution"]) == (45 + 45 + 10 + 8 + 9 + 1 + 1) * 60)
-        #expect(rule["omitted_archive_jobs"] as? Int == 11)
+        // Execution only: the failed job 103 waited 3 minutes and ran 10; the later attempts count too
+        #expect(Self.number(rule["omitted_archive_execution"]) == (45 + 45 + 10 + 8 + 9 + 1 + 44 + 1) * 60 + 30)
+        #expect(rule["omitted_archive_jobs"] as? Int == 12)
         // Runs of the same branch name that are another pull request's are not counted: two of an earlier one (one of
         // them on the same commit), two from a fork (one of them on the same commit), and one that GitHub lists for
         // another pull request
@@ -104,6 +105,17 @@ import Testing
         #expect(runs.map { $0["replaced_commit"] as? Bool } == [true, false])
         #expect(Self.number(runs[1]["to_required"]) == 7 * 60)
         #expect(runs[1]["to_archives"] is NSNull)    // an archive job had not ended
+    }
+
+    /// The script tells a cancellation from a stop at the time limit by the job's timeout-minutes in ci.yml
+    @Test func theTimeLimitMatchesTheWorkflow() throws {
+        let workflow = try String(contentsOf: repositoryRoot.appendingPathComponent(".github/workflows/ci.yml"), encoding: .utf8)
+        let script = try String(contentsOfFile: Self.script, encoding: .utf8)
+        let job = try #require(workflow.components(separatedBy: "\n  linux-archive:\n").dropFirst().first)
+        let block = job.components(separatedBy: "\n  unit-tests:").first ?? job
+        let minutes = try #require(block.split(separator: "\n").first { $0.contains("timeout-minutes:") }?
+            .split(separator: ":").last?.trimmingCharacters(in: .whitespaces))
+        #expect(script.contains("ARCHIVE_TIME_LIMIT = \(minutes) * 60"))
     }
 
     @Test func theLastMergedAreFoundPastAnOldPullRequestUpdatedLater() throws {
