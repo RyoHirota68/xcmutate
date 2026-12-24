@@ -492,6 +492,7 @@ enum SharedProcessDriverSource {
             let only = mutantOnly ?? plan.only
             // Every selected test runs, also after a failure, as under xcodebuild: a later test may crash the process
             // (then the mutant is a Crash, decided by a process of its own), and the report names every failing test.
+            // A run with `stopAtFirstFailure` ends at the first failing test instead, XCTest's or Swift Testing's.
             runXCTest(only: only, into: &result)
             if plan.stopAtFirstFailure == true, !result.failed.isEmpty { result.seconds = Date().timeIntervalSince(start); return result }
             if result.completed { runSwiftTesting(only: only, into: &result) }
@@ -592,7 +593,10 @@ enum SharedProcessDriverSource {
             }
             let state = XCMutateBox(State())
             let testLog = self.testLog
-            Task.detached {
+            // With `stopAtFirstFailure`, the first failure cancels the run: Swift Testing then starts no other test
+            let stops = plan.stopAtFirstFailure == true
+            let running = XCMutateBox<Task<Void, Never>?>(nil)
+            let task = Task.detached {
                 _ = try? await swiftTesting(input) { record in
                     guard let object = try? JSONSerialization.jsonObject(with: Data(record)) as? [String: Any],
                           let payload = object["payload"] as? [String: Any] else { return }
@@ -616,7 +620,10 @@ enum SharedProcessDriverSource {
                         let issue = payload["issue"] as? [String: Any]
                         let known = issue?["isKnown"] as? Bool ?? false
                         let failure = issue?["isFailure"] as? Bool ?? true
-                        if !known, failure { state.update { $0.failed.append(testID ?? "?") } }
+                        if !known, failure {
+                            state.update { $0.failed.append(testID ?? "?") }
+                            if stops { running.get()?.cancel() }
+                        }
                     case "runEnded":
                         state.update { $0.runEnded = true }
                     default:
@@ -625,6 +632,9 @@ enum SharedProcessDriverSource {
                 }
                 state.update { $0.finished = true }
             }
+            running.update { $0 = task }
+            // A failure before the task was stored above: cancel it now
+            if stops, !state.get().failed.isEmpty { task.cancel() }
             // The test method is on the main thread: keep the main run loop (and with it the main actor) turning.
             while !state.get().finished {
                 RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.002))
