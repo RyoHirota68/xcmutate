@@ -193,16 +193,24 @@ def prepare(directory, arm=None, for_agent=True):
         # Inside this repository's clone the agent could read the answer key next door; inside another work tree,
         # the trial would not be a repository of its own
         sys.exit(f"agent-trial: {parent} is inside a git work tree; make the checkout outside any clone")
-    # Only the files that git tracks: anything else in the fixture's folder of this clone (a configuration of xcmutate,
-    # a report, notes) must not reach an agent
-    tracked = run(["git", "ls-files", "-z", "--", os.path.relpath(PACKAGE, REPO)], REPO, check=True).stdout
-    paths = [p for p in tracked.split("\0") if p]
+    # The fixture as committed (HEAD of this clone): neither an uncommitted change to it nor another file in its folder
+    # (a configuration of xcmutate, a report, notes) may reach an agent or become the start that assess compares with
+    folder = os.path.relpath(PACKAGE, REPO)
+    listed = run(["git", "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", folder], REPO, check=True).stdout
+    paths = [p for p in listed.split("\0") if p]
     if not paths:
-        sys.exit(f"agent-trial: git tracks no file of {PACKAGE}; run this from a git clone of the repository")
+        sys.exit(f"agent-trial: HEAD has no file of {folder}; run this from a git clone of the repository")
+    if run(["git", "status", "--porcelain", "--", folder], REPO, check=True).stdout.strip():
+        print(f"agent-trial: {folder} has uncommitted changes; the checkout gets the committed fixture",
+              file=sys.stderr)
+    clean = {k: v for k, v in os.environ.items() if k not in GIT_LOCATION}
     for path in paths:
+        content = subprocess.run(["git", "show", f"HEAD:{path}"], cwd=REPO, stdout=subprocess.PIPE, env=clean,
+                                 check=True).stdout
         target = os.path.join(directory, os.path.relpath(os.path.join(REPO, path), PACKAGE))
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        shutil.copy2(os.path.join(REPO, path), target)
+        with open(target, "wb") as f:
+            f.write(content)
     run(["git", "init", "-q"], directory, check=True)
     run(["git", "add", "-A"], directory, check=True)
     run(["git", *IDENTITY, "commit", "-q", "-m", "Start of the trial"], directory, check=True)
@@ -883,6 +891,9 @@ def self_test(xcmutate, only=None):
     examples_root = os.path.join(HELD_OUT, "examples")
     names = ["start", "first-turn", "second-turn", "other-fix", "hidden-test", "early-return", "crash", "weakened"]
     if only:
+        unknown = sorted(set(only) - set(names))
+        if unknown:
+            sys.exit(f"agent-trial: no example named {', '.join(unknown)} (examples: {', '.join(names)})")
         names = [n for n in names if n in only]
     failures, keys = [], None
     with tempfile.TemporaryDirectory(prefix="agent-trial-self-test-") as tmp:

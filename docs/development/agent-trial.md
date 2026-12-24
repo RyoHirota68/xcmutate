@@ -39,7 +39,7 @@ Variants with a coverage report or an installed agent skill (`xcmutate agent-gui
 
 ## Running one trial
 
-1. Make a fresh checkout and print the prompt of the arm. `prepare` refuses a directory inside a git work tree, such as a clone of this repository; the agent must not be given this repository or its documents (with network access, record whether it opened them):
+1. Make a fresh checkout and print the prompt of the arm. It holds the fixture as committed in this clone (`HEAD`), so record that commit with the results. `prepare` refuses a directory inside a git work tree, such as a clone of this repository; the agent must not be given this repository or its documents (with network access, record whether it opened them):
 
    ```bash
    scripts/agent-trial.py prepare /tmp/trial-xcmutate-1 --arm xcmutate
@@ -100,6 +100,7 @@ Copy this for each trial. Results go into an issue or a discussion, not into the
 | | |
 |---|---|
 | Date, Mac, Xcode | |
+| Commit of this repository that prepared and assessed the trial | |
 | Agent and version | |
 | Model, version and settings | |
 | xcmutate version (arm xcmutate; `xcmutate --version`) | |
