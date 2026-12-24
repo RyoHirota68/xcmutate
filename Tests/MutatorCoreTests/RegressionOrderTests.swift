@@ -106,22 +106,24 @@ import Testing
 
     /// A stand-in for the tool and the comparison: every run passes except those named in FAKE_FAIL.
     static func standIns(in directory: URL) throws -> (tool: String, checker: String) {
+        // Written through a descriptor that is closed on exec (writeExecutable): the two runs of runAll go side by
+        // side, and a process that one starts while the other's file is open for writing would keep it open, so
+        // running the stand-in would fail with ETXTBSY (exit status 126)
         let tool = directory.appendingPathComponent("xcmutate")
-        try """
+        try writeExecutable("""
         #!/bin/bash
         while [ $# -gt 0 ]; do [ "$1" = --json-output ] && echo '{}' > "$2"; shift; done
         exit 0
-        """.write(to: tool, atomically: true, encoding: .utf8)
+        """, to: tool)
         let checker = directory.appendingPathComponent("check.py")
-        try """
+        try writeExecutable("""
         import os, sys
         label = sys.argv[sys.argv.index("--label") + 1]
         if label in os.environ.get("FAKE_FAIL", "").split(","):
             print(label + ": FAILED")
             sys.exit(1)
         print(label + ": ok")
-        """.write(to: checker, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        """, to: checker)
         return (tool.path, checker.path)
     }
 
