@@ -58,7 +58,9 @@ the checks that `gh pr checks --required` reports), on that commit.
 - It never uses `--admin`, never edits the pull request (its only write besides the merge is the comment that lists
   the checks that did not pass and did not stop it), and stops after --max-hours (default 24).
 
-Polling: one poll makes three or four API calls. Keep the interval at five minutes (GitHub allows 5,000 calls an hour
+Polling: one poll makes three or four API calls. A failed or cancelled check that is not required adds, once per
+workflow run, a read of what started the run, and for a cancelled job of a run started by hand, once per job, a read
+of the job. Keep the interval at five minutes (GitHub allows 5,000 calls an hour
 for an account, shared by everything that uses it).
 
 Exit status: 0 merged (or merged already at the --head commit), 1 stopped (the message says why), 2 usage, 3 still waiting (--once only).
@@ -166,6 +168,7 @@ class Watcher:
         self.ignore = set(ignore)   # (check, workflow run) that the person chose not to look at: not required ones
         self.ignored = {}       # job or check run id -> (name, a line about a check that did not stop the merge)
         self.events = {}        # workflow run -> the event that started it
+        self.unstarted = {}     # job id -> whether it was cancelled before a runner took it
 
     def say(self, line):
         if line != self.last_line:
@@ -354,7 +357,12 @@ class Watcher:
         if ids is None:
             return False
         if ids[0] not in self.events:
-            data = self.github.json("run", "view", ids[0], "--repo", self.github.repo, "--json", "event")
+            try:
+                data = self.github.json("run", "view", ids[0], "--repo", self.github.repo, "--json", "event")
+            except (RuntimeError, json.JSONDecodeError) as error:
+                # Not known: the check stops the script as any failed one does, with its name and link
+                self.say(f"#{self.number}: could not read what started run {ids[0]} ({error})")
+                return False
             self.events[ids[0]] = (data or {}).get("event")
         return self.events[ids[0]] == "workflow_dispatch"
 
@@ -364,8 +372,14 @@ class Watcher:
         ids = job_ids(run)
         if ids is None:
             return False
-        job = self.github.api(f"repos/{self.github.repo}/actions/jobs/{ids[1]}") or {}
-        return not job.get("steps") and not job.get("runner_name")
+        if ids[1] not in self.unstarted:    # a job that has ended does not change: read once
+            try:
+                job = self.github.api(f"repos/{self.github.repo}/actions/jobs/{ids[1]}") or {}
+            except (RuntimeError, json.JSONDecodeError) as error:
+                self.say(f"#{self.number}: could not read job {ids[1]} ({error})")
+                return False
+            self.unstarted[ids[1]] = not job.get("steps") and not job.get("runner_name")
+        return self.unstarted[ids[1]]
 
     def named(self, name, run):
         """Whether --ignore-check names this check in the workflow run of the check run."""

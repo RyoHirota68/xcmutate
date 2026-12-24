@@ -453,6 +453,8 @@ import Testing
         print(state.get("merge_stderr", ""), file=sys.stderr)
         sys.exit(state.get("merge_status", 0))
     if args[:2] == ["run", "view"] and args[-1] == "event":    # the event that started the workflow run
+        if state.get("event_error"):
+            print("HTTP 502: Bad Gateway", file=sys.stderr); sys.exit(1)
         out({"event": state.get("run_events", {}).get(args[2], "pull_request")})
     if args[0] == "api" and "/actions/jobs/" in args[-1]:    # a job that ran has a runner and steps
         job = args[-1].rsplit("/", 1)[1]
@@ -719,6 +721,20 @@ import Testing
         #expect(rerun.status == 1 && rerun.output.contains("stopped: #5: regressions ended with failure on 01234567 (--ignore-check covers only the run it names"), "\(rerun.output)")
         #expect(rerun.output.contains("actions/runs/902/job/21"), "\(rerun.output)")
         #expect(Self.merges(rerun.calls).isEmpty)
+
+        // Polling, each ended job is read once, not at every poll
+        let polled = try Self.run(state.merging(["check_runs": [[Self.linuxPassed[0], Self.checkRun(2, "linux (swift 6.4)", "in_progress")]
+                                                                + Self.manualRegressions.filter { $0["name"] as? String != "regressions" },
+                                                                Self.linuxPassed + Self.manualRegressions.filter { $0["name"] as? String != "regressions" }]]) { $1 },
+                                  ["--interval", "0"])
+        #expect(polled.status == 0, "\(polled.output)")
+        #expect(polled.calls.filter { $0.starts(with: ["pr", "view"]) }.count == 2, "\(polled.output)")
+        #expect(polled.calls.filter { $0.last == "repos/owner/repo/actions/jobs/11" }.count == 1, "\(polled.calls)")
+
+        // When what started the run cannot be read, the failed check stops the script with its name, as before
+        let unread = try Self.run(state.merging(["event_error": true]) { $1 }, ["--once", "--ignore-check", "regressions@901"])
+        #expect(unread.status == 1 && unread.output.contains("could not read what started run 901"), "\(unread.output)")
+        #expect(unread.output.contains("stopped: #5: build ended with cancelled"), "\(unread.output)")
 
         // A name without its run is refused before anything is read
         let bare = try Self.run(state, ["--once", "--ignore-check", "regressions"])
