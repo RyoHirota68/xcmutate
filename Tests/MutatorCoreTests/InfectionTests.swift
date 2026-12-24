@@ -462,6 +462,7 @@ import Testing
         }
         func outer() -> Action {
             struct Local { init?(_ n: Int) { if n > 0 { return nil } } }
+            final class Logged { deinit { return log("x", level: 1) } }
             return .wait
         }
         enum Outer { struct Inner: ~Copyable {} }
@@ -511,8 +512,10 @@ import Testing
         #expect(try check("Action.finish", after: "func pick") == true)
         #expect(try check("a", after: "consume ") == true)
         #expect(try check("Action.wait", after: "var current") == true)
-        // A failable initializer's `return nil` gives no value of the function around it
+        // A failable initializer's `return nil`, and a deinit's `return` of a Void call, give no value of the
+        // function around them
         #expect(try check("nil", after: "init?") == nil)
+        #expect(try check("log(\"x\", level: 1)", after: "deinit") == nil)
         // A type nested in an enum, and an alias in a protocol, which hides the file's alias of the same name
         #expect(try check("nil", after: "func outerInner") == true)
         #expect(try check("nil", after: "func name") == true)

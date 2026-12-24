@@ -20,12 +20,6 @@
     },
     {
       "acceptedAt" : "2026-12-24T07:13:49Z",
-      "key" : "Sources/MutatorCore/NoncopyableValues.swift::NoncopyableValues.enclosingReturnType(of:)::operand-removal::629e0cb4b1486318",
-      "location" : "Sources/MutatorCore/NoncopyableValues.swift:106:60 candidate.is(DeinitializerDeclSyntax.self) -> false",
-      "reason" : "Equivalent: a deinit returns no value, so a return with an expression directly in a deinit does not compile; one inside a closure in the deinit stops at the closure first. Without the check the walk goes on past the deinit only for a bare return, which has no expression to mutate."
-    },
-    {
-      "acceptedAt" : "2026-12-24T07:13:49Z",
       "key" : "Sources/MutatorCore/NoncopyableValues.swift::NoncopyableValues.mutants(_:in:)::guard-removal::6a6c0411e0b9b2fb",
       "location" : "Sources/MutatorCore/NoncopyableValues.swift:27:15 declared.suppressesCopyable -> true",
       "reason" : "Equivalent: the guard only saves work. Every way mayBeNoncopyable answers true needs a SuppressedTypeSyntax that spells ~Copyable (an inheritance clause, a generic requirement or the type itself), and the visitor sets suppressesCopyable at each one, so without ~Copyable no mutant is put in the set either way."
