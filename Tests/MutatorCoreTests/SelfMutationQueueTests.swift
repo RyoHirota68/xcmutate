@@ -230,10 +230,15 @@ import Testing
             runner.waitUntilExit()
             let stopped = try Self.run(["status", queue.path], environment)
             #expect(stopped.output.contains("part 1: interrupted (stopped before its report"), "\(stopped.output)")
+            // Part 1's journal records a mutant (killed in its mutant phase without a report): continued from it
+            let journal = queue.appendingPathComponent("part-1/work/journal")
+            try FileManager.default.createDirectory(at: journal, withIntermediateDirectories: true)
+            try #"{"header": {}}\#n{"observation": {"key": "K0"}}\#n"#.write(to: journal.appendingPathComponent("observations.jsonl"), atomically: true, encoding: .utf8)
             let again = try Self.run(["run", queue.path], Self.environment(directory, seconds: 0.1))
             #expect(again.status == 0, "\(again.output)")
-            let modes = try Self.events(queue).filter { $0["event"] as? String == "start" }.compactMap { $0["mode"] as? String }
-            #expect(modes.sorted() == ["restart", "restart", "start", "start"], "\(modes)")
+            let starts = try Self.events(queue).filter { $0["event"] as? String == "start" }
+            let modes = Dictionary(grouping: starts) { $0["part"] as? Int ?? 0 }.mapValues { $0.compactMap { $0["mode"] as? String } }
+            #expect(modes == [1: ["start", "resume"], 2: ["start", "restart"]], "\(modes)")
         }
     }
 
@@ -302,6 +307,20 @@ import Testing
             let part2 = try Self.events(queue).filter { $0["event"] as? String == "start" && $0["part"] as? Int == 2 }
             #expect(part2.compactMap { $0["mode"] as? String } == ["start", "retry"], "\(part2)")
             #expect(try Self.states(queue, environment)["2"] == "failed")
+        }
+    }
+
+    /// A part whose run ended with an error after its report (exit 7: mutants not judged) is failed, not done.
+    @Test func aPartThatEndedWithAnErrorIsFailed() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let first = try Self.run(["run", queue.path, "--parts", "1", "--workers", "1", "--", "Sources/A.swift"],
+                                     Self.environment(directory, seconds: 0.1, extra: ["FAKE_STATUS": "7"]))
+            #expect(first.status == 1)
+            let status = try Self.run(["status", queue.path], Self.environment(directory))
+            #expect(status.output.contains("part 1: failed (ended with exit 7"), "\(status.output)")
+            let retried = try Self.run(["run", queue.path, "--retry-failed"], Self.environment(directory, seconds: 0.1))
+            #expect(retried.status == 0, "\(retried.output)")
         }
     }
 

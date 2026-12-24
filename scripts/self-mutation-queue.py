@@ -21,11 +21,12 @@ The arguments after `--` are those of scripts/self-mutation.sh (files, --since <
   diff against HEAD and the untracked files that git does not ignore) or the tool differ from the plan, and a plan's
   number of parts never changes: a split that is going is continued, not renumbered.
 - Part k runs in <dir>/part-k (SELF_MUTATION_OUT): its own work directory, journal, reports and selection.json.
-  A part that was cut short (a signal, a worker that ended) is continued there with `self-mutation.sh --resume`, or
-  started again from the beginning when it stopped before its report (in its build or baseline). A part whose run
-  ended without a report and not on a signal (a failed build or baseline), or that was cut short twice while nothing
-  stopped its worker, is `failed` and is not taken again; --retry-failed gives each failed part one more start from
-  the beginning.
+  A part that was cut short (a signal, a worker that ended) is continued there with `self-mutation.sh --resume`;
+  one that stopped before its report is continued from its journal when that records a mutant, and is otherwise
+  started again from the beginning (it stopped in its build or baseline). A part is `failed`, and not taken again,
+  when its run ended without a report and not on a signal (a failed build or baseline), ended with an exit status
+  other than 0, or ended twice cut short or without starting while nothing stopped its worker; --retry-failed gives
+  each failed part one more start from the beginning.
 - A worker claims the next part that waits under a lock of <dir> (so that two workers never claim the same part) and
   starts a shell for it that takes a slot with `heavy-slot.py acquire --class background`, runs the part and
   releases the slot: nothing holds a slot without a part to run, a pull request gets the reserved slot, and a part
@@ -213,8 +214,8 @@ def part_state(plan, directory, index, cut=0):
             if cut >= CUT_LIMIT:
                 return FAILED, (f"ended {cut} times without a report (see part-{index}/queue-part.log);"
                                 " --retry-failed starts it again")
-            # Stopped before its first result (in its build or baseline): started again from the beginning
-            return INTERRUPTED, "stopped before its report; started again from the beginning"
+            # Continued from its journal when that records a mutant, else started again from the beginning
+            return INTERRUPTED, "stopped before its report"
         return FAILED, f"ended with exit {status} without a report (see part-{index}/queue-part.log)"
     if status is None:
         if cut >= CUT_LIMIT:
@@ -228,6 +229,9 @@ def part_state(plan, directory, index, cut=0):
         return INTERRUPTED, f"cut short (exit {status}); continued with --resume"
     if record.get("head") != plan["head"] or (report.get("commit") or {}).get("sha") != plan["head"]:
         return FAILED, "made at another commit than the plan's"
+    if status != 0:
+        # xcmutate run ended with an error (7: mutants that could not be judged): the check would fail on it
+        return FAILED, f"ended with exit {status} (see part-{index}/queue-part.log); --retry-failed starts it again"
     return DONE, f"exit {status}"
 
 
@@ -243,7 +247,8 @@ def history(directory):
             if entry.get("mode") == "retry":
                 cut[part] = 0      # started again by --retry-failed: the earlier cuts do not count
             retry.discard(part)
-        elif entry.get("event") == "end" and entry.get("state") in (PENDING, INTERRUPTED) and not entry.get("stopped"):
+        elif (entry.get("event") == "end" and entry.get("state") in (PENDING, INTERRUPTED) and not entry.get("stopped")
+              and not entry.get("refused")):
             # Ended without finishing (or without starting: self-mutation.sh refused) while nothing stopped it
             cut[part] = cut.get(part, 0) + 1
     return cut, retry
@@ -306,11 +311,14 @@ def plan_for(directory, parts, arguments):
             # Each part copies the files of the checkout that git does not ignore: the parts' files would be mutated
             fail(f"{directory} is in the checkout and not ignored by git; use a directory below .build/ or outside")
         os.makedirs(directory, exist_ok=True)
+        head, tree = git("rev-parse", "HEAD"), tree_digest(directory)
         tool, built_from = build_tool(directory)
+        if git("rev-parse", "HEAD") != head or tree_digest(directory) != tree:
+            fail("the checkout changed during the build of the tool; plan the split again")
         ref = since_of(arguments)
-        plan = dict(parts=parts, arguments=arguments, head=git("rev-parse", "HEAD"), tool=tool,
+        plan = dict(parts=parts, arguments=arguments, head=head, tool=tool,
                     since=ref, sinceCommit=git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") if ref else None,
-                    toolDigest=digest(tool), builtFrom=built_from, treeDigest=tree_digest(directory),
+                    toolDigest=digest(tool), builtFrom=built_from, treeDigest=tree,
                     createdAt=stamp())
         write_json(path, plan)
         log(directory, "plan", parts=parts)
@@ -417,9 +425,21 @@ def mode_of(plan, directory, index, state):
     if state == PENDING:
         return "start"
     report = read_json(os.path.join(part_directory(directory, index), "report.json"))
+    if report is None:
+        # Killed without its report (SIGKILL, a reboot): the journal holds what it observed, which --resume keeps
+        return "resume" if journal_has_observations(directory, index) else "restart"
     resumable = isinstance(report, dict) and bool(report.get("interrupted") or report.get("pendingKeys")
                                                    or report.get("timeLimitReached"))
     return "resume" if resumable else "restart"
+
+
+def journal_has_observations(directory, index):
+    """Whether the tool's journal of the part (<part>/work/journal/observations.jsonl) records a mutant."""
+    try:
+        with open(os.path.join(part_directory(directory, index), "work", "journal", "observations.jsonl")) as file:
+            return any('"observation"' in line for line in file)
+    except OSError:
+        return False
 
 
 def claim(plan, directory, worker):
@@ -457,7 +477,8 @@ NO_SLOT, CHANGED = 75, 76
 
 
 def run_part(plan, directory, index, mode, worker):
-    """Runs part `index` in the shell of PART_SHELL; returns (its exit status, when it got its slot or None)."""
+    """Runs part `index` in the shell of PART_SHELL; returns (its exit status, when it got its slot or None, the
+    shell's PID)."""
     path = part_directory(directory, index)
     command = os.environ.get("SELF_MUTATION_QUEUE_COMMAND") or os.path.join(REPO, "scripts", "self-mutation.sh")
     arguments = ["--resume"] if mode == "resume" else shard_arguments(plan, index)
@@ -482,9 +503,9 @@ def run_part(plan, directory, index, mode, worker):
         status = wait(process, group=True)
     try:
         with open(acquired) as file:
-            return status, float(file.read().strip())
+            return status, float(file.read().strip()), process.pid
     except (OSError, ValueError):
-        return status, None
+        return status, None, process.pid
 
 
 def work(directory, worker):
@@ -497,16 +518,20 @@ def work(directory, worker):
             log(directory, "idle", worker=worker)
             break
         index, mode = taken
-        status, acquired = run_part(plan, directory, index, mode, worker)
+        status, acquired, shell = run_part(plan, directory, index, mode, worker)
         with Lock(directory):
             claim_path = os.path.join(part_directory(directory, index), "claim.json")
-            if os.path.exists(claim_path):
+            owner = read_json(claim_path)
+            # Only this worker's claim (or its shell's): another worker may have claimed the part since the shell ended
+            if isinstance(owner, dict) and owner.get("pid") in (os.getpid(), shell):
                 os.remove(claim_path)
             after, why = part_state(plan, directory, index)
             if after == RUNNING:
                 after, why = INTERRUPTED, "its self-mutation.sh still holds the lock of its directory"
+        # The shell did not run the part: no slot (75), or the plan did not hold any more (76)
+        refused = status == NO_SLOT and acquired is None or status == CHANGED and acquired is not None
         log(directory, "end", worker=worker, part=index, status=status, state=after, stopped=stopping,
-            acquired=acquired)
+            acquired=acquired, refused=refused)
         if status == CHANGED and acquired is not None:
             check_plan(plan, directory)    # says what changed, and stops the worker
         if status == NO_SLOT and acquired is None and not stopping:

@@ -3,7 +3,7 @@
 # records selection.json with the real scripts/self-mutation-record.py, sleeps FAKE_SECONDS, writes a report of the
 # mutants of its shard (FAKE_KEYS keys K0 …, split with ShardAssignment's hash; a run cut short holds half of them and
 # names the rest as pending) and records its exit status. With FAKE_STOP_BEFORE_REPORT, SIGTERM ends it without a
-# report, as in a build or baseline. A part named in the file FAKE_CUT is cut short once per
+# report, as in a build or baseline. FAKE_STATUS is the exit status of a run that was not cut short. A part named in the file FAKE_CUT is cut short once per
 # mention; one named in FAKE_FAIL fails once per mention (exit 1, no report). SIGTERM cuts the run short.
 import hashlib, json, os, signal, subprocess, sys, time
 out = os.environ["SELF_MUTATION_OUT"]; os.makedirs(out, exist_ok=True)
@@ -51,5 +51,5 @@ report = dict(results=results if not interrupted else results[: len(results) // 
               pendingKeys=[] if not interrupted else mine[len(mine) // 2:], interrupted=interrupted,
               commit=dict(sha=head), shard=dict(index=k, count=n, candidates=len(keys)))
 json.dump(report, open(os.path.join(out, "report.json"), "w"))
-status = 130 if interrupted else 0
+status = 130 if interrupted else int(os.environ.get("FAKE_STATUS", "0"))
 record("finish", str(status)); sys.exit(status)
