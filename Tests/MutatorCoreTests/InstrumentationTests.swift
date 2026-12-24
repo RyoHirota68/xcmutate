@@ -228,7 +228,7 @@ struct PortableHelperTests {
     /// stops on a file that calls them, or a module built whole (`-wmo`) that does. Only on macOS: it compiles with
     /// Apple's SDKs.
     #if os(macOS)
-    @Test func aMutatedFileThatCallsTheSDKsLocksCompiles() throws {
+    @Test func aMutatedFileThatCallsTheSDKsLocksCompiles() async throws {
         guard xcrunAvailable else { return }
         let result = process("""
         import Foundation
@@ -244,21 +244,25 @@ struct PortableHelperTests {
         }
         """)
         #expect(!result.mutants.isEmpty)
-        try withTemporaryDirectory { directory in
+        try await withTemporaryDirectory { directory in
             let file = directory.appendingPathComponent("Locks.swift")
             try result.instrumented.write(to: file, atomically: true, encoding: .utf8)
             var sdks = [("macosx", "arm64-apple-macos14")]
             if runProcess("/usr/bin/xcrun", ["--sdk", "iphonesimulator", "--show-sdk-path"])?.status == 0 {
                 sdks.append(("iphonesimulator", "arm64-apple-ios17.0-simulator"))
             }
-            for (sdk, target) in sdks {
-                for optimization in ["-Onone", "-O"] {
-                    let compile = try #require(runProcess("/usr/bin/xcrun", [
-                        "-sdk", sdk, "swiftc", "-swift-version", "6", optimization, "-target", target, "-parse-as-library",
-                        "-module-name", "Locks", "-c", file.path, "-o", directory.appendingPathComponent("Locks.o").path,
-                    ]))
-                    #expect(compile.status == 0, "\(sdk) \(optimization): \(compile.output)")
-                }
+            // The compiles do not depend on each other: several at a time, each to an object file of its own
+            let builds = sdks.flatMap { sdk, target in ["-Onone", "-O"].map { (sdk: sdk, target: target, optimization: $0) } }
+            let compiles = await concurrently(builds) { build in
+                runProcess("/usr/bin/xcrun", [
+                    "-sdk", build.sdk, "swiftc", "-swift-version", "6", build.optimization, "-target", build.target, "-parse-as-library",
+                    "-module-name", "Locks", "-c", file.path,
+                    "-o", directory.appendingPathComponent("Locks-\(build.sdk)\(build.optimization).o").path,
+                ])
+            }
+            for (build, compile) in zip(builds, compiles) {
+                let compile = try #require(compile)
+                #expect(compile.status == 0, "\(build.sdk) \(build.optimization): \(compile.output)")
             }
         }
     }

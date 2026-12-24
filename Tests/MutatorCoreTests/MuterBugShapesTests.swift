@@ -94,8 +94,8 @@ import Testing
     }
 
     @Test(.enabled(if: swiftcAvailable), .timeLimit(.minutes(10)))
-    func everySwitchBehavesLikeTheMutationWrittenIn() throws {
-        try withTemporaryDirectory { directory in
+    func everySwitchBehavesLikeTheMutationWrittenIn() async throws {
+        try await withTemporaryDirectory { directory in
             let result = Self.process()
             let arguments = ["-swift-version", "5"]
             let original = try compileSwift(Self.program, in: directory, name: "Prüfung_original", arguments: arguments)
@@ -106,13 +106,25 @@ import Testing
             let neutral = try #require(runProcess(instrumented.executable, []))
             #expect(neutral.output == before.output)
 
+            // Each mutant's run with its switch on and its own program with the change written in (`m<ID>`) do not
+            // depend on the other mutants': they run several at a time, and are checked below in the mutants' order
+            let written = result.mutants.map { (id: $0.id, source: applySingle(Self.program, $0)) }
+            let executable = instrumented.executable
+            typealias Ran = (status: Int32, output: String)
+            let outcomes = await concurrently(written) { mutant -> (viaSwitch: Ran?, single: Ran?, expected: Ran?) in
+                let viaSwitch = runProcess(executable, [], environment: [Instrumenter.environmentVariable: String(mutant.id)])
+                let file = directory.appendingPathComponent("m\(mutant.id).swift")
+                let program = directory.appendingPathComponent("m\(mutant.id)").path
+                guard (try? mutant.source.write(to: file, atomically: true, encoding: .utf8)) != nil else { return (viaSwitch, nil, nil) }
+                let single = runSwiftc(arguments + ["-o", program, file.path])
+                return (viaSwitch, single, single?.status == 0 ? runProcess(program, []) : nil)
+            }
             var changed = 0
-            for mutant in result.mutants {
-                let viaSwitch = try #require(runProcess(instrumented.executable, [],
-                                                        environment: [Instrumenter.environmentVariable: String(mutant.id)]))
-                let single = try compileSwift(applySingle(Self.program, mutant), in: directory, name: "m\(mutant.id)", arguments: arguments)
+            for (mutant, (viaSwitch, single, expected)) in zip(result.mutants, outcomes) {
+                let viaSwitch = try #require(viaSwitch, "mutant \(mutant.id): the instrumented program could not be started")
+                let single = try #require(single, "mutant \(mutant.id): its source could not be written or swiftc not started")
                 try #require(single.status == 0, "mutant \(mutant.id) written in does not compile:\n\(single.output)")
-                let expected = try #require(runProcess(single.executable, []))
+                let expected = try #require(expected, "mutant \(mutant.id): the program written in could not be started")
                 #expect(viaSwitch.output == expected.output,
                         "mutant \(mutant.id) (\(mutant.operator.rawValue) on line \(mutant.start.line)) differs")
                 if expected.output != before.output { changed += 1 }
