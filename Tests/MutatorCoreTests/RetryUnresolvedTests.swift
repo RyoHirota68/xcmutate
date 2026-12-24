@@ -329,6 +329,10 @@ extension RetryUnresolvedTests {
             try RetryUnresolved.read(Self.data([Self.result("App/A.swift::f::boundary::0", "Survived", file: "./")]))
         }
         // A key of a declaration written over several lines, or a name with a joiner, is taken and shown on one line
+        // A joiner or a non-joiner is part of a name, in the file as in the key
+        let joined = try RetryUnresolved.read(Self.data([Self.result("App/\u{1F468}\u{200D}\u{1F4BB}.swift::f::boundary::0", "Survived", file: "App/\u{1F468}\u{200D}\u{1F4BB}.swift")]))
+        #expect(joined.gaps.map(\.file) == ["App/\u{1F468}\u{200D}\u{1F4BB}.swift"])
+        #expect(RetryUnresolved.shown(key: joined.gaps[0].key) == joined.gaps[0].key)
         let multiline = try RetryUnresolved.read(Self.data([Self.result("App/A.swift::T.(\n    low,\n    high\n)::boundary::0", "Survived", file: "App/./A.swift")]))
         #expect(multiline.gaps.map(\.file) == ["App/A.swift"])
         #expect(RetryUnresolved.shown(key: multiline.gaps[0].key) == "App/A.swift::T.(     low,     high )::boundary::0")
@@ -383,5 +387,97 @@ extension RetryUnresolvedTests {
         #expect(github.contains("1 of the 2 earlier gaps have no verdict in this run (1 with no current match, 0 inconclusive)"))
         #expect(!github.contains("No undetected mutants"))
         #expect(XcodeReport.render(report).contains("warning: xcmutate: --retry-unresolved: 1 of the 2 earlier gaps have no verdict"))
+    }
+}
+
+/// `run --only` checks the file of each key as the files of a report's keys are checked (#337).
+extension RetryUnresolvedTests {
+    @Test func anOnlyKeyWhoseFileIsNotUnderTheRootIsRefused() {
+        let tail = "::f()::boundary::0"
+        // A `/` before a combining mark or a joiner is one `Character` with it, and still a `/` for the system
+        for file in ["../B.swift", "Sources/../../B.swift", "/tmp/B.swift", "", "./", "Sources/..", "../\u{301}B.swift", "/\u{301}tmp/B.swift",
+                     "Sources/\u{200D}/../../B.swift"] {
+            let message = RetryUnresolved.keyProblem(file + tail, command: "--only")
+            #expect(message == "--only \(file + tail): the key names the file \(file), which is not a path inside the root (absolute, or with a `..` component); a stable key names its file relative to the root", "\(file)")
+        }
+        for file in ["Sources/A\n.swift", "Sources/A\r.swift", "Sources/A\u{1B}[31m.swift", "A\u{85}.swift", "A\u{2028}.swift", "A\u{202E}tfiws.swift", "A\u{2067}.swift",
+                     "A\u{200F}.swift", "A\u{200B}.swift", "A\u{FEFF}.swift", "A\u{E0049}\u{E0067}.swift"] {
+            let message = RetryUnresolved.keyProblem(file + tail, command: "--only")
+            #expect(message?.hasSuffix(", whose path holds a line break, another control character or an invisible format character; --only does not take such a path") == true, "\(file.debugDescription)")
+            #expect(message.map(RetryUnresolved.pathBreaksLines) == false, "\(file.debugDescription)")
+            // The keys of a report are checked the same way
+            #expect(throws: RetryUnresolved.ReadError.controlCharacters(file)) {
+                try RetryUnresolved.read(Self.data([Self.result(file + tail, "Survived", file: file)]))
+            }
+        }
+        // A file inside the root: taken as before, also with a key that is not one (the run says that it names nothing)
+        for key in ["Sources/A.swift" + tail, "A.swift" + tail, "Sources/画面/B.swift" + tail, "./Sources/A.swift" + tail, "Sources/A..swift" + tail,
+                    "Sources/\u{1F468}\u{200D}\u{1F4BB}Profile.swift" + tail, "Sources/\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}.swift" + tail, "Sources/Soft\u{00AD}Hyphen.swift" + tail,
+                    "Sources/A.swift::T.(\n    low,\n    high\n)::boundary::0", "Sources/A.swift", "Sources/A.swift::../x"] {
+            #expect(RetryUnresolved.keyProblem(key, command: "--only") == nil, "\(key.debugDescription)")
+        }
+    }
+
+    @Test func textOfAnotherReportIsShownWithoutInvisibleCharacters() {
+        #expect(RetryUnresolved.plainLine("a\u{202E}b\u{2066}c\u{200B}d\u{2028}e") == "a b c d e")
+    }
+
+    @Test func aKeyIsWrittenWithTheFileAsTheToolWritesIt() {
+        #expect(RetryUnresolved.normalizedKey("./Sources//A.swift::f()::boundary::0") == "Sources/A.swift::f()::boundary::0")
+        #expect(RetryUnresolved.normalizedKey("Sources/A.swift::f(./x)::boundary::0") == "Sources/A.swift::f(./x)::boundary::0")
+        #expect(RetryUnresolved.normalizedKey("./Sources/A.swift") == "Sources/A.swift")
+    }
+
+    @Test func theFilesOfKeysAreMutatedOnlyAsRegularTextFilesUnderTheRoot() throws {
+        try withTemporaryDirectory { root in
+            let fm = FileManager.default
+            try fm.createDirectory(at: root.appendingPathComponent("Real/Dir.swift"), withIntermediateDirectories: true)
+            try "let a = 1\n".write(to: root.appendingPathComponent("Real/A.swift"), atomically: true, encoding: .utf8)
+            try Data([0x6C, 0x65, 0x74, 0xE9, 0xFF]).write(to: root.appendingPathComponent("Real/Latin.swift"))
+            #expect(mkfifo(root.appendingPathComponent("Real/Pipe.swift").path, 0o600) == 0)
+            try fm.createSymbolicLink(atPath: root.appendingPathComponent("Linked").path, withDestinationPath: root.appendingPathComponent("Real").path)
+            // A file that links to a file under the root is mutated, as by the run of all files; one that links outside is not
+            try fm.createSymbolicLink(atPath: root.appendingPathComponent("Real/L.swift").path, withDestinationPath: "A.swift")
+            let outside = root.deletingLastPathComponent().appendingPathComponent(root.lastPathComponent + "-outside.swift")
+            try "let b = 1\n".write(to: outside, atomically: true, encoding: .utf8)
+            defer { try? fm.removeItem(at: outside) }
+            try fm.createSymbolicLink(atPath: root.appendingPathComponent("Real/Out.swift").path, withDestinationPath: "../../" + outside.lastPathComponent)
+            try fm.createSymbolicLink(atPath: root.appendingPathComponent("Real/Abs.swift").path, withDestinationPath: outside.path)
+            // A link that the project holds (git lists it) is mutated as by the run of all files, whose reports have its keys
+            try fm.createSymbolicLink(atPath: root.appendingPathComponent("Real/Held.swift").path, withDestinationPath: outside.path)
+            try "Real/Out.swift\nReal/Abs.swift\n".write(to: root.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+            try #require(runProcess("/usr/bin/git", ["init", "-q", root.path])?.status == 0)
+            try "let c = 1\n".write(to: root.appendingPathComponent("Real/\u{200D}C.swift"), atomically: true, encoding: .utf8)
+            #expect(RetryUnresolved.linkProblem("Linked/\u{200D}C.swift", under: root) == "its path goes through a symbolic link to a directory")
+            #expect(RetryUnresolved.passesThroughLink("Linked/\u{200D}C.swift", under: root))
+            #expect(RetryUnresolved.normalized("Real/./\u{200D}C.swift") == "Real/\u{200D}C.swift")
+            let found = RetryUnresolved.keyFiles(["Real/A.swift", "./Real//A.swift", "Real/Latin.swift", "Real/Pipe.swift", "Linked/A.swift", "Real/L.swift",
+                                                  "Real/Out.swift", "Real/Abs.swift", "Real/Held.swift", "Real/Dir.swift", "Real/Missing.swift"], under: root)
+            #expect(found.mutated == ["Real/A.swift", "Real/L.swift", "Real/Held.swift"])
+            #expect(found.notMutated == ["Real/Latin.swift": "it is not UTF-8 text", "Real/Pipe.swift": "it is not a regular file",
+                                         "Linked/A.swift": "its path goes through a symbolic link to a directory",
+                                         "Real/Out.swift": "it is a symbolic link to a file outside the root that the project does not hold", "Real/Abs.swift": "it is a symbolic link to a file outside the root that the project does not hold"])
+            #expect(found.oneFile == nil)
+            // Two hard links are two files
+            try fm.linkItem(at: root.appendingPathComponent("Real/A.swift"), to: root.appendingPathComponent("Real/Hard.swift"))
+            #expect(RetryUnresolved.keyFiles(["Real/A.swift", "Real/Hard.swift"], under: root).oneFile == nil)
+            // A name composed one way and the other (é as one character, or e and a combining accent) is one name of
+            // Swift's strings: one file, mutated once
+            try "let d = 1\n".write(to: root.appendingPathComponent("Real/Caf\u{E9}.swift"), atomically: true, encoding: .utf8)
+            let composed = RetryUnresolved.keyFiles(["Real/Caf\u{E9}.swift", "Real/Cafe\u{301}.swift"], under: root)
+            #expect(composed.mutated.count == 1 && composed.oneFile == nil)
+            // Two spellings of one file, on a volume that ignores case
+            if fm.fileExists(atPath: root.appendingPathComponent("real/a.swift").path) {
+                let both = RetryUnresolved.keyFiles(["Real/A.swift", "real/a.swift"], under: root)
+                #expect(both.oneFile == ["Real/A.swift", "real/a.swift"])
+                #expect(RetryUnresolved.keyFiles(["Real/A.swift", "REAL/L.swift"], under: root).oneFile == nil)
+                #expect(RetryUnresolved.keyFiles(["Real/A.swift", "Real/./a.swift"], under: root).oneFile == ["Real/A.swift", "Real/a.swift"])
+                // The volume folds case in its own way: a final sigma is a sigma to it, not to Swift's lowercased()
+                try "let e = 1\n".write(to: root.appendingPathComponent("Real/\u{3B1}\u{3C2}.swift"), atomically: true, encoding: .utf8)
+                if fm.fileExists(atPath: root.appendingPathComponent("Real/\u{391}\u{3A3}.swift").path) {
+                    #expect(RetryUnresolved.keyFiles(["Real/\u{3B1}\u{3C2}.swift", "Real/\u{391}\u{3A3}.swift"], under: root).oneFile?.count == 2)
+                }
+            }
+        }
     }
 }

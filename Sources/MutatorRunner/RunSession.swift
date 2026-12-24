@@ -369,7 +369,7 @@ public final class RunSession {
             // A key that names nothing is a mistake of the caller (a typing error, or the code changed and with it the key).
             // Reporting "0 mutants, nothing survived" would look like success
             guard !selected.isEmpty || config.retryingGaps else {
-                throw RunError.stage("only", "none of the \(keys.count) keys given with --only names a mutant of this version of the sources (first: \(unknown.first ?? "")). A key changes when the code it names changes: run again without --only and take the keys from that report", log: nil)
+                throw RunError.stage("only", "none of the \(keys.count) keys given with --only names a mutant of this version of the sources (first: \(unknown.first.map(RetryUnresolved.shown(key:)) ?? "")). A key changes when the code it names changes: run again without --only and take the keys from that report", log: nil)
             }
             let option = config.retryingGaps ? "--retry-unresolved" : "--only"
             for key in unknown {
