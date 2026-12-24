@@ -1,0 +1,141 @@
+diff --git a/Sources/MutatorRunner/WorkDirectories.swift b/Sources/MutatorRunner/WorkDirectories.swift
+index 7809930..872acb1 100644
+--- a/Sources/MutatorRunner/WorkDirectories.swift
++++ b/Sources/MutatorRunner/WorkDirectories.swift
+@@ -526,6 +526,12 @@ public enum CanonicalPath {
+ /// (`<path of SourcePackages with / as _>_Package.resolved.lock`, `…_workspace-state.json.lock`): a pair per DerivedData
+ /// directory, which `xcodebuild` never removes. Only the names made from the given directory are touched.
+ public enum PackageLockFiles {
++    /// Where `xcodebuild` leaves the lock files: the temporary directory. A test sets a directory of its own for its
++    /// task, so that it lists that directory and not the user's temporary directory, which on a machine that runs
++    /// many builds holds hundreds of thousands of entries and took 30 s to list for each work directory removed.
++    @TaskLocal static var directoryForTests: URL?
++    static var directory: URL { directoryForTests ?? FileManager.default.temporaryDirectory }
++
+     static func names(derivedData: URL, among names: [String]) -> [String] {
+         let paths = Set([derivedData.standardizedFileURL.path, derivedData.resolvingSymlinksInPath().path, CanonicalPath.of(derivedData)])
+         let prefixes = paths.map { ($0 + "/SourcePackages").replacingOccurrences(of: "/", with: "_") + "_" }
+@@ -542,7 +548,7 @@ public enum PackageLockFiles {
+ 
+     /// Removes those of `under(location)`, once nothing builds there any more.
+     public static func remove(under location: URL) {
+-        let directory = FileManager.default.temporaryDirectory
++        let directory = Self.directory
+         let all = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+         for name in names(under: location, among: all) {
+             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+@@ -553,7 +559,7 @@ public enum PackageLockFiles {
+     /// tool of the user writes to: with hundreds of thousands of entries that took 18 s. It is used where those seconds
+     /// do not delay a run's end (removing a work directory, `init`); a run ends with `removeKnown(derivedData:)`.
+     public static func remove(derivedData: URL) {
+-        let directory = FileManager.default.temporaryDirectory
++        let directory = Self.directory
+         let all = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+         for name in names(derivedData: derivedData, among: all) {
+             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+@@ -595,7 +601,7 @@ public enum PackageLockFiles {
+     /// `remove(derivedData:)`). A lock file of another name, or of an entry that is gone, stays until the work
+     /// directory is removed.
+     public static func removeKnown(derivedData: URL) {
+-        let directory = FileManager.default.temporaryDirectory
++        let directory = Self.directory
+         for name in knownNames(derivedData: derivedData) { unlink(directory.appendingPathComponent(name).path) }
+     }
+ }
+diff --git a/Tests/MutatorCoreTests/InitAndTimingTests.swift b/Tests/MutatorCoreTests/InitAndTimingTests.swift
+index 99fcc42..0734386 100644
+--- a/Tests/MutatorCoreTests/InitAndTimingTests.swift
++++ b/Tests/MutatorCoreTests/InitAndTimingTests.swift
+@@ -343,16 +343,25 @@ struct InitAndTimingTests {
+         #expect(ProjectSetup.saysDiskFull(trial + "xcodebuild: error: failed to write: No space left on device\n", errorLinesOnly: true))
+         #expect(ProjectSetup.saysDiskFull("xcmutate: the work copy could not be made: ENOSPC\n", errorLinesOnly: true))
+         #expect(!ProjectSetup.saysDiskFull("error: the cart is out of space\n", errorLinesOnly: true))
+-        try withTemporaryDirectory { work in
+-            let fm = FileManager.default
+-            try fm.createDirectory(at: work.appendingPathComponent("DerivedData/Build"), withIntermediateDirectories: true)
+-            try "log".write(to: work.appendingPathComponent("build.log"), atomically: true, encoding: .utf8)
+-            try "{}".write(to: work.appendingPathComponent("plain.json"), atomically: true, encoding: .utf8)
+-            try fm.createDirectory(at: work.appendingPathComponent("plain-logs"), withIntermediateDirectories: true)
+-            ProjectSetup.cleanUp(work, keepLogs: true)
+-            #expect(try fm.contentsOfDirectory(atPath: work.path).sorted() == ["build.log", "plain-logs"])
+-            ProjectSetup.cleanUp(work, keepLogs: false)
+-            #expect(!fm.fileExists(atPath: work.path))
++        try withTemporaryDirectory { temporary in
++            // The lock files are looked for in `temporary`, not in the temporary directory of the machine
++            try PackageLockFiles.$directoryForTests.withValue(temporary) {
++                try withTemporaryDirectory { work in
++                    let fm = FileManager.default
++                    try fm.createDirectory(at: work.appendingPathComponent("DerivedData/Build"), withIntermediateDirectories: true)
++                    try "log".write(to: work.appendingPathComponent("build.log"), atomically: true, encoding: .utf8)
++                    try "{}".write(to: work.appendingPathComponent("plain.json"), atomically: true, encoding: .utf8)
++                    try fm.createDirectory(at: work.appendingPathComponent("plain-logs"), withIntermediateDirectories: true)
++                    let prefix = (CanonicalPath.of(work) + "/DerivedData/SourcePackages").replacingOccurrences(of: "/", with: "_") + "_"
++                    let lockFiles = [prefix + "Package.resolved.lock", prefix + "workspace-state.json.lock"]
++                    for name in lockFiles + ["other.lock"] { try Data().write(to: temporary.appendingPathComponent(name)) }
++                    ProjectSetup.cleanUp(work, keepLogs: true)
++                    #expect(try fm.contentsOfDirectory(atPath: work.path).sorted() == ["build.log", "plain-logs"])
++                    #expect(try fm.contentsOfDirectory(atPath: temporary.path) == ["other.lock"])
++                    ProjectSetup.cleanUp(work, keepLogs: false)
++                    #expect(!fm.fileExists(atPath: work.path))
++                }
++            }
+         }
+         let derivedData = URL(fileURLWithPath: "/work/w/DerivedData")
+         let names = ["_work_w_DerivedData_SourcePackages_Package.resolved.lock", "_work_w_DerivedData_SourcePackages_workspace-state.json.lock",
+@@ -915,7 +924,10 @@ struct InitAndTimingTests {
+             let alive = base.appendingPathComponent("\(ProjectSetup.workPrefix)1")   // launchd
+             let other = base.appendingPathComponent("unrelated-\(finished.processIdentifier)")
+             for directory in [dead, mine, alive, other] { try fm.createDirectory(at: directory.appendingPathComponent("DerivedData"), withIntermediateDirectories: true) }
+-            ProjectSetup.removeOrphanWork(in: base)
++            // The lock files are looked for in a directory of the test, not in the temporary directory of the machine
++            let temporary = base.appendingPathComponent("temporary")
++            try fm.createDirectory(at: temporary, withIntermediateDirectories: true)
++            PackageLockFiles.$directoryForTests.withValue(temporary) { ProjectSetup.removeOrphanWork(in: base) }
+             #expect(!fm.fileExists(atPath: dead.path))
+             #expect(fm.fileExists(atPath: mine.path) && fm.fileExists(atPath: alive.path) && fm.fileExists(atPath: other.path))
+         }
+diff --git a/Tests/MutatorCoreTests/WorkDirectorySharingTests.swift b/Tests/MutatorCoreTests/WorkDirectorySharingTests.swift
+index 153ffda..5939cd5 100644
+--- a/Tests/MutatorCoreTests/WorkDirectorySharingTests.swift
++++ b/Tests/MutatorCoreTests/WorkDirectorySharingTests.swift
+@@ -5,12 +5,14 @@ import Testing
+ /// The default work directory: one per repository and root (shared by the worktrees), a further slot while one is
+ /// in use, the move of a directory of earlier versions, and the removal of directories that were not used for long.
+ @Suite struct WorkDirectorySharingTests {
+-    /// A scratch directory (symlinks resolved, so that paths compare equal) that is removed afterwards.
++    /// A scratch directory (symlinks resolved, so that paths compare equal) that is removed afterwards. Its
++    /// `temporary` stands for the temporary directory where removals look for the lock files of `xcodebuild`.
+     private func withScratch(_ body: (URL) throws -> Void) throws {
+         let base = Scratch.unique("xcmutate-workdir-sharing")
+-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
++        let temporary = base.appendingPathComponent("temporary")
++        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+         defer { try? FileManager.default.removeItem(at: base) }
+-        try body(base)
++        try PackageLockFiles.$directoryForTests.withValue(temporary) { try body(base) }
+     }
+ 
+     @discardableResult
+@@ -360,14 +362,21 @@ import Testing
+             #expect(WorkDirectoryLock.isHeld(directory))
+             run.release()
+ 
+-            // remove(_:holding:) leaves neither the directory nor its trash
++            // remove(_:holding:) leaves neither the directory nor its trash, nor the lock files of its DerivedData;
++            // those of another directory stay
+             let other = cache.appendingPathComponent("ef01.noindex")
+             try marker(other, root: "/gone", lastUsed: Date())
++            let temporary = base.appendingPathComponent("temporary")
++            func lockFile(_ directory: URL) -> URL {
++                temporary.appendingPathComponent((CanonicalPath.of(directory) + "/DerivedData/SourcePackages").replacingOccurrences(of: "/", with: "_") + "_Package.resolved.lock")
++            }
++            for directory in [other, directory] { try Data().write(to: lockFile(directory)) }
+             let lock = try WorkDirectoryLock.acquire(other, purpose: "clean", createDirectory: false)
+             try WorkDirectoryInfo.remove(other, holding: lock)
+             lock.release()
+             let left = try FileManager.default.contentsOfDirectory(atPath: cache.path)
+             #expect(left == ["abcd.noindex"])
++            #expect(try FileManager.default.contentsOfDirectory(atPath: temporary.path) == [lockFile(directory).lastPathComponent])
+ 
+             // A trash directory that a stopped removal left is deleted by the next run, also with removal turned off
+             try FileManager.default.createDirectory(at: cache.appendingPathComponent(".xcmutate-trash-left"), withIntermediateDirectories: true)

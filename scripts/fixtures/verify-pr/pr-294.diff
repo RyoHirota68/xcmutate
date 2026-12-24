@@ -1,0 +1,73 @@
+diff --git a/Tests/MutatorCoreTests/StableKeyTests.swift b/Tests/MutatorCoreTests/StableKeyTests.swift
+index f4e0ba9..a730854 100644
+--- a/Tests/MutatorCoreTests/StableKeyTests.swift
++++ b/Tests/MutatorCoreTests/StableKeyTests.swift
+@@ -194,14 +194,33 @@ import Testing
+         offsets.enumerated().filter { $0.offset % 7 == 3 }.map(\.element)
+     }
+ 
++    /// Runs `check` on every file of the corpus, several files at a time, and returns how many it checked (those for
++    /// which it returned true). The files are independent of each other; one after the other the two checks below
++    /// took 30 s, and each mutant of a file that they reach (every operator) runs them two or three times in a
++    /// self-mutation run.
++    /// At most four files at a time, and fewer than half the processors, so that the two tests together leave
++    /// threads of the cooperative pool to the rest of the test process when a mutant makes the generator hang, and
++    /// so that their time depends little on how busy the machine is (a self-mutation run sets the time limit of a
++    /// test from its time in the run without mutants).
++    private func forEachFileOfTheCorpus(_ check: @escaping @Sendable (_ path: String, _ source: String) -> Bool) async -> Int {
++        let width = max(1, min(4, ProcessInfo.processInfo.activeProcessorCount / 2 - 1))
++        return await withTaskGroup(of: Bool.self) { group in
++            var checked = 0
++            for (index, (path, source)) in Self.corpus.enumerated() {
++                if index >= width, let done = await group.next(), done { checked += 1 }
++                group.addTask { check(path, source) }
++            }
++            for await done in group where done { checked += 1 }
++            return checked
++        }
++    }
++
+     @Test(.timeLimit(.minutes(10)))
+-    func keysSurviveEditsThatChangeNoCode() {
++    func keysSurviveEditsThatChangeNoCode() async {
+         #expect(Self.corpus.count > 30)
+-        var checked = 0
+-        for (path, source) in Self.corpus {
++        let checked = await forEachFileOfTheCorpus { path, source in
+             let original = identities(source)
+-            guard !original.isEmpty else { continue }
+-            checked += 1
++            guard !original.isEmpty else { return false }
+             let starts = lineStarts(source)
+             let variants: [(String, String)] = [
+                 ("a comment line at the top", "// A comment line that was not there before. 🎌\n" + source),
+@@ -220,15 +239,16 @@ import Testing
+                 }
+                 #expect(changed.count - original.count <= source.components(separatedBy: "disable-next-line").count - 1, "\(name): new keys in \(path)")
+             }
++            return true
+         }
+         #expect(checked > 20)
+     }
+ 
+     @Test(.timeLimit(.minutes(10)))
+-    func keysSurviveDeclarationsAddedOrReordered() {
+-        for (path, source) in Self.corpus {
++    func keysSurviveDeclarationsAddedOrReordered() async {
++        let checked = await forEachFileOfTheCorpus { path, source in
+             let original = identities(source)
+-            guard !original.isEmpty else { continue }
++            guard !original.isEmpty else { return false }
+             let tree = Parser.parse(source: source)
+ 
+             // Unrelated functions before and after everything else
+@@ -269,7 +289,9 @@ import Testing
+                 let after = identities(reordered)
+                 for (key, identity) in unnumbered where after[key] != nil { #expect(after[key] == identity, "members swapped: \(key) names another mutant in \(path)") }
+             }
++            return true
+         }
++        #expect(checked > 20)
+     }
+ }
+ 

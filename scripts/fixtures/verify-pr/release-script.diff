@@ -1,0 +1,7 @@
+diff --git a/scripts/verify-public-corpus.sh b/scripts/verify-public-corpus.sh
+index 1111111..2222222 100755
+--- a/scripts/verify-public-corpus.sh
++++ b/scripts/verify-public-corpus.sh
+@@ -10,1 +10,1 @@
+-set -eu
++set -euo pipefail

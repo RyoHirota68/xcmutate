@@ -1,0 +1,150 @@
+diff --git a/Sources/MutatorRunner/Xcode.swift b/Sources/MutatorRunner/Xcode.swift
+index 44aa634..7bb22d2 100644
+--- a/Sources/MutatorRunner/Xcode.swift
++++ b/Sources/MutatorRunner/Xcode.swift
+@@ -516,8 +516,9 @@ struct Xcode {
+ 
+     /// The `swift test --filter` / `--skip` pattern for an identifier as `-only-testing:` takes it: `Target`,
+     /// `Target/Suite` (or a Swift Testing function outside a suite) or `Target/Suite/test` (with or without `()`).
+-    /// SwiftPM matches the pattern against `Target.Suite/test` (XCTest) and `Target.Suite/test(label:)` (Swift
+-    /// Testing).
++    /// SwiftPM matches the pattern against `Target.Suite/test` (XCTest) and, for Swift Testing, against
++    /// `Target.Suite/test()` or `Target.Suite/test(label:)` followed by the test's source location
++    /// (`/File.swift:12:5`); the names of `xcmutate`'s own lists end without it.
+     static func swiftTestPattern(for identifier: String) -> String {
+         let parts = identifier.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+         func escaped(_ text: String) -> String { NSRegularExpression.escapedPattern(for: text) }
+@@ -525,9 +526,16 @@ struct Xcode {
+         case 1: return "^" + escaped(parts[0]) + "\\."
+         case 2: return "^" + escaped(parts[0]) + "\\." + escaped(parts[1]) + "(/|\\(|$)"
+         default:
+-            var test = parts[2...].joined(separator: "/")
+-            if test.hasSuffix("()") { test.removeLast(2) }
+-            return "^" + escaped(parts[0]) + "\\." + escaped(parts[1]) + "/" + escaped(test) + "(\\(|$)"
++            let test = parts[2...].joined(separator: "/")
++            let prefix = "^" + escaped(parts[0]) + "\\." + escaped(parts[1]) + "/"
++            if test.hasSuffix("()") {
++                // XCTest's `test`, or Swift Testing's `test()`: not `test(label:)`, another function
++                return prefix + escaped(String(test.dropLast(2))) + "(\\(\\)(/|$)|$)"
++            }
++            // A Swift Testing function with argument labels: its whole name, then its source location or the end
++            if test.hasSuffix(")") { return prefix + escaped(test) + "(/|$)" }
++            // A name without parentheses: every function of that name, as before
++            return prefix + escaped(test) + "(\\(|$)"
+         }
+     }
+ 
+diff --git a/Tests/MutatorCoreTests/SwiftPMRunnerTests.swift b/Tests/MutatorCoreTests/SwiftPMRunnerTests.swift
+index ebfcb00..eefba46 100644
+--- a/Tests/MutatorCoreTests/SwiftPMRunnerTests.swift
++++ b/Tests/MutatorCoreTests/SwiftPMRunnerTests.swift
+@@ -141,7 +141,9 @@ struct SwiftPMFilterTests {
+     @Test func identifiersBecomePatterns() throws {
+         #expect(Xcode.swiftTestPattern(for: "LogicKitTests") == #"^LogicKitTests\."#)
+         #expect(Xcode.swiftTestPattern(for: "LogicKitTests/SubtotalTests") == #"^LogicKitTests\.SubtotalTests(/|\(|$)"#)
+-        #expect(Xcode.swiftTestPattern(for: "LogicKitTests/SubtotalTests/testTax()") == #"^LogicKitTests\.SubtotalTests/testTax(\(|$)"#)
++        #expect(Xcode.swiftTestPattern(for: "LogicKitTests/SubtotalTests/testTax()") == #"^LogicKitTests\.SubtotalTests/testTax(\(\)(/|$)|$)"#)
++        #expect(Xcode.swiftTestPattern(for: "LogicKitTests/SubtotalTests/testTax") == #"^LogicKitTests\.SubtotalTests/testTax(\(|$)"#)
++        #expect(Xcode.swiftTestPattern(for: "LogicKitTests/DiscountTests/steps(x:)") == #"^LogicKitTests\.DiscountTests/steps\(x:\)(/|$)"#)
+         // What SwiftPM matches them against: XCTest and Swift Testing specifiers
+         func matches(_ identifier: String, _ specifier: String) throws -> Bool {
+             try Regex(Xcode.swiftTestPattern(for: identifier)).firstMatch(in: specifier) != nil
+@@ -153,6 +155,26 @@ struct SwiftPMFilterTests {
+         #expect(try matches("LogicKitTests/DiscountTests/discountSteps(subtotal:expected:)", "LogicKitTests.DiscountTests/discountSteps(subtotal:expected:)"))
+         #expect(try matches("LogicKitTests/headOfEmpty()", "LogicKitTests.headOfEmpty()"))
+         #expect(try !matches("Other", "LogicKitTests.SubtotalTests/testTax"))
++        // SwiftPM's identifier of a Swift Testing test goes on with its source location: a function with argument
++        // labels matches by its whole name, one without by `name()`, and neither matches the other's overloads
++        let labeled = "LogicKitTests.DiscountTests/steps(x:)/DiscountTests.swift:12:5"
++        let unlabeled = "LogicKitTests.DiscountTests/steps()/DiscountTests.swift:9:5"
++        #expect(try matches("LogicKitTests/DiscountTests/steps(x:)", labeled))
++        #expect(try !matches("LogicKitTests/DiscountTests/steps(x:)", unlabeled))
++        #expect(try !matches("LogicKitTests/DiscountTests/steps(x:)", "LogicKitTests.DiscountTests/steps(x:y:)/DiscountTests.swift:15:5"))
++        #expect(try matches("LogicKitTests/DiscountTests/steps()", unlabeled))
++        #expect(try !matches("LogicKitTests/DiscountTests/steps()", labeled))
++        #expect(try !matches("LogicKitTests/DiscountTests/steps()", "LogicKitTests.DiscountTests/stepsMore()/DiscountTests.swift:20:5"))
++        // A name without parentheses matches every function of that name, as before
++        #expect(try matches("LogicKitTests/DiscountTests/steps", labeled))
++        #expect(try matches("LogicKitTests/DiscountTests/steps", unlabeled))
++        // A whole suite, and a function outside a suite
++        #expect(try matches("LogicKitTests/DiscountTests", labeled))
++        #expect(try matches("LogicKitTests/rounding(value:)", "LogicKitTests.rounding(value:)/RoundingTests.swift:3:1"))
++        #expect(try !matches("LogicKitTests/rounding(value:)", "LogicKitTests.roundingMore(value:)/RoundingTests.swift:8:1"))
++        // XCTest's identifiers: the name without `()`
++        #expect(try matches("LogicKitTests/SubtotalTests/testTax()", "LogicKitTests.SubtotalTests/testTax"))
++        #expect(try matches("LogicKitTests/SubtotalTests/testTax", "LogicKitTests.SubtotalTests/testTax"))
+     }
+ }
+ 
+@@ -1142,6 +1164,12 @@ struct SwiftPMUnfinishedTests {
+         #expect(Xcode.selectedModules(tests, only: [], skip: ["ATests/Suite"]) == ["BTests"])
+         #expect(Xcode.selectedModules(tests, only: [], skip: ["BTests"]) == ["ATests"])
+         #expect(Xcode.selectedModules(["ATests": ["ATests.Suite/t0()", "ATests.Suite/t2()"]], only: [], skip: ["ATests/Suite/t0()"]) == ["ATests"])
++        // A function with argument labels, as the result file names it (without its source location)
++        let labeled = ["ATests": Set(["ATests.Suite/t0(x:)"]), "BTests": Set(["BTests.Suite/t0()"])]
++        #expect(Xcode.selectedModules(labeled, only: [], skip: ["ATests/Suite/t0(x:)"]) == ["BTests"])
++        #expect(Xcode.selectedModules(labeled, only: ["ATests/Suite/t0(x:)"], skip: []) == ["ATests"])
++        #expect(Xcode.selectedModules(labeled, only: [], skip: ["BTests/Suite/t0()"]) == ["ATests"])
++        #expect(Xcode.selectedModules(["ATests": ["ATests.Suite/t0(x:)"]], only: ["ATests/Suite/t0()"], skip: []).isEmpty)
+     }
+ 
+     /// SwiftPM joins a process's standard output and standard error: XCTest's suite line can follow a test's text on
+diff --git a/changelog.d/289.md b/changelog.d/289.md
+new file mode 100644
+index 0000000..96d4d44
+--- /dev/null
++++ b/changelog.d/289.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- With `--runner swiftpm`, `--only-testing` and `--skip-testing` match a Swift Testing function with argument labels (`Target/Suite/test(x:)`), whose identifier in SwiftPM goes on with its source location, as they do under `xcodebuild`; `Target/Suite/test()` no longer also matches `test(x:)` of the same suite ([#289](https://github.com/RyoHirota68/xcmutate/issues/289)).
+diff --git a/docs/usage.md b/docs/usage.md
+index bf3ebcc..c6d143f 100644
+--- a/docs/usage.md
++++ b/docs/usage.md
+@@ -231,7 +231,7 @@ xcmutate run --package . --runner swiftpm
+ - A test process that dies is a Crash: SwiftPM writes `error: Process '…' exited with unexpected signal code <n>`. The XCTest test that crashed is the one that started and did not end; the tests after it did not run, which does not matter for a Crash. For Swift Testing, which runs its tests side by side in one process, many tests may have started and not ended: the one that crashed is the test function that Swift Testing called on the thread that crashed, in the backtrace that Swift prints for a crash (on Linux by default), or, when no backtrace shows a test (or the only test that was running has a display name without its function), that test. Otherwise `killedBy` names no test, and the detail gives how many tests were running and the first three of them. No test is named either when a backtrace shows a test that was not running; when the frames that the `@Test` macro adds name another test than the function above them (the test's own frame is missing, and that frame is the code under test), a test that is not running, or two running tests (`reset()` and `reset(x:)`); when those frames name no test of the run (a name that is not read, such as one in Punycode) and more than one test is running; when two tests of the run have the same name; when a running test has a display name without its function; or when the log holds more backtraces than SwiftPM's lines about a process that died. SwiftPM writes no such line for a process that ends from SIGKILL, SIGTERM or SIGINT, for example one that the out-of-memory killer ends: such a run reads like one in which a test called `exit(1)`, and when no other test failed, the mutant is RunnerError ([limitations.md](limitations.md#known-issues)). A failure's message is taken from the log (`XCTAssertEqual failed: …`, `Expectation failed: …`). When Swift Testing's process ends with a nonzero status and SwiftPM writes no such line, nothing says that it crashed: a test that calls `exit` ends it that way, and on Linux so did a test that overflowed the stack ([limitations.md](limitations.md#known-issues)). No test is known to have failed, so the mutant is RunnerError, and its detail names the Swift Testing tests that had started and not ended.
+ - On macOS every test process is started through `xctest`, which takes long. On a 3-core GitHub runner (macOS 26, Swift 6.3.3), 1,066 of SwiftFormat's XCTest tests took 30 s in one process, and 416 s, 387 s and 502 s with `--parallel` and 3, 6 and 12 workers; its 8,321 tests took 264 s in one process, where `--parallel` ran about 1.6 tests a second and its run without mutants did not end within the limit of 30 minutes. On Linux (`swift:6.3` on a 4-core GitHub runner) it is the other way round: 517 XCTest tests of swift-argument-parser took 11 to 12 s in one process and 3 to 4 s with `--parallel` and 4, 8 or 16 workers. The progress lines count the tests that ended (`4743 of 8321 tests ended so far`), and say `no test is named in the log yet` until the first one. When the run without mutants does not end in time, the tool says how far it got, the `swift test` command and the log.
+ - Only the limit of the whole run applies to a mutant (`--timeout-factor`, `--timeout-constant`): the limits until the first test and for one test need the lines that `xcodebuild` writes per test. After a timeout the test processes of the run are stopped as well.
+-- `--only-testing` and `--skip-testing` take the identifiers of `xcodebuild` (`Target`, `Target/Suite`, `Target/Suite/test()`) and become `swift test --filter` and `--skip` patterns (`^Target\.Suite/test(\(|$)`), for XCTest and Swift Testing alike. The first part is the test target, not the suite: `--skip-testing FileTests` names a target called FileTests. A value that matches no test gets the warning `testFilterUnmatched`, with the test targets of the package.
++- `--only-testing` and `--skip-testing` take the identifiers of `xcodebuild` (`Target`, `Target/Suite`, `Target/Suite/test()`) and become `swift test --filter` and `--skip` patterns, for XCTest and Swift Testing alike. SwiftPM names a Swift Testing test `Target.Suite/test(label:)` followed by its source location (`/File.swift:12:5`), and an XCTest test `Target.Suite/test`: `Target/Suite/test()` becomes `^Target\.Suite/test(\(\)(/|$)|$)`, which matches the XCTest method and the Swift Testing function without arguments but not `test(x:)`; `Target/Suite/test(x:)` becomes `^Target\.Suite/test\(x:\)(/|$)`; and a name without parentheses, `Target/Suite/test`, matches every function of that name. The first part is the test target, not the suite: `--skip-testing FileTests` names a target called FileTests. A value that matches no test gets the warning `testFilterUnmatched`, with the test targets of the package.
+ - `--workers <n>` runs that many `swift test` side by side on this Mac. SwiftPM locks its build directory while it tests, so every worker but the first tests from an APFS clone of the build (`DerivedData/SwiftPM-w<n>`, which takes no space until it changes). As with several workers on one Mac under `xcodebuild`, a mutant that is detected while they run side by side is run again alone at the end.
+ - `--select-tests reach` works as with `xcodebuild`. The run without mutants that records which tests reach which switches is made in two parts, so that the record shows one test at a time: XCTest with `--parallel --num-workers 1` (one test process after the other), then Swift Testing alone with `--no-parallel`. The suites come from SwiftPM's result files. That run keeps `--parallel` for XCTest, and it cannot show whether XCTest's lines can be read in one process, so on macOS the runs of the mutants keep `--parallel` as well: on a large XCTest suite `--select-tests reach` is as slow as before. On `Fixtures/LogicKit` both runners narrow the same mutants to the same suites.
+ - `--shared-process` works as for a package under `xcodebuild`: after the build the tool writes an `.xctestrun` file for SwiftPM's test bundles (`xcmutate-swiftpm.xctestrun` next to them), starts the `xctest` agent with its driver itself, and runs mutants that leave a shared process alone with `swift test`. On `Fixtures/LogicKit` it took 14 s instead of 43 s with the same verdicts. If the tool cannot start the agent, `xcodebuild` starts it from that file, as in a run without `--runner swiftpm`.
+diff --git a/scripts/verify-swiftpm-runner.sh b/scripts/verify-swiftpm-runner.sh
+index fa226fa..9b6a726 100755
+--- a/scripts/verify-swiftpm-runner.sh
++++ b/scripts/verify-swiftpm-runner.sh
+@@ -16,8 +16,8 @@
+ # 2c. A library that ends the test process with exit(0) or exit(1) in the middle of a test, under --parallel (on
+ #    macOS with --test-arg=--parallel and with --select-tests reach): RunnerError, not Survived or Killed.
+ #
+-# 3. LogicKit with --only-testing (one suite) and with --skip-testing (that suite), with both runners: the same
+-#    verdicts, and the counts of tests that the baseline ran.
++# 3. LogicKit with --only-testing and with --skip-testing, of one suite and of a Swift Testing function with argument
++#    labels, with both runners: the same verdicts, and the counts of tests that the baseline ran.
+ # 4. LogicKit with --workers 3: the verdicts of one worker, and a build directory of its own for each worker.
+ # 5. LogicKit with --select-tests reach with both runners: the same verdicts, the same tests that reach each
+ #    mutant, and the same narrowed selections.
+@@ -362,12 +362,17 @@ check bash -c "grep -q 'the run without mutants in one process did not pass (Iso
+ fi
+ 
+ echo "== 3. --only-testing and --skip-testing"
+-for option in only skip; do
++# The last two name a Swift Testing function with argument labels, whose identifier in SwiftPM goes on with its
++# source location (#289)
++for filter in only:LogicKitTests/SubtotalTests skip:LogicKitTests/SubtotalTests \
++  "only-labeled:LogicKitTests/DiscountTests/discountSteps(subtotal:expected:)" \
++  "skip-labeled:LogicKitTests/DiscountTests/discountSteps(subtotal:expected:)"; do
++  option="${filter%%:*}"; value="${filter#*:}"; flag="--${option%-labeled}-testing"
+   (cd "$OUT/same" && "$BIN" run --shared-process off --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
+-    --$option-testing LogicKitTests/SubtotalTests --reporter json --json-output "$OUT/xcodebuild-$option.json" >"$OUT/xcodebuild-$option.log" 2>&1)
++    "$flag" "$value" --reporter json --json-output "$OUT/xcodebuild-$option.json" >"$OUT/xcodebuild-$option.log" 2>&1)
+   (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
+-    --$option-testing LogicKitTests/SubtotalTests --reporter json --json-output "$OUT/swiftpm-$option.json" >"$OUT/swiftpm-$option.log" 2>&1)
+-  CHECK="--$option-testing LogicKitTests/SubtotalTests: the same verdicts with both runners, and the baseline ran the same number of tests"
++    "$flag" "$value" --reporter json --json-output "$OUT/swiftpm-$option.json" >"$OUT/swiftpm-$option.log" 2>&1)
++  CHECK="$flag $value: the same verdicts with both runners, and the baseline ran the same number of tests"
+   check /usr/bin/python3 - "$OUT/xcodebuild-$option.json" "$OUT/swiftpm-$option.json" "$OUT/xcodebuild-$option.log" "$OUT/swiftpm-$option.log" <<'PY'
+ import json, re, sys
+ a, b = ({r["mutant"]["key"]: r["status"] for r in json.load(open(p))["results"]} for p in sys.argv[1:3])

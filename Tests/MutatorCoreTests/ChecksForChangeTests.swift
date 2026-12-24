@@ -108,6 +108,56 @@ import Testing
         #expect(result.output.contains("gh workflow run regressions.yml --ref") == needed, "\(file)")
     }
 
+    /// --json holds the same selection as the text: every group, with the names under each heading of the text in
+    /// the same order, the command and reasons of each check, and the notes; --names is its group "run".
+    @Test(arguments: [
+        ["docs/usage.md"],
+        ["Sources/MutatorRunner/Reporters.swift"],
+        ["Sources/MutatorRunner/Judgement.swift", "Sources/MutatorRunner/SharedProcess.swift"],
+        ["scripts/run-checks.py", "action.yml", "examples/ci.sh"],
+        ["Fixtures/muter/README.md", "Package.resolved"],
+    ])
+    func theJSONMatchesTheText(files: [String]) throws {
+        let text = try Self.run(["--files"] + files)
+        let json = try Self.run(["--json", "--files"] + files)
+        let names = try Self.run(["--names", "--files"] + files)
+        #expect(text.status == 0 && json.status == 0 && names.status == 0, "\(text.output)\(json.output)")
+        let selection = try #require(try JSONSerialization.jsonObject(with: Data(json.output.utf8)) as? [String: Any])
+        #expect(selection["schema"] as? Int == 1)
+        #expect(selection["files"] as? [String] == files)
+        let groups = try #require(selection["groups"] as? [String: [[String: Any]]])
+        #expect(Set(groups.keys) == ["ci", "run", "merge", "release", "manual"])
+        let headings = ["ci": "CI runs these on the pull request:", "run": "Run these:",
+                        "merge": "Start these on GitHub by hand", "release": "The release runs these on its commit",
+                        "manual": "These need something outside this repository:"]
+        let blocks = text.output.components(separatedBy: "\n\n")
+        for (kind, heading) in headings {
+            let entries = groups[kind] ?? []
+            let block = blocks.first { $0.hasPrefix(heading) }
+            #expect((block != nil) == !entries.isEmpty, "\(kind): \(text.output)")
+            let listed = (block ?? "").split(separator: "\n").dropFirst().compactMap { line -> String? in
+                line.hasPrefix("  ") && !line.hasPrefix("   ") ? String(line.split(separator: " ")[0]) : nil
+            }
+            #expect(listed == entries.compactMap { $0["name"] as? String }, "\(kind): \(text.output)")
+            for entry in entries {
+                let name = try #require(entry["name"] as? String)
+                let command = try #require(entry["command"] as? String)
+                let reasons = try #require(entry["reasons"] as? [String])
+                #expect(block?.contains("  \(name.padding(toLength: 22, withPad: " ", startingAt: 0)) \(command)") == true,
+                        "\(name): \(text.output)")
+                #expect(block?.contains("because of \(reasons[0])") == true, "\(name): \(text.output)")
+            }
+        }
+        let run = (groups["run"] ?? []).compactMap { $0["name"] as? String }.joined(separator: " ")
+        #expect(names.output.trimmingCharacters(in: .whitespacesAndNewlines) == run)
+        let warnings = try #require(selection["warnings"] as? [[String: Any]])
+        for warning in warnings {
+            let message = try #require(warning["message"] as? String)
+            #expect(text.output.contains(message), "\(message)")
+        }
+        #expect(text.output.contains("Only the general row") == warnings.contains { $0["kind"] as? String == "general-row-only" })
+    }
+
     /// A file under Sources/ that only the general row and the row of the regressions match still gets the note
     /// that sends the author to the narrower rows.
     @Test func theNoteForTheGeneralRowStays() throws {
