@@ -545,6 +545,7 @@ class Planner:
         # of them: it neither passes nor fails the item
         diagnostic_runs = [run for run in regression_runs if "(only " in (run.get("display_title") or "")]
         regression_runs = [run for run in regression_runs if run not in diagnostic_runs]
+        regression_ids = {str(run.get("id")) for run in regression_runs + diagnostic_runs}
         reported = set()   # workflow runs that an item of the plan reports for the head
         required, protection, rulesets = self.required(base_ref)
         if not (protection or rulesets):
@@ -736,8 +737,14 @@ class Planner:
                                      .rstrip())
                 continue
             if status in ("failed", "cancelled"):
-                items.append(item(f"check-run:{name}:{run['id']}", name, "ci", status, words,
-                                  self.next_for_ci(status, run)))
+                next_step = self.next_for_ci(status, run)
+                if status == "failed" and name == "plan" and run_id(run) in regression_ids:
+                    # regressions.yml's plan refuses a wrong fixture or batches of the dispatch, and a rerun fails the
+                    # same way: nothing in the code is to fix then
+                    next_step += (f"; when its log says \"refused input: ...\", nothing in the code is to fix: give "
+                                  f"scripts/merge-when-ready.py `--ignore-check plan@{run['id']}` and the same for the "
+                                  f"run's failed job regressions")
+                items.append(item(f"check-run:{name}:{run['id']}", name, "ci", status, words, next_step))
 
         # The head again, before any status: evidence read while a push came in may belong to another commit
         self.last_pull = self.pull()

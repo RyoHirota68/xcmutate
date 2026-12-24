@@ -549,6 +549,20 @@ import Testing
         #expect(onlyOne.status(of: "merge:regressions") != "passed", "\(onlyOne.output)")
         #expect((onlyOne.items["merge:regressions"]?["evidence"] as? String)?.contains("one fixture") == true,
                 "\(onlyOne.output)")
+        // A run of one fixture whose plan refused the name: its failed check says how to pass over it
+        let refusedFixture = try Self.plan(Self.responses(
+            diff: "docs-only.diff",
+            checkRuns: Self.linuxPassed + [Self.checkRun(9, "plan", "completed", "failure", runID: 88)],
+            regressions: [Self.workflowRun(88, "Regressions of fix (only Shpaes)", conclusion: "failure")]))
+        let hint = refusedFixture.items["check-run:plan:9"]?["next"] as? String ?? ""
+        #expect(hint.contains("refused input") && hint.contains("--ignore-check plan@9"), "\(refusedFixture.output)")
+        // The newest run of all fixtures on the head decides, also when its plan failed: a new run replaces it
+        let refusedWhole = try Self.plan(Self.responses(
+            diff: "pr-292.diff",
+            checkRuns: Array(checkRuns.prefix(4)) + [Self.checkRun(9, "plan", "completed", "failure", runID: 87),
+                                                     Self.checkRun(10, "regressions", "completed", "failure", runID: 87)],
+            regressions: [Self.workflowRun(87, "Regressions of fix", conclusion: "failure"), whole]))
+        #expect(refusedWhole.status(of: "merge:regressions") == "failed", "\(refusedWhole.output)")
     }
 
     /// A pull request whose head repository GitHub does not name (a deleted fork) is taken for a fork.
