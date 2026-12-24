@@ -1,6 +1,36 @@
 {
   "accepted" : [
     {
+      "acceptedAt" : "2026-12-24T07:13:49Z",
+      "key" : "Sources/MutatorCore/NoncopyableValues.swift::NoncopyableValues.DeclaredTypes.mayBeNoncopyable(_:at:depth:useExtension:).simpleName(_:_:)::boundary::60ab20d9764847f3",
+      "location" : "Sources/MutatorCore/NoncopyableValues.swift:377:34 > -> >=",
+      "reason" : "Equivalent: at depth 0 useExtension is the innermost group of the site when that is an extension, and the first candidate with a path is that same group (extensions are at file level, so none is outside it). The branch then returns genericParameters(of: useExtension)[name], which is the generic value it would return anyway."
+    },
+    {
+      "acceptedAt" : "2026-12-24T07:13:49Z",
+      "key" : "Sources/MutatorCore/NoncopyableValues.swift::NoncopyableValues.DeclaredTypes.suppressesCopyable::boolean-literal::5ef5a591981cef15",
+      "location" : "Sources/MutatorCore/NoncopyableValues.swift:230:34 false -> true",
+      "reason" : "Equivalent: suppressesCopyable is read only by the guard in mutants(_:in:), which only saves work: without ~Copyable in the file mayBeNoncopyable answers false for every type, so starting it at true changes no result."
+    },
+    {
+      "acceptedAt" : "2026-12-24T07:13:49Z",
+      "key" : "Sources/MutatorCore/NoncopyableValues.swift::NoncopyableValues.ExpressionFinder.visitAny(_:)::boundary::5d4bae4eaaf408dd",
+      "location" : "Sources/MutatorCore/NoncopyableValues.swift:431:26 <= -> <",
+      "reason" : "Equivalent: only expressions whose range is a mutant's region are kept, and no mutant has an empty region, so an expression with start == end is never kept with either comparison."
+    },
+    {
+      "acceptedAt" : "2026-12-24T07:13:49Z",
+      "key" : "Sources/MutatorCore/NoncopyableValues.swift::NoncopyableValues.enclosingReturnType(of:)::operand-removal::629e0cb4b1486318",
+      "location" : "Sources/MutatorCore/NoncopyableValues.swift:106:60 candidate.is(DeinitializerDeclSyntax.self) -> false",
+      "reason" : "Equivalent: a deinit returns no value, so a return with an expression directly in a deinit does not compile; one inside a closure in the deinit stops at the closure first. Without the check the walk goes on past the deinit only for a bare return, which has no expression to mutate."
+    },
+    {
+      "acceptedAt" : "2026-12-24T07:13:49Z",
+      "key" : "Sources/MutatorCore/NoncopyableValues.swift::NoncopyableValues.mutants(_:in:)::guard-removal::6a6c0411e0b9b2fb",
+      "location" : "Sources/MutatorCore/NoncopyableValues.swift:27:15 declared.suppressesCopyable -> true",
+      "reason" : "Equivalent: the guard only saves work. Every way mayBeNoncopyable answers true needs a SuppressedTypeSyntax that spells ~Copyable (an inheritance clause, a generic requirement or the type itself), and the visitor sets suppressesCopyable at each one, so without ~Copyable no mutant is put in the set either way."
+    },
+    {
       "acceptedAt" : "2026-12-24T00:53:38Z",
       "key" : "Sources/MutatorRunner/MutantExecutor.swift::MutantExecutor.ensureClean(_:scope:allowRestore:)::operand-removal::029510993cd54b7f",
       "reason" : "Equivalent: this line runs only after a run without mutants was due, and with controlsApply false one is due only when a RunnerError forced it (healthCheck true). !healthCheck || controlsApply is then the same as controlsApply."

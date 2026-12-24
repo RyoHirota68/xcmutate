@@ -435,6 +435,110 @@ import Testing
         }
     }
 
+    /// Whether the value of `text`, the first one after `marker`, may be noncopyable; nil when it is not a value that
+    /// a body returns.
+    static func mayBeNoncopyable(_ text: String, after marker: String, in source: String) throws -> Bool? {
+        let tree = Parser.parse(source: source)
+        let declared = NoncopyableValues.DeclaredTypes(viewMode: .sourceAccurate)
+        declared.walk(tree)
+        let from = try #require(source.range(of: marker), "\(marker)").upperBound
+        let found = try #require(source.range(of: text, range: from..<source.endIndex), "\(text)")
+        let start = source.utf8.distance(from: source.startIndex, to: found.lowerBound)
+        let range = ByteRange(start: start, end: start + text.utf8.count)
+        let finder = NoncopyableValues.ExpressionFinder(regions: [range])
+        finder.walk(tree)
+        let expression = try #require(finder.expressions[range], "\(text)")
+        return NoncopyableValues.returnType(of: expression).map { declared.mayBeNoncopyable($0, at: Syntax(expression)) }
+    }
+
+    /// The places a returned value can be in, and the declarations that decide what a name means.
+    @Test func theTypeOfAReturnedValueIsFoundWhereverItIsDeclared() throws {
+        let source = """
+        enum Action: ~Copyable { case wait, finish }
+        func pick(_ f: Bool) -> Action { f ? Action.wait : Action.finish }
+        func take(_ a: consuming Action) -> Action { consume a }
+        struct Holder {
+            var current: Action? { if Bool.random() { return nil }; return Action.wait }
+        }
+        func outer() -> Action {
+            struct Local { init?(_ n: Int) { if n > 0 { return nil } } }
+            return .wait
+        }
+        enum Outer { struct Inner: ~Copyable {} }
+        func outerInner() -> Outer.Inner? { nil }
+        protocol Named { typealias Name = Action }
+        typealias Name = Int
+        extension Named { func name() -> Name? { nil } }
+        enum Mode { case idle }
+        let makeMode = { () -> Int in struct Mode: ~Copyable {}; return 0 }
+        func mode() -> Mode? { nil }
+        enum Phase { case idle }
+        var count: Int { struct Phase: ~Copyable {}; return 0 }
+        func phase() -> Phase? { nil }
+        struct Cell<T>: ~Copyable where T: ~Copyable { func cellValue() -> T? { nil } }
+        enum Either<T>: ~Copyable where T: ~Copyable { func eitherValue() -> T? { nil } }
+        typealias Maybe<T> = Optional<T> where T: ~Copyable
+        func maybe() -> Maybe<Action> { nil }
+        struct Item: ~Copyable {}
+        enum Pool { protocol Item {}; static func poolItem() -> Item? { nil } }
+        protocol Store { associatedtype Item }
+        extension Store { func storeItem() -> Item? { nil } }
+        struct Box<T: ~Copyable>: ~Copyable { var t: T }
+        extension Box: Copyable where T: Copyable {}
+        extension Box where T: Copyable { func rebox() -> Self? { nil } }
+        typealias Loop1 = Loop2
+        typealias Loop2 = Loop1
+        func loop() -> Loop1? { nil }
+        typealias A1 = A2
+        typealias A2 = A3
+        typealias A3 = A4
+        typealias A4 = A5
+        typealias A5 = A6
+        typealias A6 = A7
+        typealias A7 = A8
+        typealias A8 = Action
+        func deep1() -> A1? { nil }
+        func deep2() -> A2? { nil }
+        func pointer() -> UnsafeMutablePointer<Action>? { nil }
+        func maker() -> (() -> Action)? { nil }
+        struct Outer2 { struct Inner: ~Copyable {}; func inner() -> Self.Inner? { nil } }
+
+        """
+        func check(_ text: String, after marker: String) throws -> Bool? {
+            try Self.mayBeNoncopyable(text, after: marker, in: source)
+        }
+        // A branch of a ternary, the value after `consume`, and a getter without `get { }` that returns
+        #expect(try check("Action.finish", after: "func pick") == true)
+        #expect(try check("a", after: "consume ") == true)
+        #expect(try check("Action.wait", after: "var current") == true)
+        // A failable initializer's `return nil` gives no value of the function around it
+        #expect(try check("nil", after: "init?") == nil)
+        // A type nested in an enum, and an alias in a protocol, which hides the file's alias of the same name
+        #expect(try check("nil", after: "func outerInner") == true)
+        #expect(try check("nil", after: "func name") == true)
+        // A type declared in a closure or in a getter is local and hides nothing outside it
+        #expect(try check("nil", after: "func mode") == false)
+        #expect(try check("nil", after: "func phase") == false)
+        // `where T: ~Copyable` on a struct, an enum and an alias
+        #expect(try check("nil", after: "func cellValue") == true)
+        #expect(try check("nil", after: "func eitherValue") == true)
+        #expect(try check("nil", after: "func maybe") == true)
+        // A protocol and an associated type hide a noncopyable type of the same name outside them
+        #expect(try check("nil", after: "func poolItem") == false)
+        #expect(try check("nil", after: "func storeItem") == false)
+        // `Self` in an extension that requires `Copyable` of a type made `Copyable` under that condition, and
+        // `Self.Inner`
+        #expect(try check("nil", after: "func rebox") == false)
+        #expect(try check("nil", after: "func inner") == true)
+        // A chain of aliases is followed only so far, which ends a cycle: seven aliases are, eight are not
+        #expect(try check("nil", after: "func loop") == false)
+        #expect(try check("nil", after: "func deep2") == true)
+        #expect(try check("nil", after: "func deep1") == false)
+        // The generic arguments of another type, and a function type, do not make it noncopyable
+        #expect(try check("nil", after: "func pointer") == false)
+        #expect(try check("nil", after: "func maker") == false)
+    }
+
     @Test(.enabled(if: swiftcAvailable), .timeLimit(.minutes(5)))
     func aProgramWithValuesThatCannotBeCopiedBuildsWithTheComparisons() throws {
         try withTemporaryDirectory { directory in

@@ -378,7 +378,38 @@ struct DisableCommentTests {
         #expect(result.ignored.map(\.start.line) == [6, 8])
         #expect(result.warnings.map(\.line) == [2, 4, 7, 10, 11, 12], "\(result.warnings)")
         #expect(result.warnings.first?.message.contains("unknown directive `xcmutate:disabel`") == true)
+        #expect(result.warnings[1].message.contains("`xcmutate:disable-line` does not start the comment"))
         #expect(result.warnings[2].message.contains("`xcmutate:enable` does not start the comment"))
+    }
+
+    /// The marker right after a quotation mark that touches it, or right after an opener that such a mark touches,
+    /// is quoted: it directs nothing and is not warned about. The same marker after other text is warned about, and
+    /// an empty line inside a block comment keeps the lines after it where they are. The comments trail code, so
+    /// that a directive read by mistake would disable a mutant.
+    @Test func whatQuotesTheMarkerInATrailingComment() {
+        let source = """
+        func f(_ a: Int) -> Bool {
+            let b = a > 1 // put "/* xcmutate:disable-line */" after it
+            let c = a > 2 // as in '// xcmutate:disable-line
+            let d = a > 3 // as in '/* xcmutate:disable-line
+            let e = a > 4 // as in 'xcmutate:disable-line
+            let g = a > 5 // as in \u{2018}xcmutate:disable-line\u{2019}
+            let h = a > 6 // see `xcmutate:disable` and xcmutate:disable-line
+            let i = a > 7 // a/b/ xcmutate:disable-line
+            let j = a > 8 // note* xcmutate:disable-line
+            /*
+
+             xcmutate:disable-next-line */
+            let k = a > 9
+            return b && c && d && e && g && h && i && j && k
+        }
+
+        """
+        let result = generate(source, options: GeneratorOptions(operators: [.boundary]))
+        #expect(result.mutants.map(\.start.line) == [2, 3, 4, 5, 6, 7, 8, 9])
+        #expect(result.ignored.map(\.start.line) == [13])
+        #expect(result.warnings.map(\.line) == [7, 8, 9], "\(result.warnings)")
+        #expect(result.warnings.first?.message.contains("`xcmutate:disable-line` does not start the comment") == true)
     }
 
     @Test func blockWithoutNamesDisablesEverythingUntilEnable() {
