@@ -311,8 +311,9 @@ before the tag of 0.22.0.
 
 Every pull request also builds the Linux release archives (the jobs `linux-archive (swift 6.3)` and
 `linux-archive (swift 6.4)`). `scripts/archive-skip-replay.py` measures which pull requests a rule could exempt from
-them, without changing any job: for each pull request it reads the diff from the merge base to the commit that CI ran
-on (a rename counts as both of its paths), decides under two proposed rules, and reports the runner time of the
+them, without changing any job: for each run of `ci.yml` on the pull request (also on a commit that a rebase replaced)
+it reads the diff from the merge base to the commit that CI ran on (a rename counts as both of its paths), decides
+under two proposed rules, and reports the runner time of the
 archive jobs that would have been left out (execution only, no queue time), the failed archive jobs among them, and
 the time until the required jobs ended. A path that the rule does not name, a packaging input (`Sources/`,
 `Package.swift`, `Package.resolved`, `action/`, the workflows that build the archive, ...), the policy's own files,

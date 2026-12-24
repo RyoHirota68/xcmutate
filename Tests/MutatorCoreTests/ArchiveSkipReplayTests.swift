@@ -11,13 +11,17 @@ import Testing
     static let sampleNumbers = [294, 285, 291, 279, 293, 292, 288, 287, 283, 277, 274, 276, 281, 268, 269, 272, 258,
                                 271, 252, 256]
     static let cases = fixtures.appendingPathComponent("cases.json").path
+    /// Closed pull requests in pages of 2, one of them merged long ago and updated since
+    static let merged = fixtures.appendingPathComponent("merged.json").path
 
-    static func run(_ arguments: [String]) throws -> (status: Int32, output: String) {
-        try #require(runProcess("/usr/bin/python3", [script] + arguments, environment: ["CI_TIMING_GH": "/nonexistent/gh"]))
+    static func run(_ arguments: [String], pageSize: Int = 100) throws -> (status: Int32, output: String) {
+        try #require(runProcess("/usr/bin/python3", [script] + arguments, environment: [
+            "CI_TIMING_GH": "/nonexistent/gh", "CI_TIMING_PAGE_SIZE": String(pageSize),
+        ]))
     }
 
-    static func json(_ arguments: [String]) throws -> [String: Any] {
-        let result = try run(arguments + ["--json", "-"])
+    static func json(_ arguments: [String], pageSize: Int = 100) throws -> [String: Any] {
+        let result = try run(arguments + ["--json", "-"], pageSize: pageSize)
         #expect(result.status == 0, "\(result.output)")
         return try #require(try JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
     }
@@ -60,10 +64,14 @@ import Testing
             #expect(Self.decision(pulls[number], "narrow") == "build")
             #expect(Self.decision(pulls[number], "wide") == "build")
         }
+        // Twelve runs were on commits that a rebase replaced: they are counted, each decided by its own diff
+        #expect((report["totals"] as? [String: Any])?["runs_on_replaced_commits"] as? Int == 12)
+        let replaced = (pulls[277]?["runs"] as? [[String: Any]] ?? []).filter { $0["replaced_commit"] as? Bool == true }
+        #expect(replaced.count == 2)
         let wide = Self.rule(report, "wide")
-        #expect(wide["omitted_runs"] as? Int == 11)
-        #expect(wide["omitted_archive_jobs"] as? Int == 24)
-        #expect(Self.number(wide["omitted_archive_execution"]) == 10655)
+        #expect(wide["omitted_runs"] as? Int == 19)
+        #expect(wide["omitted_archive_jobs"] as? Int == 40)
+        #expect(Self.number(wide["omitted_archive_execution"]) == 18822)
         #expect((wide["hidden_failures"] as? [Any])?.isEmpty == true)
     }
 
@@ -71,15 +79,24 @@ import Testing
         let report = try Self.json(["--replay", Self.cases, "--pr", "1"])
         let rule = Self.rule(report, "narrow")
         #expect(rule["eligible_pulls"] as? [Int] == [1])
+        // A job that hit its time limit counts as a failure, also on a commit that a rebase replaced
         let hidden = try #require(rule["hidden_failures"] as? [[String: Any]])
-        #expect(hidden.map { $0["job"] as? Int } == [103])
-        // Execution only: the failed job waited 2 minutes and ran 10; the second attempt counts too
-        #expect(Self.number(rule["omitted_archive_execution"]) == (10 + 8 + 9) * 60)
-        #expect(rule["omitted_archive_jobs"] as? Int == 3)
-        let run = try #require((Self.pulls(report)[1]?["runs"] as? [[String: Any]])?.only)
-        #expect(run["id"] as? Int == 10)    // the run of another commit on a branch of the same name is not counted
-        #expect(Self.number(run["to_required"]) == 7 * 60)
-        #expect(Self.number(run["to_archives"]) == 30 * 60)
+        #expect(hidden.map { $0["job"] as? Int } == [123, 103])
+        #expect(hidden.map { $0["conclusion"] as? String } == ["timed_out", "failure"])
+        // Execution only: the failed job waited 3 minutes and ran 10; the second attempt counts too
+        #expect(Self.number(rule["omitted_archive_execution"]) == (45 + 10 + 8 + 9) * 60)
+        #expect(rule["omitted_archive_jobs"] as? Int == 4)
+        // The run of an earlier pull request with the same branch name is not counted
+        let runs = try #require(Self.pulls(report)[1]?["runs"] as? [[String: Any]])
+        #expect(runs.map { $0["id"] as? Int } == [12, 10])
+        #expect(runs.map { $0["replaced_commit"] as? Bool } == [true, false])
+        #expect(Self.number(runs[1]["to_required"]) == 7 * 60)
+        #expect(Self.number(runs[1]["to_archives"]) == 30 * 60)
+    }
+
+    @Test func theLastMergedAreFoundPastAnOldPullRequestUpdatedLater() throws {
+        let report = try Self.json(["--replay", Self.merged, "--merged", "2", "--required", "linux"], pageSize: 2)
+        #expect((report["pulls"] as? [[String: Any]])?.map { $0["number"] as? Int } == [2, 1])
     }
 
     @Test func aDiffThatCannotBeReadOrAMissingRequiredJobIsNotGuessed() throws {
@@ -113,8 +130,10 @@ import Testing
 
         @discardableResult
         func git(_ arguments: [String]) throws -> String {
+            // Without the machine's git configuration: signing or hooks there must not change what is committed here
             let result = try #require(runProcess("/usr/bin/git", ["-C", directory.path, "-c", "user.email=test@example.com",
-                                                                  "-c", "user.name=Test"] + arguments))
+                                                                  "-c", "user.name=Test", "-c", "commit.gpgsign=false"] + arguments,
+                                                 environment: ["GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]))
             #expect(result.status == 0, "git \(arguments): \(result.output)")
             return result.output
         }
