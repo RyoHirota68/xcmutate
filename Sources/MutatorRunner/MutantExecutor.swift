@@ -73,6 +73,26 @@ final class MutantExecutor: @unchecked Sendable {
         /// The files of the work copy after the baseline: what tests leave there later is removed after a run
         /// without mutants that does not pass (one worker only), and named in the warnings.
         var leftovers: WorkCopyLeftovers? = nil
+        /// Where the lines about the work copy's cleanup and about state left behind go (`removeLeftovers`,
+        /// `warnStateLeft`, `warnPossibleStateLeft`). The tool prints them with `progress`; the tool's tests give each
+        /// executor a recorder of its own, because `progress` is shared by the whole process and silent in tests.
+        var cleanupProgress = ProgressSink.standard
+    }
+
+    /// Where some of the executor's progress lines go.
+    ///
+    /// `emit` receives the line unformatted: the sink formats it when it needs it. It is called with or without the
+    /// executor's lock held, from any worker's thread, so it must be thread-safe and must not call into the executor.
+    struct ProgressSink: Sendable {
+        let emit: @Sendable (_ message: () -> String) -> Void
+
+        /// Prints with `progress`, as every other progress line.
+        static var standard: ProgressSink { ProgressSink { progress($0()) } }
+    }
+
+    /// A line about the work copy's cleanup or about state left behind, to `Inputs.cleanupProgress`.
+    private func cleanupProgress(_ message: @autoclosure () -> String) {
+        inputs.cleanupProgress.emit(message)
     }
 
     private let inputs: Inputs
@@ -1457,8 +1477,8 @@ final class MutantExecutor: @unchecked Sendable {
     private func removeLeftovers() -> [String] {
         guard let leftovers = inputs.leftovers, workers.count == 1 else { return [] }
         let (removed, failed) = leftovers.removeAppeared()
-        if !removed.isEmpty { progress("removed what tests left in the work copy since the baseline: \(WorkCopyLeftovers.describe(removed))") }
-        if !failed.isEmpty { progress("could not remove what tests left in the work copy: \(WorkCopyLeftovers.describe(failed))") }
+        if !removed.isEmpty { cleanupProgress("removed what tests left in the work copy since the baseline: \(WorkCopyLeftovers.describe(removed))") }
+        if !failed.isEmpty { cleanupProgress("could not remove what tests left in the work copy: \(WorkCopyLeftovers.describe(failed))") }
         return removed
     }
 
@@ -1488,17 +1508,19 @@ final class MutantExecutor: @unchecked Sendable {
             if !removed.isEmpty { again += " Removed before the next run: \(WorkCopyLeftovers.describe(removed))." }
             again += " Log: \(result.log)"
             warnings[index].message += again
-            progress("state left behind, again:" + again)
+            cleanupProgress("state left behind, again:" + again)
             return
         }
         var message = "After the run of \(culprit.map { "mutant #\($0.id) (\($0.file):\($0.start.line), \($0.key))" } ?? "a mutant"), the tests failed once without mutants\(place) (\(tests)). That run left state behind (a file, UserDefaults, a database) that fails a test by itself. The tests were run again without mutants until they passed before the next mutant, so that this state is not counted as a detection; make the tests remove what they create, also when they fail."
         if !removed.isEmpty {
             message += " Files that had appeared in the work copy since the baseline were removed before the next run: \(WorkCopyLeftovers.describe(removed))."
         } else if let left = leftoversStillThere(), !left.isEmpty {
-            message += " Files that appeared in the work copy since the baseline: \(WorkCopyLeftovers.describe(left)) (not removed: \(workers.count) workers use the work copy)."
+            // With one worker they were removed after the run that failed, and are there because that removal failed
+            let why = workers.count > 1 ? "\(workers.count) workers use the work copy" : "they could not be removed"
+            message += " Files that appeared in the work copy since the baseline: \(WorkCopyLeftovers.describe(left)) (not removed: \(why))."
         }
         message += " Log: \(result.log)"
-        progress("state left behind: " + message)
+        cleanupProgress("state left behind: " + message)
         warnings.append(RunWarning(kind: "stateLeak", message: message, key: culprit?.key))
     }
 
@@ -1530,7 +1552,7 @@ final class MutantExecutor: @unchecked Sendable {
         guard inputs.runner == nil, let culprit = justNotPassed[worker.index], namedAsPossibleLeak.insert(culprit.id).inserted else { return }
         let place = Self.workerPlace(worker, of: workers.count)
         let message = "Directly after the run of mutant #\(culprit.id) (\(culprit.file):\(culprit.start.line), \(culprit.key)), in which the tests did not pass, \(what) ended without a result\(place). The mutant's run may have left state behind that a new process does not clear: data of the app on disk (files, a database, settings), which a test of the next process then trips over. It may also be the destination (a host that had not gone down yet). The run was made again, so no verdict depends on it; if this warning comes often, make the tests set up and remove the data they use. Record: \(log.isEmpty ? "none" : log)"
-        progress("possibly state left behind: " + message)
+        cleanupProgress("possibly state left behind: " + message)
         warnings.append(RunWarning(kind: "possibleStateLeak", message: message, key: culprit.key))
     }
 
