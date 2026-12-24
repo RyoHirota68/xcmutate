@@ -683,8 +683,11 @@ class Planner:
                 status, said = self.never_ran(run, status, said)
                 statuses.append(status)
                 words.append(said)
-                # Every run of it on the head is this item: an older one that the newest replaced is not a failure
-                reported.update(str(r.get("id")) for r in at_head)
+                # Every run of it on the head is this item: an older one that the newest replaced is not a failure.
+                # Except one whose job plan failed (it may have refused an input): scripts/merge-when-ready.py stops
+                # on its failed checks, which are items of their own with what to give it
+                reported.update(str(r.get("id")) for r in at_head
+                                if r is run or not self.plan_failed(r))
             elif regression_runs:
                 run = regression_runs[0]
                 statuses.append("stale")
@@ -768,6 +771,11 @@ class Planner:
             "status of its checks is shown. Look at what the new head changed, then plan again with --head "
             f"{head_now or '<SHA>'}."], next=[])
         return result
+
+    def plan_failed(self, run):
+        """Whether the job plan of a run of regressions.yml on the head failed (in its newest attempt)."""
+        plans = [job for job in self.raw_check_runs(self.head) if run_id(job) == str(run.get("id")) and job["name"] == "plan"]
+        return bool(plans) and max(plans, key=lambda job: job["id"]).get("conclusion") == "failure"
 
     def never_ran(self, run, status, said):
         """A failed or cancelled workflow run whose failing jobs no runner took observed nothing: not-run. Its jobs
