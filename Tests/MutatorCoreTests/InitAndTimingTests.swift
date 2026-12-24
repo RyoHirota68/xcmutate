@@ -1032,6 +1032,11 @@ struct InitAndTimingTests {
             // Only the top of the package directory: a project further down is not one that xcodebuild picks up there
             #expect(fm.fileExists(atPath: directory.appendingPathComponent("Example/App.xcodeproj").path))
             #expect(fm.fileExists(atPath: directory.appendingPathComponent("Sources/Lib").path))
+            // A package in a directory below the top of the copy (--package Packages/Sub)
+            let sub = directory.appendingPathComponent("Packages/Sub")
+            try fm.createDirectory(at: sub.appendingPathComponent("Sub.xcodeproj"), withIntermediateDirectories: true)
+            try "// swift-tools-version:5.9\n".write(to: sub.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+            #expect(try PackageContainers.remove(in: sub, insideCopy: directory) == ["Sub.xcodeproj"])
         }
     }
 }

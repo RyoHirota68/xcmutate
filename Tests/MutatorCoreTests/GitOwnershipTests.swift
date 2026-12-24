@@ -71,6 +71,13 @@ struct GitOwnershipTests {
         try withTemporaryDirectory { directory in
             let repository = try Self.makeRepository(in: directory)
             #expect(GitOwnership.refusal(at: repository.path) == nil)
+            // git that accepts the repository and still writes the words in its error output (its trace names the
+            // directory) refuses nothing
+            let named = repository.appendingPathComponent("dubious ownership")
+            try FileManager.default.createDirectory(at: named, withIntermediateDirectories: true)
+            var tracing = ProcessInfo.processInfo.environment
+            tracing["GIT_TRACE2"] = "1"
+            #expect(GitOwnership.refusal(at: named.path, environment: tracing) == nil)
             // Outside a repository git fails for another reason, which stays "not inside a git repository"
             let outside = directory.appendingPathComponent("plain")
             try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
@@ -99,6 +106,11 @@ struct GitOwnershipTests {
         #expect(older?.contains("(\"unsafe repository\")") == true)
         #expect(older?.hasSuffix("safe.directory /__w/pkg/pkg") == true)
         #expect(GitOwnership.refusal(gitError: "fatal: not a git repository (or any of the parent directories): .git", path: "/x") == nil)
+        // A line that ends in a carriage return, and an empty path in either wording, which names no repository
+        let carriageReturn = GitOwnership.refusal(gitError: "fatal: detected dubious ownership in repository at '/__w/pkg/pkg'\rTo add an exception", path: "/given")
+        #expect(carriageReturn?.hasSuffix("safe.directory /__w/pkg/pkg") == true)
+        #expect(GitOwnership.refusal(gitError: "fatal: detected dubious ownership in repository at ''\n", path: "/given")?.hasSuffix("safe.directory /given") == true)
+        #expect(GitOwnership.refusal(gitError: "fatal: unsafe repository ('' is owned by someone else)\n", path: "/given")?.hasSuffix("safe.directory /given") == true)
     }
 
     @Test func plainPathsAreNotQuoted() {

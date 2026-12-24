@@ -101,6 +101,22 @@ struct RunnerTests {
         #expect(outcome.duration < 3, "SIGTERM did not stop the child: \(outcome.duration)s")
     }
 
+    /// A child gets this process's environment with the given variables over it, unless it is to get those alone.
+    @Test func childrenGetThisProcesssEnvironmentUnlessToldOtherwise() throws {
+        let log = Scratch.unique("sub", suffix: ".log").path
+        defer { try? FileManager.default.removeItem(atPath: log) }
+        let home = try #require(ProcessInfo.processInfo.environment["HOME"])
+        let script = ["/bin/sh", "-c", "echo \"${HOME-unset} $EXTRA\""]
+        #expect(try Subprocess.run(script, environment: ["EXTRA": "x"], logPath: log).status == 0)
+        #expect(try String(contentsOfFile: log, encoding: .utf8) == "\(home) x\n")
+        func spawned(_ child: RunningProcess) throws -> String {
+            while child.poll() == nil { usleep(10_000) }
+            return try String(contentsOfFile: log, encoding: .utf8)
+        }
+        #expect(try spawned(Subprocess.spawn(script, environment: ["EXTRA": "x"], logPath: log)) == "\(home) x\n")
+        #expect(try spawned(Subprocess.spawn(script, environment: ["EXTRA": "x"], logPath: log, inheritsEnvironment: false)) == "unset x\n")
+    }
+
     /// The line of the log that says what went wrong is shown, with what to do about it where that is known.
     @Test func aBuildFailureShowsWhatXcodebuildSaid() {
         let scheme = RunSession.buildFailureWithoutCompilerErrors(log: """

@@ -852,6 +852,17 @@ struct ConfigJournalAndReportTests {
         #expect(selection?["survivedNarrowedOnly"] as? Int == 1)
     }
 
+    /// Stryker's `replacement` is the code that takes the range's place: for a removed statement, what the
+    /// statement leaves (`break` for the only statement of a `case`), not its mutated expression.
+    @Test func strykerGivesTheReplacementOfARemovedStatement() throws {
+        var report = Self.report([(.survived, "App/Cart.swift"), (.survived, "App/Cart.swift")])
+        report.results[0].mutant.operator = .sideEffectRemoval
+        report.results[0].mutant.replacement = "break"
+        report.results[0].mutant.mutatedExpression = ""
+        let mutants = try #require(StrykerReport(report: report) { _ in nil }.files["App/Cart.swift"]).mutants
+        #expect(mutants.map(\.replacement) == ["break", report.results[1].mutant.mutatedExpression])
+    }
+
     @Test func strykerAndHTMLReports() throws {
         var report = Self.report([(.killed, "App/Cart.swift"), (.crash, "App/Cart.swift"), (.survived, "App/Cart.swift"), (.notReached, "App/Cart.swift"),
                                   (.timeout, "App/Cart.swift"), (.compileError, "App/Cart.swift"), (.accepted, "App/Cart.swift"), (.runnerError, "App/Cart.swift")])
