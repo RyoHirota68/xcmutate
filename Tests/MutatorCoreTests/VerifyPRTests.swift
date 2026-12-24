@@ -570,8 +570,18 @@ import Testing
                                                      Self.checkRun(10, "regressions", "completed", "failure", runID: 84)],
             regressions: [whole, Self.workflowRun(84, "Regressions of fix", conclusion: "failure")]))
         #expect(replaced.status(of: "merge:regressions") == "passed", "\(replaced.output)")
-        #expect((replaced.items["check-run:plan:9"]?["next"] as? String)?.contains("--ignore-check plan@9") == true,
-                "\(replaced.output)")
+        for id in [9, 10] {
+            let next = replaced.items["check-run:\(id == 9 ? "plan" : "regressions"):\(id)"]?["next"] as? String ?? ""
+            #expect(next.contains("--ignore-check plan@9") && next.contains("--ignore-check regressions@10"),
+                    "\(replaced.output)")
+        }
+        // Also when the plan ran out of time
+        let timedOut = try Self.plan(Self.responses(
+            diff: "pr-292.diff",
+            checkRuns: Array(checkRuns.prefix(4)) + [Self.checkRun(9, "plan", "completed", "timed_out", runID: 84),
+                                                     Self.checkRun(10, "regressions", "completed", "failure", runID: 84)],
+            regressions: [whole, Self.workflowRun(84, "Regressions of fix", conclusion: "failure")]))
+        #expect(timedOut.items["check-run:regressions:10"] != nil, "\(timedOut.output)")
     }
 
     /// A pull request whose head repository GitHub does not name (a deleted fork) is taken for a fork.

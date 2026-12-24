@@ -741,12 +741,16 @@ class Planner:
                 continue
             if status in ("failed", "cancelled"):
                 next_step = self.next_for_ci(status, run)
-                if status == "failed" and name == "plan" and run_id(run) in regression_ids:
+                workflow_run = {"id": run_id(run)}
+                if name in ("plan", "regressions") and run_id(run) in regression_ids and self.plan_failed(workflow_run):
                     # regressions.yml's plan refuses a wrong fixture or batches of the dispatch, and a rerun fails the
                     # same way: nothing in the code is to fix then
-                    next_step += (f"; when its log says \"refused input: ...\", nothing in the code is to fix: give "
-                                  f"scripts/merge-when-ready.py `--ignore-check plan@{run['id']}` and the same for the "
-                                  f"run's failed job regressions")
+                    jobs = self.newest_jobs(workflow_run)
+                    ignore = " ".join(f"`--ignore-check {n}@{jobs[n]['id']}`" for n in ("plan", "regressions")
+                                      if n in jobs and (jobs[n].get("conclusion") or "") not in ("success", "skipped"))
+                    next_step = (f"read the log of the job plan of run {run_id(run)}: when it says \"refused input: "
+                                 f"...\", nothing in the code is to fix, and scripts/merge-when-ready.py needs {ignore}; "
+                                 f"otherwise {next_step}")
                 items.append(item(f"check-run:{name}:{run['id']}", name, "ci", status, words, next_step))
 
         # The head again, before any status: evidence read while a push came in may belong to another commit
@@ -772,10 +776,20 @@ class Planner:
             f"{head_now or '<SHA>'}."], next=[])
         return result
 
+    def newest_jobs(self, run):
+        """The newest check run of each job of a workflow run on the head, by name."""
+        newest = {}
+        for job in self.raw_check_runs(self.head):
+            if run_id(job) == str(run.get("id")) and (job["name"] not in newest or job["id"] > newest[job["name"]]["id"]):
+                newest[job["name"]] = job
+        return newest
+
     def plan_failed(self, run):
-        """Whether the job plan of a run of regressions.yml on the head failed (in its newest attempt)."""
-        plans = [job for job in self.raw_check_runs(self.head) if run_id(job) == str(run.get("id")) and job["name"] == "plan"]
-        return bool(plans) and max(plans, key=lambda job: job["id"]).get("conclusion") == "failure"
+        """Whether the job plan of a run of regressions.yml on the head ended in a way that stops
+        scripts/merge-when-ready.py (in its newest attempt)."""
+        plan = self.newest_jobs(run).get("plan")
+        return plan is not None and plan.get("status") == "completed" and (plan.get("conclusion") or "") not in (
+            "success", "neutral", "skipped")
 
     def never_ran(self, run, status, said):
         """A failed or cancelled workflow run whose failing jobs no runner took observed nothing: not-run. Its jobs
