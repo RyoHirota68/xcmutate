@@ -556,6 +556,15 @@ import Testing
                                                      Self.checkRun(10, "regressions", "completed", "failure", runID: 87)],
             regressions: [Self.workflowRun(87, "Regressions of fix", conclusion: "failure"), whole]))
         #expect(refused.status(of: "merge:regressions") == "passed", "\(refused.output)")
+        #expect((refused.items["check-run:plan:9"]?["next"] as? String)?.contains("--ignore-check plan@9") == true,
+                "\(refused.output)")
+        // Alone, it leaves the regressions missing on the head, not stale
+        let refusedOnly = try Self.plan(Self.responses(
+            diff: "pr-292.diff",
+            checkRuns: Self.linuxPassed + [Self.checkRun(9, "plan", "completed", "failure", runID: 87),
+                                           Self.checkRun(10, "regressions", "completed", "failure", runID: 87)],
+            regressions: [Self.workflowRun(87, "Regressions of fix", conclusion: "failure")]))
+        #expect(refusedOnly.status(of: "merge:regressions") == "missing", "\(refusedOnly.output)")
     }
 
     /// A pull request whose head repository GitHub does not name (a deleted fork) is taken for a fork.

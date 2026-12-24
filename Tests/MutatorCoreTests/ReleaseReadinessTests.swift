@@ -171,9 +171,15 @@ import Testing
         // Nor does a newest run of all fixtures that its plan refused: the run of all before it decides
         let newestRefused = try Self.run(case: "batched-newest-refused")
         #expect(newestRefused.status == 0, "\(newestRefused.output)")
+        // A plan that failed only in a later attempt does not make the run one that tested nothing
+        let refusedLater = try Self.run(case: "batched-newest-refused-after-a-failure")
+        #expect(refusedLater.status("regressions") != "passed", "\(refusedLater.output)")
         // In a run of one fixture only the jobs of fixtures count: a build that failed ran no fixture
         let buildFailed = try Self.run(case: "batched-one-fixture-build-failed")
         #expect(buildFailed.status == 0, "\(buildFailed.output)")
+        // ...but a fixture that failed in an earlier attempt of that run still counts
+        let failedBefore = try Self.run(case: "batched-one-fixture-failed-then-build-failed")
+        #expect(failedBefore.notPassed == ["regressions": "failed"], "\(failedBefore.output)")
         // The batches of a run older than the build's artifact (7 days) are run again with the build
         let longAgo = try Self.run(case: "batched-one-fixture-failed-long-ago")
         let longAgoCommands = longAgo.report["commands"] as? [String] ?? []

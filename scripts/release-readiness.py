@@ -395,18 +395,18 @@ def job_state(job):
     return "failed" if job.get("conclusion") in ("failure", "timed_out") else "cancelled"
 
 
-def earlier_failures(source, older, final=None, counts=None):
+def earlier_failures(source, older, final=None, counts=None, jobs_for=None):
     """The older runs on the candidate in which a job failed on a runner (the job `final`, which fails whenever a job
     before it did not pass, left out), as [(run, the names of the failed jobs)], and the first older run that has not
     ended without such a failure yet (or None). A run still going counts with the jobs that failed in it already. A
     newer run, for example on another Xcode (the input `xcode`), does not hide such a failure: running that run's
     failed jobs again (gh run rerun <id> --failed) makes its latest attempt decide. `counts(run, job name)`, when
-    given, says which failed jobs of a run count."""
+    given, says which failed jobs of a run count; `jobs_for(run)` reads a run's jobs instead of its latest attempt."""
     failed, going = [], None
     for run in older:
         if run["status"] == "completed" and run.get("conclusion") == "success":
             continue
-        bad = [j["name"] for j in jobs_of(source, run["id"])
+        bad = [j["name"] for j in (jobs_for(run) if jobs_for else jobs_of(source, run["id"]))
                if j["name"] != final and job_state(j) == "failed" and (counts is None or counts(run, j["name"]))]
         if bad:
             failed.append((run, bad))
@@ -415,12 +415,12 @@ def earlier_failures(source, older, final=None, counts=None):
     return failed, going
 
 
-def without_earlier_failure(source, items, older, final=None, counts=None):
+def without_earlier_failure(source, items, older, final=None, counts=None, jobs_for=None):
     """`items`, each turned into failed when an older run on the candidate failed: a new run would not replace that
     failure (its own run's latest attempt does), whatever the newest run says. Each item lists every such run in
     `earlier`, so that each gets its rerun. While an older run on the candidate has not ended, a passed item is
     running: a job of it may still fail."""
-    failed, going = earlier_failures(source, older, final, counts)
+    failed, going = earlier_failures(source, older, final, counts, jobs_for)
     for i in items:
         if failed:
             i["earlier"] = [run["id"] for run, _ in failed]
@@ -498,27 +498,47 @@ def regression_item(source, runs, listed, facts, candidate):
     # all of them, is a failure on the candidate as well; only its jobs of fixtures count (not, say, a build that
     # could not select the Xcode given to it)
     counts = lambda run, name: run not in diagnostic or bool(FIXTURE_JOB.match(name))
+    # Of a run of one fixture every attempt is read, as a later attempt whose build failed runs no fixture and would
+    # hide a fixture that failed before: each job counts by its newest attempt that ran on a runner
+    jobs_for = lambda run: newest_ran(jobs_of(source, run["id"], every_attempt=True)) if run in diagnostic \
+        else jobs_of(source, run["id"])
     if not whole:
         other = [r for r in listed if r["head_sha"] != candidate and "(only " not in (r.get("display_title") or "")]
         if diagnostic:
             return without_earlier_failure(source, [item(
                 "regressions", "incomplete", f"only a run of one fixture ({diagnostic[0]['display_title']}), which does"
                 " not stand for the regressions", source=f"regressions.yml run {diagnostic[0]['id']}",
-                url=diagnostic[0]["html_url"], commit=candidate)], diagnostic, final="regressions", counts=counts)[0]
+                url=diagnostic[0]["html_url"], commit=candidate)], diagnostic, final="regressions", counts=counts,
+                jobs_for=jobs_for)[0]
         if other:
             return item("regressions", "stale", f"the newest run checked {other[0]['head_sha'][:12]}, not the candidate",
                         source=f"regressions.yml run {other[0]['id']}", url=other[0]["html_url"],
                         commit=other[0]["head_sha"])
         return item("regressions", "missing", "no run of regressions.yml on the candidate")
     return without_earlier_failure(source, [newest_regression_item(source, whole[0], facts)],
-                                   [r for r in mine if r is not whole[0]], final="regressions", counts=counts)[0]
+                                   [r for r in mine if r is not whole[0]], final="regressions", counts=counts,
+                                   jobs_for=jobs_for)[0]
 
 
 def refused_regression_run(source, run):
-    """Whether a run of regressions.yml ended with its job plan failed: nothing else of it ran."""
+    """Whether a run of regressions.yml ended with its job plan failed, and no other job of it (the summing job
+    `regressions` aside) ran on a runner in any attempt: it tested nothing. A plan that failed in a later attempt of a
+    run whose earlier attempt ran fixtures does not hide what they showed."""
     if run["status"] != "completed" or run.get("conclusion") == "success":
         return False
-    return any(j["name"] == REGRESSIONS_PLAN and job_state(j) == "failed" for j in jobs_of(source, run["id"]))
+    if not any(j["name"] == REGRESSIONS_PLAN and job_state(j) == "failed" for j in jobs_of(source, run["id"])):
+        return False
+    return not any(j["name"] not in (REGRESSIONS_PLAN, "regressions") and j.get("runner_name")
+                   for j in jobs_of(source, run["id"], every_attempt=True))
+
+
+def newest_ran(jobs):
+    """Of the jobs of every attempt, for each name the newest that ran on a runner (else the newest)."""
+    newest = {}
+    for j in sorted(jobs, key=lambda j: j["id"]):
+        if j.get("runner_name") or j["name"] not in newest or not newest[j["name"]].get("runner_name"):
+            newest[j["name"]] = j
+    return list(newest.values())
 
 
 def newest_regression_item(source, run, facts):

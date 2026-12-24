@@ -546,6 +546,7 @@ class Planner:
         diagnostic_runs = [run for run in regression_runs if "(only " in (run.get("display_title") or "")]
         regression_runs = [run for run in regression_runs if run not in diagnostic_runs]
         reported = set()   # workflow runs that an item of the plan reports for the head
+        refused_runs = set()   # runs of regressions.yml on the head whose job plan refused the inputs
         required, protection, rulesets = self.required(base_ref)
         if not (protection or rulesets):
             required = list(REQUIRED_FALLBACK)
@@ -673,6 +674,8 @@ class Planner:
                 words.append(f"{len(refused)} run(s) on the head whose job plan refused the inputs (not counted): "
                              + ", ".join(str(run.get("id")) for run in refused))
                 at_head = [run for run in at_head if run not in refused]
+                regression_runs = [run for run in regression_runs if run not in refused]
+                refused_runs.update(str(run.get("id")) for run in refused)
             looked_into = [run for run in diagnostic_runs if (run.get("head_sha") or "").lower() == self.head]
             if looked_into:
                 words.append(f"{len(looked_into)} run(s) of one fixture on the head (not counted): "
@@ -742,7 +745,12 @@ class Planner:
                                      f"(it lists it on the pull request just before the merge). {run.get('html_url') or ''}"
                                      .rstrip())
                 continue
-            if status in ("failed", "cancelled"):
+            if status in ("failed", "cancelled") and run_id(run) in refused_runs:
+                # Nothing to fix in the code: the inputs of a dispatch were refused, and a rerun fails the same way
+                items.append(item(f"check-run:{name}:{run['id']}", name, "ci", status, words,
+                                  f"the job plan of run {run_id(run)} refused its inputs: scripts/merge-when-ready.py "
+                                  f"stops on this check unless given `--ignore-check {name}@{run['id']}`"))
+            elif status in ("failed", "cancelled"):
                 items.append(item(f"check-run:{name}:{run['id']}", name, "ci", status, words,
                                   self.next_for_ci(status, run)))
 
@@ -770,8 +778,10 @@ class Planner:
         return result
 
     def refused_regressions(self, run):
-        """Whether a run of regressions.yml ended with its job plan failed: nothing else of it ran."""
-        if run.get("status") != "completed" or run.get("conclusion") == "success":
+        """Whether a run of regressions.yml ended with its job plan failed in its only attempt: nothing else of it ran.
+        A run attempted again is not read so, as the check runs of the commit show only the newest attempt of a job,
+        and an earlier attempt may have run fixtures."""
+        if run.get("status") != "completed" or run.get("conclusion") == "success" or run.get("run_attempt", 1) != 1:
             return False
         plans = [job for job in self.raw_check_runs(self.head)
                  if run_id(job) == str(run.get("id")) and job["name"] == "plan"]
