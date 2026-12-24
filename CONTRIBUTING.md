@@ -243,7 +243,10 @@ into the pull request, or JSON with `--json`. When the head is not `--head`, it 
 checkout of `origin/main`: the rules are those of the `checks-for-change.py` next to it, and a plan made with that
 script, `changed-gates.py` or `verify-pr.py` different from the base branch's (or with the base branch's tip not fetched) is never
 complete. A plan is not a pass: `scripts/merge-when-ready.py` still makes
-the merge.
+the merge. With `--audit-body` it also compares the ticked rows of the description's "How it was checked" with that
+evidence and lists placeholders, results of another commit, failed or still running checks and claims that all checks
+passed ([docs/development/pr-description-audit.md](docs/development/pr-description-audit.md)); correct those rows before
+asking for a review. The audit is advisory and changes nothing in the plan.
 
 `scripts/verify-pr.py <number> --head <SHA> --run --checkout <dir>` runs what that plan lists as missing, stale or
 not-run among the checks to run, and the regressions when they are missing or not-run, on this Mac: in `<dir>`, a
@@ -253,7 +256,8 @@ again with their results (from `<dir>/.build/checks/results.json`), and exits 3 
 failed and cancelled items (a passed run on the same commit would hide them), stale regressions (step 5 of
 [From a branch to `main`](#from-a-branch-to-main) says when a rebase needs them again) and items that need a person,
 so a plan with any of those stays incomplete. It refuses a pull request from a fork, whose code would run with the
-Mac's permissions, and a blocked one; it never starts a workflow, comments or merges.
+Mac's permissions, and a blocked one; it never starts a workflow, comments or merges. With `--audit-body`, the plan it
+prints has the audit of the description too.
 
 The job summary has a line of result for each check, which a pull request can quote; logs and reports are kept as an artifact for 14 days. All checks run in one job, which stops after 350 minutes; the plan job prints the minutes of each job and warns above 300, and only then is it worth dispatching again with `-f jobs=auto` (or `2` or `3`): macOS jobs of an account run at most five at a time, shared with every pull request. With `auto`, the plan job estimates the longest job of the plans with 1, 2 and 3 jobs from the usual minutes of the checks, and takes the fewest jobs whose longest one is within 15 minutes of the shortest plan whose jobs all fit in 300 minutes (the other 50 of a job's 350 are left for the checkout, the build and the simulator). It prints those estimates and the reason before a Mac is asked for, and warns when even three jobs cannot fit, for example because one check alone is estimated above 300 minutes. The 15 minutes trade a shorter run for one more runner, which other pull requests wait for and which itself often waits longer than that. `scripts/run-checks.py --plan auto <names>` shows the same plan without dispatching; `--minutes <check>=<N>` replaces a check's estimate there.
 

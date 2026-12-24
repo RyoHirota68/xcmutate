@@ -41,3 +41,5 @@
 ^secret: Tests/MutatorCoreTests/AgentChecksTests\.swift:[0-9]+:.*(made-up-value|[Ss]ecrets?\b|the password comes from|words such as "password"|TextOfSecretsOut|"ghp_" \+)
 # The release notes name the tap's token by its variable (no value)
 ^secret: docs/development/releasing\.md:[0-9]+:.*`HOMEBREW_TAP` and the secret$
+# The audit of descriptions checks that a made-up UUID is not read as a commit
+^identifier: Tests/MutatorCoreTests/VerifyPRBodyAuditTests\.swift:[0-9]+:.*run 1a2b3c4d-0e1f-4a2b-8c3d-4e5f6a7b8c9d$
