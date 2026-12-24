@@ -434,12 +434,24 @@ def mode_of(plan, directory, index, state):
 
 
 def journal_has_observations(directory, index):
-    """Whether the tool's journal of the part (<part>/work/journal/observations.jsonl) records a mutant."""
+    """Whether the tool's journal of the part (<part>/work/journal/observations.jsonl) records a mutant of the part's
+    last start: its header was written at or after the start that selection.json records (a start from the beginning
+    rewrites that time; the journal of an earlier attempt stays until the new run reaches its own)."""
+    path = part_directory(directory, index)
+    started = (read_json(os.path.join(path, "selection.json")) or {}).get("startedAt")
     try:
-        with open(os.path.join(part_directory(directory, index), "work", "journal", "observations.jsonl")) as file:
-            return any('"observation"' in line for line in file)
+        with open(os.path.join(path, "work", "journal", "observations.jsonl")) as file:
+            lines = file.readlines()
     except OSError:
         return False
+    try:
+        header = json.loads(lines[0]).get("header") or {}
+    except (IndexError, ValueError, AttributeError):
+        return False
+    begun = header.get("startedAt")
+    if not isinstance(started, str) or not isinstance(begun, str) or begun < started:
+        return False
+    return any('"observation"' in line for line in lines[1:])
 
 
 def claim(plan, directory, worker):
