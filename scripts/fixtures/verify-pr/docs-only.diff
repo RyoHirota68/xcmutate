@@ -1,0 +1,7 @@
+diff --git a/docs/usage.md b/docs/usage.md
+index 1111111..2222222 100644
+--- a/docs/usage.md
++++ b/docs/usage.md
+@@ -1,1 +1,1 @@
+-# Usage
++# Using xcmutate

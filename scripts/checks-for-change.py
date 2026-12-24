@@ -7,6 +7,7 @@
     scripts/checks-for-change.py --diff-file <file> # the changes of a diff (- for standard input), e.g. gh pr diff
     scripts/checks-for-change.py --files a b ...    # for these paths (no diff: only the rules by path apply)
     scripts/checks-for-change.py --names            # only the names of the checks to run, on one line
+    scripts/checks-for-change.py --json             # the five groups, each check's command and reasons, the notes
     scripts/checks-for-change.py --release-names    # the names of the checks that run before a release, on one line
     scripts/checks-for-change.py --check-table      # compare the rules below with the table of CONTRIBUTING.md
 
@@ -43,12 +44,16 @@ Output: the checks that CI runs anyway (no need to run them by hand), the checks
 hand before the merge (`regressions`: .github/workflows/regressions.yml, for a change to what decides a verdict), the
 checks that the release runs, and the checks that need a person (a second repository, a measurement before and
 after). --names prints the second group only, separated by spaces, ready for `gh workflow run checks.yml -f
-checks="..."` or `scripts/run-checks.py`. --list prints every name that it can print there or with --release-names;
+checks="..."` or `scripts/run-checks.py`. --json prints the same selection as data: {"schema": 1, "files": [...],
+"groups": {"ci", "run", "merge", "release", "manual"}, each a list of {"name", "command", "reasons"}, and "warnings",
+a list of {"kind": "messages-only" or "general-row-only", "message", "paths"}}; every group is there, empty or not.
+scripts/verify-pr.py reads it through plan(). --list prints every name that it can print there or with --release-names;
 scripts/run-checks.py --list must print the same (ChecksForChangeTests).
 """
 
 import argparse
 import fnmatch
+import json
 import os
 import re
 import subprocess
@@ -560,6 +565,96 @@ def check_table():
     return 0
 
 
+KINDS = ("ci", "run", "merge", "release", "manual")
+TITLES = {"ci": "CI runs these on the pull request:", "run": "Run these:",
+          "merge": "Start these on GitHub by hand; they must pass before the merge:",
+          "release": "The release runs these on its commit, for every change since the last release (not needed"
+                     " for this pull request; docs/development/releasing.md):",
+          "manual": "These need something outside this repository:"}
+MESSAGES_ONLY_NOTE = ("Only comments and the text of help and progress lines changed in these files: no long check and"
+                      " no regressions are listed for them:")
+GENERAL_ROW_NOTE = ("Only the general row of the table matched these files. If the change is about one of the narrower"
+                    " rows (verdicts, shared processes, timeouts, an option with its own script), add that row's"
+                    " checks:")
+
+
+def inputs_from_git(base, head):
+    """(paths, changes, contents) of what `head` changed since it left `base`."""
+    # --no-renames: a moved file counts under its old path as well as its new one
+    paths = [p for p in git("diff", "--name-only", "-z", "--no-renames", f"{base}...{head}").split("\0") if p]
+    diff = git("diff", "--unified=0", "--no-color", "--no-renames", "--no-ext-diff", "--src-prefix=a/",
+               "--dst-prefix=b/", f"{base}...{head}", "--", "Sources")
+    changes = changes_by_file(diff) if diff.strip() else {}
+    merge_base = git("merge-base", base, head).strip()
+
+    def contents(path):
+        def show(ref):
+            result = subprocess.run(["git", "-C", REPO, "show", f"{ref}:{path}"], capture_output=True, text=True,
+                                    errors="replace")
+            return result.stdout if result.returncode == 0 else ""   # a file that is new or removed: no lines
+        return show(merge_base), show(head)
+    return paths, changes, contents
+
+
+def inputs_from_diff(diff):
+    """(paths, changes, contents) of a diff; raises ValueError when the diff cannot be read."""
+    changes = changes_by_file(diff)
+
+    def contents(path):
+        # The file of this checkout stands for both sides: where it differs, lines inside multi-line literals may
+        # be missed or taken for more
+        try:
+            with open(os.path.join(REPO, path), encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            return text, text
+        except OSError:
+            return None, None
+    return list(changes), changes, contents
+
+
+def plan(paths, changes, contents=lambda path: (None, None)):
+    """The checks for a change, in the five groups of KINDS, as data: what --json prints and the text is made of."""
+    chosen, only_general, messages_only, now = select(paths, changes, contents)
+
+    def kind_of(c):
+        return "release" if c in RELEASE and c not in now else CHECKS[c][1]
+
+    def entry(c):
+        command = CHECKS[c][0]
+        if c == "self-mutation":
+            # The files that made the rule apply, by path or by a word of their changed lines
+            verdict_files = sorted({f for f in (r.split(" (", 1)[0] for r in chosen[c])
+                                    if f.startswith("Sources/") and f.endswith(".swift")})
+            command = "scripts/self-mutation.sh " + (" ".join(verdict_files) or "<the changed files>")
+        return {"name": c, "command": command, "reasons": list(chosen[c])}
+    groups = {kind: [entry(c) for c in CHECKS if c in chosen and kind_of(c) == kind] for kind in KINDS}
+    warnings = []
+    if messages_only:
+        warnings.append({"kind": "messages-only", "message": MESSAGES_ONLY_NOTE, "paths": list(messages_only)})
+    if only_general:
+        warnings.append({"kind": "general-row-only", "message": GENERAL_ROW_NOTE, "paths": list(only_general)})
+    return {"schema": 1, "files": list(paths), "groups": groups, "warnings": warnings}
+
+
+def render_text(selection):
+    """The lines that the script prints without --names and --json."""
+    if not selection["files"]:
+        return ["no changed files"]
+    lines = [f"{len(selection['files'])} changed file(s)"]
+    for kind in KINDS:
+        if not selection["groups"][kind]:
+            continue
+        lines += ["", TITLES[kind]]
+        for check in selection["groups"][kind]:
+            lines.append(f"  {check['name']:22} {check['command']}")
+            reasons = check["reasons"]
+            lines.append(f"  {'':22} because of {reasons[0]}"
+                         + (f" and {len(reasons) - 1} more" if len(reasons) > 1 else ""))
+    for warning in selection["warnings"]:
+        lines += ["", warning["message"]] + [f"  {p}" for p in warning["paths"]]
+    return lines
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--base", default="origin/main")
@@ -567,7 +662,10 @@ def main():
     parser.add_argument("--files", nargs="+")
     parser.add_argument("--diff-file", help="a diff to read instead of git's (- for standard input; best without"
                                              " renames: git diff --no-renames)")
-    parser.add_argument("--names", action="store_true")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--names", action="store_true")
+    output.add_argument("--json", action="store_true",
+                        help="the five groups with each check's command and reasons, and the notes, as JSON")
     parser.add_argument("--release-names", action="store_true",
                         help="the names of the checks that run before a release (for scripts/run-checks.py)")
     parser.add_argument("--check-table", action="store_true")
@@ -582,9 +680,8 @@ def main():
         print(" ".join(c for c in CHECKS if c in RELEASE_RUN))
         return 0
 
-    contents = None
     if args.files:
-        paths, changes = args.files, {}
+        paths, changes, contents = args.files, {}, lambda path: (None, None)
     elif args.diff_file:
         if args.diff_file == "-":
             diff = sys.stdin.buffer.read().decode("utf-8", errors="replace")
@@ -592,81 +689,20 @@ def main():
             with open(args.diff_file, encoding="utf-8", errors="replace") as f:
                 diff = f.read()
         try:
-            changes = changes_by_file(diff)
+            paths, changes, contents = inputs_from_diff(diff)
         except ValueError as error:
             print(f"checks-for-change: {error} (make the diff with git diff, with the a/ and b/ prefixes)",
                   file=sys.stderr)
             return 2
-        paths = list(changes)
-
-        def contents(path):
-            # The file of this checkout stands for both sides: where it differs, lines inside multi-line literals may
-            # be missed or taken for more
-            try:
-                with open(os.path.join(REPO, path), encoding="utf-8", errors="replace") as f:
-                    text = f.read()
-                return text, text
-            except OSError:
-                return None, None
     else:
-        # --no-renames: a moved file counts under its old path as well as its new one
-        paths = [p for p in git("diff", "--name-only", "-z", "--no-renames", f"{args.base}...{args.head}").split("\0")
-                 if p]
-        diff = git("diff", "--unified=0", "--no-color", "--no-renames", "--no-ext-diff", "--src-prefix=a/",
-                   "--dst-prefix=b/", f"{args.base}...{args.head}", "--", "Sources")
-        changes = changes_by_file(diff) if diff.strip() else {}
-        base = git("merge-base", args.base, args.head).strip()
-
-        def contents(path):
-            def show(ref):
-                result = subprocess.run(["git", "-C", REPO, "show", f"{ref}:{path}"], capture_output=True, text=True,
-                                        errors="replace")
-                return result.stdout if result.returncode == 0 else ""   # a file that is new or removed: no lines
-            return show(base), show(args.head)
-    chosen, only_general, messages_only, now = select(paths, changes, contents or (lambda path: (None, None)))
-
-    order = list(CHECKS)
-    kinds = ("ci", "run", "merge", "release", "manual")
-
-    def kind_of(c):
-        return "release" if c in RELEASE and c not in now else CHECKS[c][1]
-    by_kind = {kind: [c for c in order if c in chosen and kind_of(c) == kind] for kind in kinds}
+        paths, changes, contents = inputs_from_git(args.base, args.head)
+    selection = plan(paths, changes, contents)
     if args.names:
-        print(" ".join(by_kind["run"]))
-        return 0
-    if not paths:
-        print("no changed files")
-        return 0
-    print(f"{len(paths)} changed file(s)")
-    titles = {"ci": "CI runs these on the pull request:", "run": "Run these:",
-              "merge": "Start these on GitHub by hand; they must pass before the merge:",
-              "release": "The release runs these on its commit, for every change since the last release (not needed"
-                         " for this pull request; docs/development/releasing.md):",
-              "manual": "These need something outside this repository:"}
-    for kind in kinds:
-        if not by_kind[kind]:
-            continue
-        print(f"\n{titles[kind]}")
-        for c in by_kind[kind]:
-            command = CHECKS[c][0]
-            if c == "self-mutation":
-                # The files that made the rule apply, by path or by a word of their changed lines
-                verdict_files = sorted({f for f in (r.split(" (", 1)[0] for r in chosen[c])
-                                        if f.startswith("Sources/") and f.endswith(".swift")})
-                command = "scripts/self-mutation.sh " + (" ".join(verdict_files) or "<the changed files>")
-            print(f"  {c:22} {command}")
-            reasons = chosen[c]
-            print(f"  {'':22} because of {reasons[0]}" + (f" and {len(reasons) - 1} more" if len(reasons) > 1 else ""))
-    if messages_only:
-        print("\nOnly comments and the text of help and progress lines changed in these files: no long check and"
-              " no regressions are listed for them:")
-        for p in messages_only:
-            print(f"  {p}")
-    if only_general:
-        print("\nOnly the general row of the table matched these files. If the change is about one of the narrower rows"
-              " (verdicts, shared processes, timeouts, an option with its own script), add that row's checks:")
-        for p in only_general:
-            print(f"  {p}")
+        print(" ".join(check["name"] for check in selection["groups"]["run"]))
+    elif args.json:
+        print(json.dumps(selection, indent=1))
+    else:
+        print("\n".join(render_text(selection)))
     return 0
 
 

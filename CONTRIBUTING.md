@@ -224,6 +224,21 @@ The run is titled "Checks of <ref>: <checks>". Others dispatch `checks.yml` too,
 name a commit as the ref and take the run with that title and an id above the last run before the dispatch, as
 [the change-to-main skill](.claude/skills/change-to-main/SKILL.md) does.
 
+`scripts/checks-for-change.py --json` prints the same selection as data: all five groups (`ci`, `run`, `merge`,
+`release`, `manual`), each check with its command and reasons, and the notes. `--names` prints only the group `run`,
+so a caller that needs the regressions reads `merge` from `--json`.
+
+`scripts/verify-pr.py <number> --head <SHA> --plan` puts the selection for a pull request next to the evidence for
+its head: the required checks, `swift test` on macOS (the job `unit-tests`, or a run on a Mac given with `--local`),
+each check to run, the regressions, and the checks that need a person. Each item is passed, pending, missing, stale
+(evidence for another commit), not-run (no runner took the job), cancelled, failed, blocked or manual, with the next
+command for what is not passed. It only reads GitHub (no comment, no workflow, no merge) and prints Markdown to paste
+into the pull request, or JSON with `--json`. When the head is not `--head`, it shows no status. Run it from a
+checkout of `origin/main`: the rules are those of the `checks-for-change.py` next to it, and a plan made with that
+script, `changed-gates.py` or `verify-pr.py` different from the base branch's (or with the base branch's tip not fetched) is never
+complete. A plan is not a pass: `scripts/merge-when-ready.py` still makes
+the merge.
+
 The job summary has a line of result for each check, which a pull request can quote; logs and reports are kept as an artifact for 14 days. All checks run in one job, which stops after 350 minutes; the plan job prints the minutes of each job and warns above 300, and only then is it worth dispatching again with `-f jobs=auto` (or `2` or `3`): macOS jobs of an account run at most five at a time, shared with every pull request. With `auto`, the plan job estimates the longest job of the plans with 1, 2 and 3 jobs from the usual minutes of the checks, and takes the fewest jobs whose longest one is within 15 minutes of the shortest plan whose jobs all fit in 300 minutes (the other 50 of a job's 350 are left for the checkout, the build and the simulator). It prints those estimates and the reason before a Mac is asked for, and warns when even three jobs cannot fit, for example because one check alone is estimated above 300 minutes. The 15 minutes trade a shorter run for one more runner, which other pull requests wait for and which itself often waits longer than that. `scripts/run-checks.py --plan auto <names>` shows the same plan without dispatching; `--minutes <check>=<N>` replaces a check's estimate there.
 
 On a Mac that several people or agents share, take a slot before a long check, in the same shell that runs it: `scripts/heavy-slot.py acquire "<who and what>" && { scripts/run-checks.py <names>; r=$?; scripts/heavy-slot.py release; (exit $r); }` (the last part keeps the checks' exit status). `acquire` waits until one of the slots (`XCMUTATE_HEAVY_SLOTS`, default 4) is free and the load average is at most `XCMUTATE_HEAVY_MAX_LOAD` (default 60). A slot belongs to the shell that took it and is free again when that shell ends, also without `release`; `scripts/heavy-slot.py status` shows who holds what.
