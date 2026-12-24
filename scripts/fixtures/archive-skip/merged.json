@@ -67,22 +67,28 @@
   ],
   "repos/o/r/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=2&page=2": [
    {
+    "merged_at": "2026-12-01T10:55:00Z",
+    "number": 2,
+    "updated_at": "2026-12-01T10:55:00Z"
+   },
+   {
     "merged_at": "2026-12-01T10:40:00Z",
     "number": 4,
     "updated_at": "2026-12-01T10:57:00Z"
-   },
+   }
+  ],
+  "repos/o/r/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=2&page=3": [
    {
     "merged_at": null,
     "number": 6,
     "updated_at": "2026-12-01T10:54:00Z"
-   }
-  ],
-  "repos/o/r/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=2&page=3": [
+   },
    {
     "merged_at": "2026-12-01T10:50:00Z",
     "number": 1,
     "updated_at": "2026-12-01T10:50:00Z"
    }
-  ]
+  ],
+  "repos/o/r/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=2&page=4": []
  }
 }

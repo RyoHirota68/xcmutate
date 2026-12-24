@@ -4753,6 +4753,146 @@
    {
     "sha": "8b78fa500fe3206efd6c31a31bb4c30099ab6995"
    }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aagent-report-loop-check&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:30:30Z",
+    "created_at": "2026-12-23T16:36:28Z",
+    "number": 272
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aagent-trial-protocol&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-24T00:31:28Z",
+    "created_at": "2026-12-24T00:20:54Z",
+    "number": 288
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aagent-workflow-255&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T19:10:19Z",
+    "created_at": "2026-12-23T16:59:06Z",
+    "number": 276
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aauto-job-count&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T19:33:30Z",
+    "created_at": "2026-12-23T16:53:28Z",
+    "number": 274
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Achecks-regressions-help-only&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:18:54Z",
+    "created_at": "2026-12-23T14:25:26Z",
+    "number": 252
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aci-timing-report&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:27:37Z",
+    "created_at": "2026-12-23T16:34:03Z",
+    "number": 271
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Afix-257-compare-muter-detection&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:27:46Z",
+    "created_at": "2026-12-23T15:53:45Z",
+    "number": 258
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Afix-259-compare-missing-reports&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:35:24Z",
+    "created_at": "2026-12-23T16:31:40Z",
+    "number": 269
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Afix-280-merge-head-wait&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:55:30Z",
+    "created_at": "2026-12-23T18:45:06Z",
+    "number": 281
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Afix-286-quoted-disable-comment&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-24T00:20:13Z",
+    "created_at": "2026-12-23T23:38:12Z",
+    "number": 287
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Afix-swiftpm-skip-labeled&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-24T01:27:06Z",
+    "created_at": "2026-12-24T00:41:06Z",
+    "number": 291
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Alinux-more-unit-tests&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:52:31Z",
+    "created_at": "2026-12-23T18:21:47Z",
+    "number": 279
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Alinux-portable-tests&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:35:43Z",
+    "created_at": "2026-12-23T16:30:54Z",
+    "number": 268
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Amerge-head-binding&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:16:49Z",
+    "created_at": "2026-12-23T14:55:38Z",
+    "number": 256
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aprogress-final-stages&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T21:44:13Z",
+    "created_at": "2026-12-23T20:37:04Z",
+    "number": 283
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aself-mutation-resume&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T20:58:03Z",
+    "created_at": "2026-12-23T17:52:05Z",
+    "number": 277
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aself-mutation-speed&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-24T04:36:18Z",
+    "created_at": "2026-12-24T02:13:36Z",
+    "number": 292
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Astable-key-tests-parallel&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-24T05:33:47Z",
+    "created_at": "2026-12-24T05:01:36Z",
+    "number": 294
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Atest-284-self-mutation-gaps&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T22:54:20Z",
+    "created_at": "2026-12-23T22:43:57Z",
+    "number": 285
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Atest-self-mutation-gaps-290&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-24T04:07:02Z",
+    "created_at": "2026-12-24T03:56:38Z",
+    "number": 293
+   }
   ]
  }
 }

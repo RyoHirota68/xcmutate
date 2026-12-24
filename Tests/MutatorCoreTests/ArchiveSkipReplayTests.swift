@@ -85,21 +85,23 @@ import Testing
         // A job that hit its time limit counts as a failure, also when it ended as cancelled with the annotation of
         // the limit, and also on a commit that a rebase replaced; so does a failure whose start time is missing.
         // Cancelled for another cause: one with an annotation of a cancellation (a newer push), one that ended long
-        // before the limit. Not told apart: one cancelled long enough to have reached the limit with no annotation,
-        // one still running, and a failure without a runner that no annotation explains. One that its annotation says
-        // no runner took never ran, and is none of these
+        // before the limit. Not told apart: one cancelled long enough to have reached the limit with no annotation or
+        // with one that names no cause, one still running, and a failure without a runner that no annotation explains.
+        // One that its annotation says no runner took never ran, and is none of these
         let hidden = try #require(rule["hidden_failures"] as? [[String: Any]])
         #expect(hidden.map { $0["job"] as? Int } == [123, 124, 103, 108])
         #expect(hidden.map { $0["conclusion"] as? String } == ["timed_out", "cancelled at its time limit", "failure", "failure"])
         #expect(rule["cancelled_archive_jobs"] as? Int == 2)
-        #expect((rule["unknown_archive_jobs"] as? [[String: Any]])?.map { $0["job"] as? Int } == [107, 111, 109])
+        #expect((rule["unknown_archive_jobs"] as? [[String: Any]])?.map { $0["job"] as? Int } == [107, 113, 111, 109])
         // Execution only: the failed job 103 waited 3 minutes and ran 10; the later attempts count too
-        #expect(Self.number(rule["omitted_archive_execution"]) == (45 + 45 + 10 + 8 + 9 + 1 + 44 + 1) * 60 + 30)
-        #expect(rule["omitted_archive_jobs"] as? Int == 12)
+        #expect(Self.number(rule["omitted_archive_execution"]) == (45 + 45 + 10 + 8 + 9 + 1 + 44 + 1 + 44) * 60 + 60)
+        #expect(rule["omitted_archive_jobs"] as? Int == 13)
         // Runs of the same branch name that are another pull request's are not counted: two of an earlier one (one of
         // them on the same commit), two from a fork (one of them on the same commit), and one that GitHub lists for
         // another pull request
         #expect(Self.pulls(report)[1]?["runs_left_out"] as? Int == 5)
+        // A run that lists no pull request while another one from the same branch was open could be either's
+        #expect(Self.pulls(report)[1]?["runs_not_told_apart"] as? Int == 1)
         let runs = try #require(Self.pulls(report)[1]?["runs"] as? [[String: Any]])
         #expect(runs.map { $0["id"] as? Int } == [12, 10])
         #expect(runs.map { $0["replaced_commit"] as? Bool } == [true, false])
@@ -116,6 +118,17 @@ import Testing
         let minutes = try #require(block.split(separator: "\n").first { $0.contains("timeout-minutes:") }?
             .split(separator: ":").last?.trimmingCharacters(in: .whitespaces))
         #expect(script.contains("ARCHIVE_TIME_LIMIT = \(minutes) * 60"))
+    }
+
+    /// A file recorded from a replay holds the git results too, and gives the same report
+    @Test func aReplayRecordedAgainGivesTheSameReport() throws {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("archive-skip-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        let first = try Self.json(["--replay", Self.cases, "--pr", "1", "--pr", "3", "--record", copy.path])
+        let again = try Self.json(["--replay", copy.path, "--pr", "1", "--pr", "3"])
+        #expect(NSDictionary(dictionary: first["totals"] as? [String: Any] ?? [:])
+                == NSDictionary(dictionary: again["totals"] as? [String: Any] ?? [:]))
+        #expect(Self.rule(again, "narrow")["eligible_pulls"] as? [Int] == [1])
     }
 
     @Test func theLastMergedAreFoundPastAnOldPullRequestUpdatedLater() throws {

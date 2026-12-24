@@ -38,15 +38,16 @@ alone fails the comparison in repository-checks, and with the generated file it 
 
 For each pull request it reads the ci.yml runs of the pull_request event of its branch whose commit belongs to the
 pull request, or that ran from its repository while it was open and that GitHub lists for no other pull request (a
-commit that a rebase or a force push replaced is no longer among its commits; the report counts these runs, and the
-runs of the branch name that it left out), and their jobs of every attempt (through scripts/ci-timing.py, which
+commit that a rebase or a force push replaced is no longer among its commits; the report counts these runs, the runs
+of the branch name that it left out, and those it could not tell from another pull request's from the same branch),
+and their jobs of every attempt (through scripts/ci-timing.py, which
 classifies each job). A run is decided by the diff of its own commit. It reports, per rule:
 
 - the pull requests whose last commit could leave out the archives, with the paths that decided each one;
 - the runs that could have left them out, and the archive jobs of those runs that failed or hit their time limit (a
   failure that the rule would have hidden; a job stopped at its time limit can end as cancelled, and is told apart by
-  its annotation), apart from those cancelled after their start for another reason (an annotation of a cancellation,
-  such as a newer push's, or a run that ended well before the limit), and from those that cannot be told apart (a
+  its annotation), apart from those cancelled after their start for another reason (the annotation of a newer push's
+  cancellation, or a run that ended well before the limit), and from those that cannot be told apart (a
   cancellation with neither, a job unfinished when read or whose times do not fit);
 - the runner time of those archive jobs: execution only, from the start of a job to its end; queue time is not
   counted;
@@ -57,7 +58,7 @@ classifies each job). A run is decided by the diff of its own commit. It reports
 The required jobs are read from the branch protection of main, or given with --required.
 
 API calls: one for the pull request, its commits (pages of 100), the ci.yml runs of its branch (pages of 100), the
-jobs of each run (pages of 100) and the annotations of each archive job cancelled after its start or failed without
+jobs of each run (pages of 100), the pull requests from the same branch when a run lists none, and the annotations of each archive job cancelled after its start or failed without
 a runner; --merged lists closed pull requests in pages of 100 (CI_TIMING_PAGE_SIZE makes the
 pages smaller, as for scripts/ci-timing.py). --record FILE keeps the answers and the git results, and --replay FILE
 answers from such a file (the tests use this); a git result that the file lacks counts as a diff that cannot be read.
@@ -70,7 +71,6 @@ import argparse
 import importlib.util
 import json
 import os
-import re
 import statistics
 import subprocess
 import sys
@@ -105,7 +105,9 @@ PR_FIELDS = ["number", "title", "html_url", "created_at", "closed_at", "merged_a
 # that exceeds its timeout-minutes can also end as cancelled: then the annotation of the job says so
 FAILED = {"failure", "timed_out"}
 TIME_LIMIT = "exceeded the maximum execution time"
-CANCELLED = re.compile(r"cancel", re.IGNORECASE)    # "The operation was canceled.", "Canceling since a higher priority ..."
+# The cause that concurrency gives a run that a newer push replaced ("The operation was canceled." alone names none:
+# GitHub writes it for a stop at the time limit too)
+CANCELLED_BY_NEWER = "higher priority waiting request"
 # timeout-minutes of the job linux-archive in .github/workflows/ci.yml (ArchiveSkipReplayTests compares them): a job that
 # ran a minute or more less than this did not stop at the limit
 ARCHIVE_TIME_LIMIT = 45 * 60
@@ -163,8 +165,11 @@ class Git:
 
     def _answer(self, key, compute):
         if self.source.answers is not None:
-            return self.source.answers.get(key, {"error": "the replayed file has no git result for this"})
-        value = compute()
+            value = self.source.answers.get(key)
+            if value is None:
+                return {"error": "the replayed file has no git result for this"}
+        else:
+            value = compute()
         self.source.keep(key, value)
         return value
 
@@ -235,14 +240,16 @@ def merged_pulls(source, count):
     """The count pull requests merged into main last. GitHub sorts closed pull requests by their last update, not by
     their merge, so pages are read until the last update on the page is older than the count-th newest merge (a pull
     request is updated when it is merged, so none further down was merged later)."""
-    merged, page = [], 1
+    seen, merged, page = {}, [], 1
     while True:
         path = f"repos/{source.repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page={ct.PAGE}&page={page}"
         answer = source.get(path) or []
         source.keep(path, [{"number": p["number"], "merged_at": p.get("merged_at"), "updated_at": p.get("updated_at")}
                            for p in answer])
-        merged += [(p["merged_at"], p["number"]) for p in answer if p.get("merged_at")]
-        merged.sort(reverse=True)
+        for p in answer:    # a listing that changes while it is read can show a pull request on two pages
+            if p.get("merged_at"):
+                seen[p["number"]] = p["merged_at"]
+        merged = sorted(((m, n) for n, m in seen.items()), reverse=True)
         oldest_update = min((p.get("updated_at") or "" for p in answer), default="")
         if len(answer) < ct.PAGE or (len(merged) >= count and oldest_update < merged[count - 1][0]):
             break
@@ -292,30 +299,56 @@ def branch_runs(source, pr):
         page += 1
 
 
+def same_head_pulls(source, pr):
+    """The other pull requests from the same branch of the same repository (for example one to another base branch),
+    each with the time it was open."""
+    owner = pr["head"]["repo"]["full_name"].split("/")[0]
+    query = urllib.parse.urlencode({"state": "all", "head": f"{owner}:{pr['head']['ref']}"})
+    others, page = [], 1
+    while True:
+        path = f"repos/{source.repo}/pulls?{query}&per_page={ct.PAGE}&page={page}"
+        batch = [{"number": p["number"], "created_at": p.get("created_at"), "closed_at": p.get("closed_at")}
+                 for p in source.get(path) or []]
+        source.keep(path, batch)
+        others += [p for p in batch if p["number"] != pr["number"]]
+        if len(batch) < ct.PAGE:
+            return others
+        page += 1
+
+
 def runs_of(source, pr, commits):
-    """The ci.yml runs of the pull request, and how many runs of its branch name were left out. A run counts when it
-    was created while the pull request was open from the pull request's repository (when that is known), GitHub lists
-    no other pull request for it, and its commit is one of the pull request's or the repository is known: a commit that a rebase or a force push replaced is no longer
-    among the pull request's commits (such runs are marked). A run of the same branch name from another repository (a
-    fork) or outside that time is another pull request's."""
+    """The ci.yml runs of the pull request, how many runs of its branch name were left out as another pull request's,
+    and how many could be this one's or another's. A run is this pull request's when it was created while the pull
+    request was open, from its repository (when that is known), and its commit is one of the pull request's or the
+    repository is known: a commit that a rebase or a force push replaced is no longer among the pull request's commits
+    (such runs are marked). GitHub lists the pull requests of a run only while they are open: when it lists another
+    one, or lists none while another pull request from the same branch was open, the run is not counted; in the second
+    case it is counted as not told apart."""
     shas = set(commits) | {pr["head"]["sha"]}
     opened, closed = ct.when(pr.get("created_at")), ct.when(pr.get("closed_at"))
-    chosen, left_out = [], 0
+    repo = pr["head"]["repo"]["full_name"]    # None when the fork is gone
+    others = None
+    chosen, left_out, not_told_apart = [], 0, 0
     for run in branch_runs(source, pr):
         created = ct.when(run.get("created_at"))
-        # Also for a run on one of its commits: a pull request closed and opened again from the same branch has the
-        # same commits, and the earlier one's runs are not this one's
-        its_own = ((not run.get("pull_requests") or pr["number"] in run["pull_requests"])
-                   and created and opened and opened <= created and (closed is None or created <= closed))
-        repo = pr["head"]["repo"]["full_name"]    # None when the fork is gone
+        listed = run.get("pull_requests") or []
         same_repo = run.get("head_repository") == repo
-        if its_own and run.get("head_sha") in shas and (same_repo or repo is None):
-            chosen.append(dict(run, replaced_commit=False))
-        elif its_own and repo and same_repo:
-            chosen.append(dict(run, replaced_commit=True))
-        else:
+        in_time = created and opened and opened <= created and (closed is None or created <= closed)
+        if (listed and pr["number"] not in listed) or not in_time or not (same_repo or repo is None):
             left_out += 1
-    return sorted(chosen, key=lambda r: (r.get("created_at") or "", r["id"])), left_out
+            continue
+        if run.get("head_sha") not in shas and repo is None:
+            left_out += 1
+            continue
+        if not listed and repo is not None:
+            if others is None:
+                others = same_head_pulls(source, pr)
+            if any(ct.when(o["created_at"]) and ct.when(o["created_at"]) <= created
+                   and (not o["closed_at"] or created <= ct.when(o["closed_at"])) for o in others):
+                not_told_apart += 1
+                continue
+        chosen.append(dict(run, replaced_commit=run.get("head_sha") not in shas))
+    return sorted(chosen, key=lambda r: (r.get("created_at") or "", r["id"])), left_out, not_told_apart
 
 
 # --- measuring -------------------------------------------------------------------------------------------------------
@@ -359,7 +392,7 @@ def archive_outcome(source, job):
         return "failed"
     # Another cause only when it is seen: an annotation of a cancellation, or a run too short to reach the limit
     short = job["execution"] is not None and job["execution"] < ARCHIVE_TIME_LIMIT - 60
-    return "cancelled" if short or any(CANCELLED.search(m) for m in messages) else "unknown"
+    return "cancelled" if short or any(CANCELLED_BY_NEWER in m for m in messages) else "unknown"
 
 
 def measure_run(source, run, jobs, required):
@@ -397,7 +430,7 @@ def analyse(source, git, numbers, required):
             return diffs[head]
 
         runs = []
-        chosen, left_out = runs_of(source, pr, commits)
+        chosen, left_out, not_told_apart = runs_of(source, pr, commits)
         for run in chosen:
             jobs = [ct.classify(j, []) for j in ct.jobs_of(source, run)]
             measured = measure_run(source, run, jobs, required)
@@ -406,7 +439,7 @@ def analyse(source, git, numbers, required):
         last = decisions(pr["head"]["sha"])
         pulls.append({"number": number, "title": pr.get("title"), "url": pr.get("html_url"),
                       "merged_at": pr.get("merged_at"), "base": base, "head_sha": pr["head"]["sha"],
-                      "runs_left_out": left_out, "merge_base": last["merge_base"], "paths": last["paths"], "diff_error": last["error"],
+                      "runs_left_out": left_out, "runs_not_told_apart": not_told_apart, "merge_base": last["merge_base"], "paths": last["paths"], "diff_error": last["error"],
                       "rules": last["rules"], "runs": runs})
     return pulls
 
@@ -420,6 +453,7 @@ def totals(pulls):
     runs = [r for p in pulls for r in p["runs"]]
     out = {"pulls": len(pulls), "runs": len(runs), "runs_on_replaced_commits": sum(r["replaced_commit"] for r in runs),
            "runs_left_out": sum(p["runs_left_out"] for p in pulls),
+           "runs_not_told_apart": sum(p["runs_not_told_apart"] for p in pulls),
            "archive_jobs": sum(len(r["archive_jobs"]) for r in runs),
            "archive_execution": sum(r["archive_execution"] for r in runs),
            "median_to_required": median(r["to_required"] for r in runs),
@@ -465,7 +499,8 @@ def markdown(scope, required, pulls, total):
     out = [f"# Linux archive jobs that a rule could leave out: {scope}", "",
            f"{total['pulls']} pull requests, {total['runs']} ci.yml runs of the pull_request event "
            f"({total['runs_on_replaced_commits']} of them on a commit that a rebase or force push replaced; "
-           f"{total['runs_left_out']} runs of the same branch names left out as another pull request's), "
+           f"{total['runs_left_out']} runs of the same branch names left out as another pull request's, and "
+           f"{total['runs_not_told_apart']} left out because they could be this one's or another's), "
            f"{total['archive_jobs']} archive jobs with {d(total['archive_execution'])} of execution "
            f"(queue time not counted). Required jobs: {', '.join(required)}.", "",
            "## Rules", "",

@@ -192,6 +192,27 @@
      ]
     },
     {
+     "completed_at": "2026-12-01T10:45:30Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-01T10:00:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/113",
+     "id": 113,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 3,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:01:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
      "completed_at": "2026-12-01T10:42:00Z",
      "conclusion": "failure",
      "created_at": "2026-12-01T10:40:00Z",
@@ -268,7 +289,7 @@
      ]
     }
    ],
-   "total_count": 12
+   "total_count": 13
   },
   "repos/o/r/actions/runs/12/jobs?filter=all&per_page=100&page=1": {
    "jobs": [
@@ -473,7 +494,7 @@
    ]
   },
   "repos/o/r/actions/workflows/ci.yml/runs?event=pull_request&branch=tests-only&per_page=100&page=1": {
-   "total_count": 7,
+   "total_count": 8,
    "workflow_runs": [
     {
      "conclusion": "success",
@@ -583,6 +604,21 @@
      "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:25:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "6666666666666666666666666666666666666666",
+     "html_url": "https://github.com/o/r/actions/runs/17",
+     "id": 17,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
     }
    ]
   },
@@ -608,6 +644,11 @@
    }
   ],
   "repos/o/r/check-runs/112/annotations": [],
+  "repos/o/r/check-runs/113/annotations": [
+   {
+    "message": "The operation was canceled."
+   }
+  ],
   "repos/o/r/check-runs/124/annotations": [
    {
     "message": "The job has exceeded the maximum execution time of 45m0s"
@@ -686,6 +727,32 @@
   "repos/o/r/pulls/3/commits?per_page=100&page=1": [
    {
     "sha": "3333333333333333333333333333333333333333"
+   }
+  ],
+  "repos/o/r/pulls?state=all&head=o%3Alockfile&per_page=100&page=1": [
+   {
+    "closed_at": null,
+    "created_at": "2026-12-01T10:00:00Z",
+    "number": 3
+   }
+  ],
+  "repos/o/r/pulls?state=all&head=o%3Ano-diff&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-01T10:55:00Z",
+    "created_at": "2026-12-01T10:00:00Z",
+    "number": 2
+   }
+  ],
+  "repos/o/r/pulls?state=all&head=o%3Atests-only&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-01T10:50:00Z",
+    "created_at": "2026-12-01T10:00:00Z",
+    "number": 1
+   },
+   {
+    "closed_at": "2026-12-01T10:30:00Z",
+    "created_at": "2026-12-01T10:20:00Z",
+    "number": 8
    }
   ],
   "repos/o/r/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1": [
