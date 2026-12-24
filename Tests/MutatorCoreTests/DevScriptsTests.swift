@@ -314,6 +314,217 @@ import Testing
         }
     }
 
+    /// Writes a ticket of a waiter into the queue, as `acquire` does: `number` orders it, `pid` is the waiting process.
+    static func ticket(_ prefix: URL, number: Int, pid: Int32, kind: String = "foreground", label: String,
+                       limits: String? = nil) throws {
+        let queue = prefix.path + ".queue"
+        try FileManager.default.createDirectory(atPath: queue, withIntermediateDirectories: true)
+        let name = String(repeating: "0", count: 20 - String(number).count) + "\(number)-t\(number)"
+        try ("\(label) 2026-12-25 01:00:00 JST\npid \(pid)\nsince \(Int(Date().timeIntervalSince1970))\nclass \(kind)\nrequest t\(number)\n"
+            + (limits.map { "limits \($0)\n" } ?? "")).write(toFile: queue + "/" + name, atomically: true, encoding: .utf8)
+    }
+
+    static func tickets(_ prefix: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: prefix.path + ".queue")) ?? []).filter { $0.first?.isNumber == true && !$0.hasSuffix(".new") }.sorted()
+    }
+
+    /// Waits up to `seconds` for `condition`.
+    static func eventually(within seconds: Double, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition() && Date() < deadline {
+            usleep(20_000)
+        }
+        return condition()
+    }
+
+    /// Waiters that arrive one after another get the slot in that order, even when a later one looks more often.
+    @Test func servesWaitersInTheOrderTheyArrived() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let holder = try Self.owner()
+            let owners = try (0..<3).map { _ in try Self.owner() }
+            defer { Self.stop(holder); owners.forEach { Self.stop($0) } }
+            _ = try Self.run(prefix, ["acquire", "holder", "--no-wait", "--pid", "\(holder.processIdentifier)"], slots: 1)
+            var waiters: [Process] = []
+            defer { waiters.filter(\.isRunning).forEach { Self.stop($0) } }
+            // The first looks least often: polling alone would serve it last
+            for (index, interval) in ["1", "0.05", "0.05"].enumerated() {
+                waiters.append(try Self.start(prefix, ["acquire", "waiter \(index)", "--interval", interval,
+                                                       "--pid", "\(owners[index].processIdentifier)"], slots: 1))
+                #expect(Self.eventually(within: 30) { Self.tickets(prefix).count == index + 1 })
+            }
+            let status = try Self.run(prefix, ["status"], slots: 1)
+            #expect(status.output.contains("queue: 3 waiting"), "\(status.output)")
+            #expect(status.output.contains("1. waiter 0 ") && status.output.contains("3. waiter 2 "), "\(status.output)")
+            #expect(status.output.contains("foreground, 0 min)"), "\(status.output)")
+
+            var releasing = holder
+            for (index, waiter) in waiters.enumerated() {
+                _ = try Self.run(prefix, ["release", "--pid", "\(releasing.processIdentifier)"], slots: 1)
+                #expect(Self.ends(waiter, within: 30) && waiter.terminationStatus == 0, "waiter \(index)")
+                #expect(Self.owner(of: prefix.path).contains("pid \(owners[index].processIdentifier)\n"), "waiter \(index)")
+                let later = waiters[(index + 1)...].filter { $0.isRunning }.count
+                #expect(later == waiters.count - index - 1, "after waiter \(index)")
+                #expect(Self.tickets(prefix).count == waiters.count - index - 1)
+                releasing = owners[index]
+            }
+            let log = try String(contentsOfFile: prefix.path + ".log", encoding: .utf8)
+            #expect(log.contains(#""queue""#), "\(log)")
+        }
+    }
+
+    /// A free slot goes to a waiter that asked earlier, also when a caller with --no-wait comes; a ticket whose waiter
+    /// ended is dropped, and a background ticket that the reservation holds back does not hold up a foreground check.
+    @Test func olderLiveTicketsGoFirstAndDeadOnesAreDropped() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let waiter = try Self.owner(), a = try Self.owner(), b = try Self.owner()
+            defer { Self.stop(waiter, a, b) }
+            try Self.ticket(prefix, number: 1, pid: waiter.processIdentifier, label: "PR 344 checks")
+            let refused = try Self.run(prefix, ["acquire", "PR 350", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1)
+            #expect(refused.status == 1 && refused.output.contains("asked earlier"), "\(refused.output)")
+            #expect(!FileManager.default.fileExists(atPath: prefix.path))
+            let status = try Self.run(prefix, ["status"], slots: 1)
+            #expect(status.output.contains("1. PR 344 checks 2026-12-25 01:00:00 JST (pid \(waiter.processIdentifier), foreground, 0 min)"),
+                    "\(status.output)")
+
+            // The waiter ended: its ticket is dropped and the slot is taken
+            Self.stop(waiter)
+            let ended = try Self.run(prefix, ["status"], slots: 1)
+            #expect(ended.output.contains("ended: dropped by the next caller"), "\(ended.output)")
+            let taken = try Self.run(prefix, ["acquire", "PR 350", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1)
+            #expect(taken.status == 0 && taken.output == prefix.path + "\n", "\(taken.output)")
+            #expect(Self.tickets(prefix).isEmpty)
+            _ = try Self.run(prefix, ["release", "--pid", "\(a.processIdentifier)"], slots: 1)
+
+            #if os(macOS)    // ps tells a stopped process; the containers of the Linux jobs may have no ps
+            // A stopped waiter (Ctrl-Z) is passed over but keeps its place; when it goes on, it goes first again
+            let stopped = try Self.owner()
+            defer { kill(stopped.processIdentifier, SIGCONT); Self.stop(stopped) }
+            try Self.ticket(prefix, number: 2, pid: stopped.processIdentifier, label: "stopped")
+            kill(stopped.processIdentifier, SIGSTOP)
+            let paused = try Self.run(prefix, ["status"], slots: 1)
+            #expect(paused.output.contains("stopped or unreadable: passed over"), "\(paused.output)")
+            let passed = try Self.run(prefix, ["acquire", "PR 350", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1)
+            #expect(passed.status == 0 && Self.tickets(prefix).count == 1, "\(passed.output)")
+            _ = try Self.run(prefix, ["release", "--pid", "\(a.processIdentifier)"], slots: 1)
+            kill(stopped.processIdentifier, SIGCONT)
+            let behind = try Self.run(prefix, ["acquire", "PR 350", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1)
+            #expect(behind.status == 1 && behind.output.contains("asked earlier"), "\(behind.output)")
+            try FileManager.default.removeItem(atPath: prefix.path + ".queue/" + Self.tickets(prefix)[0])
+            #endif
+
+            // A ticket whose PID now belongs to another process (its start time differs) is dropped
+            #if os(macOS)
+            let reused = try Self.owner()
+            defer { Self.stop(reused) }
+            try Self.ticket(prefix, number: 3, pid: reused.processIdentifier, label: "killed", limits: "1 1 1000000\nstarted Mon Jan 1 00:00:00 2001")
+            let afterReuse = try Self.run(prefix, ["acquire", "PR 350", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1)
+            #expect(afterReuse.status == 0 && Self.tickets(prefix).isEmpty, "\(afterReuse.output)")
+            _ = try Self.run(prefix, ["release", "--pid", "\(a.processIdentifier)"], slots: 1)
+            #endif
+
+            // A ticket whose PID now runs another command than the one in the ticket is dropped
+            let other = try Self.owner()    // sleep
+            defer { Self.stop(other) }
+            try Self.ticket(prefix, number: 4, pid: other.processIdentifier, label: "not a waiter",
+                            limits: "1 1 1000000\ncommand /usr/bin/python3 scripts/heavy-slot.py acquire x")
+            let afterOther = try Self.run(prefix, ["acquire", "PR 350", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1)
+            #expect(afterOther.status == 0 && Self.tickets(prefix).isEmpty, "\(afterOther.output)")
+            _ = try Self.run(prefix, ["release", "--pid", "\(a.processIdentifier)"], slots: 1)
+
+            // Of two slots, a background owner holds one; a background ticket ahead may not take the other
+            let part = try Self.owner()
+            defer { Self.stop(part) }
+            _ = try Self.run(prefix, ["acquire", "part 1", "--class", "background", "--no-wait",
+                                      "--pid", "\(a.processIdentifier)"], slots: 2)
+            try Self.ticket(prefix, number: 5, pid: part.processIdentifier, kind: "background", label: "part 2")
+            let pullRequest = try Self.run(prefix, ["acquire", "PR 351", "--no-wait", "--pid", "\(b.processIdentifier)"], slots: 2)
+            #expect(pullRequest.status == 0 && pullRequest.output == prefix.path + "2\n", "\(pullRequest.output)")
+        }
+    }
+
+    /// A waiter ahead takes nothing while its own load limit keeps it out, and goes first when the load allows it.
+    @Test func aWaiterAheadThatItsOwnLoadLimitKeepsOutTakesNothing() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let waiter = try Self.owner(), a = try Self.owner()
+            defer { Self.stop(waiter, a) }
+            try Self.ticket(prefix, number: 1, pid: waiter.processIdentifier, label: "low limit", limits: "1 1 10")
+            let busy = try Self.run(prefix, ["acquire", "PR 1", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1,
+                                    maxLoad: "60", environment: ["XCMUTATE_HEAVY_TEST_LOAD": "5"])
+            #expect(busy.status == 1 && busy.output.contains("asked earlier"), "\(busy.output)")
+            let taken = try Self.run(prefix, ["acquire", "PR 1", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1,
+                                     maxLoad: "60", environment: ["XCMUTATE_HEAVY_TEST_LOAD": "30"])
+            #expect(taken.status == 0 && taken.output == prefix.path + "\n", "\(taken.output)")
+            #expect(Self.tickets(prefix).count == 1)
+        }
+    }
+
+    /// A waiter ahead with fewer slots of its own keeps the first slot; a caller with more takes another one.
+    @Test func leavesTheSlotsOfAWaiterAheadWithFewerSlots() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let waiter = try Self.owner(), a = try Self.owner(), c = try Self.owner(), d = try Self.owner()
+            defer { Self.stop(waiter, a, c, d) }
+            for process in [c, d] {
+                _ = try Self.run(prefix, ["acquire", "x", "--no-wait", "--pid", "\(process.processIdentifier)"], slots: 2)
+            }
+            _ = try Self.run(prefix, ["release", "--pid", "\(c.processIdentifier)"], slots: 2)    // slot 2 taken, the rest free
+            try Self.ticket(prefix, number: 1, pid: waiter.processIdentifier, label: "one slot", limits: "1 1 1000000")
+            let taken = try Self.run(prefix, ["acquire", "PR 2", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 4)
+            #expect(taken.status == 0 && taken.output == prefix.path + "3\n", "\(taken.output)")
+            #expect(!FileManager.default.fileExists(atPath: prefix.path))
+        }
+    }
+
+    /// A waiter ahead with more slots leaves the first ones to a caller that may use only those.
+    @Test func aWaiterAheadWithMoreSlotsLeavesTheFirstOnes() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let waiter = try Self.owner(), a = try Self.owner(), b = try Self.owner()
+            defer { Self.stop(waiter, a, b) }
+            _ = try Self.run(prefix, ["acquire", "x", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 2)
+            try Self.ticket(prefix, number: 1, pid: waiter.processIdentifier, label: "four slots", limits: "4 1 1000000")
+            let taken = try Self.run(prefix, ["acquire", "PR 3", "--no-wait", "--pid", "\(b.processIdentifier)"], slots: 2)
+            #expect(taken.status == 0 && taken.output == prefix.path + "2\n", "\(taken.output)")
+        }
+    }
+
+    /// A waiter that is stopped (SIGTERM), or a --no-wait caller, leaves no ticket behind.
+    @Test func aWaiterThatStopsRemovesItsTicket() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let a = try Self.owner(), b = try Self.owner()
+            defer { Self.stop(a, b) }
+            _ = try Self.run(prefix, ["acquire", "a", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1)
+            _ = try Self.run(prefix, ["acquire", "b", "--no-wait", "--pid", "\(b.processIdentifier)"], slots: 1)
+            #expect(Self.tickets(prefix).isEmpty)
+            let waiter = try Self.start(prefix, ["acquire", "b", "--interval", "0.05", "--pid", "\(b.processIdentifier)"], slots: 1)
+            #expect(Self.eventually(within: 30) { Self.tickets(prefix).count == 1 })
+            #if os(macOS)    // in the Linux jobs of CI, children of the tests do not take SIGTERM (see `stop`)
+            waiter.terminate()
+            #expect(Self.ends(waiter, within: 30))
+            #expect(Self.tickets(prefix).isEmpty)
+            let log = try String(contentsOfFile: prefix.path + ".log", encoding: .utf8)
+            #expect(log.contains(#""event": "cancel""#), "\(log)")
+            #else
+            Self.stop(waiter)
+            for name in Self.tickets(prefix) {    // SIGKILL leaves the ticket for the next caller to drop
+                try FileManager.default.removeItem(atPath: prefix.path + ".queue/" + name)
+            }
+            #endif
+
+            // A waiter whose owner ended stops waiting, and its ticket goes with it
+            let shortLived = try Self.owner()
+            let orphan = try Self.start(prefix, ["acquire", "c", "--interval", "0.05", "--pid", "\(shortLived.processIdentifier)"], slots: 1)
+            #expect(Self.eventually(within: 30) { Self.tickets(prefix).count == 1 })
+            Self.stop(shortLived)
+            #expect(Self.ends(orphan, within: 30) && orphan.terminationStatus == 1)
+            #expect(Self.tickets(prefix).isEmpty)
+        }
+    }
+
     /// The log records each step with the time; the summary gives waits and holding times per class without labels,
     /// paths or PIDs, and says which holding times are unknown.
     @Test func logsRequestsAndSummarizesThemWithoutLabels() throws {
