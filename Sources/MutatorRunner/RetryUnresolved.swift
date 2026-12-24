@@ -108,7 +108,7 @@ public enum RetryUnresolved {
             case let .unsafePath(path):
                 "the report names the file \(path), which is not a path inside the root (absolute, or with a `..` component); a report of this tool names files relative to its root"
             case let .controlCharacters(file):
-                "the report names the file \(oneLine(file) ?? ""), whose path holds a line break or another control character; --retry-unresolved does not take such a path (name its mutants with --only)"
+                "the report names the file \(oneLine(file) ?? ""), whose path holds a line break, another control character or an invisible format character; --retry-unresolved does not take such a path"
             }
         }
     }
@@ -271,24 +271,154 @@ public enum RetryUnresolved {
     /// (which would break the lines of the reports and could start a workflow command on GitHub). The rest of a key
     /// may hold them (a declaration written over several lines, a name with a joiner): it is shown on one line.
     static func check(key: String, file: String) throws {
-        let keyFile = String(key[..<(key.range(of: "::")?.lowerBound ?? key.endIndex)])
-        for path in [file, keyFile] {
-            if !lacksControlCharacters(path) { throw ReadError.controlCharacters(path) }
-            if normalized(path).isEmpty || path.hasPrefix("/") || path.split(separator: "/", omittingEmptySubsequences: false).contains("..") {
-                throw ReadError.unsafePath(path)
+        for path in [file, Self.file(ofKey: key)] {
+            if let problem = pathProblem(path) { throw problem }
+        }
+    }
+
+    /// The file that a stable key names: the text before its first `::` (the whole key when it has none).
+    public static func file(ofKey key: String) -> String {
+        String(key[..<(key.range(of: "::")?.lowerBound ?? key.endIndex)])
+    }
+
+    /// `key` with its file written as the tool writes it (`normalized`): `./A.swift::…` and `A.swift::…` are one key.
+    public static func normalizedKey(_ key: String) -> String {
+        guard let separator = key.range(of: "::") else { return normalized(key) }
+        return normalized(String(key[..<separator.lowerBound])) + key[separator.lowerBound...]
+    }
+
+    /// Why `path`, the file of a key, cannot name a file under the root: it holds control characters, or it is empty,
+    /// absolute or has a `..` component. Nil when it is a relative path that stays under the root (symbolic links
+    /// aside, which `passesThroughLink` finds).
+    static func pathProblem(_ path: String) -> ReadError? {
+        if pathBreaksLines(path) { return .controlCharacters(path) }
+        if normalized(path).isEmpty || path.unicodeScalars.first == "/" || components(path).contains("..") {
+            return .unsafePath(path)
+        }
+        return nil
+    }
+
+    /// `--only`, `show` and `apply` (`command`): why a key is refused (exit code 64), with the checks of the keys of a
+    /// report: the message; nil when its file is a relative path under the root. A key comes from the command line,
+    /// but scripts and agents build it from reports and comments: it must not make the tool read or write outside
+    /// the root and the work copy.
+    public static func keyProblem(_ key: String, command: String) -> String? {
+        switch pathProblem(file(ofKey: key)) {
+        case let .unsafePath(path)?:
+            "\(command) \(shown(key: key)): the key names the file \(path), which is not a path inside the root (absolute, or with a `..` component); a stable key names its file relative to the root"
+        case let .controlCharacters(path)?:
+            "\(command) \(shown(key: key)): the key names the file \(oneLine(path) ?? ""), whose path holds a line break, another control character or an invisible format character; \(command) does not take such a path"
+        default:
+            nil
+        }
+    }
+
+    /// The files that the keys of `--only` or of `--retry-unresolved` name (normalized, see `normalized`), as the run
+    /// mutates them.
+    public struct KeyFiles: Equatable, Sendable {
+        /// The regular files of UTF-8 text under the root, without a symbolic link in the way: mutated.
+        public var mutated: Set<String> = []
+        /// Files that exist and are not mutated, with the reason: a symbolic link is in the way (`linkProblem`), or the
+        /// file is not a regular file (a pipe would block the run) or not UTF-8 text.
+        public var notMutated: [String: String] = [:]
+        /// Two or more names of one file (on a volume that ignores case): it would be instrumented twice into one
+        /// file, and the second would remove the switches of the first. Nil when there are none.
+        public var oneFile: [String]?
+    }
+
+    /// Sorts the files of keys (each already checked with `pathProblem`) by whether they are mutated. A name that is
+    /// not a file under the root (nothing, or a directory) is in neither list: its keys name no mutant.
+    public static func keyFiles(_ files: Set<String>, under root: URL) -> KeyFiles {
+        var result = KeyFiles()
+        let existing = Set(files.map(normalized)).filter { file in
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: root.appendingPathComponent(file).path, isDirectory: &isDirectory) && !isDirectory.boolValue
+        }
+        for file in existing {
+            if let problem = linkProblem(file, under: root) {
+                result.notMutated[file] = problem
+            } else if let problem = fileProblem(at: root.appendingPathComponent(file)) {
+                result.notMutated[file] = problem
+            } else {
+                result.mutated.insert(file)
             }
         }
+        // One entry of a directory: its directory (as `realpath` spells it) and the entry's name as the directory
+        // holds it. A link and the file it points to, and two hard links, are two entries, and the work copy gets two files
+        var listings: [String: [String]] = [:]
+        result.oneFile = Dictionary(grouping: result.mutated) { file -> String in
+            let url = root.appendingPathComponent(file)
+            let directory = CanonicalPath.of(url.deletingLastPathComponent())
+            if listings[directory] == nil { listings[directory] = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? [] }
+            return directory + "/" + entryName(url.lastPathComponent, in: URL(fileURLWithPath: directory), listing: listings[directory] ?? [])
+        }.values.filter { $0.count > 1 }.map { $0.sorted() }.min { $0[0] < $1[0] }
+        return result
+    }
+
+    /// The components of `path` between its `/` (empty ones too), split as the system splits a path: by the scalar
+    /// `/`, also where a combining mark or a joiner after it makes one `Character` of both.
+    static func components(_ path: String) -> [String] {
+        path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).map { String(String.UnicodeScalarView($0)) }
     }
 
     /// `file` without empty and `.` components: one file has one spelling in the targets of the run.
     static func normalized(_ file: String) -> String {
-        file.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
+        components(file).filter { !$0.isEmpty && $0 != "." }.joined(separator: "/")
+    }
+
+    /// The name under which `directory` holds the entry that `name` reaches: `name` when the directory has an entry
+    /// of exactly that name (scalar by scalar), otherwise the entry with the same inode (`lstat`) that the volume
+    /// took `name` for (it ignores case, or the composition of characters). Its own folding of case is not Swift's
+    /// (a final sigma), so the entry is found by its inode, and among hard links by the name that compares equal
+    /// ignoring case. `name` when nothing is found.
+    static func entryName(_ name: String, in directory: URL, listing: [String]) -> String {
+        if listing.contains(where: { $0.unicodeScalars.elementsEqual(name.unicodeScalars) }) { return name }
+        var info = stat()
+        guard lstat(directory.appendingPathComponent(name).path, &info) == 0 else { return name }
+        let same = listing.filter { entry in
+            var other = stat()
+            return lstat(directory.appendingPathComponent(entry).path, &other) == 0 && other.st_dev == info.st_dev && other.st_ino == info.st_ino
+        }
+        return same.count == 1 ? same[0] : same.first { $0.caseInsensitiveCompare(name) == .orderedSame } ?? name
+    }
+
+    /// Why the file of a key is not read and mutated because of a symbolic link; nil when no link is in the way. A
+    /// directory of its path that is a link is (the instrumented form, written by renaming a new file into the
+    /// directory, would go where the link points, possibly into the user's tree), and so is a file that is a link
+    /// to a place outside the root that the project does not hold (git does not list it): a key names it, and it
+    /// would be read from there. A file that is a link to a file under the root, or one that the project holds, is
+    /// mutated, as the run of all files does it (whose reports have its keys): the work copy's link is replaced by
+    /// the instrumented file, and nothing is written where it points.
+    public static func linkProblem(_ file: String, under root: URL) -> String? {
+        let parts = components(file).filter { !$0.isEmpty && $0 != "." }
+        var url = root
+        for (index, component) in parts.enumerated() {
+            url.appendPathComponent(component)
+            var info = stat()
+            guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFLNK else { continue }
+            if index < parts.count - 1 { return "its path goes through a symbolic link to a directory" }
+            let target = CanonicalPath.of(url.resolvingSymlinksInPath())
+            if !target.hasPrefix(CanonicalPath.of(root) + "/"), !inWorkCopy(parts.joined(separator: "/"), root: root) {
+                return "it is a symbolic link to a file outside the root that the project does not hold"
+            }
+        }
+        return nil
+    }
+
+    /// Whether the run of all files would take `file` into its work copy: git lists it among the tracked files and
+    /// the untracked ones that are not ignored (as `WorkCopy.listFiles`), or, outside a repository, the files are
+    /// listed one by one.
+    static func inWorkCopy(_ file: String, root: URL) -> Bool {
+        if let result = try? Subprocess.capture(["git", "-C", root.path, "ls-files", "-z", "-co", "--exclude-standard", "--", ":(literal)" + file]), result.status == 0 {
+            return result.output.split(separator: "\0").contains { String($0) == file }
+        }
+        return (try? WorkCopy.listFiles(root: root))?.contains(file) == true
     }
 
     /// Whether a component of `file` (relative to `root`) is a symbolic link, by `lstat` of each one.
     public static func passesThroughLink(_ file: String, under root: URL) -> Bool {
         var url = root
-        for component in file.split(separator: "/") where component != "." {
+        for component in components(file) where !component.isEmpty && component != "." {
             url.appendPathComponent(String(component))
             var info = stat()
             if lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFLNK { return true }
@@ -296,17 +426,30 @@ public enum RetryUnresolved {
         return false
     }
 
-    static func lacksControlCharacters(_ text: String) -> Bool {
-        !text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) }
+    /// Whether a path holds a character that breaks a line or that is not seen: a control character (Cc), a line or
+    /// paragraph separator, or a format character (Cf: marks and overrides of direction, zero widths, tags) other
+    /// than a joiner, a non-joiner and a soft hyphen, which are parts of names.
+    static func pathBreaksLines(_ path: String) -> Bool {
+        path.unicodeScalars.contains(where: breaksLines)
+    }
+
+    /// One scalar of `pathBreaksLines`.
+    static func breaksLines(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .control, .lineSeparator, .paragraphSeparator: true
+        // Invisible: marks of direction, zero widths, tags; a joiner, a non-joiner and a soft hyphen are parts of names
+        case .format: ![0x00AD, 0x200C, 0x200D].contains(scalar.value)
+        default: CharacterSet.newlines.contains(scalar)
+        }
     }
 
     /// A key as text on one line (the text and Markdown reports, the warnings).
     public static func shown(key: String) -> String { oneLine(key) ?? key }
 
-    /// `text` without control characters, on one line, whole (a key is copied from where it is shown): for the
-    /// strings of a report from elsewhere.
+    /// `text` with a space for each character of `breaksLines` (a joiner of a name stays), on one line, whole (a key
+    /// is copied from where it is shown): for the strings of a report from elsewhere.
     static func oneLine(_ text: String?) -> String? {
-        text.map { String($0.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) ? " " : Character($0) }) }
+        text.map { String(String.UnicodeScalarView($0.unicodeScalars.map { breaksLines($0) ? " " : $0 })) }
     }
 
     /// `text` as one line of at most 300 characters without control characters or the characters that Markdown or
@@ -314,7 +457,7 @@ public enum RetryUnresolved {
     static func plainLine(_ text: String) -> String {
         let special = Set("<>`*_#[]|@\\!~&")
         let cleaned = String(text.unicodeScalars.map { scalar -> Character in
-            CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar) ? " " : Character(scalar)
+            breaksLines(scalar) || CharacterSet.controlCharacters.contains(scalar) ? " " : Character(scalar)
         }.filter { !special.contains($0) })
         return cleaned.count > 300 ? String(cleaned.prefix(300)) + "…" : cleaned
     }
