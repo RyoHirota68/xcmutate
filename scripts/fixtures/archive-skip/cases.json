@@ -1,0 +1,907 @@
+{
+ "repo": "o/r",
+ "responses": {
+  "git diff dddddddddddddddddddddddddddddddddddddddd...3333333333333333333333333333333333333333": {
+   "merge_base": "dddddddddddddddddddddddddddddddddddddddd",
+   "paths": [
+    "Package.resolved",
+    "docs/usage.md"
+   ]
+  },
+  "git diff eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee...1111111111111111111111111111111111111111": {
+   "merge_base": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "paths": [
+    "Tests/MutatorCoreTests/AThing.swift",
+    "changelog.d/1.md"
+   ]
+  },
+  "git diff eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee...4444444444444444444444444444444444444444": {
+   "merge_base": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "paths": [
+    "docs/usage.md"
+   ]
+  },
+  "git diff eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee...9999999999999999999999999999999999999999": {
+   "merge_base": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "paths": [
+    "Tests/MutatorCoreTests/AThing.swift"
+   ]
+  },
+  "repos/o/r/actions/runs/10/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-01T10:11:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:05:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/101",
+     "id": 101,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:06:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:12:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:05:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/102",
+     "id": 102,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:06:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:18:00Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-01T10:05:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/103",
+     "id": 103,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:08:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:14:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:05:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/104",
+     "id": 104,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:06:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:35:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:25:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/105",
+     "id": 105,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 2,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:26:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:27:00Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-01T10:25:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/106",
+     "id": 106,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 2,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:26:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:45:30Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-01T10:00:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/107",
+     "id": 107,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 3,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:01:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:42:00Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-01T10:40:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/112",
+     "id": 112,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 3,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:41:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:45:30Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-01T10:00:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/113",
+     "id": 113,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 3,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:01:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:42:00Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-01T10:40:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/108",
+     "id": 108,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 3,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": null,
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:59:00Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-01T10:44:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/110",
+     "id": 110,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 4,
+     "run_id": 0,
+     "runner_name": null,
+     "started_at": "2026-12-01T10:44:00Z",
+     "status": "completed",
+     "steps": []
+    },
+    {
+     "completed_at": "2026-12-01T10:46:00Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-01T10:44:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/111",
+     "id": 111,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 4,
+     "run_id": 0,
+     "runner_name": null,
+     "started_at": "2026-12-01T10:44:00Z",
+     "status": "completed",
+     "steps": []
+    },
+    {
+     "completed_at": null,
+     "conclusion": null,
+     "created_at": "2026-12-01T10:44:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/109",
+     "id": 109,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 4,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:45:00Z",
+     "status": "in_progress",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 13
+  },
+  "repos/o/r/actions/runs/12/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-01T10:08:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:02:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/121",
+     "id": 121,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:03:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:08:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:02:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/122",
+     "id": 122,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:03:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:48:00Z",
+     "conclusion": "timed_out",
+     "created_at": "2026-12-01T10:02:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/123",
+     "id": 123,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:03:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:48:00Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-01T10:02:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/124",
+     "id": 124,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:03:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/o/r/actions/runs/20/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-01T10:05:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:00:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/201",
+     "id": 201,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:01:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-01T10:04:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:00:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/202",
+     "id": 202,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:01:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 2
+  },
+  "repos/o/r/actions/runs/21/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-01T10:40:00Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-01T10:35:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/211",
+     "id": 211,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:36:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 1
+  },
+  "repos/o/r/actions/runs/30/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-01T10:05:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:00:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/301",
+     "id": 301,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:01:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 1
+  },
+  "repos/o/r/actions/workflows/ci.yml/runs?event=pull_request&branch=gone&per_page=100&page=1": {
+   "total_count": 1,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:05:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": null
+     },
+     "head_sha": "4444444444444444444444444444444444444444",
+     "html_url": "https://github.com/o/r/actions/runs/40",
+     "id": 40,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/o/r/actions/workflows/ci.yml/runs?event=pull_request&branch=lockfile&per_page=100&page=1": {
+   "total_count": 1,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:00:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "3333333333333333333333333333333333333333",
+     "html_url": "https://github.com/o/r/actions/runs/30",
+     "id": 30,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/o/r/actions/workflows/ci.yml/runs?event=pull_request&branch=no-diff&per_page=100&page=1": {
+   "total_count": 1,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:00:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "2222222222222222222222222222222222222222",
+     "html_url": "https://github.com/o/r/actions/runs/20",
+     "id": 20,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/o/r/actions/workflows/ci.yml/runs?event=pull_request&branch=tests-only&per_page=100&page=1": {
+   "total_count": 11,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-11-30T10:00:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "ffffffffffffffffffffffffffffffffffffffff",
+     "html_url": "https://github.com/o/r/actions/runs/11",
+     "id": 11,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:02:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "9999999999999999999999999999999999999999",
+     "html_url": "https://github.com/o/r/actions/runs/12",
+     "id": 12,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:05:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "1111111111111111111111111111111111111111",
+     "html_url": "https://github.com/o/r/actions/runs/10",
+     "id": 10,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 2,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:03:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "fork/r"
+     },
+     "head_sha": "8888888888888888888888888888888888888888",
+     "html_url": "https://github.com/o/r/actions/runs/13",
+     "id": 13,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:04:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "7777777777777777777777777777777777777777",
+     "html_url": "https://github.com/o/r/actions/runs/14",
+     "id": 14,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [
+      {
+       "number": 7
+      }
+     ],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-11-30T10:00:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "1111111111111111111111111111111111111111",
+     "html_url": "https://github.com/o/r/actions/runs/15",
+     "id": 15,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:06:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "fork/r"
+     },
+     "head_sha": "1111111111111111111111111111111111111111",
+     "html_url": "https://github.com/o/r/actions/runs/16",
+     "id": 16,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:25:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "6666666666666666666666666666666666666666",
+     "html_url": "https://github.com/o/r/actions/runs/17",
+     "id": 17,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:26:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "1111111111111111111111111111111111111111",
+     "html_url": "https://github.com/o/r/actions/runs/18",
+     "id": 18,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [
+      {
+       "number": 1
+      },
+      {
+       "number": 8
+      }
+     ],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:27:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "1111111111111111111111111111111111111111",
+     "html_url": "https://github.com/o/r/actions/runs/19",
+     "id": 19,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [
+      {
+       "number": 1
+      }
+     ],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:35:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "5555555555555555555555555555555555555555",
+     "html_url": "https://github.com/o/r/actions/runs/21",
+     "id": 21,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/o/r/branches/main/protection/required_status_checks": {
+   "contexts": [
+    "linux (swift 6.3)",
+    "linux (swift 6.4)"
+   ]
+  },
+  "repos/o/r/check-runs/106/annotations": [
+   {
+    "message": "The operation was canceled."
+   }
+  ],
+  "repos/o/r/check-runs/110/annotations": [
+   {
+    "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+   }
+  ],
+  "repos/o/r/check-runs/111/annotations": [
+   {
+    "message": "Process completed with exit code 1."
+   }
+  ],
+  "repos/o/r/check-runs/112/annotations": [],
+  "repos/o/r/check-runs/113/annotations": [
+   {
+    "message": "The operation was canceled."
+   }
+  ],
+  "repos/o/r/check-runs/124/annotations": [
+   {
+    "message": "The job has exceeded the maximum execution time of 45m0s"
+   }
+  ],
+  "repos/o/r/pulls/1": {
+   "base": {
+    "ref": "main",
+    "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+   },
+   "closed_at": "2026-12-01T10:50:00Z",
+   "created_at": "2026-12-01T10:00:00Z",
+   "head": {
+    "ref": "tests-only",
+    "repo": {
+     "full_name": "o/r"
+    },
+    "sha": "1111111111111111111111111111111111111111"
+   },
+   "html_url": "https://github.com/o/r/pull/1",
+   "merge_commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "merged_at": "2026-12-01T10:50:00Z",
+   "number": 1,
+   "title": "PR 1"
+  },
+  "repos/o/r/pulls/1/commits?per_page=100&page=1": [
+   {
+    "sha": "1111111111111111111111111111111111111111"
+   }
+  ],
+  "repos/o/r/pulls/2": {
+   "base": {
+    "ref": "main",
+    "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+   },
+   "closed_at": "2026-12-01T10:55:00Z",
+   "created_at": "2026-12-01T10:00:00Z",
+   "head": {
+    "ref": "no-diff",
+    "repo": {
+     "full_name": "o/r"
+    },
+    "sha": "2222222222222222222222222222222222222222"
+   },
+   "html_url": "https://github.com/o/r/pull/2",
+   "merge_commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "merged_at": "2026-12-01T10:55:00Z",
+   "number": 2,
+   "title": "PR 2"
+  },
+  "repos/o/r/pulls/2/commits?per_page=100&page=1": [
+   {
+    "sha": "2222222222222222222222222222222222222222"
+   }
+  ],
+  "repos/o/r/pulls/3": {
+   "base": {
+    "ref": "main",
+    "sha": "dddddddddddddddddddddddddddddddddddddddd"
+   },
+   "closed_at": null,
+   "created_at": "2026-12-01T10:00:00Z",
+   "head": {
+    "ref": "lockfile",
+    "repo": {
+     "full_name": "o/r"
+    },
+    "sha": "3333333333333333333333333333333333333333"
+   },
+   "html_url": "https://github.com/o/r/pull/3",
+   "merge_commit_sha": null,
+   "merged_at": null,
+   "number": 3,
+   "title": "PR 3"
+  },
+  "repos/o/r/pulls/3/commits?per_page=100&page=1": [
+   {
+    "sha": "3333333333333333333333333333333333333333"
+   }
+  ],
+  "repos/o/r/pulls/4": {
+   "base": {
+    "ref": "main",
+    "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+   },
+   "closed_at": "2026-12-01T10:50:00Z",
+   "created_at": "2026-12-01T10:00:00Z",
+   "head": {
+    "ref": "gone",
+    "repo": null,
+    "sha": "4444444444444444444444444444444444444444"
+   },
+   "html_url": "https://github.com/o/r/pull/4",
+   "merge_commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "merged_at": "2026-12-01T10:50:00Z",
+   "number": 4,
+   "title": "PR 4"
+  },
+  "repos/o/r/pulls/4/commits?per_page=100&page=1": [
+   {
+    "sha": "4444444444444444444444444444444444444444"
+   }
+  ],
+  "repos/o/r/pulls?state=all&head=o%3Alockfile&per_page=100&page=1": [
+   {
+    "closed_at": null,
+    "created_at": "2026-12-01T10:00:00Z",
+    "number": 3
+   }
+  ],
+  "repos/o/r/pulls?state=all&head=o%3Ano-diff&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-01T10:55:00Z",
+    "created_at": "2026-12-01T10:00:00Z",
+    "number": 2
+   }
+  ],
+  "repos/o/r/pulls?state=all&head=o%3Atests-only&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-01T10:50:00Z",
+    "created_at": "2026-12-01T10:00:00Z",
+    "number": 1
+   },
+   {
+    "closed_at": "2026-12-01T10:30:00Z",
+    "created_at": "2026-12-01T10:20:00Z",
+    "number": 8
+   }
+  ],
+  "repos/o/r/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1": [
+   {
+    "merged_at": null,
+    "number": 9,
+    "updated_at": "2026-12-01T10:58:00Z"
+   },
+   {
+    "merged_at": "2026-12-01T10:55:00Z",
+    "number": 2,
+    "updated_at": "2026-12-01T10:55:00Z"
+   },
+   {
+    "merged_at": "2026-12-01T10:50:00Z",
+    "number": 1,
+    "updated_at": "2026-12-01T10:50:00Z"
+   }
+  ]
+ }
+}

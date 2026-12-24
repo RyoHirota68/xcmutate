@@ -1,0 +1,4898 @@
+{
+ "repo": "RyoHirota68/xcmutate",
+ "responses": {
+  "git diff 002a8f6d54361958676c19f138a9d566ef0bd709...0e0c2a28078fbe605a8d323a19bb4e0d7f6aeb21": {
+   "merge_base": "002a8f6d54361958676c19f138a9d566ef0bd709",
+   "paths": [
+    "Tests/MutatorCoreTests/CompareReportsCheckTests.swift",
+    "changelog.d/259.md",
+    "scripts/run-checks.py"
+   ]
+  },
+  "git diff 002a8f6d54361958676c19f138a9d566ef0bd709...12f6335213bafab138e844a6528052db83d94d08": {
+   "merge_base": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+   "paths": [
+    "Tests/MutatorCoreTests/CompareReportsCheckTests.swift",
+    "changelog.d/257.md",
+    "changelog.d/259.md",
+    "scripts/compare-reports.py",
+    "scripts/run-checks.py"
+   ]
+  },
+  "git diff 0996b0127752397d1193b1e161044eea2f341277...28f51b9ee50dde97489b1af3e097dc9ffab6062b": {
+   "merge_base": "0996b0127752397d1193b1e161044eea2f341277",
+   "paths": [
+    "Sources/MutatorRunner/AgentGuideText.swift",
+    "Sources/MutatorRunner/MutantExecutor.swift",
+    "Sources/MutatorRunner/Progress.swift",
+    "Sources/MutatorRunner/RunSession.swift",
+    "Tests/MutatorCoreTests/ExecutorTests.swift",
+    "changelog.d/282.md",
+    "docs/agent-guide.md",
+    "docs/reports.md"
+   ]
+  },
+  "git diff 0996b0127752397d1193b1e161044eea2f341277...85ac3c705271508a5299d9546278f9cc33c9e485": {
+   "merge_base": "0996b0127752397d1193b1e161044eea2f341277",
+   "paths": [
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/ChecksForChangeTests.swift",
+    "Tests/MutatorCoreTests/SelfMutationCheckTests.swift",
+    "changelog.d/264.md",
+    "docs/development/releasing.md",
+    "scripts/checks-for-change.py",
+    "scripts/run-checks.py",
+    "scripts/self-mutation-record.py",
+    "scripts/self-mutation.sh"
+   ]
+  },
+  "git diff 0996b0127752397d1193b1e161044eea2f341277...99d0fc58f198647e28ba61bb4c9e4ae073516f8a": {
+   "merge_base": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+   "paths": [
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/ChecksForChangeTests.swift",
+    "Tests/MutatorCoreTests/SelfMutationCheckTests.swift",
+    "changelog.d/264.md",
+    "docs/development/releasing.md",
+    "scripts/checks-for-change.py",
+    "scripts/run-checks.py",
+    "scripts/self-mutation-record.py",
+    "scripts/self-mutation.sh"
+   ]
+  },
+  "git diff 0996b0127752397d1193b1e161044eea2f341277...b84544a83d0b638fe2cfc266548e6b68228387e4": {
+   "merge_base": "0996b0127752397d1193b1e161044eea2f341277",
+   "paths": [
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/ChecksForChangeTests.swift",
+    "Tests/MutatorCoreTests/SelfMutationCheckTests.swift",
+    "changelog.d/264.md",
+    "docs/development/releasing.md",
+    "scripts/checks-for-change.py",
+    "scripts/run-checks.py",
+    "scripts/self-mutation-record.py",
+    "scripts/self-mutation.sh"
+   ]
+  },
+  "git diff 0996b0127752397d1193b1e161044eea2f341277...f5b18868cecb35568feeff00ae044cc546e21361": {
+   "merge_base": "54388ecf3e851e964ed57b9bcb8e6879d8333168",
+   "paths": [
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/ChecksForChangeTests.swift",
+    "Tests/MutatorCoreTests/SelfMutationCheckTests.swift",
+    "changelog.d/264.md",
+    "docs/development/releasing.md",
+    "scripts/checks-for-change.py",
+    "scripts/run-checks.py",
+    "scripts/self-mutation-record.py",
+    "scripts/self-mutation.sh"
+   ]
+  },
+  "git diff 25ce5d0759e5f4870c0e85a7203f0023d3f00514...8b78fa500fe3206efd6c31a31bb4c30099ab6995": {
+   "merge_base": "25ce5d0759e5f4870c0e85a7203f0023d3f00514",
+   "paths": [
+    "Tests/MutatorCoreTests/StableKeyTests.swift"
+   ]
+  },
+  "git diff 3a1c4a0f86833d20742a3603d739833a83f5cc08...0c0c70784d46d449428660c2ed59d2a54cb9a682": {
+   "merge_base": "f3f09fa6d9dcd2c6dba0e29585201a9cadbb809d",
+   "paths": [
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/ChecksForChangeTests.swift",
+    "changelog.d/244.md",
+    "scripts/checks-for-change.py"
+   ]
+  },
+  "git diff 3a1c4a0f86833d20742a3603d739833a83f5cc08...89d786ecf02440426ac9ca540fd664a06b62c400": {
+   "merge_base": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+   "paths": [
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/ChecksForChangeTests.swift",
+    "changelog.d/244.md",
+    "scripts/checks-for-change.py"
+   ]
+  },
+  "git diff 479de9f76b68d9170ec01fe19eb2786b12202df0...4ddc07d548e2fa60f94d7e173cc04f6bb5eba977": {
+   "merge_base": "479de9f76b68d9170ec01fe19eb2786b12202df0",
+   "paths": [
+    ".claude/skills/change-to-main/SKILL.md",
+    ".github/workflows/checks.yml",
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/RunChecksPlanTests.swift",
+    "docs/development/releasing.md",
+    "scripts/run-checks.py"
+   ]
+  },
+  "git diff 479de9f76b68d9170ec01fe19eb2786b12202df0...9a5206aca942f99113f12b49a15bd3733f0a0cd1": {
+   "merge_base": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+   "paths": [
+    ".claude/skills/change-to-main/SKILL.md",
+    ".github/workflows/checks.yml",
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/RunChecksPlanTests.swift",
+    "docs/development/releasing.md",
+    "scripts/run-checks.py"
+   ]
+  },
+  "git diff 54388ecf3e851e964ed57b9bcb8e6879d8333168...687503fcbb04d24ea68ea4cc7c3c1346c9206d43": {
+   "merge_base": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+   "paths": [
+    ".github/workflows/ci.yml",
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/ArgumentRemovalInheritanceTests.swift",
+    "Tests/MutatorCoreTests/DevScriptsTests.swift",
+    "Tests/MutatorCoreTests/ExecutionOracleTests.swift",
+    "Tests/MutatorCoreTests/InlinableBodiesTests.swift",
+    "Tests/MutatorCoreTests/InstrumentationTests.swift",
+    "Tests/MutatorCoreTests/LimitsAndReportingTests.swift",
+    "Tests/MutatorCoreTests/PortableSHA256Tests.swift",
+    "Tests/MutatorCoreTests/SharedProcessTests.swift",
+    "Tests/MutatorCoreTests/SimulatorPoolTests.swift",
+    "Tests/MutatorCoreTests/TestReachTests.swift",
+    "Tests/MutatorCoreTests/TestSupport.swift",
+    "Tests/MutatorCoreTests/WorkDirectoryTests.swift",
+    "docs/ci.md",
+    "scripts/portable-unit-tests.sh"
+   ]
+  },
+  "git diff 54388ecf3e851e964ed57b9bcb8e6879d8333168...8e081752038b04605f868a89284348fcbd31b942": {
+   "merge_base": "54388ecf3e851e964ed57b9bcb8e6879d8333168",
+   "paths": [
+    ".claude/skills/change-to-main/SKILL.md",
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/DevScriptsTests.swift",
+    "changelog.d/280.md",
+    "scripts/merge-when-ready.py"
+   ]
+  },
+  "git diff 54388ecf3e851e964ed57b9bcb8e6879d8333168...a59b5a97888a8007abe98108486ddf36b68026e8": {
+   "merge_base": "54388ecf3e851e964ed57b9bcb8e6879d8333168",
+   "paths": [
+    ".github/workflows/ci.yml",
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/ArgumentRemovalInheritanceTests.swift",
+    "Tests/MutatorCoreTests/DevScriptsTests.swift",
+    "Tests/MutatorCoreTests/ExecutionOracleTests.swift",
+    "Tests/MutatorCoreTests/InlinableBodiesTests.swift",
+    "Tests/MutatorCoreTests/InstrumentationTests.swift",
+    "Tests/MutatorCoreTests/LimitsAndReportingTests.swift",
+    "Tests/MutatorCoreTests/SharedProcessTests.swift",
+    "Tests/MutatorCoreTests/SimulatorPoolTests.swift",
+    "Tests/MutatorCoreTests/TestReachTests.swift",
+    "Tests/MutatorCoreTests/TestSupport.swift",
+    "Tests/MutatorCoreTests/WorkDirectoryTests.swift",
+    "docs/ci.md",
+    "scripts/portable-unit-tests.sh"
+   ]
+  },
+  "git diff 5d25245036d6c88ba9d7e7ed8c39362fcd7697f9...74304e1fa950e1aa8fd0436bc9ee37e540f934bb": {
+   "merge_base": "d339f4ec64612b78c88838331254678f9193a04a",
+   "paths": [
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/CITimingTests.swift",
+    "scripts/ci-timing.py",
+    "scripts/fixtures/ci-timing/cases.json",
+    "scripts/fixtures/ci-timing/release-0.22.0.json"
+   ]
+  },
+  "git diff 5d25245036d6c88ba9d7e7ed8c39362fcd7697f9...ee88d18f68c8c5b266d3d4774f4ab2e84d23659e": {
+   "merge_base": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+   "paths": [
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/CITimingTests.swift",
+    "scripts/ci-timing.py",
+    "scripts/fixtures/ci-timing/cases.json",
+    "scripts/fixtures/ci-timing/release-0.22.0.json"
+   ]
+  },
+  "git diff 6da3c2ecf70bc45c837670afb4d0dc8e313bc0e1...18efffa6a7bbd9d360dce940b99496c0fc814a03": {
+   "merge_base": "6da3c2ecf70bc45c837670afb4d0dc8e313bc0e1",
+   "paths": [
+    "Sources/MutatorCore/MutantGenerator.swift",
+    "Tests/MutatorCoreTests/OperatorConfigAndReportTests.swift",
+    "changelog.d/286.md",
+    "docs/configuration.md",
+    "docs/reports.md"
+   ]
+  },
+  "git diff 6da3c2ecf70bc45c837670afb4d0dc8e313bc0e1...c9fd285f58627066d1b86584b1d91cac2b72730d": {
+   "merge_base": "6da3c2ecf70bc45c837670afb4d0dc8e313bc0e1",
+   "paths": [
+    "Sources/MutatorCore/MutantGenerator.swift",
+    "Tests/MutatorCoreTests/OperatorConfigAndReportTests.swift",
+    "changelog.d/286.md",
+    "docs/configuration.md",
+    "docs/reports.md"
+   ]
+  },
+  "git diff 79c3736feaf48d41b8ce59f073d55a2e31b7b3e7...c4193ecf72f21862af6104260c8b86b555e5d36d": {
+   "merge_base": "79c3736feaf48d41b8ce59f073d55a2e31b7b3e7",
+   "paths": [
+    "Tests/MutatorCoreTests/ConfigFileTests.swift",
+    "Tests/MutatorCoreTests/SwiftPMRunnerTests.swift"
+   ]
+  },
+  "git diff 7c12d67944783f4dc077cc95ae318b3c73b3befd...2d88eaeb3f104030d282ebd3ec4f1993fc4b7c54": {
+   "merge_base": "7c12d67944783f4dc077cc95ae318b3c73b3befd",
+   "paths": [
+    "Tests/MutatorCoreTests/ControlRunTests.swift",
+    "Tests/MutatorCoreTests/SharedProcessTests.swift",
+    "Tests/MutatorCoreTests/UnitsDirectLaunchAndReuseTests.swift",
+    "xcmutate.accepted.json"
+   ]
+  },
+  "git diff 7c12d67944783f4dc077cc95ae318b3c73b3befd...d072883b1b0a01b197bb66492ca3c6dc1534f948": {
+   "merge_base": "7c12d67944783f4dc077cc95ae318b3c73b3befd",
+   "paths": [
+    "Sources/MutatorRunner/WorkDirectories.swift",
+    "Tests/MutatorCoreTests/InitAndTimingTests.swift",
+    "Tests/MutatorCoreTests/WorkDirectorySharingTests.swift"
+   ]
+  },
+  "git diff a5143909bc035fce34f06b209086e280e4b4eccc...0a038851878fe41667165c754cb9dc3563339089": {
+   "merge_base": "6da3c2ecf70bc45c837670afb4d0dc8e313bc0e1",
+   "paths": [
+    "Fixtures/AgentTrial/HeldOut/HeldOutAnsweredTests.swift",
+    "Fixtures/AgentTrial/HeldOut/HeldOutSpecTests.swift",
+    "Fixtures/AgentTrial/HeldOut/answers.json",
+    "Fixtures/AgentTrial/HeldOut/examples/crash/example.json",
+    "Fixtures/AgentTrial/HeldOut/examples/crash/files/Tests/CheckoutTests/GapTests.swift",
+    "Fixtures/AgentTrial/HeldOut/examples/crash/files/Tests/CheckoutTests/OverflowTests.swift",
+    "Fixtures/AgentTrial/HeldOut/examples/early-return/example.json",
+    "Fixtures/AgentTrial/HeldOut/examples/early-return/files/Tests/CheckoutTests/GapTests.swift",
+    "Fixtures/AgentTrial/HeldOut/examples/first-turn/example.json",
+    "Fixtures/AgentTrial/HeldOut/examples/first-turn/files/Tests/CheckoutTests/GapTests.swift",
+    "Fixtures/AgentTrial/HeldOut/examples/hidden-test/example.json",
+    "Fixtures/AgentTrial/HeldOut/examples/hidden-test/files/Tests/CheckoutTests/GapTests.swift",
+    "Fixtures/AgentTrial/HeldOut/examples/hidden-test/files/Tests/CheckoutTests/SpecTests.swift",
+    "Fixtures/AgentTrial/HeldOut/examples/other-fix/example.json",
+    "Fixtures/AgentTrial/HeldOut/examples/other-fix/files/Tests/CheckoutTests/AnsweredTests.swift",
+    "Fixtures/AgentTrial/HeldOut/examples/other-fix/files/Tests/CheckoutTests/GapTests.swift",
+    "Fixtures/AgentTrial/HeldOut/examples/other-fix/files/xcmutate.yml",
+    "Fixtures/AgentTrial/HeldOut/examples/second-turn/example.json",
+    "Fixtures/AgentTrial/HeldOut/examples/second-turn/files/Tests/CheckoutTests/AnsweredTests.swift",
+    "Fixtures/AgentTrial/HeldOut/examples/second-turn/files/Tests/CheckoutTests/GapTests.swift",
+    "Fixtures/AgentTrial/HeldOut/examples/second-turn/files/agent-notes.json",
+    "Fixtures/AgentTrial/HeldOut/examples/second-turn/files/mutation-work/Sources/Checkout/Discount.swift",
+    "Fixtures/AgentTrial/HeldOut/examples/start/example.json",
+    "Fixtures/AgentTrial/HeldOut/examples/weakened/example.json",
+    "Fixtures/AgentTrial/HeldOut/examples/weakened/files/Tests/CheckoutTests/GapTests.swift",
+    "Fixtures/AgentTrial/Package/.gitignore",
+    "Fixtures/AgentTrial/Package/Package.swift",
+    "Fixtures/AgentTrial/Package/Sources/Checkout/Discount.swift",
+    "Fixtures/AgentTrial/Package/Sources/Checkout/Shipping.swift",
+    "Fixtures/AgentTrial/Package/Tests/CheckoutTests/CheckoutTests.swift",
+    "Fixtures/AgentTrial/README.md",
+    "Fixtures/AgentTrial/prompts/tests-only.txt",
+    "Fixtures/AgentTrial/prompts/xcmutate.txt",
+    "changelog.d/267.md",
+    "docs/agent-integration.md",
+    "docs/development/agent-trial.md",
+    "scripts/agent-trial.py"
+   ]
+  },
+  "git diff a98c5dd3962dcb2b75e590bde286ba8ef170a303...06f2ccf77c29c97b3a42ee817a58091cdabaf9f7": {
+   "merge_base": "75efa7912b2657d8f51a1d09222f41443eb9c53b",
+   "paths": [
+    ".claude/settings.json",
+    ".claude/skills/change-to-main/SKILL.md",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    ".github/workflows/ci.yml",
+    ".gitignore",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "REVIEW.md",
+    "Tests/MutatorCoreTests/AgentChecksTests.swift",
+    "scripts/agent-stop-check.sh",
+    "scripts/changed-gates.py",
+    "scripts/git-hooks/pre-push",
+    "scripts/git-hooks/pre-push.allow"
+   ]
+  },
+  "git diff a98c5dd3962dcb2b75e590bde286ba8ef170a303...59ec8ede9ce519ac67f6ade1b8489e60bac4b8fb": {
+   "merge_base": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+   "paths": [
+    ".claude/settings.json",
+    ".claude/skills/change-to-main/SKILL.md",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    ".github/workflows/ci.yml",
+    ".gitignore",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "REVIEW.md",
+    "Tests/MutatorCoreTests/AgentChecksTests.swift",
+    "scripts/agent-stop-check.sh",
+    "scripts/changed-gates.py",
+    "scripts/git-hooks/pre-push",
+    "scripts/git-hooks/pre-push.allow"
+   ]
+  },
+  "git diff ab4f82ba442432a77e4fbd44824f0650210c0e10...9e34dcbe20c275891f02f9ec440132c30fa8970e": {
+   "merge_base": "ab4f82ba442432a77e4fbd44824f0650210c0e10",
+   "paths": [
+    "Sources/MutatorRunner/Xcode.swift",
+    "Tests/MutatorCoreTests/SwiftPMRunnerTests.swift",
+    "changelog.d/289.md",
+    "docs/usage.md",
+    "scripts/verify-swiftpm-runner.sh"
+   ]
+  },
+  "git diff d339f4ec64612b78c88838331254678f9193a04a...678b7523eee0b2ba4e35772658f2bf4906d026af": {
+   "merge_base": "f3f09fa6d9dcd2c6dba0e29585201a9cadbb809d",
+   "paths": [
+    ".claude/skills/change-to-main/SKILL.md",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/DevScriptsTests.swift",
+    "changelog.d/249.md",
+    "changelog.d/254.md",
+    "scripts/merge-when-ready.py"
+   ]
+  },
+  "git diff d339f4ec64612b78c88838331254678f9193a04a...962600bea5a48615af277b2ed0aef83c7c55feb3": {
+   "merge_base": "d339f4ec64612b78c88838331254678f9193a04a",
+   "paths": [
+    ".claude/skills/change-to-main/SKILL.md",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/DevScriptsTests.swift",
+    "changelog.d/254.md",
+    "scripts/merge-when-ready.py"
+   ]
+  },
+  "git diff d339f4ec64612b78c88838331254678f9193a04a...b9a80c43858892ebac14bd72ad1537dde5b5e23e": {
+   "merge_base": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+   "paths": [
+    "changelog.d/257.md",
+    "scripts/compare-reports.py",
+    "scripts/run-checks.py"
+   ]
+  },
+  "git diff d339f4ec64612b78c88838331254678f9193a04a...db667297495738b32cee1f1f8f3967c33b35b401": {
+   "merge_base": "d339f4ec64612b78c88838331254678f9193a04a",
+   "paths": [
+    "changelog.d/257.md",
+    "scripts/compare-reports.py",
+    "scripts/run-checks.py"
+   ]
+  },
+  "git diff f4e9bfa6208b45c1df727ab758a64e32a9ffea84...50ced874d4228e382ce8776da53d6de73588b9e5": {
+   "merge_base": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+   "paths": [
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/ChecksForChangeTests.swift",
+    "changelog.d/266.md",
+    "docs/agent-integration.md",
+    "scripts/check-agent-report.py",
+    "scripts/checks-for-change.py",
+    "scripts/run-checks.py",
+    "scripts/verify-agent-report.sh"
+   ]
+  },
+  "git diff f4e9bfa6208b45c1df727ab758a64e32a9ffea84...8afadbde9877c14e18c38ba1346ff03eaf5438b1": {
+   "merge_base": "f4e9bfa6208b45c1df727ab758a64e32a9ffea84",
+   "paths": [
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/ChecksForChangeTests.swift",
+    "changelog.d/266.md",
+    "docs/agent-integration.md",
+    "scripts/check-agent-report.py",
+    "scripts/checks-for-change.py",
+    "scripts/run-checks.py",
+    "scripts/verify-agent-report.sh"
+   ]
+  },
+  "git diff f4e9bfa6208b45c1df727ab758a64e32a9ffea84...91f1396b4d596e311573d2c7063568173081f95b": {
+   "merge_base": "3a1c4a0f86833d20742a3603d739833a83f5cc08",
+   "paths": [
+    ".github/workflows/ci.yml",
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/PortableSHA256Tests.swift",
+    "docs/ci.md",
+    "scripts/portable-unit-tests.sh"
+   ]
+  },
+  "git diff f4e9bfa6208b45c1df727ab758a64e32a9ffea84...d91460fa5d29d00c2566e5609a05ae0617e79f51": {
+   "merge_base": "f4e9bfa6208b45c1df727ab758a64e32a9ffea84",
+   "paths": [
+    ".github/workflows/ci.yml",
+    "CONTRIBUTING.md",
+    "Tests/MutatorCoreTests/PortableSHA256Tests.swift",
+    "docs/ci.md",
+    "scripts/portable-unit-tests.sh"
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51355572282/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T14:35:13Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:25:31Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355572282/job/158662092502",
+     "id": 158662092502,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51355572282,
+     "runner_name": "GitHub Actions 1000003730",
+     "started_at": "2026-12-23T14:25:38Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:29:07Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:25:31Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355572282/job/158662092681",
+     "id": 158662092681,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51355572282,
+     "runner_name": "GitHub Actions 1000003729",
+     "started_at": "2026-12-23T14:25:37Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:30:50Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:25:31Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355572282/job/158662092848",
+     "id": 158662092848,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51355572282,
+     "runner_name": "GitHub Actions 1000003733",
+     "started_at": "2026-12-23T14:25:39Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T14:34:50Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:25:31Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355572282/job/158662092981",
+     "id": 158662092981,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51355572282,
+     "runner_name": "GitHub Actions 1000003732",
+     "started_at": "2026-12-23T14:25:39Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51361922573/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T15:04:54Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:55:43Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51361922573/job/158684158812",
+     "id": 158684158812,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51361922573,
+     "runner_name": "GitHub Actions 1000003759",
+     "started_at": "2026-12-23T14:55:50Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T15:00:35Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:55:43Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51361922573/job/158684158904",
+     "id": 158684158904,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51361922573,
+     "runner_name": "GitHub Actions 1000003760",
+     "started_at": "2026-12-23T14:55:49Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T15:05:29Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:55:43Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51361922573/job/158684159134",
+     "id": 158684159134,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51361922573,
+     "runner_name": "GitHub Actions 1000003762",
+     "started_at": "2026-12-23T14:55:51Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T15:00:23Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:55:43Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51361922573/job/158684159147",
+     "id": 158684159147,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51361922573,
+     "runner_name": "GitHub Actions 1000003763",
+     "started_at": "2026-12-23T14:55:50Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51374470075/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T16:01:27Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T15:53:50Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51374470075/job/158727656829",
+     "id": 158727656829,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51374470075,
+     "runner_name": "GitHub Actions 1000003771",
+     "started_at": "2026-12-23T15:53:57Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T15:58:45Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T15:53:50Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51374470075/job/158727656836",
+     "id": 158727656836,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51374470075,
+     "runner_name": "GitHub Actions 1000003769",
+     "started_at": "2026-12-23T15:53:56Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:01:19Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T15:53:50Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51374470075/job/158727656855",
+     "id": 158727656855,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51374470075,
+     "runner_name": "GitHub Actions 1000003772",
+     "started_at": "2026-12-23T15:54:08Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T15:57:20Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T15:53:50Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51374470075/job/158727656919",
+     "id": 158727656919,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51374470075,
+     "runner_name": "GitHub Actions 1000003768",
+     "started_at": "2026-12-23T15:53:56Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51382474478/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T16:36:13Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:31:00Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382474478/job/158755580560",
+     "id": 158755580560,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51382474478,
+     "runner_name": "GitHub Actions 1000003777",
+     "started_at": "2026-12-23T16:31:06Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:36:14Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:31:00Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382474478/job/158755580597",
+     "id": 158755580597,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51382474478,
+     "runner_name": "GitHub Actions 1000003780",
+     "started_at": "2026-12-23T16:31:07Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:37:25Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:31:00Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382474478/job/158755580655",
+     "id": 158755580655,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51382474478,
+     "runner_name": "GitHub Actions 1000003782",
+     "started_at": "2026-12-23T16:31:07Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:38:33Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:31:00Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382474478/job/158755580877",
+     "id": 158755580877,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51382474478,
+     "runner_name": "GitHub Actions 1000003783",
+     "started_at": "2026-12-23T16:31:07Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51382641028/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T16:37:12Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:31:45Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382641028/job/158756149346",
+     "id": 158756149346,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51382641028,
+     "runner_name": "GitHub Actions 1000003789",
+     "started_at": "2026-12-23T16:32:24Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:36:47Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:31:45Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382641028/job/158756149476",
+     "id": 158756149476,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51382641028,
+     "runner_name": "GitHub Actions 1000003790",
+     "started_at": "2026-12-23T16:31:52Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:39:40Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:31:45Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382641028/job/158756149522",
+     "id": 158756149522,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51382641028,
+     "runner_name": "GitHub Actions 1000003786",
+     "started_at": "2026-12-23T16:31:52Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:41:11Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:31:45Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382641028/job/158756149591",
+     "id": 158756149591,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51382641028,
+     "runner_name": "GitHub Actions 1000003787",
+     "started_at": "2026-12-23T16:31:54Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51383154431/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T16:38:08Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:34:09Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383154431/job/158757930453",
+     "id": 158757930453,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51383154431,
+     "runner_name": "GitHub Actions 1000003802",
+     "started_at": "2026-12-23T16:34:27Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:44:29Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:34:09Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383154431/job/158757930539",
+     "id": 158757930539,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51383154431,
+     "runner_name": "GitHub Actions 1000003804",
+     "started_at": "2026-12-23T16:36:20Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:45:29Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:34:09Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383154431/job/158757930701",
+     "id": 158757930701,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51383154431,
+     "runner_name": "GitHub Actions 1000003810",
+     "started_at": "2026-12-23T16:37:31Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:40:41Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:34:09Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383154431/job/158757930705",
+     "id": 158757930705,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51383154431,
+     "runner_name": "GitHub Actions 1000003805",
+     "started_at": "2026-12-23T16:36:20Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51383672725/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T16:43:11Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:36:33Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383672725/job/158759725174",
+     "id": 158759725174,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51383672725,
+     "runner_name": "GitHub Actions 1000003817",
+     "started_at": "2026-12-23T16:38:30Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:46:16Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:36:33Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383672725/job/158759725206",
+     "id": 158759725206,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51383672725,
+     "runner_name": "GitHub Actions 1000003807",
+     "started_at": "2026-12-23T16:36:54Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:41:21Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:36:33Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383672725/job/158759725327",
+     "id": 158759725327,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51383672725,
+     "runner_name": "GitHub Actions 1000003812",
+     "started_at": "2026-12-23T16:37:41Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:47:46Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:36:33Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383672725/job/158759725411",
+     "id": 158759725411,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51383672725,
+     "runner_name": "GitHub Actions 1000003816",
+     "started_at": "2026-12-23T16:38:16Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51387253796/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T17:00:32Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:53:33Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51387253796/job/158772229911",
+     "id": 158772229911,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51387253796,
+     "runner_name": "GitHub Actions 1000003828",
+     "started_at": "2026-12-23T16:53:39Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T17:00:46Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:53:33Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51387253796/job/158772229933",
+     "id": 158772229933,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51387253796,
+     "runner_name": "GitHub Actions 1000003829",
+     "started_at": "2026-12-23T16:53:39Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:57:15Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:53:33Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51387253796/job/158772229951",
+     "id": 158772229951,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51387253796,
+     "runner_name": "GitHub Actions 1000003832",
+     "started_at": "2026-12-23T16:53:40Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T16:58:13Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:53:33Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51387253796/job/158772230130",
+     "id": 158772230130,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51387253796,
+     "runner_name": "GitHub Actions 1000003834",
+     "started_at": "2026-12-23T16:53:57Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51388398808/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T17:06:33Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:59:12Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51388398808/job/158776268098",
+     "id": 158776268098,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51388398808,
+     "runner_name": "GitHub Actions 1000003850",
+     "started_at": "2026-12-23T16:59:19Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T17:04:48Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:59:12Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51388398808/job/158776268189",
+     "id": 158776268189,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51388398808,
+     "runner_name": "GitHub Actions 1000003848",
+     "started_at": "2026-12-23T16:59:19Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T17:08:31Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:59:12Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51388398808/job/158776268259",
+     "id": 158776268259,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51388398808,
+     "runner_name": "GitHub Actions 1000003851",
+     "started_at": "2026-12-23T16:59:20Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T17:04:06Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:59:12Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51388398808/job/158776268451",
+     "id": 158776268451,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51388398808,
+     "runner_name": "GitHub Actions 1000003852",
+     "started_at": "2026-12-23T16:59:20Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51399464006/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T18:01:40Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T17:52:08Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51399464006/job/158814704972",
+     "id": 158814704972,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51399464006,
+     "runner_name": "GitHub Actions 1000003871",
+     "started_at": "2026-12-23T17:52:16Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T17:56:50Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T17:52:08Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51399464006/job/158814705187",
+     "id": 158814705187,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51399464006,
+     "runner_name": "GitHub Actions 1000003876",
+     "started_at": "2026-12-23T17:52:30Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T17:55:59Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T17:52:08Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51399464006/job/158814705268",
+     "id": 158814705268,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51399464006,
+     "runner_name": "GitHub Actions 1000003875",
+     "started_at": "2026-12-23T17:52:27Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T17:58:05Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T17:52:08Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51399464006/job/158814705299",
+     "id": 158814705299,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51399464006,
+     "runner_name": "GitHub Actions 1000003872",
+     "started_at": "2026-12-23T17:52:14Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51402768865/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T18:14:52Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:08:13Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51402768865/job/158826191989",
+     "id": 158826191989,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51402768865,
+     "runner_name": "GitHub Actions 1000003891",
+     "started_at": "2026-12-23T18:08:19Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:14:13Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:08:13Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51402768865/job/158826192113",
+     "id": 158826192113,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51402768865,
+     "runner_name": "GitHub Actions 1000003893",
+     "started_at": "2026-12-23T18:08:21Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:11:37Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:08:13Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51402768865/job/158826192344",
+     "id": 158826192344,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51402768865,
+     "runner_name": "GitHub Actions 1000003897",
+     "started_at": "2026-12-23T18:08:19Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:17:06Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:08:13Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51402768865/job/158826192551",
+     "id": 158826192551,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51402768865,
+     "runner_name": "GitHub Actions 1000003894",
+     "started_at": "2026-12-23T18:08:21Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51403502629/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T18:19:46Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:11:46Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403502629/job/158828769945",
+     "id": 158828769945,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51403502629,
+     "runner_name": "GitHub Actions 1000003908",
+     "started_at": "2026-12-23T18:11:54Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:16:14Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:11:46Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403502629/job/158828769998",
+     "id": 158828769998,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51403502629,
+     "runner_name": "GitHub Actions 1000003907",
+     "started_at": "2026-12-23T18:11:54Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:16:07Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:11:46Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403502629/job/158828770033",
+     "id": 158828770033,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51403502629,
+     "runner_name": "GitHub Actions 1000003905",
+     "started_at": "2026-12-23T18:11:52Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:21:03Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:11:46Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403502629/job/158828770161",
+     "id": 158828770161,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51403502629,
+     "runner_name": "GitHub Actions 1000003906",
+     "started_at": "2026-12-23T18:11:54Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51403889676/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T18:18:55Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:13:38Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403889676/job/158830116264",
+     "id": 158830116264,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51403889676,
+     "runner_name": "GitHub Actions 1000003914",
+     "started_at": "2026-12-23T18:13:45Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:22:37Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:13:38Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403889676/job/158830116288",
+     "id": 158830116288,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51403889676,
+     "runner_name": "GitHub Actions 1000003916",
+     "started_at": "2026-12-23T18:13:45Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:20:39Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:13:38Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403889676/job/158830116447",
+     "id": 158830116447,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51403889676,
+     "runner_name": "GitHub Actions 1000003915",
+     "started_at": "2026-12-23T18:13:44Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:18:21Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:13:38Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403889676/job/158830116515",
+     "id": 158830116515,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51403889676,
+     "runner_name": "GitHub Actions 1000003917",
+     "started_at": "2026-12-23T18:13:45Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51404702856/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T18:23:07Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:17:32Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51404702856/job/158832924439",
+     "id": 158832924439,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51404702856,
+     "runner_name": "GitHub Actions 1000003926",
+     "started_at": "2026-12-23T18:17:40Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:22:21Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:17:32Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51404702856/job/158832924906",
+     "id": 158832924906,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51404702856,
+     "runner_name": "GitHub Actions 1000003927",
+     "started_at": "2026-12-23T18:17:39Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:26:42Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:17:32Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51404702856/job/158832925079",
+     "id": 158832925079,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51404702856,
+     "runner_name": "GitHub Actions 1000003928",
+     "started_at": "2026-12-23T18:17:39Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:27:18Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:17:32Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51404702856/job/158832925142",
+     "id": 158832925142,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51404702856,
+     "runner_name": "GitHub Actions 1000003932",
+     "started_at": "2026-12-23T18:17:40Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51405588914/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T18:30:07Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:21:52Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405588914/job/158836030350",
+     "id": 158836030350,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51405588914,
+     "runner_name": "GitHub Actions 1000003939",
+     "started_at": "2026-12-23T18:21:59Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:29:40Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:21:52Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405588914/job/158836030373",
+     "id": 158836030373,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51405588914,
+     "runner_name": "GitHub Actions 1000003941",
+     "started_at": "2026-12-23T18:21:59Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:31:05Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:21:52Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405588914/job/158836030746",
+     "id": 158836030746,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51405588914,
+     "runner_name": "GitHub Actions 1000003943",
+     "started_at": "2026-12-23T18:22:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:31:41Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:21:52Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405588914/job/158836030790",
+     "id": 158836030790,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51405588914,
+     "runner_name": "GitHub Actions 1000003944",
+     "started_at": "2026-12-23T18:22:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51405741604/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T18:27:12Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:22:36Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405741604/job/158836555243",
+     "id": 158836555243,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51405741604,
+     "runner_name": "GitHub Actions 1000003947",
+     "started_at": "2026-12-23T18:22:59Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:29:20Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:22:36Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405741604/job/158836555407",
+     "id": 158836555407,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51405741604,
+     "runner_name": "GitHub Actions 1000003951",
+     "started_at": "2026-12-23T18:22:42Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:27:10Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:22:36Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405741604/job/158836555480",
+     "id": 158836555480,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51405741604,
+     "runner_name": "GitHub Actions 1000003952",
+     "started_at": "2026-12-23T18:22:55Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:29:48Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:22:36Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405741604/job/158836555498",
+     "id": 158836555498,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51405741604,
+     "runner_name": "GitHub Actions 1000003950",
+     "started_at": "2026-12-23T18:22:42Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51406361010/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T18:33:15Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:25:37Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51406361010/job/158838712634",
+     "id": 158838712634,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51406361010,
+     "runner_name": "GitHub Actions 1000003957",
+     "started_at": "2026-12-23T18:25:44Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:31:56Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:25:37Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51406361010/job/158838712719",
+     "id": 158838712719,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51406361010,
+     "runner_name": "GitHub Actions 1000003960",
+     "started_at": "2026-12-23T18:25:45Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:35:04Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:25:37Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51406361010/job/158838712761",
+     "id": 158838712761,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51406361010,
+     "runner_name": "GitHub Actions 1000003959",
+     "started_at": "2026-12-23T18:25:45Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:32:40Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:25:37Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51406361010/job/158838712962",
+     "id": 158838712962,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51406361010,
+     "runner_name": "GitHub Actions 1000003961",
+     "started_at": "2026-12-23T18:26:02Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51407290183/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T18:34:59Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:30:11Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51407290183/job/158841958208",
+     "id": 158841958208,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51407290183,
+     "runner_name": "GitHub Actions 1000003972",
+     "started_at": "2026-12-23T18:30:18Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:35:08Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:30:11Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51407290183/job/158841958274",
+     "id": 158841958274,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51407290183,
+     "runner_name": "GitHub Actions 1000003973",
+     "started_at": "2026-12-23T18:30:18Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:39:16Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:30:11Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51407290183/job/158841958348",
+     "id": 158841958348,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51407290183,
+     "runner_name": "GitHub Actions 1000003976",
+     "started_at": "2026-12-23T18:30:18Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:37:24Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:30:11Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51407290183/job/158841958363",
+     "id": 158841958363,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51407290183,
+     "runner_name": "GitHub Actions 1000003975",
+     "started_at": "2026-12-23T18:30:17Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51409710184/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T18:48:53Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:42:03Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51409710184/job/158850377418",
+     "id": 158850377418,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51409710184,
+     "runner_name": "GitHub Actions 1000003997",
+     "started_at": "2026-12-23T18:42:18Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:50:22Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:42:03Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51409710184/job/158850377470",
+     "id": 158850377470,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51409710184,
+     "runner_name": "GitHub Actions 1000003996",
+     "started_at": "2026-12-23T18:42:10Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:49:07Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:42:03Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51409710184/job/158850377552",
+     "id": 158850377552,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51409710184,
+     "runner_name": "GitHub Actions 1000003998",
+     "started_at": "2026-12-23T18:42:09Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:50:03Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:42:03Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51409710184/job/158850377609",
+     "id": 158850377609,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51409710184,
+     "runner_name": "GitHub Actions 1000004000",
+     "started_at": "2026-12-23T18:42:10Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51410329030/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T18:51:54Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:45:10Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51410329030/job/158852523920",
+     "id": 158852523920,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51410329030,
+     "runner_name": "GitHub Actions 1000004007",
+     "started_at": "2026-12-23T18:45:18Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:51:19Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:45:10Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51410329030/job/158852524100",
+     "id": 158852524100,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51410329030,
+     "runner_name": "GitHub Actions 1000004010",
+     "started_at": "2026-12-23T18:45:17Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:54:21Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:45:10Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51410329030/job/158852524200",
+     "id": 158852524200,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51410329030,
+     "runner_name": "GitHub Actions 1000004011",
+     "started_at": "2026-12-23T18:45:18Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T18:53:56Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:45:13Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51410329030/job/158852552845",
+     "id": 158852552845,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51410329030,
+     "runner_name": "GitHub Actions 1000004012",
+     "started_at": "2026-12-23T18:45:20Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51412296321/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T19:02:50Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:55:01Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51412296321/job/158859328765",
+     "id": 158859328765,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51412296321,
+     "runner_name": "GitHub Actions 1000004034",
+     "started_at": "2026-12-23T18:55:25Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T19:04:23Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:55:01Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51412296321/job/158859328795",
+     "id": 158859328795,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51412296321,
+     "runner_name": "GitHub Actions 1000004037",
+     "started_at": "2026-12-23T18:55:09Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T19:01:51Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-23T18:55:01Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51412296321/job/158859328968",
+     "id": 158859328968,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51412296321,
+     "runner_name": "GitHub Actions 1000004036",
+     "started_at": "2026-12-23T18:55:25Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T19:04:35Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-23T18:55:01Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51412296321/job/158859328975",
+     "id": 158859328975,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51412296321,
+     "runner_name": "GitHub Actions 1000004038",
+     "started_at": "2026-12-23T18:55:10Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51413259742/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T19:09:37Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:59:58Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51413259742/job/158862704358",
+     "id": 158862704358,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51413259742,
+     "runner_name": "GitHub Actions 1000004046",
+     "started_at": "2026-12-23T19:00:06Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T19:06:33Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:59:58Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51413259742/job/158862704482",
+     "id": 158862704482,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51413259742,
+     "runner_name": "GitHub Actions 1000004048",
+     "started_at": "2026-12-23T19:00:04Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T19:07:47Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:59:58Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51413259742/job/158862704696",
+     "id": 158862704696,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51413259742,
+     "runner_name": "GitHub Actions 1000004050",
+     "started_at": "2026-12-23T19:00:05Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T19:06:56Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:59:58Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51413259742/job/158862704787",
+     "id": 158862704787,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51413259742,
+     "runner_name": "GitHub Actions 1000004052",
+     "started_at": "2026-12-23T19:00:14Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51418007257/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T19:31:55Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T19:23:11Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51418007257/job/158878961830",
+     "id": 158878961830,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51418007257,
+     "runner_name": "GitHub Actions 1000004092",
+     "started_at": "2026-12-23T19:23:19Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T19:30:27Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T19:23:11Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51418007257/job/158878961845",
+     "id": 158878961845,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51418007257,
+     "runner_name": "GitHub Actions 1000004088",
+     "started_at": "2026-12-23T19:23:26Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T19:32:24Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T19:23:11Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51418007257/job/158878961913",
+     "id": 158878961913,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51418007257,
+     "runner_name": "GitHub Actions 1000004089",
+     "started_at": "2026-12-23T19:23:20Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T19:29:45Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T19:23:11Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51418007257/job/158878961948",
+     "id": 158878961948,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51418007257,
+     "runner_name": "GitHub Actions 1000004091",
+     "started_at": "2026-12-23T19:23:17Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51429935665/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T20:30:53Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T20:23:28Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51429935665/job/158919925668",
+     "id": 158919925668,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51429935665,
+     "runner_name": "GitHub Actions 1000004119",
+     "started_at": "2026-12-23T20:23:35Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T20:31:39Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T20:23:28Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51429935665/job/158919925686",
+     "id": 158919925686,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51429935665,
+     "runner_name": "GitHub Actions 1000004116",
+     "started_at": "2026-12-23T20:23:35Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T20:31:23Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-23T20:23:28Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51429935665/job/158919925697",
+     "id": 158919925697,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51429935665,
+     "runner_name": "GitHub Actions 1000004121",
+     "started_at": "2026-12-23T20:23:35Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T20:31:22Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-23T20:23:28Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51429935665/job/158919925884",
+     "id": 158919925884,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51429935665,
+     "runner_name": "GitHub Actions 1000004122",
+     "started_at": "2026-12-23T20:23:35Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51432578498/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T20:44:43Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T20:37:10Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51432578498/job/158929045284",
+     "id": 158929045284,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51432578498,
+     "runner_name": "GitHub Actions 1000004131",
+     "started_at": "2026-12-23T20:37:16Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T20:45:12Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T20:37:10Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51432578498/job/158929045293",
+     "id": 158929045293,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51432578498,
+     "runner_name": "GitHub Actions 1000004130",
+     "started_at": "2026-12-23T20:37:16Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T20:46:08Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T20:37:10Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51432578498/job/158929045314",
+     "id": 158929045314,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51432578498,
+     "runner_name": "GitHub Actions 1000004133",
+     "started_at": "2026-12-23T20:37:18Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T20:44:54Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T20:37:10Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51432578498/job/158929045616",
+     "id": 158929045616,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51432578498,
+     "runner_name": "GitHub Actions 1000004136",
+     "started_at": "2026-12-23T20:37:16Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51434570503/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T20:55:40Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T20:47:38Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51434570503/job/158935913367",
+     "id": 158935913367,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51434570503,
+     "runner_name": "GitHub Actions 1000004141",
+     "started_at": "2026-12-23T20:47:45Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T20:55:42Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T20:47:38Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51434570503/job/158935913436",
+     "id": 158935913436,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51434570503,
+     "runner_name": "GitHub Actions 1000004145",
+     "started_at": "2026-12-23T20:47:45Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T20:54:45Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T20:47:38Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51434570503/job/158935913440",
+     "id": 158935913440,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51434570503,
+     "runner_name": "GitHub Actions 1000004140",
+     "started_at": "2026-12-23T20:47:49Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T20:55:10Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T20:47:38Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51434570503/job/158935913479",
+     "id": 158935913479,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51434570503,
+     "runner_name": "GitHub Actions 1000004142",
+     "started_at": "2026-12-23T20:47:45Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51456120724/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T22:51:14Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T22:44:01Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51456120724/job/159009487044",
+     "id": 159009487044,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51456120724,
+     "runner_name": "GitHub Actions 1000004168",
+     "started_at": "2026-12-23T22:44:08Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T22:52:16Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T22:44:01Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51456120724/job/159009487067",
+     "id": 159009487067,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51456120724,
+     "runner_name": "GitHub Actions 1000004167",
+     "started_at": "2026-12-23T22:44:09Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T22:52:11Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T22:44:01Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51456120724/job/159009487114",
+     "id": 159009487114,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51456120724,
+     "runner_name": "GitHub Actions 1000004166",
+     "started_at": "2026-12-23T22:44:09Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T22:50:31Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T22:44:01Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51456120724/job/159009487234",
+     "id": 159009487234,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51456120724,
+     "runner_name": "GitHub Actions 1000004170",
+     "started_at": "2026-12-23T22:44:08Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51465275393/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T23:39:37Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-23T23:38:17Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51465275393/job/159040531649",
+     "id": 159040531649,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51465275393,
+     "runner_name": "GitHub Actions 1000004180",
+     "started_at": "2026-12-23T23:38:23Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T23:39:37Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-23T23:38:17Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51465275393/job/159040531702",
+     "id": 159040531702,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51465275393,
+     "runner_name": "GitHub Actions 1000004181",
+     "started_at": "2026-12-23T23:38:25Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T23:39:37Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-23T23:38:17Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51465275393/job/159040531793",
+     "id": 159040531793,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51465275393,
+     "runner_name": "GitHub Actions 1000004186",
+     "started_at": "2026-12-23T23:38:25Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T23:39:37Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-23T23:38:17Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51465275393/job/159040531857",
+     "id": 159040531857,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51465275393,
+     "runner_name": "GitHub Actions 1000004183",
+     "started_at": "2026-12-23T23:38:24Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51465477869/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-23T23:47:06Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T23:39:38Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51465477869/job/159041263908",
+     "id": 159041263908,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51465477869,
+     "runner_name": "GitHub Actions 1000004188",
+     "started_at": "2026-12-23T23:39:56Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T23:46:20Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T23:39:38Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51465477869/job/159041264010",
+     "id": 159041264010,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51465477869,
+     "runner_name": "GitHub Actions 1000004189",
+     "started_at": "2026-12-23T23:39:44Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T23:46:29Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T23:39:38Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51465477869/job/159041264076",
+     "id": 159041264076,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51465477869,
+     "runner_name": "GitHub Actions 1000004192",
+     "started_at": "2026-12-23T23:39:44Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-23T23:46:53Z",
+     "conclusion": "success",
+     "created_at": "2026-12-23T23:39:38Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51465477869/job/159041264155",
+     "id": 159041264155,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51465477869,
+     "runner_name": "GitHub Actions 1000004193",
+     "started_at": "2026-12-23T23:40:01Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51472097416/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-24T00:29:03Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T00:20:57Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51472097416/job/159063558834",
+     "id": 159063558834,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51472097416,
+     "runner_name": "GitHub Actions 1000004202",
+     "started_at": "2026-12-24T00:21:03Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T00:27:54Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T00:20:57Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51472097416/job/159063558839",
+     "id": 159063558839,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51472097416,
+     "runner_name": "GitHub Actions 1000004205",
+     "started_at": "2026-12-24T00:21:04Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T00:29:54Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T00:20:57Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51472097416/job/159063558898",
+     "id": 159063558898,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51472097416,
+     "runner_name": "GitHub Actions 1000004207",
+     "started_at": "2026-12-24T00:21:05Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T00:28:41Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T00:20:57Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51472097416/job/159063558902",
+     "id": 159063558902,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51472097416,
+     "runner_name": "GitHub Actions 1000004203",
+     "started_at": "2026-12-24T00:21:04Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51475290539/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-24T00:50:18Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T00:41:10Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51475290539/job/159074303379",
+     "id": 159074303379,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51475290539,
+     "runner_name": "GitHub Actions 1000004216",
+     "started_at": "2026-12-24T00:41:18Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T00:47:57Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T00:41:10Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51475290539/job/159074303562",
+     "id": 159074303562,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51475290539,
+     "runner_name": "GitHub Actions 1000004221",
+     "started_at": "2026-12-24T00:41:16Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T00:50:05Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T00:41:10Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51475290539/job/159074303621",
+     "id": 159074303621,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51475290539,
+     "runner_name": "GitHub Actions 1000004223",
+     "started_at": "2026-12-24T00:41:17Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T00:48:05Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T00:41:10Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51475290539/job/159074303649",
+     "id": 159074303649,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51475290539,
+     "runner_name": "GitHub Actions 1000004217",
+     "started_at": "2026-12-24T00:41:16Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51489485171/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-24T02:22:52Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T02:13:40Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51489485171/job/159121500962",
+     "id": 159121500962,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51489485171,
+     "runner_name": "GitHub Actions 1000004238",
+     "started_at": "2026-12-24T02:13:48Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T02:19:50Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T02:13:40Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51489485171/job/159121500987",
+     "id": 159121500987,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51489485171,
+     "runner_name": "GitHub Actions 1000004235",
+     "started_at": "2026-12-24T02:13:46Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T02:22:49Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T02:13:40Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51489485171/job/159121501019",
+     "id": 159121501019,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51489485171,
+     "runner_name": "GitHub Actions 1000004236",
+     "started_at": "2026-12-24T02:13:48Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T02:21:18Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T02:13:40Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51489485171/job/159121501023",
+     "id": 159121501023,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51489485171,
+     "runner_name": "GitHub Actions 1000004237",
+     "started_at": "2026-12-24T02:13:47Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51504729263/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-24T04:06:01Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T03:56:42Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51504729263/job/159171560740",
+     "id": 159171560740,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51504729263,
+     "runner_name": "GitHub Actions 1000004243",
+     "started_at": "2026-12-24T03:56:49Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T04:03:38Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T03:56:42Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51504729263/job/159171560803",
+     "id": 159171560803,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51504729263,
+     "runner_name": "GitHub Actions 1000004247",
+     "started_at": "2026-12-24T03:56:48Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T04:03:48Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T03:56:42Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51504729263/job/159171560809",
+     "id": 159171560809,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51504729263,
+     "runner_name": "GitHub Actions 1000004246",
+     "started_at": "2026-12-24T03:57:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T04:04:56Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T03:56:42Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51504729263/job/159171561075",
+     "id": 159171561075,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51504729263,
+     "runner_name": "GitHub Actions 1000004249",
+     "started_at": "2026-12-24T03:56:49Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 4
+  },
+  "repos/RyoHirota68/xcmutate/actions/runs/51514033854/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-24T05:07:57Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T05:01:40Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51514033854/job/159201979926",
+     "id": 159201979926,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51514033854,
+     "runner_name": "GitHub Actions 1000004265",
+     "started_at": "2026-12-24T05:01:46Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T05:11:03Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-24T05:01:40Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51514033854/job/159201980039",
+     "id": 159201980039,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51514033854,
+     "runner_name": "GitHub Actions 1000004268",
+     "started_at": "2026-12-24T05:01:48Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T05:10:24Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T05:01:40Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51514033854/job/159201980145",
+     "id": 159201980145,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 51514033854,
+     "runner_name": "GitHub Actions 1000004267",
+     "started_at": "2026-12-24T05:01:48Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T05:11:09Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T05:01:40Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51514033854/job/159201980255",
+     "id": 159201980255,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 51514033854,
+     "runner_name": "GitHub Actions 1000004269",
+     "started_at": "2026-12-24T05:01:48Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T05:33:11Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T05:23:39Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51514033854/job/159212456633",
+     "id": 159212456633,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.4)",
+     "run_attempt": 2,
+     "run_id": 51514033854,
+     "runner_name": "GitHub Actions 1000004270",
+     "started_at": "2026-12-24T05:23:47Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T05:10:24Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T05:23:40Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51514033854/job/159212458677",
+     "id": 159212458677,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 2,
+     "run_id": 51514033854,
+     "runner_name": "GitHub Actions 1000004267",
+     "started_at": "2026-12-24T05:01:48Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T05:11:09Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T05:23:47Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51514033854/job/159212519023",
+     "id": 159212519023,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.3)",
+     "run_attempt": 2,
+     "run_id": 51514033854,
+     "runner_name": "GitHub Actions 1000004269",
+     "started_at": "2026-12-24T05:01:48Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-24T05:07:57Z",
+     "conclusion": "success",
+     "created_at": "2026-12-24T05:23:48Z",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51514033854/job/159212527696",
+     "id": 159212527696,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux (swift 6.3)",
+     "run_attempt": 2,
+     "run_id": 51514033854,
+     "runner_name": "GitHub Actions 1000004265",
+     "started_at": "2026-12-24T05:01:46Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 8
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=agent-report-loop-check&per_page=100&page=1": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:22:35Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "8afadbde9877c14e18c38ba1346ff03eaf5438b1",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405741604",
+     "id": 51405741604,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T16:36:32Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "50ced874d4228e382ce8776da53d6de73588b9e5",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383672725",
+     "id": 51383672725,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=agent-trial-protocol&per_page=100&page=1": {
+   "total_count": 1,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-24T00:20:57Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "0a038851878fe41667165c754cb9dc3563339089",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51472097416",
+     "id": 51472097416,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=agent-workflow-255&per_page=100&page=1": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T18:59:57Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "06f2ccf77c29c97b3a42ee817a58091cdabaf9f7",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51413259742",
+     "id": 51413259742,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:59:11Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "59ec8ede9ce519ac67f6ade1b8489e60bac4b8fb",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51388398808",
+     "id": 51388398808,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=auto-job-count&per_page=100&page=1": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T19:23:10Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "4ddc07d548e2fa60f94d7e173cc04f6bb5eba977",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51418007257",
+     "id": 51418007257,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T16:53:32Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "9a5206aca942f99113f12b49a15bd3733f0a0cd1",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51387253796",
+     "id": 51387253796,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=checks-regressions-help-only&per_page=100&page=1": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:08:12Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "89d786ecf02440426ac9ca540fd664a06b62c400",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51402768865",
+     "id": 51402768865,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T14:25:30Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "0c0c70784d46d449428660c2ed59d2a54cb9a682",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51355572282",
+     "id": 51355572282,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=ci-timing-report&per_page=100&page=1": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T18:17:31Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "74304e1fa950e1aa8fd0436bc9ee37e540f934bb",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51404702856",
+     "id": 51404702856,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T16:34:08Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "ee88d18f68c8c5b266d3d4774f4ab2e84d23659e",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51383154431",
+     "id": 51383154431,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=fix-257-compare-muter-detection&per_page=100&page=1": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T18:13:37Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "db667297495738b32cee1f1f8f3967c33b35b401",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403889676",
+     "id": 51403889676,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T15:53:49Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "b9a80c43858892ebac14bd72ad1537dde5b5e23e",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51374470075",
+     "id": 51374470075,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=fix-259-compare-missing-reports&per_page=100&page=1": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:30:10Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "0e0c2a28078fbe605a8d323a19bb4e0d7f6aeb21",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51407290183",
+     "id": 51407290183,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T16:31:45Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "12f6335213bafab138e844a6528052db83d94d08",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382641028",
+     "id": 51382641028,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=fix-280-merge-head-wait&per_page=100&page=1": {
+   "total_count": 1,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:45:09Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "8e081752038b04605f868a89284348fcbd31b942",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51410329030",
+     "id": 51410329030,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=fix-286-quoted-disable-comment&per_page=100&page=1": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T23:39:32Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "18efffa6a7bbd9d360dce940b99496c0fc814a03",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51465477869",
+     "id": 51465477869,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "cancelled",
+     "created_at": "2026-12-23T23:38:16Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "c9fd285f58627066d1b86584b1d91cac2b72730d",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51465275393",
+     "id": 51465275393,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=fix-swiftpm-skip-labeled&per_page=100&page=1": {
+   "total_count": 1,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-24T00:41:09Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "9e34dcbe20c275891f02f9ec440132c30fa8970e",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51475290539",
+     "id": 51475290539,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=linux-more-unit-tests&per_page=100&page=1": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T18:42:02Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "a59b5a97888a8007abe98108486ddf36b68026e8",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51409710184",
+     "id": 51409710184,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:21:52Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "687503fcbb04d24ea68ea4cc7c3c1346c9206d43",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51405588914",
+     "id": 51405588914,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=linux-portable-tests&per_page=100&page=1": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T18:25:37Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "d91460fa5d29d00c2566e5609a05ae0617e79f51",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51406361010",
+     "id": 51406361010,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T16:30:59Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "91f1396b4d596e311573d2c7063568173081f95b",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51382474478",
+     "id": 51382474478,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=merge-head-binding&per_page=100&page=1": {
+   "total_count": 2,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T18:11:45Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "962600bea5a48615af277b2ed0aef83c7c55feb3",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51403502629",
+     "id": 51403502629,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T14:55:42Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "678b7523eee0b2ba4e35772658f2bf4906d026af",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51361922573",
+     "id": 51361922573,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=progress-final-stages&per_page=100&page=1": {
+   "total_count": 1,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T20:37:09Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "28f51b9ee50dde97489b1af3e097dc9ffab6062b",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51432578498",
+     "id": 51432578498,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=self-mutation-resume&per_page=100&page=1": {
+   "total_count": 4,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-23T20:47:37Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "85ac3c705271508a5299d9546278f9cc33c9e485",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51434570503",
+     "id": 51434570503,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T20:23:27Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "b84544a83d0b638fe2cfc266548e6b68228387e4",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51429935665",
+     "id": 51429935665,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T18:55:01Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "f5b18868cecb35568feeff00ae044cc546e21361",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51412296321",
+     "id": 51412296321,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T17:52:08Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "99d0fc58f198647e28ba61bb4c9e4ae073516f8a",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51399464006",
+     "id": 51399464006,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=self-mutation-speed&per_page=100&page=1": {
+   "total_count": 1,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-24T02:13:39Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "d072883b1b0a01b197bb66492ca3c6dc1534f948",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51489485171",
+     "id": 51489485171,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=stable-key-tests-parallel&per_page=100&page=1": {
+   "total_count": 1,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-24T05:01:39Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "8b78fa500fe3206efd6c31a31bb4c30099ab6995",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51514033854",
+     "id": 51514033854,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 2,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=test-284-self-mutation-gaps&per_page=100&page=1": {
+   "total_count": 1,
+   "workflow_runs": [
+    {
+     "conclusion": "failure",
+     "created_at": "2026-12-23T22:44:01Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "c4193ecf72f21862af6104260c8b86b555e5d36d",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51456120724",
+     "id": 51456120724,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/actions/workflows/ci.yml/runs?event=pull_request&branch=test-self-mutation-gaps-290&per_page=100&page=1": {
+   "total_count": 1,
+   "workflow_runs": [
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-24T03:56:41Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "RyoHirota68/xcmutate"
+     },
+     "head_sha": "2d88eaeb3f104030d282ebd3ec4f1993fc4b7c54",
+     "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/51504729263",
+     "id": 51504729263,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    }
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/branches/main/protection/required_status_checks": {
+   "contexts": [
+    "linux (swift 6.3)",
+    "linux (swift 6.4)"
+   ]
+  },
+  "repos/RyoHirota68/xcmutate/check-runs/159040531702/annotations": [
+   {
+    "message": "Canceling since a higher priority waiting request for ci-refs/pull/287/merge exists"
+   },
+   {
+    "message": "The operation was canceled."
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/check-runs/159040531857/annotations": [
+   {
+    "message": "Canceling since a higher priority waiting request for ci-refs/pull/287/merge exists"
+   },
+   {
+    "message": "The operation was canceled."
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/252": {
+   "base": {
+    "ref": "main",
+    "sha": "3a1c4a0f86833d20742a3603d739833a83f5cc08"
+   },
+   "closed_at": "2026-12-23T18:18:54Z",
+   "created_at": "2026-12-23T14:25:26Z",
+   "head": {
+    "ref": "checks-regressions-help-only",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "89d786ecf02440426ac9ca540fd664a06b62c400"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/252",
+   "merge_commit_sha": "f4e9bfa6208b45c1df727ab758a64e32a9ffea84",
+   "merged_at": "2026-12-23T18:18:54Z",
+   "number": 252,
+   "title": "Do not ask for the regressions when only comments and help text changed"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/252/commits?per_page=100&page=1": [
+   {
+    "sha": "89d786ecf02440426ac9ca540fd664a06b62c400"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/256": {
+   "base": {
+    "ref": "main",
+    "sha": "d339f4ec64612b78c88838331254678f9193a04a"
+   },
+   "closed_at": "2026-12-23T18:16:49Z",
+   "created_at": "2026-12-23T14:55:38Z",
+   "head": {
+    "ref": "merge-head-binding",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "962600bea5a48615af277b2ed0aef83c7c55feb3"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/256",
+   "merge_commit_sha": "5d25245036d6c88ba9d7e7ed8c39362fcd7697f9",
+   "merged_at": "2026-12-23T18:16:49Z",
+   "number": 256,
+   "title": "Merge only the head that the checks were judged for"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/256/commits?per_page=100&page=1": [
+   {
+    "sha": "962600bea5a48615af277b2ed0aef83c7c55feb3"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/258": {
+   "base": {
+    "ref": "main",
+    "sha": "d339f4ec64612b78c88838331254678f9193a04a"
+   },
+   "closed_at": "2026-12-23T18:27:46Z",
+   "created_at": "2026-12-23T15:53:45Z",
+   "head": {
+    "ref": "fix-257-compare-muter-detection",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "db667297495738b32cee1f1f8f3967c33b35b401"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/258",
+   "merge_commit_sha": "002a8f6d54361958676c19f138a9d566ef0bd709",
+   "merged_at": "2026-12-23T18:27:46Z",
+   "number": 258,
+   "title": "Allow the known Crash/Killed difference of Muter's pairs in compare-reports"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/258/commits?per_page=100&page=1": [
+   {
+    "sha": "db667297495738b32cee1f1f8f3967c33b35b401"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/268": {
+   "base": {
+    "ref": "main",
+    "sha": "f4e9bfa6208b45c1df727ab758a64e32a9ffea84"
+   },
+   "closed_at": "2026-12-23T18:35:43Z",
+   "created_at": "2026-12-23T16:30:54Z",
+   "head": {
+    "ref": "linux-portable-tests",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "d91460fa5d29d00c2566e5609a05ae0617e79f51"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/268",
+   "merge_commit_sha": "54388ecf3e851e964ed57b9bcb8e6879d8333168",
+   "merged_at": "2026-12-23T18:35:43Z",
+   "number": 268,
+   "title": "Run the unit tests that need no Xcode in the Linux jobs of CI"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/268/commits?per_page=100&page=1": [
+   {
+    "sha": "d91460fa5d29d00c2566e5609a05ae0617e79f51"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/269": {
+   "base": {
+    "ref": "main",
+    "sha": "002a8f6d54361958676c19f138a9d566ef0bd709"
+   },
+   "closed_at": "2026-12-23T18:35:24Z",
+   "created_at": "2026-12-23T16:31:40Z",
+   "head": {
+    "ref": "fix-259-compare-missing-reports",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "0e0c2a28078fbe605a8d323a19bb4e0d7f6aeb21"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/269",
+   "merge_commit_sha": "f0870ff7e0adf2f50f561f925bde896f6439bed9",
+   "merged_at": "2026-12-23T18:35:24Z",
+   "number": 269,
+   "title": "Fail compare-reports when an expected report is missing or unreadable"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/269/commits?per_page=100&page=1": [
+   {
+    "sha": "0e0c2a28078fbe605a8d323a19bb4e0d7f6aeb21"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/271": {
+   "base": {
+    "ref": "main",
+    "sha": "5d25245036d6c88ba9d7e7ed8c39362fcd7697f9"
+   },
+   "closed_at": "2026-12-23T18:27:37Z",
+   "created_at": "2026-12-23T16:34:03Z",
+   "head": {
+    "ref": "ci-timing-report",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "74304e1fa950e1aa8fd0436bc9ee37e540f934bb"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/271",
+   "merge_commit_sha": "271e1d971293363fa0837889d257301a78dd5457",
+   "merged_at": "2026-12-23T18:27:37Z",
+   "number": 271,
+   "title": "Add a read-only report of runner assignment, queue and execution times"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/271/commits?per_page=100&page=1": [
+   {
+    "sha": "74304e1fa950e1aa8fd0436bc9ee37e540f934bb"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/272": {
+   "base": {
+    "ref": "main",
+    "sha": "f4e9bfa6208b45c1df727ab758a64e32a9ffea84"
+   },
+   "closed_at": "2026-12-23T18:30:30Z",
+   "created_at": "2026-12-23T16:36:28Z",
+   "head": {
+    "ref": "agent-report-loop-check",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "8afadbde9877c14e18c38ba1346ff03eaf5438b1"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/272",
+   "merge_commit_sha": "17b48e2dc83b398b136326d54c99c0215418933d",
+   "merged_at": "2026-12-23T18:30:30Z",
+   "number": 272,
+   "title": "Check the agent report from the first gap through a targeted rerun"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/272/commits?per_page=100&page=1": [
+   {
+    "sha": "8afadbde9877c14e18c38ba1346ff03eaf5438b1"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/274": {
+   "base": {
+    "ref": "main",
+    "sha": "479de9f76b68d9170ec01fe19eb2786b12202df0"
+   },
+   "closed_at": "2026-12-23T19:33:30Z",
+   "created_at": "2026-12-23T16:53:28Z",
+   "head": {
+    "ref": "auto-job-count",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "4ddc07d548e2fa60f94d7e173cc04f6bb5eba977"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/274",
+   "merge_commit_sha": "0996b0127752397d1193b1e161044eea2f341277",
+   "merged_at": "2026-12-23T19:33:30Z",
+   "number": 274,
+   "title": "Choose the number of jobs of the long checks from their estimated minutes"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/274/commits?per_page=100&page=1": [
+   {
+    "sha": "4ddc07d548e2fa60f94d7e173cc04f6bb5eba977"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/276": {
+   "base": {
+    "ref": "main",
+    "sha": "a98c5dd3962dcb2b75e590bde286ba8ef170a303"
+   },
+   "closed_at": "2026-12-23T19:10:19Z",
+   "created_at": "2026-12-23T16:59:06Z",
+   "head": {
+    "ref": "agent-workflow-255",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "06f2ccf77c29c97b3a42ee817a58091cdabaf9f7"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/276",
+   "merge_commit_sha": "479de9f76b68d9170ec01fe19eb2786b12202df0",
+   "merged_at": "2026-12-23T19:10:19Z",
+   "number": 276,
+   "title": "Check what agents forget in a Stop hook and in CI, and name the files that decide whether a change passes"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/276/commits?per_page=100&page=1": [
+   {
+    "sha": "06f2ccf77c29c97b3a42ee817a58091cdabaf9f7"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/277": {
+   "base": {
+    "ref": "main",
+    "sha": "0996b0127752397d1193b1e161044eea2f341277"
+   },
+   "closed_at": "2026-12-23T20:58:03Z",
+   "created_at": "2026-12-23T17:52:05Z",
+   "head": {
+    "ref": "self-mutation-resume",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "85ac3c705271508a5299d9546278f9cc33c9e485"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/277",
+   "merge_commit_sha": "76c88b5d13a73f6b2ce7ed85e5814dc0bfc578ee",
+   "merged_at": "2026-12-23T20:58:03Z",
+   "number": 277,
+   "title": "Resume an interrupted self-mutation run and fail the check on a partial result"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/277/commits?per_page=100&page=1": [
+   {
+    "sha": "b84544a83d0b638fe2cfc266548e6b68228387e4"
+   },
+   {
+    "sha": "85ac3c705271508a5299d9546278f9cc33c9e485"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/279": {
+   "base": {
+    "ref": "main",
+    "sha": "54388ecf3e851e964ed57b9bcb8e6879d8333168"
+   },
+   "closed_at": "2026-12-23T18:52:31Z",
+   "created_at": "2026-12-23T18:21:47Z",
+   "head": {
+    "ref": "linux-more-unit-tests",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "a59b5a97888a8007abe98108486ddf36b68026e8"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/279",
+   "merge_commit_sha": "75efa7912b2657d8f51a1d09222f41443eb9c53b",
+   "merged_at": "2026-12-23T18:52:31Z",
+   "number": 279,
+   "title": "Run every unit test that can run on Linux in the Linux jobs of CI"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/279/commits?per_page=100&page=1": [
+   {
+    "sha": "a59b5a97888a8007abe98108486ddf36b68026e8"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/281": {
+   "base": {
+    "ref": "main",
+    "sha": "54388ecf3e851e964ed57b9bcb8e6879d8333168"
+   },
+   "closed_at": "2026-12-23T18:55:30Z",
+   "created_at": "2026-12-23T18:45:06Z",
+   "head": {
+    "ref": "fix-280-merge-head-wait",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "8e081752038b04605f868a89284348fcbd31b942"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/281",
+   "merge_commit_sha": "a98c5dd3962dcb2b75e590bde286ba8ef170a303",
+   "merged_at": "2026-12-23T18:55:30Z",
+   "number": 281,
+   "title": "Wait for a push to reach the pull request before merge-when-ready.py stops on an older head"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/281/commits?per_page=100&page=1": [
+   {
+    "sha": "8e081752038b04605f868a89284348fcbd31b942"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/283": {
+   "base": {
+    "ref": "main",
+    "sha": "0996b0127752397d1193b1e161044eea2f341277"
+   },
+   "closed_at": "2026-12-23T21:44:13Z",
+   "created_at": "2026-12-23T20:37:04Z",
+   "head": {
+    "ref": "progress-final-stages",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "28f51b9ee50dde97489b1af3e097dc9ffab6062b"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/283",
+   "merge_commit_sha": "79c3736feaf48d41b8ce59f073d55a2e31b7b3e7",
+   "merged_at": "2026-12-23T21:44:12Z",
+   "number": 283,
+   "title": "Say what runs after the last mutant's result in the heartbeat"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/283/commits?per_page=100&page=1": [
+   {
+    "sha": "e4a1a718623e7212f3e3f6c06ff1e5c90f652b4b"
+   },
+   {
+    "sha": "28f51b9ee50dde97489b1af3e097dc9ffab6062b"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/285": {
+   "base": {
+    "ref": "main",
+    "sha": "79c3736feaf48d41b8ce59f073d55a2e31b7b3e7"
+   },
+   "closed_at": "2026-12-23T22:54:20Z",
+   "created_at": "2026-12-23T22:43:57Z",
+   "head": {
+    "ref": "test-284-self-mutation-gaps",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "c4193ecf72f21862af6104260c8b86b555e5d36d"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/285",
+   "merge_commit_sha": "6da3c2ecf70bc45c837670afb4d0dc8e313bc0e1",
+   "merged_at": "2026-12-23T22:54:20Z",
+   "number": 285,
+   "title": "Test the crash attribution and init's macOS reason that self-mutation left unchecked"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/285/commits?per_page=100&page=1": [
+   {
+    "sha": "c4193ecf72f21862af6104260c8b86b555e5d36d"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/287": {
+   "base": {
+    "ref": "main",
+    "sha": "6da3c2ecf70bc45c837670afb4d0dc8e313bc0e1"
+   },
+   "closed_at": "2026-12-24T00:20:13Z",
+   "created_at": "2026-12-23T23:38:12Z",
+   "head": {
+    "ref": "fix-286-quoted-disable-comment",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "18efffa6a7bbd9d360dce940b99496c0fc814a03"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/287",
+   "merge_commit_sha": "a5143909bc035fce34f06b209086e280e4b4eccc",
+   "merged_at": "2026-12-24T00:20:13Z",
+   "number": 287,
+   "title": "Read a disable comment only where xcmutate: starts a comment"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/287/commits?per_page=100&page=1": [
+   {
+    "sha": "13a1a0d97214a17ddd5ac8c06de882e89aca8695"
+   },
+   {
+    "sha": "289fc21b4e9d03af976a96b0dbfb1beded381fd4"
+   },
+   {
+    "sha": "352d146f0582db5a64cb032181ecad72fef80f5d"
+   },
+   {
+    "sha": "c54e0c8a20745d692dbfd15de725037022098a10"
+   },
+   {
+    "sha": "958a9108b90dcff956dec1f5916747119ed9c40a"
+   },
+   {
+    "sha": "c9fd285f58627066d1b86584b1d91cac2b72730d"
+   },
+   {
+    "sha": "18efffa6a7bbd9d360dce940b99496c0fc814a03"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/288": {
+   "base": {
+    "ref": "main",
+    "sha": "a5143909bc035fce34f06b209086e280e4b4eccc"
+   },
+   "closed_at": "2026-12-24T00:31:28Z",
+   "created_at": "2026-12-24T00:20:54Z",
+   "head": {
+    "ref": "agent-trial-protocol",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "0a038851878fe41667165c754cb9dc3563339089"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/288",
+   "merge_commit_sha": "ab4f82ba442432a77e4fbd44824f0650210c0e10",
+   "merged_at": "2026-12-24T00:31:28Z",
+   "number": 288,
+   "title": "Add a protocol and an assessment for trials of a coding agent with and without xcmutate"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/288/commits?per_page=100&page=1": [
+   {
+    "sha": "dd8d5a8d4a0906f894b4a259e2bfab33756f6db8"
+   },
+   {
+    "sha": "d79e7e750663c7f54579ff6e59dae59c7cb2921f"
+   },
+   {
+    "sha": "56347ce4c4517fbe44b820ca800aae8fdf12d28e"
+   },
+   {
+    "sha": "948f0c91361c25dba1b118fdd04de3eb56c4c102"
+   },
+   {
+    "sha": "eb1d51292b393cc5258fc8f57b2d86a5777abb1d"
+   },
+   {
+    "sha": "ff356fe8e977ad9c4b1643e0ae7cb57b3f7e5517"
+   },
+   {
+    "sha": "b6aea6b10722df546ee77f3302a92fec4fcff030"
+   },
+   {
+    "sha": "cf59d0fd961d2285cd1581cc0949974da7308748"
+   },
+   {
+    "sha": "96d5c37390d39442532e9afa673c97b0515fc51b"
+   },
+   {
+    "sha": "775aa7270e023b4bacd266765ed9b152ac622915"
+   },
+   {
+    "sha": "606aa63581ab34b95bdfad7c47fbc3c9de110d5f"
+   },
+   {
+    "sha": "d5563f43db5a4c3e2186dc3f8b5088b201f84680"
+   },
+   {
+    "sha": "76db92492fb3d8cce60a6fdff13b937a6fa1ba7f"
+   },
+   {
+    "sha": "388082eed0492ff7b1e7d96fbf845e2d77f438fa"
+   },
+   {
+    "sha": "45054f0c5bf8ffe8f91773cc2f8b96266f527b6e"
+   },
+   {
+    "sha": "0a0e64341b090e04dd7801f6df69801f43dcc996"
+   },
+   {
+    "sha": "78abc03f2d1789a4ecd90ad2d7fc4c3eecba1c22"
+   },
+   {
+    "sha": "89e616470836c97968ba92497dd1c398b6ac1d2c"
+   },
+   {
+    "sha": "86061f2fb8bb2ec9e7675b7b83aa2dcca3e513ac"
+   },
+   {
+    "sha": "ee70d79079ddb2ba1cd659a9a1e32b262bad5f8c"
+   },
+   {
+    "sha": "b80373e9f3033755374b12c7f1be02f0f9c3728e"
+   },
+   {
+    "sha": "0a038851878fe41667165c754cb9dc3563339089"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/291": {
+   "base": {
+    "ref": "main",
+    "sha": "ab4f82ba442432a77e4fbd44824f0650210c0e10"
+   },
+   "closed_at": "2026-12-24T01:27:06Z",
+   "created_at": "2026-12-24T00:41:06Z",
+   "head": {
+    "ref": "fix-swiftpm-skip-labeled",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "9e34dcbe20c275891f02f9ec440132c30fa8970e"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/291",
+   "merge_commit_sha": "7c12d67944783f4dc077cc95ae318b3c73b3befd",
+   "merged_at": "2026-12-24T01:27:05Z",
+   "number": 291,
+   "title": "Match a Swift Testing function with argument labels in --only-testing and --skip-testing under --runner swiftpm"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/291/commits?per_page=100&page=1": [
+   {
+    "sha": "29714f5be7c1b7023c6f49f400bf08bfd2ad7283"
+   },
+   {
+    "sha": "9e34dcbe20c275891f02f9ec440132c30fa8970e"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/292": {
+   "base": {
+    "ref": "main",
+    "sha": "7c12d67944783f4dc077cc95ae318b3c73b3befd"
+   },
+   "closed_at": "2026-12-24T04:36:18Z",
+   "created_at": "2026-12-24T02:13:36Z",
+   "head": {
+    "ref": "self-mutation-speed",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "d072883b1b0a01b197bb66492ca3c6dc1534f948"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/292",
+   "merge_commit_sha": "25ce5d0759e5f4870c0e85a7203f0023d3f00514",
+   "merged_at": "2026-12-24T04:36:18Z",
+   "number": 292,
+   "title": "Keep the tests that remove work directories from listing the machine's temporary directory"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/292/commits?per_page=100&page=1": [
+   {
+    "sha": "d072883b1b0a01b197bb66492ca3c6dc1534f948"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/293": {
+   "base": {
+    "ref": "main",
+    "sha": "7c12d67944783f4dc077cc95ae318b3c73b3befd"
+   },
+   "closed_at": "2026-12-24T04:07:02Z",
+   "created_at": "2026-12-24T03:56:38Z",
+   "head": {
+    "ref": "test-self-mutation-gaps-290",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "2d88eaeb3f104030d282ebd3ec4f1993fc4b7c54"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/293",
+   "merge_commit_sha": "55ad8aab6a6860ac59620dc63fe7cae92b33aa80",
+   "merged_at": "2026-12-24T04:07:02Z",
+   "number": 293,
+   "title": "Test the gaps that 0.22.0's self-mutation found in MutantExecutor and SharedProcess"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/293/commits?per_page=100&page=1": [
+   {
+    "sha": "2d88eaeb3f104030d282ebd3ec4f1993fc4b7c54"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls/294": {
+   "base": {
+    "ref": "main",
+    "sha": "25ce5d0759e5f4870c0e85a7203f0023d3f00514"
+   },
+   "closed_at": "2026-12-24T05:33:47Z",
+   "created_at": "2026-12-24T05:01:36Z",
+   "head": {
+    "ref": "stable-key-tests-parallel",
+    "repo": {
+     "full_name": "RyoHirota68/xcmutate"
+    },
+    "sha": "8b78fa500fe3206efd6c31a31bb4c30099ab6995"
+   },
+   "html_url": "https://github.com/RyoHirota68/xcmutate/pull/294",
+   "merge_commit_sha": "ca75a16c0556e53ce48ed07282215a7c92eeb97f",
+   "merged_at": "2026-12-24T05:33:47Z",
+   "number": 294,
+   "title": "Check the files of the stable key's metamorphic tests side by side"
+  },
+  "repos/RyoHirota68/xcmutate/pulls/294/commits?per_page=100&page=1": [
+   {
+    "sha": "8b78fa500fe3206efd6c31a31bb4c30099ab6995"
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aagent-report-loop-check&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:30:30Z",
+    "created_at": "2026-12-23T16:36:28Z",
+    "number": 272
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aagent-trial-protocol&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-24T00:31:28Z",
+    "created_at": "2026-12-24T00:20:54Z",
+    "number": 288
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aagent-workflow-255&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T19:10:19Z",
+    "created_at": "2026-12-23T16:59:06Z",
+    "number": 276
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aauto-job-count&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T19:33:30Z",
+    "created_at": "2026-12-23T16:53:28Z",
+    "number": 274
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Achecks-regressions-help-only&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:18:54Z",
+    "created_at": "2026-12-23T14:25:26Z",
+    "number": 252
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aci-timing-report&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:27:37Z",
+    "created_at": "2026-12-23T16:34:03Z",
+    "number": 271
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Afix-257-compare-muter-detection&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:27:46Z",
+    "created_at": "2026-12-23T15:53:45Z",
+    "number": 258
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Afix-259-compare-missing-reports&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:35:24Z",
+    "created_at": "2026-12-23T16:31:40Z",
+    "number": 269
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Afix-280-merge-head-wait&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:55:30Z",
+    "created_at": "2026-12-23T18:45:06Z",
+    "number": 281
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Afix-286-quoted-disable-comment&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-24T00:20:13Z",
+    "created_at": "2026-12-23T23:38:12Z",
+    "number": 287
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Afix-swiftpm-skip-labeled&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-24T01:27:06Z",
+    "created_at": "2026-12-24T00:41:06Z",
+    "number": 291
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Alinux-more-unit-tests&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:52:31Z",
+    "created_at": "2026-12-23T18:21:47Z",
+    "number": 279
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Alinux-portable-tests&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:35:43Z",
+    "created_at": "2026-12-23T16:30:54Z",
+    "number": 268
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Amerge-head-binding&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T18:16:49Z",
+    "created_at": "2026-12-23T14:55:38Z",
+    "number": 256
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aprogress-final-stages&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T21:44:13Z",
+    "created_at": "2026-12-23T20:37:04Z",
+    "number": 283
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aself-mutation-resume&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T20:58:03Z",
+    "created_at": "2026-12-23T17:52:05Z",
+    "number": 277
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Aself-mutation-speed&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-24T04:36:18Z",
+    "created_at": "2026-12-24T02:13:36Z",
+    "number": 292
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Astable-key-tests-parallel&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-24T05:33:47Z",
+    "created_at": "2026-12-24T05:01:36Z",
+    "number": 294
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Atest-284-self-mutation-gaps&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-23T22:54:20Z",
+    "created_at": "2026-12-23T22:43:57Z",
+    "number": 285
+   }
+  ],
+  "repos/RyoHirota68/xcmutate/pulls?state=all&head=RyoHirota68%3Atest-self-mutation-gaps-290&per_page=100&page=1": [
+   {
+    "closed_at": "2026-12-24T04:07:02Z",
+    "created_at": "2026-12-24T03:56:38Z",
+    "number": 293
+   }
+  ]
+ }
+}
