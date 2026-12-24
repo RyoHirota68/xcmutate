@@ -45,14 +45,15 @@ The items: each required check of the base branch (from its branch protection an
 read, the jobs that CONTRIBUTING.md names, with an item `manual`); `swift test` with every unit test on macOS, from the job `unit-tests` or a
 local result of `swift-test`; the other checks of the group "CI runs these" that have a job of their own; each check
 of the group "Run these" (from a local result or a run of checks.yml on the head whose title names it); the group
-"must pass before the merge" (`regressions`, from a run of regressions.yml on the head or a local result); and the
+"must pass before the merge" (`regressions`, from a run of regressions.yml on the head or a local result; a run of one
+fixture, titled "(only <fixture>)", does not count); and the
 group of checks that need a person. A check run of the head that failed or was cancelled is an item too, required or
 not, as scripts/merge-when-ready.py stops on it; so is any check suite's run of a check whose name another suite's run
 passed. Of several runs of a workflow on the head, the newest decides. A run of checks.yml counts for the head when its
 title ("Checks of <ref>: <checks>") names the head commit (the plan gives `-f ref=<SHA>`) and it was started from the
 base branch, whose workflow it ran. One titled with the branch is stale: a run that the pull request started checked
 GitHub's merge commit, and a dispatch with the branch names no commit. A run of regressions.yml does not count when
-the change modifies that workflow. For a pull request from a fork, the regressions are looked for on regressions/pr-<number>, the branch a maintainer pushes its head to (CONTRIBUTING.md).
+the change modifies that workflow or scripts/regression-batches.py, which decides its job `regressions`. For a pull request from a fork, the regressions are looked for on regressions/pr-<number>, the branch a maintainer pushes its head to (CONTRIBUTING.md).
 The release's checks are listed and not needed.
 
 The status of the plan: `head-changed`; `attention` when an item failed, was cancelled or is blocked; `incomplete`
@@ -527,7 +528,9 @@ class Planner:
                                   "the pull request says why each changed, and the review reads them first "
                                   "(REVIEW.md, scripts/changed-gates.py, which also looks at assertions of tests)"))
         changes_checks = ".github/workflows/checks.yml" in selection["files"]
-        changes_regressions = ".github/workflows/regressions.yml" in selection["files"]
+        # The job regressions is decided by the branch's own regressions.yml and scripts/regression-batches.py
+        changes_regressions = any(f in selection["files"] for f in (".github/workflows/regressions.yml",
+                                                                    "scripts/regression-batches.py"))
         result["selection"] = selection
         result["diff_source"] = diff_source
         groups = selection["groups"]
@@ -538,6 +541,11 @@ class Planner:
         # pull request that changes it on the pull request's head, titled with its branch
         checks_runs = [run for run in (self.workflow_runs("checks.yml") if names("run") else []) if checks_ref(run)]
         regression_runs = self.workflow_runs("regressions.yml", regressions_branch) if regressions_branch else []
+        # A run of one fixture, to look into it ("Regressions of <branch> (only <fixture>)"), is not the check of all
+        # of them: it neither passes nor fails the item
+        diagnostic_runs = [run for run in regression_runs if "(only " in (run.get("display_title") or "")]
+        regression_runs = [run for run in regression_runs if run not in diagnostic_runs]
+        regression_ids = {str(run.get("id")) for run in regression_runs + diagnostic_runs}
         reported = set()   # workflow runs that an item of the plan reports for the head
         required, protection, rulesets = self.required(base_ref)
         if not (protection or rulesets):
@@ -659,10 +667,15 @@ class Planner:
         for check in groups["merge"]:
             statuses, words = self.local_evidence(check["name"])
             at_head = [run for run in regression_runs if (run.get("head_sha") or "").lower() == self.head]
+            looked_into = [run for run in diagnostic_runs if (run.get("head_sha") or "").lower() == self.head]
+            if looked_into:
+                words.append(f"{len(looked_into)} run(s) of one fixture on the head (not counted): "
+                             + ", ".join(str(run.get("id")) for run in looked_into))
             if changes_regressions and regression_runs:
-                # Started on the branch, a run uses the branch's regressions.yml, which this change modifies
+                # Started on the branch, a run uses the branch's regressions.yml and regression-batches.py, which this
+                # change modifies
                 words.append(f"the runs of regressions.yml on {regressions_branch} ran the change's own version of the "
-                             "workflow: not counted")
+                             "workflow or of scripts/regression-batches.py: not counted")
                 at_head, regression_runs = [], []
             if at_head:
                 run = max(at_head, key=lambda run: run.get("id", 0))   # the newest run on the head decides
@@ -670,8 +683,11 @@ class Planner:
                 status, said = self.never_ran(run, status, said)
                 statuses.append(status)
                 words.append(said)
-                # Every run of it on the head is this item: an older one that the newest replaced is not a failure
-                reported.update(str(r.get("id")) for r in at_head)
+                # Every run of it on the head is this item: an older one that the newest replaced is not a failure.
+                # Except one whose job plan failed (it may have refused an input): scripts/merge-when-ready.py stops
+                # on its failed checks, which are items of their own with what to give it
+                reported.update(str(r.get("id")) for r in at_head
+                                if r is run or not self.plan_failed(r))
             elif regression_runs:
                 run = regression_runs[0]
                 statuses.append("stale")
@@ -681,7 +697,7 @@ class Planner:
             dispatch = f"`gh workflow run regressions.yml --ref {regressions_branch}`"
             if changes_regressions:
                 # A run on the branch would use the changed workflow again: only a run on a Mac counts
-                dispatch = "no run of the changed regressions.yml counts"
+                dispatch = "no run of the changed regressions.yml or regression-batches.py counts"
             elif fork:
                 dispatch = (f"a maintainer pushes the head to regressions/pr-{self.number} and runs {dispatch}, as "
                             "CONTRIBUTING.md says for a fork (never when the change touches .github/)")
@@ -724,8 +740,18 @@ class Planner:
                                      .rstrip())
                 continue
             if status in ("failed", "cancelled"):
-                items.append(item(f"check-run:{name}:{run['id']}", name, "ci", status, words,
-                                  self.next_for_ci(status, run)))
+                next_step = self.next_for_ci(status, run)
+                workflow_run = {"id": run_id(run)}
+                if name in ("plan", "regressions") and run_id(run) in regression_ids and self.plan_failed(workflow_run):
+                    # regressions.yml's plan refuses a wrong fixture or batches of the dispatch, and a rerun fails the
+                    # same way: nothing in the code is to fix then
+                    jobs = self.newest_jobs(workflow_run)
+                    ignore = " ".join(f"`--ignore-check {n}@{jobs[n]['id']}`" for n in ("plan", "regressions")
+                                      if n in jobs and (jobs[n].get("conclusion") or "") not in ("success", "skipped"))
+                    next_step = (f"read the log of the job plan of run {run_id(run)}: when it says \"refused input: "
+                                 f"...\", nothing in the code is to fix, and scripts/merge-when-ready.py needs {ignore}; "
+                                 f"otherwise {next_step}")
+                items.append(item(f"check-run:{name}:{run['id']}", name, "ci", status, words, next_step))
 
         # The head again, before any status: evidence read while a push came in may belong to another commit
         self.last_pull = self.pull()
@@ -749,6 +775,21 @@ class Planner:
             "status of its checks is shown. Look at what the new head changed, then plan again with --head "
             f"{head_now or '<SHA>'}."], next=[])
         return result
+
+    def newest_jobs(self, run):
+        """The newest check run of each job of a workflow run on the head, by name."""
+        newest = {}
+        for job in self.raw_check_runs(self.head):
+            if run_id(job) == str(run.get("id")) and (job["name"] not in newest or job["id"] > newest[job["name"]]["id"]):
+                newest[job["name"]] = job
+        return newest
+
+    def plan_failed(self, run):
+        """Whether the job plan of a run of regressions.yml on the head ended in a way that stops
+        scripts/merge-when-ready.py (in its newest attempt)."""
+        plan = self.newest_jobs(run).get("plan")
+        return plan is not None and plan.get("status") == "completed" and (plan.get("conclusion") or "") not in (
+            "success", "neutral", "skipped")
 
     def never_ran(self, run, status, said):
         """A failed or cancelled workflow run whose failing jobs no runner took observed nothing: not-run. Its jobs

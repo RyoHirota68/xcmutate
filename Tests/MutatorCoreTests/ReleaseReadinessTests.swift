@@ -154,6 +154,55 @@ import Testing
         #expect(fewer.reason("regressions").contains("1 of 2 fixtures"))
     }
 
+    @Test func aBatchedRunPassesWithALineForEveryFixtureInTheLogOfItsLastJob() throws {
+        let batched = try Self.run(case: "batched")
+        #expect(batched.status == 0, "\(batched.output)")
+        #expect(batched.reason("regressions").contains("2 fixtures passed"))
+        let fewer = try Self.run(case: "batched-fewer")
+        #expect(fewer.notPassed == ["regressions": "incomplete"])
+        #expect(fewer.reason("regressions").contains("missing: Beta"), "\(fewer.reason("regressions"))")
+        // A fixture that failed in a run of it alone on the candidate is not hidden by a run of all that passed
+        let failedAlone = try Self.run(case: "batched-one-fixture-failed")
+        #expect(failedAlone.notPassed == ["regressions": "failed"], "\(failedAlone.output)")
+        #expect(failedAlone.reason("regressions").contains("regressions (1: Beta)"), "\(failedAlone.reason("regressions"))")
+        // A run whose job plan refused its inputs tested nothing, and a rerun would fail the same way
+        let badInput = try Self.run(case: "batched-one-fixture-bad-input")
+        #expect(badInput.status == 0, "\(badInput.output)")
+        // Nor does a newest run of all fixtures that its plan refused: the run of all before it decides
+        let newestRefused = try Self.run(case: "batched-newest-refused")
+        #expect(newestRefused.status == 0, "\(newestRefused.output)")
+        // A plan that failed without refusing an input (out of time, a checkout) is a failure
+        let planFailed = try Self.run(case: "batched-newest-plan-failed")
+        #expect(planFailed.notPassed == ["regressions": "failed"], "\(planFailed.output)")
+        // A plan that failed only in a later attempt does not make the run one that tested nothing
+        let refusedLater = try Self.run(case: "batched-newest-refused-after-a-failure")
+        #expect(refusedLater.status("regressions") != "passed", "\(refusedLater.output)")
+        // In a run of one fixture only the jobs of fixtures count: a build that failed ran no fixture
+        let buildFailed = try Self.run(case: "batched-one-fixture-build-failed")
+        #expect(buildFailed.status == 0, "\(buildFailed.output)")
+        // ...but a fixture that failed in an earlier attempt of that run still counts
+        let failedBefore = try Self.run(case: "batched-one-fixture-failed-then-build-failed")
+        #expect(failedBefore.notPassed == ["regressions": "failed"], "\(failedBefore.output)")
+        // ...also when the later attempt of the fixture's job started and was cancelled
+        let cancelledLater = try Self.run(case: "batched-one-fixture-failed-then-cancelled")
+        #expect(cancelledLater.notPassed == ["regressions": "failed"], "\(cancelledLater.output)")
+        // ...while an attempt of it that still runs leaves the item running
+        let rerunning = try Self.run(case: "batched-one-fixture-failed-then-rerunning")
+        #expect(rerunning.notPassed == ["regressions": "running"], "\(rerunning.output)")
+        // ...also when the run was listed as ended just before its rerun started
+        let unlisted = try Self.run(case: "batched-one-fixture-failed-then-rerun-unlisted")
+        #expect(unlisted.notPassed == ["regressions": "running"], "\(unlisted.output)")
+        // The batches of a run older than the build's artifact (7 days) are run again with the build
+        let longAgo = try Self.run(case: "batched-one-fixture-failed-long-ago")
+        let longAgoCommands = longAgo.report["commands"] as? [String] ?? []
+        #expect(longAgoCommands.contains("gh run rerun 199") && !longAgoCommands.contains("gh run rerun 199 --failed"),
+                "\(longAgoCommands)")
+        #expect((failedAlone.report["commands"] as? [String] ?? []).contains("gh run rerun 199 --failed"))
+        // A name with a dot, which scripts/regression-batches.py allows
+        let dotted = try Self.run(case: "batched-dotted-name")
+        #expect(dotted.status == 0, "\(dotted.output)")
+    }
+
     @Test func aFixtureJobWithoutARunnerIsNotAFailedRegression() throws {
         let result = try Self.run(case: "fixture-no-runner")
         #expect(result.notPassed == ["regressions": "incomplete"])

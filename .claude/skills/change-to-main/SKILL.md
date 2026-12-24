@@ -125,7 +125,7 @@ gh workflow run regressions.yml --ref <branch> && for _ in $(seq 60); do
         -q "[.[] | select(.headSha == \"$sha\" and .databaseId > $last)][0].databaseId // empty")"
   [ -n "$id" ] && break; sleep 5
 done
-[ -n "$id" ] && gh run watch "$id" --exit-status  # in the background; about 15 minutes when runners are free
+[ -n "$id" ] && gh run watch "$id" --exit-status  # in the background; about 50 minutes with the default two batches when runners are free
 ```
 
 No id after five minutes: the dispatch failed or ran another commit (the branch was not pushed, or was pushed

@@ -94,6 +94,7 @@ import Testing
         ("Sources/MutatorCore/Instrumenter.swift", true),
         ("Fixtures/Regression/StateLeak/expected.json", true),
         ("scripts/verify-regressions.sh", true),
+        ("scripts/regression-batches.py", true),
         ("Package.resolved", true),
         ("Sources/MutatorRunner/AgentGuideText.swift", false),
         ("Sources/MutatorRunner/ToolInfo.swift", false),

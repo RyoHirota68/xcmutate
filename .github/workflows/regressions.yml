@@ -14,16 +14,30 @@
 # Run it on a pull request's branch before merging a change that can change verdicts (scripts/checks-for-change.py
 # lists `regressions` for it), and on the commit to be released before its tag (docs/development/releasing.md). For a
 # pull request from a fork, whose branch is not in this repository, CONTRIBUTING.md says how a maintainer runs it. It is
-# not a required check and does not run for pull requests or pushes: macOS runners are scarce, and a run takes one
-# for the build and one for each fixture.
+# not a required check and does not run for pull requests or pushes: macOS runners are scarce.
 #
-# The tool is built once, then one job per fixture runs `scripts/verify-regressions.sh <fixture>` with that build; no
-# simulator. The job `regressions` waits for all of them and fails if any did not pass. A job that no runner took
-# ("The job was not acquired by Runner") failed for want of a runner, not because of a verdict:
-# `gh run rerun <id> --failed`. `runner` and `xcode` select another runner or another Xcode of the runner (for example
-# to compare its verdicts with the default's).
+# The tool is built once, then the fixtures run in batches, by default two, each on one macOS runner, one fixture after
+# another with `scripts/verify-regressions.sh <fixture>` and that build; no simulator. scripts/regression-batches.py
+# makes the batches from the directories of Fixtures/Regression (a new one gets a place without a change here) and the
+# measured minutes of each fixture, the longest first, and gives each batch's job a timeout from its minutes; the job
+# `plan` prints the plan. A batch runs all its fixtures also after one failed, and keeps each one's result, minutes,
+# reports and logs. The job `regressions` reads the results of every batch and fails unless each planned fixture
+# passed exactly once: a failure, a fixture without a result (its batch was cancelled or timed out) or with two fails
+# it, as does a job before it that failed or was cancelled.
+#
+# `batches` (1 to 14) spreads the fixtures over more runners; `fixture` runs that one alone, to look into it: the run's
+# title says so, its batch's job says whether the fixture passed, and the job `regressions` is skipped, since the run
+# is not the check of all fixtures that a merge or a release waits for (scripts/verify-pr.py and
+# scripts/release-readiness.py do not count a run titled "(only <fixture>)"). A wrong `fixture` or `batches` fails the
+# job `plan` with a line "refused input: ..." before anything runs; a rerun fails the same way. On a release candidate
+# scripts/release-readiness.py does not count such a run. On a pull request's head a new run with the right inputs
+# decides scripts/verify-pr.py's item, and the failed checks of the refused run stop scripts/merge-when-ready.py like
+# any other: give it `--ignore-check plan@<job id>` and `--ignore-check regressions@<job id>`. A job that no runner took ("The job was not
+# acquired by Runner") failed for want of a runner, not because of a verdict: `gh run rerun <id> --failed` runs the
+# failed batches again, each with all its fixtures. `runner` and `xcode` select another runner or another Xcode of the
+# runner (for example to compare its verdicts with the default's).
 name: Regressions
-run-name: "Regressions of ${{ github.ref_name }}"
+run-name: "Regressions of ${{ github.ref_name }}${{ inputs.fixture && format(' (only {0})', inputs.fixture) || '' }}"
 
 on:
   workflow_dispatch:
@@ -36,6 +50,14 @@ on:
         description: "Xcode version to select, e.g. 26.6 (empty: the runner's default)"
         required: false
         default: ""
+      batches:
+        description: "macOS runners to spread the fixtures over, 1 to 14"
+        required: false
+        default: "2"
+      fixture:
+        description: "Run only this fixture, to look into it (empty: all of them)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -44,25 +66,30 @@ env:
   XCODE_VERSION: ${{ inputs.xcode || vars.CI_XCODE || '' }}
 
 jobs:
-  fixtures:
-    # The fixtures, from the directory (a new one gets its job without a change here)
+  plan:
+    # The batches, from the directories of Fixtures/Regression and the minutes in scripts/regression-batches.py
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      names: ${{ steps.list.outputs.names }}
+      plan: ${{ steps.plan.outputs.plan }}
+      batches: ${{ steps.plan.outputs.batches }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - id: list
+      - id: plan
+        env:
+          BATCHES: ${{ inputs.batches || '2' }}
+          FIXTURE: ${{ inputs.fixture || '' }}
         run: |
           git log -1 --format='checking %H %s'
-          names="$(cd Fixtures/Regression && for d in */; do printf '%s\n' "${d%/}"; done | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')"
-          echo "fixtures: $names"
-          echo "names=$names" >> "$GITHUB_OUTPUT"
+          case "$BATCHES" in [1-9]|1[0-4]) ;; *) echo "refused input: batches must be 1 to 14, not $BATCHES"; exit 1 ;; esac
+          plan="$(python3 scripts/regression-batches.py plan --batches="$BATCHES" --only="$FIXTURE")"
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+          echo "batches=$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["batches"]))' "$plan")" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: fixtures
+    needs: plan
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'macos-latest' }}
     timeout-minutes: 30
     steps:
@@ -85,18 +112,19 @@ jobs:
           if-no-files-found: error
           # A re-run of all jobs uploads it again under the same name
           overwrite: true
-          # "Re-run failed jobs" does not run this job again: the fixture jobs of a later re-run still need the build
+          # "Re-run failed jobs" does not run this job again: the batches of a later re-run still need the build
           retention-days: 7
 
-  fixture:
-    needs: [fixtures, build]
-    name: regression (${{ matrix.fixture }})
+  batch:
+    needs: [plan, build]
+    name: regressions (${{ matrix.batch.label }})
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'macos-latest' }}
-    timeout-minutes: 60
+    # From the batch's planned minutes (scripts/regression-batches.py)
+    timeout-minutes: ${{ matrix.batch.timeout }}
     strategy:
       fail-fast: false
       matrix:
-        fixture: ${{ fromJSON(needs.fixtures.outputs.names) }}
+        batch: ${{ fromJSON(needs.plan.outputs.batches) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -112,38 +140,69 @@ jobs:
         with:
           name: xcmutate
           path: .build/ci-tool
-      - name: Run the fixture
+      - name: Run the fixtures
         env:
-          # A directory name, through the environment rather than into the script's text
-          FIXTURE: ${{ matrix.fixture }}
+          # Directory names, through the environment rather than into the script's text
+          FIXTURES: ${{ matrix.batch.fixtures }}
+          INDEX: ${{ matrix.batch.index }}
         run: |
           chmod +x .build/ci-tool/xcmutate
-          XCMUTATE_BIN="$PWD/.build/ci-tool/xcmutate" scripts/verify-regressions.sh "$FIXTURE"
+          # shellcheck disable=SC2086 # the names, split at their spaces
+          XCMUTATE_BIN="$PWD/.build/ci-tool/xcmutate" python3 scripts/regression-batches.py run \
+            --results ".build/regression-results/results-$INDEX.json" $FIXTURES
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: regression-results-${{ matrix.batch.index }}
+          path: .build/regression-results/results-${{ matrix.batch.index }}.json
+          if-no-files-found: ignore
+          # A re-run of the failed jobs uploads it again under the same name
+          overwrite: true
+          retention-days: 14
       - name: Keep the reports and logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: regression-${{ matrix.fixture }}
+          name: regression-batch-${{ matrix.batch.index }}
           path: |
             .build/regression/*.json
             .build/regression/*.log
+            .build/regression/*.out
           if-no-files-found: ignore
-          # A re-run of the failed jobs uploads them again under the same name
           overwrite: true
           retention-days: 14
 
   regressions:
-    # The result of the run in one job: passes only when every job before it passed
-    needs: [fixtures, build, fixture]
-    if: always()
+    # The result of the run in one job: passes only when every planned fixture passed exactly once and every job
+    # before it passed
+    needs: [plan, build, batch]
+    # Skipped in a run of one fixture: such a run is not the check of all of them, and a failed check on the commit
+    # would stop scripts/merge-when-ready.py
+    if: always() && !inputs.fixture
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: All fixtures passed
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        # No batch may have left results (the build failed): the next step says which fixtures have none
+        continue-on-error: true
+        with:
+          pattern: regression-results-*
+          path: results
+          merge-multiple: true
+      - name: Every planned fixture passed
         env:
-          LIST: ${{ needs.fixtures.result }}
+          PLAN_JSON: ${{ needs.plan.outputs.plan }}
+          PLAN: ${{ needs.plan.result }}
           BUILD: ${{ needs.build.result }}
-          FIXTURES: ${{ needs.fixture.result }}
+          BATCHES: ${{ needs.batch.result }}
         run: |
-          echo "listing the fixtures: $LIST; build: $BUILD; the fixtures: $FIXTURES"
-          [ "$LIST" = success ] && [ "$BUILD" = success ] && [ "$FIXTURES" = success ]
+          echo "planning: $PLAN; build: $BUILD; the batches: $BATCHES"
+          printf '%s' "$PLAN_JSON" > plan.json
+          shopt -s nullglob
+          checked=0
+          python3 scripts/regression-batches.py check --plan plan.json results/*.json || checked=$?
+          [ "$PLAN" = success ] && [ "$BUILD" = success ] && [ "$BATCHES" = success ] && [ "$checked" = 0 ]
