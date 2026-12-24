@@ -243,8 +243,9 @@ import Testing
     }
 
     /// Gates set in the run object of the config file count, also in flow style beside apostrophes and through a
-    /// merge key; gates of profiles, the commented-out gates and the `_gateExamples` that `xcmutate init` writes do not. A path with a control character is no companion and is
-    /// escaped in the log.
+    /// merge key; without a top-level run line the whole file is searched. Gates of other profiles, the
+    /// commented-out gates and the `_gateExamples` that `xcmutate init` writes do not count. A path with a control
+    /// character is no companion, and a path in a reason is quoted on one line.
     @Test func findsOnlyGatesThatAreSetAndEscapesPaths() throws {
         try withTemporaryDirectory { directory in
             let result = try Self.python("""
@@ -259,10 +260,12 @@ import Testing
                 print(module.names_gate("xcmutate.config.json", '{"profiles": {"pr": {"_gateExamples": {"failOnSurvived": true}}}}'),
                       module.names_gate("xcmutate.config.json", '{"run": {"failUnder": 80}}'),
                       module.names_gate("xcmutate.config.json", '{"run": '))
-                print(module.is_companion("docs/a\\n::error::x.md"), module.printable("docs/a\\n::error::x.md"))
+                print(module.is_companion("docs/a\\n::error::x.md"), module.code("docs/a\\n::error::x.md"),
+                      module.names_gate("xcmutate.yml", "{run: {failOnSurvived: true}}"),
+                      module.names_gate("xcmutate.yml", "\\ufeffrun:\\n  failUnder: 80\\n"))
                 """, in: directory)
             #expect(result.status == 0, "\(result.output)")
-            #expect(result.output == "False True False True True\nFalse True False\nFalse True True\nFalse docs/a\\n::error::x.md\n", "\(result.output)")
+            #expect(result.output == "False True True True True\nFalse True False\nFalse True True\nFalse `docs/a ::error::x.md` True True\n", "\(result.output)")
         }
     }
 }

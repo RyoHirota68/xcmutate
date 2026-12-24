@@ -209,7 +209,7 @@ def plan_comparison(env):
         return None, None, NOT_APPLICABLE, "the pull request changes no file"
     swift, companions, other = classify(changed)
     if other:
-        shown = ", ".join(map(printable, sorted(other)[:3])) + (f" and {len(other) - 3} more" if len(other) > 3 else "")
+        shown = ", ".join(map(code, sorted(other)[:3])) + (f" and {len(other) - 3} more" if len(other) > 3 else "")
         return None, None, NOT_APPLICABLE, ("the pull request changes files that are neither Swift tests nor "
                                             f"companions ({shown})")
     if not swift:
@@ -249,9 +249,9 @@ def parse_accepted(text, where):
             if not isinstance(entry, dict) or not all(isinstance(entry.get(name), str)
                                                       for name in ("key", "reason", "acceptedAt")) \
                     or not isinstance(entry.get("location", ""), str):
-                raise ValueError(f"an entry without the strings key, reason and acceptedAt: {entry!r:.200}")
+                raise ValueError(f"an entry without the strings key, reason and acceptedAt: {code(repr(entry)[:200])}")
             if reasons.get(entry["key"], entry["reason"]) != entry["reason"]:
-                raise ValueError(f"the key {entry['key']!r:.200} twice, with different reasons")
+                raise ValueError(f"the key {code(repr(entry['key'])[:200])} twice, with different reasons")
             reasons[entry["key"]] = entry["reason"]
     except ValueError as error:
         raise Incomplete(f"{ACCEPTED} of {where} cannot be read ({error})") from None
@@ -296,15 +296,16 @@ def names_gate(name, text):
             return isinstance(value, list) and any(map(walk, value))
         return walk(data.get("run")) if isinstance(data, dict) else True
     # YAML is not parsed. The lines of the top-level key run (to the next top-level key): a gate's name followed by
-    # a colon anywhere outside a whole-line comment counts, also in a string or a trailing comment. With an alias or
-    # a merge key there, the whole file is searched instead
-    lines, block = text.splitlines(), []
+    # a colon anywhere outside a whole-line comment counts, also in a string or a trailing comment
+    lines, block = text.removeprefix("\ufeff").splitlines(), []
     for index, line in enumerate(lines):
         if re.match(r"[\"']?run[\"']?\s*:", line):
             block = [line] + [following for following in itertools.takewhile(
                 lambda following: not following or following[0] in " \t#", lines[index + 1:])]
             break
-    if any(re.search(r"(^|[\s,{\[:])[*&]|<<\s*:", line) for line in block if not line.lstrip().startswith("#")):
+    # No top-level run line (a flow mapping, an indented document) or an alias or merge key in it: the whole file
+    if not block or any(re.search(r"(^|[\s,{\[:])[*&]|<<\s*:", line) for line in block
+                        if not line.lstrip().startswith("#")):
         block = lines
     keys = "|".join(GATE_KEYS)
     return any(re.search(rf"\b({keys})[\"']?\s*:", line) for line in block if not line.lstrip().startswith("#"))
@@ -320,12 +321,6 @@ def config_with_gates():
         if path.is_file() and names_gate(name, path.read_text(errors="replace")):
             return name
     return None
-
-
-def printable(path):
-    """A path as the log may show it: control characters escaped, so that a file name cannot start a line with a
-    workflow command."""
-    return json.dumps(path)[1:-1] if any(ord(char) < 32 or ord(char) == 127 for char in path) else path
 
 
 def argument(env, name):
@@ -386,7 +381,7 @@ def acceptance_policy(base, plan, env, directory):
         same = os.path.samefile(given, root_file) if os.path.exists(given) and root_file.exists() \
             else Path(given) == root_file
         if same:
-            raise Incomplete(f"args give --accepted {explicit}, the {ACCEPTED} that this pull request changes: "
+            raise Incomplete(f"args give --accepted {code(explicit)}, the {ACCEPTED} that this pull request changes: "
                              "both runs would read the version of the pull request, not the one of the merge base")
         return given, label, changes
     path = Path(directory) / ACCEPTED

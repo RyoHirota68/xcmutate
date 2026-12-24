@@ -279,17 +279,17 @@ git switch -qc rename-out main
 touch_test
 mkdir -p notes && git mv docs/guide.md notes/guide.md
 git_local commit -qam "Move the guide"
-one_run rename-out "neither Swift tests nor companions (notes/guide.md)"
+one_run rename-out "neither Swift tests nor companions (\`notes/guide.md\`)"
 git switch -qc test-markdown main
 touch_test
 echo "# Sample" >Tests/ShopTests/sample.md
 stage && git_local commit -qm "Add a Markdown fixture"
-one_run test-markdown "neither Swift tests nor companions (Tests/ShopTests/sample.md)"
+one_run test-markdown "neither Swift tests nor companions (\`Tests/ShopTests/sample.md\`)"
 git switch -qc workflow main
 touch_test
 mkdir -p .github/workflows && echo "name: ci" >.github/workflows/ci.yml
 stage && git_local commit -qm "Add a workflow"
-one_run workflow "neither Swift tests nor companions (.github/workflows/ci.yml)"
+one_run workflow "neither Swift tests nor companions (\`.github/workflows/ci.yml\`)"
 git switch -qc docs-only main
 echo "More." >>docs/guide.md
 git_local commit -qam "Say more"
