@@ -147,14 +147,15 @@ import Testing
     @Test func aPullRequestTakesTheReservedSlotDuringTheRun() throws {
         try withTemporaryDirectory { directory in
             let queue = directory.appendingPathComponent("queue")
-            let environment = Self.environment(directory, slots: 3, seconds: 2)
+            let environment = Self.environment(directory, slots: 3, seconds: 5)
             let runner = try Self.start(["run", queue.path, "--parts", "4", "--workers", "3", "--", "Sources/A.swift"], environment)
             let taken = { ["slot", "slot2", "slot3"].filter { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }.count }
             // Two of the three slots go to parts; the third stays free while the third part waits for a slot
             #expect(Self.waitUntil(30) { taken() == 2 })
             usleep(300_000)
             #expect(taken() == 2)
-            let background = try #require(runProcess("/usr/bin/python3", [Self.slots(directory), "acquire", "--class", "background", "--no-wait", "another part"], environment: environment))
+            // In a shell that releases what it took, so that a slot taken by mistake does not stay with the test
+            let background = try #require(runProcess("/bin/sh", ["-c", "\"$0\" \"$1\" acquire --class background --no-wait 'another part'; r=$?; [ $r = 0 ] && \"$0\" \"$1\" release; exit $r", "/usr/bin/python3", Self.slots(directory)], environment: environment))
             #expect(background.status == 1, "\(background.output)")
             let pull = try #require(runProcess("/bin/sh", ["-c", "\"$0\" \"$1\" acquire --no-wait 'PR 1 checks' && \"$0\" \"$1\" release", "/usr/bin/python3", Self.slots(directory)], environment: environment))
             #expect(pull.status == 0, "\(pull.output)")
@@ -380,6 +381,8 @@ import Testing
             // Options that leave each session of a part cut short or sampled
             let limited = try Self.run(["run", queue.path, "--parts", "2", "--", "Sources/A.swift", "--time-limit=30m"], Self.environment(directory))
             #expect(limited.status == 2 && limited.output.contains("no --time-limit"), "\(limited.output)")
+            let gated = try Self.run(["run", queue.path, "--parts", "2", "--", "Sources/A.swift", "--fail-on-survived"], Self.environment(directory))
+            #expect(gated.status == 2 && gated.output.contains("no gate (--fail-on-survived)"), "\(gated.output)")
             // self-mutation.sh takes its default files only without arguments, and each part gets --shard
             let defaults = try Self.run(["run", queue.path, "--parts", "2"], Self.environment(directory))
             #expect(defaults.status == 2 && defaults.output.contains("give the files or --since"), "\(defaults.output)")

@@ -16,7 +16,7 @@ The arguments after `--` are those of scripts/self-mutation.sh (files, --since <
   of the checkout that git does not ignore, and would copy the other parts' files.
 - `run` writes <dir>/plan.json with the number of parts, the arguments (files or --since: self-mutation.sh's default
   files are not taken with --shard; no --time-limit, --stop-when-gate-decided or --max-mutants, which leave a part
-  incomplete), HEAD, a digest of the uncommitted changes and the SHA-256 of the tool, which it
+  incomplete, and no gate, since `merge` judges the result), HEAD, a digest of the uncommitted changes and the SHA-256 of the tool, which it
   builds once (`swift build`, copied to <dir>/xcmutate; XCMUTATE_BIN names another build). Every part runs that tool
   on those sources with those arguments: a worker refuses to start a part when HEAD, the uncommitted changes (the
   diff against HEAD and the untracked files that git does not ignore) or the tool differ from the plan, and a plan's
@@ -77,8 +77,6 @@ _spec.loader.exec_module(heavy)
 PENDING, RUNNING, INTERRUPTED, FAILED, DONE = "pending", "running", "interrupted", "failed", "done"
 # A part that ends cut short this many times while its worker was not asked to stop is failed, not taken again
 CUT_LIMIT = 2
-# The exit statuses of a self-mutation.sh whose run a signal stopped (SIGHUP, SIGINT, SIGTERM)
-SIGNALLED = (129, 130, 143)
 stopping = False
 
 
@@ -184,7 +182,8 @@ def in_use(path):
     except OSError:
         return False
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Shared: two looks at once do not take each other for a run
+        fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
         return False
     except OSError:
         return True
@@ -211,12 +210,13 @@ def part_state(plan, directory, index, cut=0):
     status = record.get("exitStatus")
     report = read_json(os.path.join(path, "report.json"))
     if report is None:
-        if status is None or status in SIGNALLED:
+        if status is None or status > 128:
             if cut >= CUT_LIMIT:
                 return FAILED, (f"ended {cut} times without a report (see part-{index}/queue-part.log);"
                                 " --retry-failed starts it again")
             # Continued from its journal when that records a mutant, else started again from the beginning
             return INTERRUPTED, "stopped before its report"
+        # Not ended by a signal (128 + its number: Ctrl-C, SIGTERM, SIGKILL, a crash): a failed build or baseline
         return FAILED, f"ended with exit {status} without a report (see part-{index}/queue-part.log)"
     if status is None:
         if cut >= CUT_LIMIT:
@@ -256,8 +256,16 @@ def history(directory):
 
 
 def states(plan, directory):
+    """{part: (state, why)}; the caller holds the lock of the queue (Lock)."""
     cut, _ = history(directory)
     return {index: part_state(plan, directory, index, cut.get(index, 0)) for index in range(1, plan["parts"] + 1)}
+
+
+def locked_states(plan, directory):
+    """states() under the lock of the queue: a claim is written under it, so that a part whose self-mutation.sh is
+    about to start is seen as claimed, not looked at with in_use while its script takes its own lock."""
+    with Lock(directory):
+        return states(plan, directory)
 
 
 def claimable(index, state, retry):
@@ -308,6 +316,11 @@ def plan_for(directory, parts, arguments):
         if cutting:
             # Each session of a part would end cut short or sampled: a part would never be whole
             fail(f"the arguments take no {', '.join(cutting)}: every part runs all of its mutants")
+        gates = [word.split("=")[0] for word in arguments
+                 if word.split("=")[0] in ("--fail-on-survived", "--fail-under", "--baseline-report")]
+        if gates:
+            # A part's run would end with a gate's exit status; the merged result is judged as a whole run is
+            fail(f"the arguments take no gate ({', '.join(gates)}): `merge` judges the merged result")
         if not arguments:
             # self-mutation.sh takes its default files only when it gets no argument, and each part gets --shard
             fail("give the files or --since <tag> after --: self-mutation.sh's default files are not taken with --shard")
@@ -577,10 +590,10 @@ def command_run(options):
     statuses = [process.wait() for process in workers]
     # Parts that workers of `work` still run: the split ends with them
     interval = float(os.environ.get("SELF_MUTATION_QUEUE_INTERVAL", "60"))
-    while not stopping and any(state == RUNNING for state, _ in states(plan, options.directory).values()):
+    while not stopping and any(state == RUNNING for state, _ in locked_states(plan, options.directory).values()):
         time.sleep(min(interval, 10))
     print_status(plan, options.directory)
-    left = [index for index, (state, _) in states(plan, options.directory).items() if state != DONE]
+    left = [index for index, (state, _) in locked_states(plan, options.directory).items() if state != DONE]
     if left:
         print(f"self-mutation-queue: parts not done: {', '.join(map(str, left))}", file=sys.stderr)
         return 1
@@ -626,7 +639,7 @@ def timings(plan, directory):
 
 
 def print_status(plan, directory, as_json=False):
-    parts = states(plan, directory)
+    parts = locked_states(plan, directory)
     times = timings(plan, directory)
     if as_json:
         print(json.dumps(dict(parts=plan["parts"], arguments=plan["arguments"], head=plan["head"],
@@ -656,7 +669,7 @@ def command_merge(options):
     plan = read_json(os.path.join(directory, "plan.json"))
     if plan is None:
         fail(f"no plan in {directory}")
-    parts = states(plan, directory)
+    parts = locked_states(plan, directory)
     left = {index: f"{state} ({why})" for index, (state, why) in parts.items() if state != DONE}
     if left:
         fail("not every part is done: " + "; ".join(f"part {index} {what}" for index, what in left.items()))
