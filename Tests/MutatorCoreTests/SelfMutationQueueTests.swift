@@ -62,12 +62,21 @@ import Testing
         return script(URL(fileURLWithPath: lock).deletingLastPathComponent())
     }
 
-    /// Starts the script in a process group of its own (so that a signal can reach it and its parts as Ctrl-C would).
+    /// Starts the script in a process group of its own (so that a signal can reach it and its parts as Ctrl-C would),
+    /// with every signal unblocked and the default action of those the script handles, as from a shell: a child
+    /// inherits the signals that the test process blocks or ignores across exec, and in the Linux jobs of CI the
+    /// script did not stop on SIGTERM or SIGINT without this (as in SelfMutationCheckTests).
     static func start(_ arguments: [String], _ environment: [String: String], output: URL? = nil) throws -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = ["-c", "import os, sys; os.setpgid(0, 0); os.execv(sys.executable, [sys.executable] + sys.argv[1:])",
-                             try script(of: environment)] + arguments
+        process.arguments = ["-c", """
+            import os, signal, sys
+            signal.pthread_sigmask(signal.SIG_SETMASK, [])
+            for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                signal.signal(s, signal.SIG_DFL)
+            os.setpgid(0, 0)
+            os.execv(sys.executable, [sys.executable] + sys.argv[1:])
+            """, try script(of: environment)] + arguments
         process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
         if let output {
             FileManager.default.createFile(atPath: output.path, contents: nil)
