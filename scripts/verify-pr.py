@@ -339,10 +339,12 @@ class Planner:
             if key not in latest or run["id"] > latest[key]["id"]:
                 latest[key] = run
         # As scripts/merge-when-ready.py: every check suite's newest run of each name counts, failed ones too; only a
-        # cancelled run that a newer run of the same name replaced (a new event on the same commit) is passed over
+        # cancelled run that a newer run of the same name, not cancelled itself, replaced (a new event on the same
+        # commit) is passed over
         return [run for run in sorted(latest.values(), key=lambda run: run["id"])
                 if not (run.get("conclusion") == "cancelled"
-                        and any(o["name"] == run["name"] and o["id"] > run["id"] for o in latest.values()))]
+                        and any(o["name"] == run["name"] and o["id"] > run["id"] and o.get("conclusion") != "cancelled"
+                                for o in latest.values()))]
 
     def check_status(self, runs, name, skipped_passes=False):
         """(status, words, the runs) of the check runs of one name on the head, over every check suite: one that

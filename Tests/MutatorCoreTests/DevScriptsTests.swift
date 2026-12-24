@@ -453,7 +453,8 @@ import Testing
         print(state.get("merge_stderr", ""), file=sys.stderr)
         sys.exit(state.get("merge_status", 0))
     if args[:2] == ["run", "view"] and args[-1] == "event":    # the event that started the workflow run
-        if state.get("event_error"):
+        events = sum(1 for call in calls if call[:2] == ["run", "view"] and call[-1] == "event")
+        if events <= state.get("event_errors", 0):    # the first ones fail, as a 502 does
             print("HTTP 502: Bad Gateway", file=sys.stderr); sys.exit(1)
         out({"event": state.get("run_events", {}).get(args[2], "pull_request")})
     if args[0] == "api" and "/actions/jobs/" in args[-1]:    # a job that ran has a runner and steps
@@ -502,7 +503,7 @@ import Testing
 
     static func checkRun(_ id: Int, _ name: String, _ status: String, _ conclusion: String? = nil, annotations: Int = 0,
                          run: Int = 900) -> [String: Any] {
-        ["id": id, "name": name, "status": status, "conclusion": conclusion ?? NSNull(),
+        ["id": id, "name": name, "status": status, "conclusion": conclusion ?? NSNull(), "check_suite": ["id": run],
          "details_url": "https://github.com/owner/repo/actions/runs/\(run)/job/\(id)",
          "html_url": "https://github.com/owner/repo/actions/runs/\(run)/job/\(id)",
          "output": ["title": NSNull(), "summary": NSNull(), "annotations_count": annotations]]
@@ -701,7 +702,7 @@ import Testing
         #expect(unrunComment.contains("- regressions ended with cancelled (not required, cancelled before it started"), "\(unrunComment)")
         #expect(unrunComment.contains("- build ended with cancelled"), "\(unrunComment)")
 
-        let merged = try Self.run(state, ["--once", "--ignore-check", "regressions@901"])
+        let merged = try Self.run(state, ["--once", "--ignore-check", "regressions@13"])
         #expect(merged.status == 0, "\(merged.output)")
         #expect(merged.output.contains("regressions ended with failure (given with --ignore-check)"), "\(merged.output)")
         #expect(Self.merges(merged.calls).count == 1)
@@ -713,14 +714,27 @@ import Testing
         // The event of the run is read once, however many of its jobs were cancelled
         #expect(merged.calls.filter { $0 == ["run", "view", "901", "--repo", "owner/repo", "--json", "event"] }.count == 1)
 
-        // Another dispatch on the same head whose regressions really ran and failed is not covered by the run named
-        let again = [Self.checkRun(21, "regressions", "completed", "failure", run: 902)]
-        let rerun = try Self.run(state.merging(["run_events": ["901": "workflow_dispatch", "902": "workflow_dispatch"],
-                                                "check_runs": Self.linuxPassed + Self.manualRegressions + again]) { $1 },
-                                 ["--once", "--ignore-check", "regressions@901"])
-        #expect(rerun.status == 1 && rerun.output.contains("stopped: #5: regressions ended with failure on 01234567 (--ignore-check covers only the run it names"), "\(rerun.output)")
-        #expect(rerun.output.contains("actions/runs/902/job/21"), "\(rerun.output)")
-        #expect(Self.merges(rerun.calls).isEmpty)
+        // Another dispatch on the same head, or a new attempt of the same run, whose regressions really ran and failed
+        // is another job: the job named does not cover it
+        for (job, run) in [(21, 902), (22, 901)] {
+            let again = [Self.checkRun(job, "regressions", "completed", "failure", run: run)]
+            let rerun = try Self.run(state.merging(["run_events": ["901": "workflow_dispatch", "902": "workflow_dispatch"],
+                                                    "check_runs": Self.linuxPassed + Self.manualRegressions + again]) { $1 },
+                                     ["--once", "--ignore-check", "regressions@13"])
+            #expect(rerun.status == 1 && rerun.output.contains("stopped: #5: regressions ended with failure on 01234567 (--ignore-check covers only the job it names"), "\(rerun.output)")
+            #expect(rerun.output.contains("actions/runs/\(run)/job/\(job)"), "\(rerun.output)")
+            #expect(Self.merges(rerun.calls).isEmpty)
+        }
+
+        // A job that ran and was cancelled at its timeout is not hidden by a newer dispatch of it cancelled before it
+        // started: only a newer run that was not cancelled replaces a cancelled one
+        let ranThenCancelled = [Self.checkRun(31, "regression (a)", "completed", "cancelled", run: 901),
+                                Self.checkRun(32, "regression (a)", "completed", "cancelled", run: 902)]
+        let hidden = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "jobs_that_ran": ["31"],
+                                   "run_events": ["901": "workflow_dispatch", "902": "workflow_dispatch"],
+                                   "check_runs": Self.linuxPassed + ranThenCancelled])
+        #expect(hidden.status == 1 && hidden.output.contains("stopped: #5: regression (a) ended with cancelled"), "\(hidden.output)")
+        #expect(hidden.output.contains("actions/runs/901/job/31"), "\(hidden.output)")
 
         // Polling, each ended job is read once, not at every poll
         let polled = try Self.run(state.merging(["check_runs": [[Self.linuxPassed[0], Self.checkRun(2, "linux (swift 6.4)", "in_progress")]
@@ -731,17 +745,20 @@ import Testing
         #expect(polled.calls.filter { $0.starts(with: ["pr", "view"]) }.count == 2, "\(polled.output)")
         #expect(polled.calls.filter { $0.last == "repos/owner/repo/actions/jobs/11" }.count == 1, "\(polled.calls)")
 
-        // When what started the run cannot be read, the failed check stops the script with its name, as before
-        let unread = try Self.run(state.merging(["event_error": true]) { $1 }, ["--once", "--ignore-check", "regressions@901"])
-        #expect(unread.status == 1 && unread.output.contains("could not read what started run 901"), "\(unread.output)")
-        #expect(unread.output.contains("stopped: #5: build ended with cancelled"), "\(unread.output)")
+        // When what started the run cannot be read (a GitHub error), the check waits for the next poll, which reads it
+        let unread = try Self.run(state.merging(["event_errors": 1]) { $1 }, ["--once", "--ignore-check", "regressions@13"])
+        #expect(unread.status == 3, "\(unread.output)")
+        #expect(unread.output.contains("could not read what started run 901"), "\(unread.output)")
+        #expect(unread.output.contains("read again at the next poll"), "\(unread.output)")
+        let recovered = try Self.run(state.merging(["event_errors": 1]) { $1 }, ["--interval", "0", "--ignore-check", "regressions@13"])
+        #expect(recovered.status == 0 && Self.merges(recovered.calls).count == 1, "\(recovered.output)")
 
-        // A name without its run is refused before anything is read
+        // A name without its job is refused before anything is read
         let bare = try Self.run(state, ["--once", "--ignore-check", "regressions"])
-        #expect(bare.status == 2 && bare.output.contains("give NAME@RUN"), "\(bare.output)")
+        #expect(bare.status == 2 && bare.output.contains("give NAME@JOB"), "\(bare.output)")
         #expect(bare.calls.isEmpty)
 
-        let noComment = try Self.run(state.merging(["comment_status": 1]) { $1 }, ["--once", "--ignore-check", "regressions@901"])
+        let noComment = try Self.run(state.merging(["comment_status": 1]) { $1 }, ["--once", "--ignore-check", "regressions@13"])
         #expect(noComment.status == 0 && noComment.output.contains("could not comment on the ignored checks"), "\(noComment.output)")
     }
 
@@ -770,12 +787,12 @@ import Testing
         // --ignore-check covers only a job of a run started by hand: a failed unit-tests of the pull request's CI stops
         let ciFailed = Self.checkRun(3, "unit-tests", "completed", "failure")
         let ci = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed + [ciFailed]],
-                              ["--once", "--ignore-check", "unit-tests@900"])
+                              ["--once", "--ignore-check", "unit-tests@3"])
         #expect(ci.status == 1 && ci.output.contains("stopped: #5: unit-tests ended with failure on 01234567 (--ignore-check covers only"), "\(ci.output)")
         #expect(Self.merges(ci.calls).isEmpty)
 
         let named = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed],
-                                 ["--once", "--ignore-check", "linux (swift 6.3)@900"])
+                                 ["--once", "--ignore-check", "linux (swift 6.3)@1"])
         #expect(named.status == 1 && named.output.contains("--ignore-check names a required check (linux (swift 6.3))"), "\(named.output)")
         #expect(Self.merges(named.calls).isEmpty)
     }

@@ -34,14 +34,18 @@ the checks that `gh pr checks --required` reports), on that commit.
   whatever the merge needs from it has to have passed before the script is started (see below). The script says so
   once in its log and, after the merge, in a comment on the pull request. A job cancelled after it started (by hand, or at its `timeout-minutes`, which GitHub reports as a
   cancellation) still stops it, and so does a cancelled required job.
-- --ignore-check NAME@RUN (it can be given more than once) names a check that is not required and one workflow run,
-  started by hand, in which the person who starts the script has decided not to look at it because the same check
-  passed in another way on the --head commit (such as all the regressions run locally while the GitHub run of the
-  regressions failed for want of a runner). A failure or cancellation of that check in that run does not stop the
-  script: it is said in the log and, after the merge, in a comment on the pull request. The same check in another run
-  (another dispatch on the same commit, whose jobs may really have run) still stops it. It never covers a check of a run that a
+- --ignore-check NAME@JOB (it can be given more than once) names a check that is not required and the id of one job
+  of it, in a workflow run started by hand, that the person who starts the script has decided not to look at because
+  the same check passed in another way on the --head commit (such as all the regressions run locally while the GitHub
+  run of the regressions failed for want of a runner; the job id is the one that the script's stop message gives). A
+  failure or cancellation of that job does not stop the script: it is said in the log and, after the merge, in a
+  comment on the pull request. Any other job of the check (another dispatch on the same commit, or a new attempt of the
+  same run, whose jobs may really have run) still stops it. It never covers a check of a run that a
   push or the pull request started (the CI of the pull request, macOS `unit-tests` among them), and a required check
   cannot be named: naming one stops the script.
+- When what started a workflow run, or a job, cannot be read (a GitHub error), the check waits for the next poll.
+- A cancelled check run is passed over when a newer run of the same name that was not cancelled replaced it (a new
+  event on the same commit); a newer cancelled one does not hide it.
 - A check that failed, timed out or was cancelled for another reason stops the script with the check's name and link,
   whether it is required or not (a failing macOS `unit-tests` stops it too). So do a conflict with the base branch,
   a draft, a closed pull request, and a refused merge. A merge refused with "the base branch policy prohibits the
@@ -82,6 +86,10 @@ BASE_MODIFIED = "Base branch was modified"
 BASE_MODIFIED_RETRIES = 3
 FAILED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"}
 PASSED = {"success", "neutral", "skipped"}
+
+
+class Unknown(Exception):
+    """What started a workflow run, or a job, could not be read: looked at again at the next poll."""
 
 
 class Stop(Exception):
@@ -165,7 +173,7 @@ class Watcher:
         self.refusals = 0       # merges refused by the branch policy in a row
         self.base_moves = 0     # merges refused because the base branch had just moved, in a row
         self.last_line = None
-        self.ignore = set(ignore)   # (check, workflow run) that the person chose not to look at: not required ones
+        self.ignore = set(ignore)   # (check, job id) that the person chose not to look at: not required ones
         self.ignored = {}       # job or check run id -> (name, a line about a check that did not stop the merge)
         self.events = {}        # workflow run -> the event that started it
         self.unstarted = {}     # job id -> whether it was cancelled before a runner took it
@@ -297,14 +305,19 @@ class Watcher:
                     self.skip_job(name, run)
                 continue
             if conclusion == "cancelled" and any(other["name"] == name and other["id"] > run["id"]
+                                                 and other.get("conclusion") != "cancelled"
                                                  for other in latest.values()):
                 continue    # a newer run of the same check (a new event on the same commit) replaced it
-            if conclusion in FAILED and name not in required and self.started_by_hand(run) and (
-                    self.named(name, run) or (conclusion == "cancelled" and self.never_started(run))):
-                self.ignore_run(name, conclusion, run)
+            try:
+                if conclusion in FAILED and name not in required and self.started_by_hand(run) and (
+                        self.named(name, run) or (conclusion == "cancelled" and self.never_started(run))):
+                    self.ignore_run(name, conclusion, run)
+                    continue
+            except Unknown as error:
+                waiting.append(f"{name} ({error}; read again at the next poll)")
                 continue
             if conclusion in FAILED:
-                given = (" (--ignore-check covers only the run it names, and only one started by hand)"
+                given = (" (--ignore-check covers only the job it names, and only in a run started by hand)"
                          if any(name == ignored for ignored, _ in self.ignore) else "")
                 raise Stop(f"#{self.number}: {name} ended with {conclusion} on {sha[:8]}{given}: {run.get('html_url') or ''}"
                            f"\n  read it with `gh run view --job {(job_ids(run) or ('', run['id']))[1]} --log-failed`, "
@@ -360,9 +373,7 @@ class Watcher:
             try:
                 data = self.github.json("run", "view", ids[0], "--repo", self.github.repo, "--json", "event")
             except (RuntimeError, json.JSONDecodeError) as error:
-                # Not known: the check stops the script as any failed one does, with its name and link
-                self.say(f"#{self.number}: could not read what started run {ids[0]} ({error})")
-                return False
+                raise Unknown(f"could not read what started run {ids[0]}: {error}")
             self.events[ids[0]] = (data or {}).get("event")
         return self.events[ids[0]] == "workflow_dispatch"
 
@@ -376,14 +387,13 @@ class Watcher:
             try:
                 job = self.github.api(f"repos/{self.github.repo}/actions/jobs/{ids[1]}") or {}
             except (RuntimeError, json.JSONDecodeError) as error:
-                self.say(f"#{self.number}: could not read job {ids[1]} ({error})")
-                return False
+                raise Unknown(f"could not read job {ids[1]}: {error}")
             self.unstarted[ids[1]] = not job.get("steps") and not job.get("runner_name")
         return self.unstarted[ids[1]]
 
     def named(self, name, run):
-        """Whether --ignore-check names this check in the workflow run of the check run."""
-        return (name, (job_ids(run) or (None,))[0]) in self.ignore
+        """Whether --ignore-check names this job of the check."""
+        return (name, str((job_ids(run) or (None, run["id"]))[1])) in self.ignore
 
     def ignore_run(self, name, conclusion, run):
         key = (job_ids(run) or (None, run["id"]))[1]
@@ -460,11 +470,11 @@ def main():
     parser.add_argument("--head-wait", type=float, default=120, metavar="SECONDS",
                         help="how long to wait for a push of --head to reach the pull request while its head is an "
                              "ancestor of --head (default 120)")
-    parser.add_argument("--ignore-check", action="append", default=[], metavar="NAME@RUN",
-                        help="a check that is not required and the workflow run started by hand in which it failed, "
-                             "when it passed in another way on --head (such as the regressions run locally): that "
-                             "failure does not stop the merge; said in the log and in a comment on the pull request; "
-                             "may be given more than once")
+    parser.add_argument("--ignore-check", action="append", default=[], metavar="NAME@JOB",
+                        help="a check that is not required and the id of its job, in a run started by hand, that "
+                             "failed while the check passed in another way on --head (such as the regressions run "
+                             "locally): that job does not stop the merge; said in the log and in a comment on the pull "
+                             "request; may be given more than once")
     parser.add_argument("--head-poll", type=float, default=10, help=argparse.SUPPRESS)
     parser.add_argument("--gh", default=os.environ.get("MERGE_WHEN_READY_GH", "gh"), help=argparse.SUPPRESS)
     options = parser.parse_args()
@@ -477,11 +487,11 @@ def main():
         parser.error("--head-poll below 5 seconds spends GitHub's API limit")
     ignore = set()
     for given in options.ignore_check:
-        name, _, run = given.rpartition("@")
-        if not name or not run.isdigit():
-            parser.error(f"--ignore-check {given}: give NAME@RUN, the check's name and the id of the workflow run "
-                         "started by hand in which it is not looked at (`gh run list --workflow regressions.yml`)")
-        ignore.add((name, run))
+        name, _, job = given.rpartition("@")
+        if not name or not job.isdigit():
+            parser.error(f"--ignore-check {given}: give NAME@JOB, the check's name and the id of its job that is not "
+                         "looked at (the number after /job/ in its link, which the stop message gives)")
+        ignore.add((name, job))
     if options.head_wait < 0:
         parser.error("--head-wait must not be negative")
 
