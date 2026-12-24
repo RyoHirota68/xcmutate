@@ -314,8 +314,9 @@ def names_gate(name, text):
                 lambda following: not following or following[0] in " \t#", lines[index + 1:])]
             break
     # No top-level run line (a flow mapping, an indented document) or an alias or merge key in it: the whole file
-    if block and block[0].count("{") + block[0].count("[") > block[0].count("}") + block[0].count("]"):
-        block = []   # a flow mapping of run that goes on below its line
+    joined = "\n".join(line for line in block if not line.lstrip().startswith("#"))
+    if joined.count("{") + joined.count("[") != joined.count("}") + joined.count("]"):
+        block = []   # a flow mapping of run that goes on below its lines
     if not block or any(re.search(r"(^|[\s,{\[:])[*&]|<<\s*:", line) for line in block
                         if not line.lstrip().startswith("#")):
         block = lines
@@ -336,19 +337,21 @@ def config_with_gates():
 
 
 def argument(env, name):
-    """The value of the option `name` (--accepted) in the input args, if the workflow gives it."""
-    lines = [line.strip() for line in env.get("INPUT_ARGS", "").splitlines()]
+    """The value of the option `name` (--accepted) in the input args, if the workflow gives it, as run.sh passes the
+    args (one per line, trimmed, empty lines left out) and the tool reads them (the last one wins)."""
+    lines = [line.strip() for line in env.get("INPUT_ARGS", "").splitlines() if line.strip()]
+    value = None
     for index, line in enumerate(lines):
         if line == name:
-            return lines[index + 1] if index + 1 < len(lines) else ""
-        if line.startswith(name + "="):
-            return line.removeprefix(name + "=")
-    return None
+            value = lines[index + 1] if index + 1 < len(lines) else ""
+        elif line.startswith(name + "="):
+            value = line.removeprefix(name + "=")
+    return value
 
 
 def without_argument(args, name):
-    """The input args without the option `name` and its value."""
-    lines, kept = args.splitlines(), []
+    """The input args without the option `name` and its values, read as argument() reads them."""
+    lines, kept = [line for line in args.splitlines() if line.strip()], []
     skip = False
     for line in lines:
         if skip:
@@ -364,6 +367,8 @@ def acceptance_policy(base, plan, env, directory):
     """The accepted file that both runs read (None: each its own, the same file), a description of it for the
     reports, and the changes of the root accepted file (None when the pull request does not change it)."""
     explicit = argument(env, "--accepted")
+    if explicit == "":
+        raise Incomplete("args give --accepted without a file")
     # A relative path would be read in each checkout: both runs get the one of the checkout, as an absolute path
     given = str(Path(os.getcwd(), explicit).resolve()) if explicit else None
     label = f"the file given with --accepted in args (`{explicit}`), the same for both runs"

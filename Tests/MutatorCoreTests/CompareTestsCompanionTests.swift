@@ -298,9 +298,16 @@ import Testing
                 print(module.names_gate("xcmutate.yml", "run:\\n  ? failUnder\\n  : 80\\n"),
                       module.names_gate("xcmutate.yml", "run:\\n  \\"fail\\\\u0055nder\\": 80\\n"),
                       module.names_gate("xcmutate.yml", "run: {scheme: App,\\nfailUnder: 80}\\nprofiles: {}\\n"),
-                      module.names_gate("xcmutate.yml", "run:\\n  scheme: App\\n"))
+                      module.names_gate("xcmutate.yml", "run:\\n  scheme: App\\n"),
+                      module.names_gate("xcmutate.yml", "run:\\n  {scheme: App,\\nfailOnSurvived: true}\\n"))
+                env = {"INPUT_ARGS": "--accepted\\n\\nci/a.json\\n--accepted=ci/b.json\\n"}
+                print(module.argument(env, "--accepted"), repr(module.without_argument(env["INPUT_ARGS"] + "--verbose\\n", "--accepted")))
+                try:
+                    module.acceptance_policy("x", {"companions": []}, {"INPUT_ARGS": "--accepted="}, "p")
+                except module.Incomplete as error:
+                    print("incomplete:", error)
                 """, in: directory)
-            #expect(result.output == "True True True False\n", "\(result.output)")
+            #expect(result.output == "True True True False True\nci/b.json '--verbose\\n'\nincomplete: args give --accepted without a file\n", "\(result.output)")
         }
     }
 
