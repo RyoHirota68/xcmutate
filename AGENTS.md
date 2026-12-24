@@ -122,7 +122,8 @@ Several agents or people often work on this repository on one Mac at the same ti
   `scripts/checks-for-change.py` lists `regressions`, they must have passed before it is started
   ([CONTRIBUTING.md](CONTRIBUTING.md#from-a-branch-to-main), steps 5 and 6). `scripts/verify-pr.py <number> --head
   <SHA> --plan`, run from a checkout of `origin/main`, lists before that the checks the change needs and the evidence
-  still missing for that commit; it only reads.
+  still missing for that commit; it only reads. With `--run --checkout <clean worktree at SHA>` instead of `--plan`,
+  it runs the missing ones there in one slot and plans again; it never merges.
 - Stop only processes that you started (by their task or process id, or filtered by your worktree's path), never all
   processes of a script's name: other work runs the same scripts.
 

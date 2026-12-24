@@ -61,7 +61,8 @@ import Testing
     /// `sourcesOnly`: only the files of Sources/ of the diff (no change to tests, which can decide whether it passes).
     static func responses(diff: String, checkRuns: [[String: Any]], regressions: [[String: Any]] = [],
                           checks: [[String: Any]] = [], behind: Int = 0, pr: [String: Any] = [:],
-                          extra: [String: Any] = [:], sourcesOnly: Bool = false) throws -> [String: Any] {
+                          extra: [String: Any] = [:], sourcesOnly: Bool = false,
+                          head: String = Self.head) throws -> [String: Any] {
         var diffText = try String(contentsOf: fixtures.appendingPathComponent(diff), encoding: .utf8)
         if sourcesOnly {
             diffText = diffText.components(separatedBy: "diff --git ").filter { $0.hasPrefix("a/Sources/") }
@@ -100,9 +101,11 @@ import Testing
     }
 
     /// Runs the planner against `responses` (and `heads`, one head of the pull request per read), with local results.
+    /// `mode` replaces `--plan` (`--run --checkout <dir>`), `environment` adds to the script's environment.
     static func plan(_ responses: [String: Any], heads: [String]? = nil, local: [[String: Any]]? = nil,
                      json: Bool = true, replay: Bool = false, rules: String? = nil,
-                     options: [String] = []) throws -> Result {
+                     options: [String] = [], head: String = Self.head, mode: [String] = ["--plan"],
+                     environment: [String: String] = [:]) throws -> Result {
         try withTemporaryDirectory { directory in
             let gh = directory.appendingPathComponent("gh")
             try writeExecutable(fakeGH, to: gh)
@@ -111,7 +114,7 @@ import Testing
             let statePath = directory.appendingPathComponent("state.json")
             try JSONSerialization.data(withJSONObject: state).write(to: statePath)
             let log = directory.appendingPathComponent("calls.log")
-            var arguments = [script, "5", "--head", head, "--plan"] + (json ? ["--json"] : []) + options
+            var arguments = [script, "5", "--head", head] + mode + (json ? ["--json"] : []) + options
             arguments += replay ? ["--replay", statePath.path] : ["--repo", "owner/repo"]
             if let local {
                 let file = directory.appendingPathComponent("local.json")
@@ -122,7 +125,7 @@ import Testing
                 "VERIFY_PR_GH": gh.path, "FAKE_GH_STATE": statePath.path, "FAKE_GH_LOG": log.path,
                 // The scripts of the base branch: those of this checkout, unless a test gives others
                 "VERIFY_PR_RULES_DIR": rules ?? repositoryRoot.appendingPathComponent("scripts").path,
-            ]))
+            ].merging(environment) { $1 }))
             let calls = ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").compactMap {
                 try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String]
             }

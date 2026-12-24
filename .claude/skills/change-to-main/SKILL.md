@@ -147,6 +147,8 @@ git fetch -q && git rebase origin/main          # if main moved since the push: 
 git push --force-with-lease                     # (step 5 says when the regressions run again)
 # read-only, what evidence is still missing; from a checkout of origin/main (its rules, not the branch's)
 <checkout of origin/main>/scripts/verify-pr.py <number> --head "$(git rev-parse HEAD)" --plan
+# runs what the plan lists as missing on this Mac, in one heavy slot, in this clean worktree at the head; plans again
+<checkout of origin/main>/scripts/verify-pr.py <number> --head "$(git rev-parse HEAD)" --run --checkout "$PWD"
 scripts/merge-when-ready.py <number> --head "$(git rev-parse HEAD)"    # in the background, after step 5
 ```
 
