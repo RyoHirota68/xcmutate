@@ -51,9 +51,10 @@ inputs:
     default: ""
   test-only-pull-requests:
     description: >-
-      Experimental. "compare": in a pull request that changes only Swift tests, run the production files that
-      xcmutate test-scope chooses (or the input files) with the tests before and after the change, and add what
-      xcmutate compare finds to the report and the comment. Two runs instead of one; needs python3 and
+      Experimental. "compare": in a pull request that changes only Swift tests (and some documents or the accepted
+      mutants beside them, docs/ci.md), run the production files that xcmutate test-scope chooses (or the input
+      files) with the tests before and after the change, and add what xcmutate compare finds to the report and the
+      comment. Two runs instead of one; needs python3 and
       actions/checkout with fetch-depth: 0. Empty: the usual run.
     default: ""
   fail-on-lost:

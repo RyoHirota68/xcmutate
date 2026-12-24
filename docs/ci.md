@@ -107,7 +107,7 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `scheme` | Scheme to build and test. Leave it empty on Linux ([below](#on-linux)) | required on macOS |
 | `destination` | `xcodebuild` destination. A simulator given as `platform=iOS Simulator,name=<device>` (optionally `,OS=<version>`) or `id=<UDID>` is looked up, booted and passed on as `id=<UDID>`. Empty: `platform=macOS`, or with `profile` the destination of the config file if it has one ([below](#profiles-and-the-destination)) | empty |
 | `simulator-permissions` | Permissions to grant on the simulator of the input `destination` before the run, one `<service> <bundle id>` per line (the services of `xcrun simctl privacy`: `camera`, `photos`, `location`, …). Not granted when the destination comes from a profile or from `args` (a warning says so) | none |
-| `test-only-pull-requests` | Experimental. `compare`: in a pull request that changes only Swift tests, run the production files with the tests before and after it and add the comparison to the report ([below](#pull-requests-that-change-only-tests)) | empty |
+| `test-only-pull-requests` | Experimental. `compare`: in a pull request that changes only Swift tests (and some documents or the accepted mutants beside them), run the production files with the tests before and after it and add the comparison to the report ([below](#pull-requests-that-change-only-tests)) | empty |
 | `fail-on-lost` | `true`, with `test-only-pull-requests: compare`: fail the job when a pull request of tests only loses a detection, or when its comparison is incomplete ([below](#failing-a-pull-request-that-loses-a-detection)) | `false` |
 | `since` | Git ref for the diff; `none` for whole files | the base branch in a pull request, otherwise nothing |
 | `files` | Swift files to mutate. On one line, separated by spaces; or one per line, and then a path may hold spaces. Shell patterns are expanded | all tracked Swift files outside test directories |
@@ -247,11 +247,56 @@ A pull request that only adds or changes tests changes no production line, so th
           pull-request-comment: true
 ```
 
-1. In a `pull_request` event it takes the files that the pull request changes since the merge base with the base branch. If every one of them is a Swift test file that `test-scope` recognizes, `test-scope` chooses the production files: the input `files` if given, else what it chooses (without an impact map, every file that a run of whole files would mutate below `package`; give `files` to keep the cost down).
-2. It runs those files twice, on every line (`since` is not applied): with the tests of the merge base, in a detached `git worktree` in the runner's temporary directory and without annotations or comment, and then with the tests of the pull request, as the usual run of the action, which gives the outputs, the annotations and the comment. Neither run applies the gates of the inputs (`fail-on-survived`, `fail-under`, `baseline-report`, `stop-when-gate-decided`): the pull request has no mutated line of its own, and a gate on whole files would fail it for gaps that it did not touch. Gates in a `profile` still apply. The progress files are `progress-before.jsonl` and `progress.jsonl` of the report directory; the action adds them to `.git/info/exclude` of the checkout, so that the reports are not taken for runs of uncommitted changes.
-3. `xcmutate compare` matches the two reports by stable key. The comment, the job summary and `mutation.md` get a section with the mutants detected now and not before, those detected before and not now, and those undetected in both (ten of each). Mutants without a conclusion (`skipped`, `unmatched`, `unavailable`, for example when the production sources differ) are counted, with their reasons in the log and in `comparison.json`. The artifact also holds `before.json`, the report of the first run.
+1. In a `pull_request` event it takes the files that the pull request changes since the merge base with the base branch (`git diff --no-renames`, so a renamed file counts at both of its paths). If they are Swift test files that `test-scope` recognizes, at least one, with at most the companions below beside them, `test-scope` chooses the production files: the input `files` if given, else what it chooses (without an impact map, every file that a run of whole files would mutate below `package`; give `files` to keep the cost down).
+2. It runs those files twice, on every line (`since` is not applied): with the tests of the merge base, in a detached `git worktree` in the runner's temporary directory and without annotations or comment, and then with the tests of the pull request, as the usual run of the action, which gives the outputs, the annotations and the comment. Neither run applies the gates of the inputs (`fail-on-survived`, `fail-under`, `baseline-report`, `stop-when-gate-decided`): the pull request has no mutated line of its own, and a gate on whole files would fail it for gaps that it did not touch. Gates in a `profile`, in the config file or in `args` still apply. The progress files are `progress-before.jsonl` and `progress.jsonl` of the report directory; the action adds them to `.git/info/exclude` of the checkout, so that the reports are not taken for runs of uncommitted changes.
+3. `xcmutate compare` matches the two reports by stable key. The comment, the job summary and `mutation.md` get a section with the mutants detected now and not before, those detected before and not now, and those undetected in both (ten of each). Mutants without a conclusion (`skipped`, `unmatched`, `unavailable`, for example when the production sources differ) are counted, with their reasons in the log and in `comparison.json`. The artifact also holds `before.json`, the report of the first run, and `acceptance-changes.json` when the pull request changes the accepted file.
 
-It costs two runs instead of one. Any other pull request (one that changes production code or files that are not Swift, or none), any other event, and `since: none` give the usual single run, with a line in the log that says why. So does a runner without `python3` (with a warning), which the step needs: the macOS runners and `ubuntu-latest` have it, the `swift` Docker images do not. When the first run or `compare` fails, a warning says so and the result of the second run stands. Without `fail-on-lost`, the comparison never changes the result of the job. [examples.md](examples.md) links a pull request that shows it.
+Companions are the files besides tests that a compared pull request may change. They are given by their paths from the top of the repository, and each has to be a regular file at both ends (not a symbolic link):
+
+| Path | Companion |
+|---|---|
+| `README.md`, `CHANGELOG.md` | at the top only |
+| `docs/**/*.md` | Markdown at any depth below `docs/` |
+| `changelog.d/*.md` | directly in `changelog.d/` |
+| `xcmutate.accepted.json` | at the top only ([below](#accepted-mutants-in-the-comparison)) |
+
+Each run has its own version of the companions, the one of its commit. A test that reads one of them (a sample in `docs/`, a version in `CHANGELOG.md`) may detect differently because of it, and the comparison would show that as a change of the tests; the comment says so beside the list of companions. A path with a control character is not a companion.
+
+Anything else takes the usual single run: Swift that is not a test, Markdown elsewhere (beside the tests, in `Fixtures/`), package manifests, workflows, `xcmutate.yml`, resources and unknown files. A rename from `docs/` to another folder takes it too, because the new path is not a companion. Companions alone, without a changed Swift test, never start two runs. The log names the companions that it allowed, and the comment lists them.
+
+##### Accepted mutants in the comparison
+
+When the pull request changes `xcmutate.accepted.json`, both runs accept only the keys that both ends accept: the action takes the file of the merge base from git, leaves out the entries that the pull request removes, writes it into a temporary directory outside both checkouts and passes that one path to both runs with `--accepted`. A merge base without the file gives both runs the empty policy. Both checkouts stay as they are. A mutant that the pull request accepts, or stops accepting, is therefore run and judged in both runs: when its tests no longer detect it, the comparison lists it as detected before and not now, and when a new test detects a mutant that the pull request stops accepting, as detected now and not before. Rewording a reason changes nothing in either run.
+
+The comparison counts only what the two runs show. The changes of the accepted file are listed apart, by stable key, in `acceptance-changes.json` of the artifact and in a section of the comment: keys accepted now and not before, keys no longer accepted, and keys with another reason. Changes of `acceptedAt` or `location` alone are not listed. Both the comment and `mutation.md` say which accepted mutants the runs used. An example, for a pull request that removes the assertions of a test and accepts the mutant that they detected:
+
+```text
+**Detected before, not now: 1**
+- `Sources/Shop/Price.swift::Price.discounted(_:)::ternary-swap::…`
+
+Accepted mutants in both runs: 0 that `xcmutate.accepted.json` accepts both at the merge base and in this pull request, which changes it.
+
+### Accepted mutants that this pull request changes
+
+Not applied to the runs: both read only the keys accepted both at the merge base and in this pull request. …
+
+**Accepted now, not before: 1**
+- `Sources/Shop/Price.swift::Price.discounted(_:)::ternary-swap::…`: `The assertions are gone`
+**Accepted before, not now: 0**
+**Another reason: 0**
+```
+
+The run of the pull request is the one that gives the outputs and the comment, so its report judges with those keys too: a mutant that the pull request accepts is listed there as undetected, and the section above says why. The section is added even when there is no comparison (when the first run or `compare` fails).
+
+`--accepted` in `args` is kept: both runs read that file, by its absolute path in the checkout, and the action adds no file of its own. The section on the changes of `xcmutate.accepted.json` then says that the runs did not read it. A relative path is resolved in the checkout, so the run of the merge base reads the same file, even one that git does not track.
+
+There is no comparison when the pull request changes `xcmutate.accepted.json` and one of these holds. The usual single run follows, a warning gives the reason, and the comparison is incomplete (`comparison-status: incomplete`, which fails the job with `fail-on-lost`):
+
+- `args` give `--accepted` with that same file (both runs would read the version of the pull request) or `--root` (the runs would not read the file at the top).
+- `args` give no `--accepted`, and a gate could apply outside the inputs that the comparison clears: a profile is given (the input `profile`, or `--profile` or `--config` in `args`), `args` give a gate (`--fail-under`, `--fail-on-survived`, `--baseline-report` or `--baseline`, `--stop-when-gate-decided`), or the `run` object of the config file of the checkout (`xcmutate.yml`, `xcmutate.yaml` or `xcmutate.config.json`, tracked or not) names one (`failUnder`, `failOnSurvived`, `baselineReport`, `stopWhenGateDecided`). Gates of profiles do not count, since no profile applies here. In YAML, any such name followed by a colon in the lines of `run` counts, except on a line that is a comment, so the gates that `xcmutate init` writes as comments do not; without a top-level `run` line (a flow mapping, an indented document), with a flow mapping of `run` that goes on below its line, or with an alias or a merge key in `run`, the whole file is searched; an explicit key (`?`) or a backslash anywhere outside a comment counts as a gate. In JSON, keys that start with `_` do not count. Such a gate would judge the run of the pull request with the keys of both ends, not with the accepted mutants of the pull request.
+- `args` give no `--accepted`, and the file of the merge base or of the pull request cannot be read as the tool reads it, holds one key twice with different reasons, or has keys of another scheme (`keyVersion`, when both files give one) than the other.
+
+It costs two runs instead of one. Any other pull request (one that changes production code or files that are neither Swift tests nor companions, or none), any other event, and `since: none` give the usual single run, with a line in the log that says why. So does a runner without `python3` (with a warning), which the step needs: the macOS runners and `ubuntu-latest` have it, the `swift` Docker images do not. When the first run or `compare` fails, a warning says so and the result of the second run stands. Without `fail-on-lost`, the comparison never changes the result of the job. [examples.md](examples.md) links a pull request that shows it.
 
 ##### Failing a pull request that loses a detection
 
@@ -285,15 +330,16 @@ The two runs are those of the comparison above: the same production files, every
 
 | The pull request, the run | `comparison-status` | The job, with `fail-on-lost: true` |
 |---|---|---|
-| Changes a file that is not a Swift test (production code, other files, nothing), or the event is not `pull_request` | `not-applicable` | The usual single run decides, with the gates of the inputs; the comment and the log say that the gate was not applied |
+| Changes a file that is neither a Swift test nor a [companion](#pull-requests-that-change-only-tests) (production code, other files), changes no Swift test (companions alone, nothing), or the event is not `pull_request` | `not-applicable` | The usual single run decides, with the gates of the inputs; the comment and the log say that the gate was not applied |
 | Tests only; every mutant detected before is detected now (new detections, gaps in both runs, and mutants that were undetected, accepted or did not compile before do not matter) | `passed` | Passes, unless the run of the checkout failed |
 | Tests only; at least one mutant detected before is undetected now | `lost` | Fails. The comment and the job summary list the lost keys (ten; `comparison.json` of the artifact has them all) |
 | The merge base with the base branch cannot be found (a checkout without `fetch-depth: 0`): what the pull request changes is not known | `incomplete` | Fails, for every pull request: give `actions/checkout` `fetch-depth: 0` |
-| Swift files only, and `test-scope` fails: whether they are tests is not known | `incomplete` | Fails, with the error of `test-scope` |
+| Swift files only (with companions), and `test-scope` fails: whether they are tests is not known | `incomplete` | Fails, with the error of `test-scope` |
+| Tests and `xcmutate.accepted.json`, and the two runs cannot use the keys that both ends accept (an accepted file that cannot be read, a profile or another gate outside the inputs, `--accepted` naming that file; [above](#accepted-mutants-in-the-comparison)) | `incomplete` | Fails, with the reason; the usual single run decides the rest |
 | Tests only, and no complete comparison: `test-scope` chooses no production file, a run ends with an exit code other than 0 or that of a gate of a profile (3, 4, 5), a report is missing or unreadable, `compare` fails, the runs selected tests differently, or a mutant that was detected before, or not examined before (`max-mutants`, `time-limit`, RunnerError, NotActivated), has no conclusion now (`skipped`, `unmatched` or `unavailable`) | `incomplete` | Fails, with the reason in the comment, the job summary and the log (`comparison-reason`) |
 
 - A failure of the run of the checkout keeps its exit code (the output `exit-code`) and its message; the gate adds nothing to it except a loss next to a failed gate of a profile.
-- Only a pull request whose every changed file is a Swift test is compared. One that also changes another file, for example `project.pbxproj` when a test file is added to or removed from an Xcode project, or a resource of the tests, takes the usual run, which has no production line to mutate: the gate is not applied to it, and the comment and the log say so. Removing a test file from an Xcode project is therefore not checked by the gate; a Swift package, whose test files need no project file, is.
+- Only a pull request whose every changed file is a Swift test or a companion is compared. One that also changes another file, for example `project.pbxproj` when a test file is added to or removed from an Xcode project, or a resource of the tests, takes the usual run, which has no production line to mutate: the gate is not applied to it, and the comment and the log say so. Removing a test file from an Xcode project is therefore not checked by the gate; a Swift package, whose test files need no project file, is.
 - The gate covers the production files of the comparison. Without the input `files` those are every file that a run of whole files would mutate below `package`, so the detections of a deleted test file are compared too; with `files`, only those files are, and a detection lost elsewhere is not seen.
 - `fail-on-lost` without `test-only-pull-requests: compare`, or a value other than `true` and `false`, is a wrong input (exit code 64). So is `fail-on-lost`, in a `pull_request` event, with `since: none`, with `max-mutants`, or on a runner without `python3`: with any of them no pull request could pass it (a sample leaves mutants without a verdict, so its comparison is never complete; `--max-mutants` in `args` or in a profile gives `incomplete` for the same reason).
 - Without `fail-on-lost` (the default) nothing changes: the comparison informs, warnings in the log say when it is incomplete, and the outputs `comparison-status` and `comparison-lost` are set as well.

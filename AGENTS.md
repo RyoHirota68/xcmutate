@@ -93,7 +93,7 @@ Often used, with their times on an idle Mac (a loaded one takes several times lo
 ```bash
 scripts/verify-regressions.sh <fixture>       # one fixture of Fixtures/Regression
 scripts/verify-action.sh                      # 2 to 5 minutes, macOS: the GitHub Action's steps outside GitHub
-scripts/verify-action-compare.sh              # 2 to 4 minutes, macOS: the action's test-only-pull-requests: compare
+scripts/verify-action-compare.sh              # 4 to 8 minutes, macOS: the action's test-only-pull-requests: compare
 scripts/verify-init.sh                        # about 4 minutes: xcmutate init
 scripts/verify-test-scope.sh                  # about 4 minutes
 scripts/verify-retry-unresolved.sh            # 2 to 4 minutes: run --retry-unresolved
