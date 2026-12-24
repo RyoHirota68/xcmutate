@@ -737,6 +737,13 @@ import Testing
         #expect(ran.status == 1 && ran.output.contains("stopped: #5: unit-tests ended with cancelled"), "\(ran.output)")
         #expect(Self.merges(ran.calls).isEmpty)
 
+        // --ignore-check covers only a job of a run started by hand: a failed unit-tests of the pull request's CI stops
+        let ciFailed = Self.checkRun(3, "unit-tests", "completed", "failure")
+        let ci = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed + [ciFailed]],
+                              ["--once", "--ignore-check", "unit-tests"])
+        #expect(ci.status == 1 && ci.output.contains("stopped: #5: unit-tests ended with failure on 01234567 (--ignore-check covers only"), "\(ci.output)")
+        #expect(Self.merges(ci.calls).isEmpty)
+
         let named = try Self.run(["pr": Self.pullRequest(), "required": Self.required, "check_runs": Self.linuxPassed],
                                  ["--once", "--ignore-check", "linux (swift 6.3)"])
         #expect(named.status == 1 && named.output.contains("--ignore-check names a required check (linux (swift 6.3))"), "\(named.output)")

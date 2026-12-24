@@ -34,11 +34,13 @@ the checks that `gh pr checks --required` reports), on that commit.
   whatever the merge needs from it has to have passed before the script is started (see below). The script says so
   once in its log and, after the merge, in a comment on the pull request. A job cancelled after it started (by hand, or at its `timeout-minutes`, which GitHub reports as a
   cancellation) still stops it, and so does a cancelled required job.
-- --ignore-check NAME (it can be given more than once) names a check that is not required and that the person who
-  starts the script has decided not to look at, because the same check passed in another way on the --head commit
-  (such as all the regressions run locally while the GitHub run of the regressions failed for want of a runner). A
-  failure or cancellation of that check does not stop the script: it is said in the log and, after the merge, in a
-  comment on the pull request. A required check cannot be ignored: naming one stops the script.
+- --ignore-check NAME (it can be given more than once) names a check that is not required, run in a workflow run
+  started by hand, that the person who starts the script has decided not to look at because the same check passed in
+  another way on the --head commit (such as all the regressions run locally while the GitHub run of the regressions
+  failed for want of a runner). A failure or cancellation of that check in such a run does not stop the script: it is
+  said in the log and, after the merge, in a comment on the pull request. It never covers a check of a run that a
+  push or the pull request started (the CI of the pull request, macOS `unit-tests` among them), and a required check
+  cannot be named: naming one stops the script.
 - A check that failed, timed out or was cancelled for another reason stops the script with the check's name and link,
   whether it is required or not (a failing macOS `unit-tests` stops it too). So do a conflict with the base branch,
   a draft, a closed pull request, and a refused merge. A merge refused with "the base branch policy prohibits the
@@ -292,12 +294,14 @@ class Watcher:
             if conclusion == "cancelled" and any(other["name"] == name and other["id"] > run["id"]
                                                  for other in latest.values()):
                 continue    # a newer run of the same check (a new event on the same commit) replaced it
-            if conclusion in FAILED and name not in required and (name in self.ignore or (
-                    conclusion == "cancelled" and self.started_by_hand(run) and self.never_started(run))):
+            if conclusion in FAILED and name not in required and self.started_by_hand(run) and (
+                    name in self.ignore or (conclusion == "cancelled" and self.never_started(run))):
                 self.ignore_run(name, conclusion, run)
                 continue
             if conclusion in FAILED:
-                raise Stop(f"#{self.number}: {name} ended with {conclusion} on {sha[:8]}: {run.get('html_url') or ''}"
+                given = (" (--ignore-check covers only a job of a workflow run started by hand)"
+                         if name in self.ignore else "")
+                raise Stop(f"#{self.number}: {name} ended with {conclusion} on {sha[:8]}{given}: {run.get('html_url') or ''}"
                            f"\n  read it with `gh run view --job {(job_ids(run) or ('', run['id']))[1]} --log-failed`, "
                            "fix it, review and push.")
         waiting += [f"{name} not started" for name in required if name not in names]
@@ -437,9 +441,9 @@ def main():
                         help="how long to wait for a push of --head to reach the pull request while its head is an "
                              "ancestor of --head (default 120)")
     parser.add_argument("--ignore-check", action="append", default=[], metavar="NAME",
-                        help="a check that is not required and that passed in another way on --head (such as the "
-                             "regressions run locally): its failure does not stop the merge; said in the log and in a "
-                             "comment on the pull request; may be given more than once")
+                        help="a check that is not required, in a workflow run started by hand, that passed in another way "
+                             "on --head (such as the regressions run locally): its failure does not stop the merge; "
+                             "said in the log and in a comment on the pull request; may be given more than once")
     parser.add_argument("--head-poll", type=float, default=10, help=argparse.SUPPRESS)
     parser.add_argument("--gh", default=os.environ.get("MERGE_WHEN_READY_GH", "gh"), help=argparse.SUPPRESS)
     options = parser.parse_args()
