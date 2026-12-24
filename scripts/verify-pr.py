@@ -720,7 +720,7 @@ class Planner:
             if status == "cancelled" and self.cancelled_unstarted_by_hand(run):
                 self.warnings.append(f"{name} was cancelled before it started in run {run_id(run)}, which was started "
                                      "by hand: it tested nothing, and scripts/merge-when-ready.py does not stop on it "
-                                     f"(it lists it on the pull request after the merge). {run.get('html_url') or ''}"
+                                     f"(it lists it on the pull request just before the merge). {run.get('html_url') or ''}"
                                      .rstrip())
                 continue
             if status in ("failed", "cancelled"):

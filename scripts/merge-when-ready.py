@@ -32,18 +32,21 @@ the checks that `gh pr checks --required` reports), on that commit.
   by hand (`workflow_dispatch`, such as a run of the regressions on GitHub that waited for a macOS runner and was
   cancelled) does not stop the script: it tested nothing, such a run is not one of the pull request's checks, and
   whatever the merge needs from it has to have passed before the script is started (see below). The script says so
-  once in its log and, after the merge, in a comment on the pull request. A job cancelled after it started (by hand, or at its `timeout-minutes`, which GitHub reports as a
+  once in its log and, just before the merge, in a comment on the pull request; when that comment cannot be posted,
+  nothing is merged. A job cancelled after it started (by hand, or at its `timeout-minutes`, which GitHub reports as a
   cancellation) still stops it, and so does a cancelled required job.
 - --ignore-check NAME@JOB (it can be given more than once) names a check that is not required and the id of one job
   of it, in a workflow run started by hand, that the person who starts the script has decided not to look at because
   the same check passed in another way on the --head commit (such as all the regressions run locally while the GitHub
   run of the regressions failed for want of a runner; the job id is the one that the script's stop message gives). A
-  failure or cancellation of that job does not stop the script: it is said in the log and, after the merge, in a
-  comment on the pull request. Any other job of the check (another dispatch on the same commit, or a new attempt of the
+  failure or cancellation of that job does not stop the script: it is said in the log and in a comment on the pull
+  request just before the merge. Any other job of the check (another dispatch on the same commit, or a new attempt of the
   same run, whose jobs may really have run) still stops it. It never covers a check of a run that a
   push or the pull request started (the CI of the pull request, macOS `unit-tests` among them), and a required check
   cannot be named: naming one stops the script.
-- When what started a workflow run, or a job, cannot be read (a GitHub error), the check waits for the next poll.
+- When what started a workflow run, or a job, cannot be read for a GitHub error, the check waits for the next poll, at
+  most 3 times in a row; then, or at once when GitHub does not know the run or the job (HTTP 404 or 422), the check
+  counts as one that cannot be passed over. Only a cancelled check, or one named with --ignore-check, is read so.
 - A cancelled check run is passed over when a newer run of the same name that was not cancelled replaced it (a new
   event on the same commit); a newer cancelled one does not hide it.
 - A check that failed, timed out or was cancelled for another reason stops the script with the check's name and link,
@@ -86,6 +89,9 @@ BASE_MODIFIED = "Base branch was modified"
 BASE_MODIFIED_RETRIES = 3
 FAILED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"}
 PASSED = {"success", "neutral", "skipped"}
+
+
+READ_RETRIES = 3
 
 
 class Unknown(Exception):
@@ -177,6 +183,8 @@ class Watcher:
         self.ignored = {}       # job or check run id -> (name, a line about a check that did not stop the merge)
         self.events = {}        # workflow run -> the event that started it
         self.unstarted = {}     # job id -> whether it was cancelled before a runner took it
+        self.read_errors = {}   # API path -> reads of it that failed for a GitHub error
+        self.commented = False  # whether the checks that did not stop the merge are said on the pull request
 
     def say(self, line):
         if line != self.last_line:
@@ -309,15 +317,19 @@ class Watcher:
                                                  for other in latest.values()):
                 continue    # a newer run of the same check (a new event on the same commit) replaced it
             try:
-                if conclusion in FAILED and name not in required and self.started_by_hand(run) and (
-                        self.named(name, run) or (conclusion == "cancelled" and self.never_started(run))):
+                # The cheap tests first: only a cancelled job or a named one is read from GitHub
+                if conclusion in FAILED and name not in required and (
+                        self.named(name, run) or conclusion == "cancelled") and self.started_by_hand(run) and (
+                        self.named(name, run) or self.never_started(run)):
                     self.ignore_run(name, conclusion, run)
                     continue
             except Unknown as error:
                 waiting.append(f"{name} ({error}; read again at the next poll)")
                 continue
             if conclusion in FAILED:
-                given = (" (--ignore-check covers only the job it names, and only in a run started by hand)"
+                given = (" (named with --ignore-check, but not in a run that is known to be started by hand)"
+                         if self.named(name, run) else
+                         " (--ignore-check covers only the job it names, and only in a run started by hand)"
                          if any(name == ignored for ignored, _ in self.ignore) else "")
                 raise Stop(f"#{self.number}: {name} ended with {conclusion} on {sha[:8]}{given}: {run.get('html_url') or ''}"
                            f"\n  read it with `gh run view --job {(job_ids(run) or ('', run['id']))[1]} --log-failed`, "
@@ -332,6 +344,7 @@ class Watcher:
             return False
 
         self.say(f"#{self.number} {sha[:8]}: {', '.join(required)} passed; merging")
+        self.comment_ignored(sha)
         merged = self.github.run("pr", "merge", str(self.number), "--repo", self.github.repo, "--squash",
                                  "--delete-branch", "--match-head-commit", sha, check=False)
         if merged.returncode != 0:
@@ -361,21 +374,30 @@ class Watcher:
                     return False
             raise Stop(f"#{self.number}: gh pr merge refused: {message}")
         print(f"{time.strftime('%H:%M')} #{self.number} merged ({pr['url']}).", flush=True)
-        self.comment_ignored(sha)
         return True
+
+    def read_once(self, cache, key, path, what):
+        """The answer of the API for `path`, read once into `cache`; None when GitHub does not know it. A GitHub error
+        raises Unknown, so that the check waits for the next poll; after READ_RETRIES of them in a row it is None."""
+        if key not in cache:
+            try:
+                cache[key] = self.api_or_none(path)
+            except (RuntimeError, json.JSONDecodeError) as error:
+                self.read_errors[path] = self.read_errors.get(path, 0) + 1
+                if self.read_errors[path] < READ_RETRIES:
+                    raise Unknown(f"could not read {what}: {error}")
+                self.say(f"#{self.number}: could not read {what} {READ_RETRIES} times in a row ({error})")
+                cache[key] = None
+        return cache[key]
 
     def started_by_hand(self, run):
         """Whether the check run is a job of a workflow run started by hand (workflow_dispatch)."""
         ids = job_ids(run)
         if ids is None:
             return False
-        if ids[0] not in self.events:
-            try:
-                data = self.github.json("run", "view", ids[0], "--repo", self.github.repo, "--json", "event")
-            except (RuntimeError, json.JSONDecodeError) as error:
-                raise Unknown(f"could not read what started run {ids[0]}: {error}")
-            self.events[ids[0]] = (data or {}).get("event")
-        return self.events[ids[0]] == "workflow_dispatch"
+        data = self.read_once(self.events, ids[0], f"repos/{self.github.repo}/actions/runs/{ids[0]}",
+                              f"what started run {ids[0]}")
+        return isinstance(data, dict) and data.get("event") == "workflow_dispatch"
 
     def never_started(self, run):
         """Whether the job of the check run was cancelled before a runner took it: it has no runner and no step (a job
@@ -383,13 +405,9 @@ class Watcher:
         ids = job_ids(run)
         if ids is None:
             return False
-        if ids[1] not in self.unstarted:    # a job that has ended does not change: read once
-            try:
-                job = self.github.api(f"repos/{self.github.repo}/actions/jobs/{ids[1]}") or {}
-            except (RuntimeError, json.JSONDecodeError) as error:
-                raise Unknown(f"could not read job {ids[1]}: {error}")
-            self.unstarted[ids[1]] = not job.get("steps") and not job.get("runner_name")
-        return self.unstarted[ids[1]]
+        # A job that has ended does not change: read once
+        job = self.read_once(self.unstarted, ids[1], f"repos/{self.github.repo}/actions/jobs/{ids[1]}", f"job {ids[1]}")
+        return isinstance(job, dict) and not job.get("steps") and not job.get("runner_name")
 
     def named(self, name, run):
         """Whether --ignore-check names this job of the check."""
@@ -406,18 +424,21 @@ class Watcher:
         print(f"{time.strftime('%H:%M')} #{self.number}: {line}; it does not stop the merge", flush=True)
 
     def comment_ignored(self, sha):
-        """After the merge, says on the pull request which checks that are not required had not passed and did not stop
-        it: those given with --ignore-check and the jobs of runs started by hand that were cancelled before they started."""
+        """Just before the merge, says on the pull request which checks that are not required had not passed and did not
+        stop it: those given with --ignore-check and the jobs of runs started by hand that were cancelled before they
+        started. The comment is their record: when it cannot be posted, nothing is merged."""
         lines = [line for _, line in self.ignored.values()]
-        if not lines:
+        if not lines or self.commented:
             return
-        body = (f"Merged at {sha} by merge-when-ready.py, which did not stop on these checks that are not required "
-                "(each says why):\n\n" + "\n".join(f"- {line}" for line in lines))
+        body = (f"merge-when-ready.py is merging this pull request at {sha}. It did not stop on these checks, which are "
+                "not required (each says why):\n\n" + "\n".join(f"- {line}" for line in lines))
         result = self.github.run("pr", "comment", str(self.number), "--repo", self.github.repo, "--body", body,
                                  check=False)
         if result.returncode != 0:
-            print(f"{time.strftime('%H:%M')} #{self.number}: could not comment on the ignored checks: "
-                  f"{(result.stderr or result.stdout).strip()}", file=sys.stderr, flush=True)
+            raise Stop(f"#{self.number}: could not comment on the checks that did not stop the merge "
+                       f"({(result.stderr or result.stdout).strip()}); nothing is merged, since the comment is their "
+                       "record. Run the script again.")
+        self.commented = True
 
     def rerun_job(self, name, run):
         ids = job_ids(run)
