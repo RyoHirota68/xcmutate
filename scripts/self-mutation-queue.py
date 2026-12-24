@@ -36,8 +36,8 @@ The arguments after `--` are those of scripts/self-mutation.sh (files, --since <
 - `run` starts --workers workers (default: the slots that background checks may hold, XCMUTATE_HEAVY_SLOTS minus
   XCMUTATE_HEAVY_RESERVE) and waits for them and for the parts that other workers run; `work` adds one when more
   slots become free. Workers and parts run in
-  sessions of their own: a signal to `run` or to a worker (Ctrl-C, SIGTERM, SIGHUP) is passed on once to each part
-  that runs, which writes its reports as after Ctrl-C, and the workers take no further part.
+  sessions of their own: the first signal to `run` or to a worker (Ctrl-C, SIGTERM, SIGHUP) is passed on to each
+  part that runs, which writes its reports as after Ctrl-C, and the workers take no further part.
 - Each claim, start and end is appended to <dir>/queue.log (JSON lines). `status` reads it: the wall time from the
   first claim to the last end, the machine time of the parts, the time workers waited for a slot, how many times a part
   was started (each start builds and runs the baseline again) and the slot-minutes the workers sat without a part
@@ -333,6 +333,9 @@ def plan_for(directory, parts, arguments):
             # The parts of an earlier split would count as done for this one, though run on other sources or tools
             fail(f"{directory} holds files but no plan: plan a split in an empty or new directory")
         os.makedirs(directory, exist_ok=True)
+        # SIGTERM and SIGHUP as Ctrl-C while planning, so that the `finally` below cleans up
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, signal.default_int_handler)
         try:
             # Only one `run` plans in the directory: the others see this file and stop
             os.close(os.open(os.path.join(directory, ".planning"), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
@@ -353,7 +356,11 @@ def plan_for(directory, parts, arguments):
             write_json(path, plan)
             log(directory, "plan", parts=parts)
         finally:
-            # Also when the build or a check failed: the next `run` may plan again
+            # Also when the build or a check failed, or a signal came: the next `run` may plan again
+            if not os.path.exists(path):
+                for name in ("xcmutate", "xcmutate.new", "queue.log"):
+                    if os.path.exists(os.path.join(directory, name)):
+                        os.remove(os.path.join(directory, name))
             os.remove(os.path.join(directory, ".planning"))
         return plan
     if parts is not None and parts != plan["parts"]:
@@ -437,8 +444,11 @@ def wait(process, group=False):
 
 
 def forward(number, _):
-    """Ctrl-C, SIGTERM or SIGHUP: take no further part, and pass the signal on to what runs now, once."""
+    """Ctrl-C, SIGTERM or SIGHUP: take no further part, and pass the first signal on to what runs now. Only the first:
+    the tool ends at once on a second one, without its report."""
     global stopping
+    if stopping:
+        return
     stopping = True
     for process, group in list(children):
         signal_child(process, group, number)
@@ -648,11 +658,14 @@ def timings(plan, directory):
             if isinstance(acquired, (int, float)):
                 waited += max(0.0, acquired - begun)
                 machine += max(0.0, entry["time"] - acquired)
+    # The workers that ran out of parts after the last part was claimed sat without one until the last end; those that
+    # ended earlier (in an earlier session) do not count
+    last_claim = max(entry["time"] for entry in starts)
     last_of_worker = {}
     for entry in entries:
         if entry["event"] in ("end", "idle") and "worker" in entry:
             last_of_worker[entry["worker"]] = max(last_of_worker.get(entry["worker"], 0), entry["time"])
-    idle = sum(max(0.0, last - moment) for moment in last_of_worker.values())
+    idle = sum(max(0.0, last - moment) for moment in last_of_worker.values() if moment >= last_claim)
     return dict(wall=(last - first) / 60, machine=machine / 60, slot_wait=waited / 60, starts=len(starts),
                 resumes=sum(1 for entry in starts if entry.get("mode") == "resume"), idle_at_end=idle / 60)
 
