@@ -27,6 +27,7 @@ comparison was asked for and could not establish a result; comparison-reason say
 the checkout is left as it is: with the input fail-on-lost, the last step of the action (result.sh, through
 comparison-gate.sh) fails the job for lost and incomplete.
 """
+import itertools
 import json
 import os
 import re
@@ -279,9 +280,10 @@ def accepted_changes(base_text, head_text):
 
 
 def names_gate(name, text):
-    """Whether the text of a config file sets a gate, in run or in a profile. Keys that start with `_` in JSON
-    (comments, such as the _gateExamples of `xcmutate init`) and YAML comments do not count; a file that cannot be
-    read counts, so that the comparison is not made on a guess."""
+    """Whether the text of a config file sets a gate in its run object, the only part that applies without a profile
+    (a profile has already stopped the comparison). Keys that start with `_` in JSON (comments, such as the
+    _gateExamples of `xcmutate init`) and YAML comments do not count; a file that cannot be read counts, so that the
+    comparison is not made on a guess."""
     if name.endswith(".json"):
         try:
             data = json.loads(text)
@@ -292,16 +294,24 @@ def names_gate(name, text):
                 return any(key in GATE_KEYS or walk(item) for key, item in value.items()
                            if not str(key).startswith("_"))
             return isinstance(value, list) and any(map(walk, value))
-        return walk(data)
-    # YAML is not parsed: a gate's name followed by a colon anywhere outside a whole-line comment counts, also in a
-    # string or a trailing comment, so that no gate that the tool reads is missed
+        return walk(data.get("run")) if isinstance(data, dict) else True
+    # YAML is not parsed. The lines of the top-level key run (to the next top-level key): a gate's name followed by
+    # a colon anywhere outside a whole-line comment counts, also in a string or a trailing comment. With an alias or
+    # a merge key there, the whole file is searched instead
+    lines, block = text.splitlines(), []
+    for index, line in enumerate(lines):
+        if re.match(r"[\"']?run[\"']?\s*:", line):
+            block = [line] + [following for following in itertools.takewhile(
+                lambda following: not following or following[0] in " \t#", lines[index + 1:])]
+            break
+    if any(re.search(r"(^|[\s,{\[:])[*&]|<<\s*:", line) for line in block if not line.lstrip().startswith("#")):
+        block = lines
     keys = "|".join(GATE_KEYS)
-    return any(re.search(rf"\b({keys})[\"']?\s*:", line) for line in text.splitlines()
-               if not line.lstrip().startswith("#"))
+    return any(re.search(rf"\b({keys})[\"']?\s*:", line) for line in block if not line.lstrip().startswith("#"))
 
 
 def config_with_gates():
-    """The config file of the checkout that sets a gate (in run or in a profile), if one does: the inputs of the
+    """The config file of the checkout that sets a gate in run, if one does: the inputs of the
     gates are cleared for the comparison, the file's keys are not. Read from the working tree, as the tool reads it,
     also when git does not track it."""
     top = Path(output("git", "rev-parse", "--show-toplevel").strip())

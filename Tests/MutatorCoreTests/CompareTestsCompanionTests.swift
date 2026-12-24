@@ -222,7 +222,7 @@ import Testing
                     print("incomplete:", error)
                 """
             #expect(try Self.python(call, in: directory).output == "compared\n")
-            try Self.write("run:\n  scheme: App\nprofiles:\n  pr:\n    failOnSurvived: true\n", "xcmutate.yml", in: directory)
+            try Self.write("run:\n  scheme: App\n  failOnSurvived: true\nprofiles:\n  pr:\n    failUnder: 80\n", "xcmutate.yml", in: directory)
             try Self.git(directory, "commit", "-qam", "gate")
             let result = try Self.python(call, in: directory)
             #expect(result.output.hasPrefix("incomplete: xcmutate.yml names a gate"), "\(result.output)")
@@ -242,24 +242,27 @@ import Testing
         }
     }
 
-    /// Gates set in the config file count, also in flow style beside apostrophes; the commented-out gates and the
-    /// `_gateExamples` that `xcmutate init` writes do not. A path with a control character is no companion and is
+    /// Gates set in the run object of the config file count, also in flow style beside apostrophes and through a
+    /// merge key; gates of profiles, the commented-out gates and the `_gateExamples` that `xcmutate init` writes do not. A path with a control character is no companion and is
     /// escaped in the log.
     @Test func findsOnlyGatesThatAreSetAndEscapesPaths() throws {
         try withTemporaryDirectory { directory in
             let result = try Self.python("""
-                yaml = "run:\\n  scheme: App\\nprofiles:\\n  pr:\\n    # no gate is chosen\\n    # failOnSurvived: true\\n    note: failUnder 3\\n"
-                print(module.names_gate("xcmutate.yml", yaml), module.names_gate("xcmutate.yml", yaml + "    failUnder: 80\\n"),
+                yaml = "run:\\n  scheme: App\\n  # no gate is chosen\\n  # failOnSurvived: true\\n  note: failUnder 3\\n"
+                print(module.names_gate("xcmutate.yml", yaml), module.names_gate("xcmutate.yml", yaml + "  failUnder: 80\\n"),
                       module.names_gate("xcmutate.yaml", "profiles: {pr: {failOnSurvived: true}}"),
                       module.names_gate("xcmutate.yml", "run:\\n  \\"stopWhenGateDecided\\": true  # x"),
                       module.names_gate("xcmutate.yml", "run: {scheme: Bob's App, failUnder: 80, note: Ann's}"))
+                print(module.names_gate("xcmutate.yml", "run:\\n  scheme: App\\nprofiles:\\n  nightly:\\n    failUnder: 80\\n"),
+                      module.names_gate("xcmutate.yml", "defaults: &d\\n  failUnder: 80\\nrun:\\n  <<: *d\\n"),
+                      module.names_gate("xcmutate.config.json", '{"run": {}, "profiles": {"nightly": {"failUnder": 80}}}'))
                 print(module.names_gate("xcmutate.config.json", '{"profiles": {"pr": {"_gateExamples": {"failOnSurvived": true}}}}'),
                       module.names_gate("xcmutate.config.json", '{"run": {"failUnder": 80}}'),
                       module.names_gate("xcmutate.config.json", '{"run": '))
                 print(module.is_companion("docs/a\\n::error::x.md"), module.printable("docs/a\\n::error::x.md"))
                 """, in: directory)
             #expect(result.status == 0, "\(result.output)")
-            #expect(result.output == "False True True True True\nFalse True True\nFalse docs/a\\n::error::x.md\n", "\(result.output)")
+            #expect(result.output == "False True False True True\nFalse True False\nFalse True True\nFalse docs/a\\n::error::x.md\n", "\(result.output)")
         }
     }
 }
