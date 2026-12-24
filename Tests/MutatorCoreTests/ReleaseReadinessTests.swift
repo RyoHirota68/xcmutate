@@ -168,6 +168,18 @@ import Testing
         // A run whose job plan refused its inputs tested nothing, and a rerun would fail the same way
         let badInput = try Self.run(case: "batched-one-fixture-bad-input")
         #expect(badInput.status == 0, "\(badInput.output)")
+        // Nor does a newest run of all fixtures that its plan refused: the run of all before it decides
+        let newestRefused = try Self.run(case: "batched-newest-refused")
+        #expect(newestRefused.status == 0, "\(newestRefused.output)")
+        // In a run of one fixture only the jobs of fixtures count: a build that failed ran no fixture
+        let buildFailed = try Self.run(case: "batched-one-fixture-build-failed")
+        #expect(buildFailed.status == 0, "\(buildFailed.output)")
+        // The batches of a run older than the build's artifact (7 days) are run again with the build
+        let longAgo = try Self.run(case: "batched-one-fixture-failed-long-ago")
+        let longAgoCommands = longAgo.report["commands"] as? [String] ?? []
+        #expect(longAgoCommands.contains("gh run rerun 199") && !longAgoCommands.contains("gh run rerun 199 --failed"),
+                "\(longAgoCommands)")
+        #expect((failedAlone.report["commands"] as? [String] ?? []).contains("gh run rerun 199 --failed"))
         // A name with a dot, which scripts/regression-batches.py allows
         let dotted = try Self.run(case: "batched-dotted-name")
         #expect(dotted.status == 0, "\(dotted.output)")

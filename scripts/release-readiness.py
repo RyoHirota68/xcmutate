@@ -72,9 +72,13 @@ import tempfile
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CI = ".github/workflows/ci.yml"
 REGRESSIONS = ".github/workflows/regressions.yml"
-# The job of regressions.yml that only checks the inputs and plans the batches: when it fails (a fixture that does not
+# The job of regressions.yml that checks the inputs and plans the batches: when it failed (a fixture that does not
 # exist, `batches` out of range), the run tested nothing, and a rerun with the same inputs fails again
-REGRESSIONS_INPUT_JOBS = ("plan",)
+REGRESSIONS_PLAN = "plan"
+# The days that regressions.yml keeps the artifact of its build (retention-days of the job build)
+REGRESSIONS_BUILD_DAYS = 7
+# A job of regressions.yml that runs fixtures: `regressions (<n>: <label>)`, before the batches `regression (<name>)`
+FIXTURE_JOB = re.compile(r"^regressions? \(.+\)$")
 CHECKS = ".github/workflows/checks.yml"
 STATUSES = ("passed", "failed", "running", "incomplete", "stale", "missing")
 LOG_LINE = re.compile(r"^\S+Z (checking [0-9a-f]{40}\b.*|Xcode \d.*|Apple Swift version .*|Swift version .*"
@@ -391,18 +395,19 @@ def job_state(job):
     return "failed" if job.get("conclusion") in ("failure", "timed_out") else "cancelled"
 
 
-def earlier_failures(source, older, final=None, ignore=()):
+def earlier_failures(source, older, final=None, counts=None):
     """The older runs on the candidate in which a job failed on a runner (the job `final`, which fails whenever a job
     before it did not pass, left out), as [(run, the names of the failed jobs)], and the first older run that has not
     ended without such a failure yet (or None). A run still going counts with the jobs that failed in it already. A
     newer run, for example on another Xcode (the input `xcode`), does not hide such a failure: running that run's
-    failed jobs again (gh run rerun <id> --failed) makes its latest attempt decide."""
+    failed jobs again (gh run rerun <id> --failed) makes its latest attempt decide. `counts(run, job name)`, when
+    given, says which failed jobs of a run count."""
     failed, going = [], None
     for run in older:
         if run["status"] == "completed" and run.get("conclusion") == "success":
             continue
         bad = [j["name"] for j in jobs_of(source, run["id"])
-               if j["name"] != final and j["name"] not in ignore and job_state(j) == "failed"]
+               if j["name"] != final and job_state(j) == "failed" and (counts is None or counts(run, j["name"]))]
         if bad:
             failed.append((run, bad))
         elif run["status"] != "completed" and going is None:
@@ -410,15 +415,16 @@ def earlier_failures(source, older, final=None, ignore=()):
     return failed, going
 
 
-def without_earlier_failure(source, items, older, final=None, ignore=()):
+def without_earlier_failure(source, items, older, final=None, counts=None):
     """`items`, each turned into failed when an older run on the candidate failed: a new run would not replace that
     failure (its own run's latest attempt does), whatever the newest run says. Each item lists every such run in
     `earlier`, so that each gets its rerun. While an older run on the candidate has not ended, a passed item is
     running: a job of it may still fail."""
-    failed, going = earlier_failures(source, older, final, ignore)
+    failed, going = earlier_failures(source, older, final, counts)
     for i in items:
         if failed:
             i["earlier"] = [run["id"] for run, _ in failed]
+            i["earlier_created"] = {str(run["id"]): run.get("created_at") for run, _ in failed}
             if i["status"] != "failed":
                 run, bad = failed[0]
                 i.update(status="failed", reason=f"another run on the candidate, {run['id']}, failed:"
@@ -484,33 +490,41 @@ def newest_ci_items(source, run):
 
 def regression_item(source, runs, listed, facts, candidate):
     mine = sorted((r for r in runs if r["path"] == REGRESSIONS), key=lambda r: r["created_at"], reverse=True)
+    # A run whose job plan refused its inputs tested nothing: it neither decides nor fails the item
+    mine = [r for r in mine if not refused_regression_run(source, r)]
     diagnostic = [r for r in mine if "(only " in (r.get("display_title") or "")]
     whole = [r for r in mine if r not in diagnostic]
+    # A run of one fixture does not pass the item, but a fixture that failed in it, before or after the newest run of
+    # all of them, is a failure on the candidate as well; only its jobs of fixtures count (not, say, a build that
+    # could not select the Xcode given to it)
+    counts = lambda run, name: run not in diagnostic or bool(FIXTURE_JOB.match(name))
     if not whole:
         other = [r for r in listed if r["head_sha"] != candidate and "(only " not in (r.get("display_title") or "")]
         if diagnostic:
-            # A fixture that failed in it still fails the item, until that run's failed job is run again
             return without_earlier_failure(source, [item(
                 "regressions", "incomplete", f"only a run of one fixture ({diagnostic[0]['display_title']}), which does"
                 " not stand for the regressions", source=f"regressions.yml run {diagnostic[0]['id']}",
-                url=diagnostic[0]["html_url"], commit=candidate)], diagnostic, final="regressions",
-                ignore=REGRESSIONS_INPUT_JOBS)[0]
+                url=diagnostic[0]["html_url"], commit=candidate)], diagnostic, final="regressions", counts=counts)[0]
         if other:
             return item("regressions", "stale", f"the newest run checked {other[0]['head_sha'][:12]}, not the candidate",
                         source=f"regressions.yml run {other[0]['id']}", url=other[0]["html_url"],
                         commit=other[0]["head_sha"])
         return item("regressions", "missing", "no run of regressions.yml on the candidate")
-    # A run of one fixture does not pass the item, but a fixture that failed in it, before or after the newest run of
-    # all of them, is a failure on the candidate as well
     return without_earlier_failure(source, [newest_regression_item(source, whole[0], facts)],
-                                   [r for r in mine if r is not whole[0]], final="regressions",
-                                   ignore=REGRESSIONS_INPUT_JOBS)[0]
+                                   [r for r in mine if r is not whole[0]], final="regressions", counts=counts)[0]
+
+
+def refused_regression_run(source, run):
+    """Whether a run of regressions.yml ended with its job plan failed: nothing else of it ran."""
+    if run["status"] != "completed" or run.get("conclusion") == "success":
+        return False
+    return any(j["name"] == REGRESSIONS_PLAN and job_state(j) == "failed" for j in jobs_of(source, run["id"]))
 
 
 def newest_regression_item(source, run, facts):
     jobs = jobs_of(source, run["id"])
     where = dict(source=f"regressions.yml run {run['id']} (attempt {run['run_attempt']})", url=run["html_url"],
-                 commit=run["head_sha"])
+                 commit=run["head_sha"], created={str(run["id"]): run.get("created_at")})
     final = next((j for j in jobs if j["name"] == "regressions"), None)
     # One job per fixture, `regression (<name>)`, before the fixtures ran in batches, `regressions (<n>: <label>)`
     per_fixture = {m.group(1): j for j in jobs if (m := re.match(r"^regression \((.+)\)$", j["name"]))}
@@ -1028,7 +1042,7 @@ def report(args, source):
         "not_estimated": [n for n in ("ci", "regressions") if any(i["status"] != "passed" for i in sections[
             "ci" if n == "ci" else "regressions"])],
     }
-    commands = next_commands(remote_main, sections, start, base, candidate, checks)
+    commands = next_commands(remote_main, sections, start, base, candidate, checks, now)
     every = [i for k in ("version", "ci", "regressions") for i in sections[k]] + checks
     # A listing of runs that could not be read whole may hide a failure on the candidate
     ready = all(i["status"] == "passed" for i in every) and not unread
@@ -1040,7 +1054,7 @@ def report(args, source):
     }
 
 
-def next_commands(remote_main, sections, start, base, candidate, checks):
+def next_commands(remote_main, sections, start, base, candidate, checks, now=None):
     """The commands that would start what is missing. ci.yml and regressions.yml check out the ref they are started
     on: `main` only while main on GitHub (`remote_main`, read just now) is the candidate. A failure on the candidate is
     replaced only by the latest attempt of its own run (gh run rerun <id> --failed), after its cause is known; a local
@@ -1049,10 +1063,16 @@ def next_commands(remote_main, sections, start, base, candidate, checks):
     failed = [i for k in ("ci", "regressions") for i in sections[k] if i["status"] == "failed"]
     # Every failure of a check, not only the newest: each needs its own rerun or explanation
     failed += [e for c in checks if c["status"] == "failed" for e in failures_of(c)]
-    reruns, local, branch = [], [], []
+    reruns, local, branch, whole_reruns = [], [], [], set()
     for i in failed:
         # The older runs of ci.yml or regressions.yml on the candidate that failed too (without_earlier_failure)
         reruns += [str(r) for r in i.get("earlier") or [] if str(r) not in reruns]
+        if i["check"] == "regressions" and now:
+            # The build's artifact of regressions.yml is kept 7 days: a rerun of only the failed batches of an older run
+            # could not download it
+            created = dict(i.get("earlier_created") or {}, **i.get("created") or {})
+            whole_reruns |= {str(r) for r, at in created.items()
+                             if parse_time(at) and (now - parse_time(at)).days >= REGRESSIONS_BUILD_DAYS}
         found = re.match(r"^([\w.-]+\.yml) run (\d+)", i.get("source") or "")
         if found and found.group(1) == "checks.yml" and not i.get("bySha"):
             # Given a branch, a run again would check out its head now, not the candidate
@@ -1065,7 +1085,7 @@ def next_commands(remote_main, sections, start, base, candidate, checks):
     if reruns:
         commands.append("# failed on the candidate: find out why first; when the cause is not in the code (a runner,"
                         " a flaky machine), run the failed jobs again, and their latest attempt decides:")
-        commands += [f"gh run rerun {r} --failed" for r in reruns]
+        commands += [f"gh run rerun {r}" if r in whole_reruns else f"gh run rerun {r} --failed" for r in reruns]
     if branch:
         commands.append(f"# failed in a run of checks.yml given a branch: {', '.join(branch)}; running its jobs again"
                         " would check out the branch's head now: find out why, and check again in a new run with"

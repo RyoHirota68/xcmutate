@@ -549,6 +549,13 @@ import Testing
         #expect(onlyOne.status(of: "merge:regressions") != "passed", "\(onlyOne.output)")
         #expect((onlyOne.items["merge:regressions"]?["evidence"] as? String)?.contains("one fixture") == true,
                 "\(onlyOne.output)")
+        // A newer run whose job plan refused its inputs tested nothing: the run before it decides
+        let refused = try Self.plan(Self.responses(
+            diff: "pr-292.diff",
+            checkRuns: Array(checkRuns.prefix(4)) + [Self.checkRun(9, "plan", "completed", "failure", runID: 87),
+                                                     Self.checkRun(10, "regressions", "completed", "failure", runID: 87)],
+            regressions: [Self.workflowRun(87, "Regressions of fix", conclusion: "failure"), whole]))
+        #expect(refused.status(of: "merge:regressions") == "passed", "\(refused.output)")
     }
 
     /// A pull request whose head repository GitHub does not name (a deleted fork) is taken for a fork.

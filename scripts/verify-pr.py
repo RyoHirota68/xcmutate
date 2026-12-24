@@ -666,6 +666,13 @@ class Planner:
         for check in groups["merge"]:
             statuses, words = self.local_evidence(check["name"])
             at_head = [run for run in regression_runs if (run.get("head_sha") or "").lower() == self.head]
+            # A run whose job plan refused its inputs (a fixture that does not exist, batches out of range) tested
+            # nothing, and a rerun fails the same way: the run before it decides
+            refused = [run for run in at_head if self.refused_regressions(run)]
+            if refused:
+                words.append(f"{len(refused)} run(s) on the head whose job plan refused the inputs (not counted): "
+                             + ", ".join(str(run.get("id")) for run in refused))
+                at_head = [run for run in at_head if run not in refused]
             looked_into = [run for run in diagnostic_runs if (run.get("head_sha") or "").lower() == self.head]
             if looked_into:
                 words.append(f"{len(looked_into)} run(s) of one fixture on the head (not counted): "
@@ -761,6 +768,14 @@ class Planner:
             "status of its checks is shown. Look at what the new head changed, then plan again with --head "
             f"{head_now or '<SHA>'}."], next=[])
         return result
+
+    def refused_regressions(self, run):
+        """Whether a run of regressions.yml ended with its job plan failed: nothing else of it ran."""
+        if run.get("status") != "completed" or run.get("conclusion") == "success":
+            return False
+        plans = [job for job in self.raw_check_runs(self.head)
+                 if run_id(job) == str(run.get("id")) and job["name"] == "plan"]
+        return bool(plans) and self.classify_run(max(plans, key=lambda job: job["id"]))[0] == "failed"
 
     def never_ran(self, run, status, said):
         """A failed or cancelled workflow run whose failing jobs no runner took observed nothing: not-run. Its jobs
