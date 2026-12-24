@@ -333,6 +333,13 @@ def plan_for(directory, parts, arguments):
             # The parts of an earlier split would count as done for this one, though run on other sources or tools
             fail(f"{directory} holds files but no plan: plan a split in an empty or new directory")
         os.makedirs(directory, exist_ok=True)
+        try:
+            # Only one `run` plans in the directory: the others see this file and stop
+            os.close(os.open(os.path.join(directory, ".planning"), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        except FileExistsError:
+            fail(f"another run plans a split in {directory}")
+        if set(os.listdir(directory)) != {".planning"}:
+            fail(f"{directory} holds files but no plan: plan a split in an empty or new directory")
         head, tree = git("rev-parse", "HEAD"), tree_digest(directory)
         tool, built_from = build_tool(directory)
         if git("rev-parse", "HEAD") != head or tree_digest(directory) != tree:
@@ -344,6 +351,7 @@ def plan_for(directory, parts, arguments):
                     createdAt=stamp())
         write_json(path, plan)
         log(directory, "plan", parts=parts)
+        os.remove(os.path.join(directory, ".planning"))
         return plan
     if parts is not None and parts != plan["parts"]:
         fail(f"{directory} holds a split into {plan['parts']} parts; it is continued as it is, never renumbered"
