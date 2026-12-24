@@ -647,7 +647,9 @@ enum SharedProcessDriverSource {
                         let issue = payload["issue"] as? [String: Any]
                         let known = issue?["isKnown"] as? Bool ?? false
                         let failure = issue?["isFailure"] as? Bool ?? true
-                        if !known, failure { state.update { $0.failed.append(testID ?? "?"); $0.stopDue = true } }
+                        // After the driver's own cancellation an issue comes from the cancellation (a test started
+                        // under it may throw CancellationError), not from the mutant
+                        if !known, failure { state.update { if !$0.cancelled { $0.failed.append(testID ?? "?"); $0.stopDue = true } } }
                     case "runEnded":
                         state.update { $0.runEnded = true }
                     default:
