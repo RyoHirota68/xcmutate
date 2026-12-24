@@ -125,6 +125,13 @@ import Testing
         #expect(script.contains("ARCHIVE_TIME_LIMIT = \(minutes) * 60"))
     }
 
+    @Test func theRunsOfADeletedForkAreNotToldApart() throws {
+        let pull = try #require(Self.pulls(Self.json(["--replay", Self.cases, "--pr", "4"]))[4])
+        #expect((pull["runs"] as? [Any])?.isEmpty == true)
+        #expect(pull["runs_not_told_apart"] as? Int == 1)
+        #expect(Self.decision(pull, "narrow") == "omit")    // its diff is still decided
+    }
+
     /// A file recorded from a replay holds the git results too, and gives the same report
     @Test func aReplayRecordedAgainGivesTheSameReport() throws {
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent("archive-skip-\(UUID().uuidString).json")

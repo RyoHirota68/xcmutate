@@ -319,9 +319,9 @@ def same_head_pulls(source, pr):
 def runs_of(source, pr, commits):
     """The ci.yml runs of the pull request, how many runs of its branch name were left out as another pull request's,
     and how many could be this one's or another's. A run is this pull request's when it was created while the pull
-    request was open, from its repository (when that is known), and its commit is one of the pull request's or the
-    repository is known: a commit that a rebase or a force push replaced is no longer among the pull request's commits
-    (such runs are marked). GitHub lists the pull requests of a run only while they are open: when it lists another
+    request was open, from its repository; its commit may be one that a rebase or a force push replaced, which is no
+    longer among the pull request's commits (such runs are marked). When the repository is gone (a deleted fork), no
+    run can be told apart. GitHub lists the pull requests of a run only while they are open: when it lists another
     one, or when another pull request from the same branch was open when it was created, the run is counted as not
     told apart instead."""
     shas = set(commits) | {pr["head"]["sha"]}
@@ -334,10 +334,12 @@ def runs_of(source, pr, commits):
         listed = run.get("pull_requests") or []
         same_repo = run.get("head_repository") == repo
         in_time = created and opened and opened <= created and (closed is None or created <= closed)
-        if not in_time or not (same_repo or repo is None):
-            left_out += 1
+        if repo is None:
+            # The fork is gone: neither its runs nor the other pull requests from its branch can be told
+            not_told_apart += 1 if in_time else 0
+            left_out += 0 if in_time else 1
             continue
-        if run.get("head_sha") not in shas and repo is None:
+        if not in_time or not same_repo:
             left_out += 1
             continue
         if set(listed) - {pr["number"]}:
@@ -345,13 +347,13 @@ def runs_of(source, pr, commits):
             # while this one was open
             not_told_apart += 1
             continue
-        if repo is not None:    # even when it lists only this one: one closed since is no longer listed
-            if others is None:
-                others = same_head_pulls(source, pr)
-            if any(ct.when(o["created_at"]) and ct.when(o["created_at"]) <= created
-                   and (not o["closed_at"] or created <= ct.when(o["closed_at"])) for o in others):
-                not_told_apart += 1
-                continue
+        # Even when it lists only this one: a pull request closed since is no longer listed
+        if others is None:
+            others = same_head_pulls(source, pr)
+        if any(ct.when(o["created_at"]) and ct.when(o["created_at"]) <= created
+               and (not o["closed_at"] or created <= ct.when(o["closed_at"])) for o in others):
+            not_told_apart += 1
+            continue
         chosen.append(dict(run, replaced_commit=run.get("head_sha") not in shas))
     return sorted(chosen, key=lambda r: (r.get("created_at") or "", r["id"])), left_out, not_told_apart
 
