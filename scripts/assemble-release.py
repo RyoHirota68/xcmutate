@@ -30,7 +30,6 @@ scripts/verify-assemble-release.py runs this script on missing, extra, conflicti
 """
 
 import argparse
-import gzip
 import hashlib
 import io
 import os
@@ -143,13 +142,24 @@ def check_archive(path, name):
     required = {f"{top}/xcmutate", f"{top}/LICENSE", f"{top}/THIRD_PARTY_NOTICES.md"}
     regular = {}
     try:
-        # The whole gzip stream first, to its end: that checks the CRC-32 and the length in its trailer, and refuses
-        # bytes after it that are not another gzip member. tarfile alone stops at the end-of-archive block and never
-        # reaches the trailer
-        stream = io.BytesIO()
-        with gzip.open(path, "rb") as f:
-            shutil.copyfileobj(f, stream, 1 << 20)
-        data = stream.getvalue()
+        # The whole gzip stream first, to its end: zlib checks the CRC-32 and the length in each member's trailer,
+        # and every byte after the last member must start another member. tarfile alone stops at the end-of-archive
+        # block and never reaches the trailer, and the gzip module skips zero bytes after the stream without an
+        # error, where `gzip -t` and GNU tar fail
+        with open(path, "rb") as f:
+            rest = f.read()
+        if not rest:
+            raise Failure(f"{name} is empty")
+        parts = []
+        while rest:
+            member = zlib.decompressobj(wbits=31)
+            parts.append(member.decompress(rest))
+            parts.append(member.flush())
+            if not member.eof:
+                raise Failure(f"{name} cannot be read to the end as a gzip tar: its gzip stream ends before "
+                              "its trailer")
+            rest = member.unused_data
+        data = b"".join(parts)
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
             for member in tar:
                 entry = member.name.rstrip("/")

@@ -222,6 +222,13 @@ def case_bytes_after_stream(c):
     return "bytes after the gzip stream stop it"
 
 
+def case_zeros_after_stream(c):
+    # Python's gzip module skips zero padding after the stream; gzip -t and GNU tar do not
+    rewrite(c, c.linux64, LINUX64, lambda data: data + bytes(64))
+    c.refused(f"{LINUX64} cannot be read to the end")
+    return "zero bytes after the gzip stream stop it"
+
+
 def case_changed_entry_data(c):
     # Stored without compression, so the deflate stream still decodes: only the CRC-32 of the trailer sees the change
     def change(data):
@@ -319,10 +326,10 @@ def case_output_not_empty(c):
 
 CASES = [case_complete, case_missing_linux_archive, case_missing_sha256, case_missing_formula, case_missing_artifact,
          case_extra_file, case_extra_artifact, case_conflict, case_wrong_version, case_cut_archive, case_not_gzip,
-         case_damaged_stream, case_no_gzip_trailer, case_bytes_after_stream, case_changed_entry_data,
-         case_damaged_later_header, case_wrong_checksum, case_checksum_names_other_file, case_archive_without_licence,
-         case_archive_outside_directory, case_link_entry, case_executable_not_executable, case_plain_archive_differs,
-         case_formula_of_other_archive, case_formula_of_other_owner, case_output_not_empty]
+         case_damaged_stream, case_no_gzip_trailer, case_bytes_after_stream, case_zeros_after_stream,
+         case_changed_entry_data, case_damaged_later_header, case_wrong_checksum, case_checksum_names_other_file,
+         case_archive_without_licence, case_archive_outside_directory, case_link_entry, case_executable_not_executable,
+         case_plain_archive_differs, case_formula_of_other_archive, case_formula_of_other_owner, case_output_not_empty]
 
 
 def main():
