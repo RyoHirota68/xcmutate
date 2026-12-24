@@ -8,7 +8,31 @@
 set -uo pipefail
 
 # test-only-pull-requests: compare. In a pull request, compare-tests.py decides whether the pull request changes only
-# tests; then it runs this script twice (tests before and after) and compares, otherwise once, as usual
+# tests; then it runs this script twice (tests before and after) and compares, otherwise once, as usual. It records
+# the state of the comparison (comparison-status, comparison-lost, comparison-reason), which the input fail-on-lost
+# turns into the result of the job in the last step (result.sh)
+if [[ -n "${INPUT_FAIL_ON_LOST:-}" && "$INPUT_FAIL_ON_LOST" != true && "$INPUT_FAIL_ON_LOST" != false ]]; then
+  echo "::error::the input fail-on-lost is true or false, not \"$INPUT_FAIL_ON_LOST\"."
+  echo "exit-code=64" >>"$GITHUB_OUTPUT"
+  exit 0
+fi
+if [[ "${INPUT_FAIL_ON_LOST:-false}" == true && "${INPUT_TEST_ONLY_PULL_REQUESTS:-}" != compare ]]; then
+  echo "::error::the input fail-on-lost needs test-only-pull-requests: compare (it fails the job for detections that a pull request of tests only loses)."
+  echo "exit-code=64" >>"$GITHUB_OUTPUT"
+  exit 0
+fi
+if [[ "${INPUT_FAIL_ON_LOST:-false}" == true && -n "${INPUT_MAX_MUTANTS:-}" && "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
+  # The mutants that a sample leaves out have no verdict before the change, so the comparison is never complete
+  echo "::error::the input fail-on-lost cannot be combined with max-mutants: a sample does not show that the pull request keeps its detections."
+  echo "exit-code=64" >>"$GITHUB_OUTPUT"
+  exit 0
+fi
+if [[ "${INPUT_FAIL_ON_LOST:-false}" == true && "${INPUT_SINCE:-}" == none && "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
+  # Without a base there is never a comparison, so no pull request could pass the gate
+  echo "::error::the input fail-on-lost needs a base to compare with: leave since empty (the base branch of the pull request) or name a ref, not none."
+  echo "exit-code=64" >>"$GITHUB_OUTPUT"
+  exit 0
+fi
 if [[ -n "${INPUT_TEST_ONLY_PULL_REQUESTS:-}" ]]; then
   if [[ "$INPUT_TEST_ONLY_PULL_REQUESTS" != compare ]]; then
     echo "::error::the input test-only-pull-requests is empty or compare, not \"$INPUT_TEST_ONLY_PULL_REQUESTS\"."
@@ -19,9 +43,18 @@ if [[ -n "${INPUT_TEST_ONLY_PULL_REQUESTS:-}" ]]; then
     if command -v python3 >/dev/null; then
       exec python3 "$(dirname "$0")/compare-tests.py"
     fi
+    if [[ "${INPUT_FAIL_ON_LOST:-false}" == true ]]; then
+      # Without the comparison no pull request could pass the gate, not even one that changes production code
+      echo "::error::the input fail-on-lost needs python3 on the runner, for the comparison of test-only-pull-requests (the swift Docker images have none)."
+      echo "exit-code=64" >>"$GITHUB_OUTPUT"
+      exit 0
+    fi
     echo "::warning::xcmutate: test-only-pull-requests: there is no python3 on this runner, which the comparison needs; one run as usual."
+    printf 'comparison-status=incomplete\ncomparison-lost=\ncomparison-reason=there is no python3 on this runner, which the comparison needs\n' >>"$GITHUB_OUTPUT"
+  else
+    printf 'comparison-status=not-applicable\ncomparison-lost=\ncomparison-reason=the event is %s, not pull_request\n' "${GITHUB_EVENT_NAME:-unknown}" >>"$GITHUB_OUTPUT"
   fi
-  unset INPUT_TEST_ONLY_PULL_REQUESTS
+  unset INPUT_TEST_ONLY_PULL_REQUESTS INPUT_FAIL_ON_LOST
 fi
 
 REPORTS="${INPUT_REPORT_DIRECTORY:-mutation-report}"

@@ -247,7 +247,8 @@ RULES = [
     ("`examples/ci.sh`, `examples/ci-services/`",
      ["examples/ci.sh", "examples/ci-services/*", "scripts/verify-ci-services.sh"], [], ["ci-services"]),
     ("`action.yml`, `action/`, `examples/`",
-     ["action.yml", "action/*", "examples/*", "scripts/verify-action.sh", "scripts/verify-action-compare.sh"], [],
+     ["action.yml", "action/*", "examples/*", "scripts/verify-action.sh", "scripts/verify-action-compare.sh",
+      "scripts/verify-action-gate.py"], [],
      ["action", "action-compare", "action-on-github"]),
     ("`scripts/make-release.sh`, `scripts/publish-release.py`, `packaging/`, `.github/workflows/release.yml`, "
      "`Package.swift`",

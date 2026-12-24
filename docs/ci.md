@@ -58,7 +58,7 @@ On 2026-12-20 the release workflow ran without a tag (`dry_run`) from the branch
 
 On 2026-12-18 the SARIF report was uploaded with `github/codeql-action/upload-sarif@v4` in the same repository, from the branch of its pull request (`macos-latest`, the package Shop, `category: xcmutate-shop`). The upload passed GitHub's validation, and code scanning opened one alert for the survivor (`boundary`, `Shop/Sources/Shop/Price.swift` line 2) with the message of the log. A second push added a test of the boundary: the run gave Killed 2 and an empty, complete log, and code scanning marked the alert fixed on that branch. A third push used the workflow above: the log of the run was complete and uploaded, and in the same job a second run with `max-mutants: 1` (1 of 2 mutants) wrote a log whose `executionSuccessful` was false, which the step reads as `complete=false`. Nothing was set up in the repository beforehand.
 
-Not tried on GitHub: `baseline-report` (and the nightly workflow that makes the baseline), `package-cache`, `select-tests: impact` on a simulator, and the example workflows as they are written. How the job summary and the warnings look in the browser was not looked at. For the rest, this is what was checked on a Mac:
+Not tried on GitHub: `baseline-report` (and the nightly workflow that makes the baseline), `fail-on-lost` (its steps were run on a Mac with `scripts/verify-action-compare.sh` and `scripts/verify-action-gate.py`), `package-cache`, `select-tests: impact` on a simulator, and the example workflows as they are written. How the job summary and the warnings look in the browser was not looked at. For the rest, this is what was checked on a Mac:
 
 | | Checked | Not checked |
 |---|---|---|
@@ -108,6 +108,7 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `destination` | `xcodebuild` destination. A simulator given as `platform=iOS Simulator,name=<device>` (optionally `,OS=<version>`) or `id=<UDID>` is looked up, booted and passed on as `id=<UDID>`. Empty: `platform=macOS`, or with `profile` the destination of the config file if it has one ([below](#profiles-and-the-destination)) | empty |
 | `simulator-permissions` | Permissions to grant on the simulator of the input `destination` before the run, one `<service> <bundle id>` per line (the services of `xcrun simctl privacy`: `camera`, `photos`, `location`, …). Not granted when the destination comes from a profile or from `args` (a warning says so) | none |
 | `test-only-pull-requests` | Experimental. `compare`: in a pull request that changes only Swift tests, run the production files with the tests before and after it and add the comparison to the report ([below](#pull-requests-that-change-only-tests)) | empty |
+| `fail-on-lost` | `true`, with `test-only-pull-requests: compare`: fail the job when a pull request of tests only loses a detection, or when its comparison is incomplete ([below](#failing-a-pull-request-that-loses-a-detection)) | `false` |
 | `since` | Git ref for the diff; `none` for whole files | the base branch in a pull request, otherwise nothing |
 | `files` | Swift files to mutate. On one line, separated by spaces; or one per line, and then a path may hold spaces. Shell patterns are expanded | all tracked Swift files outside test directories |
 | `select-tests` | `none`, `auto` or `reach` | `none` |
@@ -130,7 +131,7 @@ In a `pull_request` event the action mutates only the lines that the pull reques
 | `pull-request-comment` | `true`: one comment on the pull request with the result, edited by later runs ([below](#a-comment-on-the-pull-request)). Needs `pull-requests: write` | `false` |
 | `token` | Token for downloading the release binary and for writing the comment | the workflow's token |
 
-Outputs: `exit-code`, `score` (0 to 1; empty when no mutant was scored), `undetected` (the number of Survived and NotReached), `report` (the path of the JSON report).
+Outputs: `exit-code`, `score` (0 to 1; empty when no mutant was scored), `undetected` (the number of Survived and NotReached), `report` (the path of the JSON report), and with `test-only-pull-requests: compare` also `comparison-status` (`not-applicable`, `passed`, `lost` or `incomplete`) and `comparison-lost` (the number of lost detections; empty when unknown), [below](#failing-a-pull-request-that-loses-a-detection).
 
 **How the tool gets there.**
 
@@ -250,7 +251,53 @@ A pull request that only adds or changes tests changes no production line, so th
 2. It runs those files twice, on every line (`since` is not applied): with the tests of the merge base, in a detached `git worktree` in the runner's temporary directory and without annotations or comment, and then with the tests of the pull request, as the usual run of the action, which gives the outputs, the annotations and the comment. Neither run applies the gates of the inputs (`fail-on-survived`, `fail-under`, `baseline-report`, `stop-when-gate-decided`): the pull request has no mutated line of its own, and a gate on whole files would fail it for gaps that it did not touch. Gates in a `profile` still apply. The progress files are `progress-before.jsonl` and `progress.jsonl` of the report directory; the action adds them to `.git/info/exclude` of the checkout, so that the reports are not taken for runs of uncommitted changes.
 3. `xcmutate compare` matches the two reports by stable key. The comment, the job summary and `mutation.md` get a section with the mutants detected now and not before, those detected before and not now, and those undetected in both (ten of each). Mutants without a conclusion (`skipped`, `unmatched`, `unavailable`, for example when the production sources differ) are counted, with their reasons in the log and in `comparison.json`. The artifact also holds `before.json`, the report of the first run.
 
-It costs two runs instead of one. Any other pull request (one that changes production code or files that are not Swift, or none), any other event, and `since: none` give the usual single run, with a line in the log that says why. So does a runner without `python3` (with a warning), which the step needs: the macOS runners and `ubuntu-latest` have it, the `swift` Docker images do not. When the first run or `compare` fails, a warning says so and the result of the second run stands. The comparison itself never changes the exit code. [examples.md](examples.md) links a pull request that shows it.
+It costs two runs instead of one. Any other pull request (one that changes production code or files that are not Swift, or none), any other event, and `since: none` give the usual single run, with a line in the log that says why. So does a runner without `python3` (with a warning), which the step needs: the macOS runners and `ubuntu-latest` have it, the `swift` Docker images do not. When the first run or `compare` fails, a warning says so and the result of the second run stands. Without `fail-on-lost`, the comparison never changes the result of the job. [examples.md](examples.md) links a pull request that shows it.
+
+##### Failing a pull request that loses a detection
+
+Removing an assertion can leave the tests green while they detect less. With `fail-on-lost: true` the job fails when the tests of a pull request of tests only no longer detect a mutant that the tests before it detected:
+
+```yaml
+on: pull_request
+
+jobs:
+  mutation:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0          # the merge base with the base branch, for the run with the tests before
+      - uses: RyoHirota68/xcmutate@v0.22.0
+        with:
+          package: Shop
+          scheme: Shop
+          destination: platform=macOS
+          files: Sources/Shop/Price.swift
+          test-only-pull-requests: compare
+          fail-on-lost: true
+          pull-request-comment: true
+```
+
+The two runs are those of the comparison above: the same production files, every line, with the tests of the merge base and with those of the pull request, without the gates of the inputs. The gate looks only at the entries of `comparison.json` whose `outcome` is `lost`: a mutant detected (Killed, Crash or Timeout) with the tests before and undetected (Survived or NotReached) with the tests of the pull request. One loss fails the job even when the pull request also adds detections. The score, the number of survivors, and gaps that both runs share never count. A loss is something the pull request did. An incomplete comparison is something the job could not show, and the gate also fails then, so that a comparison that did not work never passes:
+
+| The pull request, the run | `comparison-status` | The job, with `fail-on-lost: true` |
+|---|---|---|
+| Changes a file that is not a Swift test (production code, other files, nothing), or the event is not `pull_request` | `not-applicable` | The usual single run decides, with the gates of the inputs; the comment and the log say that the gate was not applied |
+| Tests only; every mutant detected before is detected now (new detections, gaps in both runs, and mutants that were undetected, accepted or did not compile before do not matter) | `passed` | Passes, unless the run of the checkout failed |
+| Tests only; at least one mutant detected before is undetected now | `lost` | Fails. The comment and the job summary list the lost keys (ten; `comparison.json` of the artifact has them all) |
+| The merge base with the base branch cannot be found (a checkout without `fetch-depth: 0`): what the pull request changes is not known | `incomplete` | Fails, for every pull request: give `actions/checkout` `fetch-depth: 0` |
+| Swift files only, and `test-scope` fails: whether they are tests is not known | `incomplete` | Fails, with the error of `test-scope` |
+| Tests only, and no complete comparison: `test-scope` chooses no production file, a run ends with an exit code other than 0 or that of a gate of a profile (3, 4, 5), a report is missing or unreadable, `compare` fails, the runs selected tests differently, or a mutant that was detected before, or not examined before (`max-mutants`, `time-limit`, RunnerError, NotActivated), has no conclusion now (`skipped`, `unmatched` or `unavailable`) | `incomplete` | Fails, with the reason in the comment, the job summary and the log (`comparison-reason`) |
+
+- A failure of the run of the checkout keeps its exit code (the output `exit-code`) and its message; the gate adds nothing to it except a loss next to a failed gate of a profile.
+- Only a pull request whose every changed file is a Swift test is compared. One that also changes another file, for example `project.pbxproj` when a test file is added to or removed from an Xcode project, or a resource of the tests, takes the usual run, which has no production line to mutate: the gate is not applied to it, and the comment and the log say so. Removing a test file from an Xcode project is therefore not checked by the gate; a Swift package, whose test files need no project file, is.
+- The gate covers the production files of the comparison. Without the input `files` those are every file that a run of whole files would mutate below `package`, so the detections of a deleted test file are compared too; with `files`, only those files are, and a detection lost elsewhere is not seen.
+- `fail-on-lost` without `test-only-pull-requests: compare`, or a value other than `true` and `false`, is a wrong input (exit code 64). So is `fail-on-lost`, in a `pull_request` event, with `since: none`, with `max-mutants`, or on a runner without `python3`: with any of them no pull request could pass it (a sample leaves mutants without a verdict, so its comparison is never complete; `--max-mutants` in `args` or in a profile gives `incomplete` for the same reason).
+- Without `fail-on-lost` (the default) nothing changes: the comparison informs, warnings in the log say when it is incomplete, and the outputs `comparison-status` and `comparison-lost` are set as well.
+- The last step decides, after the upload of the artifact and the comment, so both are there when the job fails.
 
 ### Profiles and the destination
 
@@ -571,7 +618,7 @@ What the measurements in [speed.md](speed.md) say for an app whose unit tests ta
 
 ## This repository's CI
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds the tool and runs its unit tests (`swift build`, `swift test`) on a macOS runner. The unit tests need no simulator. [`.github/workflows/release.yml`](../.github/workflows/release.yml) builds the release archives for a tag ([install.md](install.md)); its job `linux-archive` builds a Linux archive with `scripts/make-linux-release.sh` in the `swift:6.3` and in the `swift:6.4` container, installs each with the action's install step and runs the action's run step with it on [example 8](examples.md) (Killed 1, Survived 1 expected) before the release is published. `ci.yml` runs the same jobs on pull requests, without publishing anything, and the job `linux` runs `scripts/verify-swiftpm-runner.sh` with both toolchains, after the unit tests except the suites that need macOS (`scripts/portable-unit-tests.sh` names them). [`.github/workflows/test-only.yml`](../.github/workflows/test-only.yml) runs `scripts/verify-action-compare.sh` on a macOS runner for pull requests that change `action/run.sh` or `action/compare-tests.py` ([the input `test-only-pull-requests`](#pull-requests-that-change-only-tests)). [`.github/workflows/smoke.yml`](../.github/workflows/smoke.yml), also started by hand, runs the action once on the smallest fixture package and compares the verdicts with the expected ones. Its purpose is to show whether a run works with the Xcode of the runner image. It has been run twice and passed both times (above).
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds the tool and runs its unit tests (`swift build`, `swift test`) on a macOS runner. The unit tests need no simulator. [`.github/workflows/release.yml`](../.github/workflows/release.yml) builds the release archives for a tag ([install.md](install.md)); its job `linux-archive` builds a Linux archive with `scripts/make-linux-release.sh` in the `swift:6.3` and in the `swift:6.4` container, installs each with the action's install step and runs the action's run step with it on [example 8](examples.md) (Killed 1, Survived 1 expected) before the release is published. `ci.yml` runs the same jobs on pull requests, without publishing anything, and the job `linux` runs `scripts/verify-swiftpm-runner.sh` with both toolchains, after the unit tests except the suites that need macOS (`scripts/portable-unit-tests.sh` names them). [`.github/workflows/test-only.yml`](../.github/workflows/test-only.yml) runs `scripts/verify-action-compare.sh` on a macOS runner for pull requests that change `action/run.sh`, `action/compare-tests.py`, `action/comparison-gate.sh`, `action/result.sh` or `action/comment.sh` ([the input `test-only-pull-requests`](#pull-requests-that-change-only-tests)). [`.github/workflows/smoke.yml`](../.github/workflows/smoke.yml), also started by hand, runs the action once on the smallest fixture package and compares the verdicts with the expected ones. Its purpose is to show whether a run works with the Xcode of the runner image. It has been run twice and passed both times (above).
 
 `ci.yml` runs on pushes to `main`, on pull requests, and when started by hand (`workflow_dispatch`): the "Run workflow" button on the Actions tab, or `gh workflow run ci.yml`. Pushes run it only in `RyoHirota68/xcmutate`, not in forks. `release.yml` starts when a tag `v<version>` is pushed.
 

@@ -56,6 +56,13 @@ inputs:
       xcmutate compare finds to the report and the comment. Two runs instead of one; needs python3 and
       actions/checkout with fetch-depth: 0. Empty: the usual run.
     default: ""
+  fail-on-lost:
+    description: >-
+      Needs test-only-pull-requests: compare. true: fail the job when the tests of a pull request of tests only no
+      longer detect a mutant that the tests before it detected, or when the comparison is incomplete (the outputs
+      comparison-status and comparison-lost say which). Other pull requests and events take the usual run and its
+      gates. false: the comparison only informs.
+    default: "false"
   since:
     description: >-
       Only mutants on lines changed since this git ref. Empty: the base branch of the pull request (origin/<base>)
@@ -151,6 +158,14 @@ outputs:
   report:
     description: "Path of the JSON report."
     value: ${{ steps.run.outputs.report }}
+  comparison-status:
+    description: >-
+      With test-only-pull-requests: compare, the state of the comparison: not-applicable (the usual run), passed,
+      lost or incomplete. Empty without that input.
+    value: ${{ steps.run.outputs.comparison-status }}
+  comparison-lost:
+    description: "With test-only-pull-requests: compare, the number of mutants detected before the pull request and not now (empty when unknown)."
+    value: ${{ steps.run.outputs.comparison-lost }}
 
 runs:
   using: composite
@@ -211,6 +226,7 @@ runs:
         INPUT_DESTINATION: ${{ steps.destination.outputs.destination }}
         DESTINATION_MODE: ${{ steps.inputs.outputs.destination-mode }}
         INPUT_TEST_ONLY_PULL_REQUESTS: ${{ inputs.test-only-pull-requests }}
+        INPUT_FAIL_ON_LOST: ${{ inputs.fail-on-lost }}
         INPUT_SINCE: ${{ inputs.since }}
         INPUT_FILES: ${{ inputs.files }}
         INPUT_SELECT_TESTS: ${{ inputs.select-tests }}
@@ -247,6 +263,10 @@ runs:
         EXIT_CODE: ${{ steps.run.outputs.exit-code }}
         GATES_REQUESTED: ${{ inputs.fail-under }}${{ inputs.fail-on-survived == 'true' && 'fail-on-survived' || '' }}${{ inputs.baseline-report }}${{ inputs.profile }}
         GH_TOKEN: ${{ inputs.token }}
+        FAIL_ON_LOST: ${{ inputs.fail-on-lost }}
+        COMPARISON_STATUS: ${{ steps.run.outputs.comparison-status }}
+        COMPARISON_LOST: ${{ steps.run.outputs.comparison-lost }}
+        COMPARISON_REASON: ${{ steps.run.outputs.comparison-reason }}
       run: '"$GITHUB_ACTION_PATH/action/comment.sh"'
 
     - name: Result
@@ -254,4 +274,8 @@ runs:
       env:
         EXIT_CODE: ${{ steps.run.outputs.exit-code }}
         EXIT_REASON_FILE: ${{ steps.run.outputs.exit-reason-file }}
+        FAIL_ON_LOST: ${{ inputs.fail-on-lost }}
+        COMPARISON_STATUS: ${{ steps.run.outputs.comparison-status }}
+        COMPARISON_LOST: ${{ steps.run.outputs.comparison-lost }}
+        COMPARISON_REASON: ${{ steps.run.outputs.comparison-reason }}
       run: '"$GITHUB_ACTION_PATH/action/result.sh"'
