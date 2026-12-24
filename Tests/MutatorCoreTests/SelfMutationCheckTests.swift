@@ -15,7 +15,7 @@ func repositoryIsAGitWorkTree() -> Bool {
 /// so the suite needs the repository; a copy outside git (the work copy of a run of the tool) skips it.
 @Suite(.enabled(if: repositoryIsAGitWorkTree())) struct SelfMutationCheckTests {
     /// What the scripts read from the environment, cleared: a run of the check sets them for the tool's tests too.
-    static let clean = ["SELF_MUTATION_NOTE": "", "SELF_MUTATION_CHECK_BASE": ""]
+    static let clean = ["SELF_MUTATION_NOTE": "", "SELF_MUTATION_CHECK_BASE": "", "SELF_MUTATION_BUILT_FROM": ""]
 
     static let script = repositoryRoot.appendingPathComponent("scripts/self-mutation.sh").path
     static let runChecks = repositoryRoot.appendingPathComponent("scripts/run-checks.py").path
@@ -127,6 +127,20 @@ func repositoryIsAGitWorkTree() -> Bool {
                                               report: interrupted, status: 130)
             #expect(first.status == 130, "\(first.output)")
             let record = try Self.record(out)
+            // The fake tool is given as XCMUTATE_BIN without the check: not a build of HEAD
+            #expect(record["builtFromHead"] as? Bool == false)
+            // Given with the commit it was built from (as run-checks.py gives its build), it is one when that is HEAD
+            let recordScript = repositoryRoot.appendingPathComponent("scripts/self-mutation-record.py").path
+            for (built, expected) in [(try Self.head, true), (String(repeating: "0", count: 40), false)] {
+                let path = out.appendingPathComponent("built-\(expected).json").path
+                let started = try #require(runProcess("/usr/bin/python3", [recordScript, path, path + ".report", "start",
+                                                                           "--since", "HEAD"],
+                                                      environment: ["XCMUTATE_BIN": "/bin/true",
+                                                                    "SELF_MUTATION_BUILT_FROM": built]))
+                #expect(started.status == 0, "\(started.output)")
+                let written = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path)))
+                #expect((written as? [String: Any])?["builtFromHead"] as? Bool == expected)
+            }
             #expect(record["head"] as? String == (try Self.head))
             #expect(record["sinceCommit"] as? String == (try Self.head))
             #expect(record["exitStatus"] as? Int == 130)
@@ -303,7 +317,8 @@ func repositoryIsAGitWorkTree() -> Bool {
     }
 
     /// run_self_mutation of scripts/run-checks.py with the fake tool, on what changed since HEAD~1: its status and result
-    /// line (`None`: the log's last line), and whether it kept reports.
+    /// line (`None`: the log's last line), and whether it kept reports; `|refused` when the line is REFUSED, the value that
+    /// main() leaves out of results.jsonl.
     static func check(_ out: URL, report: [String: Any]) throws -> String {
         let fake = out.appendingPathComponent("fake-xcmutate")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -319,7 +334,8 @@ func repositoryIsAGitWorkTree() -> Bool {
         spec.loader.exec_module(module)
         module.REPORTS = os.path.join(out, "kept")
         status, line = module.run_self_mutation("HEAD~1", dict(os.environ), os.path.join(out, "check.log"))
-        print(status, line, os.path.exists(os.path.join(out, "kept", "self-mutation", "report.json")), sep="|")
+        print(status, line, os.path.exists(os.path.join(out, "kept", "self-mutation", "report.json")), sep="|", end="")
+        print("|refused" if line is module.REFUSED else "")
         """
         let environment = clean.merging(["XCMUTATE_BIN": fake.path, "FAKE_REPORT": reportPath.path, "FAKE_STATUS": "0",
                                          "FAKE_WAIT": "", "FAKE_CALLS": out.appendingPathComponent("calls.jsonl").path]) { $1 }
@@ -345,7 +361,8 @@ func repositoryIsAGitWorkTree() -> Bool {
             try #require(descriptor >= 0)
             defer { close(descriptor) }
             try #require(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
-            #expect(try Self.check(out, report: try Self.report(["Killed"])) == "2|None|False")
+            // Refused before anything ran (REFUSED, empty): the log's line is shown, and results.jsonl records nothing
+            #expect(try Self.check(out, report: try Self.report(["Killed"])) == "2||False|refused")
         }
     }
 

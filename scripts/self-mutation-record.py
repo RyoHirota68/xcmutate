@@ -7,7 +7,8 @@
 
 `resume` refuses (exit 2) when there is no record, when the recorded run left no mutant to run, or when HEAD or the
 commit that --since names moved since the run started. Otherwise it prints the recorded arguments, each followed by a
-NUL. SELF_MUTATION_NOTE and SELF_MUTATION_CHECK_BASE, set by scripts/run-checks.py, are recorded with `start`.
+NUL. SELF_MUTATION_NOTE and SELF_MUTATION_CHECK_BASE, set by scripts/run-checks.py, are recorded with `start`, and
+whether the tool was built from HEAD (builtFromHead, see built_from_head; `resume` keeps it only when true again).
 """
 import datetime, json, os, subprocess, sys
 path, report, action, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
@@ -21,6 +22,14 @@ def since(arguments):
         if a.startswith("--since="):
             return a[len("--since="):]
     return None
+def built_from_head():
+    """Whether the tool of this run is built from HEAD: self-mutation.sh builds it when XCMUTATE_BIN is not set;
+    scripts/run-checks.py gives its build as XCMUTATE_BIN with SELF_MUTATION_BUILT_FROM, the commit of a clean tree
+    that it was built from. Any other XCMUTATE_BIN is a build of unknown source."""
+    if not os.environ.get("XCMUTATE_BIN"):
+        return True
+    built = os.environ.get("SELF_MUTATION_BUILT_FROM")
+    return bool(built) and built == commit("HEAD")
 def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 def write(data):
@@ -35,7 +44,9 @@ if action == "start":
     ref = since(args)
     write({"arguments": args, "head": commit("HEAD"), "since": ref, "sinceCommit": commit(ref) if ref else None,
            "note": os.environ.get("SELF_MUTATION_NOTE") or None,
-           "checkBase": os.environ.get("SELF_MUTATION_CHECK_BASE") or None, "startedAt": now(), "resumedAt": []})
+           "checkBase": os.environ.get("SELF_MUTATION_CHECK_BASE") or None,
+           "builtFromHead": built_from_head(),
+           "startedAt": now(), "resumedAt": []})
 elif action == "resume":
     try:
         with open(path) as f:
@@ -60,6 +71,8 @@ elif action == "resume":
         refuse(f"--since {ref} names {commit(ref)} now, but {data.get('sinceCommit')} when the recorded run started;"
                " start the run without --resume")
     data.pop("exitStatus", None)
+    # The tool of the continued run counts as well: a continued run counts only when both were built from HEAD
+    data["builtFromHead"] = bool(data.get("builtFromHead")) and built_from_head()
     data["resumedAt"] = data.get("resumedAt", []) + [now()]
     write(data)
     for a in arguments:

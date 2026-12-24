@@ -1,0 +1,1169 @@
+#!/usr/bin/python3
+"""Reports, for one candidate commit of a release, which checks of docs/development/releasing.md have evidence on it and
+what is still missing, with the commands that would start what is missing.
+
+    scripts/release-readiness.py --base v0.21.0 --candidate <full sha>
+    scripts/release-readiness.py --base v0.21.0 --candidate <sha> --local .build/checks/results.jsonl
+    scripts/release-readiness.py --base v0.21.0 --candidate <sha> --self-mutation-dir .build/self-mutation-a
+    scripts/release-readiness.py --base v0.21.0 --candidate <sha> --json readiness.json > readiness.md
+
+It only reads: git (the candidate, the base, the version and CHANGELOG.md of the candidate), the Actions API through
+`gh api` (runs, jobs, and the logs of jobs of checks.yml), and the local records given. It never starts a workflow,
+pushes, tags or publishes; the commands it prints are for a person to run. A report is never a pass by itself: a
+check counts only with complete evidence on the candidate.
+
+What it reports, each with its evidence (where it was run, the commit, the base, the toolchain, the outcome):
+
+- **Version and changelog** of the candidate (releasing.md, step 1): `ToolInfo.version` newer than the base's, a
+  section `## [<version>]` in CHANGELOG.md and no `## [Unreleased]`, `changelog.d/` with only its README, no tag
+  `v<version>` on another commit, the base an ancestor of the candidate and the candidate on origin/main.
+- **CI on the candidate** (step 3): the newest run of ci.yml for a push or by hand whose head is the candidate; every
+  job must have passed or been skipped. `unit-tests` (macOS) is reported on its own line: a job that failed and a job
+  that never got a runner are told apart.
+- **The regressions** (step 3): the newest run of regressions.yml on the candidate. Its job `regressions` must have
+  passed, and every directory of Fixtures/Regression at the candidate must have had its job (a run of one fixture, to
+  look into it, does not count).
+- **The checks that take hours** (step 3): the names of `scripts/checks-for-change.py --release-names` of the
+  candidate. A run of checks.yml counts only for the commit that its job checked out (the line `checking <sha>` of the
+  job's log), not for its title, branch or conclusion; a check passed only with its line `run-checks: <check>: passed`.
+  self-mutation counts only with the base given here (`BASE` of the job). compare-reports passes only when each pair
+  of the release (one process per mutant and --shared-process) was compared on the candidate. A job that ended
+  without a check's line of result (cancelled, out of time, a runner lost; also when the job itself succeeded) leaves
+  that check incomplete.
+- **Local records**: `--local` reads the lines that scripts/run-checks.py appends to .build/checks/results.jsonl
+  (the commit, whether the tree had uncommitted changes, the base, the toolchain, the outcome). `--self-mutation-dir`
+  judges a directory of scripts/self-mutation.sh with the check's own judgement (scripts/run-checks.py) against the
+  candidate. A part of a run split by file, a shard or a sample is not the whole run: until merged results of parts
+  can be validated (#264), such evidence is reported as incomplete.
+
+Each check is passed, failed, running, incomplete, stale (evidence only on another commit or another base) or missing.
+A job of a run on a branch that left no log (no runner took it) names no commit: its evidence is unverified and does
+not count.
+On the candidate, a failure decides (a later pass does not hide it: run the failed jobs again with `gh run rerun
+<id> --failed`, whose latest attempt replaces them; a failure in a run given a branch, which a rerun cannot check
+again, is replaced by a later pass in a run given the candidate's SHA), else a pass, but not while a job on the
+candidate that runs the check goes on (it is running then, as it is without either); incomplete evidence never
+passes. An older run of ci.yml or regressions.yml on the candidate counts as well: a failed job in it decides, and
+while it goes on, the newer run's pass does not. A listing of runs or a log of a job that could not be read whole keeps
+the report from being ready, as a failure may be in it.
+The time left: the estimated minutes of scripts/run-checks.py for what has yet to start, as the machine time and as
+the longest job of `--plan auto`; with what is running, from its start to `--now` (the planned tag time, default
+now).
+
+--record FILE keeps the answers it read from git and GitHub (only the fields it uses and the matching lines of logs);
+--replay FILE answers from such a file instead, so that the report can be made again offline (the tests use this).
+The files of --local and --self-mutation-dir are read each time, not recorded.
+
+Exit status: 0 every item passed, 1 something is not passed, 2 usage, 3 an answer could not be read.
+"""
+
+import argparse
+import datetime
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CI = ".github/workflows/ci.yml"
+REGRESSIONS = ".github/workflows/regressions.yml"
+CHECKS = ".github/workflows/checks.yml"
+STATUSES = ("passed", "failed", "running", "incomplete", "stale", "missing")
+LOG_LINE = re.compile(r"^\S+Z (checking [0-9a-f]{40}\b.*|Xcode \d.*|Apple Swift version .*|Swift version .*"
+                      r"|  (?:BASE|CHECKS): .*|run-checks: [A-Za-z0-9_-]+(?: \(log: .*\)|: .*))$")
+CHECK_END = re.compile(r"run-checks: ([A-Za-z0-9_-]+): (passed|FAILED[^,]*), (\d+) min: ?(.*)$")
+TITLE = re.compile(r"^Checks of (\S+): (.*)$")
+SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+class Failure(Exception):
+    pass
+
+
+def load(name):
+    """A script of scripts/ as a module (its file name has dashes)."""
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), os.path.join(REPO, "scripts", f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# --- answers: git, GitHub, or a replayed file -------------------------------------------------------------------
+
+class Source:
+    def __init__(self, repo, replay=None):
+        self.repo = repo
+        self.gh = os.environ.get("RELEASE_READINESS_GH", "gh")
+        self.replayed = None
+        self.responses, self.facts = {}, {}
+        if replay:
+            try:
+                with open(replay) as f:
+                    data = json.load(f)
+            except (OSError, ValueError) as error:
+                raise Failure(f"--replay {replay}: {error}")
+            self.replayed = data
+            self.repo = repo or data.get("repo")
+        if not self.repo:
+            try:
+                result = subprocess.run([self.gh, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+                                        capture_output=True, text=True)
+            except OSError as error:
+                raise Failure(f"cannot run gh ({error.strerror}): install it, or give --replay")
+            if result.returncode != 0 or not result.stdout.strip():
+                raise Failure("cannot tell the repository: give --repo OWNER/NAME")
+            self.repo = result.stdout.strip()
+
+    def api(self, path, keep=None, text=False):
+        """The answer of `gh api <path>`, reduced by `keep` before it is recorded."""
+        if self.replayed is not None:
+            answers = self.replayed.get("responses", {})
+            if path not in answers:
+                raise Failure(f"the replayed file has no answer for {path}")
+            return answers[path]
+        try:
+            result = subprocess.run([self.gh, "api", "-H", "Accept: application/vnd.github+json", path],
+                                    capture_output=True, text=True)
+        except OSError as error:
+            raise Failure(f"cannot run gh ({error.strerror})")
+        if result.returncode != 0:
+            raise Failure(f"gh api {path}: {(result.stderr or result.stdout).strip()}")
+        try:
+            value = result.stdout if text else json.loads(result.stdout or "null")
+        except ValueError:
+            raise Failure(f"gh api {path}: the answer is not JSON")
+        value = keep(value) if keep else value
+        self.responses[path] = value
+        return value
+
+    def fact(self, key, compute):
+        """A value read from git (or another local source), by key."""
+        if self.replayed is not None:
+            facts = self.replayed.get("facts", {})
+            if key not in facts:
+                raise Failure(f"the replayed file has no fact {key}")
+            return facts[key]
+        value = compute()
+        self.facts[key] = value
+        return value
+
+    def write(self, path):
+        with open(path, "w") as f:
+            json.dump({"repo": self.repo, "facts": self.facts, "responses": self.responses}, f, indent=1,
+                      sort_keys=True)
+            f.write("\n")
+
+
+def git(*args):
+    result = subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def commit_of(ref):
+    out = git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return out.strip() if out else None
+
+
+def is_ancestor(a, b):
+    return subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", a, b]).returncode == 0
+
+
+def release_names(candidate):
+    """`scripts/checks-for-change.py --release-names` of the candidate (from a copy: the names need no checkout)."""
+    text = git("show", f"{candidate}:scripts/checks-for-change.py")
+    if text is None:
+        return None
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "checks-for-change.py")
+        with open(path, "w") as f:
+            f.write(text)
+        result = subprocess.run([sys.executable, "-I", path, "--release-names"], capture_output=True, text=True,
+                                cwd=directory)
+    return result.stdout.split() if result.returncode == 0 else None
+
+
+def version_in(text):
+    match = re.search(r'static let version = "([^"]+)"', text or "")
+    return match.group(1) if match else None
+
+
+def version_key(version):
+    try:
+        return tuple(int(p) for p in version.split("."))
+    except (AttributeError, ValueError):
+        return None
+
+
+def read_facts(source, base, candidate):
+    """What the report needs from git, by key, so that a replay needs no clone."""
+    def compute():
+        base_commit = commit_of(base)
+        found = commit_of(candidate)
+        main = commit_of("origin/main")
+        version = version_in(git("show", f"{candidate}:Sources/MutatorRunner/ToolInfo.swift"))
+        headings = [l for l in (git("show", f"{candidate}:CHANGELOG.md") or "").splitlines() if l.startswith("## [")]
+        entries = (git("ls-tree", "--name-only", f"{candidate}", "changelog.d/") or "").split()
+        fixtures = (git("ls-tree", "-d", "--name-only", f"{candidate}", "Fixtures/Regression/") or "").split()
+        date = (git("show", "-s", "--format=%cI", candidate) or "").strip() or None
+        return {
+            "baseCommit": base_commit,
+            "baseVersion": version_in(git("show", f"{base}:Sources/MutatorRunner/ToolInfo.swift")),
+            "candidateFound": found == candidate,
+            "candidateDate": date,
+            "baseIsAncestor": bool(base_commit and found and is_ancestor(base_commit, candidate)),
+            "originMain": main,
+            "onOriginMain": bool(main and found and is_ancestor(candidate, main)),
+            "version": version,
+            "tagCommit": commit_of(f"refs/tags/v{version}") if version else None,
+            "changelogHeadings": headings,
+            "changelogEntries": [os.path.basename(e) for e in entries],
+            "regressionFixtures": sorted(os.path.basename(f) for f in fixtures),
+            # The candidate's own script runs only for a commit of origin/main (reviewed and merged), never for another
+            "releaseNames": release_names(candidate) if main and found and is_ancestor(candidate, main) else None,
+        }
+    return source.fact(f"git {base} {candidate}", compute)
+
+
+def sources_changed(source, base_commit, candidate):
+    """Whether a Swift file of Sources/ changed between the base and the candidate (True when git cannot tell)."""
+    def compute():
+        names = git("diff", "--name-only", base_commit, candidate, "--", "Sources/*.swift") if base_commit else None
+        return names is None or bool(names.strip())
+    return source.fact(f"sources changed {base_commit} {candidate}", compute)
+
+
+def resolve(source, ref):
+    """The commit that a ref names (the BASE of a job: a tag or origin/main), or None."""
+    return source.fact(f"rev-parse {ref}", lambda: commit_of(ref))
+
+
+# --- evidence ----------------------------------------------------------------------------------------------------
+
+def item(check, status, reason, **fields):
+    return {"check": check, "status": status, "reason": reason, **fields}
+
+
+def parse_time(value):
+    """A time of ISO 8601 in UTC; one without an offset is taken as UTC."""
+    if not value:
+        return None
+    # fromisoformat of Python 3.9 takes neither Z nor more than six digits of a second (the logs of Actions have seven)
+    text = re.sub(r"(\.\d{6})\d+", r"\1", value.replace("Z", "+00:00"))
+    parsed = datetime.datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.astimezone(datetime.timezone.utc)
+
+
+def normal_time(value):
+    """A time as ISO 8601 in UTC with seconds (`2026-12-30T11:00:00Z`), so that times compare as text; None when
+    it cannot be read."""
+    try:
+        parsed = parse_time(value)
+    except ValueError:
+        return None
+    return parsed.strftime("%Y-%m-%dT%H:%M:%SZ") if parsed else None
+
+
+def minutes_between(start, end):
+    a, b = parse_time(start), parse_time(end)
+    return round((b - a).total_seconds() / 60) if a and b else None
+
+
+def version_items(facts, base, candidate):
+    items = []
+    version, base_version = facts["version"], facts["baseVersion"]
+    newer = version_key(version) and version_key(base_version) and version_key(version) > version_key(base_version)
+    items.append(item("version", "passed" if newer else "failed",
+                      f"ToolInfo.version is {version or 'unreadable'}; the base {base} has {base_version or 'none'}"))
+    headings = facts["changelogHeadings"]
+    section = next((h for h in headings if h.startswith(f"## [{version}]")), None)
+    items.append(item("changelog", "passed" if section else "failed",
+                      f"CHANGELOG.md has `{section}`" if section else f"CHANGELOG.md has no section ## [{version}]"))
+    unreleased = any(h.startswith("## [Unreleased]") for h in headings)
+    items.append(item("unreleased", "failed" if unreleased else "passed",
+                      "CHANGELOG.md still has ## [Unreleased]" if unreleased else "no ## [Unreleased] section"))
+    left = [e for e in facts["changelogEntries"] if e != "README.md"]
+    items.append(item("changelog.d", "failed" if left else "passed",
+                      f"changelog.d/ still has {', '.join(left)}: collect them (releasing.md, step 4)" if left
+                      else "changelog.d/ holds only its README"))
+    tag = facts["tagCommit"]
+    if tag and tag != candidate:
+        items.append(item("tag", "failed", f"v{version} exists already, on {tag[:12]}: make the next version"))
+    else:
+        items.append(item("tag", "passed", f"v{version} is on the candidate already" if tag
+                          else f"no tag v{version} yet (the tag is put on after this report is complete)"))
+    items.append(item("history", "passed" if facts["baseIsAncestor"] and facts["onOriginMain"] else "failed",
+                      "; ".join([f"the base {base} is {'' if facts['baseIsAncestor'] else 'not '}an ancestor of the"
+                                 " candidate",
+                                 f"the candidate is {'' if facts['onOriginMain'] else 'not '}on origin/main"
+                                 f" ({str(facts['originMain'])[:12]})"])))
+    return items
+
+
+# At most this many pages of 100 runs are read from one listing; past it the report is not ready (a warning says why)
+MAX_PAGES = 20
+
+
+def all_runs(source, path):
+    """(every run that the listing at `path` gives, page after page; a warning when not all could be read)."""
+    keep = lambda v: {"total_count": v.get("total_count"), "workflow_runs": [pick_run(r) for r in v.get("workflow_runs", [])]}
+    runs, total = [], 0
+    for page in range(1, MAX_PAGES + 1):
+        data = source.api(path if page == 1 else f"{path}&page={page}", keep)
+        total = data.get("total_count") or 0
+        runs += data["workflow_runs"]
+        if len(runs) >= total:
+            return runs, None
+        if not data["workflow_runs"]:
+            # The API gives at most 1,000 runs of a filtered listing: an empty page before the total is not the end
+            return runs, f"{path}: {total} runs, only {len(runs)} could be read"
+    return runs, f"{path}: {total} runs, only the newest {len(runs)} were read"
+
+
+def runs_on(source, candidate, unread):
+    """The runs of every workflow whose head is the candidate; `unread` gets a line when not all could be read."""
+    runs, warning = all_runs(source, f"repos/{source.repo}/actions/runs?head_sha={candidate}&per_page=100")
+    unread += [warning] if warning else []
+    return runs
+
+
+RUN_FIELDS = ["id", "path", "event", "display_title", "head_branch", "head_sha", "run_attempt", "status", "conclusion",
+              "created_at", "updated_at", "html_url"]
+JOB_FIELDS = ["id", "name", "status", "conclusion", "started_at", "completed_at", "runner_name", "labels", "html_url"]
+
+
+def pick_run(run):
+    return {k: run.get(k) for k in RUN_FIELDS}
+
+
+def jobs_of(source, run_id, every_attempt=False):
+    """The jobs of a run: of its latest attempt, or with `every_attempt` of all its attempts."""
+    keep = lambda v: {"jobs": [{k: j.get(k) for k in JOB_FIELDS} for j in v.get("jobs", [])]}
+    which = "all" if every_attempt else "latest"
+    return source.api(f"repos/{source.repo}/actions/runs/{run_id}/jobs?filter={which}&per_page=100", keep)["jobs"]
+
+
+def listed_runs(source, workflow, since, unread):
+    """Runs of a workflow that may have checked out a commit of the day `since` (UTC) or later: those created since
+    then, and older ones updated since then (an attempt run again with gh run rerun checks out a branch's head anew).
+    `unread` gets a line for a listing that could not be read whole."""
+    path = f"repos/{source.repo}/actions/workflows/{os.path.basename(workflow)}/runs?per_page=100"
+    newer, warning = all_runs(source, f"{path}&created=%3E%3D{since}")
+    unread += [warning] if warning else []
+    # GitHub runs an attempt again only within 30 days of the run's creation; both workflows start only by hand
+    day = datetime.date.fromisoformat(since)
+    first, last = day - datetime.timedelta(days=30), day - datetime.timedelta(days=1)
+    older, warning = all_runs(source, f"{path}&event=workflow_dispatch&created={first}..{last}")
+    unread += [warning] if warning else []
+    return newer + [r for r in older if (r.get("updated_at") or "")[:10] >= since]
+
+
+def log_of(source, job_id):
+    keep = lambda text: "\n".join(l for l in text.splitlines() if LOG_LINE.match(l)) + "\n"
+    return source.api(f"repos/{source.repo}/actions/jobs/{job_id}/logs", keep, text=True)
+
+
+def job_state(job):
+    """passed, skipped, running, failed or never-ran (no runner: cancelled or not acquired)."""
+    if job.get("status") != "completed":
+        return "running"
+    if job.get("conclusion") in ("success",):
+        return "passed"
+    if job.get("conclusion") in ("skipped", "neutral"):
+        return "skipped"
+    if not job.get("runner_name"):
+        return "never-ran"
+    return "failed" if job.get("conclusion") in ("failure", "timed_out") else "cancelled"
+
+
+def earlier_failures(source, older, final=None):
+    """The older runs on the candidate in which a job failed on a runner (the job `final`, which fails whenever a job
+    before it did not pass, left out), as [(run, the names of the failed jobs)], and the first older run that has not
+    ended without such a failure yet (or None). A run still going counts with the jobs that failed in it already. A
+    newer run, for example on another Xcode (the input `xcode`), does not hide such a failure: running that run's
+    failed jobs again (gh run rerun <id> --failed) makes its latest attempt decide."""
+    failed, going = [], None
+    for run in older:
+        if run["status"] == "completed" and run.get("conclusion") == "success":
+            continue
+        bad = [j["name"] for j in jobs_of(source, run["id"]) if j["name"] != final and job_state(j) == "failed"]
+        if bad:
+            failed.append((run, bad))
+        elif run["status"] != "completed" and going is None:
+            going = run
+    return failed, going
+
+
+def without_earlier_failure(source, items, older, final=None):
+    """`items`, each turned into failed when an older run on the candidate failed: a new run would not replace that
+    failure (its own run's latest attempt does), whatever the newest run says. Each item lists every such run in
+    `earlier`, so that each gets its rerun. While an older run on the candidate has not ended, a passed item is
+    running: a job of it may still fail."""
+    failed, going = earlier_failures(source, older, final)
+    for i in items:
+        if failed:
+            i["earlier"] = [run["id"] for run, _ in failed]
+            if i["status"] != "failed":
+                run, bad = failed[0]
+                i.update(status="failed", reason=f"an earlier run on the candidate, {run['id']}, failed:"
+                         f" {', '.join(bad)}; a later run does not hide it", url=run["html_url"],
+                         source=f"{os.path.basename(run['path'])} run {run['id']}")
+        elif going and i["status"] == "passed":
+            i.update(status="running", reason=f"an earlier run on the candidate, {going['id']}, has not ended; a job"
+                     " of it may still fail", url=going["html_url"],
+                     source=f"{os.path.basename(going['path'])} run {going['id']}")
+    return items
+
+
+def ci_items(source, runs):
+    ci = sorted((r for r in runs if r["path"] == CI and r["event"] in ("push", "workflow_dispatch")),
+                key=lambda r: r["created_at"], reverse=True)
+    if not ci:
+        return [item("ci", "missing", "no run of ci.yml for a push or by hand on the candidate"),
+                item("unit-tests (macOS)", "missing", "no run of ci.yml on the candidate")]
+    return without_earlier_failure(source, newest_ci_items(source, ci[0]), ci[1:])
+
+
+def newest_ci_items(source, run):
+    jobs = jobs_of(source, run["id"])
+    source_text = f"ci.yml run {run['id']} (attempt {run['run_attempt']}, {run['event']})"
+    states = {j["name"]: job_state(j) for j in jobs}
+    failed = [n for n, s in states.items() if s == "failed"]
+    running = [n for n, s in states.items() if s == "running"]
+    unfinished = [n for n, s in states.items() if s in ("never-ran", "cancelled")]
+    if failed:
+        status, reason = "failed", f"failed: {', '.join(failed)}"
+    elif run["status"] != "completed":
+        status, reason = "running", "the run has not ended" + ("" if jobs else " (no job has started)")
+    elif not jobs:
+        status, reason = "incomplete", f"the run ended without a job ({run.get('conclusion')})"
+    elif running:
+        status, reason = "running", f"running: {', '.join(running)}"
+    elif unfinished:
+        status, reason = "incomplete", f"did not finish (cancelled, or no runner took them): {', '.join(unfinished)}"
+    else:
+        status, reason = "passed", f"{len(jobs)} jobs passed or were skipped"
+    items = [item("ci", status, reason, source=source_text, url=run["html_url"], commit=run["head_sha"])]
+    mac = [j for j in jobs if j["name"].startswith("unit-tests")]
+    if not mac and status == "running":
+        items.append(item("unit-tests (macOS)", "running", "the run has not started it yet", source=source_text,
+                          url=run["html_url"], commit=run["head_sha"]))
+    elif not mac:
+        items.append(item("unit-tests (macOS)", "missing", "the run has no job unit-tests", source=source_text,
+                          url=run["html_url"], commit=run["head_sha"]))
+    else:
+        job = mac[0]
+        state = job_state(job)
+        why = {"passed": "passed", "running": "running", "skipped": "skipped, so it did not test the candidate",
+               "failed": f"failed on a runner ({job.get('conclusion')})",
+               "cancelled": "cancelled after it started",
+               "never-ran": f"never ran: no runner took it ({job.get('conclusion')})"}[state]
+        status = {"passed": "passed", "running": "running", "failed": "failed"}.get(state, "incomplete")
+        items.append(item("unit-tests (macOS)", status, why, source=f"{source_text}, job {job['id']}",
+                          url=job.get("html_url"), commit=run["head_sha"], toolchain=", ".join(job.get("labels") or []),
+                          minutes=minutes_between(job.get("started_at"), job.get("completed_at"))
+                          if job.get("runner_name") else None))
+    return items
+
+
+def regression_item(source, runs, listed, facts, candidate):
+    mine = sorted((r for r in runs if r["path"] == REGRESSIONS), key=lambda r: r["created_at"], reverse=True)
+    diagnostic = [r for r in mine if "(only " in (r.get("display_title") or "")]
+    whole = [r for r in mine if r not in diagnostic]
+    if not whole:
+        other = [r for r in listed if r["head_sha"] != candidate and "(only " not in (r.get("display_title") or "")]
+        if diagnostic:
+            return item("regressions", "incomplete", f"only a run of one fixture ({diagnostic[0]['display_title']}),"
+                        " which does not stand for the regressions", source=f"regressions.yml run {diagnostic[0]['id']}",
+                        url=diagnostic[0]["html_url"], commit=candidate)
+        if other:
+            return item("regressions", "stale", f"the newest run checked {other[0]['head_sha'][:12]}, not the candidate",
+                        source=f"regressions.yml run {other[0]['id']}", url=other[0]["html_url"],
+                        commit=other[0]["head_sha"])
+        return item("regressions", "missing", "no run of regressions.yml on the candidate")
+    return without_earlier_failure(source, [newest_regression_item(source, whole[0], facts)], whole[1:],
+                                   final="regressions")[0]
+
+
+def newest_regression_item(source, run, facts):
+    jobs = jobs_of(source, run["id"])
+    where = dict(source=f"regressions.yml run {run['id']} (attempt {run['run_attempt']})", url=run["html_url"],
+                 commit=run["head_sha"])
+    final = next((j for j in jobs if j["name"] == "regressions"), None)
+    per_fixture = {m.group(1): j for j in jobs if (m := re.match(r"^regression \((.+)\)$", j["name"]))}
+    # The job regressions fails whenever a job before it did not pass, also when no runner took that job: a
+    # failure counts only from a job that ran on a runner, before the final one
+    before = [j for j in jobs if j is not final]
+    bad = [j["name"] for j in before if job_state(j) == "failed"]
+    if bad:
+        return item("regressions", "failed", f"failed: {', '.join(bad)}", **where)
+    if any(job_state(j) == "running" for j in jobs) or run["status"] != "completed":
+        return item("regressions", "running", "the run has not ended", **where)
+    unfinished = [j["name"] for j in before if job_state(j) in ("never-ran", "cancelled")]
+    if unfinished:
+        return item("regressions", "incomplete", f"did not finish (cancelled, or no runner took them):"
+                    f" {', '.join(unfinished)}", **where)
+    if final is not None and job_state(final) == "failed":
+        return item("regressions", "failed", "the job regressions failed", **where)
+    if final is None or job_state(final) != "passed":
+        return item("regressions", "incomplete", "the job regressions did not pass (cancelled, or no runner)", **where)
+    expected = facts["regressionFixtures"]
+    # Each directory of Fixtures/Regression must have had its job `regression (<name>)`; a run whose jobs are named
+    # otherwise does not show which fixtures it ran
+    if sorted(per_fixture) != expected:
+        missing = sorted(set(expected) - set(per_fixture))
+        return item("regressions", "incomplete", f"{len(per_fixture)} of {len(expected)} fixtures had a job; missing:"
+                    f" {', '.join(missing) or 'none'}", **where)
+    return item("regressions", "passed", f"{len(per_fixture)} fixtures passed", **where)
+
+
+def parse_log(text):
+    """From a log of a job of checks.yml: the commit, the toolchain, BASE, CHECKS and each check's result."""
+    info = {"commit": None, "xcode": None, "swift": None, "base": None, "checks": None, "started": set(), "results": {}}
+    for line in text.splitlines():
+        body = line.split(" ", 1)[1] if " " in line else line
+        if m := re.match(r"checking ([0-9a-f]{40})\b", body):
+            info["commit"] = m.group(1)
+        elif body.startswith("Xcode "):
+            info["xcode"] = body.strip()
+        elif body.startswith(("Apple Swift version", "Swift version")):
+            info["swift"] = body.strip()
+        elif body.startswith("  BASE: "):
+            info["base"] = body[len("  BASE: "):].strip()
+        elif body.startswith("  CHECKS: "):
+            info["checks"] = body[len("  CHECKS: "):].split()
+        elif m := CHECK_END.match(body):
+            stamp = line.split(" ", 1)[0] if " " in line else None
+            info["results"][m.group(1)] = (m.group(2), int(m.group(3)), m.group(4).strip(), stamp)
+        elif m := re.match(r"run-checks: ([A-Za-z0-9_-]+) \(log: ", body):
+            info["started"].add(m.group(1))
+    return info
+
+
+def github_check_items(source, listed, names, facts, candidate, base, unread):
+    """Evidence for the release checks from runs of checks.yml."""
+    items = []
+    for run in listed:
+        if run["event"] != "workflow_dispatch":
+            continue
+        title = TITLE.match(run.get("display_title") or "")
+        if not title:
+            continue
+        # run-checks.py takes names separated by spaces or commas
+        ref, titled = title.group(1), re.split(r"[\s,]+", title.group(2).strip())
+        if not set(titled) & set(names):
+            continue
+        run_where = f"checks.yml run {run['id']}"
+        if SHA.match(ref) and ref != candidate:
+            for name in set(titled) & set(names):
+                items.append(item(name, "stale", f"run on {ref[:12]} (by its title), not the candidate", source=run_where,
+                                  url=run["html_url"], commit=ref, at=run["created_at"]))
+            continue
+        # A run given a branch checks out the branch's head again when its jobs run again, so a later attempt can
+        # test another commit: every attempt is read, and a failure on the candidate in any of them counts
+        jobs = [j for j in jobs_of(source, run["id"], every_attempt=not SHA.match(ref)) if j["name"].startswith("checks")]
+        # A run given a branch (ref=main) whose head was the candidate when it started has probably checked it out:
+        # while it runs without a log it counts as running, never as passed; its log decides once it ends
+        on_branch = ref == run.get("head_branch") and run.get("head_sha") == candidate
+        if not jobs and run["status"] != "completed" and (ref == candidate or on_branch):
+            # The jobs of the checks exist only once the job plan has ended
+            for name in set(titled) & set(names):
+                items.append(item(name, "running", "the run waits for its plan", source=run_where, url=run["html_url"],
+                                  commit=candidate, job=f"run {run['id']}", started=None, at=run["created_at"]))
+            continue
+        seen = set()
+        logs = {}
+        for job in jobs:
+            if job.get("runner_name") and job.get("status") == "completed":
+                try:
+                    logs[job["id"]] = parse_log(log_of(source, job["id"]))
+                except Failure as error:
+                    # An expired log, or one not uploaded yet: the job is then one without a log, and the report is
+                    # not ready (a failure in it would be hidden by a later pass)
+                    unread.append(f"checks.yml job {job['id']}: its log could not be read ({error})")
+                    continue
+                seen |= set(logs[job["id"]]["checks"] or [])
+        for job in jobs:
+            where = dict(source=f"{run_where}, job {job['id']}", url=job.get("html_url") or run["html_url"])
+            label = re.match(r"^checks \((.*)\)$", job["name"])
+            label = label.group(1) if label else ""
+            info = logs.get(job["id"])
+            if info is None:
+                # A shortened label: the title's names that no other job's log named (compare-reports can be in
+                # every job that holds a pair, so it is never taken away)
+                listed_names = ([n.strip() for n in label.split(",")] if " more" not in label
+                                else [n for n in titled if n not in seen or n == "compare-reports"])
+                state = job_state(job)
+                # Without a log the commit is known only from the title's full SHA (the head of a run started by
+                # hand is the branch it was started from, not the ref it was given)
+                on = ref == candidate or (state == "running" and on_branch)
+                for name in set(listed_names) & set(names):
+                    if state == "running" and on:
+                        items.append(item(name, "running", "the job is " + (
+                            "running" if job.get("started_at") else "waiting for a runner") + (
+                            "" if ref == candidate else f" on {ref}, whose head was the candidate when the run started;"
+                            " its log decides once it ends"), commit=candidate,
+                            job=job["id"], started=job.get("started_at"),
+                            at=job.get("started_at") or run["created_at"], **where))
+                    elif on:
+                        items.append(item(name, "incomplete", f"the job ended without a log to read ({state}):"
+                                          " no result", commit=candidate, at=run["created_at"], **where))
+                    else:
+                        items.append(item(name, "unverified", f"run on {ref}, and the job has no log ({state}) that"
+                                          " names its commit: not counted", at=run["created_at"], **where))
+                continue
+            checked = info["checks"] or [n.strip() for n in label.split(",")]
+            toolchain = ", ".join(t for t in (info["xcode"], info["swift"]) if t) or None
+            for name in set(checked) & set(names):
+                common = dict(commit=info["commit"], toolchain=toolchain, inputs={"BASE": info["base"],
+                              "CHECKS": " ".join(checked)}, at=job.get("completed_at"), bySha=ref == candidate,
+                              **where)
+                if info["commit"] != candidate:
+                    items.append(item(name, "stale", f"the job checked out {str(info['commit'])[:12]}, not the"
+                                      " candidate", **common))
+                    continue
+                if name == "self-mutation" and resolve(source, info["base"] or "") != facts["baseCommit"]:
+                    items.append(item(name, "stale", f"compared with {info['base']}, not with {base}", **common))
+                    continue
+                if name not in info["results"]:
+                    items.append(item(name, "incomplete", "the job ended without the check's line of result"
+                                      f" (job {job.get('conclusion')}): not a finished check", **common))
+                    continue
+                outcome, minutes, line, stamp = info["results"][name]
+                # A check cut short (Ctrl-C or the job's time limit: exit 130, or self-mutation's INCOMPLETE) has not
+                # finished, whatever its exit code
+                if "INCOMPLETE" in line or "exit 130" in outcome:
+                    common["at"] = normal_time(stamp) or common["at"]
+                    items.append(item(name, "incomplete", line or outcome, minutes=minutes, **common))
+                    continue
+                passed = outcome == "passed"
+                # Each check is dated by its own line of result, not by the end of its job
+                common["at"] = normal_time(stamp) or common["at"]
+                items.append(item(name, "passed" if passed else "failed", line or outcome, minutes=minutes,
+                                  pairs=compared_pairs(name, checked), **common))
+    return items
+
+
+# --- local records -----------------------------------------------------------------------------------------------
+
+def local_items(paths, names, facts, candidate, base):
+    items = []
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.readlines()
+        except OSError as error:
+            raise Failure(f"--local {path}: {error.strerror}")
+        for number, text in enumerate(lines, 1):
+            try:
+                record = json.loads(text)
+            except ValueError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            name = record.get("check")
+            if name not in names:
+                continue
+            toolchain = ", ".join(t for t in (record.get("toolchain") or {}).values() if t) or None
+            common = dict(source=f"local record {os.path.basename(path)}:{number}", commit=record.get("head"),
+                          toolchain=toolchain, inputs={"base": record.get("base"), "checks": record.get("checks")},
+                          at=record.get("ended"), minutes=record.get("minutes"))
+            if record.get("head") != candidate:
+                items.append(item(name, "stale", f"run at {str(record.get('head'))[:12]}, not the candidate", **common))
+            elif record.get("dirty"):
+                items.append(item(name, "stale", "run on a tree with uncommitted changes", **common))
+            elif name == "self-mutation" and record.get("builtFromHead") is not True:
+                items.append(item(name, "incomplete", "the record does not show that the tool of the whole run was"
+                                  " built from the candidate (a run continued with --resume after it began on another"
+                                  " tree, or a record older than this field)", **common))
+            elif name == "self-mutation" and record.get("baseCommit") != facts["baseCommit"]:
+                items.append(item(name, "stale", f"compared with {record.get('base')}, not with {base}", **common))
+            elif record.get("result") == "passed":
+                items.append(item(name, "passed", record.get("line") or "passed",
+                                  pairs=compared_pairs(name, record.get("checks") or []), **common))
+            elif record.get("result") == "interrupted" or "INCOMPLETE" in (record.get("line") or "") or record.get(
+                    "exit") == 130:
+                # Ctrl-C, or a run that the check's judgement found cut short (a time limit, a shard, a sample)
+                items.append(item(name, "incomplete", f"not finished: {record.get('line') or ''}", **common))
+            else:
+                items.append(item(name, "failed", record.get("line") or "failed",
+                                  pairs=compared_pairs(name, record.get("checks") or []), **common))
+    return items
+
+
+def run_checks_in_use(directory):
+    """Whether a scripts/self-mutation.sh holds the lock of `directory` (its flock on .lock)."""
+    import fcntl
+    try:
+        descriptor = os.open(os.path.join(directory, ".lock"), os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(descriptor)
+
+
+def self_mutation_dir_items(directories, facts, candidate, base, source):
+    """Directories of scripts/self-mutation.sh, judged by run-checks.py's judgement against the candidate."""
+    items = []
+    run_checks = load("run-checks") if directories else None
+    for directory in directories:
+        directory = os.path.abspath(directory)
+        record = run_checks.read_json(os.path.join(directory, "selection.json")) or {}
+        status, line = run_checks.judge_self_mutation(directory, head=candidate)
+        report = run_checks.self_mutation_report(directory) or {}
+        common = dict(source=f"self-mutation directory {os.path.basename(directory)}", commit=record.get("head"),
+                      inputs={"since": record.get("since"), "checkBase": record.get("checkBase")},
+                      at=record.get("finishedAt"))
+        # The check's run on the fallback file, when nothing since its base had a mutant: the file alone as its
+        # argument, and the note that run-checks.py gives it for that base
+        check_base = record.get("checkBase")
+        fallback = (bool(check_base) and record.get("arguments") == [run_checks.SELF_MUTATION_FALLBACK]
+                    and record.get("note") == run_checks.fallback_note(check_base)
+                    and resolve(source, check_base) == facts["baseCommit"])
+        # The run on everything since the base is given `--since <base>` and nothing else (as run-checks.py gives it);
+        # files, a directory, --only, --exclude or any other option make it a part of the run
+        arguments = record.get("arguments") or []
+        whole = len(arguments) == 2 and arguments[0] == "--since"
+        # The tool reports changes of the config file apart from those of the sources (configChanged)
+        dirty = isinstance(report.get("commit"), dict) and (report["commit"].get("dirty")
+                                                            or report["commit"].get("configChanged"))
+        unfinished = record and record.get("exitStatus") is None
+        if not record:
+            items.append(item("self-mutation", "incomplete", line, **common))
+        elif record.get("head") != candidate:
+            items.append(item("self-mutation", "stale", f"run at {str(record.get('head'))[:12]}, not the candidate",
+                              **common))
+        elif dirty:
+            items.append(item("self-mutation", "stale", "run on a tree with uncommitted changes (sources or config)",
+                              **common))
+        elif not report and not unfinished:
+            # A run that ended before its report (a failed build or baseline) leaves no record of the tree's state
+            items.append(item("self-mutation", "incomplete", f"{line}; the run left no report.json, so whether the"
+                              " tree had uncommitted changes cannot be read", **common))
+        elif unfinished and run_checks_in_use(directory):
+            began = (record.get("resumedAt") or [None])[-1] or record.get("startedAt")
+            items.append(item("self-mutation", "running", "the run is going (it holds the lock of its directory)",
+                              job=f"local {directory}", started=began, **common))
+        elif unfinished or "INCOMPLETE" in line:
+            items.append(item("self-mutation", "incomplete", line, **common))
+        elif record.get("builtFromHead") is not True:
+            items.append(item("self-mutation", "incomplete", f"{line}; the record does not show that the tool was built"
+                              " from the candidate (XCMUTATE_BIN named another build, or the record is older than"
+                              " this field)", **common))
+        elif fallback and sources_changed(source, facts["baseCommit"], candidate):
+            # The directory holds the run on the fallback file only: nothing in it shows that the run on the Swift
+            # files changed since the base made no mutant
+            items.append(item("self-mutation", "incomplete", f"{line}; Swift files of Sources/ changed since {base},"
+                              " and the directory does not show that they had no mutant: give --local with the"
+                              " results.jsonl of scripts/run-checks.py self-mutation, or run it on GitHub", **common))
+        elif fallback:
+            items.append(item("self-mutation", "passed" if status == 0 else "failed", line, **common))
+        elif not record.get("since") or record.get("sinceCommit") != facts["baseCommit"]:
+            items.append(item("self-mutation", "stale", f"compared with {record.get('since') or 'nothing (no --since)'},"
+                              f" not with {base}", **common))
+        elif status != 0:
+            items.append(item("self-mutation", "failed", line, **common))
+        elif not whole or record.get("note") or report.get("shard") or report.get("sampling"):
+            # A part of a run split by file (or a shard or a sample): not the run on everything since the base
+            items.append(item("self-mutation", "incomplete", f"{line}; a part of the run (given"
+                              f" {' '.join(arguments)}, not only --since): parts count only once merged results can"
+                              " be validated (#264)", **common))
+        elif not report.get("results"):
+            # The check goes on to the fallback file then; a run by hand without a mutant ran the tool on nothing
+            items.append(item("self-mutation", "incomplete", f"{line}; the check would go on to its fallback file:"
+                              " run it with scripts/run-checks.py", **common))
+        else:
+            items.append(item("self-mutation", "passed", line, **common))
+    return items
+
+
+# --- the decision ------------------------------------------------------------------------------------------------
+
+# The pairs that compare-reports compares (scripts/run-checks.py): one process per mutant, and --shared-process
+PAIRS = [("fixture-one-process", "fixture"), ("fixture-units", "fixture-units-shared"), ("muter", "muter-shared")]
+
+
+def newest_per_pair(decisive, names):
+    """{pair: the compare-reports that decides it, or None} for the pairs of the release: the newest that failed, else
+    the newest that passed. A failed comparison of a pair is not hidden by a later one that passed."""
+    newest = {}
+    for a, b in PAIRS:
+        if a in names and b in names:
+            pair = f"{a}+{b}"
+            found = [e for e in decisive if pair in (e.get("pairs") or [])]
+            failed = [e for e in found if e["status"] == "failed"]
+            newest[pair] = (failed or found or [None])[-1]
+    return newest
+
+
+def compared_pairs(name, checks):
+    """The pairs that compare-reports compared (or failed to) in an invocation with `checks`."""
+    if name != "compare-reports":
+        return None
+    return [f"{a}+{b}" for a, b in PAIRS if a in checks and b in checks]
+
+
+def from_branch_run(e):
+    """Whether evidence is a failure in a run of checks.yml given a branch, which gh run rerun cannot check again."""
+    return e["status"] == "failed" and (e.get("source") or "").startswith("checks.yml run") and not e.get("bySha")
+
+
+def decisive_of(evidence):
+    """The passes and failures that decide a check, oldest first. A failure in a run given a branch is checked again
+    by a new run given the candidate's SHA: a later pass there replaces it (for compare-reports, a pass that compared
+    the same pairs)."""
+    decisive = sorted((e for e in evidence if e["status"] in ("passed", "failed")), key=lambda e: e.get("at") or "")
+    return [e for e in decisive if not (from_branch_run(e) and any(
+        p["status"] == "passed" and p.get("bySha") and (p.get("at") or "") > (e.get("at") or "")
+        and set(e.get("pairs") or []) <= set(p.get("pairs") or []) for p in decisive))]
+
+
+def failures_of(check):
+    """The failures on the candidate that a later pass has not replaced, of a check of the report."""
+    return [e for e in decisive_of(check["evidence"]) if e["status"] == "failed"]
+
+
+def decide(name, evidence, names):
+    """(status, reason, the evidence that decided) for one check. A pass does not decide while a job on the candidate
+    that runs the check is still going: it may fail."""
+    decisive = decisive_of(evidence)
+    going = sorted((e for e in evidence if e["status"] == "running"), key=lambda e: e.get("at") or "")
+    if name == "compare-reports":
+        newest = newest_per_pair(decisive, names)
+        failed = sorted((e for e in newest.values() if e and e["status"] == "failed"), key=lambda e: e.get("at") or "")
+        if failed:
+            return "failed", failed[-1]["reason"], failed[-1]
+        compared = sorted(p for p, e in newest.items() if e)
+        if decisive and len(compared) == len(newest) and going:
+            return "running", f"{going[-1]['reason']} (compared before: a failure of this run would decide)", going[-1]
+        if decisive and len(compared) == len(newest):
+            return "passed", f"compared on the candidate: {', '.join(compared)}", decisive[-1]
+        if decisive:
+            return "incomplete", (f"compared only {', '.join(compared) or 'nothing'}; not yet"
+                                  f" {', '.join(sorted(p for p, e in newest.items() if not e))}"), decisive[-1]
+    elif decisive:
+        # A failure on the candidate is kept: a later pass does not hide it (a job run again with gh run rerun
+        # replaces its own attempt; a local line that was a mistake is taken out of the file given to --local)
+        failed = [e for e in decisive if e["status"] == "failed"]
+        last = failed[-1] if failed else decisive[-1]
+        if not failed and going:
+            return "running", f"{going[-1]['reason']} (it passed before: a failure of this run would decide)", going[-1]
+        return last["status"], last["reason"], last
+    for status in ("running", "incomplete", "stale"):
+        found = sorted((e for e in evidence if e["status"] == status), key=lambda e: e.get("at") or "")
+        if found:
+            return status, found[-1]["reason"], found[-1]
+    return "missing", "no evidence on the candidate", None
+
+
+def estimate_minutes(names):
+    """{check: minutes} from scripts/run-checks.py, and the plan of jobs=auto for those names."""
+    run_checks = load("run-checks")
+    known = [n for n in names if n in run_checks.CHECKS]
+    if not known:
+        return {}, None, None
+    jobs, candidates, reason = run_checks.choose_jobs(known)
+    groups = candidates[jobs]
+    return {n: run_checks.CHECKS[n][1] for n in known}, groups, reason
+
+
+def to_start(names, statuses, covered):
+    """The checks to start: those not passed and not running, with the other half of a pair and compare-reports
+    when a pair must be compared again (`covered`: the pairs whose newest comparison on the candidate passed)."""
+    # A failed check is not started anew: a new run would not replace the failure (next_commands says what does)
+    chosen = [n for n in names if statuses[n] not in ("passed", "running", "failed")]
+    if "compare-reports" in chosen:
+        for a, b in PAIRS:
+            if a in names and b in names and f"{a}+{b}" not in covered and "failed" not in (statuses[a], statuses[b]):
+                # compare-reports compares the reports of one invocation: both halves run again with it
+                chosen += [a, b]
+    for a, b in PAIRS:
+        if statuses.get(a) == "failed" or statuses.get(b) == "failed":
+            # A new run does not replace that failure: the pair is not run again for compare-reports either
+            continue
+        if (a in chosen) != (b in chosen) and a in names and b in names:
+            chosen += [a, b]
+        if a in chosen and b in chosen and "compare-reports" in names:
+            chosen.append("compare-reports")
+    chosen = [n for n in names if n in set(chosen) and statuses[n] != "failed"]
+    if "compare-reports" in chosen and not any(a in chosen and b in chosen for a, b in PAIRS):
+        chosen.remove("compare-reports")   # it compares nothing without both halves of a pair
+    return chosen
+
+
+def report(args, source):
+    facts = read_facts(source, args.base, args.candidate)
+    warnings = []
+    if not facts["candidateFound"]:
+        raise Failure(f"no commit {args.candidate} in this clone: git fetch origin, and give the full SHA")
+    if not facts["baseCommit"]:
+        raise Failure(f"no commit {args.base} to compare with (--base): git fetch --tags")
+    names = facts["releaseNames"]
+    if not facts["onOriginMain"]:
+        raise Failure(f"{args.candidate} is not on origin/main: a release is made from main (git fetch origin, or"
+                      " give a commit of main)")
+    if not names:
+        raise Failure("could not read the release checks of the candidate (scripts/checks-for-change.py"
+                      " --release-names)")
+    candidate, base = args.candidate, args.base
+    main = source.api(f"repos/{source.repo}/branches/main", lambda v: {"commit": {"sha": (v.get("commit") or {}).get("sha")}})
+    remote_main = (main.get("commit") or {}).get("sha")
+    if remote_main != facts["originMain"]:
+        warnings.append(f"main on GitHub is at {str(remote_main)[:12]}, origin/main of this clone at"
+                        f" {str(facts['originMain'])[:12]}: git fetch origin, and make the report again")
+    unread = []   # listings of runs and logs of jobs that could not be read whole: the report is not ready
+    runs = runs_on(source, candidate, unread)
+    # A run last updated before the candidate's commit cannot have checked it out (committer date, by day in UTC)
+    since = parse_time(facts["candidateDate"]).astimezone(datetime.timezone.utc).strftime("%Y-%m-%d")
+    listed_checks = listed_runs(source, CHECKS, since, unread)
+    listed_regressions = listed_runs(source, REGRESSIONS, since, unread)
+
+    sections = {"version": version_items(facts, base, candidate)}
+    sections["ci"] = ci_items(source, runs)
+    sections["regressions"] = [regression_item(source, runs, listed_regressions, facts, candidate)]
+    evidence = (github_check_items(source, listed_checks, names, facts, candidate, base, unread)
+                + local_items(args.local, names, facts, candidate, base)
+                + self_mutation_dir_items(args.self_mutation_dir, facts, candidate, base, source))
+    checks = []
+    for name in names:
+        mine = [e for e in evidence if e["check"] == name]
+        status, reason, decided = decide(name, mine, names)
+        checks.append({"check": name, "status": status, "reason": reason, "decided_by": decided,
+                       "evidence": sorted(mine, key=lambda e: e.get("at") or "")})
+    sections["checks"] = checks
+    warnings += unread
+
+    statuses = {c["check"]: c["status"] for c in checks}
+    # A failure in a run given a branch is checked again by a new run given the candidate's SHA (decide), but only
+    # when every failure of the check is one: a new run cannot replace a failure of a run given the SHA or of a Mac
+    for c in checks:
+        failures = failures_of(c)
+        if c["status"] == "failed" and failures and all(from_branch_run(e) for e in failures):
+            statuses[c["check"]] = "stale"
+    # A check that failed and runs again on the candidate is not started a second time
+    running = [e for c in checks for e in c["evidence"] if e["status"] == "running"]
+    for e in running:
+        statuses[e["check"]] = "running" if statuses[e["check"]] != "passed" else "passed"
+    estimates, _, _ = estimate_minutes(names)
+    # The pairs compared on the candidate, from the same evidence that decide() weighs
+    compare = [decisive_of(c["evidence"]) for c in checks if c["check"] == "compare-reports"]
+    covered = {p for p, e in newest_per_pair(compare[0] if compare else [], names).items()
+               if e and e["status"] == "passed"}
+    start = to_start(names, statuses, covered)
+    # self-mutation is started in a run of its own (next_commands), the others with jobs=auto
+    _, groups, plan_reason = estimate_minutes([n for n in start if n != "self-mutation"])
+    groups = (groups or []) + ([{"checks": "self-mutation", "minutes": estimates.get("self-mutation", 0)}]
+                               if "self-mutation" in start else [])
+    now = parse_time(args.now) if args.now else datetime.datetime.now(datetime.timezone.utc)
+    # A running job runs its checks one after another: what is left of it is the sum of their estimates less the time
+    # since it started (none while it waits for a runner)
+    running_jobs = {}
+    for e in running:
+        if e.get("job"):   # every check of a running job, also one that passed before
+            job = running_jobs.setdefault(e["job"], {"started": e.get("started"), "minutes": 0})
+            job["minutes"] += estimates.get(e["check"], 0)
+    running_left = []
+    for job in running_jobs.values():
+        began = parse_time(job["started"])
+        spent = (now - began).total_seconds() / 60 if began else 0
+        running_left.append(max(0, round(job["minutes"] - spent)))
+    longest = max((g["minutes"] for g in groups), default=0)
+    used = sum(e.get("minutes") or 0 for c in checks for e in c["evidence"] if e["status"] in ("passed", "failed"))
+    timing = {
+        "now": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "to_start": start,
+        "machine_minutes_to_start": sum(estimates.get(n, 0) for n in start),
+        "elapsed_minutes_left": max([longest] + running_left),
+        "jobs": [g["checks"] for g in groups] if groups else [],
+        "plan_reason": plan_reason,
+        "machine_minutes_of_evidence": used,
+        "not_estimated": [n for n in ("ci", "regressions") if any(i["status"] != "passed" for i in sections[
+            "ci" if n == "ci" else "regressions"])],
+    }
+    commands = next_commands(remote_main, sections, start, base, candidate, checks)
+    every = [i for k in ("version", "ci", "regressions") for i in sections[k]] + checks
+    # A listing of runs that could not be read whole may hide a failure on the candidate
+    ready = all(i["status"] == "passed" for i in every) and not unread
+    return {
+        "candidate": candidate, "base": base, "base_commit": facts["baseCommit"], "version": facts["version"],
+        "repository": source.repo, "release_names": names, "ready": ready, "sections": sections, "timing": timing,
+        "commands": commands, "warnings": warnings,
+        "counts": {s: sum(1 for i in every if i["status"] == s) for s in STATUSES},
+    }
+
+
+def next_commands(remote_main, sections, start, base, candidate, checks):
+    """The commands that would start what is missing. ci.yml and regressions.yml check out the ref they are started
+    on: `main` only while main on GitHub (`remote_main`, read just now) is the candidate. A failure on the candidate is
+    replaced only by the latest attempt of its own run (gh run rerun <id> --failed), after its cause is known; a local
+    one only by a person who explains it."""
+    commands = []
+    failed = [i for k in ("ci", "regressions") for i in sections[k] if i["status"] == "failed"]
+    # Every failure of a check, not only the newest: each needs its own rerun or explanation
+    failed += [e for c in checks if c["status"] == "failed" for e in failures_of(c)]
+    reruns, local, branch = [], [], []
+    for i in failed:
+        # The older runs of ci.yml or regressions.yml on the candidate that failed too (without_earlier_failure)
+        reruns += [str(r) for r in i.get("earlier") or [] if str(r) not in reruns]
+        found = re.match(r"^([\w.-]+\.yml) run (\d+)", i.get("source") or "")
+        if found and found.group(1) == "checks.yml" and not i.get("bySha"):
+            # Given a branch, a run again would check out its head now, not the candidate
+            if i["check"] not in branch:
+                branch.append(i["check"])
+        elif found and found.group(2) not in reruns:
+            reruns.append(found.group(2))
+        elif not found and i["check"] not in local:
+            local.append(i["check"])
+    if reruns:
+        commands.append("# failed on the candidate: find out why first; when the cause is not in the code (a runner,"
+                        " a flaky machine), run the failed jobs again, and their latest attempt decides:")
+        commands += [f"gh run rerun {r} --failed" for r in reruns]
+    if branch:
+        commands.append(f"# failed in a run of checks.yml given a branch: {', '.join(branch)}; running its jobs again"
+                        " would check out the branch's head now: find out why, and check again in a new run with"
+                        f" ref={candidate}, whose pass replaces the failure")
+    if local:
+        commands.append(f"# failed on a Mac: {', '.join(local)}; find out why; a line of results.jsonl counts until it"
+                        " is taken out of the file given to --local")
+    at_main = remote_main == candidate
+    ref = "main" if at_main else f"release-candidate-{candidate[:12]}"
+    branch_note = ([] if at_main else [
+        f"# main on GitHub has moved past the candidate: ci.yml and regressions.yml check out the ref they are started"
+        f" on, so give them a branch at the candidate first:",
+        f"git push origin {candidate}:refs/heads/{ref}"])
+    workflows = []
+    if any(i["status"] not in ("passed", "running", "failed") for i in sections["ci"]) and not any(
+            i["status"] == "failed" for i in sections["ci"]):
+        workflows.append(f"gh workflow run ci.yml --ref {ref}")
+    if sections["regressions"][0]["status"] not in ("passed", "running", "failed"):
+        workflows.append(f"gh workflow run regressions.yml --ref {ref}")
+    if workflows:
+        commands += branch_note + workflows
+    if start:
+        hours = [n for n in start if n != "self-mutation"]
+        if hours:
+            commands.append(f'gh workflow run checks.yml -f ref={candidate} -f base={base} -f jobs=auto'
+                            f' -f checks="{" ".join(hours)}"')
+        if "self-mutation" in start:
+            commands.append(f'gh workflow run checks.yml -f ref={candidate} -f base={base} -f checks="self-mutation"'
+                            f"   # or on a Mac, in a worktree at the candidate: scripts/run-checks.py --base {base}"
+                            " self-mutation")
+    return commands
+
+
+# --- output ------------------------------------------------------------------------------------------------------
+
+def markdown(result):
+    lines = [f"# Release readiness of {result['candidate'][:12]} (v{result['version']}, base {result['base']})", "",
+             f"Candidate `{result['candidate']}`, base `{result['base']}` = `{result['base_commit']}`, as of"
+             f" {result['timing']['now']}. Read only: nothing was started, tagged or published.", ""]
+    counts = ", ".join(f"{n} {s}" for s, n in result["counts"].items() if n)
+    lines += [f"**{'Ready: every item passed.' if result['ready'] else 'Not ready.'}** {counts}.", ""]
+
+    def table(title, rows):
+        lines.extend([f"## {title}", "", "| Item | Status | Evidence |", "|---|---|---|"])
+        for r in rows:
+            source = r.get("source")
+            link = f" ([{source}]({r['url']}))" if source and r.get("url") else (f" ({source})" if source else "")
+            lines.append(f"| `{r['check']}` | {r['status']} | {r['reason'].replace('|', '/')}{link} |")
+        lines.append("")
+
+    table("Version and changelog", result["sections"]["version"])
+    table("CI and the regressions on the candidate", result["sections"]["ci"] + result["sections"]["regressions"])
+    lines.extend(["## The checks that take hours", "", "| Check | Status | Decided by | Commit | Base | Toolchain |",
+                  "|---|---|---|---|---|---|"])
+    for c in result["sections"]["checks"]:
+        d = c["decided_by"] or {}
+        source = d.get("source")
+        link = f"[{source}]({d['url']})" if source and d.get("url") else (source or "-")
+        base = (d.get("inputs") or {}).get("BASE") or (d.get("inputs") or {}).get("base") or (
+            d.get("inputs") or {}).get("since") or "-"
+        lines.append(f"| `{c['check']}` | {c['status']}: {c['reason'].replace('|', '/')} | {link} |"
+                     f" {str(d.get('commit') or '-')[:12]} | {base} | {d.get('toolchain') or '-'} |")
+    lines.append("")
+    other = [(c["check"], e) for c in result["sections"]["checks"] for e in c["evidence"] if e is not c["decided_by"]]
+    shown = [(n, e) for n, e in other if e["status"] not in ("stale", "unverified")]
+    if shown:
+        lines += ["Other evidence on the candidate:", ""]
+        lines += [f"- `{name}`: {e['status']}, {e['reason']} ({e.get('source')})" for name, e in shown]
+        lines.append("")
+    if len(other) > len(shown):
+        lines += [f"{len(other) - len(shown)} results of other commits, other bases or commits that could not be read"
+                  " were not counted (all of them are in --json).", ""]
+    t = result["timing"]
+    lines += ["## Time", ""]
+    if t["to_start"]:
+        plan = f"; jobs=auto: {t['plan_reason']}" if t["plan_reason"] else ""
+        lines += [f"- To start: {' '.join(t['to_start'])}: about {t['machine_minutes_to_start']} machine minutes;"
+                  f" about {t['elapsed_minutes_left']} minutes until the last ends, with what is running"
+                  f" ({len(t['jobs'])} job{'s' if len(t['jobs']) != 1 else ''}, self-mutation in a run of its own{plan})."
+                  " Estimates of scripts/run-checks.py; the wait for a runner comes on top."]
+    else:
+        lines += [f"- Nothing left to start among the checks that take hours; what is running needs about"
+                  f" {t['elapsed_minutes_left']} more minutes by its estimate."]
+    if t["not_estimated"]:
+        lines += [f"- Not estimated here: {', '.join(t['not_estimated'])} (one macOS job per fixture or per platform)."]
+    lines += [f"- Machine minutes of the results read: {t['machine_minutes_of_evidence']}.", ""]
+    if result["commands"]:
+        lines += ["## Commands to start what is missing (not run by this script)", "", "```bash", *result["commands"],
+                  "```", ""]
+    if result["warnings"]:
+        lines += ["## Warnings", "", *[f"- {w}" for w in result["warnings"]], ""]
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--base", required=True, help="the previous release's tag")
+    parser.add_argument("--candidate", required=True, help="the full SHA of the commit to release")
+    parser.add_argument("--local", action="append", default=[], metavar="FILE",
+                        help="a results.jsonl of scripts/run-checks.py (repeatable)")
+    parser.add_argument("--self-mutation-dir", action="append", default=[], metavar="DIR",
+                        help="a directory of scripts/self-mutation.sh to judge against the candidate (repeatable)")
+    parser.add_argument("--now", help="the time to measure what is left from (ISO 8601, UTC), e.g. the planned tag")
+    parser.add_argument("--repo", help="OWNER/NAME (default: from gh)")
+    parser.add_argument("--json", metavar="FILE", help="write the report as JSON too (- for standard output only)")
+    parser.add_argument("--record", metavar="FILE", help="keep the answers read in FILE")
+    parser.add_argument("--replay", metavar="FILE", help="answer from FILE (written by --record)")
+    args = parser.parse_args()
+    if args.now:
+        try:
+            parse_time(args.now)
+        except ValueError:
+            print(f"release-readiness: --now takes a time of ISO 8601 (2026-12-24T15:00:00Z), not {args.now}",
+                  file=sys.stderr)
+            return 2
+    if not SHA.match(args.candidate):
+        print("release-readiness: --candidate takes a full commit SHA (40 hexadecimal digits), not a branch or a"
+              " short SHA", file=sys.stderr)
+        return 2
+    try:
+        source = Source(args.repo, replay=args.replay)
+        result = report(args, source)
+    except Failure as error:
+        print(f"release-readiness: {error}", file=sys.stderr)
+        return 3
+    if args.record:
+        source.write(args.record)
+    if args.json == "-":
+        print(json.dumps(result, indent=1, sort_keys=True))
+    else:
+        if args.json:
+            with open(args.json, "w") as f:
+                json.dump(result, f, indent=1, sort_keys=True)
+                f.write("\n")
+        print(markdown(result))
+    return 0 if result["ready"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
