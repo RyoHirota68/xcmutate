@@ -165,6 +165,12 @@ import Testing
         let failedAlone = try Self.run(case: "batched-one-fixture-failed")
         #expect(failedAlone.notPassed == ["regressions": "failed"], "\(failedAlone.output)")
         #expect(failedAlone.reason("regressions").contains("regressions (1: Beta)"), "\(failedAlone.reason("regressions"))")
+        // A run whose job plan refused its inputs tested nothing, and a rerun would fail the same way
+        let badInput = try Self.run(case: "batched-one-fixture-bad-input")
+        #expect(badInput.status == 0, "\(badInput.output)")
+        // A name with a dot, which scripts/regression-batches.py allows
+        let dotted = try Self.run(case: "batched-dotted-name")
+        #expect(dotted.status == 0, "\(dotted.output)")
     }
 
     @Test func aFixtureJobWithoutARunnerIsNotAFailedRegression() throws {

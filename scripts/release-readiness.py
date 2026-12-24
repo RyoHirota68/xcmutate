@@ -72,14 +72,18 @@ import tempfile
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CI = ".github/workflows/ci.yml"
 REGRESSIONS = ".github/workflows/regressions.yml"
+# The job of regressions.yml that only checks the inputs and plans the batches: when it fails (a fixture that does not
+# exist, `batches` out of range), the run tested nothing, and a rerun with the same inputs fails again
+REGRESSIONS_INPUT_JOBS = ("plan",)
 CHECKS = ".github/workflows/checks.yml"
 STATUSES = ("passed", "failed", "running", "incomplete", "stale", "missing")
 LOG_LINE = re.compile(r"^\S+Z (checking [0-9a-f]{40}\b.*|Xcode \d.*|Apple Swift version .*|Swift version .*"
                       r"|  (?:BASE|CHECKS): .*|run-checks: [A-Za-z0-9_-]+(?: \(log: .*\)|: .*)"
-                      r"|[A-Za-z0-9_-]+: (?:passed|FAILED|MISSING|DUPLICATED|NOT IN THE PLAN).*"
+                      r"|[A-Za-z0-9][A-Za-z0-9._-]*: (?:passed|FAILED|MISSING|DUPLICATED|NOT IN THE PLAN).*"
                       r"|all \d+ planned fixture\(s\) passed .*)$")
 # The lines of `scripts/regression-batches.py check` in the log of the job `regressions`, one per planned fixture
-FIXTURE_LINE = re.compile(r"^\S+Z ([A-Za-z0-9_-]+): passed(?:, [\d.]+ min)?$")
+# (a fixture's name as scripts/regression-batches.py allows it)
+FIXTURE_LINE = re.compile(r"^\S+Z ([A-Za-z0-9][A-Za-z0-9._-]*): passed(?:, [\d.]+ min)?$")
 CHECK_END = re.compile(r"run-checks: ([A-Za-z0-9_-]+): (passed|FAILED[^,]*), (\d+) min: ?(.*)$")
 TITLE = re.compile(r"^Checks of (\S+): (.*)$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -226,7 +230,8 @@ def read_facts(source, base, candidate):
             "tagCommit": commit_of(f"refs/tags/v{version}") if version else None,
             "changelogHeadings": headings,
             "changelogEntries": [os.path.basename(e) for e in entries],
-            "regressionFixtures": sorted(os.path.basename(f) for f in fixtures),
+            # As scripts/regression-batches.py plans them: a hidden directory is not a fixture
+            "regressionFixtures": sorted(n for n in (os.path.basename(f) for f in fixtures) if not n.startswith(".")),
             # The candidate's own script runs only for a commit of origin/main (reviewed and merged), never for another
             "releaseNames": release_names(candidate) if main and found and is_ancestor(candidate, main) else None,
         }
@@ -386,7 +391,7 @@ def job_state(job):
     return "failed" if job.get("conclusion") in ("failure", "timed_out") else "cancelled"
 
 
-def earlier_failures(source, older, final=None):
+def earlier_failures(source, older, final=None, ignore=()):
     """The older runs on the candidate in which a job failed on a runner (the job `final`, which fails whenever a job
     before it did not pass, left out), as [(run, the names of the failed jobs)], and the first older run that has not
     ended without such a failure yet (or None). A run still going counts with the jobs that failed in it already. A
@@ -396,7 +401,8 @@ def earlier_failures(source, older, final=None):
     for run in older:
         if run["status"] == "completed" and run.get("conclusion") == "success":
             continue
-        bad = [j["name"] for j in jobs_of(source, run["id"]) if j["name"] != final and job_state(j) == "failed"]
+        bad = [j["name"] for j in jobs_of(source, run["id"])
+               if j["name"] != final and j["name"] not in ignore and job_state(j) == "failed"]
         if bad:
             failed.append((run, bad))
         elif run["status"] != "completed" and going is None:
@@ -404,12 +410,12 @@ def earlier_failures(source, older, final=None):
     return failed, going
 
 
-def without_earlier_failure(source, items, older, final=None):
+def without_earlier_failure(source, items, older, final=None, ignore=()):
     """`items`, each turned into failed when an older run on the candidate failed: a new run would not replace that
     failure (its own run's latest attempt does), whatever the newest run says. Each item lists every such run in
     `earlier`, so that each gets its rerun. While an older run on the candidate has not ended, a passed item is
     running: a job of it may still fail."""
-    failed, going = earlier_failures(source, older, final)
+    failed, going = earlier_failures(source, older, final, ignore)
     for i in items:
         if failed:
             i["earlier"] = [run["id"] for run, _ in failed]
@@ -487,7 +493,8 @@ def regression_item(source, runs, listed, facts, candidate):
             return without_earlier_failure(source, [item(
                 "regressions", "incomplete", f"only a run of one fixture ({diagnostic[0]['display_title']}), which does"
                 " not stand for the regressions", source=f"regressions.yml run {diagnostic[0]['id']}",
-                url=diagnostic[0]["html_url"], commit=candidate)], diagnostic, final="regressions")[0]
+                url=diagnostic[0]["html_url"], commit=candidate)], diagnostic, final="regressions",
+                ignore=REGRESSIONS_INPUT_JOBS)[0]
         if other:
             return item("regressions", "stale", f"the newest run checked {other[0]['head_sha'][:12]}, not the candidate",
                         source=f"regressions.yml run {other[0]['id']}", url=other[0]["html_url"],
@@ -496,7 +503,8 @@ def regression_item(source, runs, listed, facts, candidate):
     # A run of one fixture does not pass the item, but a fixture that failed in it, before or after the newest run of
     # all of them, is a failure on the candidate as well
     return without_earlier_failure(source, [newest_regression_item(source, whole[0], facts)],
-                                   [r for r in mine if r is not whole[0]], final="regressions")[0]
+                                   [r for r in mine if r is not whole[0]], final="regressions",
+                                   ignore=REGRESSIONS_INPUT_JOBS)[0]
 
 
 def newest_regression_item(source, run, facts):
