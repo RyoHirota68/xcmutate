@@ -186,6 +186,9 @@ import Testing
         // ...while an attempt of it that still runs leaves the item running
         let rerunning = try Self.run(case: "batched-one-fixture-failed-then-rerunning")
         #expect(rerunning.notPassed == ["regressions": "running"], "\(rerunning.output)")
+        // ...also when the run was listed as ended just before its rerun started
+        let unlisted = try Self.run(case: "batched-one-fixture-failed-then-rerun-unlisted")
+        #expect(unlisted.notPassed == ["regressions": "running"], "\(unlisted.output)")
         // The batches of a run older than the build's artifact (7 days) are run again with the build
         let longAgo = try Self.run(case: "batched-one-fixture-failed-long-ago")
         let longAgoCommands = longAgo.report["commands"] as? [String] ?? []

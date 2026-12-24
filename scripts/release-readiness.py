@@ -406,11 +406,13 @@ def earlier_failures(source, older, final=None, counts=None, jobs_for=None):
     for run in older:
         if run["status"] == "completed" and run.get("conclusion") == "success":
             continue
-        bad = [j["name"] for j in (jobs_for(run) if jobs_for else jobs_of(source, run["id"]))
+        jobs = jobs_for(run) if jobs_for else jobs_of(source, run["id"])
+        bad = [j["name"] for j in jobs
                if j["name"] != final and job_state(j) == "failed" and (counts is None or counts(run, j["name"]))]
         if bad:
             failed.append((run, bad))
-        elif run["status"] != "completed" and going is None:
+        # A job that runs again since the run was listed as ended goes on as well
+        elif (run["status"] != "completed" or any(job_state(j) == "running" for j in jobs)) and going is None:
             going = run
     return failed, going
 
