@@ -235,7 +235,8 @@ def plan_comparison(env):
 
 def whole_number(value):
     """Whether JSONDecoder reads the value as an Int: an integer, or a number with no fraction (1.0)."""
-    return not isinstance(value, bool) and (isinstance(value, int) or isinstance(value, float) and value.is_integer())
+    return not isinstance(value, bool) and (isinstance(value, int) or isinstance(value, float) and value.is_integer()) \
+        and -2 ** 63 <= value < 2 ** 63
 
 
 def parse_accepted(text, where):
@@ -254,7 +255,7 @@ def parse_accepted(text, where):
         for entry in data["accepted"]:
             if not isinstance(entry, dict) or not all(isinstance(entry.get(name), str)
                                                       for name in ("key", "reason", "acceptedAt")) \
-                    or not isinstance(entry.get("location") or "", str):
+                    or not isinstance(entry.get("location"), (str, type(None))):
                 raise ValueError(f"an entry without the strings key, reason and acceptedAt: {code(repr(entry)[:200])}")
             if reasons.get(entry["key"], entry["reason"]) != entry["reason"]:
                 raise ValueError(f"the key {code(repr(entry['key'])[:200])} twice, with different reasons")

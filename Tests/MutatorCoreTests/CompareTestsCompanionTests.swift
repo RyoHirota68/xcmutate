@@ -113,7 +113,9 @@ import Testing
             let cases = ["{\"accepted\": [", "[]", "{\"accepted\": []}",
                          "{\"accepted\": [{\"key\": \"a\", \"reason\": \"r\"}], \"version\": 1}",
                          Self.accepted([("a", "r", "t"), ("a", "s", "t")]), Self.accepted([("a", "r", "t")], keyVersion: 2),
-                         Self.accepted([("a\\n::error::x", "r", "t"), ("a\\n::error::x", "s", "t")])]
+                         Self.accepted([("a\\n::error::x", "r", "t"), ("a\\n::error::x", "s", "t")]),
+                         "{\"accepted\": [{\"acceptedAt\": \"t\", \"key\": \"k\", \"reason\": \"r\", \"location\": 0}], \"version\": 1}",
+                         "{\"accepted\": [], \"version\": 1e300}"]
             for text in cases {
                 let result = try Self.python("""
                     try:
