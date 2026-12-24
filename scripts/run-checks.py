@@ -22,6 +22,18 @@ compare-reports finds the pairs of one process per mutant and --shared-process.
 At the end it prints a table: the check, passed or FAILED, the minutes, and the check's last line of result. On GitHub
 each row also goes to the job summary as soon as its check ends. Exits 1 if a check failed. A check that fails does not stop the ones after it.
 
+Each result is also written, as soon as its check ends, to .build/checks/results.json (--results names another file),
+in the shape that `scripts/verify-pr.py --local` reads:
+    {"results": [{"check": "fixture", "commit": "<full SHA>", "result": "passed", "line": "<its result line>",
+                  "clean": true, "minutes": 21}]}
+`commit` is HEAD when the checks started; `clean` is false when the checkout had uncommitted changes or untracked
+files then, or HEAD or a tracked file changed before the check ended: such a result is not evidence for the commit.
+`result` is passed, failed or interrupted. A result replaces the file's earlier one for the same check and commit;
+those for other commits stay, and verify-pr.py counts them as stale.
+
+`regressions` (scripts/verify-regressions.sh, every fixture of Fixtures/Regression) can be given too, for a run on a
+Mac that `scripts/verify-pr.py --run` records; it is not in --list or --plan, as on GitHub regressions.yml runs it.
+
 This runs long checks on this Mac: run one at a time, and prefer .github/workflows/checks.yml, which runs the same on
 a GitHub runner.
 """
@@ -82,6 +94,11 @@ CHECKS = {
     "action": (dict(command=["scripts/verify-action.sh"]), 10),
     "release": (dict(command=["scripts/make-release.sh"]), 15),
 }
+# Checks it runs on a Mac only, for scripts/verify-pr.py --run: not for checks.yml (regressions.yml runs them there)
+MAC_ONLY = {
+    "regressions": dict(command=["scripts/verify-regressions.sh"]),
+}
+RESULTS = os.path.join(OUT, "results.json")
 
 # self-mutation mutates what changed since --base. When that makes no mutant (no Swift file of Sources/ changed, or
 # only lines without mutants: a change of the script itself, a version bump), it runs on this file instead, so that the
@@ -143,6 +160,29 @@ def result_counts(results):
 
 def git_head():
     return subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+
+def worktree_clean(untracked=True):
+    """Whether the checkout has no uncommitted change (and, with `untracked`, no untracked file that is not ignored);
+    False when git cannot tell."""
+    done = subprocess.run(["git", "-C", REPO, "status", "--porcelain",
+                           "--untracked-files=" + ("normal" if untracked else "no")],
+                          capture_output=True, text=True)
+    return done.returncode == 0 and not done.stdout.strip()
+
+
+def record_result(path, entry):
+    """Writes `entry` into the results file at `path` (verify-pr.py --local reads it), replacing an earlier entry for
+    the same check and commit. A file that cannot be read as such is replaced: it holds no result of this run."""
+    data = read_json(path) or {}
+    kept = [e for e in data.get("results") or [] if isinstance(e, dict)
+            and (e.get("check"), e.get("commit")) != (entry["check"], entry["commit"])]
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    temporary = f"{path}.{os.getpid()}.new"
+    with open(temporary, "w", encoding="utf-8") as f:
+        json.dump({"results": kept + [entry]}, f, indent=1)
+        f.write("\n")
+    os.replace(temporary, path)
 
 
 def judge_self_mutation(out=None):
@@ -640,6 +680,8 @@ def main():
     parser.add_argument("--plan", metavar="JOBS", help="a number of jobs, or auto")
     parser.add_argument("--minutes", action="append", default=[], metavar="CHECK=N",
                         help="the estimate of a check for --plan, in minutes")
+    parser.add_argument("--results", default=RESULTS, metavar="FILE",
+                        help="where to write the results for verify-pr.py --local (default .build/checks/results.json)")
     parser.add_argument("checks", nargs="*")
     args = parser.parse_intermixed_args()
     if args.list:
@@ -652,14 +694,20 @@ def main():
     names = []
     for word in args.checks:
         names += word.replace(",", " ").split()
-    unknown = [n for n in names if n not in CHECKS]
+    unknown = [n for n in names if n not in CHECKS and n not in MAC_ONLY]
     if unknown:
-        print(f"run-checks: unknown check(s): {' '.join(unknown)}; known: {' '.join(CHECKS)}", file=sys.stderr)
+        print(f"run-checks: unknown check(s): {' '.join(unknown)}; known: {' '.join(CHECKS)} {' '.join(MAC_ONLY)}",
+              file=sys.stderr)
         return 64
     if not names:
         print("run-checks: no checks given", file=sys.stderr)
         return 64
-    names = [n for n in CHECKS if n in names]   # the order of CHECKS: the pairs before compare-reports
+    mac_only = [n for n in names if n in MAC_ONLY]
+    if mac_only and (args.plan is not None or os.environ.get("GITHUB_ACTIONS") == "true"):
+        print(f"run-checks: {' '.join(mac_only)} run on a Mac only (on GitHub, with its own workflow)", file=sys.stderr)
+        return 64
+    # The order of CHECKS (the pairs before compare-reports), then the regressions
+    names = [n for n in list(CHECKS) + list(MAC_ONLY) if n in names]
     minutes = {}
     for item in args.minutes:
         name, _, value = item.partition("=")
@@ -689,6 +737,12 @@ def main():
             elif os.path.exists(old):
                 os.remove(old)
     os.makedirs(REPORTS, exist_ok=True)
+    # The commit the results are for, and whether the checkout is that commit alone
+    commit = git_head()
+    clean_at_start = bool(commit) and worktree_clean()
+    if not clean_at_start:
+        print("run-checks: the checkout has uncommitted changes or untracked files: its results are recorded as not"
+              f" those of {commit[:12] or 'a commit'} (clean: false)", file=sys.stderr, flush=True)
     env = dict(os.environ)
     if "self-mutation" in names and self_mutation_in_use():
         print(f"run-checks: another self-mutation run uses {SELF_MUTATION_OUT}; wait for it to end or stop it",
@@ -701,14 +755,15 @@ def main():
     shutil.copy2(os.path.join(REPO, ".build", "debug", "xcmutate"), binary + ".new")
     os.replace(binary + ".new", binary)
     env["XCMUTATE_BIN"] = binary
-    if any(CHECKS[n][0].get("xcodegen") for n in names):
+    spec_of = lambda name: CHECKS[name][0] if name in CHECKS else MAC_ONLY[name]
+    if any(spec_of(n).get("xcodegen") for n in names):
         env["XCODEGEN"] = env.get("XCODEGEN") or shutil.which("xcodegen") or "/opt/homebrew/bin/xcodegen"
         if not os.path.exists(env["XCODEGEN"]):
             print("run-checks: these checks need XcodeGen (set XCODEGEN to its path)", file=sys.stderr)
             return 1
 
     udid, created = args.udid, False
-    if any(CHECKS[n][0].get("simulator") for n in names) and not udid:
+    if any(spec_of(n).get("simulator") for n in names) and not udid:
         udid = subprocess.run([os.path.join(REPO, "scripts", "temp-simulator.sh"), "get", "--label", "checks",
                                "--pid", str(os.getpid())], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
         created = True
@@ -730,7 +785,7 @@ def main():
     stopped = False   # Ctrl-C (or a CI job's SIGINT) during self-mutation: its row is written, then the rest stops
     try:
         for name in names:
-            spec = CHECKS[name][0]
+            spec = spec_of(name)
             log = os.path.join(OUT, f"{name}.log")
             print(f"run-checks: {name} (log: {os.path.relpath(log, REPO)})", flush=True)
             start = time.time()
@@ -756,6 +811,11 @@ def main():
                 line = judged or line
             ran.add(name)
             results.append((name, status, minutes, line))
+            # Tracked files only at the end: the checks themselves may leave files that git does not ignore
+            clean = clean_at_start and git_head() == commit and worktree_clean(untracked=False)
+            record_result(args.results, {"check": name, "commit": commit,
+                                         "result": "interrupted" if stopped else "passed" if status == 0 else "failed",
+                                         "line": line, "clean": clean, "minutes": round(minutes)})
             if summary:
                 with open(summary, "a") as f:
                     f.write(row(name, status, minutes, line) + "\n")

@@ -4,8 +4,9 @@
     scripts/verify-pr.py <PR> --head <SHA> --plan                       # Markdown, ready to paste
     scripts/verify-pr.py <PR> --head <SHA> --plan --json                # the same as JSON
     scripts/verify-pr.py <PR> --head <SHA> --plan --local results.json  # with results of checks run on a Mac
+    scripts/verify-pr.py <PR> --head <SHA> --run --checkout <DIR>       # runs what is missing on this Mac (below)
 
-It only reads. Through `gh api` it reads the pull request, the compare of its base with its head, the required checks
+--plan only reads. Through `gh api` it reads the pull request, the compare of its base with its head, the required checks
 of the base branch, the check runs of the head commit (and the annotations of a cancelled or failed one), and the
 runs of the workflows regressions.yml and checks.yml on its branch. It never posts a comment, starts a workflow, runs
 the pull request's code, edits or merges anything: every call is a GET of one of the paths in READ_PATHS, and any
@@ -61,16 +62,32 @@ again. When the base branch moved since the branch left it, the plan says so: re
 and run the regressions again only when the rebase needed a conflict in what decides a verdict resolved by hand
 (CONTRIBUTING.md, "From a branch to `main`", step 5).
 
---local FILE (repeatable) gives results of checks run on a Mac, as JSON:
+--local FILE (repeatable) gives results of checks run on a Mac, as JSON (scripts/run-checks.py writes them to
+.build/checks/results.json):
     {"results": [{"check": "fixture", "commit": "<full SHA>", "result": "passed", "line": "<its result line>"}]}
 `check` is a name of checks-for-change.py ("swift-test" for `swift build && swift test`, "regressions" for
-scripts/verify-regressions.sh, "action-compare" for the job of test-only.yml when CI does not start it); `result` is passed or failed. A result for another commit is stale. Later entries and
+scripts/verify-regressions.sh, "action-compare" for the job of test-only.yml when CI does not start it); `result` is passed or failed. A result for another commit is stale, and so is one
+with `"clean": false` (made with uncommitted changes, or while HEAD moved). Later entries and
 later files replace earlier ones for the same check and commit.
+
+--run runs, on this Mac, what the plan of the head lists as missing, stale or not-run in the group `run`, and the
+regressions when they are needed and missing or not-run (stale regressions stay: step 5 of "From a branch to `main`"
+says when a rebase needs them again, a person decides). --checkout names a checkout of the head commit with no
+uncommitted change and no untracked file; the checks run there, with its scripts/run-checks.py (which takes and
+returns its simulator itself), one after another in one slot of scripts/heavy-slot.py (next to this script, of the
+foreground class) that this process takes before them and releases after them. Their results go to the checkout's
+.build/checks/results.json, which --run reads with the --local files before and after. It refuses a pull request
+from a fork (its code would run with this Mac's permissions: a maintainer who has read it runs the commands of the
+plan), a head other than --head, a pull request that is blocked, and a checkout that is not a clean one of the head.
+A failed or cancelled item is left as it is: a later passed run on the same commit would hide it. An item `manual`
+does not stop it, and stays: the plan after the run is still incomplete. It never dispatches a workflow, comments or
+merges; it ends by printing the plan again with the new results. scripts/merge-when-ready.py makes the merge.
 
 --replay FILE answers from a JSON file instead of GitHub (the tests use it): {"repo": "owner/name", "responses":
 {"<path>": <answer>, "diff:<path>": "<diff text>", "<path>": {"error": 404, "message": "Branch not protected"}}}.
 
-Exit status: 0 a plan (any status but head-changed), 1 the head changed or GitHub could not be read, 2 usage.
+Exit status: 0 a plan (any status but head-changed), 1 the head changed or GitHub could not be read, 2 usage; with
+--run also 1 when it refuses to run, and 3 when a check it ran did not pass.
 """
 
 import argparse
@@ -402,19 +419,25 @@ class Planner:
     # --- local results
 
     def local_results(self, check):
-        """[(commit, result, line)] for the check, one per commit, later entries replacing earlier ones."""
+        """[(commit, result, line, clean)] for the check, one per commit, later entries replacing earlier ones."""
         found = {}
         for entry in self.local:
             if entry.get("check") == check:
-                found[str(entry.get("commit") or "").lower()] = (entry.get("result"), entry.get("line") or "")
-        return [(commit, result, line) for commit, (result, line) in found.items()]
+                found[str(entry.get("commit") or "").lower()] = (entry.get("result"), entry.get("line") or "",
+                                                                 entry.get("clean") is not False)
+        return [(commit, result, line, clean) for commit, (result, line, clean) in found.items()]
 
     def local_evidence(self, check):
         statuses, words = [], []
-        for commit, result, line in self.local_results(check):
+        for commit, result, line, clean in self.local_results(check):
             if commit != self.head:
                 statuses.append("stale")
                 words.append(f"a local result for {commit[:12] or 'no commit'}, not the head{': ' + line if line else ''}")
+            elif not clean:
+                # Made with uncommitted changes, or while HEAD moved: not a result of the head alone
+                statuses.append("stale")
+                words.append(f"a local result for {commit[:12]} from a checkout that was not clean, not evidence for "
+                             f"the head{': ' + line if line else ''}")
             elif result == "passed":
                 statuses.append("passed")
                 words.append(f"passed on a Mac{': ' + line if line else ''}")
@@ -441,7 +464,7 @@ class Planner:
         # A fork's branch is not one of this repository: a maintainer runs its regressions on regressions/pr-<number>
         regressions_branch = f"regressions/pr-{self.number}" if fork else branch
         result = {"schema": 1, "repo": self.repo, "pr": self.number, "url": pr.get("html_url"), "head": self.head,
-                  "branch": branch, "base": {"ref": base_ref, "sha": base_sha}, "plan_is_a_pass": False}
+                  "branch": branch, "fork": fork, "base": {"ref": base_ref, "sha": base_sha}, "plan_is_a_pass": False}
         if head_now != self.head:
             return self.head_changed(result, head_now)
 
@@ -649,6 +672,8 @@ class Planner:
             elif fork:
                 dispatch = (f"a maintainer pushes the head to regressions/pr-{self.number} and runs {dispatch}, as "
                             "CONTRIBUTING.md says for a fork (never when the change touches .github/)")
+            local_regressions = (f"`scripts/run-checks.py regressions` (scripts/verify-regressions.sh) in a slot of "
+                                 f"scripts/heavy-slot.py on a Mac at {self.head[:12]}, given with --local")
             next_step = ""
             if status == "stale":
                 next_step = ("a run on an earlier commit: a later push that changed what decides a verdict needs a new "
@@ -657,14 +682,11 @@ class Planner:
             elif status == "pending":
                 next_step = "wait for the run of regressions.yml that still runs on the head"
             elif status == "not-run":
-                next_step = (f"`gh run rerun {run.get('id')} --failed`, or `scripts/verify-regressions.sh` in a slot of "
-                             f"scripts/heavy-slot.py on a Mac at {self.head[:12]}, given with --local")
+                next_step = (f"`gh run rerun {run.get('id')} --failed`, or {local_regressions}")
             elif status != "passed" and changes_regressions:
-                next_step = (f"{dispatch}: `scripts/verify-regressions.sh` in a slot of scripts/heavy-slot.py on a Mac "
-                             f"at {self.head[:12]}, given with --local")
+                next_step = f"{dispatch}: {local_regressions}"
             elif status != "passed":
-                next_step = (f"{dispatch}, or `scripts/verify-regressions.sh` in a slot of scripts/heavy-slot.py on a "
-                             f"Mac at {self.head[:12]}, given with --local")
+                next_step = f"{dispatch}, or {local_regressions}"
             items.append(item(f"merge:{check['name']}", check["name"], "merge", status,
                               "; ".join(words) or f"no run of regressions.yml on {regressions_branch} and no local "
                                                   "result", next_step))
@@ -757,9 +779,12 @@ class Planner:
         names = " ".join(checks)
         # checks.yml is given the commit, so that its title names what it checked
         # The status of run-checks.py, not of the release, is the command's
-        return (f"on a checkout of {self.head[:12]}: `scripts/heavy-slot.py acquire \"#{self.number} {names}\" && "
-                f"{{ scripts/run-checks.py {names}; r=$?; scripts/heavy-slot.py release; (exit $r); }}`, given with "
-                f"--local; or `gh workflow run checks.yml --ref {self.base_ref} -f ref={self.head} -f "
+        automatic = ("" if fork else f"`scripts/verify-pr.py {self.number} --head {self.head} --run --checkout <a clean "
+                     f"checkout of {self.head[:12]}>`, which runs them in a slot and plans again; or ")
+        return (automatic + f"on a checkout of {self.head[:12]}: `scripts/heavy-slot.py acquire "
+                f"\"#{self.number} {names}\" && "
+                f"{{ scripts/run-checks.py {names}; r=$?; scripts/heavy-slot.py release; (exit $r); }}`, its "
+                f".build/checks/results.json given with --local; or `gh workflow run checks.yml --ref {self.base_ref} -f ref={self.head} -f "
                 f"checks=\"{names}\"`"
                 + (" once the head is on a branch of this repository" if fork else ""))
 
@@ -859,12 +884,128 @@ def markdown(plan):
     return "\n".join(lines)
 
 
+# What --run runs: in the group `run`, the items without evidence for the head; the regressions likewise, except stale
+# ones (a person decides whether a rebase needs them again). A failed or cancelled item is never run again here.
+RUN_STATUSES = {"run": {"missing", "stale", "not-run"}, "merge": {"missing", "not-run"}}
+RESULTS = os.path.join(".build", "checks", "results.json")
+
+
+def git_in(directory, *arguments):
+    done = subprocess.run(["git", "-C", directory, *arguments], capture_output=True, text=True, errors="replace")
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def checkout_problem(directory, head):
+    """Why `directory` is not a checkout of `head` without changes; None when it is one."""
+    if not os.path.isdir(directory):
+        return f"{directory} is not a directory"
+    top = git_in(directory, "rev-parse", "--show-toplevel")
+    if top is None:
+        return f"{directory} is not a git checkout"
+    if os.path.realpath(top) != os.path.realpath(directory):
+        return f"{directory} is inside the checkout {top}: give its top directory"
+    at = (git_in(directory, "rev-parse", "HEAD") or "").lower()
+    if at != head:
+        return f"{directory} is at {at[:12] or 'no commit'}, not at the head {head[:12]} (`git checkout --detach {head}`)"
+    status = git_in(directory, "status", "--porcelain", "--untracked-files=normal")
+    if status is None or status:
+        return f"{directory} has uncommitted changes or untracked files: the results would not be those of the head"
+    runner = os.path.join(directory, "scripts", "run-checks.py")
+    try:
+        with open(runner, encoding="utf-8", errors="replace") as f:
+            writes_results = '"--results"' in f.read()
+    except OSError:
+        return f"{directory} has no scripts/run-checks.py"
+    if not writes_results:
+        return (f"the scripts/run-checks.py of {directory} writes no results file (--results): rebase the branch on "
+                "origin/main")
+    return None
+
+
+def to_run(plan):
+    """(the checks to run, the items left and why) from a plan."""
+    names, left = [], []
+    for i in plan.get("items") or []:
+        group = i["group"]
+        if group not in RUN_STATUSES:
+            continue
+        name = i["id"].split(":", 1)[1]
+        if i["status"] in RUN_STATUSES[group]:
+            if group == "merge" and sys.platform != "darwin":
+                left.append(f"{name}: scripts/verify-regressions.sh needs a Mac")
+            else:
+                names.append(name)
+        elif i["status"] != "passed":
+            left.append(f"{name}: {i['status']}, not run again here" + (
+                " (a person decides whether the rebase needs them again: CONTRIBUTING.md, step 5)"
+                if group == "merge" and i["status"] == "stale" else
+                " (wait for it)" if i["status"] == "pending" else
+                " (read why first; a passed run on the same commit would hide it)"))
+    return names, left
+
+
+def run_missing(args, source, head):
+    """--run: plans, runs what is missing in one heavy slot, plans again. The exit status of main."""
+    say = lambda text: print(f"verify-pr: {text}", file=sys.stderr, flush=True)
+    checkout = os.path.realpath(args.checkout)
+    problem = checkout_problem(checkout, head)
+    if problem:
+        say(f"not run: {problem}")
+        return 1
+    results = os.path.join(checkout, RESULTS)
+    files = args.local + ([results] if os.path.exists(results) else [])
+    plan = Planner(source, args.pr, head, read_local(files), args.diff_file).make()
+    if plan["status"] == "head-changed":
+        print(json.dumps(plan, indent=1) if args.json else markdown(plan))
+        return 1
+    if plan.get("fork"):
+        say(f"not run: #{args.pr} comes from a fork, whose code would run with this Mac's permissions; a maintainer who "
+            "has read the change runs the commands of the plan by hand")
+        return 1
+    blocked = [i for i in plan["items"] if i["status"] == "blocked"]
+    if blocked:
+        say("not run: " + "; ".join(f"{i['label']}: {i['evidence']}" for i in blocked))
+        return 1
+    names, left = to_run(plan)
+    for line in left:
+        say(f"left: {line}")
+    status = 0
+    if not names:
+        say("nothing to run: no check of the plan lacks evidence that this Mac can give")
+    else:
+        command = [os.path.join(checkout, "scripts", "run-checks.py"), "--results", results]
+        if "self-mutation" in names and plan["base"].get("merge_base"):
+            command += ["--base", plan["base"]["merge_base"]]   # what the branch changed since it left the base
+        command += names
+        slot = os.path.join(HERE, "heavy-slot.py")
+        say(f"running in a slot of {slot}: {' '.join(names)}")
+        # The slot belongs to this process (heavy-slot.py's parent): it is free again if this process ends
+        # Their output goes to standard error, so that standard output has the plan alone (--json)
+        if subprocess.run([slot, "acquire", f"#{args.pr} {' '.join(names)}"], stdout=sys.stderr).returncode != 0:
+            say("not run: no slot of scripts/heavy-slot.py was taken")
+            return 1
+        try:
+            status = subprocess.run(command, cwd=checkout, stdout=sys.stderr).returncode
+        finally:
+            subprocess.run([slot, "release"], stdout=sys.stderr)
+        files = args.local + ([results] if os.path.exists(results) else [])
+    plan = Planner(source, args.pr, head, read_local(files), args.diff_file).make()
+    print(json.dumps(plan, indent=1) if args.json else markdown(plan))
+    if plan["status"] == "head-changed":
+        return 1
+    return 3 if status != 0 else 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("pr", type=int, help="the pull request's number")
     parser.add_argument("--head", required=True, metavar="SHA", help="the full SHA of the commit to plan for")
-    parser.add_argument("--plan", action="store_true", required=True,
-                        help="plan only (the only mode: it reads and changes nothing)")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--plan", action="store_true", help="plan only: it reads and changes nothing")
+    mode.add_argument("--run", action="store_true",
+                      help="run the missing checks of the plan in --checkout, in one slot of heavy-slot.py, then plan "
+                           "again")
+    parser.add_argument("--checkout", metavar="DIR", help="for --run: a clean checkout of the head commit")
     parser.add_argument("--json", action="store_true", help="print JSON instead of Markdown")
     parser.add_argument("--local", action="append", default=[], metavar="FILE", help="results of checks run on a Mac")
     parser.add_argument("--diff-file", help="read the change from this diff instead of git or GitHub")
@@ -874,9 +1015,13 @@ def main(argv=None):
     head = args.head.lower()
     if not re.fullmatch(SHA, head):
         parser.error(f"--head {args.head}: give the full SHA of the commit (`git rev-parse HEAD`)")
+    if args.run != bool(args.checkout):
+        parser.error("--checkout goes with --run, and --run needs it")
     try:
         local = read_local(args.local)
         source = Source(args.repo, args.replay)
+        if args.run:
+            return run_missing(args, source, head)
         plan = Planner(source, args.pr, head, local, args.diff_file).make()
     except (Failure, OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
         print(f"verify-pr: {error}", file=sys.stderr)
