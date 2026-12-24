@@ -133,8 +133,10 @@ again); look at `gh run list --workflow regressions.yml`. The job `regressions` 
 request. When no macOS runner is free, run them on the Mac instead, on the same commit, and quote the last line:
 
 ```bash
-scripts/heavy-slot.py acquire "<branch> regressions" && { scripts/verify-regressions.sh; r=$?; scripts/heavy-slot.py release; (exit $r); }
+scripts/heavy-slot.py acquire "<branch> regressions" && { scripts/verify-regressions.sh --first "$(scripts/checks-for-change.py --regression-first)"; r=$?; scripts/heavy-slot.py release; (exit $r); }
 ```
+
+`--first` only puts the fixtures that the change most likely breaks first; every fixture still runs.
 
 When they are run again is in [CONTRIBUTING.md](../../../CONTRIBUTING.md#from-a-branch-to-main) (step 5).
 

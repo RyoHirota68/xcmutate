@@ -9,6 +9,7 @@
     scripts/checks-for-change.py --names            # only the names of the checks to run, on one line
     scripts/checks-for-change.py --json             # the five groups, each check's command and reasons, the notes
     scripts/checks-for-change.py --release-names    # the names of the checks that run before a release, on one line
+    scripts/checks-for-change.py --regression-first # the regression fixtures to run first (empty: the default order)
     scripts/checks-for-change.py --check-table      # compare the rules below with the table of CONTRIBUTING.md
 
 The rules below follow the rows of the table. Each rule names its row by the text of its first cell, and
@@ -43,7 +44,9 @@ prints them.
 Output: the checks that CI runs anyway (no need to run them by hand), the checks to run, the workflows to start by
 hand before the merge (`regressions`: .github/workflows/regressions.yml, for a change to what decides a verdict), the
 checks that the release runs, and the checks that need a person (a second repository, a measurement before and
-after). --names prints the second group only, separated by spaces, ready for `gh workflow run checks.yml -f
+after). Under the regressions it shows an advisory order of the regression fixtures (REGRESSION_HINTS below), which
+--json gives as the regressions entry's "order"; --regression-first prints its first group for
+`scripts/verify-regressions.sh --first`. --names prints the second group only, separated by spaces, ready for `gh workflow run checks.yml -f
 checks="..."` or `scripts/run-checks.py`. --json prints the same selection as data: {"schema": 1, "files": [...],
 "groups": {"ci", "run", "merge", "release", "manual"}, each a list of {"name", "command", "reasons"}, and "warnings",
 a list of {"kind": "messages-only" or "general-row-only", "message", "paths"}}; every group is there, empty or not.
@@ -291,6 +294,28 @@ EXTRA_RULES = [
     ]
 ]
 
+# The fixtures of Fixtures/Regression that a change of an area most likely breaks: when a change needs the
+# regressions, these run first (`scripts/verify-regressions.sh --first`), so that a failure shows up early. The order is
+# advisory: every fixture still runs, each once, with all its modes, and whether the regressions are needed does not
+# change. These are hypotheses, measured with scripts/regression-order-replay.py (docs/development/regression-order.md).
+# (area, path patterns, words in changed code of Sources/, fixtures)
+REGRESSION_HINTS = [
+    ("work-copy cleanup",
+     ["Sources/MutatorRunner/WorkCopy*.swift", "Sources/MutatorRunner/WorkDirectories.swift",
+      "Sources/MutatorRunner/WorkDirectoryGuard.swift"], ["leftover", "Leftover"],
+     ["WorkCopyLeftover", "LeftoverElsewhere"]),
+    ("shared state",
+     ["Sources/MutatorRunner/SharedProcess*.swift"], ["sharedProcess", "SharedProcess"],
+     ["SharedState", "StateLeak"]),
+    ("reach selection",
+     ["Sources/MutatorRunner/TestSelector.swift", "Sources/MutatorRunner/TestReach.swift"],
+     ["selectTests", "TestReach", "reach"], ["DependentSuites", "HiddenByOtherSuite"]),
+]
+# Changes after which no fixture is more likely than another to fail: the default order. Verdict logic (the files and
+# words of the rule for verdicts), the fixtures and their expectations, and what decides how they run and pass.
+DEFAULT_ORDER_PATHS = VERDICTS + ["Fixtures/Regression/*", "scripts/verify-regressions.sh", "scripts/check-regression.py",
+                                  ".github/workflows/regressions.yml"]
+
 # Files of the rule above that cannot change a verdict: text generated from the documents, the version
 NOT_A_VERDICT = ["Sources/MutatorRunner/AgentGuideText.swift", "Sources/MutatorRunner/AgentSkillText.swift",
                  "Sources/MutatorRunner/ToolInfo.swift"]
@@ -475,9 +500,50 @@ def changed_code(blocks, writes_code=False, inside=(set(), set())):
     return not text, "\n".join(c.lstrip("\0") for c in text + shown)
 
 
+def has_word(code, words):
+    """The first of the words that the code has at the start of an identifier's part ("gate" in "gateFailed" or
+    "scoreGate", not in "delegate"), or None."""
+    return next((w for w in words if re.search(r"(?<![a-z])" + re.escape(w), code)), None)
+
+
+def regression_order(paths, codes):
+    """The advisory order of the regression fixtures for the paths that need the regressions; `codes`: the code of
+    their changed lines (code_of) for the files under Sources/ whose diff is known. Returns (first group, why there is
+    none): the first group is a list of (fixture, reasons) in the order of REGRESSION_HINTS, combined over the paths;
+    it is empty, with the reason, when a path is about verdict logic, a fixture, its expectations or how the fixtures
+    run, or matches no area (an unknown path, or a file whose diff is not known and whose path names no area)."""
+    first = {}
+    for path in paths:
+        code = codes.get(path, "")
+        if match(path, DEFAULT_ORDER_PATHS):
+            return [], f"{path} can change any fixture's result"
+        word = has_word(code, VERDICT_WORDS)
+        if word:
+            return [], f"{path}: a changed line has \"{word}\" (verdict logic)"
+        areas = []
+        for area, patterns, words, fixtures in REGRESSION_HINTS:
+            if match(path, patterns):
+                areas.append((area, fixtures, f"{path} ({area})"))
+            else:
+                word = has_word(code, words)
+                if word:
+                    areas.append((area, fixtures, f"{path} ({area}; a changed line has \"{word}\")"))
+        if not areas:
+            return [], f"{path} is in no area of REGRESSION_HINTS"
+        for _, fixtures, reason in areas:
+            for fixture in fixtures:
+                first.setdefault(fixture, []).append(reason)
+    order = [f for _, _, _, fixtures in REGRESSION_HINTS for f in fixtures if f in first]
+    order = list(dict.fromkeys(order))
+    return [(f, first[f]) for f in order], ("" if order else "no path")
+
+
 def select(paths, changes, contents=lambda path: (None, None)):
-    """`contents(path)`: the text of the file before and after the change (None when not known)."""
+    """`contents(path)`: the text of the file before and after the change (None when not known). Returns the checks
+    with their reasons, the files that only the general row matched, the files whose change is comments and shown
+    text only, the release checks to run now, and the code of the changed lines of each file under Sources/."""
     chosen = {}   # check name -> reasons
+    codes = {}   # path -> the code of its changed lines
     only_general, messages_only = [], []
     now = set()   # checks of the release whose own script or fixture changed: run for this change
     for path in paths:
@@ -488,14 +554,13 @@ def select(paths, changes, contents=lambda path: (None, None)):
                                               inside=tuple(map(literal_lines, contents(path))))
         if message_only:
             messages_only.append(path)
+        codes[path] = code
         for row, patterns, words, checks in RULES + EXTRA_RULES:
             reason = row if match(path, patterns) else None
             if row == WHAT_DECIDES_A_VERDICT_ROW and match(path, NOT_A_VERDICT):
                 reason = None
             if not reason and words and code:
-                # A word counts at the start of an identifier's part: "gate" in "gateFailed" or "scoreGate", not in
-                # "delegate"
-                word = next((w for w in words if re.search(r"(?<![a-z])" + re.escape(w), code)), None)
+                word = has_word(code, words)
                 reason = word and f"{row}; a changed line has \"{word}\""
             if reason:
                 rows.append(row)
@@ -507,7 +572,7 @@ def select(paths, changes, contents=lambda path: (None, None)):
                     chosen.setdefault(c, []).append(f"{path} ({reason})")
         if not message_only and set(rows) <= set(BROAD_ROWS) and match(path, NARROW_HINT_PATHS):
             only_general.append(path)
-    return chosen, only_general, messages_only, now
+    return chosen, only_general, messages_only, now, codes
 
 
 def table_rows(text):
@@ -614,7 +679,7 @@ def inputs_from_diff(diff):
 
 def plan(paths, changes, contents=lambda path: (None, None)):
     """The checks for a change, in the five groups of KINDS, as data: what --json prints and the text is made of."""
-    chosen, only_general, messages_only, now = select(paths, changes, contents)
+    chosen, only_general, messages_only, now, codes = select(paths, changes, contents)
 
     def kind_of(c):
         return "release" if c in RELEASE and c not in now else CHECKS[c][1]
@@ -626,7 +691,14 @@ def plan(paths, changes, contents=lambda path: (None, None)):
             verdict_files = sorted({f for f in (r.split(" (", 1)[0] for r in chosen[c])
                                     if f.startswith("Sources/") and f.endswith(".swift")})
             command = "scripts/self-mutation.sh " + (" ".join(verdict_files) or "<the changed files>")
-        return {"name": c, "command": command, "reasons": list(chosen[c])}
+        result = {"name": c, "command": command, "reasons": list(chosen[c])}
+        if c == "regressions":
+            # The paths that need the regressions (each reason is "<path> (<row>)"), and the advisory order for them:
+            # "first", the fixtures to run first with their reasons (empty: the default order, for "default")
+            needing = [p for p in paths if any(r.startswith(p + " (") for r in chosen[c])]
+            first, default = regression_order(needing, codes)
+            result["order"] = {"first": [{"fixture": f, "reasons": why} for f, why in first], "default": default}
+        return result
     groups = {kind: [entry(c) for c in CHECKS if c in chosen and kind_of(c) == kind] for kind in KINDS}
     warnings = []
     if messages_only:
@@ -650,6 +722,17 @@ def render_text(selection):
             reasons = check["reasons"]
             lines.append(f"  {'':22} because of {reasons[0]}"
                          + (f" and {len(reasons) - 1} more" if len(reasons) > 1 else ""))
+            order = check.get("order")
+            if order and order["first"]:
+                # Advisory: the fixtures that most likely fail first; every fixture still runs
+                names = " ".join(f["fixture"] for f in order["first"])
+                lines.append(f"  {'':22} order (advisory, every fixture still runs once): first {names}, then the rest;"
+                             f" locally: scripts/verify-regressions.sh --first \"{names}\"")
+                for f in order["first"]:
+                    why = f["reasons"]
+                    lines.append(f"  {'':24} {f['fixture']}: {why[0]}" + (f" and {len(why) - 1} more" if len(why) > 1 else ""))
+            elif order:
+                lines.append(f"  {'':22} order: the default order ({order['default']})")
     for warning in selection["warnings"]:
         lines += ["", warning["message"]] + [f"  {p}" for p in warning["paths"]]
     return lines
@@ -666,6 +749,9 @@ def main():
     output.add_argument("--names", action="store_true")
     output.add_argument("--json", action="store_true",
                         help="the five groups with each check's command and reasons, and the notes, as JSON")
+    output.add_argument("--regression-first", action="store_true",
+                        help="the regression fixtures to run first, for scripts/verify-regressions.sh --first (empty"
+                             " when the change needs no regressions or gets the default order)")
     parser.add_argument("--release-names", action="store_true",
                         help="the names of the checks that run before a release (for scripts/run-checks.py)")
     parser.add_argument("--check-table", action="store_true")
@@ -701,6 +787,9 @@ def main():
         print(" ".join(check["name"] for check in selection["groups"]["run"]))
     elif args.json:
         print(json.dumps(selection, indent=1))
+    elif args.regression_first:
+        regressions = [c for c in selection["groups"]["merge"] if c["name"] == "regressions"]
+        print(" ".join(f["fixture"] for c in regressions for f in c["order"]["first"]))
     else:
         print("\n".join(render_text(selection)))
     return 0

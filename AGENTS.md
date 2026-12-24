@@ -150,4 +150,5 @@ Three targets (`Package.swift`); dependencies: swift-syntax, swift-argument-pars
 
 For users: `README.md` / `README.ja.md` and `docs/` (`usage`, `configuration`, `reports`, `ci`, `speed`,
 `how-it-works`, `verification`, `limitations`, `agent-guide`, `agent-integration`, `comparison`). For maintainers:
-[docs/development/releasing.md](docs/development/releasing.md).
+[docs/development/releasing.md](docs/development/releasing.md) and
+[docs/development/regression-order.md](docs/development/regression-order.md).

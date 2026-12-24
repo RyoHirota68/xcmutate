@@ -148,7 +148,10 @@ On a copy of `Fixtures/LogicKit` (and of `Fixtures/SampleApp` when a simulator i
 ```bash
 scripts/verify-regressions.sh StateLeak  # one fixture, while you work on it; macOS only, no simulator
 scripts/verify-regressions.sh            # all of them: an hour or more on a busy Mac
+scripts/verify-regressions.sh --first "$(scripts/checks-for-change.py --regression-first)"   # all, likely failures first
 ```
+
+`--first` changes only the order: the fixtures that the change most likely breaks run first, then every other fixture, each once with all its modes, and a failure does not stop the run. `scripts/checks-for-change.py` shows that order, with a reason for each fixture, under the regressions it lists; for verdict logic, the fixtures, their expectations and paths of no known area it keeps the default order. The run ends with the time of its first failure and the failures outside the first group, and leaves one line per run in `.build/regression/results.tsv`. [docs/development/regression-order.md](docs/development/regression-order.md) has the areas, how they were measured and what the measurements show. Whether the regressions are needed, and that all of them pass before the merge and the release, do not change.
 
 Runs from two clones or worktrees may go on at the same time. Files that a fixture's tests share between their test processes (a lock, a file left behind on purpose) go to a folder that each run of the script makes for itself and hands to the tests as `TEST_RUNNER_XCMUTATE_REGRESSION_TMPDIR`, so two runs do not meet there. Their work directories and reports are under `.build/regression` of each clone.
 
