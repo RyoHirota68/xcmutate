@@ -322,8 +322,8 @@ def runs_of(source, pr, commits):
     request was open, from its repository (when that is known), and its commit is one of the pull request's or the
     repository is known: a commit that a rebase or a force push replaced is no longer among the pull request's commits
     (such runs are marked). GitHub lists the pull requests of a run only while they are open: when it lists another
-    one (with this one or not), or none while another pull request from the same branch was open, the run is counted
-    as not told apart instead."""
+    one, or when another pull request from the same branch was open when it was created, the run is counted as not
+    told apart instead."""
     shas = set(commits) | {pr["head"]["sha"]}
     opened, closed = ct.when(pr.get("created_at")), ct.when(pr.get("closed_at"))
     repo = pr["head"]["repo"]["full_name"]    # None when the fork is gone
@@ -345,7 +345,7 @@ def runs_of(source, pr, commits):
             # while this one was open
             not_told_apart += 1
             continue
-        if not listed and repo is not None:
+        if repo is not None:    # even when it lists only this one: one closed since is no longer listed
             if others is None:
                 others = same_head_pulls(source, pr)
             if any(ct.when(o["created_at"]) and ct.when(o["created_at"]) <= created
@@ -439,7 +439,9 @@ def analyse(source, git, numbers, required):
         for run in chosen:
             jobs = [ct.classify(j, []) for j in ct.jobs_of(source, run)]
             measured = measure_run(source, run, jobs, required)
-            measured["rules"] = {rule: d["decision"] for rule, d in decisions(run["head_sha"])["rules"].items()}
+            decided = decisions(run["head_sha"])
+            measured["rules"] = {rule: d["decision"] for rule, d in decided["rules"].items()}
+            measured["diff_error"] = decided["error"]
             runs.append(measured)
         last = decisions(pr["head"]["sha"])
         pulls.append({"number": number, "title": pr.get("title"), "url": pr.get("html_url"),
@@ -459,6 +461,10 @@ def totals(pulls):
     out = {"pulls": len(pulls), "runs": len(runs), "runs_on_replaced_commits": sum(r["replaced_commit"] for r in runs),
            "runs_left_out": sum(p["runs_left_out"] for p in pulls),
            "runs_not_told_apart": sum(p["runs_not_told_apart"] for p in pulls),
+           # Decided as needing the archives only because their diff could not be read: what they would hide is unknown
+           "runs_without_diff": [{"run": r["id"], "error": r["diff_error"],
+                                  "failed": r["archive_failed"], "not_told_apart": r["archive_unknown"]}
+                                 for r in runs if r["diff_error"]],
            "archive_jobs": sum(len(r["archive_jobs"]) for r in runs),
            "archive_execution": sum(r["archive_execution"] for r in runs),
            "median_to_required": median(r["to_required"] for r in runs),
@@ -507,7 +513,8 @@ def markdown(scope, required, pulls, total):
            f"{total['runs_left_out']} runs of the same branch names left out as another pull request's, and "
            f"{total['runs_not_told_apart']} left out because they could be this one's or another's), "
            f"{total['archive_jobs']} archive jobs with {d(total['archive_execution'])} of execution "
-           f"(queue time not counted). Required jobs: {', '.join(required)}.", "",
+           f"(queue time not counted). Required jobs: {', '.join(required)}. "
+           f"{len(total['runs_without_diff'])} runs had a diff that could not be read: no rule decides them.", "",
            "## Rules", "",
            "Times: median over the runs, from the run's creation to the end of the last required job and of the last "
            "archive job (all attempts).", "",
@@ -536,6 +543,12 @@ def markdown(scope, required, pulls, total):
                 "times do not fit: each may be a failure that the rule would have hidden.", "",
                 "| Rule | Run | Job | Conclusion |", "| --- | --- | --- | --- |"]
         out += [f"| {rule} | {h['run']} | [{h['name']}]({h['url']}) | {h['conclusion']} |" for rule, h in unknown]
+    if total["runs_without_diff"]:
+        out += ["", "## Runs whose diff could not be read", "",
+                "Counted as needing the archives, so their archive jobs are in no rule's figures; a rule might have "
+                "left them out.", "", "| Run | Why | Failed archive jobs | Not told apart |", "| --- | --- | --- | --- |"]
+        out += [f"| {r['run']} | {r['error']} | {', '.join(map(str, r['failed'])) or 'none'} | "
+                f"{', '.join(map(str, r['not_told_apart'])) or 'none'} |" for r in total["runs_without_diff"]]
     out += ["", "## Pull requests", "",
             "The decision for the last commit; the paths shown are those that decided it (at most three).", "",
             "| Pull request | Changed paths | narrow | wide | Runs | Archive execution | To required | To archives |",

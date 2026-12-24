@@ -100,12 +100,16 @@ import Testing
         // them on the same commit) and two from a fork (one of them on the same commit)
         #expect(Self.pulls(report)[1]?["runs_left_out"] as? Int == 4)
         // Nor are those that could be another one's, counted apart: one that lists another pull request (a closed one
-        // is no longer listed), one that lists this and another, and one that lists none while another pull request
-        // from the same branch was open
-        #expect(Self.pulls(report)[1]?["runs_not_told_apart"] as? Int == 3)
+        // is no longer listed), one that lists this and another, and one that lists none and one that lists only this
+        // one while another pull request from the same branch was open
+        #expect(Self.pulls(report)[1]?["runs_not_told_apart"] as? Int == 4)
+        // A run whose diff cannot be read is decided by no rule, and its failed archive job is listed apart
+        let withoutDiff = try #require(((report["totals"] as? [String: Any])?["runs_without_diff"] as? [[String: Any]])?.only)
+        #expect(withoutDiff["run"] as? Int == 21)
+        #expect(withoutDiff["failed"] as? [Int] == [211])
         let runs = try #require(Self.pulls(report)[1]?["runs"] as? [[String: Any]])
-        #expect(runs.map { $0["id"] as? Int } == [12, 10])
-        #expect(runs.map { $0["replaced_commit"] as? Bool } == [true, false])
+        #expect(runs.map { $0["id"] as? Int } == [12, 10, 21])
+        #expect(runs.map { $0["replaced_commit"] as? Bool } == [true, false, true])
         #expect(Self.number(runs[1]["to_required"]) == 7 * 60)
         #expect(runs[1]["to_archives"] is NSNull)    // an archive job had not ended
     }

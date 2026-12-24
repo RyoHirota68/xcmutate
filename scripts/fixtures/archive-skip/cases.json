@@ -427,6 +427,32 @@
    ],
    "total_count": 2
   },
+  "repos/o/r/actions/runs/21/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-01T10:40:00Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-01T10:35:00Z",
+     "html_url": "https://github.com/o/r/actions/runs/0/job/211",
+     "id": 211,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "linux-archive (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 0,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-01T10:36:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "number": 1
+      }
+     ]
+    }
+   ],
+   "total_count": 1
+  },
   "repos/o/r/actions/runs/30/jobs?filter=all&per_page=100&page=1": {
    "jobs": [
     {
@@ -494,7 +520,7 @@
    ]
   },
   "repos/o/r/actions/workflows/ci.yml/runs?event=pull_request&branch=tests-only&per_page=100&page=1": {
-   "total_count": 9,
+   "total_count": 11,
    "workflow_runs": [
     {
      "conclusion": "success",
@@ -639,6 +665,40 @@
        "number": 8
       }
      ],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:27:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "1111111111111111111111111111111111111111",
+     "html_url": "https://github.com/o/r/actions/runs/19",
+     "id": 19,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [
+      {
+       "number": 1
+      }
+     ],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:35:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "5555555555555555555555555555555555555555",
+     "html_url": "https://github.com/o/r/actions/runs/21",
+     "id": 21,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [],
      "run_attempt": 1,
      "status": "completed"
     }
