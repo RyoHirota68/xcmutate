@@ -195,8 +195,91 @@ struct ExecutionOracleTests {
         return run.output
     }
 
+    /// How many of the naively rewritten programs are compiled and run at a time. Each compile is one `swiftc` process
+    /// that keeps about one processor busy, and the other suites run beside this one: at most four, and one processor
+    /// left to the rest of the test process. `XCMUTATE_TEST_ORACLE_COMPILES` sets another number (1: one after the
+    /// other, the serial reference to compare with).
+    static let compileWidth: Int = {
+        if let value = ProcessInfo.processInfo.environment[ToolNaming.environmentPrefix + "TEST_ORACLE_COMPILES"], let width = Int(value), width > 0 {
+            return width
+        }
+        return max(1, min(4, ProcessInfo.processInfo.activeProcessorCount - 1))
+    }()
+
+    /// A process that ran: its exit status and its output (standard output and standard error).
+    struct Ran: Sendable, Equatable {
+        var status: Int32
+        var output: String
+        init(_ result: (status: Int32, output: String)) { (status, output) = result }
+    }
+
+    /// What one mutant gave: the instrumented program with its switch on, and the program rewritten for that mutant
+    /// alone, compiled and run on its own. `nil` where a process could not be started (or the source not written).
+    struct Outcome: Sendable {
+        var viaSwitch: Ran?
+        var compile: Ran?
+        var reference: Ran?
+    }
+
+    /// Runs every mutant of `mutants` (`outcome(of:…)`), `width` at a time, each on a thread of its own. The outcomes
+    /// are returned by mutant ID: `problems` reads them in the order of `mutants`, whatever order they finished in.
+    /// (Waiting for a process blocks its thread: on a thread of the cooperative pool, which the other suites run on, it
+    /// would hold that thread from them.)
+    static func outcomes(of mutants: [Mutant], instrumented: String, in dir: URL, width: Int,
+                         reference: @escaping @Sendable (Mutant) -> String) async -> [Int: Outcome] {
+        await withTaskGroup(of: (Int, Outcome).self) { group in
+            var outcomes: [Int: Outcome] = [:]
+            for (index, mutant) in mutants.enumerated() {
+                if index >= width, let (id, outcome) = await group.next() { outcomes[id] = outcome }
+                group.addTask {
+                    let source = reference(mutant)   // here, in the test's task: applySingle records an issue of the test
+                    return await withCheckedContinuation { continuation in
+                        Thread { continuation.resume(returning: (mutant.id, outcome(of: mutant, instrumented: instrumented, in: dir, source: source))) }
+                            .start()
+                    }
+                }
+            }
+            for await (id, outcome) in group { outcomes[id] = outcome }
+            return outcomes
+        }
+    }
+
+    /// Runs the instrumented program with the switch of `mutant` on, and compiles `source` to `m<ID>` in `dir` and
+    /// runs it. The files are the mutant's own, and each process gets its own environment.
+    static func outcome(of mutant: Mutant, instrumented: String, in dir: URL, source: String) -> Outcome {
+        var outcome = Outcome()
+        outcome.viaSwitch = runProcess(instrumented, [], environment: [Instrumenter.environmentVariable: String(mutant.id)]).map(Ran.init)
+        let src = dir.appendingPathComponent("m\(mutant.id).swift")
+        let exe = dir.appendingPathComponent("m\(mutant.id)")
+        guard (try? source.write(to: src, atomically: true, encoding: .utf8)) != nil else { return outcome }
+        // 素朴に書き換えた版は、文の削除で「変更されない var」などの警告が出うるので警告をエラーにしない。
+        outcome.compile = runSwiftc(["-swift-version", "6", "-o", exe.path, src.path]).map(Ran.init)
+        if outcome.compile?.status == 0 { outcome.reference = runProcess(exe.path, []).map(Ran.init) }
+        return outcome
+    }
+
+    /// The problems of `outcomes`, one for each mutant that has one, in the order of `mutants`; each names its mutant.
+    /// The rewritten program must compile and exit with 0, and the instrumented one with the switch on must exit the
+    /// same way and print the same output.
+    static func problems(_ outcomes: [Int: Outcome], of mutants: [Mutant], references: (Mutant) -> String) -> [String] {
+        mutants.compactMap { mutant in
+            let name = "mutant \(mutant.id) (\(mutant.operator.rawValue) at line \(mutant.start.line))"
+            guard let outcome = outcomes[mutant.id] else { return "\(name): no outcome" }
+            guard let viaSwitch = outcome.viaSwitch else { return "\(name): the instrumented program could not be started" }
+            guard let compile = outcome.compile else { return "\(name): the rewritten source could not be written or swiftc not started" }
+            guard compile.status == 0 else { return "\(name): the rewritten program did not compile:\n\(compile.output)\n\(references(mutant))" }
+            guard let reference = outcome.reference else { return "\(name): the rewritten program could not be started" }
+            guard reference.status == 0 else { return "\(name): the rewritten program exited with \(reference.status): \(reference.output)" }
+            guard viaSwitch.status == reference.status else {
+                return "\(name): with its switch on the instrumented program exited with \(viaSwitch.status): \(viaSwitch.output)"
+            }
+            guard viaSwitch.output == reference.output else { return "\(name) differs:\n\(viaSwitch.output)\nexpected:\n\(reference.output)" }
+            return nil
+        }
+    }
+
     @Test(.enabled(if: available), .timeLimit(.minutes(10)))
-    func switchesBehaveLikeSingleMutations() throws {
+    func switchesBehaveLikeSingleMutations() async throws {
         let dir = Scratch.unique("xcmutate-oracle")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -212,14 +295,10 @@ struct ExecutionOracleTests {
         #expect(neutral == original, "全ミュータント無効の結果が元のプログラムと違う")
 
         let instrumentedExe = dir.appendingPathComponent("instrumented").path
-        var killedByOutput = 0
-        for mutant in result.mutants {
-            let viaSwitch = try #require(runProcess(instrumentedExe, [], environment: [Instrumenter.environmentVariable: String(mutant.id)]))
-            // 素朴に書き換えた版は、文の削除で「変更されない var」などの警告が出うるので警告をエラーにしない。
-            let expected = try compileAndRun(applySingle(Self.program, mutant), in: dir, name: "m\(mutant.id)", warningsAsErrors: false)
-            #expect(viaSwitch.output == expected, "mutant \(mutant.id) (\(mutant.operator.rawValue) at line \(mutant.start.line)) differs")
-            if expected != original { killedByOutput += 1 }
-        }
+        let reference: @Sendable (Mutant) -> String = { applySingle(Self.program, $0) }
+        let outcomes = await Self.outcomes(of: result.mutants, instrumented: instrumentedExe, in: dir, width: Self.compileWidth, reference: reference)
+        for problem in Self.problems(outcomes, of: result.mutants, references: reference) { Issue.record(Comment(rawValue: problem)) }
+        let killedByOutput = result.mutants.count { mutant in outcomes[mutant.id]?.reference.map { $0.output != original } ?? false }
         // ほとんどのミュータントは出力を変える（スイッチが本当に効いている）。
         #expect(killedByOutput >= result.mutants.count / 2)
         #expect(result.mutants.contains { $0.isStatement })
@@ -250,5 +329,40 @@ struct ExecutionOracleTests {
         ])
         let activeLines = try String(contentsOfFile: activePath, encoding: .utf8).split(separator: "\n")
         #expect(activeLines.contains("A \(target.id)"))
+    }
+
+    /// The check of each mutant names the mutant whose rewritten program prints something else, or exits with
+    /// another status, and only that one, also when the mutants run side by side.
+    @Test(.enabled(if: available), .timeLimit(.minutes(5)))
+    func aMismatchOrAFailedRunNamesItsMutant() async throws {
+        let dir = Scratch.unique("oracle-injection")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let program = """
+        func f(_ a: Int, _ b: Int) -> Bool { a > b && b != 0 }
+        print(f(2, 1), f(1, 2), f(3, 0), f(2, 2))
+
+        """
+        let result = FileProcessor(options: GeneratorOptions()).process(source: program, file: "main.swift", firstID: 0)
+        expectValidInstrumentation(result)
+        try #require(result.mutants.count >= 3)
+        _ = try compileAndRun(result.instrumented, in: dir, name: "instrumented")
+
+        // One rewritten program prints a line more, another exits with 3 after printing the same output.
+        let printsMore = result.mutants[0].id, exits = result.mutants[result.mutants.count - 1].id
+        let reference: @Sendable (Mutant) -> String = { mutant in
+            let source = applySingle(program, mutant)
+            if mutant.id == printsMore { return source + "print(\"injected\")\n" }
+            if mutant.id == exits { return "#if canImport(Darwin)\nimport Darwin\n#else\nimport Glibc\n#endif\n" + source + "exit(3)\n" }
+            return source
+        }
+        let outcomes = await Self.outcomes(of: result.mutants, instrumented: dir.appendingPathComponent("instrumented").path, in: dir,
+                                           width: max(2, Self.compileWidth), reference: reference)
+        #expect(outcomes.count == result.mutants.count)
+        let problems = Self.problems(outcomes, of: result.mutants, references: reference)
+        #expect(problems.count == 2, "\(problems)")
+        #expect(problems.contains { $0.hasPrefix("mutant \(printsMore) (") && $0.contains("differs") }, "\(problems)")
+        #expect(problems.contains { $0.hasPrefix("mutant \(exits) (") && $0.contains("exited with 3") }, "\(problems)")
+        #expect(outcomes[exits]?.reference?.output == outcomes[exits]?.viaSwitch?.output, "only the exit status tells this one apart")
     }
 }

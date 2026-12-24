@@ -138,7 +138,14 @@ jobs:
       # The unit tests need no simulator. ExecutionOracleTests compiles and runs small
       # programs with `xcrun swiftc`.
       - name: Test
-        run: swift test
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee .build/unit-tests.log
+
+      # For reading only: a slow suite fails nothing
+      - name: Slowest suites
+        if: ${{ !cancelled() }}
+        run: scripts/slow-suites.py .build/unit-tests.log >> "$GITHUB_STEP_SUMMARY" || true
 
   linux:
     # The tool built and run on Linux with --runner swiftpm (no xcodebuild there), with each supported toolchain:
@@ -169,6 +176,11 @@ jobs:
 
       - name: Unit tests that need no Xcode
         run: scripts/portable-unit-tests.sh
+
+      # For reading only: a slow suite fails nothing
+      - name: Slowest suites
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/slow-suites.py .build/portable-unit-tests/test.log >> "$GITHUB_STEP_SUMMARY" || true
 
       # Also when the unit tests failed: their result does not tell whether the runner works
       - name: --runner swiftpm on Linux

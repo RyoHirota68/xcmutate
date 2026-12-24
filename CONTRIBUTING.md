@@ -58,7 +58,7 @@ swift test
 
 Three kinds of tests deserve a note:
 
-- `ExecutionOracleTests` compile and run small programs with `xcrun swiftc`. For each mutant they check that switching it on gives the same output as rewriting the source naively for that one mutant, and that with all mutants off the output equals the original's. Add a case here when you change how switches are embedded or nested.
+- `ExecutionOracleTests` compile and run small programs with `xcrun swiftc`. For each mutant they check that switching it on gives the same output as rewriting the source naively for that one mutant, and that with all mutants off the output equals the original's. Add a case here when you change how switches are embedded or nested. The rewritten programs are compiled and run up to four at a time, one fewer than the processors; `XCMUTATE_TEST_ORACLE_COMPILES=1 swift test --filter ExecutionOracleTests` runs them one after the other, for comparison.
 - `FixtureExpectationTests` generate mutants for the fixture's sources and compare them with `Fixtures/SampleApp/expected.json` (which mutants exist, which candidates are ignored and why). They do not run the fixture's tests.
 - Verdict rules are tested as tables against the pure function `Judgement.classify`.
 
@@ -308,6 +308,11 @@ with `--logs`, the commit that its jobs checked out and the duration of each che
 details. `--record` keeps what it read in a file and `--replay` makes the report from that file again;
 `scripts/fixtures/ci-timing` has the cases that `CITimingTests` checks, among them the release dry run and the checks
 before the tag of 0.22.0.
+
+The jobs of `ci.yml` that run the unit tests (`unit-tests` and `linux`) end with a table of the slowest suites and the
+time of the whole run in their summary, from `scripts/slow-suites.py`; the same works on a local log
+(`swift test 2>&1 | tee test.log; scripts/slow-suites.py test.log`). The table is for reading: no time limit fails a
+job. Suites run side by side, so their times overlap.
 
 ## Conventions
 
