@@ -33,6 +33,16 @@ struct DefectRegressionTests {
         if expected == .killed || expected == .crash { #expect(result.killedBy == ["T/test0()"]) }
     }
 
+    /// A run that ended without test results says why when its log names a known failure of the runner.
+    @Test func theLogSaysWhyARunnerFailed() {
+        let log = "Testing started\nUnable to boot the Simulator.\n** TEST FAILED **\n"
+        #expect(RunnerErrorPatterns.match(in: log) == "Unable to boot")
+        let result = Judgement.classify(exitStatus: 65, timedOut: false, summary: nil, activated: true, timeout: 60, logText: log)
+        #expect(result.status == .runnerError)
+        #expect(result.detail == "Unable to boot")
+        #expect(RunnerErrorPatterns.match(in: "Testing started\n** TEST FAILED **\n") == nil)
+    }
+
     // MARK: Optional チェーン
 
     @Test func normalizationInsideOptionalChainKeepsTheChain() throws {
