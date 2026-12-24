@@ -74,6 +74,7 @@ CHECKS = {
     "action-compare": ("scripts/verify-action-compare.sh", "ci"),
     "links": ("swift test --filter DocumentationLinkTests (the links of every Markdown file)", "ci"),
     "publish-release": ("scripts/verify-publish-release.py", "ci"),
+    "assemble-release": ("scripts/verify-assemble-release.py", "ci"),
     "fixture": ("scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process", "run"),
     "fixture-one-process": ("scripts/verify-fixture.sh <UDID>", "run"),
     "fixture-units": ("scripts/verify-fixture-units.sh <UDID>", "run"),
@@ -254,11 +255,12 @@ RULES = [
      ["action.yml", "action/*", "examples/*", "scripts/verify-action.sh", "scripts/verify-action-compare.sh",
       "scripts/verify-action-gate.py", "scripts/verify-action-scope.py"], [],
      ["action", "action-compare", "action-on-github"]),
-    ("`scripts/make-release.sh`, `scripts/publish-release.py`, `packaging/`, `.github/workflows/release.yml`, "
-     "`Package.swift`",
+    ("`scripts/make-release.sh`, `scripts/publish-release.py`, `scripts/assemble-release.py`, `packaging/`, "
+     "`.github/workflows/release.yml`, `Package.swift`",
      ["scripts/make-release.sh", "scripts/make-linux-release.sh", "scripts/make-formula.sh", "packaging/*",
       ".github/workflows/release.yml", "Package.swift", "Package.resolved", "scripts/publish-release.py",
-      "scripts/verify-publish-release.py"], [], ["release", "publish-release"]),
+      "scripts/verify-publish-release.py", "scripts/assemble-release.py", "scripts/verify-assemble-release.py"], [],
+     ["release", "publish-release", "assemble-release"]),
     ("`Fixtures/SampleApp`",
      ["Fixtures/SampleApp/*", "scripts/verify-fixture.sh", "scripts/build-fixture.sh", "scripts/compare-fixture.py"],
      [], ["swift-test", "fixture"]),
