@@ -709,10 +709,10 @@ import Testing
                                                              arguments: ["--since", "v0.22.0", "Sources/A.swift"]))
             #expect(part.status("self-mutation") == "incomplete")
             #expect(part.reason("self-mutation").contains("#264"))
-            // The merged parts of scripts/self-mutation-queue.py are not counted yet, though their judgement passes
+            // A merged result of scripts/self-mutation-queue.py without its plan and parts does not count
             let merged = try judged(Self.selfMutationDirectory(in: directory, "merged", checkBase: nil, mergedParts: 6))
             #expect(merged.status("self-mutation") == "incomplete", "\(merged.reason("self-mutation"))")
-            #expect(merged.reason("self-mutation").contains("6 parts") && merged.reason("self-mutation").contains("#305"))
+            #expect(merged.reason("self-mutation").contains("6 parts") && merged.reason("self-mutation").contains("no manifest.json"))
             // A whole run by hand since the base, and the check's run on the fallback file, count as the check does
             let byHand = try judged(Self.selfMutationDirectory(in: directory, "by-hand", checkBase: nil))
             #expect(byHand.status("self-mutation") == "passed", "\(byHand.reason("self-mutation"))")
@@ -774,6 +774,187 @@ import Testing
             let empty = directory.appendingPathComponent("empty")
             try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
             #expect(try judged(empty.path).status("self-mutation") == "incomplete")
+        }
+    }
+
+    // --- merged results of scripts/self-mutation-queue.py ------------------------------------------------------
+
+    /// SHA-256 of nothing: the digest of a checkout without uncommitted changes in a plan of the queue
+    static let cleanTree = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    static let baseCommit = "ba5e" + String(repeating: "0", count: 36)
+
+    /// The directory of a split into two parts as scripts/self-mutation-queue.py leaves it after `merge`: plan.json,
+    /// part-1 and part-2 (selection.json, report.json), merged (selection.json, report.json) and the manifest, which
+    /// scripts/self-mutation-evidence.py writes as the queue does. `change` alters the files before the manifest is
+    /// written (it binds them then: only the other checks can find the change); returns <queue>/merged.
+    static func mergedQueue(in parent: URL, _ name: String, status: String = "Killed", keysPerPart: Int = 2,
+                            change: (URL) throws -> Void = { _ in }) throws -> String {
+        let queue = parent.appendingPathComponent(name)
+        let fm = FileManager.default
+        func write(_ object: Any, _ path: String) throws {
+            let url = queue.appendingPathComponent(path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: object).write(to: url)
+        }
+        let arguments = ["--since", "v0.22.0"]
+        let tool = queue.appendingPathComponent("xcmutate").path
+        try write(["parts": 2, "arguments": arguments, "head": fixture.candidate, "tool": tool, "since": "v0.22.0",
+                   "sinceCommit": baseCommit, "toolDigest": String(repeating: "7", count: 64),
+                   "builtFrom": fixture.candidate, "treeDigest": cleanTree, "createdAt": "2026-12-30T01:00:00Z"],
+                  "plan.json")
+        var all: [[String: Any]] = []
+        for index in 1...2 {
+            let results: [[String: Any]] = (0..<keysPerPart).map {
+                ["status": status, "mutant": ["key": "Sources/A.swift::f()::op::\(index)-\($0)"], "durationSeconds": 3]
+            }
+            all += results
+            try write(["arguments": arguments + ["--shard", "\(index)/2"], "head": fixture.candidate, "since": "v0.22.0",
+                       "sinceCommit": baseCommit, "builtFromHead": true, "exitStatus": 0, "note": NSNull(),
+                       "checkBase": NSNull(), "startedAt": "2026-12-30T01:00:00Z", "resumedAt": [String](),
+                       "finishedAt": "2026-12-30T05:00:00Z"], "part-\(index)/selection.json")
+            try write(["results": results, "commit": ["sha": fixture.candidate, "dirty": false],
+                       "interrupted": false, "pendingKeys": [String](),
+                       "shard": ["index": index, "count": 2, "candidates": 2 * keysPerPart, "candidatesDigest": "d"]],
+                      "part-\(index)/report.json")
+        }
+        try write(["arguments": arguments, "head": fixture.candidate, "since": "v0.22.0", "sinceCommit": baseCommit,
+                   "note": NSNull(), "checkBase": NSNull(), "builtFromHead": true, "startedAt": "2026-12-30T01:00:00Z",
+                   "resumedAt": [String](), "finishedAt": "2026-12-30T05:00:00Z", "exitStatus": 0, "mergedParts": 2],
+                  "merged/selection.json")
+        try write(["results": all, "commit": ["sha": fixture.candidate, "dirty": false], "interrupted": false,
+                   "pendingKeys": [String](), "mergedShards": 2], "merged/report.json")
+        try change(queue)
+        let code = """
+            import importlib.machinery, importlib.util, json, sys
+            loader = importlib.machinery.SourceFileLoader("evidence", sys.argv[1])
+            spec = importlib.util.spec_from_file_location("evidence", sys.argv[1], loader=loader)
+            m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+            json.dump(m.manifest_of(sys.argv[2], "2026-12-30T05:01:00Z"), open(sys.argv[2] + "/merged/manifest.json", "w"))
+            """
+        let evidence = repositoryRoot.appendingPathComponent("scripts/self-mutation-evidence.py").path
+        let result = try #require(runProcess("/usr/bin/python3", ["-c", code, evidence, queue.path]))
+        try #require(result.status == 0, "\(result.output)")
+        return queue.appendingPathComponent("merged").path
+    }
+
+    /// Edits the JSON file at `path` of a queue's directory.
+    static func edit(_ queue: URL, _ path: String, _ body: (inout [String: Any]) throws -> Void) throws {
+        let url = queue.appendingPathComponent(path)
+        var object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        try body(&object)
+        try JSONSerialization.data(withJSONObject: object).write(to: url)
+    }
+
+    /// A merged result of the queue is validated read-only. A valid one is judged as a whole run is: a Survived fails,
+    /// and a pass is reported once, as incomplete, while the release does not count merged results (#362). None of the
+    /// invalid sets passes.
+    @Test func aMergedResultOfTheQueueIsValidatedBeforeItIsJudged() throws {
+        try Self.withTemporaryDirectory { directory in
+            let replay = try Self.replayFile("no-self-mutation", in: directory)
+            func judged(_ path: String) throws -> Result { try Self.run(replay, ["--self-mutation-dir", path]) }
+            func expectIncomplete(_ name: String, _ expected: String, change: (URL) throws -> Void) throws {
+                let result = try judged(Self.mergedQueue(in: directory, name, change: change))
+                #expect(result.status("self-mutation") == "incomplete", "\(name): \(result.reason("self-mutation"))")
+                #expect(result.reason("self-mutation").contains(expected), "\(name): \(result.reason("self-mutation"))")
+            }
+
+            // A complete split whose first part was cut short and continued: valid, and not counted yet
+            let valid = try judged(Self.mergedQueue(in: directory, "valid") { queue in
+                try Self.edit(queue, "part-1/selection.json") { $0["resumedAt"] = ["2026-12-30T03:00:00Z"] }
+            })
+            #expect(valid.status == 1)
+            #expect(valid.status("self-mutation") == "incomplete", "\(valid.reason("self-mutation"))")
+            #expect(valid.reason("self-mutation").contains("4 mutants: 4 Killed")
+                    && valid.reason("self-mutation").contains("a valid merged result of 2 parts")
+                    && valid.reason("self-mutation").contains("#362"), "\(valid.reason("self-mutation"))")
+            let rows = ((valid.report["sections"] as? [String: Any])?["checks"] as? [[String: Any]]) ?? []
+            #expect(rows.filter { $0["check"] as? String == "self-mutation" }.count == 1)
+            // A Survived in a complete merged result fails as in a whole run
+            let survived = try judged(Self.mergedQueue(in: directory, "survived", status: "Survived"))
+            #expect(survived.status("self-mutation") == "failed", "\(survived.reason("self-mutation"))")
+            #expect(survived.reason("self-mutation").contains("Survived"))
+
+            // Records of a merge older than the manifest
+            let old = try Self.mergedQueue(in: directory, "old")
+            try FileManager.default.removeItem(atPath: old + "/manifest.json")
+            let oldResult = try judged(old)
+            #expect(oldResult.status("self-mutation") == "incomplete" && oldResult.reason("self-mutation")
+                .contains("no manifest.json"), "\(oldResult.reason("self-mutation"))")
+            // A part missing or named twice in the manifest, and files changed after the merge
+            for (name, indices) in [("missing", [1]), ("repeated", [1, 1])] {
+                let merged = try Self.mergedQueue(in: directory, name)
+                try Self.edit(URL(fileURLWithPath: merged).deletingLastPathComponent(), "merged/manifest.json") { manifest in
+                    let parts = try #require(manifest["parts"] as? [[String: Any]])
+                    manifest["parts"] = indices.map { parts[$0 - 1] }
+                }
+                let result = try judged(merged)
+                #expect(result.status("self-mutation") == "incomplete" && result.reason("self-mutation")
+                    .contains("not each of 1 … 2 once"), "\(name): \(result.reason("self-mutation"))")
+            }
+            let changed = try Self.mergedQueue(in: directory, "changed")
+            try Self.edit(URL(fileURLWithPath: changed).deletingLastPathComponent(), "part-2/report.json") {
+                $0["results"] = [["status": "Killed", "mutant": ["key": "Sources/A.swift::f()::op::2-0"]]]
+            }
+            #expect(try judged(changed).reason("self-mutation").contains("part 2: report.json changed after the merge"))
+
+            // Another head, base or tool in the plan than the merged records say, a dirty config in a part
+            try expectIncomplete("other-head", "another commit or another --since than the plan") { queue in
+                try Self.edit(queue, "plan.json") { $0["head"] = Self.fixture.other }
+            }
+            try expectIncomplete("other-base", "another commit or another --since than the plan") { queue in
+                try Self.edit(queue, "plan.json") { $0["sinceCommit"] = Self.fixture.other }
+            }
+            try expectIncomplete("other-tool", "not built from the candidate") { queue in
+                try Self.edit(queue, "plan.json") { $0["builtFrom"] = NSNull() }
+            }
+            try expectIncomplete("dirty-plan", "not built from the candidate") { queue in
+                try Self.edit(queue, "plan.json") { $0["treeDigest"] = String(repeating: "1", count: 64) }
+            }
+            try expectIncomplete("part-tool", "part 1: the record does not show the tool") { queue in
+                try Self.edit(queue, "part-1/selection.json") { $0["builtFromHead"] = false }
+            }
+            try expectIncomplete("dirty-config", "part 2: run on a tree with uncommitted changes") { queue in
+                try Self.edit(queue, "part-2/report.json") { $0["commit"] = ["sha": Self.fixture.candidate, "configChanged": true] }
+            }
+            // A part that was a sample, or cut short with keys not run
+            try expectIncomplete("sampling", "part 1: not a whole run of its share (sampled)") { queue in
+                try Self.edit(queue, "part-1/report.json") { $0["sampling"] = ["limit": 2, "candidates": 4] }
+            }
+            try expectIncomplete("pending", "part 2: not a whole run of its share (interrupted, pending)") { queue in
+                try Self.edit(queue, "part-2/report.json") { report in
+                    var results = try #require(report["results"] as? [[String: Any]])
+                    let last = results.removeLast()
+                    report["results"] = results
+                    report["pendingKeys"] = [(last["mutant"] as? [String: Any])?["key"] as? String ?? ""]
+                    report["interrupted"] = true
+                }
+            }
+            // A selection narrowed by files, in the plan and in every record
+            try expectIncomplete("files", "not only --since <base>") { queue in
+                let narrowed = ["--since", "v0.22.0", "Sources/A.swift"]
+                try Self.edit(queue, "plan.json") { $0["arguments"] = narrowed }
+                try Self.edit(queue, "merged/selection.json") { $0["arguments"] = narrowed }
+                for index in 1...2 {
+                    try Self.edit(queue, "part-\(index)/selection.json") { $0["arguments"] = narrowed + ["--shard", "\(index)/2"] }
+                }
+            }
+            // A merged verdict that is no part's
+            try expectIncomplete("verdict", "not the union of the parts' results") { queue in
+                try Self.edit(queue, "merged/report.json") { report in
+                    var results = try #require(report["results"] as? [[String: Any]])
+                    results[1]["status"] = "NotReached"
+                    report["results"] = results
+                }
+            }
+            // A selection without a mutant goes on to the fallback file, as for a whole run
+            let empty = try judged(Self.mergedQueue(in: directory, "empty", keysPerPart: 0))
+            #expect(empty.status("self-mutation") == "incomplete" && empty.reason("self-mutation").contains("fallback"),
+                    "\(empty.reason("self-mutation"))")
+            // Merged records of another base or candidate are stale, as for a whole run
+            let otherBase = try judged(Self.mergedQueue(in: directory, "stale-base") { queue in
+                try Self.edit(queue, "merged/selection.json") { $0["sinceCommit"] = Self.fixture.other }
+            })
+            #expect(otherBase.status("self-mutation") == "stale", "\(otherBase.reason("self-mutation"))")
         }
     }
 

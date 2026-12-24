@@ -295,7 +295,12 @@ part that is not done, runs it in `<dir>/part-k` and releases the slot, until no
 short is continued there with `--resume`; `run <dir>` continues a split, `work <dir>` adds a worker when more slots
 become free, and the number of parts never changes. `merge <dir>` refuses until every part is done, merges the
 reports with `xcmutate merge` (which refuses a missing or repeated shard) and judges the merged result as the check
-judges a run. `scripts/self-mutation-split-replay.py` replays a selection (the reports of earlier runs, or a made-up
+judges a run; it also writes `merged/manifest.json`, which binds the plan, each part's `selection.json` and
+`report.json` and the merged files by their SHA-256. `scripts/self-mutation-evidence.py validate <dir>/merged` checks a
+merged result against that manifest without running anything (every part once, unchanged since the merge, whole, and
+together the merged report), and `scripts/self-mutation-evidence.py compare <whole run> <dir>/merged` compares two
+results of one selection key by key and refuses results of different commits or selections.
+`scripts/self-mutation-split-replay.py` replays a selection (the reports of earlier runs, or a made-up
 one with slow outliers) split into 3, 4, 6, 12 and 24 parts on the slots and compares the wall time, the machine time
 and the slot-minutes left idle at the end. Both scripts describe the details.
 
