@@ -16,8 +16,8 @@
 # 2c. A library that ends the test process with exit(0) or exit(1) in the middle of a test, under --parallel (on
 #    macOS with --test-arg=--parallel and with --select-tests reach): RunnerError, not Survived or Killed.
 #
-# 3. LogicKit with --only-testing (one suite) and with --skip-testing (that suite), with both runners: the same
-#    verdicts, and the counts of tests that the baseline ran.
+# 3. LogicKit with --only-testing and with --skip-testing, of one suite and of a Swift Testing function with argument
+#    labels, with both runners: the same verdicts, and the counts of tests that the baseline ran.
 # 4. LogicKit with --workers 3: the verdicts of one worker, and a build directory of its own for each worker.
 # 5. LogicKit with --select-tests reach with both runners: the same verdicts, the same tests that reach each
 #    mutant, and the same narrowed selections.
@@ -362,12 +362,17 @@ check bash -c "grep -q 'the run without mutants in one process did not pass (Iso
 fi
 
 echo "== 3. --only-testing and --skip-testing"
-for option in only skip; do
+# The last two name a Swift Testing function with argument labels, whose identifier in SwiftPM goes on with its
+# source location (#289)
+for filter in only:LogicKitTests/SubtotalTests skip:LogicKitTests/SubtotalTests \
+  "only-labeled:LogicKitTests/DiscountTests/discountSteps(subtotal:expected:)" \
+  "skip-labeled:LogicKitTests/DiscountTests/discountSteps(subtotal:expected:)"; do
+  option="${filter%%:*}"; value="${filter#*:}"; flag="--${option%-labeled}-testing"
   (cd "$OUT/same" && "$BIN" run --shared-process off --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
-    --$option-testing LogicKitTests/SubtotalTests --reporter json --json-output "$OUT/xcodebuild-$option.json" >"$OUT/xcodebuild-$option.log" 2>&1)
+    "$flag" "$value" --reporter json --json-output "$OUT/xcodebuild-$option.json" >"$OUT/xcodebuild-$option.log" 2>&1)
   (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
-    --$option-testing LogicKitTests/SubtotalTests --reporter json --json-output "$OUT/swiftpm-$option.json" >"$OUT/swiftpm-$option.log" 2>&1)
-  CHECK="--$option-testing LogicKitTests/SubtotalTests: the same verdicts with both runners, and the baseline ran the same number of tests"
+    "$flag" "$value" --reporter json --json-output "$OUT/swiftpm-$option.json" >"$OUT/swiftpm-$option.log" 2>&1)
+  CHECK="$flag $value: the same verdicts with both runners, and the baseline ran the same number of tests"
   check /usr/bin/python3 - "$OUT/xcodebuild-$option.json" "$OUT/swiftpm-$option.json" "$OUT/xcodebuild-$option.log" "$OUT/swiftpm-$option.log" <<'PY'
 import json, re, sys
 a, b = ({r["mutant"]["key"]: r["status"] for r in json.load(open(p))["results"]} for p in sys.argv[1:3])

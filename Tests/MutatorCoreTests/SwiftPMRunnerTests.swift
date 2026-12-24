@@ -141,7 +141,9 @@ struct SwiftPMFilterTests {
     @Test func identifiersBecomePatterns() throws {
         #expect(Xcode.swiftTestPattern(for: "LogicKitTests") == #"^LogicKitTests\."#)
         #expect(Xcode.swiftTestPattern(for: "LogicKitTests/SubtotalTests") == #"^LogicKitTests\.SubtotalTests(/|\(|$)"#)
-        #expect(Xcode.swiftTestPattern(for: "LogicKitTests/SubtotalTests/testTax()") == #"^LogicKitTests\.SubtotalTests/testTax(\(|$)"#)
+        #expect(Xcode.swiftTestPattern(for: "LogicKitTests/SubtotalTests/testTax()") == #"^LogicKitTests\.SubtotalTests/testTax(\(\)(/|$)|$)"#)
+        #expect(Xcode.swiftTestPattern(for: "LogicKitTests/SubtotalTests/testTax") == #"^LogicKitTests\.SubtotalTests/testTax(\(|$)"#)
+        #expect(Xcode.swiftTestPattern(for: "LogicKitTests/DiscountTests/steps(x:)") == #"^LogicKitTests\.DiscountTests/steps\(x:\)(/|$)"#)
         // What SwiftPM matches them against: XCTest and Swift Testing specifiers
         func matches(_ identifier: String, _ specifier: String) throws -> Bool {
             try Regex(Xcode.swiftTestPattern(for: identifier)).firstMatch(in: specifier) != nil
@@ -153,6 +155,26 @@ struct SwiftPMFilterTests {
         #expect(try matches("LogicKitTests/DiscountTests/discountSteps(subtotal:expected:)", "LogicKitTests.DiscountTests/discountSteps(subtotal:expected:)"))
         #expect(try matches("LogicKitTests/headOfEmpty()", "LogicKitTests.headOfEmpty()"))
         #expect(try !matches("Other", "LogicKitTests.SubtotalTests/testTax"))
+        // SwiftPM's identifier of a Swift Testing test goes on with its source location: a function with argument
+        // labels matches by its whole name, one without by `name()`, and neither matches the other's overloads
+        let labeled = "LogicKitTests.DiscountTests/steps(x:)/DiscountTests.swift:12:5"
+        let unlabeled = "LogicKitTests.DiscountTests/steps()/DiscountTests.swift:9:5"
+        #expect(try matches("LogicKitTests/DiscountTests/steps(x:)", labeled))
+        #expect(try !matches("LogicKitTests/DiscountTests/steps(x:)", unlabeled))
+        #expect(try !matches("LogicKitTests/DiscountTests/steps(x:)", "LogicKitTests.DiscountTests/steps(x:y:)/DiscountTests.swift:15:5"))
+        #expect(try matches("LogicKitTests/DiscountTests/steps()", unlabeled))
+        #expect(try !matches("LogicKitTests/DiscountTests/steps()", labeled))
+        #expect(try !matches("LogicKitTests/DiscountTests/steps()", "LogicKitTests.DiscountTests/stepsMore()/DiscountTests.swift:20:5"))
+        // A name without parentheses matches every function of that name, as before
+        #expect(try matches("LogicKitTests/DiscountTests/steps", labeled))
+        #expect(try matches("LogicKitTests/DiscountTests/steps", unlabeled))
+        // A whole suite, and a function outside a suite
+        #expect(try matches("LogicKitTests/DiscountTests", labeled))
+        #expect(try matches("LogicKitTests/rounding(value:)", "LogicKitTests.rounding(value:)/RoundingTests.swift:3:1"))
+        #expect(try !matches("LogicKitTests/rounding(value:)", "LogicKitTests.roundingMore(value:)/RoundingTests.swift:8:1"))
+        // XCTest's identifiers: the name without `()`
+        #expect(try matches("LogicKitTests/SubtotalTests/testTax()", "LogicKitTests.SubtotalTests/testTax"))
+        #expect(try matches("LogicKitTests/SubtotalTests/testTax", "LogicKitTests.SubtotalTests/testTax"))
     }
 }
 
@@ -1142,6 +1164,12 @@ struct SwiftPMUnfinishedTests {
         #expect(Xcode.selectedModules(tests, only: [], skip: ["ATests/Suite"]) == ["BTests"])
         #expect(Xcode.selectedModules(tests, only: [], skip: ["BTests"]) == ["ATests"])
         #expect(Xcode.selectedModules(["ATests": ["ATests.Suite/t0()", "ATests.Suite/t2()"]], only: [], skip: ["ATests/Suite/t0()"]) == ["ATests"])
+        // A function with argument labels, as the result file names it (without its source location)
+        let labeled = ["ATests": Set(["ATests.Suite/t0(x:)"]), "BTests": Set(["BTests.Suite/t0()"])]
+        #expect(Xcode.selectedModules(labeled, only: [], skip: ["ATests/Suite/t0(x:)"]) == ["BTests"])
+        #expect(Xcode.selectedModules(labeled, only: ["ATests/Suite/t0(x:)"], skip: []) == ["ATests"])
+        #expect(Xcode.selectedModules(labeled, only: [], skip: ["BTests/Suite/t0()"]) == ["ATests"])
+        #expect(Xcode.selectedModules(["ATests": ["ATests.Suite/t0(x:)"]], only: ["ATests/Suite/t0()"], skip: []).isEmpty)
     }
 
     /// SwiftPM joins a process's standard output and standard error: XCTest's suite line can follow a test's text on

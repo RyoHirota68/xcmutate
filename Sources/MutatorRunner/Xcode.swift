@@ -516,8 +516,9 @@ struct Xcode {
 
     /// The `swift test --filter` / `--skip` pattern for an identifier as `-only-testing:` takes it: `Target`,
     /// `Target/Suite` (or a Swift Testing function outside a suite) or `Target/Suite/test` (with or without `()`).
-    /// SwiftPM matches the pattern against `Target.Suite/test` (XCTest) and `Target.Suite/test(label:)` (Swift
-    /// Testing).
+    /// SwiftPM matches the pattern against `Target.Suite/test` (XCTest) and, for Swift Testing, against
+    /// `Target.Suite/test()` or `Target.Suite/test(label:)` followed by the test's source location
+    /// (`/File.swift:12:5`); the names of `xcmutate`'s own lists end without it.
     static func swiftTestPattern(for identifier: String) -> String {
         let parts = identifier.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         func escaped(_ text: String) -> String { NSRegularExpression.escapedPattern(for: text) }
@@ -525,9 +526,16 @@ struct Xcode {
         case 1: return "^" + escaped(parts[0]) + "\\."
         case 2: return "^" + escaped(parts[0]) + "\\." + escaped(parts[1]) + "(/|\\(|$)"
         default:
-            var test = parts[2...].joined(separator: "/")
-            if test.hasSuffix("()") { test.removeLast(2) }
-            return "^" + escaped(parts[0]) + "\\." + escaped(parts[1]) + "/" + escaped(test) + "(\\(|$)"
+            let test = parts[2...].joined(separator: "/")
+            let prefix = "^" + escaped(parts[0]) + "\\." + escaped(parts[1]) + "/"
+            if test.hasSuffix("()") {
+                // XCTest's `test`, or Swift Testing's `test()`: not `test(label:)`, another function
+                return prefix + escaped(String(test.dropLast(2))) + "(\\(\\)(/|$)|$)"
+            }
+            // A Swift Testing function with argument labels: its whole name, then its source location or the end
+            if test.hasSuffix(")") { return prefix + escaped(test) + "(/|$)" }
+            // A name without parentheses: every function of that name, as before
+            return prefix + escaped(test) + "(\\(|$)"
         }
     }
 
