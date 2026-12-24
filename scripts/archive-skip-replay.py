@@ -321,9 +321,9 @@ def runs_of(source, pr, commits):
     and how many could be this one's or another's. A run is this pull request's when it was created while the pull
     request was open, from its repository (when that is known), and its commit is one of the pull request's or the
     repository is known: a commit that a rebase or a force push replaced is no longer among the pull request's commits
-    (such runs are marked). GitHub lists the pull requests of a run only while they are open: when it lists another
-    one, or lists none while another pull request from the same branch was open, the run is not counted; in the second
-    case it is counted as not told apart."""
+    (such runs are marked). GitHub lists the pull requests of a run only while they are open: when it lists only
+    another one, the run is not counted; when it lists this one and another, or none while another pull request from
+    the same branch was open, it is counted as not told apart."""
     shas = set(commits) | {pr["head"]["sha"]}
     opened, closed = ct.when(pr.get("created_at")), ct.when(pr.get("closed_at"))
     repo = pr["head"]["repo"]["full_name"]    # None when the fork is gone
@@ -339,6 +339,9 @@ def runs_of(source, pr, commits):
             continue
         if run.get("head_sha") not in shas and repo is None:
             left_out += 1
+            continue
+        if len(set(listed) - {pr["number"]}):    # listed for this pull request and another one too
+            not_told_apart += 1
             continue
         if not listed and repo is not None:
             if others is None:

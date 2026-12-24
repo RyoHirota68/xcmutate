@@ -494,7 +494,7 @@
    ]
   },
   "repos/o/r/actions/workflows/ci.yml/runs?event=pull_request&branch=tests-only&per_page=100&page=1": {
-   "total_count": 8,
+   "total_count": 9,
    "workflow_runs": [
     {
      "conclusion": "success",
@@ -617,6 +617,28 @@
      "id": 17,
      "path": ".github/workflows/ci.yml",
      "pull_requests": [],
+     "run_attempt": 1,
+     "status": "completed"
+    },
+    {
+     "conclusion": "success",
+     "created_at": "2026-12-01T10:26:00Z",
+     "event": "pull_request",
+     "head_repository": {
+      "full_name": "o/r"
+     },
+     "head_sha": "1111111111111111111111111111111111111111",
+     "html_url": "https://github.com/o/r/actions/runs/18",
+     "id": 18,
+     "path": ".github/workflows/ci.yml",
+     "pull_requests": [
+      {
+       "number": 1
+      },
+      {
+       "number": 8
+      }
+     ],
      "run_attempt": 1,
      "status": "completed"
     }
