@@ -1536,7 +1536,8 @@ public final class RunSession {
         // No suite read from a baseline that ran tests says nothing; from one that passed and ran none, that none ran
         let loaded = suitesUsable ? TestSuiteInfo.load(baselineBundle) : nil
         let suites = !suitesUsable ? nil : testCount == 0 ? (ranCleanly ? (loaded ?? []) : nil) : loaded.flatMap { $0.isEmpty ? nil : $0 }
-        return TestFilterCheck.findings(only: only, onlySuites: ranCleanly, skip: skipValues, targets: targets, suites: suites, bundles: bundles)
+        return TestFilterCheck.findings(only: only, onlySuites: ranCleanly, skip: skipValues, targets: targets, suites: suites, bundles: bundles,
+                                       swiftPM: runXcode.options.runner == .swiftpm)
     }
 
     /// `--select-tests impact`: the suites for the files changed since the map's commit, or why all tests run.

@@ -14,8 +14,9 @@ struct TestFilterCheckTests {
     ]
 
     static func findings(only: [String]? = [], skip: [String] = [], targets: [String]? = targets, suites: [TestSuiteInfo]? = suites,
-                         bundles: [String: String] = [:], onlySuites: Bool = true) -> [TestFilterCheck.Finding] {
-        TestFilterCheck.findings(only: only, onlySuites: onlySuites, skip: skip, targets: targets, suites: suites, bundles: bundles)
+                         bundles: [String: String] = [:], onlySuites: Bool = true, swiftPM: Bool = false) -> [TestFilterCheck.Finding] {
+        TestFilterCheck.findings(only: only, onlySuites: onlySuites, skip: skip, targets: targets, suites: suites, bundles: bundles,
+                                 swiftPM: swiftPM)
     }
 
     @Test("a --skip-testing value that names a suite where the target belongs is reported, with the targets")
@@ -130,6 +131,24 @@ struct TestFilterCheckTests {
         let coreOnly = Self.suites.filter { $0.bundle == "CoreTests" }
         #expect(Self.findings(only: ["ServerTests//testGet()"], skip: ["ServerTests//testGet"], suites: coreOnly).isEmpty)
         #expect(Self.findings(only: ["ServerTests//testGet()"], skip: ["ServerTests//testPut"], suites: coreOnly).map(\.value) == ["ServerTests//testGet()"])
+    }
+
+    @Test("a function outside a suite written with and without its parentheses overlaps only with swift test")
+    func functionOutsideSuiteOverlap() {
+        // swift test's pattern for CoreTests/check matches check(), so the --skip-testing value left it out. With
+        // xcodebuild (Xcode 27.2), -skip-testing:CoreTests/check leaves check() in, and -only-testing:CoreTests/check
+        // runs no test: the values do not overlap, and what ran tells about the --only-testing value
+        for swiftPM in [true, false] {
+            let reported = swiftPM ? [] : ["selected no test: no suite check() of CoreTests ran in the baseline"]
+            #expect(Self.findings(only: ["CoreTests/check()"], skip: ["CoreTests/check"], swiftPM: swiftPM).map(\.reason) == reported)
+            #expect(Self.findings(only: ["CoreTests/check"], skip: ["CoreTests/check()"], swiftPM: swiftPM).map(\.value) == (swiftPM ? [] : ["CoreTests/check"]))
+            // A test in a suite: the same value with both runners
+            let suites = Self.suites.filter { $0.identifier != "RouterTests" }
+            #expect(Self.findings(only: ["ServerTests/RouterTests/testGet()"], skip: ["ServerTests/RouterTests/testGet"], suites: suites,
+                                  swiftPM: swiftPM).isEmpty)
+            // Another function is not overlapped
+            #expect(Self.findings(only: ["CoreTests/check()"], skip: ["CoreTests/checks"], swiftPM: swiftPM).map(\.value) == ["CoreTests/check()"])
+        }
     }
 
     @Test("--only-testing values that the run replaced are not checked")

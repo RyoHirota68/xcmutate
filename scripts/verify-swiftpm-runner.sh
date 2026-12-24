@@ -18,6 +18,9 @@
 #
 # 3. LogicKit with --only-testing and with --skip-testing, of one suite and of a Swift Testing function with argument
 #    labels, with both runners: the same verdicts, and the counts of tests that the baseline ran.
+# 3b. --only-testing of a Swift Testing function outside a suite with --skip-testing of its name without parentheses:
+#    swift test leaves the function out and the --only-testing value gets no warning testFilterUnmatched, since the
+#    skip overlaps it; xcodebuild runs the function.
 # 4. LogicKit with --workers 3: the verdicts of one worker, and a build directory of its own for each worker.
 # 5. LogicKit with --select-tests reach with both runners: the same verdicts, the same tests that reach each
 #    mutant, and the same narrowed selections.
@@ -380,6 +383,33 @@ counts = [re.search(r"baseline passed: (\d+) tests", open(p).read()) for p in sy
 sys.exit(0 if a == b and a and all(counts) and counts[0].group(1) == counts[1].group(1) else 1)
 PY
 done
+
+echo "== 3b. --only-testing Target/f() with --skip-testing Target/f"
+# swift test's pattern for LogicKitTests/freeCheck matches the function freeCheck(), so the skip leaves it out; with
+# xcodebuild, -skip-testing:LogicKitTests/freeCheck does not (Xcode 27.2). Under swift test the --only-testing value
+# lost its test to the skip, and is not reported as selecting no test (#330)
+copy free
+cat >"$OUT/free/Tests/LogicKitTests/FreeTests.swift" <<'SWIFT'
+import Testing
+
+@Test func freeCheck() {
+    #expect(1 + 1 == 2)
+}
+SWIFT
+git -C "$OUT/free" add -A
+git -C "$OUT/free" -c user.name=check -c user.email=check@example.invalid commit -q -m "free function"
+free_args=(--only-testing LogicKitTests/SubtotalTests --only-testing 'LogicKitTests/freeCheck()' --skip-testing LogicKitTests/freeCheck)
+(cd "$OUT/free" && "$BIN" run --shared-process off --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-free-xcodebuild" \
+  "${free_args[@]}" --reporter json --json-output "$OUT/free-xcodebuild.json" >"$OUT/free-xcodebuild.log" 2>&1)
+(cd "$OUT/free" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-free-swiftpm" \
+  "${free_args[@]}" --reporter json --json-output "$OUT/free-swiftpm.json" >"$OUT/free-swiftpm.log" 2>&1)
+CHECK="the baseline ran freeCheck() with xcodebuild (4 tests) and left it out with swift test (3), which gives no testFilterUnmatched"
+check /usr/bin/python3 - "$OUT/free-xcodebuild.log" "$OUT/free-swiftpm.log" "$OUT/free-swiftpm.json" <<'PY'
+import json, re, sys
+counts = [re.search(r"baseline passed: (\d+) tests", open(p).read()) for p in sys.argv[1:3]]
+warnings = [w for w in json.load(open(sys.argv[3])).get("warnings", []) if w.get("kind") == "testFilterUnmatched"]
+sys.exit(0 if all(counts) and [c.group(1) for c in counts] == ["4", "3"] and not warnings else 1)
+PY
 
 echo "== 4. --workers 3"
 (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --workers 3 --work-dir "$OUT/work-workers" \

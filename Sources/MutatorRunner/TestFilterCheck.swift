@@ -32,8 +32,11 @@ enum TestFilterCheck {
     ///   - suites: the suites that the baseline ran (nil when not known; empty when no test ran).
     ///   - bundles: the target of each test bundle name that the suites may carry instead of the target's name
     ///     (`xcodebuild`: the product name of a test bundle). These names are not reported as unknown either.
+    ///   - swiftPM: whether the run tests with `swift test` (`--runner swiftpm`), whose pattern for `Target/check`
+    ///     matches a Swift Testing function `check()` outside a suite. `xcodebuild` does not: with Xcode 27.2,
+    ///     `-skip-testing:Target/check` leaves `check()` in and `-only-testing:Target/check` runs no test.
     static func findings(only: [String]?, onlySuites: Bool = true, skip: [String], targets: [String]?, suites: [TestSuiteInfo]?,
-                         bundles: [String: String] = [:]) -> [Finding] {
+                         bundles: [String: String] = [:], swiftPM: Bool = false) -> [Finding] {
         let known = targets.flatMap { $0.isEmpty ? nil : Set($0).union(bundles.keys) }
         let ran = suites?.map { suite in
             var suite = suite
@@ -46,11 +49,12 @@ enum TestFilterCheck {
         let named = targetList.prefix(8).joined(separator: ", ") + (targetList.count > 8 ? ", … (\(targetList.count) targets)" : "")
         var result: [Finding] = []
         // A value that a --skip-testing value overlaps (the same tests, a part of them or all of them) may have lost
-        // its tests to it: what ran says nothing of whether it exists
+        // its tests to it: what ran says nothing of whether it exists. `test()` and `test` name the same test in a
+        // suite; outside a suite (`Target/check()`, `Target/check`) only with swift test
         func normalized(_ value: String) -> String {
             var parts = value.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
             if let first = parts.first { parts[0] = bundles[first] ?? first }
-            if var last = parts.last, parts.count > 2, last.hasSuffix("()") { last.removeLast(2); parts[parts.count - 1] = last }
+            if var last = parts.last, parts.count > (swiftPM ? 1 : 2), last.hasSuffix("()") { last.removeLast(2); parts[parts.count - 1] = last }
             return parts.joined(separator: "/")
         }
         let skipped = skip.map(normalized)
