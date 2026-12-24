@@ -106,9 +106,11 @@ struct GitOwnershipTests {
         #expect(older?.contains("(\"unsafe repository\")") == true)
         #expect(older?.hasSuffix("safe.directory /__w/pkg/pkg") == true)
         #expect(GitOwnership.refusal(gitError: "fatal: not a git repository (or any of the parent directories): .git", path: "/x") == nil)
-        // A line that ends in a carriage return, and an empty path in either wording, which names no repository
+        // A line that ends in a carriage return or in CRLF, and an empty path in either wording, which names no repository
         let carriageReturn = GitOwnership.refusal(gitError: "fatal: detected dubious ownership in repository at '/__w/pkg/pkg'\rTo add an exception", path: "/given")
         #expect(carriageReturn?.hasSuffix("safe.directory /__w/pkg/pkg") == true)
+        let crlf = GitOwnership.refusal(gitError: "fatal: detected dubious ownership in repository at '/__w/pkg/pkg'\r\nTo add an exception", path: "/given")
+        #expect(crlf?.hasSuffix("safe.directory /__w/pkg/pkg") == true)
         #expect(GitOwnership.refusal(gitError: "fatal: detected dubious ownership in repository at ''\n", path: "/given")?.hasSuffix("safe.directory /given") == true)
         #expect(GitOwnership.refusal(gitError: "fatal: unsafe repository ('' is owned by someone else)\n", path: "/given")?.hasSuffix("safe.directory /given") == true)
     }

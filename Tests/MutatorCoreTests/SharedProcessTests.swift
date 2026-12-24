@@ -409,6 +409,23 @@ struct SharedProcessTests {
         let small = Self.thinMachO(cpuType: 0x0100_000C, commands: [[0x19, 8], Self.buildVersionCommand(platform: 7, minimumOS: 0x0012_0000)])
         #expect(MachOBuildVersion.parse(small, architecture: "arm64")?.platform == "IOSSIMULATOR")
         #expect(MachOBuildVersion.parse(Data([0xCA, 0xFE]), architecture: "arm64") == nil)
+
+        // A 32-bit table whose last entry ends right after its size (the align field cut off) is still read. The only
+        // bytes such a file has are the table's, so the slice lies inside the table: a 64-bit Mach-O of 56 bytes from
+        // the second word of entry 1 to the end of entry 3. Its words that fall on an entry's offset and size are 0
+        // (cputype, cpusubtype, flags, reserved, minos, sdk), so every entry stays inside the file.
+        let inTable = Self.thinMachO(cpuType: 0, commands: [[0x32, 24, 7, 0, 0, 0]])
+        #expect(inTable.count == 56)
+        var cut = Data(be32(0xCAFE_BABE) + be32(5))
+        cut.append(contentsOf: be32(0x0100_000C) + be32(0) + be32(32) + be32(56) + be32(0)) // entry 0: the slice
+        cut.append(contentsOf: be32(0)) // the CPU type of entry 1
+        cut.append(inTable) // the rest of entries 1 to 3
+        cut.append(contentsOf: be32(0) + be32(0) + be32(0) + be32(0)) // entry 4 without its align
+        #expect(cut.count == 104)
+        let read = MachOBuildVersion.parse(cut, architecture: "arm64")
+        #expect(read?.platform == "IOSSIMULATOR")
+        #expect(read?.minimumOS == "0.0")
+        #expect(MachOBuildVersion.parse(cut.dropLast(), architecture: "arm64") == nil)
     }
 
     #if os(macOS)
