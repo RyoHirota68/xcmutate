@@ -377,6 +377,9 @@ import Testing
             let tracked = try Self.run(["run", inside.path, "--parts", "2", "--", "Sources/A.swift"], Self.environment(directory))
             #expect(tracked.status == 2 && tracked.output.contains("not ignored by git"), "\(tracked.output)")
             #expect(!FileManager.default.fileExists(atPath: inside.path))
+            // Options that leave each session of a part cut short or sampled
+            let limited = try Self.run(["run", queue.path, "--parts", "2", "--", "Sources/A.swift", "--time-limit=30m"], Self.environment(directory))
+            #expect(limited.status == 2 && limited.output.contains("no --time-limit"), "\(limited.output)")
             // self-mutation.sh takes its default files only without arguments, and each part gets --shard
             let defaults = try Self.run(["run", queue.path, "--parts", "2"], Self.environment(directory))
             #expect(defaults.status == 2 && defaults.output.contains("give the files or --since"), "\(defaults.output)")

@@ -15,7 +15,8 @@ The arguments after `--` are those of scripts/self-mutation.sh (files, --since <
 - `<dir>` is outside the checkout or in a part of it that git ignores (such as .build/): each part copies the files
   of the checkout that git does not ignore, and would copy the other parts' files.
 - `run` writes <dir>/plan.json with the number of parts, the arguments (files or --since: self-mutation.sh's default
-  files are not taken with --shard), HEAD, a digest of the uncommitted changes and the SHA-256 of the tool, which it
+  files are not taken with --shard; no --time-limit, --stop-when-gate-decided or --max-mutants, which leave a part
+  incomplete), HEAD, a digest of the uncommitted changes and the SHA-256 of the tool, which it
   builds once (`swift build`, copied to <dir>/xcmutate; XCMUTATE_BIN names another build). Every part runs that tool
   on those sources with those arguments: a worker refuses to start a part when HEAD, the uncommitted changes (the
   diff against HEAD and the untracked files that git does not ignore) or the tool differ from the plan, and a plan's
@@ -222,7 +223,7 @@ def part_state(plan, directory, index, cut=0):
             return FAILED, (f"ended {cut} times before it recorded an exit status (see part-{index}/queue-part.log);"
                             " --retry-failed starts it again")
         return INTERRUPTED, "ended before it recorded an exit status"
-    if report.get("interrupted") or report.get("pendingKeys") or report.get("timeLimitReached"):
+    if report.get("interrupted") or report.get("pendingKeys"):
         if cut >= CUT_LIMIT:
             return FAILED, (f"cut short {cut} times without a signal to its worker (see part-{index}/queue-part.log);"
                             " --retry-failed starts it again")
@@ -302,6 +303,11 @@ def plan_for(directory, parts, arguments):
             fail("--parts must be at least 1")
         if any(word == "--shard" or word.startswith("--shard=") or word == "--resume" for word in arguments):
             fail("the arguments take no --shard or --resume: the queue gives them")
+        cutting = [word.split("=")[0] for word in arguments
+                   if word.split("=")[0] in ("--time-limit", "--stop-when-gate-decided", "--max-mutants")]
+        if cutting:
+            # Each session of a part would end cut short or sampled: a part would never be whole
+            fail(f"the arguments take no {', '.join(cutting)}: every part runs all of its mutants")
         if not arguments:
             # self-mutation.sh takes its default files only when it gets no argument, and each part gets --shard
             fail("give the files or --since <tag> after --: self-mutation.sh's default files are not taken with --shard")
@@ -428,8 +434,8 @@ def mode_of(plan, directory, index, state):
     if report is None:
         # Killed without its report (SIGKILL, a reboot): the journal holds what it observed, which --resume keeps
         return "resume" if journal_has_observations(directory, index) else "restart"
-    resumable = isinstance(report, dict) and bool(report.get("interrupted") or report.get("pendingKeys")
-                                                   or report.get("timeLimitReached"))
+    # As scripts/self-mutation-record.py decides whether a run can be continued
+    resumable = isinstance(report, dict) and bool(report.get("interrupted") or report.get("pendingKeys"))
     return "resume" if resumable else "restart"
 
 
