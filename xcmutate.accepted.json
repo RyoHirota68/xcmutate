@@ -1,6 +1,12 @@
 {
   "accepted" : [
     {
+      "acceptedAt" : "2026-12-24T08:41:02Z",
+      "key" : "Sources/MutatorCore/Infection.swift::InfectionObservation.observable(_:source:)::guard-removal::72c4e9ff971048a7",
+      "location" : "Sources/MutatorCore/Infection.swift:96:15 !compared.isEmpty -> true",
+      "reason" : "Equivalent: the guard only saves work. With no compared mutant, NoncopyableValues.mutants gets an empty list and returns an empty set, and the empty set minus it is the same empty set."
+    },
+    {
       "acceptedAt" : "2026-12-24T07:13:49Z",
       "key" : "Sources/MutatorCore/NoncopyableValues.swift::NoncopyableValues.DeclaredTypes.mayBeNoncopyable(_:at:depth:useExtension:).simpleName(_:_:)::boundary::60ab20d9764847f3",
       "location" : "Sources/MutatorCore/NoncopyableValues.swift:377:34 > -> >=",

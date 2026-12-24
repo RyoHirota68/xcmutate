@@ -62,6 +62,13 @@ struct SARIFReportTests {
         let elsewhere = try Self.run(try Self.json(report, workspace: "/other"))
         let path = ((((elsewhere["results"] as? [[String: Any]])?.first?["locations"] as? [[String: Any]])?.first?["physicalLocation"] as? [String: Any])?["artifactLocation"] as? [String: String])?["uri"]
         #expect(path == "Sources/Shop/Price.swift")
+        #expect((elsewhere["originalUriBaseIds"] as? [String: [String: String]])?["%SRCROOT%"]?["uri"] == "file:///repo/Shop/")
+        // Each part of the path is encoded by itself, and an empty part stays
+        var doubled = report
+        doubled.results[0].mutant.file = "Sources//Shop/Price.swift"
+        let doubledRun = try Self.run(try Self.json(doubled, workspace: "/repo"))
+        let doubledPath = ((((doubledRun["results"] as? [[String: Any]])?.first?["locations"] as? [[String: Any]])?.first?["physicalLocation"] as? [String: Any])?["artifactLocation"] as? [String: String])?["uri"]
+        #expect(doubledPath == "Shop/Sources//Shop/Price.swift")
         // merge: the root of the merge on this machine, not the root that a shard recorded on its own
         var shard = report
         shard.root = "/home/runner/work/r/r/Shop"

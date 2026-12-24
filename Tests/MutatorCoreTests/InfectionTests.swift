@@ -42,6 +42,8 @@ import Testing
         #expect(try mode("func f(_ a: Bool) -> Bool { !a }\n", .negationRemoval) == .always)
         // An operation that the original does not perform may trap
         #expect(try mode("func f(_ a: Int, _ b: Int) -> Int { a + b }\n", .arithmetic) == nil)
+        // A removed `~` before a literal of a type with its own `~` leaves a constant, and still nothing is compared
+        #expect(try mode("prefix func ~ (s: String) -> Int { s.count }\nfunc f() -> Int { ~\"abc\" }\n", .bitwise) == nil)
         // In an initializer, `self` may not be captured yet
         #expect(try mode("struct S { var a: Int; var b: Int; init(a: Int) { self.a = a; if a > 2 { b = 1 } else { b = 0 } } }\n", .boundary) == nil)
         // `try` and `await` cannot move into an argument of the comparing call
