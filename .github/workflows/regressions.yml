@@ -84,7 +84,7 @@ jobs:
         run: |
           git log -1 --format='checking %H %s'
           case "$BATCHES" in [1-9]|1[0-4]) ;; *) echo "refused input: batches must be 1 to 14, not $BATCHES"; exit 1 ;; esac
-          plan="$(python3 scripts/regression-batches.py plan --batches "$BATCHES" --only "$FIXTURE")"
+          plan="$(python3 scripts/regression-batches.py plan --batches="$BATCHES" --only="$FIXTURE")"
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
           echo "batches=$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["batches"]))' "$plan")" >> "$GITHUB_OUTPUT"
 

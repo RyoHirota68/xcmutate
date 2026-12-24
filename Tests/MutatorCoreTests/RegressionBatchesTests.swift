@@ -68,6 +68,10 @@ import Testing
 
             let unknown = try Self.plan(root, ["--only", "C"], minutes: [:], in: directory)
             #expect(unknown.status != 0 && unknown.output.contains("no such fixture"), "\(unknown.output)")
+            // The workflow passes the input as `--only=<value>`, so a value that starts with '-' is refused like any
+            // other unknown name, with the line by which release-readiness.py leaves the run out.
+            let dashed = try Self.plan(root, ["--only=-B"], minutes: [:], in: directory)
+            #expect(dashed.status != 0 && dashed.output.contains("refused input: --only -B: no such fixture"), "\(dashed.output)")
         }
     }
 
