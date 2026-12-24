@@ -166,12 +166,15 @@ def shard_arguments(plan, index):
 
 
 def claim_of(path):
-    """(pid, since) of a live claim of the part in `path`, or None when nobody runs it."""
+    """(pid, since) of a live claim of the part in `path`, or None when nobody runs it. A claim lives while its shell
+    (`pid`) or its worker (`worker_pid`, which logs the part's end after the shell) runs."""
     claim = read_json(os.path.join(path, "claim.json"))
-    if not isinstance(claim, dict) or not isinstance(claim.get("pid"), int):
+    if not isinstance(claim, dict):
         return None
-    info = (None, claim["pid"], claim.get("since"))
-    return None if heavy.stale(info) else (claim["pid"], claim.get("since"))
+    for key in ("pid", "worker_pid"):
+        if isinstance(claim.get(key), int) and not heavy.stale((None, claim[key], claim.get("since"))):
+            return claim[key], claim.get("since")
+    return None
 
 
 def in_use(path):
@@ -317,10 +320,13 @@ def plan_for(directory, parts, arguments):
             # Each session of a part would end cut short or sampled: a part would never be whole
             fail(f"the arguments take no {', '.join(cutting)}: every part runs all of its mutants")
         gates = [word.split("=")[0] for word in arguments
-                 if word.split("=")[0] in ("--fail-on-survived", "--fail-under", "--baseline-report")]
+                 if word.split("=")[0] in ("--fail-on-survived", "--fail-under", "--baseline-report", "--baseline",
+                                           "--profile", "--config")]
         if gates:
             # A part's run would end with a gate's exit status; the merged result is judged as a whole run is
-            fail(f"the arguments take no gate ({', '.join(gates)}): `merge` judges the merged result")
+            # A profile or a config file can set gates and limits as well
+            fail(f"the arguments take no gate ({', '.join(gates)}; a profile or --config can set one): `merge` judges"
+                 " the merged result")
         if not arguments:
             # self-mutation.sh takes its default files only when it gets no argument, and each part gets --shard
             fail("give the files or --since <tag> after --: self-mutation.sh's default files are not taken with --shard")
@@ -375,7 +381,10 @@ def tree_digest(directory):
     """SHA-256 of the checkout's uncommitted changes: the diff against HEAD and the untracked files that git does not
     ignore, with their contents. Each part copies the checkout as it is."""
     hasher = hashlib.sha256()
-    diff = subprocess.run(["git", "-C", REPO, "diff", "HEAD", "--binary"], capture_output=True)
+    diff = subprocess.run(["git", "-C", REPO, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--binary"],
+                          capture_output=True)
+    if diff.returncode != 0:
+        fail(f"git diff failed: {diff.stderr.decode(errors='replace').strip()}")
     hasher.update(diff.stdout)
     listed = subprocess.run(["git", "-C", REPO, "ls-files", "--others", "--exclude-standard", "-z"], capture_output=True)
     for name in sorted(filter(None, listed.stdout.decode(errors="replace").split("\0"))):
@@ -558,7 +567,8 @@ def run_part(plan, directory, index, mode, worker):
                                    env=environment, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         # The claim belongs to the shell from now on: it stays while the part runs, also when the worker ended
         with Lock(directory):
-            write_json(os.path.join(path, "claim.json"), dict(pid=process.pid, since=now(), worker=worker))
+            write_json(os.path.join(path, "claim.json"),
+                       dict(pid=process.pid, worker_pid=os.getpid(), since=now(), worker=worker))
         status = wait(process, group=True)
     try:
         with open(acquired) as file:
@@ -582,7 +592,8 @@ def work(directory, worker):
             claim_path = os.path.join(part_directory(directory, index), "claim.json")
             owner = read_json(claim_path)
             # Only this worker's claim (or its shell's): another worker may have claimed the part since the shell ended
-            if isinstance(owner, dict) and owner.get("pid") in (os.getpid(), shell):
+            if isinstance(owner, dict) and owner.get("pid") in (os.getpid(), shell) or \
+                    isinstance(owner, dict) and owner.get("worker_pid") == os.getpid():
                 os.remove(claim_path)
             after, why = part_state(plan, directory, index)
             if after == RUNNING:

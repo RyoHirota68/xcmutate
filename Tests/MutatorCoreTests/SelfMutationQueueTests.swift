@@ -387,7 +387,7 @@ import Testing
             let limited = try Self.run(["run", queue.path, "--parts", "2", "--", "Sources/A.swift", "--time-limit=30m"], Self.environment(directory))
             #expect(limited.status == 2 && limited.output.contains("no --time-limit"), "\(limited.output)")
             let gated = try Self.run(["run", queue.path, "--parts", "2", "--", "Sources/A.swift", "--fail-on-survived"], Self.environment(directory))
-            #expect(gated.status == 2 && gated.output.contains("no gate (--fail-on-survived)"), "\(gated.output)")
+            #expect(gated.status == 2 && gated.output.contains("no gate (--fail-on-survived;"), "\(gated.output)")
             // self-mutation.sh takes its default files only without arguments, and each part gets --shard
             let defaults = try Self.run(["run", queue.path, "--parts", "2"], Self.environment(directory))
             #expect(defaults.status == 2 && defaults.output.contains("give the files or --since"), "\(defaults.output)")
