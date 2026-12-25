@@ -774,7 +774,7 @@ struct ProjectOptions: ParsableArguments {
     @Option(help: "Scheme to build and test. `xcodebuild -list` shows the schemes. For a Swift package it is the name of its one product, or <name>-Package when the package declares no product or several.")
     var scheme: String?
 
-    @Option(help: "Where the tests run, as for xcodebuild -destination: 'platform=macOS', or a booted simulator as 'id=<UDID>'. Repeat it to run mutants on several destinations at the same time; the build and the baseline use the first.")
+    @Option(help: "Where the tests run, as for xcodebuild -destination: 'platform=macOS', or a simulator as 'id=<UDID>'. Without `=`, which some agents' permission checks hold for approval: macOS, or the simulator's UDID alone. Repeat it to run mutants on several destinations at the same time; the build and the baseline use the first.")
     var destination: [String] = []
 
     @Option(help: "Run only these tests (repeatable; passed as -only-testing:). Use it to leave out UI test targets.")
@@ -1009,7 +1009,8 @@ struct Run: ParsableCommand {
     var scheme: String? { projectOptions.scheme }
     /// With `--runner swiftpm` the tests run on this Mac: platform=macOS when no destination is given.
     var destination: [String] {
-        projectOptions.destination.isEmpty && projectOptions.runner == .swiftpm ? ["platform=macOS"] : projectOptions.destination
+        projectOptions.destination.isEmpty && projectOptions.runner == .swiftpm
+            ? ["platform=macOS"] : projectOptions.destination.map { SimulatorCheck.expandingShorthand($0) ?? $0 }
     }
     var runner: TestRunner { projectOptions.runner }
     var onlyTesting: [String] { projectOptions.onlyTesting }
@@ -1104,6 +1105,9 @@ struct Run: ParsableCommand {
     func validate() throws {
         if [project, workspace, package].compactMap({ $0 }).count != 1 {
             throw ValidationError("Say what to build with exactly one of --package, --project or --workspace. For a Swift package in the current directory: \(ToolInfo.name) run --package . --scheme <scheme> --destination 'platform=macOS'")
+        }
+        if let unknown = projectOptions.destination.first(where: { SimulatorCheck.expandingShorthand($0) == nil }) {
+            throw ValidationError(SimulatorCheck.unknownShorthand(unknown))
         }
         if runner == .swiftpm {
             guard package != nil else { throw ValidationError("--runner swiftpm needs --package <directory of the Swift package>.") }
@@ -1978,7 +1982,7 @@ struct InitCommand: ParsableCommand {
     var package: String?
     @Option(help: "Scheme (default: the only one, or with --yes the one named after the project; for a package, <name>-Package when there is one).")
     var scheme: String?
-    @Option(help: "Destination (default: macOS for a package, the booted iOS simulator for a project).")
+    @Option(help: "Destination (default: macOS for a package, the booted iOS simulator for a project). As with run: macOS or a simulator's UDID alone stand for platform=macOS and id=<UDID>.")
     var destination: String?
     @Option(help: "What builds and runs the tests, as with run: xcodebuild (the default on macOS), or swiftpm for a Swift package (the default on Linux, which has no xcodebuild). With swiftpm, init tries `run --runner swiftpm` and writes `runner: swiftpm`; on Linux it makes no trial of shared processes or --select-tests reach, which Linux does not have.")
     var runner: TestRunner?
@@ -2008,6 +2012,12 @@ struct InitCommand: ParsableCommand {
     var yes = false
     @Flag(help: "Replace the run options of an existing config file (its other keys are kept). With \(ConfigFile.jsonName) of an earlier version at the root: write its settings into \(MutatorConfig.defaultName) and remove it.")
     var force = false
+
+    func validate() throws {
+        if let destination, SimulatorCheck.expandingShorthand(destination) == nil {
+            throw ValidationError(SimulatorCheck.unknownShorthand(destination))
+        }
+    }
 
     func run() throws {
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -2045,7 +2055,7 @@ struct InitCommand: ParsableCommand {
         options.project = project
         options.package = package
         options.scheme = scheme
-        options.destination = destination
+        options.destination = destination.map { SimulatorCheck.expandingShorthand($0) ?? $0 }
         options.runner = runner
         options.dryRun = dryRun
         options.yes = yes

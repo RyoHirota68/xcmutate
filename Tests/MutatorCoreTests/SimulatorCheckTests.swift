@@ -17,6 +17,27 @@ struct SimulatorCheckTests {
     }}
     """.utf8)
 
+    @Test func aDestinationWithoutEqualsSignsIsExpanded() {
+        #expect(SimulatorCheck.expandingShorthand("macOS") == "platform=macOS")
+        #expect(SimulatorCheck.expandingShorthand("macos") == "platform=macOS")
+        #expect(SimulatorCheck.expandingShorthand("AAAAAAAA-0000-0000-0000-000000000002") == "id=AAAAAAAA-0000-0000-0000-000000000002")
+        #expect(SimulatorCheck.expandingShorthand("aaaaaaaa-0000-0000-0000-000000000002") == "id=aaaaaaaa-0000-0000-0000-000000000002")
+        // With `=` the destination is xcodebuild's own, and stays as it is
+        #expect(SimulatorCheck.expandingShorthand("platform=iOS Simulator,name=Phone A") == "platform=iOS Simulator,name=Phone A")
+        #expect(SimulatorCheck.expandingShorthand("id=macOS") == "id=macOS")
+        // Anything else without `=` is not guessed: not a simulator's name, not a platform other than macOS
+        for unknown in ["Phone A", "iOS", "macOS Simulator", "AAAAAAAA-0000-0000-0000-00000000000", "", "id"] {
+            #expect(SimulatorCheck.expandingShorthand(unknown) == nil, "\(unknown)")
+        }
+        let message = SimulatorCheck.unknownShorthand("Phone A")
+        #expect(message.hasPrefix("--destination Phone A: "))
+        #expect(message.contains("only macOS and a simulator's UDID"))
+        // The expanded forms mean what xcodebuild's own do
+        #expect(SimulatorCheck.platform(forDestination: SimulatorCheck.expandingShorthand("macOS")!) { nil }?.os == "macOS")
+        let udid = SimulatorCheck.expandingShorthand("AAAAAAAA-0000-0000-0000-000000000002")!
+        #expect(SimulatorCheck.device(forDestination: udid, simctlJSON: Self.json)?.name == "Phone B")
+    }
+
     @Test func findsTheDeviceById() {
         let device = SimulatorCheck.device(forDestination: "id=aaaaaaaa-0000-0000-0000-000000000001", simctlJSON: Self.json)
         #expect(device == SimulatorCheck.Device(udid: "AAAAAAAA-0000-0000-0000-000000000001", name: "Phone A", state: "Shutdown"))
