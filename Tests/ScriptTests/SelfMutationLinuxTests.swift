@@ -270,13 +270,15 @@ import Testing
             #expect(listed.status == 0 && listed.output.contains("2 mutants; only macOS: 2"), "\(listed.output)")
             #expect(listed.json?["keys"] as? [String] == ["L1", "X"])
             #expect(listed.json?["sameKeyAsMacOS"] as? [String] == ["X"])
+            #expect(listed.json?["selection"] as? [String] == ["--since", "abc"])
             #expect(listed.json?["head"] as? String == head && listed.json?["builtFrom"] as? String == head)
             let made = ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
             #expect(made == [#"["list", "--format", "json", "--destination", "platform=Linux", "--since", "abc", "--"]"#,
                              #"["list", "--format", "json", "--destination", "platform=macOS", "--since", "abc", "--"]"#])
             try? FileManager.default.removeItem(at: calls)
             try plan(["--runner=swiftpm", "Sources/A.swift"], head: head)
-            #expect(try list().json?["keys"] as? [String] == ["L1", "X"])
+            let files = try list()
+            #expect(files.json?["keys"] as? [String] == ["L1", "X"] && files.json?["selection"] as? [String] == ["Sources/A.swift"])
             #expect(((try? String(contentsOf: calls, encoding: .utf8)) ?? "").contains(#""--", "Sources/A.swift"]"#))
             // Another option of run could make other mutants than the list: not listed, and the parts go on
             try plan(["--runner", "swiftpm", "--since", "abc", "--operators", "boundary"], head: head)
@@ -312,7 +314,8 @@ import Testing
             let plan = directory.appendingPathComponent("linux-only-plan.json")
             let out = directory.appendingPathComponent("out")
             func run(_ keys: [String]) throws -> (status: Int32, output: String) {
-                try JSONSerialization.data(withJSONObject: ["keys": keys, "head": head, "tool": "/t/xcmutate", "builtFrom": head])
+                try JSONSerialization.data(withJSONObject: ["keys": keys, "head": head, "tool": "/t/xcmutate", "builtFrom": head,
+                                                            "selection": ["--since", "abc"]])
                     .write(to: plan)
                 return try #require(runProcess("/usr/bin/python3", [repository.appendingPathComponent("scripts/self-mutation-linux.py").path,
                                                                     "run-linux-only", plan.path, out.path],
@@ -324,7 +327,8 @@ import Testing
             let two = try run(["L1", "L2"])
             #expect(two.status == 3, "\(two.output)")
             let call = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: calls)) as? [Any])
-            #expect(call[0] as? [String] == ["--runner", "swiftpm", "--destination", "platform=Linux", "--only", "L1", "--only", "L2"])
+            #expect(call[0] as? [String] == ["--runner", "swiftpm", "--destination", "platform=Linux", "--since", "abc",
+                                             "--only", "L1", "--only", "L2"])
             #expect(call[1] as? String == "/t/xcmutate" && call[2] as? String == head)
             #expect((call[3] as? String).map { URL(fileURLWithPath: $0).lastPathComponent } == "out")
         }
@@ -339,12 +343,13 @@ import Testing
             let plan = directory.appendingPathComponent("linux-only-plan.json")
             func write(_ keys: [String], notListed: String? = nil) throws {
                 var body: [String: Any] = ["keys": keys, "head": head, "tool": "/t/xcmutate", "onlyMacOS": 4,
-                                           "sameKeyAsMacOS": keys.contains("L2") ? ["L2"] : []]
+                                           "sameKeyAsMacOS": keys.contains("L2") ? ["L2"] : [], "selection": ["--since", "abc"]]
                 if let notListed { body["notListed"] = notListed }
                 try JSONSerialization.data(withJSONObject: body).write(to: plan)
             }
             let verdicts = [("L1", "Killed"), ("L2", "Survived"), ("L3", "NotReached"), ("L4", "Crash")]
-            let arguments = ["--runner", "swiftpm", "--destination", "platform=Linux"] + verdicts.flatMap { ["--only", $0.0] }
+            let arguments = ["--runner", "swiftpm", "--destination", "platform=Linux", "--since", "abc"]
+                + verdicts.flatMap { ["--only", $0.0] }
             let linux: [String: Any] = ["generator": ["platform Linux"]]
             try write(verdicts.map(\.0))
             let out = try Self.result(directory, "linux-only", arguments: arguments, head: head, verdicts: verdicts, report: linux)
@@ -369,6 +374,9 @@ import Testing
                 ("failed", ["exitStatus": 1], linux, verdicts, "ended with exit 1"),
                 // Fewer tests than every test that the run keeps: Survived and NotReached would not stand
                 ("narrower", ["arguments": arguments + ["--only-testing", "MutatorCoreTests/Foo"]], linux, verdicts,
+                 "other arguments than run-linux-only gives"),
+                // Without the listing's selection the tool may make other mutants (its limits come after it)
+                ("whole files", ["arguments": arguments.filter { $0 != "--since" && $0 != "abc" }], linux, verdicts,
                  "other arguments than run-linux-only gives"),
             ]
             for (name, record, report, verdicts, expected) in cases {

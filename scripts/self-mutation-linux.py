@@ -43,7 +43,7 @@ a plan of scripts/self-mutation-queue.py and that plan's selection (files, or --
 mutants that `xcmutate list --destination 'platform=Linux'` makes where `--destination 'platform=macOS'` makes none
 (compared by place and replacement: two branches with the same text can have the same key), and writes them
 with the plan's commit into a JSON file. `run-linux-only` runs them with self-mutation.sh, --runner swiftpm
---destination 'platform=Linux' and --only, in <dir> (nothing when there is no key). `classify-linux-only` checks that
+--destination 'platform=Linux', the same selection and --only, in <dir> (nothing when there is no key). `classify-linux-only` checks that
 <dir> holds that run, whole, at the plan's commit and with exactly those keys, and decides Killed, Survived and
 NotReached there: no test on macOS can run code that macOS does not compile, so the tests on Linux are all the tests
 that can reach it, under the same selection of suites as a run on macOS. Crash, Timeout, CompileError and the rest are
@@ -419,7 +419,7 @@ def linux_only_keys(queue):
     if head != plan.get("head"):
         raise Refused(f"the checkout is at {head}, not at the plan's commit {plan.get('head')}")
     result = dict(version=VERSION, head=plan["head"], tool=plan["tool"], builtFrom=plan.get("builtFrom"),
-                  arguments=plan["arguments"], keys=[], sameKeyAsMacOS=[], onlyMacOS=None, notListed=None)
+                  arguments=plan["arguments"], selection=[], keys=[], sameKeyAsMacOS=[], onlyMacOS=None, notListed=None)
     try:
         files, since = selection_words(plan["arguments"])
         linux = listed(plan["tool"], "Linux", files, since)
@@ -436,7 +436,10 @@ def linux_only_keys(queue):
     linux_places = {position(mutant) for mutant in linux}
     only_linux = [mutant for mutant in linux if position(mutant) not in mac_places]
     mac_keys = {mutant["key"] for mutant in mac}
-    result.update(keys=sorted(mutant["key"] for mutant in only_linux),
+    # The run takes the same selection with --only: the limits that the tool applies after it (the switches of one
+    # expression) and the files that declare operators are then those of the listing
+    result.update(selection=(["--since", since] if since else []) + files,
+                  keys=sorted(mutant["key"] for mutant in only_linux),
                   sameKeyAsMacOS=sorted(mutant["key"] for mutant in only_linux if mutant["key"] in mac_keys),
                   onlyMacOS=sum(1 for mutant in mac if position(mutant) not in linux_places))
     return result
@@ -444,15 +447,17 @@ def linux_only_keys(queue):
 
 def read_linux_only_plan(path):
     plan = read_json(path)
-    if not isinstance(plan, dict) or not isinstance(plan.get("keys"), list) or not plan.get("head"):
+    if (not isinstance(plan, dict) or not isinstance(plan.get("keys"), list) or not plan.get("head")
+            or not isinstance(plan.get("selection", []), list)):
         raise Refused(f"no readable list of the keys of code that only Linux compiles in {path}")
     return plan
 
 
-def linux_only_arguments(keys):
-    """The arguments of self-mutation.sh for the keys of code that only Linux compiles."""
-    arguments = ["--runner", "swiftpm", "--destination", "platform=Linux"]
-    for key in keys:
+def linux_only_arguments(plan):
+    """The arguments of self-mutation.sh for the keys of code that only Linux compiles: the listing's selection, and
+    --only each key."""
+    arguments = ["--runner", "swiftpm", "--destination", "platform=Linux"] + list(plan.get("selection") or [])
+    for key in plan["keys"]:
         arguments += ["--only", key]
     return arguments
 
@@ -467,7 +472,7 @@ def run_linux_only(plan_path, directory):
     environment.pop("SELF_MUTATION_BUILT_FROM", None)
     if plan.get("builtFrom"):
         environment["SELF_MUTATION_BUILT_FROM"] = plan["builtFrom"]
-    return subprocess.run([os.path.join(HERE, "self-mutation.sh")] + linux_only_arguments(plan["keys"]), cwd=REPO,
+    return subprocess.run([os.path.join(HERE, "self-mutation.sh")] + linux_only_arguments(plan), cwd=REPO,
                           env=environment).returncode
 
 
@@ -484,7 +489,7 @@ def classify_linux_only(plan_path, directory):
     if record.get("head") != plan["head"]:
         raise Refused(f"the run in {directory} was made at {record.get('head')}, and the keys at {plan['head']}")
     # Survived and NotReached rest on every test that the run keeps: no other option than those of run-linux-only
-    if record.get("arguments") != linux_only_arguments(plan["keys"]):
+    if record.get("arguments") != linux_only_arguments(plan):
         raise Refused(f"the run in {directory} was given other arguments than run-linux-only gives:"
                       f" {' '.join(map(str, record.get('arguments') or []))[:300]}")
     results = verdicts(report)

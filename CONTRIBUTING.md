@@ -349,7 +349,7 @@ the whole tool) gets no mutant in those parts, nor in any run on macOS. The work
 makes where `--destination 'platform=macOS'` makes none (compared by place, since the keys of two branches with the
 same text can be equal) (`scripts/self-mutation-linux.py linux-only-keys`; a selection with
 an option other than files and `--since` is not listed, and the summary says so), and the job runs them with
-`--runner swiftpm --destination 'platform=Linux' --only <key>…` (`run-linux-only`). `classify-linux-only` takes the
+`--runner swiftpm --destination 'platform=Linux'`, the same files or `--since` and `--only <key>…` (`run-linux-only`). `classify-linux-only` takes the
 result only when it is whole, made at the plan's commit, with `#if` evaluated for Linux and with exactly the listed keys,
 and decides Killed, Survived and NotReached there: no test on macOS can run code that macOS does not compile, so the
 tests that run on Linux are all the tests that can reach it, with the suites that self-mutation leaves out on either
