@@ -234,6 +234,12 @@ import Testing
                     + [place(9).merging(["reason": "arid-call"]) { $1 }]]
     }
 
+    /// The SHA-256 of a file, in hexadecimal, as the scripts record it.
+    static func sha256(_ url: URL) throws -> String {
+        let done = try #require(runProcess("/usr/bin/python3", ["-c", "import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())", url.path]))
+        return done.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// The keys that `#if` evaluated for Linux makes and for macOS does not, listed with the plan's tool and selection;
     /// a selection with another option of `run` is not listed, and a checkout at another commit is refused.
     @Test func listsTheKeysOfCodeThatOnlyLinuxCompiles() throws {
@@ -253,9 +259,11 @@ import Testing
             ]
             var environment = ["FAKE_CALLS": calls.path,
                                "FAKE_LISTS": String(decoding: try JSONSerialization.data(withJSONObject: lists), as: UTF8.self)]
-            func plan(_ arguments: [String], head: String) throws {
+            func plan(_ arguments: [String], head: String, toolDigest: String? = nil) throws {
+                let digest = try toolDigest ?? Self.sha256(tool)
                 try JSONSerialization.data(withJSONObject: ["arguments": arguments, "tool": tool.path, "head": head,
-                                                            "builtFrom": head]).write(to: queue.appendingPathComponent("plan.json"))
+                                                            "builtFrom": head, "toolDigest": digest])
+                    .write(to: queue.appendingPathComponent("plan.json"))
             }
             func list() throws -> (status: Int32, output: String, json: [String: Any]?) {
                 let json = queue.appendingPathComponent("linux-only-plan.json")
@@ -291,6 +299,10 @@ import Testing
             let failed = try list()
             #expect(failed.status == 0 && failed.output.contains("not listed, xcmutate list for macOS ended with exit 1"),
                     "\(failed.output)")
+            // Another tool than the plan's build
+            try plan(["--runner", "swiftpm", "--since", "abc"], head: head, toolDigest: String(repeating: "f", count: 64))
+            let replaced = try list()
+            #expect(replaced.status == 2 && replaced.output.contains("not the tool that the plan built"), "\(replaced.output)")
             try plan(["--runner", "swiftpm", "--since", "abc"], head: String(repeating: "0", count: 40))
             let elsewhere = try list()
             #expect(elsewhere.status == 2 && elsewhere.output.contains("not at the plan's commit"), "\(elsewhere.output)")
@@ -313,14 +325,20 @@ import Testing
             """#, to: repository.appendingPathComponent("scripts/self-mutation.sh"))
             let plan = directory.appendingPathComponent("linux-only-plan.json")
             let out = directory.appendingPathComponent("out")
-            func run(_ keys: [String]) throws -> (status: Int32, output: String) {
-                try JSONSerialization.data(withJSONObject: ["keys": keys, "head": head, "tool": "/t/xcmutate", "builtFrom": head,
+            let tool = directory.appendingPathComponent("xcmutate")
+            try "the plan's build\n".write(to: tool, atomically: true, encoding: .utf8)
+            func run(_ keys: [String], toolDigest: String? = nil) throws -> (status: Int32, output: String) {
+                try JSONSerialization.data(withJSONObject: ["keys": keys, "head": head, "tool": tool.path, "builtFrom": head,
+                                                            "toolDigest": try toolDigest ?? Self.sha256(tool),
                                                             "selection": ["--since", "abc"]])
                     .write(to: plan)
                 return try #require(runProcess("/usr/bin/python3", [repository.appendingPathComponent("scripts/self-mutation-linux.py").path,
                                                                     "run-linux-only", plan.path, out.path],
                                                environment: ["FAKE_CALLS": calls.path, "SELF_MUTATION_BUILT_FROM": "stale"]))
             }
+            let replaced = try run(["L1"], toolDigest: String(repeating: "f", count: 64))
+            #expect(replaced.status == 2 && replaced.output.contains("not the tool that the plan built"), "\(replaced.output)")
+            #expect(!FileManager.default.fileExists(atPath: calls.path))
             let none = try run([])
             #expect(none.status == 0 && none.output.contains("nothing to run"), "\(none.output)")
             #expect(!FileManager.default.fileExists(atPath: calls.path))
@@ -329,7 +347,7 @@ import Testing
             let call = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: calls)) as? [Any])
             #expect(call[0] as? [String] == ["--runner", "swiftpm", "--destination", "platform=Linux", "--since", "abc",
                                              "--only", "L1", "--only", "L2"])
-            #expect(call[1] as? String == "/t/xcmutate" && call[2] as? String == head)
+            #expect(call[1] as? String == tool.path && call[2] as? String == head)
             #expect((call[3] as? String).map { URL(fileURLWithPath: $0).lastPathComponent } == "out")
         }
     }

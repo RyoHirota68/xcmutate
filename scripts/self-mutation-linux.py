@@ -55,6 +55,7 @@ start of the attempt until now and the runner time of its jobs (each from its st
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import subprocess
@@ -411,6 +412,21 @@ def listed(tool, platform, files, since):
     return mutants
 
 
+def digest(path):
+    """The SHA-256 of a file, as scripts/self-mutation-queue.py records the plan's tool (toolDigest)."""
+    hasher = hashlib.sha256()
+    with open(path, "rb") as file:
+        for block in iter(lambda: file.read(1 << 20), b""):
+            hasher.update(block)
+    return hasher.hexdigest()
+
+
+def check_tool(plan):
+    """Refused unless the tool is the one that the plan built (its toolDigest), as a part of the plan is."""
+    if not plan.get("toolDigest") or not os.path.exists(plan["tool"]) or digest(plan["tool"]) != plan["toolDigest"]:
+        raise Refused(f"{plan['tool']} is not the tool that the plan built (toolDigest)")
+
+
 def linux_only_keys(queue):
     plan = read_json(os.path.join(queue, "plan.json"))
     if not isinstance(plan, dict) or not isinstance(plan.get("arguments"), list) or not plan.get("tool"):
@@ -418,7 +434,9 @@ def linux_only_keys(queue):
     head = git("rev-parse", "HEAD").stdout.strip()
     if head != plan.get("head"):
         raise Refused(f"the checkout is at {head}, not at the plan's commit {plan.get('head')}")
-    result = dict(version=VERSION, head=plan["head"], tool=plan["tool"], builtFrom=plan.get("builtFrom"),
+    check_tool(plan)
+    result = dict(version=VERSION, head=plan["head"], tool=plan["tool"], toolDigest=plan["toolDigest"],
+                  builtFrom=plan.get("builtFrom"),
                   arguments=plan["arguments"], selection=[], keys=[], sameKeyAsMacOS=[], onlyMacOS=None, notListed=None)
     try:
         files, since = selection_words(plan["arguments"])
@@ -468,6 +486,8 @@ def run_linux_only(plan_path, directory):
     if not plan["keys"]:
         print("self-mutation-linux: no mutant in code that only Linux compiles; nothing to run")
         return 0
+    # The run records the tool as built from the plan's commit: it must be the plan's build
+    check_tool(plan)
     environment = dict(os.environ, SELF_MUTATION_OUT=os.path.abspath(directory), XCMUTATE_BIN=plan["tool"])
     environment.pop("SELF_MUTATION_BUILT_FROM", None)
     if plan.get("builtFrom"):
