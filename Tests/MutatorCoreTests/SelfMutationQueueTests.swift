@@ -21,7 +21,8 @@ import Testing
             return repository
         }
         try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
-        for name in ["self-mutation-queue.py", "heavy-slot.py", "self-mutation-record.py", "run-checks.py"] {
+        for name in ["self-mutation-queue.py", "heavy-slot.py", "self-mutation-record.py", "run-checks.py",
+                     "self-mutation-evidence.py"] {
             try FileManager.default.copyItem(at: repositoryRoot.appendingPathComponent("scripts/\(name)"),
                                              to: scripts.appendingPathComponent(name))
         }
@@ -203,6 +204,197 @@ import Testing
             #expect(merged.status == 0, "\(merged.output)")
             let keys = try Self.mergedKeys(queue)
             #expect(keys.count == Self.keys.count && Set(keys) == Self.keys)
+            // The parts that were cut short and continued make a merged result that its manifest validates
+            let valid = try Self.evidence(["validate", queue.appendingPathComponent("merged").path])
+            #expect(valid.status == 0, "\(valid.output)")
+        }
+    }
+
+    // --- the evidence of a merged result (scripts/self-mutation-evidence.py) -------------------------------------
+
+    static let evidenceScript = repositoryRoot.appendingPathComponent("scripts/self-mutation-evidence.py").path
+
+    static func evidence(_ arguments: [String]) throws -> (status: Int32, output: String) {
+        try #require(runProcess("/usr/bin/python3", [evidenceScript] + arguments))
+    }
+
+    static func json(_ url: URL) throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    }
+
+    static func write(_ object: Any, _ url: URL) throws {
+        try JSONSerialization.data(withJSONObject: object).write(to: url)
+    }
+
+    /// Writes the manifest of `queue` again from its files, as a merge would: a change made before it is then bound
+    /// by the digests, so that only the other checks can find it.
+    static func rewriteManifest(_ queue: URL) throws {
+        let code = """
+            import importlib.machinery, importlib.util, json, sys
+            loader = importlib.machinery.SourceFileLoader("evidence", sys.argv[1])
+            spec = importlib.util.spec_from_file_location("evidence", sys.argv[1], loader=loader)
+            m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+            json.dump(m.manifest_of(sys.argv[2], "2026-12-25T00:00:00Z"), open(sys.argv[2] + "/merged/manifest.json", "w"))
+            """
+        let result = try #require(runProcess("/usr/bin/python3", ["-c", code, evidenceScript, queue.path]))
+        try #require(result.status == 0, "\(result.output)")
+    }
+
+    /// A merged split of 3 parts in `directory`/queue, and a whole run of the same selection beside it
+    /// (`directory`/whole) whose results are those that the stand-in gives every key.
+    static func mergedAndWhole(_ directory: URL) throws -> (queue: URL, whole: URL, head: String) {
+        let queue = directory.appendingPathComponent("queue")
+        let environment = environment(directory, seconds: 0.1)
+        let ran = try run(["run", queue.path, "--parts", "3", "--workers", "2", "--", "Sources/A.swift"], environment)
+        try #require(ran.status == 0, "\(ran.output)")
+        let merged = try run(["merge", queue.path], environment)
+        try #require(merged.status == 0, "\(merged.output)")
+        let head = try #require(json(queue.appendingPathComponent("plan.json"))["head"] as? String)
+        let whole = directory.appendingPathComponent("whole")
+        try FileManager.default.createDirectory(at: whole, withIntermediateDirectories: true)
+        try write(["arguments": ["Sources/A.swift"], "head": head, "since": NSNull(), "sinceCommit": NSNull(),
+                   "builtFromHead": true, "exitStatus": 0], whole.appendingPathComponent("selection.json"))
+        // In another order than the merged report's: the order does not count
+        let results = keys.sorted().reversed().map { ["mutant": ["key": $0], "status": "Killed", "durationSeconds": 2] }
+        try write(["results": results, "commit": ["sha": head], "interrupted": false, "pendingKeys": [String]()],
+                  whole.appendingPathComponent("report.json"))
+        return (queue, whole, head)
+    }
+
+    /// A copy of the merged split, changed by `change`, and what `validate` says of it.
+    static func validated(_ directory: URL, _ name: String, _ arguments: [String] = [],
+                          _ change: (URL) throws -> Void) throws -> (status: Int32, output: String) {
+        let copy = directory.appendingPathComponent(name)
+        try FileManager.default.copyItem(at: directory.appendingPathComponent("queue"), to: copy)
+        try change(copy)
+        return try evidence(["validate", copy.appendingPathComponent("merged").path] + arguments)
+    }
+
+    /// A merged result agrees with a whole run of the same selection, key by key, whatever the order; a reference
+    /// that was altered on purpose is reported key by key, and results of another commit or selection are refused.
+    @Test func aMergedResultIsComparedWithAWholeRun() throws {
+        try withTemporaryDirectory { directory in
+            let (queue, whole, head) = try Self.mergedAndWhole(directory)
+            let merged = queue.appendingPathComponent("merged").path
+            let same = try Self.evidence(["compare", whole.path, merged])
+            #expect(same.status == 0 && same.output.contains("the results agree"), "\(same.output)")
+
+            // The mismatch report: one verdict changed, one key dropped and one given twice in the reference
+            var report = try Self.json(whole.appendingPathComponent("report.json"))
+            var results = try #require(report["results"] as? [[String: Any]])
+            results = results.filter { ($0["mutant"] as? [String: Any])?["key"] as? String != "K2" }.map { result in
+                var result = result
+                if (result["mutant"] as? [String: Any])?["key"] as? String == "K1" { result["status"] = "Survived" }
+                return result
+            }
+            results.append(["mutant": ["key": "K3"], "status": "Killed"])
+            report["results"] = results
+            try Self.write(report, whole.appendingPathComponent("report.json"))
+            let json = directory.appendingPathComponent("comparison.json")
+            let altered = try Self.evidence(["compare", whole.path, merged, "--json", json.path])
+            #expect(altered.status == 1, "\(altered.output)")
+            #expect(altered.output.contains("extra: K2") && altered.output.contains("changed: K1: Survived -> Killed")
+                    && altered.output.contains("repeated in the reference: K3")
+                    && altered.output.contains("the judgement differs"), "\(altered.output)")
+            let comparison = try Self.json(json)
+            #expect(comparison["equal"] as? Bool == false && comparison["extra"] as? [String] == ["K2"])
+            #expect((comparison["changed"] as? [[String: String]])?.first?["key"] == "K1")
+
+            // Another commit, another --since and another selection are refused, not compared
+            var selection = try Self.json(whole.appendingPathComponent("selection.json"))
+            selection["head"] = String(repeating: "f", count: 40)
+            try Self.write(selection, whole.appendingPathComponent("selection.json"))
+            let otherHead = try Self.evidence(["compare", whole.path, merged])
+            #expect(otherHead.status == 2 && otherHead.output.contains("different commits"), "\(otherHead.output)")
+            selection["head"] = head
+            selection["sinceCommit"] = String(repeating: "b", count: 40)
+            try Self.write(selection, whole.appendingPathComponent("selection.json"))
+            #expect(try Self.evidence(["compare", whole.path, merged]).status == 2)
+            selection["sinceCommit"] = NSNull()
+            selection["arguments"] = ["Sources/A.swift", "Sources/B.swift"]
+            try Self.write(selection, whole.appendingPathComponent("selection.json"))
+            let otherSelection = try Self.evidence(["compare", whole.path, merged])
+            #expect(otherSelection.status == 2 && otherSelection.output.contains("different selections"), "\(otherSelection.output)")
+        }
+    }
+
+    /// `validate` takes only the merge of every part of the plan, unchanged since the merge; none of the altered sets
+    /// passes.
+    @Test func onlyTheMergeOfEveryPartIsValid() throws {
+        try withTemporaryDirectory { directory in
+            let (queue, _, head) = try Self.mergedAndWhole(directory)
+            let manifest = try Self.json(queue.appendingPathComponent("merged/manifest.json"))
+            #expect(manifest["version"] as? Int == 1)
+            #expect((manifest["parts"] as? [[String: Any]])?.compactMap { $0["index"] as? Int } == [1, 2, 3])
+            #expect(try Self.evidence(["validate", queue.appendingPathComponent("merged").path]).status == 0)
+
+            func refused(_ name: String, _ expected: String, _ arguments: [String] = [], _ change: (URL) throws -> Void) throws {
+                let result = try Self.validated(directory, name, arguments, change)
+                #expect(result.status == 1 && result.output.contains(expected), "\(name): \(result.output)")
+            }
+            // A merge older than the manifest
+            try refused("old", "no manifest.json") { try FileManager.default.removeItem(at: $0.appendingPathComponent("merged/manifest.json")) }
+            try refused("version", "of version 0") { copy in
+                var manifest = try Self.json(copy.appendingPathComponent("merged/manifest.json"))
+                manifest["version"] = 0
+                try Self.write(manifest, copy.appendingPathComponent("merged/manifest.json"))
+            }
+            // A part missing from the manifest, or named twice
+            for (name, indices) in [("missing", [1, 3]), ("repeated", [1, 1, 3])] {
+                try refused(name, "not each of 1 … 3 once") { copy in
+                    var manifest = try Self.json(copy.appendingPathComponent("merged/manifest.json"))
+                    let parts = try #require(manifest["parts"] as? [[String: Any]])
+                    manifest["parts"] = indices.map { parts[$0 - 1] }
+                    try Self.write(manifest, copy.appendingPathComponent("merged/manifest.json"))
+                }
+            }
+            // Files changed after the merge: a part's report, the merged report, the plan
+            try refused("part-changed", "part 2: report.json changed after the merge") { copy in
+                var report = try Self.json(copy.appendingPathComponent("part-2/report.json"))
+                report["interrupted"] = false
+                report["note"] = "edited"
+                try Self.write(report, copy.appendingPathComponent("part-2/report.json"))
+            }
+            try refused("merged-changed", "merged/report.json changed after the merge") { copy in
+                var report = try Self.json(copy.appendingPathComponent("merged/report.json"))
+                report["note"] = "edited"
+                try Self.write(report, copy.appendingPathComponent("merged/report.json"))
+            }
+            try refused("plan-changed", "not the plan that was merged") { copy in
+                var plan = try Self.json(copy.appendingPathComponent("plan.json"))
+                plan["arguments"] = ["Sources/B.swift"]
+                try Self.write(plan, copy.appendingPathComponent("plan.json"))
+            }
+            // Bound again by a manifest written after the change: a verdict that is not a part's
+            try refused("verdict", "not the union of the parts' results") { copy in
+                var report = try Self.json(copy.appendingPathComponent("merged/report.json"))
+                var results = try #require(report["results"] as? [[String: Any]])
+                results[0]["status"] = "Survived"
+                report["results"] = results
+                try Self.write(report, copy.appendingPathComponent("merged/report.json"))
+                try Self.rewriteManifest(copy)
+            }
+            // A part cut short, with keys not run
+            try refused("pending", "not a whole run of its share") { copy in
+                var report = try Self.json(copy.appendingPathComponent("part-1/report.json"))
+                var results = try #require(report["results"] as? [[String: Any]])
+                let last = try #require((results.removeLast()["mutant"] as? [String: Any])?["key"] as? String)
+                report["results"] = results
+                report["pendingKeys"] = [last]
+                report["interrupted"] = true
+                try Self.write(report, copy.appendingPathComponent("part-1/report.json"))
+                try Self.rewriteManifest(copy)
+            }
+            // A part of another split
+            try refused("other-split", "its report is shard 2 of 4") { copy in
+                var report = try Self.json(copy.appendingPathComponent("part-2/report.json"))
+                report["shard"] = ["index": 2, "count": 4, "candidates": 30]
+                try Self.write(report, copy.appendingPathComponent("part-2/report.json"))
+                try Self.rewriteManifest(copy)
+            }
+            // As the release takes it: another candidate, and a tool not built from the candidate (XCMUTATE_BIN)
+            try refused("other-candidate", "not at the candidate", ["--candidate", String(repeating: "c", count: 40)]) { _ in }
+            try refused("other-tool", "not built from the candidate", ["--candidate", head]) { _ in }
         }
     }
 

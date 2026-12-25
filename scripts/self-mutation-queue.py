@@ -44,9 +44,11 @@ The arguments after `--` are those of scripts/self-mutation.sh (files, --since <
   while the last parts ran.
 - `merge` refuses (exit 2) unless every part 1 … n is done, at the plan's HEAD, with the plan's arguments and the
   same --since commit; `xcmutate merge` then refuses a shard that is missing, given twice or of another split. It
-  writes <dir>/merged (report.json, report.md, gaps.json, selection.json) and prints the judgement of
+  writes <dir>/merged (report.json, report.md, gaps.json, selection.json, manifest.json) and prints the judgement of
   `scripts/run-checks.py --judge-self-mutation <dir>/merged`, with its exit status. selection.json there records the
-  plan's arguments without --shard and `mergedParts`; scripts/release-readiness.py does not count a merged result yet.
+  plan's arguments without --shard and `mergedParts`; manifest.json binds the plan, each part's selection.json and
+  report.json and the merged files by their SHA-256 (scripts/self-mutation-evidence.py describes it and validates a
+  merged result with it). scripts/release-readiness.py validates a merged result, and does not count one yet (#362).
 
 Environment: XCMUTATE_HEAVY_* as scripts/heavy-slot.py reads them. For tests: SELF_MUTATION_QUEUE_COMMAND replaces
 scripts/self-mutation.sh, SELF_MUTATION_QUEUE_INTERVAL the seconds between looks at the slots (default 60).
@@ -73,6 +75,12 @@ _spec = importlib.util.spec_from_file_location("heavy_slot", SLOTS,
                                                loader=importlib.machinery.SourceFileLoader("heavy_slot", SLOTS))
 heavy = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(heavy)
+EVIDENCE = os.path.join(HERE, "self-mutation-evidence.py")
+_spec = importlib.util.spec_from_file_location("self_mutation_evidence", EVIDENCE,
+                                               loader=importlib.machinery.SourceFileLoader("self_mutation_evidence",
+                                                                                           EVIDENCE))
+evidence = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(evidence)
 
 PENDING, RUNNING, INTERRUPTED, FAILED, DONE = "pending", "running", "interrupted", "failed", "done"
 # A part that ends cut short this many times while its worker was not asked to stop is failed, not taken again
@@ -746,6 +754,8 @@ def command_merge(options):
         startedAt=min(record.get("startedAt") or "" for record in records),
         resumedAt=[], finishedAt=max(record.get("finishedAt") or "" for record in records),
         exitStatus=next((status for status in statuses if status != 0), 0), mergedParts=plan["parts"]))
+    # What was merged, bound by SHA-256: scripts/release-readiness.py validates the merged result with it
+    write_json(os.path.join(merged, evidence.MANIFEST), evidence.manifest_of(directory, stamp()))
     judged = subprocess.run([sys.executable, os.path.join(HERE, "run-checks.py"), "--judge-self-mutation", merged],
                             cwd=REPO)
     return judged.returncode

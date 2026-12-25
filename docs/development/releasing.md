@@ -128,8 +128,11 @@ calls.
    ([CONTRIBUTING.md](../../CONTRIBUTING.md#what-to-run-for-which-change) has the command). Instead of a split by
    file, `scripts/self-mutation-queue.py run <dir> --parts <n> -- --since v<previous version>` splits the mutants
    into n shards that workers take as background slots become free, and `scripts/self-mutation-queue.py merge <dir>`
-   judges the merged result; [#305](https://github.com/RyoHirota68/xcmutate/issues/305) has the measurements, and
-   `scripts/release-readiness.py` does not count a merged result yet. If one fails, stop the release: the check's
+   judges the merged result; [#305](https://github.com/RyoHirota68/xcmutate/issues/305) has the measurements.
+   `scripts/release-readiness.py --self-mutation-dir <dir>/merged` validates a merged result with the manifest that
+   `merge` writes and fails one with a Survived, but does not count a passing one until a merged run of a release
+   diff has agreed with a whole run (`scripts/self-mutation-evidence.py compare`,
+   [#362](https://github.com/RyoHirota68/xcmutate/issues/362)): run the release's self-mutation as one run. If one fails, stop the release: the check's
    log and the reports in the run's artifact say what differed, and `git log --oneline v<previous version>..<the
    commit>` lists the pull requests to look among (those that changed the files the check is about first). Merge the
    fix and run this step again, with the regressions.
