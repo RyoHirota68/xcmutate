@@ -124,7 +124,7 @@ import Testing
         try withTemporaryDirectory { directory in
             let (repository, head) = try Self.repository(directory)
             let mac = try Self.result(directory, "mac", arguments: ["--since", "base"], head: head,
-                                      verdicts: [("K1", "Killed"), ("K2", "Killed"), ("K3", "NotReached"), ("K8", "Killed")])
+                                      verdicts: [("K1", "Killed"), ("K2", "Killed"), ("K3", "NotReached"), ("K9", "Killed")])
             let linux = try Self.result(directory, "linux", arguments: Self.linuxArguments + ["--shard", "1/1"], head: head,
                                         verdicts: [("K1", "Killed"), ("K2", "Survived"), ("K3", "NotReached"), ("K9", "Killed")])
             let times = directory.appendingPathComponent("times.json")
@@ -135,22 +135,30 @@ import Testing
                                                    "--json", json.path])
             #expect(agreed.status == 0, "\(agreed.output)")
             #expect(agreed.output.contains("1  Killed / Survived"), "\(agreed.output)")
-            #expect(agreed.output.contains("decided on Linux: 2; of the 1 that macOS made too, 0 with another verdict"),
+            #expect(agreed.output.contains("decided on Linux: 2; of the 2 that macOS made too, 0 with another verdict"),
                     "\(agreed.output)")
             #expect(agreed.output.contains("left to macOS: 2 (the same verdict on both for 1 of them)"), "\(agreed.output)")
-            #expect(agreed.output.contains("only on macOS: 1 key(s)\n  K8"), "\(agreed.output)")
-            #expect(agreed.output.contains("only on Linux: 1 key(s)\n  K9"), "\(agreed.output)")
+            #expect(agreed.output.contains("only on macOS: 0 key(s)"), "\(agreed.output)")
+            // Keys that only one run made: no agreement is claimed on another set of keys
+            let other = try Self.result(directory, "mac-other", arguments: ["--since", "base"], head: head,
+                                        verdicts: [("K1", "Killed"), ("K2", "Killed"), ("K3", "NotReached"), ("K8", "Killed")])
+            let otherKeys = try Self.run(repository, ["compare", other.path, linux.path])
+            #expect(otherKeys.status == 1, "\(otherKeys.output)")
+            #expect(otherKeys.output.contains("only on macOS: 1 key(s)\n  K8"), "\(otherKeys.output)")
+            #expect(otherKeys.output.contains("only on Linux: 1 key(s)\n  K9"), "\(otherKeys.output)")
+            #expect(otherKeys.output.contains("made different keys"), "\(otherKeys.output)")
             #expect(agreed.output.contains("macOS wall 90.0 min, tool 90.0 min"), "\(agreed.output)")
             #expect(agreed.output.contains("Linux wall 30.0 min, runner 150.0 min"), "\(agreed.output)")
             // A record that does not say how the tool was built is compared, and the output says so
             #expect(agreed.output.contains("does not say that the tool was built from its commit"), "\(agreed.output)")
             let built = try Self.result(directory, "mac-built", arguments: ["--since", "base"], head: head,
-                                        verdicts: [("K1", "Killed")], record: ["builtFromHead": true])
+                                        verdicts: [("K1", "Killed"), ("K2", "Killed"), ("K3", "NotReached"), ("K9", "Killed")],
+                                        record: ["builtFromHead": true])
             let known = try Self.run(repository, ["compare", built.path, linux.path])
             #expect(known.status == 0 && !known.output.contains("does not say"), "\(known.output)")
 
             let differs = try Self.result(directory, "mac-differs", arguments: ["--since", "base"], head: head,
-                                          verdicts: [("K1", "Survived"), ("K2", "Killed"), ("K3", "NotReached")])
+                                          verdicts: [("K1", "Survived"), ("K2", "Killed"), ("K3", "NotReached"), ("K9", "Killed")])
             let differed = try Self.run(repository, ["compare", differs.path, linux.path])
             #expect(differed.status == 1, "\(differed.output)")
             #expect(differed.output.contains("differs: K1: macOS Survived, Linux Killed"), "\(differed.output)")

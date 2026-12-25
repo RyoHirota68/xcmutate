@@ -277,7 +277,10 @@ def compare(mac_directory, linux_directory, linux_times=None):
                             toolSeconds=mac_durations.get("totalSeconds"),
                             parts=mac_record.get("mergedParts") or 1),
                  linux=read_json(linux_times) if linux_times else None)
-    return dict(version=VERSION, equal=not differ, macOS=os.path.abspath(mac_directory),
+    # The two runs make the same keys (the premise of classify's keys left to macOS): agreement claimed on another set
+    # of keys, or on none, would be a verdict without its evidence
+    same_keys = set(mac) == set(on_linux)
+    return dict(version=VERSION, equal=not differ and same_keys, sameKeys=same_keys, macOS=os.path.abspath(mac_directory),
                 # True: the record of the run on macOS says that the tool was built from its commit; None: it does not
                 # say (a record older than the field), which nothing here can check
                 macOSBuiltFromHead=mac_record.get("builtFromHead"),
@@ -313,6 +316,8 @@ def print_comparison(result):
         print(f"{'only on macOS' if label == 'onlyMacOS' else 'only on Linux'}: {len(keys)} key(s)")
         for key in keys[:10]:
             print(f"  {key}")
+    if not result["sameKeys"]:
+        print("the runs made different keys: their decisions are not shown to agree")
     times = result["times"]
     print(f"times: macOS wall {minutes(times['macOS']['wallSeconds'])}, tool {minutes(times['macOS']['toolSeconds'])}"
           f" ({times['macOS']['parts']} part(s))")

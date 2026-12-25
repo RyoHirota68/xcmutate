@@ -771,9 +771,17 @@ def command_part(options):
     if state == DONE:
         print(f"self-mutation-queue: part {index} is done already ({why})")
         return 0
-    if state in (RUNNING, FAILED):
+    if state == RUNNING:
         fail(f"part {index} is {state} ({why})")
     path = part_directory(options.directory, index)
+    if state == FAILED:
+        # Asked for by name, as --retry-failed asks a worker: started again from the beginning, without what the failed
+        # run left (its exit status, its report and its journal)
+        print(f"self-mutation-queue: part {index} failed ({why}); starting it again")
+        for name in ("selection.json", "report.json", "report.md", "gaps.json"):
+            if os.path.exists(os.path.join(path, name)):
+                os.remove(os.path.join(path, name))
+        shutil.rmtree(os.path.join(path, "work", "journal"), ignore_errors=True)
     os.makedirs(path, exist_ok=True)
     # As a worker decides: --resume only for a run cut short that it can continue (a whole report without an exit
     # status is started again, which --resume would refuse)

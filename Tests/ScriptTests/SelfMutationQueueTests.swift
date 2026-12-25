@@ -635,6 +635,15 @@ import Testing
             #expect(restarted.status == 0, "\(restarted.output)")
             #expect(try Self.json(second.appendingPathComponent("selection.json"))["arguments"] as? [String]
                     == ["--runner", "swiftpm", "Sources/A.swift", "--shard", "2/3"])
+            // A failed part (exit 7: mutants that could not be run) asked for again starts from the beginning, as a
+            // rerun of a CI job asks for it
+            let third = queue.appendingPathComponent("part-3/selection.json")
+            var failed = try Self.json(third)
+            failed["exitStatus"] = 7
+            try JSONSerialization.data(withJSONObject: failed).write(to: third)
+            let retried = try Self.run(["part", queue.path, "3"], environment)
+            #expect(retried.status == 0 && retried.output.contains("part 3 failed"), "\(retried.output)")
+            #expect(try Self.json(third)["exitStatus"] as? Int == 0)
             let again = try Self.run(["part", queue.path, "2"], environment)
             #expect(again.status == 0 && again.output.contains("part 2 is done already"), "\(again.output)")
             let outside = try Self.run(["part", queue.path, "4"], environment)
