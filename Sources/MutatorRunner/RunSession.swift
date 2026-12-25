@@ -272,7 +272,6 @@ public final class RunSession {
     public func run() throws -> RunReport {
         defer { journal.close() }
         let totalStart = Date()
-        let formatter = ISO8601DateFormatter()
         var durations = RunDurations()
         var warnings: [RunWarning] = config.initialWarnings
         let fm = FileManager.default
@@ -439,8 +438,10 @@ public final class RunSession {
         var infection: InfectionRecord?
         // The test during which that run first saw a different value, for the survivors where its trace shows it
         var infectedBy: [Int: String] = [:]
-        func makeReport(baseline: RunReport.Baseline?) -> RunReport {
-            durations.totalSeconds = Date().timeIntervalSince(totalStart)
+        /// The last report, made once on each way out of the run that returns one. Before it is built, what the
+        /// infection run observed is written into the survivors' results (after acceptance, which may make a
+        /// survivor Accepted), and the warning about NotActivated is added from the selected results.
+        func finalize(baseline: RunReport.Baseline?) -> RunReport {
             if config.recordInfection, baseline != nil {
                 for (id, result) in results where result.status == .survived {
                     let known = Self.infection(of: result.mutant, observed: observing, record: infection)
@@ -448,38 +449,25 @@ public final class RunSession {
                     results[id]?.infectedBy = Self.infectedBy(of: result.mutant, infection: known, witnesses: infectedBy)
                 }
             }
-            var report = RunReport(
-                inlinableBodies: true,
+            let selectedResults = selected.compactMap { results[$0.id] }
+            if let warning = FinalReport.notActivatedWarning(selectedResults) { warnings.append(warning) }
+            return FinalReport(
                 scope: config.retryingGaps ? "retry" : config.onlyKeys.isEmpty ? (config.changedLines == nil ? (config.filesWereGiven ? "files" : "all") : "diff") : "only",
-                root: config.root.path, files: config.files, skippedFiles: skipped, baseline: baseline,
-                durations: durations,
-                results: selected.compactMap { results[$0.id] },
+                root: config.root.path, files: config.files, skippedFiles: skipped, baseline: baseline, durations: durations,
+                results: selectedResults,
                 // With --only, only the specified mutants are targeted, so the list of exclusions is not included
                 ignored: config.onlyKeys.isEmpty ? ignored : [], warnings: warnings,
-                testSelection: testSelection, acceptance: acceptance, generator: config.generatorOptions.settingsDescription)
-            report.startedAt = formatter.string(from: totalStart)
-            report.finishedAt = formatter.string(from: Date())
-            report.commit = commit
-            report.interrupted = interrupted
-            report.timeLimitReached = interrupted && InterruptState.timeLimitReached ? true : nil
-            report.gateDecidedEarly = interrupted && InterruptState.gateDecision != nil ? true : nil
-            report.gateDecision = interrupted ? InterruptState.gateDecision : nil
-            report.sampling = sampling
-            report.shard = shardInfo
-            report.pendingKeys = pending
-            report.resumedCount = resumedCount
-            report.reuse = reuseSummary
-            report.settings = config.settings
-            report.reproduction = config.reproduction
-            report.excluded = config.excluded
-            report.macroTargetFiles = macroTargetFiles.isEmpty ? nil : macroTargetFiles
-            report.filesGiven = config.filesWereGiven
-            return report
+                testSelection: testSelection, acceptance: acceptance, generator: config.generatorOptions.settingsDescription,
+                started: totalStart, finished: Date(), commit: commit, interrupted: interrupted,
+                timeLimitReached: InterruptState.timeLimitReached, gateDecision: InterruptState.gateDecision,
+                sampling: sampling, shard: shardInfo, pendingKeys: pending, resumedCount: resumedCount, reuse: reuseSummary,
+                settings: config.settings, reproduction: config.reproduction, excluded: config.excluded,
+                macroTargetFiles: macroTargetFiles, filesGiven: config.filesWereGiven).build()
         }
 
         if selected.isEmpty {
             progress("no mutants to run")
-            return makeReport(baseline: nil)
+            return finalize(baseline: nil)
         }
 
         // Record (journal): start anew, or continue from the previous run with --resume
@@ -1445,12 +1433,7 @@ public final class RunSession {
             acceptance = RunReport.Acceptance(killed: killed.sorted(), stale: stale)
         }
 
-        let report = makeReport(baseline: baseline)
-        let notActivated = report.results.filter { $0.status == .notActivated }.count
-        if notActivated > 0 {
-            warnings.append(RunWarning(kind: "notActivated", message: "\(notActivated) mutants passed without an activation record; they are not counted as survived"))
-        }
-        return makeReport(baseline: baseline)
+        return finalize(baseline: baseline)
     }
 
     /// The configuration of this run and the list of mutants that go into the record fingerprint.
