@@ -31,25 +31,30 @@ import Testing
 
     @Test(arguments: [
         (["docs/usage.md"], ""),
-        // Files that can change neither a verdict nor what a run does: unit tests only (and CI)
-        (["Sources/MutatorRunner/Reporters.swift"], ""),
+        // Files that can change neither a verdict nor what a run does: self-mutation of their lines, and unit tests (CI)
+        (["Sources/MutatorRunner/Reporters.swift"], "self-mutation"),
         (["Tests/MutatorCoreTests/OperatorTests.swift"], ""),
         (["scripts/run-checks.py"], "self-mutation"),
         (["CHANGELOG.md", ".github/workflows/ci.yml"], ""),
-        (["Sources/MutatorRunner/Reuse.swift"], "reuse"),
-        (["Sources/MutatorRunner/ProjectSetup.swift"], "init init-fixture"),
+        (["Sources/MutatorRunner/Reuse.swift"], "self-mutation reuse"),
+        (["Sources/MutatorRunner/ProjectSetup.swift"], "self-mutation init init-fixture"),
         (["Fixtures/SampleApp/SampleApp/Cases.swift"], "fixture"),
-        (["Sources/MutatorRunner/RunSession.swift"], "fixture"),
-        (["Sources/MutatorRunner/Progress.swift"], "fixture"),
+        (["Sources/MutatorRunner/RunSession.swift"], "fixture self-mutation"),
+        (["Sources/MutatorRunner/Progress.swift"], "fixture self-mutation"),
         (["scripts/compare-reports.py"], "fixture-units fixture-units-shared compare-reports reuse"),
         (["scripts/temp-simulator.sh"], "fixture"),
-        (["Sources/xcmutate/XCMutate.swift"], "fixture"),
+        (["Sources/xcmutate/XCMutate.swift"], "fixture self-mutation"),
         (["Package.resolved"], "fixture release"),
-        // The checks that take hours run before the release, not for a pull request
-        (["Sources/MutatorCore/StableKey.swift"], "fixture"),
-        (["Sources/MutatorRunner/Judgement.swift"], "fixture"),
-        (["Sources/MutatorCore/Instrumenter.swift"], "fixture"),
-        (["Sources/MutatorRunner/SharedProcess.swift"], "fixture fixture-units fixture-units-shared compare-reports"),
+        // The checks that take hours run before the release, not for a pull request; self-mutation of the changed lines
+        // runs for the pull request
+        (["Sources/MutatorCore/StableKey.swift"], "fixture self-mutation"),
+        (["Sources/MutatorRunner/Judgement.swift"], "fixture self-mutation"),
+        (["Sources/MutatorCore/Instrumenter.swift"], "fixture self-mutation"),
+        (["Sources/MutatorRunner/SharedProcess.swift"], "fixture fixture-units fixture-units-shared self-mutation compare-reports"),
+        (["Sources/MutatorCore/Resources/notes.txt"], ""),
+        // Generated texts and the version: literals without a mutant
+        (["Sources/MutatorRunner/ToolInfo.swift", "Sources/MutatorRunner/AgentGuideText.swift",
+          "Sources/MutatorRunner/AgentSkillText.swift"], ""),
         // ... unless their own script or fixture changed
         (["scripts/verify-generated-programs.sh"], "generated-programs"),
         (["scripts/fuzz/corpus_check.py"], "public-corpus"),
@@ -79,10 +84,14 @@ import Testing
         let parts = result.output.components(separatedBy: "The release runs these on its commit")
         try #require(parts.count == 2, "\(result.output)")
         let release = parts[1].components(separatedBy: "\n\n")[0]
-        for name in ["self-mutation", "muter", "muter-shared", "fixture-one-process", "generated-programs", "public-corpus"] {
+        for name in ["muter", "muter-shared", "fixture-one-process", "generated-programs", "public-corpus"] {
             #expect(release.contains("  \(name) "), "\(name): \(result.output)")
             #expect(!parts[0].contains("  \(name) "), "\(name): \(result.output)")
         }
+        // Self-mutation runs on the lines of the pull request; the release still runs it on its whole diff
+        #expect(!release.contains("  self-mutation "), "\(result.output)")
+        #expect(parts[0].contains("  self-mutation          scripts/self-mutation.sh, as scripts/run-checks.py self-mutation"),
+                "\(result.output)")
         let names = try Self.run(["--release-names"])
         #expect(names.output.trimmingCharacters(in: .whitespacesAndNewlines)
                 == "fixture fixture-one-process generated-programs public-corpus self-mutation muter muter-shared compare-reports")
@@ -285,7 +294,7 @@ import Testing
                              added: [#"        if timeLimit != nil { progress("stopped at the time limit") }"#])
             + "@@ -20 +20 @@\n-        let n = 1\n+        let n = 2\n"
         let result = try Self.runOnDiff(diff, names: true)
-        #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == "time-limit", "\(result.output)")
+        #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == "self-mutation time-limit", "\(result.output)")
     }
 
     /// A blank line added to a file that writes code is code, and a rename without a change of content is read.
@@ -304,22 +313,22 @@ import Testing
         let result = try Self.runOnDiff(Self.diff("Sources/MutatorRunner/ShardMerge.swift",
                                                   removed: ["        guard merged.gatePassed else { return }"],
                                                   added: ["        guard !merged.gatePassed else { return }"]), names: true)
-        #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == "fixture", "\(result.output)")
+        #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == "fixture self-mutation", "\(result.output)")
     }
 
-    /// A file under Sources/ that no narrower row names gets unit tests and the note; a word in the code of its
-    /// changed lines still adds the short check of its row, and the same word in a message does not.
+    /// A file under Sources/ that no narrower row names gets unit tests, self-mutation of its lines and the note; a word
+    /// in the code of its changed lines still adds the short check of its row, and the same word in a message does not.
     @Test func anUnlistedFileGetsTheUnitTestsAndItsShortChecks() throws {
         let path = "Sources/MutatorRunner/CodeQualityReport.swift"
         let plain = try Self.runOnDiff(Self.diff(path, removed: [], added: ["        if lines.isEmpty { return nil }"]))
         #expect(plain.output.contains("swift-test"), "\(plain.output)")
-        #expect(!plain.output.contains("Run these:"), "\(plain.output)")
+        #expect(plain.output.components(separatedBy: "Run these:").last?.contains("  self-mutation ") == true, "\(plain.output)")
         #expect(plain.output.contains("Only the general row of the table matched these files"), "\(plain.output)")
         let word = try Self.runOnDiff(Self.diff(path, removed: [], added: ["        if config.runner == .swiftpm { return nil }"]),
                                       names: true)
-        #expect(word.output.trimmingCharacters(in: .whitespacesAndNewlines) == "swiftpm-runner", "\(word.output)")
+        #expect(word.output.trimmingCharacters(in: .whitespacesAndNewlines) == "self-mutation swiftpm-runner", "\(word.output)")
         let message = try Self.runOnDiff(Self.diff(path, removed: [], added: [#"        progress("not with --runner swiftpm")"#]),
                                          names: true)
-        #expect(message.output.trimmingCharacters(in: .whitespacesAndNewlines) == "", "\(message.output)")
+        #expect(message.output.trimmingCharacters(in: .whitespacesAndNewlines) == "self-mutation", "\(message.output)")
     }
 }

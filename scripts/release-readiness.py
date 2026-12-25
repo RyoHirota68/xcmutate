@@ -248,10 +248,13 @@ def read_facts(source, base, candidate):
 
 
 def sources_changed(source, base_commit, candidate):
-    """Whether a Swift file of Sources/ changed between the base and the candidate (True when git cannot tell)."""
+    """Whether code of a Swift file of Sources/ changed between the base and the candidate, as run-checks.py reads it
+    (not comments and shown text alone, nor the generated texts); True when git cannot tell."""
     def compute():
         names = git("diff", "--name-only", base_commit, candidate, "--", "Sources/*.swift") if base_commit else None
-        return names is None or bool(names.strip())
+        if names is None:
+            return True
+        return bool(names.strip()) and load("run-checks").swift_sources_changed(base_commit, candidate)
     return source.fact(f"sources changed {base_commit} {candidate}", compute)
 
 
@@ -857,6 +860,15 @@ def self_mutation_dir_items(directories, facts, candidate, base, source):
         elif not record.get("since") or record.get("sinceCommit") != facts["baseCommit"]:
             items.append(item("self-mutation", "stale", f"compared with {record.get('since') or 'nothing (no --since)'},"
                               f" not with {base}", **common))
+        elif (whole and check_base and not record.get("note") and not record.get("mergedParts")
+              and isinstance(report.get("commit"), dict) and report["commit"].get("sha") == candidate
+              and record.get("exitStatus") == 0 and not report.get("results") and not report.get("pendingKeys")
+              and not report.get("skippedFiles") and sources_changed(source, facts["baseCommit"], candidate)):
+            # The check's run: Swift code of Sources/ changed and none of its lines has a mutant, which
+            # scripts/run-checks.py takes as the result (it goes on to the fallback file only when no Swift file of
+            # Sources/ changed); the facts of the report say whether they changed, so a replay agrees
+            items.append(item("self-mutation", "passed", f"self-mutation: no mutant in the lines of Sources/ that"
+                              f" changed since {base}", **common))
         elif status != 0:
             items.append(item("self-mutation", "failed", line, **common))
         elif record.get("mergedParts"):

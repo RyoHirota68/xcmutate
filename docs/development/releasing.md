@@ -98,7 +98,8 @@ calls.
    new version's section of `CHANGELOG.md`, not into `changelog.d/`) and run this step again.
 
    **The checks that take hours**, on the same commit, which pull requests do not run
-   ([CONTRIBUTING.md](../../CONTRIBUTING.md#before-a-release)): self-mutation on what changed since the last release,
+   ([CONTRIBUTING.md](../../CONTRIBUTING.md#before-a-release)): self-mutation on what changed since the last release
+   (each pull request that changed `Sources/` also ran it on its own lines; the release still runs it on the whole diff),
    the Muter fixtures both ways, the fixture with one process per mutant and with `--shared-process` with their
    reports compared, the generated programs and the public corpus:
 

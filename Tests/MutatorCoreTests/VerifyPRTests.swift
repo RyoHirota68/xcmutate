@@ -153,8 +153,9 @@ import Testing
     /// before a release. The selection is that of checks-for-change.py --json for the same diff.
     @Test(arguments: [
         ("pr-294.diff", [String](), [String]()),
-        ("pr-292.diff", ["fixture"], ["regressions"]),
-        ("pr-291.diff", ["fixture", "fixture-units", "fixture-units-shared", "compare-reports", "swiftpm-runner"], ["regressions"]),
+        ("pr-292.diff", ["fixture", "self-mutation"], ["regressions"]),
+        ("pr-291.diff", ["fixture", "fixture-units", "fixture-units-shared", "self-mutation", "compare-reports", "swiftpm-runner"],
+         ["regressions"]),
         ("docs-only.diff", [], []),
         ("release-script.diff", ["public-corpus"], []),
     ])
@@ -179,6 +180,77 @@ import Testing
         if diff == "docs-only.diff" {
             #expect(Self.names(result.plan, "ci") == ["links"])
         }
+    }
+
+    /// A run of checks.yml counts for self-mutation only since where the branch left its base: without a base in its
+    /// title (origin/main) for a pull request into main, or with that commit; the plan's commands give that base.
+    @Test func selfMutationOfChecksYmlSinceTheMergeBase() throws {
+        func plan(_ title: String) throws -> Result {
+            try Self.plan(Self.responses(diff: "pr-292.diff", checkRuns: Self.linuxPassed,
+                                         checks: [Self.workflowRun(71, "Checks of \(Self.head): \(title)", sha: Self.baseSHA)]))
+        }
+        #expect(try plan("self-mutation").status(of: "run:self-mutation") == "passed")
+        #expect(try plan("self-mutation (since \(Self.baseSHA.prefix(12)))").status(of: "run:self-mutation") == "passed")
+        let other = try plan("fixture self-mutation (since \(Self.older.prefix(12)))")
+        #expect(other.status(of: "run:self-mutation") == "stale", "\(other.output)")
+        #expect(other.status(of: "run:fixture") == "passed", "\(other.output)")
+        #expect(try plan("self-mutation (since v0.22.0)").status(of: "run:self-mutation") == "stale")
+        // Without the merge base from GitHub, neither a run nor a local result can be told to be the pull request's
+        let unknown = try Self.plan(Self.responses(
+            diff: "pr-292.diff", checkRuns: Self.linuxPassed,
+            checks: [Self.workflowRun(71, "Checks of \(Self.head): self-mutation", sha: Self.baseSHA)],
+            extra: ["repos/owner/repo/compare/main...\(Self.head)?per_page=1": ["base_commit": ["sha": Self.baseSHA],
+                                                                                 "behind_by": 0, "status": "ahead"]]),
+            local: [["check": "self-mutation", "commit": Self.head, "result": "passed", "since": Self.baseSHA]])
+        #expect(unknown.status(of: "run:self-mutation") == "stale", "\(unknown.output)")
+        let missing = try Self.plan(Self.responses(diff: "pr-292.diff", checkRuns: Self.linuxPassed))
+        let next = missing.items["run:self-mutation"]?["next"] as? String ?? ""
+        #expect(next.contains("scripts/run-checks.py --base \(Self.baseSHA) ") && next.contains("-f base=\(Self.baseSHA)"),
+                "\(next)")
+    }
+
+    /// A self-mutation that failed only on Survived mutants counts as passed when the description explains each of
+    /// them (its stable key in inline code of its own, and a reason), and fails otherwise. A result counts only when
+    /// it compared with the commit where the branch left its base.
+    @Test func survivorsThatTheDescriptionExplains() throws {
+        let keys = ["Sources/A.swift::f()::op::1", "Sources/A.swift::g()::op::2"]
+        func status(body: String, survived: [String]?, result: String = "failed", since: String? = Self.baseSHA) throws -> String? {
+            var entry: [String: Any] = ["check": "self-mutation", "commit": Self.head, "result": result,
+                                        "line": "self-mutation: 3 mutants: 1 Killed, 2 Survived"]
+            if let survived { entry["survived"] = survived }
+            if let since { entry["since"] = since }
+            let result = try Self.plan(Self.responses(diff: "pr-292.diff", checkRuns: Self.linuxPassed, pr: ["body": body]),
+                                       local: [entry])
+            return result.status(of: "run:self-mutation")
+        }
+        let explained = "- `\(keys[0])` and `\(keys[1])` Reason: follow-up #400, which needs a fixture with a second module."
+        #expect(try status(body: explained, survived: keys) == "passed")
+        #expect(try status(body: "Left for #400: `\(keys[0])`.", survived: keys) == "failed")
+        #expect(try status(body: explained, survived: nil) == "failed")
+        #expect(try status(body: explained, survived: []) == "failed")
+        // A key without a reason, or inside a longer key, explains nothing
+        #expect(try status(body: "`\(keys[0])`\n`\(keys[1])`", survived: keys) == "failed")
+        #expect(try status(body: "`\(keys[0])2` and `\(keys[1])` Reason: follow-up #400, as it needs a second module.",
+                           survived: keys) == "failed")
+        // A reason without "Reason:", one too short, and "Reason:" before the key
+        #expect(try status(body: "`\(keys[0])` and `\(keys[1])`: follow-up #400, as it needs a second module.",
+                           survived: keys) == "failed")
+        #expect(try status(body: "`\(keys[0])` and `\(keys[1])` Reason: later", survived: keys) == "failed")
+        #expect(try status(body: "Reason: follow-up #400, as it needs a module: `\(keys[0])` and `\(keys[1])`",
+                           survived: keys) == "failed")
+        // A whole line of the report, with the reach of the mutant
+        let line = { (key: String) in "`Sources/A.swift:3` survived, side-effect-removal: remove `x` (falls to default). "
+            + "Reach (recorded in the run without mutants): 2 tests execute this code: `T1`, `T2`. Key: `\(key)`" }
+        #expect(try status(body: keys.map(line).joined(separator: "\n"), survived: keys) == "failed")
+        // Lines pasted from reports/self-mutation/report.md (a row of its table, a line with the verdict and "Key:")
+        let pasted = keys.map { "| `Sources/A.swift:3:9` | Survived | condition-constant | `a` -> `false` | `\($0)` |" }
+        #expect(try status(body: pasted.joined(separator: "\n"), survived: keys) == "failed")
+        #expect(try status(body: keys.map { "Survived, operand-removal: not reached. Key: `\($0)`" }.joined(separator: "\n"),
+                           survived: keys) == "failed")
+        // Compared with another commit, or with no recorded one: other lines than those of the pull request
+        #expect(try status(body: explained, survived: keys, since: Self.older) == "stale")
+        #expect(try status(body: "", survived: nil, result: "passed", since: nil) == "stale")
+        #expect(try status(body: "", survived: nil, result: "passed") == "passed")
     }
 
     /// Passed Linux jobs do not make a plan complete while the regressions it needs have no run.
@@ -384,8 +456,8 @@ import Testing
                                                                 Self.checkRun(10, "regression (StateLeak)", "completed", "failure", runID: 100),
                                                                 Self.checkRun(11, "regression (StateLeak)", "completed", "success", runID: 101)],
             regressions: [Self.workflowRun(101, "Regressions of fix"), Self.workflowRun(100, "Regressions of fix", conclusion: "failure")],
-            checks: [Self.workflowRun(71, "Checks of \(Self.head): fixture", sha: Self.baseSHA, conclusion: "failure"),
-                     Self.workflowRun(72, "Checks of \(Self.head): fixture", sha: Self.baseSHA)],
+            checks: [Self.workflowRun(71, "Checks of \(Self.head): fixture self-mutation", sha: Self.baseSHA, conclusion: "failure"),
+                     Self.workflowRun(72, "Checks of \(Self.head): fixture self-mutation", sha: Self.baseSHA)],
             sourcesOnly: true))
         #expect(result.status(of: "merge:regressions") == "passed", "\(result.output)")
         #expect(result.status(of: "run:fixture") == "passed", "\(result.output)")
@@ -685,7 +757,8 @@ import Testing
         let running = try Self.plan(Self.responses(
             diff: "pr-292.diff", checkRuns: Self.linuxPassed,
             regressions: [Self.workflowRun(84, "Regressions of fix", status: "in_progress", conclusion: nil)],
-            checks: [Self.workflowRun(71, "Checks of \(Self.head): fixture", sha: Self.baseSHA, status: "queued", conclusion: nil)]))
+            checks: [Self.workflowRun(71, "Checks of \(Self.head): fixture self-mutation", sha: Self.baseSHA, status: "queued",
+                                      conclusion: nil)]))
         #expect(running.status(of: "run:fixture") == "pending", "\(running.output)")
         let steps = (running.plan["next"] as? [String] ?? []).joined(separator: "\n")
         #expect(!steps.contains("gh workflow run"), "\(steps)")
@@ -741,7 +814,7 @@ import Testing
         let responses = try Self.responses(
             diff: "pr-292.diff", checkRuns: Self.linuxPassed + [Self.checkRun(3, "unit-tests", "completed", "success")],
             regressions: [Self.workflowRun(81, "Regressions of fix")],
-            checks: [Self.workflowRun(71, "Checks of \(String(Self.head.prefix(12))): fixture", sha: Self.baseSHA)],
+            checks: [Self.workflowRun(71, "Checks of \(String(Self.head.prefix(12))): fixture self-mutation", sha: Self.baseSHA)],
             sourcesOnly: true)
         let result = try Self.plan(responses)
         #expect(result.plan["status"] as? String == "complete", "\(result.output)")

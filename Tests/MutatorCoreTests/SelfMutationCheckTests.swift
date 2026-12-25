@@ -15,7 +15,8 @@ func repositoryIsAGitWorkTree() -> Bool {
 /// so the suite needs the repository; a copy outside git (the work copy of a run of the tool) skips it.
 @Suite(.enabled(if: repositoryIsAGitWorkTree())) struct SelfMutationCheckTests {
     /// What the scripts read from the environment, cleared: a run of the check sets them for the tool's tests too.
-    static let clean = ["SELF_MUTATION_NOTE": "", "SELF_MUTATION_CHECK_BASE": "", "SELF_MUTATION_BUILT_FROM": ""]
+    static let clean = ["SELF_MUTATION_NOTE": "", "SELF_MUTATION_CHECK_BASE": "", "SELF_MUTATION_BUILT_FROM": "",
+                        "SELF_MUTATION_BASE": ""]
 
     static let script = repositoryRoot.appendingPathComponent("scripts/self-mutation.sh").path
     static let runChecks = repositoryRoot.appendingPathComponent("scripts/run-checks.py").path
@@ -73,7 +74,8 @@ func repositoryIsAGitWorkTree() -> Bool {
     }
 
     /// Runs scripts/self-mutation.sh with the fake tool, its output in `out`.
-    static func selfMutation(_ arguments: [String], out: URL, report: [String: Any]?, status: Int32 = 0) throws -> Run {
+    static func selfMutation(_ arguments: [String], out: URL, report: [String: Any]?, status: Int32 = 0,
+                             environment extra: [String: String] = [:]) throws -> Run {
         let fake = out.appendingPathComponent("fake-xcmutate")
         if !FileManager.default.fileExists(atPath: fake.path) {
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -83,6 +85,7 @@ func repositoryIsAGitWorkTree() -> Bool {
         try? FileManager.default.removeItem(at: calls)
         var environment = clean.merging(["XCMUTATE_BIN": fake.path, "SELF_MUTATION_OUT": out.path, "FAKE_CALLS": calls.path,
                                          "FAKE_STATUS": "\(status)", "FAKE_REPORT": "", "FAKE_WAIT": ""]) { $1 }
+            .merging(extra) { $1 }
         if let report {
             let path = out.appendingPathComponent("fake-report.json")
             try write(report, to: path)
@@ -319,7 +322,7 @@ func repositoryIsAGitWorkTree() -> Bool {
     /// run_self_mutation of scripts/run-checks.py with the fake tool, on what changed since HEAD~1: its status and result
     /// line (`None`: the log's last line), and whether it kept reports; `|refused` when the line is REFUSED, the value that
     /// main() leaves out of results.jsonl.
-    static func check(_ out: URL, report: [String: Any]) throws -> String {
+    static func check(_ out: URL, report: [String: Any], base: String = "HEAD~1", scriptStatus: Int? = nil) throws -> String {
         let fake = out.appendingPathComponent("fake-xcmutate")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         try writeExecutable(fakeTool, to: fake)
@@ -333,14 +336,102 @@ func repositoryIsAGitWorkTree() -> Bool {
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         module.REPORTS = os.path.join(out, "kept")
-        status, line = module.run_self_mutation("HEAD~1", dict(os.environ), os.path.join(out, "check.log"))
+        if sys.argv[4]:
+            # The script fails after the tool wrote its report (its last step, the record of the exit status)
+            original = module.run_logged
+            module.run_logged = lambda *a, **k: (original(*a, **k), int(sys.argv[4]))[1]
+        status, line = module.run_self_mutation(sys.argv[3], dict(os.environ), os.path.join(out, "check.log"))
+        with open(os.path.join(out, "last-since"), "w") as f:
+            f.write(module.LAST_SINCE or "")
         print(status, line, os.path.exists(os.path.join(out, "kept", "self-mutation", "report.json")), sep="|", end="")
         print("|refused" if line is module.REFUSED else "")
         """
         let environment = clean.merging(["XCMUTATE_BIN": fake.path, "FAKE_REPORT": reportPath.path, "FAKE_STATUS": "0",
                                          "FAKE_WAIT": "", "FAKE_CALLS": out.appendingPathComponent("calls.jsonl").path]) { $1 }
-        let result = try #require(runProcess("/usr/bin/python3", ["-I", "-c", code, runChecks, out.path], environment: environment))
+        let result = try #require(runProcess("/usr/bin/python3", ["-I", "-c", code, runChecks, out.path, base,
+                                                                  scriptStatus.map(String.init) ?? ""], environment: environment))
         return result.output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").last.map(String.init) ?? ""
+    }
+
+    static func commit(_ ref: String) throws -> String {
+        let result = try #require(runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "rev-parse", ref]))
+        return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Without arguments, the script mutates what the branch changed since it left SELF_MUTATION_BASE: --since their
+    /// merge base, recorded as such, so that --resume does not move with the base. A base that git cannot read stops it.
+    @Test func withoutArgumentsItRunsOnWhatTheBranchChanged() throws {
+        guard Self.hasParent else { return }
+        // The first commit of the clone: Sources/ changed since it
+        let roots = try #require(runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "rev-list", "--max-parents=0", "HEAD"]))
+        let root = try #require(roots.output.split(separator: "\n").first.map(String.init))
+        try withTemporaryDirectory { out in
+            let run = try Self.selfMutation([], out: out, report: try Self.report(["Killed"]),
+                                            environment: ["SELF_MUTATION_BASE": root])
+            #expect(run.status == 0, "\(run.output)")
+            #expect(run.calls.first.map { Array($0.suffix(2)) } == ["--since", root], "\(run.calls)")
+            #expect(try Self.record(out)["sinceCommit"] as? String == root)
+            // Nothing in Sources/ changed since HEAD (unless the checkout has changes there): no run, not a pass
+            let dirty = try #require(runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "status", "--porcelain", "--", "Sources"]))
+            if dirty.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let none = try Self.selfMutation([], out: out, report: nil, environment: ["SELF_MUTATION_BASE": "HEAD"])
+                #expect(none.status == 2 && none.calls.isEmpty, "\(none.output)")
+                #expect(none.output.contains("nothing in Sources/ changed since the merge base"), "\(none.output)")
+            }
+            let missing = try Self.selfMutation([], out: out, report: nil,
+                                                environment: ["SELF_MUTATION_BASE": "refs/heads/no-such-branch-394"])
+            #expect(missing.status == 2 && missing.calls.isEmpty, "\(missing.output)")
+            #expect(missing.output.contains("no merge base of refs/heads/no-such-branch-394 and HEAD"), "\(missing.output)")
+        }
+    }
+
+    /// The check gives the tool a commit of HEAD's history as it is (a branch, its merge base with HEAD), and a whole run
+    /// that fails on its survivors alone says so in a line of its own, whose keys run-checks.py records for verify-pr.py.
+    @Test func theCheckRunsSinceTheMergeBaseAndNamesItsSurvivors() throws {
+        guard Self.hasParent else { return }
+        try withTemporaryDirectory { out in
+            let line = try Self.check(out, report: try Self.report(["Killed", "Survived", "Survived"]))
+            #expect(line.hasPrefix("1|self-mutation: 3 mutants: 1 Killed, 2 Survived (Survived: add a test, accept an"
+                                   + " equivalent mutant, or explain it in the pull request: its stable key, then \"Reason:\" and why;"),
+                    "\(line)")
+            let calls = try String(contentsOf: out.appendingPathComponent("calls.jsonl"), encoding: .utf8)
+            let first = try #require(calls.split(separator: "\n").first.flatMap {
+                try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String] })
+            #expect(Array(first.suffix(2)) == ["--since", "HEAD~1"], "\(first)")
+            // The commit that results.json records as "since", for verify-pr.py
+            #expect(try String(contentsOf: out.appendingPathComponent("last-since"), encoding: .utf8) == (try Self.commit("HEAD~1")))
+            let code = """
+            import importlib.util, os, sys
+            os.environ["SELF_MUTATION_OUT"] = sys.argv[2]
+            spec = importlib.util.spec_from_file_location("run_checks", sys.argv[1])
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            print(" ".join(module.survived_keys()))
+            """
+            let keys = try #require(runProcess("/usr/bin/python3", ["-I", "-c", code, Self.runChecks, out.path]))
+            #expect(keys.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                    == "Sources/A.swift::f()::op::1 Sources/A.swift::f()::op::2", "\(keys.output)")
+            // A script that failed as well: its line no longer ends with the note of survivors alone
+            let failed = try Self.check(out, report: try Self.report(["Killed", "Survived"]), scriptStatus: 3)
+            #expect(failed.hasPrefix("1|") && failed.contains("(scripts/self-mutation.sh ended with exit 3; see the log)"), "\(failed)")
+            #expect(!failed.contains("see reports/self-mutation/report.md)|"), "\(failed)")
+        }
+    }
+
+    /// A tag (the previous release) is given to the tool as it is, as release-readiness.py compares it with the tag.
+    @Test func aTagIsGivenAsItIs() throws {
+        // A tag of an earlier commit: one on HEAD (a release commit) is refused before the tool runs
+        guard Self.hasParent, let found = runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "describe", "--tags",
+                                                                      "--abbrev=0", "--match", "v*", "HEAD~1"]),
+              found.status == 0 else { return }
+        let tag = found.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        try withTemporaryDirectory { out in
+            _ = try Self.check(out, report: try Self.report(["Killed"]), base: tag)
+            let calls = try String(contentsOf: out.appendingPathComponent("calls.jsonl"), encoding: .utf8)
+            let first = try #require(calls.split(separator: "\n").first.flatMap {
+                try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String] })
+            #expect(Array(first.suffix(2)) == ["--since", tag], "\(first)")
+        }
     }
 
     static var hasParent: Bool {
@@ -373,6 +464,47 @@ func repositoryIsAGitWorkTree() -> Bool {
             // The fake gives the same report to both runs: first none, so the fallback is run; it too finds none
             let none = try Self.check(out, report: try Self.report([]))
             #expect(none.hasPrefix("1|self-mutation: no mutant in Sources/MutatorCore/DiffFilter.swift either"), "\(none)")
+        }
+    }
+
+    /// A commit that HEAD does not contain is refused: neither it nor the merge base is the diff that it names.
+    @Test func aCommitOutsideTheHistoryOfHEADIsRefused() throws {
+        // A commit of HEAD's tree without a parent: an object of the repository that no ref names
+        let made = try #require(runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "commit-tree", "HEAD^{tree}",
+                                                            "-m", "outside"],
+                                           environment: ["GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+                                                         "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"]))
+        let outside = made.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard made.status == 0, outside.count == 40 else { return }
+        try withTemporaryDirectory { out in
+            let line = try Self.check(out, report: try Self.report(["Killed"]), base: outside)
+            #expect(line == "1||False|refused", "\(line)")
+            let log = try String(contentsOf: out.appendingPathComponent("check.log"), encoding: .utf8)
+            #expect(log.contains("is not in the history of HEAD"), "\(log)")
+        }
+    }
+
+    /// Swift code of Sources/ changed and none of its lines has a mutant (lines removed, a declaration): that is the
+    /// check's result, without the fallback file, and the judgement of the reports says the same.
+    @Test func aChangeOfSourcesWithoutAMutantNeedsNoFallback() throws {
+        guard Self.hasParent else { return }
+        let roots = try #require(runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "rev-list", "--max-parents=0", "HEAD"]))
+        let root = try #require(roots.output.split(separator: "\n").first.map(String.init))
+        try withTemporaryDirectory { out in
+            let line = try Self.check(out, report: try Self.report([]), base: root)
+            #expect(line.hasPrefix("0|self-mutation: no mutant in the lines of Sources/ that changed since \(root.prefix(12))|"),
+                    "\(line)")
+            let calls = try String(contentsOf: out.appendingPathComponent("calls.jsonl"), encoding: .utf8)
+            #expect(calls.split(separator: "\n").count == 1, "\(calls)")
+            let judged = try Self.judge(out)
+            #expect(judged.status == 0 && judged.output.contains("no mutant in the lines of Sources/"), "\(judged.output)")
+            // A run narrowed to files next to --since is not the check's whole run, whatever else changed
+            let narrowed = try Self.selfMutation(["--since", root, "Sources/MutatorCore/DiffFilter.swift"], out: out,
+                                                 report: try Self.report([]), environment: ["SELF_MUTATION_CHECK_BASE": root])
+            #expect(narrowed.status == 0, "\(narrowed.output)")
+            let part = try Self.judge(out)
+            #expect(part.status == 1 && part.output.contains("no mutant: the run did not mutate anything"), "\(part.output)")
+            #expect(!part.output.contains("no mutant in the lines of Sources/"), "\(part.output)")
         }
     }
 

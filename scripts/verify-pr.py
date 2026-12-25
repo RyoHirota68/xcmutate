@@ -78,6 +78,15 @@ swift-test for the head (its outcome and number of tests) and the conclusion of 
 side, to paste into the description. A local pass never changes GitHub's conclusion: a pending, failed or cancelled
 unit-tests keeps the item pending, failed or cancelled.
 
+A local self-mutation result counts only when its entry's "since" (the commit that run-checks.py gave --since) is the
+commit where the branch left its base: otherwise it mutated other lines than the pull request's, and is stale. A failed
+one whose entry lists "survived" (the stable keys of its Survived mutants: run-checks.py writes them when a whole run
+failed on its survivors alone) counts as passed when the description of the pull request explains every one of those
+keys: a line with the key in inline code of its own, then "Reason:" and three words or more outside inline code, as
+CONTRIBUTING.md lets a pull request explain a survivor instead of testing or accepting it. A run of checks.yml counts
+for self-mutation the same way: its title ends with " (since <base>)" when it was given a base, which must then be
+that commit; without one it compared with origin/main, which counts for a pull request into main.
+
 --run runs, on this Mac, what the plan of the head lists as missing, stale or not-run in the group `run`, and the
 regressions when they are needed and missing or not-run (stale regressions stay: step 5 of "From a branch to `main`"
 says when a rebase needs them again, a person decides). --checkout names a checkout of the head commit with no
@@ -246,6 +255,7 @@ class Planner:
         self.diff_text = ""   # the diff the selection was read from (with git, of Tests/ only)
         self.commit_runs = {}   # commit -> its check runs, for the jobs of workflow runs
         self.first_pull = self.last_pull = None   # the pull request as read first and last (--audit-body)
+        self.merge_base = ""   # where the branch left its base (self-mutation must have compared with it)
 
     def path(self, rest):
         return f"repos/{self.repo}/{rest}"
@@ -474,6 +484,39 @@ class Planner:
             return f"a run on {platform}, not on macOS"
         return None
 
+    def explained(self, check, commit):
+        """Whether the last local result of self-mutation for `commit` failed only on Survived mutants (run-checks.py
+        lists their stable keys as "survived") and the description of the pull request names every one of them."""
+        if check != "self-mutation":
+            return False
+        entry = self.local_entry(check, commit)
+        keys = entry.get("survived") if entry else None
+        if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys):
+            return False
+        lines = ((self.first_pull or {}).get("body") or "").replace("\r\n", "\n").split("\n")
+        return all(any(explains(line, k) for line in lines) for k in keys)
+
+    def local_entry(self, check, commit):
+        """The last local entry of a check for a commit, or None."""
+        entry = None
+        for candidate in self.local:
+            if candidate.get("check") == check and str(candidate.get("commit") or "").lower() == commit:
+                entry = candidate
+        return entry
+
+    def other_base(self, check, commit):
+        """For self-mutation: why its local result for `commit` did not compare with where the branch left its base
+        (run-checks.py records the commit it gave --since as "since"), or None when it did."""
+        if check != "self-mutation":
+            return None
+        if not self.merge_base:
+            return "cannot be compared with where the branch left its base, which GitHub did not give"
+        since = str((self.local_entry(check, commit) or {}).get("since") or "").lower()
+        if since == self.merge_base:
+            return None
+        return (f"compared with {since[:12]}, not with {self.merge_base[:12]} where the branch left its base"
+                if since else "the result does not record the commit it compared with")
+
     def local_evidence(self, check):
         statuses, words = [], []
         entries = self.local_entries(check)
@@ -490,9 +533,19 @@ class Planner:
             elif partial:
                 statuses.append("missing")
                 words.append(f"a local result for the head from {partial}{': ' + line if line else ''}")
+            elif self.other_base(check, commit):
+                # Self-mutation of other lines than those of the pull request (another --base): not its evidence
+                statuses.append("stale")
+                words.append(f"a local result for {commit[:12]} that {self.other_base(check, commit)}"
+                             f"{': ' + line if line else ''}")
             elif result == "passed":
                 statuses.append("passed")
                 words.append(f"passed on a Mac{': ' + line if line else ''}")
+            elif result == "failed" and self.explained(check, commit):
+                # Only mutants Survived, and the description explains each: its key, then "Reason:" (CONTRIBUTING.md)
+                statuses.append("passed")
+                words.append(f"passed on a Mac but for Survived mutants that the description of the pull request "
+                             f"explains, each by its stable key and a reason{': ' + line if line else ''}")
             elif result == "failed":
                 statuses.append("failed")
                 words.append(f"FAILED on a Mac{': ' + line if line else ''}")
@@ -561,7 +614,7 @@ class Planner:
         compare = self.source.get(self.path(f"compare/{urllib.parse.quote(base_ref, safe='')}...{self.head}?per_page=1"))
         base_sha = ((compare.get("base_commit") or {}).get("sha") or base_sha).lower()
         result["base"]["sha"] = base_sha
-        merge_base = ((compare.get("merge_base_commit") or {}).get("sha") or "").lower()
+        merge_base = self.merge_base = ((compare.get("merge_base_commit") or {}).get("sha") or "").lower()
         behind = compare.get("behind_by") or 0
         result["base"].update({"merge_base": merge_base, "behind_by": behind})
         if behind:
@@ -687,7 +740,7 @@ class Planner:
             statuses, words = self.local_evidence(check["name"])
             at_head, by_branch = [], []
             for run in checks_runs:
-                listed = (run.get("display_title") or "").split(": ", 1)[-1].replace(",", " ").split()
+                listed = checks_listed(run)
                 if check["name"] not in listed:
                     continue
                 ref = checks_ref(run)
@@ -705,6 +758,10 @@ class Planner:
                         # Started from another branch, it ran that branch's checks.yml
                         words.append(f"checks.yml run {run.get('id')} ran the workflow of {run.get('head_branch')}, "
                                      f"not of {base_ref}: not counted")
+                    elif self.head.startswith(ref) and self.other_run_base(check["name"], run):
+                        # Self-mutation of other lines than those of the pull request
+                        statuses.append("stale")
+                        words.append(f"checks.yml run {run.get('id')} {self.other_run_base(check['name'], run)}")
                     elif self.head.startswith(ref):
                         at_head.append((run, listed))
                     # a title that names another commit, which may be of any branch, says nothing about this one
@@ -920,17 +977,35 @@ class Planner:
         return (f"read it with `gh run view --job {job.group(1) if job else '<id>'} --log-failed`, fix it and push"
                 if status == "failed" else "look at why it was cancelled, then run it again")
 
+    def other_run_base(self, check, run):
+        """For self-mutation: why a run of checks.yml did not compare with where the branch left its base, or None.
+        Its title ends with " (since <base>)" when it was given one; without, it compared with origin/main."""
+        if check != "self-mutation":
+            return None
+        if not self.merge_base:
+            return "cannot be compared with where the branch left its base, which GitHub did not give"
+        since = checks_since(run)
+        if since is None:
+            return None if self.base_ref == "main" else (
+                f"compared with origin/main, not with {self.merge_base[:12]} where the branch left {self.base_ref}")
+        if re.fullmatch(r"[0-9a-f]{7,40}", since.lower()) and self.merge_base.startswith(since.lower()):
+            return None
+        return f"compared with {since}, not with {self.merge_base[:12]} where the branch left its base"
+
     def next_for_run(self, checks, fork):
         names = " ".join(checks)
+        # Self-mutation since where the branch left its base, as other_base and other_run_base count it
+        base = self.merge_base if "self-mutation" in checks and self.merge_base else ""
         # checks.yml is given the commit, so that its title names what it checked
         # The status of run-checks.py, not of the release, is the command's
         automatic = ("" if fork else f"`scripts/verify-pr.py {self.number} --head {self.head} --run --checkout <a clean "
                      f"checkout of {self.head[:12]}>`, which runs them in a slot and plans again; or ")
         return (automatic + f"on a checkout of {self.head[:12]}: `scripts/heavy-slot.py acquire "
                 f"\"#{self.number} {names}\" && "
-                f"{{ scripts/run-checks.py {names}; r=$?; scripts/heavy-slot.py release; (exit $r); }}`, its "
+                f"{{ scripts/run-checks.py {'--base ' + base + ' ' if base else ''}{names}; r=$?; "
+                f"scripts/heavy-slot.py release; (exit $r); }}`, its "
                 f".build/checks/results.json given with --local; or `gh workflow run checks.yml --ref {self.base_ref} -f ref={self.head} -f "
-                f"checks=\"{names}\"`"
+                f"checks=\"{names}\"{' -f base=' + base if base else ''}`"
                 + (" once the head is on a branch of this repository" if fork else ""))
 
     def next_commands(self, items, fork):
@@ -964,6 +1039,18 @@ def assertion_gates(diff, files):
     return found
 
 
+def checks_listed(run):
+    """The checks that the title of a run of checks.yml lists, without its " (since <base>)"."""
+    title = re.sub(r" \(since [^()]*\)$", "", run.get("display_title") or "")
+    return title.split(": ", 1)[-1].replace(",", " ").split()
+
+
+def checks_since(run):
+    """The base of a run of checks.yml, from the end of its title " (since <base>)"; None without one."""
+    match = re.search(r" \(since ([^()]*)\)$", run.get("display_title") or "")
+    return match.group(1).strip() if match else None
+
+
 def checks_ref(run):
     """The ref of a run of checks.yml, from its title "Checks of <ref>: <checks>"; None for another title."""
     match = re.match(r"Checks of (\S+): ", run.get("display_title") or "")
@@ -979,6 +1066,20 @@ def run_id(check_run):
 def local_commit(sha):
     result = subprocess.run(["git", "-C", REPO_DIR, "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True)
     return result.returncode == 0
+
+
+# The mark of the reason given for a survivor: no report of the tool writes it, so a pasted line of a report is none
+REASON = re.compile(r"(?<![A-Za-z\"'])Reason:\s*(.*)$")
+
+
+def explains(line, key):
+    """Whether a line of the description explains a survivor: its stable key in inline code of its own (`key`, not
+    part of a longer key), then "Reason:" and at least three words outside inline code."""
+    position = line.find(f"`{key}`")
+    if position < 0:
+        return False
+    reason = REASON.search(line, position)
+    return bool(reason) and len(re.findall(r"[A-Za-z]{2,}", re.sub(r"`[^`]*`", " ", reason.group(1)))) >= 3
 
 
 def read_local(paths):
@@ -1611,7 +1712,8 @@ def checkout_problem(directory, head):
 
 
 def runner_knows(directory, check):
-    """Whether the scripts/run-checks.py of a checkout names `check` (an older one has no swift-test)."""
+    """Whether the scripts/run-checks.py of a checkout names `check` (an older one has no swift-test, and records no
+    "since" for self-mutation)."""
     try:
         with open(os.path.join(directory, "scripts", "run-checks.py"), encoding="utf-8", errors="replace") as f:
             return f'"{check}"' in f.read()
@@ -1691,6 +1793,11 @@ def run_missing(args, source, head):
         names.remove("swift-test")
         left.append(f"swift-test: the scripts/run-checks.py of {checkout} cannot run it: rebase the branch on "
                     "origin/main")
+    if "self-mutation" in names and not runner_knows(checkout, "since"):
+        # An older run-checks.py records no "since", so its result could never count (other_base)
+        names.remove("self-mutation")
+        left.append(f"self-mutation: the scripts/run-checks.py of {checkout} does not record the commit it compared "
+                    "with: rebase the branch on origin/main")
     for line in left:
         say(f"left: {line}")
     status = 0
