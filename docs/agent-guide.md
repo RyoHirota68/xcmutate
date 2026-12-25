@@ -124,7 +124,7 @@ xcmutate run --package . --runner swiftpm \
 
 Use the same path wherever this guide writes `$OUT`, also for `accept --report` (step 7) and for later runs. Make a new folder for each task; do not write into a folder of another run. The path belongs to this machine: do not put it into code, commit messages or text for other people. If you delete something at the end, delete only this folder.
 
-If a command is denied by your permissions, respect that. Do not change the permission settings, turn off a sandbox or look for another way around the denial. Only when the denial says that the command could not be checked (because of the substitution), the same command without it is fine. Likewise, when `accept` is held for approval and its reason contains `=`, the same command with the reason in words is fine (step 7). If that is denied too, or a rule or the user denied the command, ask the user.
+If a command is denied by your permissions, respect that. Do not change the permission settings, turn off a sandbox or look for another way around the denial. Only when the denial says that the command could not be checked (because of the substitution), the same command without it is fine; if that is denied too, or a rule or the user denied the command, ask the user.
 
 ## 4. Read the result
 
