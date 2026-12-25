@@ -660,8 +660,8 @@ import Testing
         }
     }
 
-    /// A part cut short is continued; when the continuation is refused (the journal does not match), the same call
-    /// starts it again from the beginning instead of leaving the run cut short to be continued again.
+    /// A part cut short is continued; when the record refuses the continuation, the same call starts it again from
+    /// the beginning instead of leaving the run cut short to be continued again. Another failure is the call's.
     @Test func aPartThatCannotBeContinuedStartsAgain() throws {
         try withTemporaryDirectory { directory in
             let queue = directory.appendingPathComponent("queue")
@@ -672,10 +672,18 @@ import Testing
                                  environment).status == 0)
             let first = try Self.run(["part", queue.path, "1"], environment)
             #expect(first.status == 130, "\(first.output)")
-            // The continuation fails once without a report of its own
+            // A continuation that fails (exit 1, a build or a baseline) is the call's failure, and is continued later
             try "1".write(to: fail, atomically: true, encoding: .utf8)
+            let failed = try Self.run(["part", queue.path, "1"], environment)
+            #expect(failed.status == 1 && !failed.output.contains("starting it again"), "\(failed.output)")
+            // The record refuses the continuation (it names another HEAD): started again
+            let path = queue.appendingPathComponent("part-1/selection.json")
+            var record = try Self.json(path)
+            record["head"] = String(repeating: "0", count: 40)
+            record.removeValue(forKey: "exitStatus")
+            try JSONSerialization.data(withJSONObject: record).write(to: path)
             let second = try Self.run(["part", queue.path, "1"], environment)
-            #expect(second.status == 0 && second.output.contains("could not be continued (exit 1); starting it again"),
+            #expect(second.status == 0 && second.output.contains("could not be continued (exit 2); starting it again"),
                     "\(second.output)")
             #expect(try Self.json(queue.appendingPathComponent("part-1/selection.json"))["exitStatus"] as? Int == 0)
         }

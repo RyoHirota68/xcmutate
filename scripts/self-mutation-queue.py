@@ -520,23 +520,6 @@ def mode_of(plan, directory, index, state):
     return "resume" if resumable else "restart"
 
 
-def settled_count(directory, index):
-    """The number of results (`settled` lines) in the journal of the part; 0 without one."""
-    try:
-        with open(os.path.join(part_directory(directory, index), "work", "journal", "observations.jsonl")) as file:
-            lines = file.readlines()
-    except OSError:
-        return 0
-    count = 0
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        count += isinstance(record, dict) and "settled" in record
-    return count
-
-
 def journal_has_observations(directory, index):
     """Whether the tool's journal of the part (<part>/work/journal/observations.jsonl) records a mutant of the part's
     last start: its header was written at or after the start that selection.json records (a start from the beginning
@@ -812,14 +795,12 @@ def command_part(options):
     # As a worker runs its part: in a session of its own, with the first signal passed on once, so that the script
     # waits for the tool and records its exit status (a second one would end the tool without its report)
     on_signals()
-    settled_before = settled_count(options.directory, index)
     status = wait(subprocess.Popen(command, cwd=REPO, env=environment, start_new_session=True), group=True)
-    # A --resume that the script or the tool refused (the journal does not match, or is damaged) leaves the report of
-    # the run cut short, which would be resumed again on every later call: started again from the beginning once.
-    # Refused means that it judged no mutant (the journal holds no more results than before); a continuation that
-    # judged some and then failed keeps them for the next call. Not after a signal or exit 7 (a failed part)
-    if (resume and not stopping and status not in (0, 7) and 0 < status <= 128
-            and settled_count(options.directory, index) <= settled_before):
+    # A --resume that scripts/self-mutation-record.py refuses (exit 2: the record cannot be continued) leaves the
+    # report of the run cut short, which would be resumed again on every later call: started again from the beginning
+    # once. Any other failure (a build, a baseline, the network) fails the call, and the next one continues from the
+    # journal
+    if resume and not stopping and status == 2:
         print(f"self-mutation-queue: part {index} could not be continued (exit {status}); starting it again")
         status = wait(subprocess.Popen([script] + shard_arguments(plan, index), cwd=REPO, env=environment,
                                        start_new_session=True), group=True)
