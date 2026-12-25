@@ -268,6 +268,24 @@ import Testing
         #expect(try sample.state().isEmpty)
     }
 
+    /// The tag exists on origin only (a clone that did not fetch it): refused as well.
+    @Test func aTagOnOriginOnlyIsRefused() throws {
+        let sample = try Sample()
+        defer { sample.remove() }
+        let origin = Scratch.unique("prepare-release-origin")
+        defer { try? FileManager.default.removeItem(at: origin) }
+        try #require(runProcess("/usr/bin/git", ["init", "-q", "--bare", origin.path])?.status == 0)
+        try sample.git(["remote", "add", "origin", origin.path])
+        #expect(try sample.run(Self.next).status == 0)
+        try sample.git(["push", "-q", "origin", "HEAD:refs/tags/v0.23.0"])
+        let result = try sample.run(Self.next + ["--write"])
+        #expect(result.status == 1 && result.output.contains("the tag v0.23.0 exists on origin"), "\(result.output)")
+        #expect(try sample.state().isEmpty)
+        try sample.git(["remote", "set-url", "origin", origin.appendingPathComponent("gone").path])
+        let unreadable = try sample.run(Self.next)
+        #expect(unreadable.status == 1 && unreadable.output.contains("could not read the tags of origin"), "\(unreadable.output)")
+    }
+
     /// Uncommitted changes in a file that --write would change, or an entry that git does not know, stop it.
     @Test func uncommittedChangesStopTheWrite() throws {
         let sample = try Sample()
@@ -355,11 +373,12 @@ import Testing
         #expect(procedure.contains("scripts/prepare-release.py --version <version> --date <date of the tag>"))
     }
 
-    /// On the repository itself every field is found and holds the current version, and the preview changes nothing.
+    /// On the repository itself every field is found and holds the current version, and the preview changes nothing
+    /// (without asking origin for its tags: no network in the unit tests).
     @Test func theRepositorysFieldsAreFound() throws {
         let gitState = { try #require(runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "status", "--porcelain"])).output }
         let before = try gitState()
-        let result = try #require(runProcess("/usr/bin/python3", [Self.script, "--version", "99.0.0", "--date", "2099-01-01"]))
+        let result = try #require(runProcess("/usr/bin/python3", [Self.script, "--version", "99.0.0", "--date", "2099-01-01", "--local-tags-only"]))
         #expect(result.status == 0, "\(result.output)")
         #expect(!result.output.contains("missing:") && !result.output.contains("stale:"), "\(result.output)")
         #expect(try gitState() == before)

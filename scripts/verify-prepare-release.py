@@ -5,11 +5,12 @@
 
 For each, the files that the script reads are taken from the commit before the pull request (`git archive`) into a
 temporary git checkout, and the script runs there: a preview, which must change nothing, then --write, then --write
-again, which must change nothing more, then --check, which must pass. Every file it changed must then equal the file
-of the pull request's merge commit, except the edits that the pull request made by hand (EDITORIAL: what the script
-leaves to a person, by design), and the files of changelog.d/ that it removed must be those that the pull request
-removed. CHANGELOG.md is compared only by its heading: the wording and order of its section were edited by hand in
-both pull requests.
+again, which must change nothing more, then --check, which must pass (a field that the release's tree does not have yet,
+added to FIELDS later, is not counted). Every file that the script or the pull request changed must then equal the file
+of the pull request's merge commit, except the lines listed for that replay (the edits that the pull request made by
+hand, which the script leaves to a person by design, and the places of a field added later that the pull request did not
+change), and the files of changelog.d/ that it removed must be those that the pull request removed. CHANGELOG.md is
+compared only by its heading: the wording and order of its section were edited by hand in both pull requests.
 
 Needs the history of main (a clone with fetch-depth 0); the job `changelog` of .github/workflows/ci.yml runs it.
 Exit code 0 when both replays agree, 1 otherwise.
@@ -26,7 +27,8 @@ READ = ["Sources/MutatorRunner/ToolInfo.swift", "README.md", "README.ja.md", "ac
         "CHANGELOG.md", "changelog.d"]
 
 # (pull request, merge commit, version, date, {path: (lines only in the pull request, lines only in the script's
-# result)}): the lines are matched by a part of their text.
+# result)}): the lines are matched by a part of their text. A field added to FIELDS that changes a line which the pull
+# request left alone adds that line here on both sides: as the pull request has it, and as the script writes it.
 REPLAYS = [
     ("#123", "46b207922f52d9e627b08946f54e7a59593e3f0e", "0.21.0", "2026-12-21", {}),
     ("#253", "3a1c4a0f86833d20742a3603d739833a83f5cc08", "0.22.0", "2026-12-24", {
@@ -79,22 +81,26 @@ def replay(name, merge, version, date, editorial):
             problems.append(f"{name}: a second --write changed something or failed ({again.returncode}):"
                             f" {(again.stdout + again.stderr).strip()[-300:]}")
         checked = run(root, "--version", version, "--date", date, "--check")
-        if checked.returncode != 0:
+        # A field added to FIELDS after this release may not be in its tree: that is not a difference
+        failed = [line for line in checked.stderr.splitlines()
+                  if line.startswith("prepare-release: ") and " is not prepared " not in line]
+        if checked.returncode != 0 and (not failed or any(not line.endswith(" found") for line in failed)):
             problems.append(f"{name}: --check ended with {checked.returncode}: {checked.stderr.strip()[:300]}")
 
-        changed = [line[3:] for line in git("status", "--porcelain", "--untracked-files=all", cwd=root).splitlines()]
+        changed = {line[3:] for line in git("status", "--porcelain", "--untracked-files=all", cwd=root).splitlines()}
         expected_changed = set(git("diff", "--name-only", f"{merge}^", merge, "--", *READ).splitlines())
-        if set(changed) != expected_changed:
-            problems.append(f"{name}: changed {sorted(set(changed) ^ expected_changed)} unlike the pull request"
-                            " (in one of the two only)")
-        for path in sorted(set(changed) & expected_changed):
+        fragments = {p for p in changed | expected_changed if p.startswith("changelog.d/")}
+        if fragments & changed != fragments & expected_changed:
+            problems.append(f"{name}: removed {sorted(fragments & changed)} of changelog.d, the pull request"
+                            f" {sorted(fragments & expected_changed)}")
+        # Every other file that either changed is compared line by line with the merge commit: a file that only one
+        # of them changed shows its lines as a difference, unless EDITORIAL explains them
+        for path in sorted((changed | expected_changed) - fragments):
             if path == "CHANGELOG.md":
                 with open(os.path.join(root, path), encoding="utf-8") as f:
                     if f"## [{version}] - {date}" not in f.read():
                         problems.append(f"{name}: CHANGELOG.md has no ## [{version}] - {date}")
                 continue
-            if path.startswith("changelog.d/"):
-                continue   # removed by both: compared as names above
             theirs = git("show", f"{merge}:{path}").splitlines()
             with open(os.path.join(root, path), encoding="utf-8") as f:
                 ours = f.read().splitlines()

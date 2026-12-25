@@ -91,12 +91,12 @@ calls.
    and `--write` removes the files (`scripts/collect-changelog.py` alone prints the section without changing
    anything).
 
-   It refuses before writing anything when the version is below the current one (the same version prepares it
-   again), when the tag `v<version>` exists, when the date is not a date or is before that of the latest version in
-   `CHANGELOG.md`, when an entry of `changelog.d/` is malformed, when a file it would change or remove has uncommitted
-   changes, and when a field holds a version that is neither the current nor the new one (a pin that an earlier
-   release missed: fix it by hand). A second run with the same arguments changes nothing. It never commits, pushes, tags, opens the pull request or
-   publishes anything.
+   It refuses before writing anything when the version is below the current one (the same version prepares it again),
+   when the tag `v<version>` exists (in the clone or on `origin`), when the date is not a date or is before that of
+   the latest version in `CHANGELOG.md`, when an entry of `changelog.d/` is malformed, when a file it would change or
+   remove has uncommitted changes, and when a field holds a version that is neither the current nor the new one (a
+   pin that an earlier release missed: fix it by hand). A second run with the same arguments changes nothing. It
+   never commits, pushes, tags, opens the pull request or publishes anything.
 
    What stays for a person, listed by the preview and in the draft:
    - **Historical text.** Every other line that names the current version (`CHANGELOG.md`, `changelog.d/`, `Tests/`,
@@ -105,7 +105,9 @@ calls.
      or earlier"). Two statements of `docs/install.md` about the releases up to a version ("Releases since … also
      carry", "Releases up to … are not immutable") are listed as `kept`; when the release changes what they say,
      edit them by hand. A field that the script no longer finds in its file is listed as `missing`; a new kind of
-     place that names the version is added to `FIELDS` in the script.
+     place that names the version is added to `FIELDS` in the script, and `scripts/verify-prepare-release.py` (below)
+     then names each line that it changes and that an earlier release pull request left alone: list those lines in
+     its `REPLAYS`.
    - **The changelog's wording.** Read the section and edit its wording, order and headings in `CHANGELOG.md` if
      needed: the draft shows it as collected.
    - **The pull request.** The draft follows the template, lists the files and fields changed, and leaves the checks

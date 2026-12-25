@@ -19,8 +19,8 @@ in the shape of .github/pull_request_template.md, with the release checks of doc
 unticked. It writes nothing. --write writes the same changes; it refuses when a file it would change or remove has
 changes that git has not committed, when a field holds a version that is neither the current nor the new one (a stale
 pin), and when the input is not valid (the version must be above the current one, or equal to it to prepare it again,
-when the fields that still hold the version below it in CHANGELOG.md are changed; the tag v<version> must not exist;
-the date must be a date, not before that of the latest version in CHANGELOG.md).
+when the fields that still hold the version below it in CHANGELOG.md are changed; the tag v<version> must not exist,
+here or on origin; the date must be a date, not before that of the latest version in CHANGELOG.md).
 The changelog is staged in a temporary copy with scripts/collect-changelog.py (--changelog, --fragments): the entries
 of changelog.d/ go into `## [<version>] - <date>`, and when that section exists already (entries of pull requests
 merged after the release pull request) into it, after its items, with an item that it holds already left out. A second
@@ -91,6 +91,10 @@ RELEASE_CHECKS = [
     "`scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process` (every expectation, N of N)",
     "`scripts/make-release.sh`",
 ]
+
+
+# False with --local-tags-only (for the tests that run on the repository itself without the network)
+REMOTE_TAGS = True
 
 
 class Refused(Exception):
@@ -263,6 +267,15 @@ def validate(root, version, date, current):
         raise Refused(f"{root}: not a git checkout (the tags and the uncommitted changes are read with git)")
     if tag.stdout.strip():
         raise Refused(f"the tag v{version} exists: a released version is not prepared again; give the next version")
+    # A clone that has not fetched the tag: ask the remote too
+    if REMOTE_TAGS and git(root, "remote", "get-url", "origin", check=False).returncode == 0:
+        remote = git(root, "ls-remote", "--tags", "origin", f"refs/tags/v{version}", check=False)
+        if remote.returncode != 0:
+            raise Refused(f"could not read the tags of origin to see whether v{version} exists:"
+                          f" {remote.stderr.strip()[:200]}")
+        if remote.stdout.strip():
+            raise Refused(f"the tag v{version} exists on origin: a released version is not prepared again; give the"
+                          " next version (and git fetch --tags)")
     text = read(root, "CHANGELOG.md") or ""
     dated = [s for s in changelog_sections(text) if s[0] != version and s[1]
              and re.fullmatch(r"\d{4}-\d{2}-\d{2}", s[1])]
@@ -414,7 +427,10 @@ def main():
     parser.add_argument("--check", action="store_true", help="check that the version is prepared; change nothing")
     parser.add_argument("--draft", help="also write the draft title and body of the pull request to this file")
     parser.add_argument("--root", default=REPO, help=argparse.SUPPRESS)
+    parser.add_argument("--local-tags-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    global REMOTE_TAGS
+    REMOTE_TAGS = not args.local_tags_only
     root = os.path.abspath(args.root)
     if args.write and args.check:
         print("prepare-release: give --write or --check, not both", file=sys.stderr)
