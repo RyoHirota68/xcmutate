@@ -126,6 +126,9 @@ public struct ExecutionPolicy: Equatable, Sendable {
         if config.sharedProcessByDefault, config.sharedProcess, !config.sharedProcessAuto {
             problems.append("sharedProcessByDefault says the mode is the default, which is auto, but sharedProcess (on) is set: set sharedProcessByDefault to false.")
         }
+        if config.impactMap != nil, !config.xcode.onlyTesting.isEmpty {
+            problems.append("impactMap chooses the suites itself and replaces xcode.onlyTesting: leave onlyTesting empty (skipTesting still leaves tests out).")
+        }
         if config.selectTestsAutomatically, config.impactMap != nil {
             problems.append("selectTestsAutomatically and impactMap both choose the suites: set one of them.")
         }
@@ -144,12 +147,14 @@ public struct ExecutionPolicy: Equatable, Sendable {
         if !config.directLaunch, !sharing {
             problems.append("directLaunch = false needs shared processes (sharedProcess or sharedProcessAuto).")
         }
-        if !config.directLaunch, config.launchDirectly {
+        // `launchDirectly` is tried when shared processes are not certain to run (off, or auto that decides against them)
+        if !config.directLaunch, config.launchDirectly, !config.sharedProcess || config.sharedProcessAuto {
             problems.append("directLaunch = false keeps the tool from starting the test hosts that launchDirectly asks for: set one of them.")
         }
-        // `launchDirectly` runs mutants with the tool's driver, which stops at the first failing test unless told not to
-        if !config.stopAtFirstFailure, !sharing, !config.launchDirectly {
-            problems.append("stopAtFirstFailure = false needs shared processes (sharedProcess or sharedProcessAuto) or launchDirectly.")
+        // `launchDirectly` too: a mutant reaches the tool's driver only to stop at its first failing test, so without
+        // that, launchDirectly would start no test host
+        if !config.stopAtFirstFailure, !sharing {
+            problems.append("stopAtFirstFailure = false needs shared processes (sharedProcess or sharedProcessAuto).")
         }
         if !config.narrowGate, !sharing || !config.selectTestsByReach {
             problems.append("narrowGate = false needs shared processes (sharedProcess or sharedProcessAuto) and selectTestsByReach.")
