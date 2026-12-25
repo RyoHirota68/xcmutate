@@ -85,16 +85,12 @@ import Testing
             { $0.xcode.container = ["-project", "/p/App.xcodeproj"] }, { $0.xcode.scheme = "Other" }, { $0.xcode.destination = "id=X" },
             { $0.xcode.testPlan = "Plan" }, { $0.xcode.extraTestArguments = ["-parallel-testing-enabled", "NO"] },
             { $0.xcode.skipTesting = ["T/C"] }, { $0.xcode.workingDirectory = "/p" }, { $0.prepareCommand = "make other" },
-            { $0.selectTestsAutomatically = true }, { $0.selectTestsByReach = true },
+            { $0.selectTestsAutomatically = true }, { $0.selectTestsByReach = true }, { $0.impactMap = URL(fileURLWithPath: "/nonexistent/map.json") },
         ]
         for change in changes {
             #expect(parts(options) != parts { options(&$0); change(&$0) })
             #expect(environment(options) != environment { options(&$0); change(&$0) })
         }
-        // An impact map: only --resume compares it (`reuseCountsAnImpactMapAsReach`)
-        let impact: (inout RunConfiguration) -> Void = { options(&$0); $0.impactMap = URL(fileURLWithPath: "/nonexistent/map.json") }
-        #expect(parts(options) != parts(impact))
-        #expect(environment(options) == environment(impact))
         // The toolchain is part of the reuse environment
         #expect(Reuse.environment(config: configuration(options), toolchain: "a") != Reuse.environment(config: configuration(options), toolchain: "b"))
     }
@@ -135,17 +131,6 @@ import Testing
         let changed = RunFingerprint.differences(earlier: RunFingerprint.components(parts: first, repositoryState: "s"),
                                                  now: RunFingerprint.components(parts: second, repositoryState: "s"))
         #expect(changed == "--select-tests or the contents of the impact map")
-    }
-
-    /// `--reuse` keeps the results of a run with reach for a run with an impact map and back (both narrow by reach,
-    /// and a Killed rests on a failed test either way); `--resume` tells them apart.
-    @Test func reuseCountsAnImpactMapAsReach() {
-        let map = URL(fileURLWithPath: "/nonexistent/impact.json")
-        let reach = environment { $0.selectTestsByReach = true }
-        #expect(environment { $0.selectTestsByReach = true; $0.impactMap = map } == reach)
-        #expect(environment { _ in } != reach)
-        #expect(environment { $0.selectTestsAutomatically = true; $0.selectTestsByReach = true } != reach)
-        #expect(parts { $0.selectTestsByReach = true; $0.impactMap = map } != parts { $0.selectTestsByReach = true })
     }
 
     /// The tests a run chose are compared on `--resume` themselves, not by their number.
