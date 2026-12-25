@@ -39,5 +39,11 @@ let package = Package(
             name: "MutatorCoreTests",
             dependencies: ["MutatorCore", "MutatorRunner"]
         ),
+        // The tests of the repository's scripts. They depend on none of the tool's modules, so they cannot run its code,
+        // and scripts/self-mutation.sh leaves them out (#404)
+        .testTarget(
+            name: "ScriptTests",
+            dependencies: []
+        ),
     ]
 )

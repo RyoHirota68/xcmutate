@@ -229,12 +229,12 @@ import Testing
         let repository = try Repository()
         try repository.git(["checkout", "-qb", "change"])
         try repository.write("Package.resolved", "{\"pins\": []}\n")
-        try repository.write("Tests/MutatorCoreTests/ArchiveSkipReplayTests.swift", "// changed\n")
+        try repository.write("Tests/ScriptTests/ArchiveSkipReplayTests.swift", "// changed\n")
         try repository.write("scripts/run-checks.py", "# changed\n")
         try repository.commit("lockfile")
         let result = try repository.classify()
         #expect(Self.reasons(result, "wide") == ["packaging input: Package.resolved",
-                                                 "the policy itself: Tests/MutatorCoreTests/ArchiveSkipReplayTests.swift"])
+                                                 "the policy itself: Tests/ScriptTests/ArchiveSkipReplayTests.swift"])
         #expect(Self.reasons(result, "narrow").contains("not covered by the rule: scripts/run-checks.py"))
     }
 
