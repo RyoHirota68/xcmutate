@@ -155,6 +155,8 @@ public struct ExecutionPolicy: Equatable, Sendable {
         // that, launchDirectly would start no test host
         if !config.stopAtFirstFailure, !sharing {
             problems.append("stopAtFirstFailure = false needs shared processes (sharedProcess or sharedProcessAuto).")
+        } else if !config.stopAtFirstFailure, config.launchDirectly, config.sharedProcessAuto {
+            problems.append("stopAtFirstFailure = false keeps launchDirectly from starting test hosts when auto decides against shared processes: set one of them.")
         }
         if !config.narrowGate, !sharing || !config.selectTestsByReach {
             problems.append("narrowGate = false needs shared processes (sharedProcess or sharedProcessAuto) and selectTestsByReach.")

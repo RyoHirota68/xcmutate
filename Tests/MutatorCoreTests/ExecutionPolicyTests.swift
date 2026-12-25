@@ -134,6 +134,7 @@ import Testing
             ("writeImpactMap needs", { $0.selectTestsByReach = true; $0.impactMap = Self.map; $0.writeImpactMap = Self.map }),
             ("stopAtFirstFailure = false", { $0.stopAtFirstFailure = false }),
             ("stopAtFirstFailure = false", { $0.stopAtFirstFailure = false; $0.launchDirectly = true }),
+            ("stopAtFirstFailure = false keeps launchDirectly", { $0.stopAtFirstFailure = false; $0.launchDirectly = true; $0.sharedProcessAuto = true }),
             ("impactMap chooses the suites itself", { $0.selectTestsByReach = true; $0.impactMap = Self.map; $0.xcode.onlyTesting = ["T/A"] }),
             ("narrowGate = false", { $0.sharedProcess = true; $0.narrowGate = false }),
         ]
