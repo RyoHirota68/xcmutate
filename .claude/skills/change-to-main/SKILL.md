@@ -128,6 +128,10 @@ done
 [ -n "$id" ] && gh run watch "$id" --exit-status  # in the background; about 50 minutes with the default two batches when runners are free
 ```
 
+Instead of `gh run watch`, `scripts/watch-regressions.py "$id" --head "$sha" --retry-unassigned` (from a clone of
+`main`, in the background) waits for the run and, when its only problem is a macOS job that got no runner, runs the
+failed jobs again (at most twice); it exits 0 when the run passed and 1, with the job's link, for anything else.
+
 No id after five minutes: the dispatch failed or ran another commit (the branch was not pushed, or was pushed
 again); look at `gh run list --workflow regressions.yml`. The job `regressions` must pass; link the run in the pull
 request. When no macOS runner is free, run them on the Mac instead, on the same commit, and quote the last line:
