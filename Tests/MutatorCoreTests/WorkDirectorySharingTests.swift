@@ -203,8 +203,8 @@ import Testing
         let journal = Journal(url: directory.appendingPathComponent("journal/observations.jsonl"))
         try journal.start(fingerprint: "f-\(root.path)", components: ["root": RunFingerprint.rootComponent(root), "tool": ToolInfo.version])
         for id in 0..<observed {
-            try journal.record(MutantObservation(key: "k\(id)", id: id, attempt: 1, exitStatus: 0, timedOut: false, summary: nil, activated: true,
-                                                 runnerErrorPattern: nil, durationSeconds: 1, timeoutSeconds: 60))
+            try journal.record(ConfigJournalAndReportTests.settled(MutantObservation(key: "k\(id)", id: id, attempt: 1, exitStatus: 0, timedOut: false, summary: nil,
+                                                                                     activated: true, runnerErrorPattern: nil, durationSeconds: 1, timeoutSeconds: 60)))
         }
         if finished { try journal.recordFinished() }
         journal.close()
