@@ -41,6 +41,13 @@ import Testing
         /// What ran, in order: `m3` a mutant, `c` the tests without mutants; `@1` on worker 1.
         var log: [String] = []
         var sharedDestination = false
+        /// A run (as in `log`) during which the run's stop is set, as an interrupt would set it while that run goes on.
+        var stopDuring: (run: String, stop: RunStop)?
+
+        /// Call with `lock` held, after the run is in `log`.
+        private func stopIfAsked() {
+            if let stopDuring, log.last == stopDuring.run { stopDuring.stop.stop(.interrupted) }
+        }
 
         private func summary(failed: Bool, crashed: Bool = false) -> TestSummary {
             // A crash ends the process: fewer tests ran than in the baseline
@@ -80,6 +87,7 @@ import Testing
             lock.lock()
             defer { running -= 1; lock.unlock() }
             log.append("m\(mutant.id)" + (worker == 0 ? "" : "@\(worker)"))
+            stopIfAsked()
             if broken.contains(worker) {
                 return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 70, timedOut: false, summary: nil, activated: false,
                                           runnerErrorPattern: "Unable to boot", durationSeconds: 0.1, timeoutSeconds: 60), "log")
@@ -119,6 +127,7 @@ import Testing
             lock.lock()
             defer { lock.unlock() }
             log.append("c" + (worker == 0 ? "" : "@\(worker)"))
+            stopIfAsked()
             if broken.contains(worker) { return (false, [], "log", 0.1) }
             if let runs = lasting[place(worker)], runs > 0 {
                 lasting[place(worker)] = runs - 1
@@ -133,12 +142,12 @@ import Testing
     }
 
     private func run(_ model: Model, mutants count: Int, workers: Int = 1, confirmation: KillConfirmation = .auto,
-                     in directory: URL) throws -> MutantExecutor {
+                     stop: RunStop = RunStop(), in directory: URL) throws -> MutantExecutor {
         let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
                                  extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
         let config = RunConfiguration(root: directory, files: [], changedLines: nil, onlyKeys: [], xcode: xcode, prepareCommand: nil,
                                       workDirectory: directory.appendingPathComponent("work"))
-        let session = RunSession(config: config)
+        let session = RunSession(config: config, stop: stop)
         let journal = Journal(url: directory.appendingPathComponent("journal-\(UUID().uuidString).jsonl"))
         try journal.start(fingerprint: "test")
         let invocation = Xcode(options: xcode, derivedData: directory)
@@ -172,6 +181,42 @@ import Testing
             #expect(leaks.count == 1)
             #expect(leaks.first?.key == ConfigJournalAndReportTests.mutant(0).key)
             #expect(leaks.first?.message.contains("LeakTests/testAudit()") == true)
+        }
+    }
+
+    /// The run is stopped (an interrupt, the time limit) while a mutant's tests run: what that run saw is not a result
+    /// of the mutant, which is left as not run, and nothing runs after it, not even the run without mutants that the
+    /// failed run would otherwise call for after the last mutant.
+    @Test func aRunStoppedDuringAMutantIsNotAResult() throws {
+        try withTemporaryDirectory { directory in
+            let model = Model()
+            model.behaviours = [0: .passes, 1: .passes, 2: .fails, 3: .passes]
+            let stop = RunStop()
+            model.stopDuring = ("m2", stop)
+            let executor = try run(model, mutants: 4, stop: stop, in: directory)
+            #expect((0..<4).map { executor.results[$0]?.status } == [.survived, .survived, nil, nil])
+            #expect(executor.pending.contains(ConfigJournalAndReportTests.mutant(2).key))
+            #expect(model.log == ["m0", "m1", "m2"])
+            #expect(executor.settleDestinations().isEmpty)
+            #expect(model.log == ["m0", "m1", "m2"])
+        }
+    }
+
+    /// The run is stopped during the run without mutants that must pass before the next mutant: that mutant is left
+    /// as not run, the run without mutants is not tried a second time, and none runs after the last mutant either.
+    @Test func aRunStoppedDuringARunWithoutMutantsLeavesTheNextMutantNotRun() throws {
+        try withTemporaryDirectory { directory in
+            let model = Model()
+            model.behaviours = [0: .failsAndLeavesState, 1: .passes, 2: .fails, 3: .passes]
+            let stop = RunStop()
+            model.stopDuring = ("c", stop)
+            let executor = try run(model, mutants: 4, stop: stop, in: directory)
+            #expect((0..<4).map { executor.results[$0]?.status } == [.killed, nil, nil, nil])
+            #expect(executor.pending.contains(ConfigJournalAndReportTests.mutant(1).key))
+            #expect(model.log == ["m0", "c"])
+            // The destination has not passed without mutants since mutant 0, but the run is over: nothing more runs
+            #expect(executor.settleDestinations().isEmpty)
+            #expect(model.log == ["m0", "c"])
         }
     }
 

@@ -110,6 +110,32 @@ import Testing
         #expect(second.reason == .timeLimit)
     }
 
+    /// The line about the limit is said when the limit stops the run, once, and not when the run had already stopped
+    /// for another reason (an interrupt): the reason stays the interrupt.
+    @Test func theLimitSaysSoOnlyWhenItStopsTheRun() {
+        final class Record: @unchecked Sendable {
+            let lock = NSLock()
+            var fires: [@Sendable () -> Void] = []
+            var said: [String] = []
+        }
+        let record = Record()
+        let schedule: (Double, @escaping @Sendable () -> Void) -> Void = { _, fire in record.fires.append(fire) }
+        let announce: @Sendable (String) -> Void = { line in record.lock.withLock { record.said.append(line) } }
+        let reached = RunStop()
+        _ = TimeLimit(seconds: 90, describedAs: "90s", stopping: reached, announce: announce, deadline: schedule)
+        record.fires[0]()
+        record.fires[0]()
+        #expect(reached.reason == .timeLimit)
+        #expect(record.said.count == 1)
+        #expect(record.said.first?.contains("the time limit (--time-limit 90s) is reached") == true)
+        let interrupted = RunStop()
+        _ = TimeLimit(seconds: 90, describedAs: "90s", stopping: interrupted, announce: announce, deadline: schedule)
+        #expect(!interrupted.interrupt())
+        record.fires[1]()
+        #expect(interrupted.reason == .interrupted)
+        #expect(record.said.count == 1)
+    }
+
     /// A child process stops when its own run is cut short, not when another run is.
     @Test func aChildStopsWithItsOwnRunOnly() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-run-stop-\(UUID().uuidString).log").path

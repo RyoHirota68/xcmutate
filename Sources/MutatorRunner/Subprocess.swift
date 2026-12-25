@@ -539,7 +539,10 @@ public final class TimeLimit: @unchecked Sendable {
     ///   - deadline: Schedules `fire` at the deadline; the tool's tests fire it when they want to.
     ///   - stop: The run that the limit belongs to. A deadline that comes after `cancel` (the run has ended, and another
     ///     run may have started) changes nothing: the limit holds only the stop of its own run.
+    ///   - announce: Says that the limit stopped the run (standard error); not called when the run had already
+    ///     stopped for another reason.
     init(seconds: Double, describedAs text: String, stopping stop: RunStop,
+         announce: @escaping @Sendable (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) },
          deadline: (_ seconds: Double, _ fire: @escaping @Sendable () -> Void) -> Void = { seconds, fire in
              DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: fire)
          }) {
@@ -549,7 +552,7 @@ public final class TimeLimit: @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             guard !cancelled, stop.reachTimeLimit() else { return }
-            FileHandle.standardError.write(Data("\n\(ToolInfo.name): the time limit (--time-limit \(text)) is reached; stopping child processes and writing the results so far...\n".utf8))
+            announce("\n\(ToolInfo.name): the time limit (--time-limit \(text)) is reached; stopping child processes and writing the results so far...\n")
         }
     }
 
