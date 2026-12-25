@@ -1,0 +1,144 @@
+# A pilot for #359, apart from the checks of pull requests (ci.yml is unchanged, and no job here is required): it runs
+# the Linux checks of one commit either as ci.yml does (layout `serial`: per toolchain one job, the unit tests and then
+# the runner check) or with the two parts in parallel jobs (layout `split`: per toolchain a job `unit` and a job
+# `runner`, each with its own checkout and build, and a small job `pilot linux (swift X)` that passes only when both
+# of its toolchain's jobs passed, as the required checks would). scripts/linux-layout-pilot.py dispatches the layouts
+# one after the other, in alternating order, and compares their times with scripts/ci-timing.py.
+#
+#   gh workflow run linux-layout-pilot.yml -f ref=<full SHA> -f layout=split
+#   gh workflow run linux-layout-pilot.yml -f ref=<full SHA> -f layout=split -f inject=runner-6.4
+#
+# `inject` tests the jobs that collect the results: unit-6.3, runner-6.3, unit-6.4 or runner-6.4 makes that job fail
+# at once in the first attempt (`gh run rerun <id> --failed` then passes), skip-runner-6.4 skips that job. Cancel a
+# run by hand to see a cancellation. A pull request that changes this file, linux-checks.yml or
+# scripts/require-jobs.sh runs both layouts, at the same time (for a result, not for a timing).
+name: Linux layout pilot
+run-name: "Linux layout pilot: ${{ inputs.layout || 'both' }} at ${{ inputs.ref || github.sha }}${{ (inputs.inject && inputs.inject != 'none') && format(', inject {0}', inputs.inject) || '' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "The full SHA of the commit to check"
+        required: true
+      layout:
+        description: "serial (as ci.yml), split (the two parts in parallel) or both"
+        type: choice
+        options: [split, serial, both]
+        default: split
+      inject:
+        description: "For testing the result jobs of split: a job that fails in the first attempt, or one skipped"
+        type: choice
+        options: [none, unit-6.3, runner-6.3, unit-6.4, runner-6.4, skip-runner-6.4]
+        default: none
+  pull_request:
+    paths:
+      - ".github/workflows/linux-layout-pilot.yml"
+      - ".github/workflows/linux-checks.yml"
+      - "scripts/require-jobs.sh"
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request replaces its run; runs started by hand never cancel each other
+  group: linux-layout-pilot-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  serial:
+    if: inputs.layout != 'split'
+    strategy:
+      fail-fast: false
+      matrix:
+        swift: ["6.3", "6.4"]
+    name: pilot serial (swift ${{ matrix.swift }})
+    uses: ./.github/workflows/linux-checks.yml
+    with:
+      swift: ${{ matrix.swift }}
+      task: all
+      ref: ${{ inputs.ref }}
+      artifact-prefix: pilot-serial
+
+  # One job per toolchain and part, not a matrix: each result job depends on its own toolchain's two jobs only
+  unit-6-3:
+    if: inputs.layout != 'serial'
+    name: pilot unit (swift 6.3)
+    uses: ./.github/workflows/linux-checks.yml
+    with:
+      swift: "6.3"
+      task: unit
+      ref: ${{ inputs.ref }}
+      artifact-prefix: pilot-split
+      inject-failure: ${{ inputs.inject == 'unit-6.3' }}
+
+  runner-6-3:
+    if: inputs.layout != 'serial'
+    name: pilot runner (swift 6.3)
+    uses: ./.github/workflows/linux-checks.yml
+    with:
+      swift: "6.3"
+      task: runner
+      ref: ${{ inputs.ref }}
+      artifact-prefix: pilot-split
+      inject-failure: ${{ inputs.inject == 'runner-6.3' }}
+
+  unit-6-4:
+    if: inputs.layout != 'serial'
+    name: pilot unit (swift 6.4)
+    uses: ./.github/workflows/linux-checks.yml
+    with:
+      swift: "6.4"
+      task: unit
+      ref: ${{ inputs.ref }}
+      artifact-prefix: pilot-split
+      inject-failure: ${{ inputs.inject == 'unit-6.4' }}
+
+  runner-6-4:
+    if: inputs.layout != 'serial' && inputs.inject != 'skip-runner-6.4'
+    name: pilot runner (swift 6.4)
+    uses: ./.github/workflows/linux-checks.yml
+    with:
+      swift: "6.4"
+      task: runner
+      ref: ${{ inputs.ref }}
+      artifact-prefix: pilot-split
+      inject-failure: ${{ inputs.inject == 'runner-6.4' }}
+
+  # always(): a cancelled run or a failed or skipped job must not skip these jobs, since a skipped job would pass a
+  # required check of the same name. They check out only the script, at the commit of the workflow
+  linux-6-3:
+    if: always() && inputs.layout != 'serial'
+    needs: [unit-6-3, runner-6-3]
+    name: pilot linux (swift 6.3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/require-jobs.sh
+          sparse-checkout-cone-mode: false
+      - name: The unit tests and the runner check of swift 6.3 passed
+        run: >-
+          scripts/require-jobs.sh "pilot linux (swift 6.3)"
+          "pilot unit (swift 6.3)=${{ needs.unit-6-3.result }}"
+          "pilot runner (swift 6.3)=${{ needs.runner-6-3.result }}"
+
+  linux-6-4:
+    if: always() && inputs.layout != 'serial'
+    needs: [unit-6-4, runner-6-4]
+    name: pilot linux (swift 6.4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/require-jobs.sh
+          sparse-checkout-cone-mode: false
+      - name: The unit tests and the runner check of swift 6.4 passed
+        run: >-
+          scripts/require-jobs.sh "pilot linux (swift 6.4)"
+          "pilot unit (swift 6.4)=${{ needs.unit-6-4.result }}"
+          "pilot runner (swift 6.4)=${{ needs.runner-6-4.result }}"

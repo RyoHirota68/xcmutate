@@ -1,0 +1,927 @@
+{
+ "repo": "owner/repo",
+ "responses": {
+  "repos/owner/repo/actions/jobs/1001/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/portable-unit-tests.sh\n2026-12-25T10:00:00.0000000Z == not a section\n2026-12-25T10:00:00.0000000Z portable-unit-tests: listed 900, ran 900, skipped 0, of 905 tests\n2026-12-25T10:00:00.0000000Z ##[group]Run scripts/verify-swiftpm-runner.sh\n2026-12-25T10:00:00.0000000Z == 1. LogicKit\n2026-12-25T10:00:00.0000000Z 1505 |   if runner == .swiftpm {\n2026-12-25T10:00:00.0000000Z == 2. Each kind of result\n2026-12-25T10:00:00.0000000Z all checks of --runner swiftpm passed\n",
+  "repos/owner/repo/actions/jobs/1002/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/portable-unit-tests.sh\n2026-12-25T10:00:00.0000000Z portable-unit-tests: listed 900, ran 900, skipped 0, of 905 tests\n2026-12-25T10:00:00.0000000Z ##[group]Run scripts/verify-swiftpm-runner.sh\n2026-12-25T10:00:00.0000000Z == 1. LogicKit\n2026-12-25T10:00:00.0000000Z 1505 |   if runner == .swiftpm {\n2026-12-25T10:00:00.0000000Z == 2. Each kind of result\n2026-12-25T10:00:00.0000000Z all checks of --runner swiftpm passed\n",
+  "repos/owner/repo/actions/jobs/1003/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/portable-unit-tests.sh\n2026-12-25T10:00:00.0000000Z portable-unit-tests: listed 900, ran 900, skipped 0, of 905 tests\n",
+  "repos/owner/repo/actions/jobs/1004/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/verify-swiftpm-runner.sh\n2026-12-25T10:00:00.0000000Z == 1. LogicKit\n2026-12-25T10:00:00.0000000Z 1505 |   if runner == .swiftpm {\n2026-12-25T10:00:00.0000000Z == 2. Each kind of result\n2026-12-25T10:00:00.0000000Z all checks of --runner swiftpm passed\n",
+  "repos/owner/repo/actions/jobs/1005/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/portable-unit-tests.sh\n2026-12-25T10:00:00.0000000Z portable-unit-tests: listed 900, ran 900, skipped 0, of 905 tests\n",
+  "repos/owner/repo/actions/jobs/1006/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/verify-swiftpm-runner.sh\n2026-12-25T10:00:00.0000000Z == 1. LogicKit\n2026-12-25T10:00:00.0000000Z 1505 |   if runner == .swiftpm {\n2026-12-25T10:00:00.0000000Z == 2. Each kind of result\n2026-12-25T10:00:00.0000000Z all checks of --runner swiftpm passed\n",
+  "repos/owner/repo/actions/jobs/1009/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/portable-unit-tests.sh\n2026-12-25T10:00:00.0000000Z portable-unit-tests: listed 900, ran 900, skipped 0, of 905 tests\n",
+  "repos/owner/repo/actions/jobs/1010/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/verify-swiftpm-runner.sh\n2026-12-25T10:00:00.0000000Z == 1. LogicKit\n2026-12-25T10:00:00.0000000Z 1505 |   if runner == .swiftpm {\n2026-12-25T10:00:00.0000000Z == 2. Each kind of result\n2026-12-25T10:00:00.0000000Z all checks of --runner swiftpm passed\n",
+  "repos/owner/repo/actions/jobs/1011/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/portable-unit-tests.sh\n2026-12-25T10:00:00.0000000Z portable-unit-tests: listed 900, ran 900, skipped 0, of 905 tests\n",
+  "repos/owner/repo/actions/jobs/1012/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/verify-swiftpm-runner.sh\n2026-12-25T10:00:00.0000000Z == 1. LogicKit\n2026-12-25T10:00:00.0000000Z 1505 |   if runner == .swiftpm {\n2026-12-25T10:00:00.0000000Z == 2. Each kind of result\n2026-12-25T10:00:00.0000000Z all checks of --runner swiftpm passed\n",
+  "repos/owner/repo/actions/jobs/1015/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/portable-unit-tests.sh\n2026-12-25T10:00:00.0000000Z portable-unit-tests: listed 900, ran 900, skipped 0, of 905 tests\n2026-12-25T10:00:00.0000000Z ##[group]Run scripts/verify-swiftpm-runner.sh\n2026-12-25T10:00:00.0000000Z == 1. LogicKit\n2026-12-25T10:00:00.0000000Z 1505 |   if runner == .swiftpm {\n2026-12-25T10:00:00.0000000Z == 2. Each kind of result\n2026-12-25T10:00:00.0000000Z all checks of --runner swiftpm passed\n",
+  "repos/owner/repo/actions/jobs/1016/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/portable-unit-tests.sh\n2026-12-25T10:00:00.0000000Z portable-unit-tests: listed 900, ran 900, skipped 0, of 905 tests\n2026-12-25T10:00:00.0000000Z ##[group]Run scripts/verify-swiftpm-runner.sh\n2026-12-25T10:00:00.0000000Z == 1. LogicKit\n2026-12-25T10:00:00.0000000Z 1505 |   if runner == .swiftpm {\n2026-12-25T10:00:00.0000000Z == 2. Each kind of result\n2026-12-25T10:00:00.0000000Z all checks of --runner swiftpm passed\n",
+  "repos/owner/repo/actions/jobs/1017/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/portable-unit-tests.sh\n2026-12-25T10:00:00.0000000Z portable-unit-tests: listed 900, ran 900, skipped 0, of 905 tests\n",
+  "repos/owner/repo/actions/jobs/1018/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/verify-swiftpm-runner.sh\n2026-12-25T10:00:00.0000000Z == 1. LogicKit\n2026-12-25T10:00:00.0000000Z 1505 |   if runner == .swiftpm {\n2026-12-25T10:00:00.0000000Z == 2. Each kind of result\n2026-12-25T10:00:00.0000000Z all checks of --runner swiftpm passed\n",
+  "repos/owner/repo/actions/jobs/1019/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/portable-unit-tests.sh\n2026-12-25T10:00:00.0000000Z portable-unit-tests: listed 900, ran 900, skipped 0, of 905 tests\n",
+  "repos/owner/repo/actions/jobs/1020/logs": "",
+  "repos/owner/repo/actions/jobs/1023/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/verify-swiftpm-runner.sh\n2026-12-25T10:00:00.0000000Z == 1. LogicKit\n2026-12-25T10:00:00.0000000Z 1505 |   if runner == .swiftpm {\n2026-12-25T10:00:00.0000000Z == 2. Each kind of result\n2026-12-25T10:00:00.0000000Z all checks of --runner swiftpm passed\n",
+  "repos/owner/repo/actions/jobs/1025/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/portable-unit-tests.sh\n2026-12-25T10:00:00.0000000Z portable-unit-tests: listed 900, ran 900, skipped 0, of 905 tests\n",
+  "repos/owner/repo/actions/jobs/1026/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/verify-swiftpm-runner.sh\n2026-12-25T10:00:00.0000000Z == 1. LogicKit\n2026-12-25T10:00:00.0000000Z 1505 |   if runner == .swiftpm {\n2026-12-25T10:00:00.0000000Z == 2. Each kind of result\n2026-12-25T10:00:00.0000000Z all checks of --runner swiftpm passed\n",
+  "repos/owner/repo/actions/jobs/1027/logs": "2026-12-25T10:00:00.0000000Z ##[group]Run scripts/portable-unit-tests.sh\n2026-12-25T10:00:00.0000000Z portable-unit-tests: listed 900, ran 900, skipped 0, of 905 tests\n",
+  "repos/owner/repo/actions/runs/101": {
+   "conclusion": "success",
+   "created_at": "2026-12-25T10:00:00Z",
+   "display_title": "Linux layout pilot: serial at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "event": "workflow_dispatch",
+   "head_branch": "main",
+   "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "html_url": "https://github.com/owner/repo/actions/runs/101",
+   "id": 101,
+   "name": "Linux layout pilot",
+   "path": ".github/workflows/linux-layout-pilot.yml",
+   "run_attempt": 1,
+   "run_started_at": "2026-12-25T10:00:00Z",
+   "status": "completed",
+   "updated_at": "2026-12-25T10:08:30Z"
+  },
+  "repos/owner/repo/actions/runs/101/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-25T10:08:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:00:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/101/job/1001",
+     "id": 1001,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot serial (swift 6.3) / all",
+     "run_attempt": 1,
+     "run_id": 101,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:00:20Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:08:00Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:00:20Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T10:08:30Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:00:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/101/job/1002",
+     "id": 1002,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot serial (swift 6.4) / all",
+     "run_attempt": 1,
+     "run_id": 101,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:00:25Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:08:30Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:00:25Z",
+       "status": "completed"
+      }
+     ]
+    }
+   ],
+   "total_count": 2
+  },
+  "repos/owner/repo/actions/runs/102": {
+   "conclusion": "success",
+   "created_at": "2026-12-25T10:20:00Z",
+   "display_title": "Linux layout pilot: split at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "event": "workflow_dispatch",
+   "head_branch": "main",
+   "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "html_url": "https://github.com/owner/repo/actions/runs/102",
+   "id": 102,
+   "name": "Linux layout pilot",
+   "path": ".github/workflows/linux-layout-pilot.yml",
+   "run_attempt": 1,
+   "run_started_at": "2026-12-25T10:20:00Z",
+   "status": "completed",
+   "updated_at": "2026-12-25T10:25:00Z"
+  },
+  "repos/owner/repo/actions/runs/102/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-25T10:24:20Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:20:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/102/job/1003",
+     "id": 1003,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot unit (swift 6.3) / unit",
+     "run_attempt": 1,
+     "run_id": 102,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:20:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:24:20Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:20:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T10:24:10Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:20:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/102/job/1004",
+     "id": 1004,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot runner (swift 6.3) / runner",
+     "run_attempt": 1,
+     "run_id": 102,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:20:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:24:10Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:20:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T10:24:20Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:20:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/102/job/1005",
+     "id": 1005,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot unit (swift 6.4) / unit",
+     "run_attempt": 1,
+     "run_id": 102,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:20:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:24:20Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:20:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T10:24:10Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:20:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/102/job/1006",
+     "id": 1006,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot runner (swift 6.4) / runner",
+     "run_attempt": 1,
+     "run_id": 102,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:20:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:24:10Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:20:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T10:24:40Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:24:20Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/102/job/1007",
+     "id": 1007,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 102,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:24:30Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:24:40Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:24:30Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T10:25:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:24:40Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/102/job/1008",
+     "id": 1008,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 102,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:24:50Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:25:00Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:24:50Z",
+       "status": "completed"
+      }
+     ]
+    }
+   ],
+   "total_count": 6
+  },
+  "repos/owner/repo/actions/runs/103": {
+   "conclusion": "success",
+   "created_at": "2026-12-25T10:40:00Z",
+   "display_title": "Linux layout pilot: split at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "event": "workflow_dispatch",
+   "head_branch": "main",
+   "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "html_url": "https://github.com/owner/repo/actions/runs/103",
+   "id": 103,
+   "name": "Linux layout pilot",
+   "path": ".github/workflows/linux-layout-pilot.yml",
+   "run_attempt": 1,
+   "run_started_at": "2026-12-25T10:40:00Z",
+   "status": "completed",
+   "updated_at": "2026-12-25T10:45:20Z"
+  },
+  "repos/owner/repo/actions/runs/103/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-25T10:44:40Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:40:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/103/job/1009",
+     "id": 1009,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot unit (swift 6.3) / unit",
+     "run_attempt": 1,
+     "run_id": 103,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:40:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:44:40Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:40:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T10:44:30Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:40:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/103/job/1010",
+     "id": 1010,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot runner (swift 6.3) / runner",
+     "run_attempt": 1,
+     "run_id": 103,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:40:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:44:30Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:40:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T10:44:40Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:40:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/103/job/1011",
+     "id": 1011,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot unit (swift 6.4) / unit",
+     "run_attempt": 1,
+     "run_id": 103,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:40:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:44:40Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:40:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T10:44:30Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:40:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/103/job/1012",
+     "id": 1012,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot runner (swift 6.4) / runner",
+     "run_attempt": 1,
+     "run_id": 103,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:40:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:44:30Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:40:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T10:45:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:44:40Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/103/job/1013",
+     "id": 1013,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 103,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:44:50Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:45:00Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:44:50Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T10:45:20Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T10:45:00Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/103/job/1014",
+     "id": 1014,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 103,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T10:45:10Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T10:45:20Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T10:45:10Z",
+       "status": "completed"
+      }
+     ]
+    }
+   ],
+   "total_count": 6
+  },
+  "repos/owner/repo/actions/runs/104": {
+   "conclusion": "success",
+   "created_at": "2026-12-25T11:00:00Z",
+   "display_title": "Linux layout pilot: serial at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "event": "workflow_dispatch",
+   "head_branch": "main",
+   "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "html_url": "https://github.com/owner/repo/actions/runs/104",
+   "id": 104,
+   "name": "Linux layout pilot",
+   "path": ".github/workflows/linux-layout-pilot.yml",
+   "run_attempt": 1,
+   "run_started_at": "2026-12-25T11:00:00Z",
+   "status": "completed",
+   "updated_at": "2026-12-25T11:09:00Z"
+  },
+  "repos/owner/repo/actions/runs/104/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-25T11:08:20Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T11:00:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/104/job/1015",
+     "id": 1015,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot serial (swift 6.3) / all",
+     "run_attempt": 1,
+     "run_id": 104,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:00:20Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:08:20Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:00:20Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T11:09:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T11:00:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/104/job/1016",
+     "id": 1016,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot serial (swift 6.4) / all",
+     "run_attempt": 1,
+     "run_id": 104,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:00:25Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:09:00Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:00:25Z",
+       "status": "completed"
+      }
+     ]
+    }
+   ],
+   "total_count": 2
+  },
+  "repos/owner/repo/actions/runs/105": {
+   "conclusion": "failure",
+   "created_at": "2026-12-25T11:20:00Z",
+   "display_title": "Linux layout pilot: split at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, inject runner-6.4",
+   "event": "workflow_dispatch",
+   "head_branch": "main",
+   "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "html_url": "https://github.com/owner/repo/actions/runs/105",
+   "id": 105,
+   "name": "Linux layout pilot",
+   "path": ".github/workflows/linux-layout-pilot.yml",
+   "run_attempt": 2,
+   "run_started_at": "2026-12-25T11:20:00Z",
+   "status": "completed",
+   "updated_at": "2026-12-25T11:31:10Z"
+  },
+  "repos/owner/repo/actions/runs/105/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-25T11:24:20Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T11:20:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/105/job/1017",
+     "id": 1017,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot unit (swift 6.3) / unit",
+     "run_attempt": 1,
+     "run_id": 105,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:20:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:24:20Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:20:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T11:24:10Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T11:20:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/105/job/1018",
+     "id": 1018,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot runner (swift 6.3) / runner",
+     "run_attempt": 1,
+     "run_id": 105,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:20:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:24:10Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:20:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T11:24:30Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T11:20:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/105/job/1019",
+     "id": 1019,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot unit (swift 6.4) / unit",
+     "run_attempt": 1,
+     "run_id": 105,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:20:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:24:30Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:20:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T11:20:40Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-25T11:20:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/105/job/1020",
+     "id": 1020,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot runner (swift 6.4) / runner",
+     "run_attempt": 1,
+     "run_id": 105,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:20:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:20:40Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:20:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T11:24:40Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T11:24:20Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/105/job/1021",
+     "id": 1021,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 105,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:24:30Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:24:40Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:24:30Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T11:24:50Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-25T11:24:30Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/105/job/1022",
+     "id": 1022,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 105,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:24:40Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:24:50Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:24:40Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T11:30:50Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T11:26:40Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/105/job/1023",
+     "id": 1023,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot runner (swift 6.4) / runner",
+     "run_attempt": 2,
+     "run_id": 105,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:26:50Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:30:50Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:26:50Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T11:31:10Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T11:30:50Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/105/job/1024",
+     "id": 1024,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot linux (swift 6.4)",
+     "run_attempt": 2,
+     "run_id": 105,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:31:00Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:31:10Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:31:00Z",
+       "status": "completed"
+      }
+     ]
+    }
+   ],
+   "total_count": 8
+  },
+  "repos/owner/repo/actions/runs/106": {
+   "conclusion": "failure",
+   "created_at": "2026-12-25T11:40:00Z",
+   "display_title": "Linux layout pilot: split at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "event": "workflow_dispatch",
+   "head_branch": "main",
+   "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "html_url": "https://github.com/owner/repo/actions/runs/106",
+   "id": 106,
+   "name": "Linux layout pilot",
+   "path": ".github/workflows/linux-layout-pilot.yml",
+   "run_attempt": 1,
+   "run_started_at": "2026-12-25T11:40:00Z",
+   "status": "completed",
+   "updated_at": "2026-12-25T11:55:25Z"
+  },
+  "repos/owner/repo/actions/runs/106/jobs?filter=all&per_page=100&page=1": {
+   "jobs": [
+    {
+     "completed_at": "2026-12-25T11:44:10Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T11:40:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/106/job/1025",
+     "id": 1025,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot unit (swift 6.3) / unit",
+     "run_attempt": 1,
+     "run_id": 106,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:40:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:44:10Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:40:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T11:44:00Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T11:40:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/106/job/1026",
+     "id": 1026,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot runner (swift 6.3) / runner",
+     "run_attempt": 1,
+     "run_id": 106,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:40:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:44:00Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:40:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T11:44:20Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T11:40:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/106/job/1027",
+     "id": 1027,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot unit (swift 6.4) / unit",
+     "run_attempt": 1,
+     "run_id": 106,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:40:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:44:20Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:40:15Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T11:55:05Z",
+     "conclusion": "cancelled",
+     "created_at": "2026-12-25T11:40:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/106/job/1028",
+     "id": 1028,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot runner (swift 6.4) / runner",
+     "run_attempt": 1,
+     "run_id": 106,
+     "runner_name": "",
+     "started_at": "2026-12-25T11:40:05Z",
+     "status": "completed",
+     "steps": []
+    },
+    {
+     "completed_at": "2026-12-25T11:44:30Z",
+     "conclusion": "success",
+     "created_at": "2026-12-25T11:44:10Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/106/job/1029",
+     "id": 1029,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot linux (swift 6.3)",
+     "run_attempt": 1,
+     "run_id": 106,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:44:20Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:44:30Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:44:20Z",
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "completed_at": "2026-12-25T11:55:25Z",
+     "conclusion": "failure",
+     "created_at": "2026-12-25T11:55:05Z",
+     "html_url": "https://github.com/owner/repo/actions/runs/106/job/1030",
+     "id": 1030,
+     "labels": [
+      "ubuntu-latest"
+     ],
+     "name": "pilot linux (swift 6.4)",
+     "run_attempt": 1,
+     "run_id": 106,
+     "runner_name": "GitHub Actions 1",
+     "started_at": "2026-12-25T11:55:15Z",
+     "status": "completed",
+     "steps": [
+      {
+       "completed_at": "2026-12-25T11:55:25Z",
+       "conclusion": "success",
+       "name": "Set up job",
+       "number": 1,
+       "started_at": "2026-12-25T11:55:15Z",
+       "status": "completed"
+      }
+     ]
+    }
+   ],
+   "total_count": 6
+  },
+  "repos/owner/repo/check-runs/1028/annotations": [
+   {
+    "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+   }
+  ]
+ }
+}

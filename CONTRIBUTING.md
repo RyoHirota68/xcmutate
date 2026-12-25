@@ -382,6 +382,26 @@ scripts/archive-skip-replay.py --base origin/main --head HEAD        # one local
 `ArchiveSkipReplayTests` replays a recording of 20 pull requests (`scripts/fixtures/archive-skip`) and checks
 renames, a changed lockfile and a missing merge base in a repository that it makes.
 
+Each required Linux job runs the portable unit tests and then `scripts/verify-swiftpm-runner.sh`, one after the other.
+[#359](https://github.com/RyoHirota68/xcmutate/issues/359) measures whether two parallel jobs per toolchain would give
+the required results sooner, with a pilot that changes none of the checks of pull requests:
+`.github/workflows/linux-layout-pilot.yml`, started by hand, runs one commit's Linux checks either as `ci.yml` does
+(`serial`) or as a job for each script with its own checkout and build, plus a job `pilot linux (swift X)` that passes
+only when both of its toolchain's jobs passed (`split`, with `scripts/require-jobs.sh`). Both layouts call
+`.github/workflows/linux-checks.yml`, whose task `all` runs the commands of the job `linux` of `ci.yml`
+(`LinuxLayoutPilotTests` compares them). The input `inject` makes one job of `split` fail in the first attempt or be
+skipped, to test the result jobs; a cancellation is tested by cancelling a run.
+
+```bash
+scripts/linux-layout-pilot.py dispatch --ref <full SHA> --pairs 3 --out pilot-runs.json   # one run at a time, alternating which layout comes first
+scripts/linux-layout-pilot.py compare --runs pilot-runs.json > pilot.md                   # only reads
+```
+
+`compare` times each run from its creation to the end of its two result jobs (queue, result jobs and re-run attempts
+included), and gives the longest queue, the Linux runner time and, from the logs, how many unit tests ran and which
+sections of the runner check passed, then the medians per layout and the difference per pair. Runs with an injected
+failure, of both layouts at once, or whose result jobs did not all pass are listed and left out of the medians.
+
 The jobs of `ci.yml` that run the unit tests (`unit-tests` and `linux`) end with a table of the slowest suites and the
 time of the whole run in their summary, from `scripts/slow-suites.py`; the same works on a local log
 (`swift test 2>&1 | tee test.log; scripts/slow-suites.py test.log`). The table is for reading: no time limit fails a
