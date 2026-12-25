@@ -53,12 +53,15 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   tests gets none. One merged by scripts/merge-batch.py counts with the self-mutation of its batch commit, from
   batches.jsonl (--batches), when every pull request of the batch was merged (#436).
 - **Tests changed after a pull request (#435)**: for a pull request whose run on its head passed with a record of the
-  tests that detected each mutant, the mutants whose test is declared in a Swift file of Tests/ that a commit of main
-  after its merge base changed (before or after the change; all of them when another input of the tests changed) are
+  tests that detected each mutant (in results.jsonl, or in the report of a run of checks.yml in its artifact), the
+  mutants whose test may run what a commit of main after its merge base changed in a Swift file of Tests/ (declared
+  there before or after the change, or naming what it declares, through other helpers too; all of them when another
+  input of the tests changed) are
   run again at the candidate with one scripts/self-mutation.sh --only, read from --self-mutation-dir: a row each,
   passed when every one is detected there, failed on one that Survived or is NotReached, incomplete on a key that
-  names no mutant there (a run at the candidate since its merge base answers that, and any of these rows). A pull
-  request whose run records no killing tests is named as not checked, and does not stop the release.
+  names no mutant there (a run at the candidate since its merge base answers that, and any of these rows; it counts
+  when its survivors are all on lines that other rows of the release changed last). A pull request whose run records
+  no killing tests is named as not checked, and does not stop the release.
 - **Local records**: `--local` (a file, or a directory whose *.jsonl files are read: the results.jsonl of each
   worktree, kept under a name of its own before the worktree was removed) reads the lines that scripts/run-checks.py
   appends to .build/checks/results.jsonl
@@ -97,6 +100,7 @@ Exit status: 0 every item passed, 1 something is not passed, 2 usage, 3 an answe
 import argparse
 import datetime
 import importlib.util
+import io
 import json
 import os
 import re
@@ -104,6 +108,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CI = ".github/workflows/ci.yml"
@@ -188,6 +193,17 @@ class Source:
         value = keep(value) if keep else value
         self.responses[path] = value
         return value
+
+    def download(self, path):
+        """The bytes that `gh api <path>` answers (an artifact's zip); never replayed, as only a fact keeps what is
+        read from them."""
+        try:
+            result = subprocess.run([self.gh, "api", path], capture_output=True)
+        except OSError as error:
+            raise Failure(f"cannot run gh ({error.strerror})")
+        if result.returncode != 0:
+            raise Failure(f"gh api {path}: {result.stderr.decode(errors='replace').strip()}")
+        return result.stdout
 
     def fact(self, key, compute):
         """A value read from git (or another local source), by key."""
@@ -1095,9 +1111,10 @@ FALLBACK_REASON = "it ran on the fallback file"
 OLD_RUNNER_REASON = "the head's scripts/run-checks.py passes self-mutation whatever survives (before #226)"
 
 
-def local_pull_items(paths, target, explains, head=None):
+def local_pull_items(paths, target, explains, head=None, others=None):
     """Evidence for one target from results.jsonl: a whole run of self-mutation on its head (or `head`, the candidate),
-    --since its merge base."""
+    --since its merge base. At the candidate, `others` tells whether the survivors of a run are all on lines that
+    later pull requests changed (later_survivors)."""
     head = head or target["head"]
     items = []
     for path in paths:
@@ -1142,6 +1159,9 @@ def local_pull_items(paths, target, explains, head=None):
                                     target["body"], explains):
                 items.append(item("self-mutation", "passed", f"{line.split(' (Survived:')[0]}; the pull request explains"
                                   " each survivor", killed=killed_by(path, record), **common))
+            elif others and (theirs := others(survivor_spans(local_results(path, record), line))):
+                items.append(item("self-mutation", "passed", f"{line.split(' (Survived:')[0]}; {theirs}",
+                                  killed=killed_by(path, record), **common))
             else:
                 items.append(item("self-mutation", "failed", line or "failed", **common))
     # As scripts/verify-pr.py reads results.json (the newest result of a check for a commit): of the runs on the head
@@ -1233,6 +1253,18 @@ def kept_results(path, record):
     return report["results"]
 
 
+def local_results(path, record):
+    """The compact results of a line of results.jsonl: where its Survived mutants are, as the line records them
+    (#435), else from the report its run kept; None when neither tells."""
+    if isinstance(record.get("survivedLines"), dict) and isinstance(record.get("survived"), list):
+        spans = record["survivedLines"]
+        return [{"key": k, "status": "Survived", "killedBy": [], "file": (spans.get(k) or [None])[0],
+                 "start": (spans.get(k) or [None, None])[1], "end": (spans.get(k) or [None, None, None])[2]}
+                for k in record["survived"] if isinstance(spans.get(k), list) and len(spans[k]) == 3]
+    results = kept_results(path, record)
+    return compact_results(results) if results is not None else None
+
+
 def killed_by(path, record):
     """{stable key: the tests that killed it} of a line of results.jsonl: its own record (#435), else the report its
     run kept; None when neither tells."""
@@ -1244,6 +1276,102 @@ def killed_by(path, record):
     return {r["mutant"]["key"]: [t for t in r.get("killedBy") or [] if isinstance(t, str)] for r in results
             if isinstance(r, dict) and r.get("status") in ("Killed", "Crash", "Timeout") and isinstance(r.get("mutant"), dict)
             and isinstance(r["mutant"].get("key"), str)}
+
+
+# How scripts/run-checks.py ends the line of a run that failed only because mutants Survived (from #403)
+SURVIVED_NOTE = ("(Survived: add a test, accept an equivalent mutant, or explain it in the pull request: its stable"
+                 " key, then \"Reason:\" and why; see reports/self-mutation/report.md)")
+
+
+def failed_on_survivors(line):
+    """Whether the line of a self-mutation run says that it failed on its Survived mutants alone."""
+    return (line or "").endswith(SURVIVED_NOTE) or (line or "").endswith(LEGACY_SURVIVED_NOTE)
+
+
+def compact_results(results):
+    """[{key, status, killedBy, file, start, end}] of a report's results (the lines that each mutant spans)."""
+    out = []
+    for r in results or []:
+        mutant = r.get("mutant") if isinstance(r, dict) else None
+        if not isinstance(mutant, dict) or not isinstance(mutant.get("key"), str):
+            continue
+        line = lambda point: point.get("line") if isinstance(point, dict) and isinstance(point.get("line"), int) else None
+        out.append({"key": mutant["key"], "status": r.get("status"),
+                    "killedBy": [t for t in r.get("killedBy") or [] if isinstance(t, str)],
+                    "file": mutant.get("file") if isinstance(mutant.get("file"), str) else None,
+                    "start": line(mutant.get("start")), "end": line(mutant.get("end"))})
+    return out
+
+
+def survivor_spans(results, line):
+    """[(key, file, first line, last line)] of the Survived mutants of a run that failed on them alone, when the
+    results are that run's (as many as its line counts) and say where each one is; else None."""
+    count = re.search(r"\b(\d+) Survived\b", line or "")
+    if results is None or not failed_on_survivors(line) or not count:
+        return None
+    survived = [r for r in results if r["status"] == "Survived"]
+    if len(survived) != int(count.group(1)) or not survived or not all(
+            r["file"] and r["start"] and r["end"] and r["start"] <= r["end"] for r in survived):
+        return None
+    return [(r["key"], r["file"], r["start"], r["end"]) for r in survived]
+
+
+def killed_of(results):
+    """{stable key: the tests that detected it} of compact results (None for none)."""
+    if results is None:
+        return None
+    return {r["key"]: r["killedBy"] for r in results or [] if r["status"] in ("Killed", "Crash", "Timeout")}
+
+
+def artifact_results(source, check):
+    """The results (compact_results) of the self-mutation report that a job of checks.yml kept in its run's artifact
+    (checks-<job>, `.build/checks/reports/`), or None: when it expired (14 days), or when none of its reports is a
+    whole run at the commit since the same commit that ended while the job ran. `check`: {run, commit, since, started,
+    ended}."""
+    def compute():
+        try:
+            listing = source.api(f"repos/{source.repo}/actions/runs/{check['run']}/artifacts?per_page=100",
+                                 lambda v: {"artifacts": [{k: a.get(k) for k in ("id", "name", "expired")}
+                                                          for a in v.get("artifacts", [])]})
+        except Failure:
+            return None
+        for artifact in listing["artifacts"]:
+            if not str(artifact.get("name") or "").startswith("checks-") or artifact.get("expired"):
+                continue
+            try:
+                archive = zipfile.ZipFile(io.BytesIO(source.download(f"repos/{source.repo}/actions/artifacts/{artifact['id']}/zip")))
+            except (Failure, zipfile.BadZipFile):
+                archive = None
+            if archive is None:
+                continue
+            names = archive.namelist()
+            def read(suffix):
+                name = next((n for n in names if n == suffix or n.endswith("/" + suffix)), None)
+                try:
+                    return json.loads(archive.read(name)) if name else None
+                except ValueError:
+                    return None
+            report, selection = read("reports/self-mutation/report.json"), read("reports/self-mutation/selection.json")
+            if not isinstance(report, dict) or not isinstance(selection, dict) or not isinstance(report.get("results"), list):
+                continue
+            started, ended = normal_time(check.get("started")), normal_time(check.get("ended"))
+            if (whole_run_at(report, selection, check["commit"]) and selection.get("sinceCommit") == check["since"]
+                    and started and ended
+                    and started <= (normal_time(report["startedAt"]) or "") <= (normal_time(report["finishedAt"]) or "~") <= ended):
+                return compact_results(report["results"])
+        return None
+    return source.fact(f"artifact results {check['run']} {check['commit']} {check['since']} {check.get('started')}"
+                       f" {check.get('ended')}", compute)
+
+
+def blame(source, candidate, file, first, last):
+    """The commits that last changed each line from `first` to `last` of `file` at the candidate, or None."""
+    def compute():
+        out = git("blame", "--porcelain", "-L", f"{first},{last}", candidate, "--", file)
+        if out is None:
+            return None
+        return [l.split()[0] for l in out.splitlines() if re.match(r"^[0-9a-f]{40} \d+ \d+", l)]
+    return source.fact(f"blame {candidate} {file} {first} {last}", compute)
 
 
 def survived_explained(keys, body, explains):
@@ -1274,7 +1402,7 @@ def pull_log(source, job_id, logs={}):
     return logs[job_id]
 
 
-def github_pull_items(source, listed, target, unread, head=None):
+def github_pull_items(source, listed, target, unread, head=None, others=None):
     """Evidence for one target from runs of checks.yml: a job that checked out its head (or `head`, the candidate) and
     ran self-mutation with its merge base as BASE. Survivors of a run on GitHub are not explained there (verify-pr.py
     counts local ones)."""
@@ -1372,7 +1500,16 @@ def github_pull_items(source, listed, target, unread, head=None):
                 continue
             status = ("incomplete" if "INCOMPLETE" in line or "exit 130" in outcome
                       else "passed" if outcome == "passed" else "failed")
-            items.append(item("self-mutation", status, line or outcome, minutes=minutes, run=run["id"], **common))
+            # Its report, in the run's artifact while GitHub keeps it: the killing tests of a pass (#435), read when
+            # a later commit changed tests, and where the survivors of a run at the candidate are
+            kept = {"run": run["id"], "commit": info["commit"], "since": target["since"],
+                    "started": job.get("started_at"), "ended": job.get("completed_at")}
+            reason = line or outcome
+            if status == "failed" and others and failed_on_survivors(line):
+                theirs = others(survivor_spans(artifact_results(source, kept), line))
+                if theirs:
+                    status, reason = "passed", f"{line.split(' (Survived:')[0]}; {theirs}"
+            items.append(item("self-mutation", status, reason, minutes=minutes, run=run["id"], artifact=kept, **common))
     # A run given a branch is read in every attempt: at the same head and base, its latest attempt replaces an earlier
     # one (gh run rerun --failed after a runner failed), as the latest attempt of a run given the SHA does
     # (only a pass or a failure replaces: an attempt cut short proves nothing)
@@ -1447,6 +1584,34 @@ def batch_pull_items(batches, target):
     return items
 
 
+def later_survivors(source, candidate, target, owners, spans):
+    """For a run at the candidate since the target's merge base that failed on its survivors alone: a note naming the
+    later pull requests when every survivor is on lines that they changed last (their own rows answer those), else
+    None. A survivor counts as the target's own when a line it spans was changed last by a commit that is not another
+    row of the release and is not older than the merge base (the target's own commit, a commit of its head, or one
+    that no row checks), or when git cannot tell."""
+    if not spans:
+        return None
+    theirs = set()
+    for key, file, first, last in spans:
+        commits = blame(source, candidate, file, first, last)
+        if not commits:
+            return None
+        mine, by = False, set()
+        for commit in set(commits):
+            if owners.get(commit) not in (None, target["label"]):
+                by.add(owners[commit])
+            elif owners.get(commit) is None and contains(source, target["since"], commit):
+                continue   # not changed since the merge base
+            else:
+                mine = True
+        if mine or not by:
+            return None
+        theirs |= by
+    return (f"each survivor is on lines that a later pull request changed last ({', '.join(sorted(theirs))}), whose"
+            " own row answers it")
+
+
 def pull_items(source, facts, candidate, local, unread, batches=()):
     """One row per commit of main since the base that changed code of Sources/: its self-mutation, decided as a check
     on the candidate is (a failure decides, a pass does not while a job runs), with what decided it."""
@@ -1473,6 +1638,8 @@ def pull_items(source, facts, candidate, local, unread, batches=()):
         listed, warning = cached(("runs", start), lambda: all_runs(source, path))
         return listed, warning, start
 
+    # The pull request (or commit) of each commit of main since the base that changed code
+    owners = {t["commit"]: t["label"] for t in targets}
     rows = []
     for target in targets:
         if not target["since"]:
@@ -1507,12 +1674,14 @@ def pull_items(source, facts, candidate, local, unread, batches=()):
         # A run at the candidate since the same commit mutates those lines with every test of the candidate (and the
         # lines changed after them): it answers a failure on the head once a later pull request added the tests or
         # accepted the equivalent mutants, and stands for a run on the head that is missing or did not finish; it never
-        # overrides a head that passed, as it also fails on the survivors of later pull requests. Its survivors may be in
+        # overrides a head that passed, as it also fails on the survivors of later pull requests (when they are not all on
+        # lines that other rows changed last: later_survivors). Its survivors may be in
         # lines of later pull requests, so this description does not explain them
         # (also read over a head that passed: it then decides nothing here, and answers the tests changed later)
+        others = lambda spans, target=target: later_survivors(source, candidate, target, owners, spans)
         later = [] if target["head"] == candidate else [
-            dict(e, atCandidate=True) for e in local_pull_items(local, target, lambda line, key: False, candidate)
-            + github_pull_items(source, listed, target, unread, candidate)]
+            dict(e, atCandidate=True) for e in local_pull_items(local, target, lambda line, key: False, candidate, others)
+            + github_pull_items(source, listed, target, unread, candidate, others)]
         at_candidate = decide("self-mutation", later, []) if later else None
         # A failure there decides only over a head that failed too: it may be a later pull request's survivor, and a
         # head without a run still gets its own command
@@ -1536,25 +1705,192 @@ TEST_FUNCTION = re.compile(r"\bfunc\s+(?:`([^`\n]+)`|(\w+))\s*[(<]")
 DETECTED = ("Killed", "Crash", "Timeout", "Accepted")
 
 
+# A declaration in a Swift file, with its name: of a type, an extension (the type it extends), a function, a property
+# or a case. An initializer, a subscript or an operator is named by the type around it
+DECLARATION = re.compile(r"\b(func|var|let|init|subscript|struct|class|enum|actor|protocol|extension|typealias|case)\b"
+                         r"(?:\s+(`[^`\n]+`|[A-Za-z_]\w*))?")
+TYPES = ("struct", "class", "enum", "actor", "protocol", "extension")
+# What a declaration's body goes to: a brace block for these, the rest of its line (or a brace block opened there)
+BLOCKS = ("func", "init", "subscript") + TYPES
+
+
+def blank_swift(text):
+    """`text` with the contents of its comments and string literals replaced by spaces (lines and offsets kept), so
+    that braces and names are read from code only."""
+    out, i, n = list(text), 0, len(text)
+    def clear(a, b):
+        for k in range(a, b):
+            if out[k] != "\n":
+                out[k] = " "
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            clear(i, j)
+            i = j
+        elif text.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif text.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            clear(i, j)
+            i = j
+        elif text[i] == '"' or (text[i] == "#" and re.match(r'#+"', text[i:])):
+            hashes = len(re.match(r"#*", text[i:]).group(0))
+            start = i + hashes
+            quote = '"""' if text.startswith('"""', start) else '"'
+            close = quote + "#" * hashes
+            j = start + len(quote)
+            while j < n and not text.startswith(close, j):
+                j += 2 if (text[j] == "\\" and not hashes) else 1
+            # Interpolations are blanked with the literal: the names in them are missed only inside text
+            clear(start + len(quote), min(j, n))
+            i = min(j + len(close), n)
+        else:
+            i += 1
+    return "".join(out)
+
+
+def swift_declarations(text):
+    """[{name, kind, start, end, private, outer}] of the declarations of a Swift file: where each one's body ends (the
+    brace block it opens, else its line), whether it is private to the file, and the declaration of the type around
+    it (an index of the list, or None at the top level and in an extension, whose members are used like those at the
+    top level)."""
+    code = blank_swift(text)
+    found = []
+    for match in DECLARATION.finditer(code):
+        kind, name, at = match.group(1), (match.group(2) or "").strip("`"), match.start()
+        line_start = code.rfind("\n", 0, at) + 1
+        line_end = code.find("\n", at)
+        line_end = len(code) if line_end < 0 else line_end
+        brace = code.find("{", match.end())
+        end = line_end
+        if brace >= 0 and (kind in BLOCKS or brace < line_end):
+            depth, j = 0, brace
+            while j < len(code):
+                if code[j] == "{":
+                    depth += 1
+                elif code[j] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            end = j
+        private = bool(re.search(r"\b(private|fileprivate)\b", code[line_start:at]))
+        found.append({"name": name if kind not in ("init", "subscript") else "", "kind": kind, "start": at,
+                      "end": end, "private": private})
+    def inside(start, kinds=None):
+        around = [d for d in found if d["start"] < start <= d["end"] and d["kind"] != "case"
+                  and (kinds is None or d["kind"] in kinds)]
+        return max(around, key=lambda d: d["start"]) if around else None
+    kept = []
+    for d in found:
+        outer = inside(d["start"])
+        # A property or a constant of a function's body is local, and so is anything a `case` of a `switch` binds:
+        # a use there belongs to the function. A `case` declares only in an enum
+        if d["kind"] in ("var", "let") and outer and outer["kind"] in ("func", "init", "subscript", "var", "let"):
+            continue
+        if d["kind"] == "case" and not (outer and outer["kind"] == "enum" and d["name"] and d["name"] not in ("let", "var")):
+            continue
+        if not d["name"]:
+            # An initializer, a subscript or an operator (a function without a word for a name) is named by its type
+            around = inside(d["start"], TYPES)
+            d["name"] = around["name"] if around and around["name"] else "*"
+        kept.append(d)
+    for d in kept:
+        around = inside(d["start"], TYPES)
+        d["outer"] = (kept.index(around) if around in kept and around["kind"] != "extension" else None)
+    return kept
+
+
+def tests_reaching(changed, files):
+    """The names of the functions of the test files `files` ({path: text}) that may run what the changed files
+    (`changed`, {path: [text before, text after]}) declare: every function declared in a changed file, and every
+    function elsewhere that names what they declare at the top level (a type, a function, an extension's member),
+    and so on (a helper of tests in another file than the test). A function that names it in a type marks the type
+    too, and its other members in the same file that name the function. "*" when a name is used outside any
+    declaration. Read by names, it finds more than the calls (a name used for something else), never fewer, but a
+    call through a protocol or a closure held elsewhere."""
+    found, wide = set(), set()
+    for texts in changed.values():
+        for text in texts:
+            for d in swift_declarations(text or ""):
+                if d["kind"] == "func":
+                    found.add(d["name"])
+                # What the file keeps to itself, or declares in a type (reached through the type's name), is used
+                # there, where every function counts already
+                if d["outer"] is None and not d["private"]:
+                    wide.add(d["name"])
+    if "*" in wide or "*" in found:
+        return {"*"}
+    parsed = {path: (blank_swift(text), swift_declarations(text)) for path, text in files.items()}
+    narrow = {path: set() for path in files}
+    words = lambda names: re.compile(r"(?<![\w`])(?:" + "|".join(re.escape(n) for n in sorted(names)) + r")(?![\w`])")
+    searched_wide, searched = set(), {path: set() for path in files}
+    while True:
+        todo_wide = wide - searched_wide
+        todo = {path: narrow[path] - searched[path] for path in files}
+        if not todo_wide and not any(todo.values()):
+            return found
+        searched_wide |= todo_wide
+        for path, (code, declarations) in parsed.items():
+            names = todo_wide | todo[path]
+            searched[path] |= todo[path]
+            if not names:
+                continue
+            for use in words(names).finditer(code):
+                around = [d for d in declarations if d["start"] <= use.start() <= d["end"]]
+                if not around:
+                    return {"*"}
+                d = max(around, key=lambda d: d["start"])
+                if d["name"] == "*":
+                    return {"*"}
+                if d["kind"] == "func":
+                    found.add(d["name"])
+                # The declaration and the types around it: each name in its file, the outermost everywhere
+                while True:
+                    if d["outer"] is None:
+                        (narrow[path] if d["private"] else wide).add(d["name"])
+                        break
+                    narrow[path].add(d["name"])
+                    d = declarations[d["outer"]]
+
+
 def test_names_changed(source, parent, commit):
-    """The names of the functions declared in the Swift files of Tests/ that a commit changed, before or after it (a
-    test removed counts; a renamed file is read at both paths), with "*" when it changed another input of the tests
-    (a file of Tests/ that is not Swift, the fixtures, Package.swift, Package.resolved); None when git cannot tell."""
+    """The names of the test functions that a commit may have changed (#435): those declared in the Swift files of
+    Tests/ that it changed, before or after it (a test removed counts; a renamed file is read at both paths), and the
+    tests of other files that use what those files declare (a helper of tests changed in another file than the test:
+    tests_reaching), with "*" when it changed another input of the tests (a file of Tests/ that is not Swift, the
+    fixtures, Package.swift, Package.resolved); None when git cannot tell."""
     def compute():
         names = git("diff", "--name-only", "--no-renames", parent, commit, "--", *TEST_INPUTS)
         if names is None:
             return None
-        found = set()
+        changed, found = {}, set()
         for file in (n for n in names.splitlines() if n.strip()):
             if not (file.startswith("Tests/") and file.endswith(".swift")):
                 found.add("*")
                 continue
-            declared = set()
+            # None where the file is not (added or removed)
+            changed[file] = [git("show", f"{revision}:{file}") for revision in (parent, commit)]
+        if changed and "*" not in found:
+            files = {}
             for revision in (parent, commit):
-                text = git("show", f"{revision}:{file}")   # None where the file is not (added or removed)
-                declared |= {a or b for a, b in TEST_FUNCTION.findall(text or "")}
+                listing = git("ls-tree", "-r", "--name-only", revision, "--", "Tests/")
+                if listing is None:
+                    return None
+                for file in (f for f in listing.splitlines() if f.endswith(".swift")):
+                    text = git("show", f"{revision}:{file}")
+                    if text is None:
+                        return None
+                    files[f"{revision}:{file}"] = text
+            reached = tests_reaching(changed, files)
             # A file whose functions cannot be read: any test may have changed
-            found |= declared or {"*"}
+            found |= reached or {"*"}
         return sorted(found)
     return source.fact(f"test names changed {parent} {commit}", compute)
 
@@ -1641,13 +1977,15 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
                 at_candidate and max(at_candidate, key=lambda e: e.get("at") or "")["status"] == "passed"):
             continue
         # The killing tests of the newest pass at the head that records them (a newer pass of checks.yml records none)
-        passes = [e for e in pull.get("evidence") or [] if e["status"] == "passed" and not e.get("atCandidate")
-                  and isinstance(e.get("killed"), dict)]
-        newest = max(passes, key=lambda e: e.get("at") or "") if passes else {}
+        # (a pass of checks.yml records them in its artifact, kept 14 days)
+        passes = sorted((e for e in pull.get("evidence") or [] if e["status"] == "passed" and not e.get("atCandidate")
+                         and (isinstance(e.get("killed"), dict) or e.get("artifact"))),
+                        key=lambda e: e.get("at") or "", reverse=True)
+        newest = passes[0] if passes else {}
         killed = newest.get("killed")
         # A run on a batch commit had main at the batch's base and the tests of every pull request of the batch
         batch = newest.get("batch") or {}
-        if killed is None or not pull.get("since"):
+        if not newest or not pull.get("since"):
             unchecked.append(pull["check"])
             continue
         row = {"check": pull["check"], "url": pull.get("url"), "head": pull["head"], "keys": [], "evidence": [],
@@ -1675,6 +2013,16 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         names = {n for _, got in changed for n in got}
         if not names:
             continue
+        if not isinstance(killed, dict):
+            # Read only now that a test changed: the artifact of the run, else an earlier pass at the same head and
+            # base that recorded them (not one of a batch, whose commits after it are others)
+            killed = killed_of(artifact_results(source, newest["artifact"]))
+            if killed is None:
+                killed = next((e["killed"] for e in passes[1:] if isinstance(e.get("killed"), dict)
+                               and not e.get("batch")), None)
+        if killed is None:
+            unchecked.append(pull["check"])
+            continue
         # A mutant whose killing tests are not named (or not as a function) is run again whenever a test changed
         keys = sorted(k for k, tests in killed.items() if "*" in names or not tests
                       or any(test_function(t) is None or test_function(t) in names for t in tests))
@@ -1701,7 +2049,7 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
             reason = (f"the run again at the candidate ended without a report (exit {selection['exitStatus']}; its"
                       " log says why). When none of its keys names a mutant any more: run self-mutation at the"
                       f" candidate since its merge base {str(pull.get('since'))[:12]}, which answers it when it"
-                      " passes (a survivor of a later pull request fails it too: #435)")
+                      " passes (its survivors on lines that later pull requests changed are theirs)")
             rows.append(dict(row, status="incomplete", reason=reason))
             continue
         results = {r["mutant"]["key"]: r.get("status") for r in report["results"]
@@ -1722,7 +2070,7 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
                   " changed)"] if gone else [])
                 + ([f"not judged at the candidate: {', '.join(f'{k}: {results[k]}' for k in odd)}"] if odd else []))
                 + f": run self-mutation at the candidate since its merge base {str(pull.get('since'))[:12]},"
-                  " which answers it when it passes (a survivor of a later pull request fails it too: #435)")
+                  " which answers it when it passes (its survivors on lines that later pull requests changed are theirs)")
         else:
             status, reason = "passed", f"{len(keys)} detected again at the candidate"
         evidence = dict(evidence, status=status, reason=reason)

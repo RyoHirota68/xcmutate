@@ -9127,6 +9127,409 @@
     }
    }
   },
+  "per-pull-github-tests-changed": {
+   "facts": {
+    "artifact results 600 4ead000000000000000000000000000000000000 3e46e00000000000000000000000000000000000 2026-12-26T09:01:00Z 2026-12-26T09:50:00Z": [
+     {
+      "end": 3,
+      "file": "Sources/A.swift",
+      "key": "Sources/A.swift::f()::op::1",
+      "killedBy": [
+       "ATests/keepsTheLine()"
+      ],
+      "start": 3,
+      "status": "Killed"
+     },
+     {
+      "end": 5,
+      "file": "Sources/A.swift",
+      "key": "Sources/A.swift::f()::op::2",
+      "killedBy": [
+       "BTests/other()"
+      ],
+      "start": 5,
+      "status": "Killed"
+     }
+    ],
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents 6666666666666666666666666666666666666666 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "git v0.22.0 5ca1ab1e00000000000000000000000000000000": {
+     "baseCommit": "ba5e000000000000000000000000000000000000",
+     "baseIsAncestor": true,
+     "baseVersion": "0.22.0",
+     "candidateDate": "2026-12-30T10:00:00+00:00",
+     "candidateFound": true,
+     "changelogEntries": [
+      "README.md"
+     ],
+     "changelogHeadings": [
+      "## [0.23.0] - 2026-12-30",
+      "## [0.22.0] - 2026-12-24"
+     ],
+     "onOriginMain": true,
+     "originMain": "5ca1ab1e00000000000000000000000000000000",
+     "regressionFixtures": [
+      "Alpha",
+      "Beta"
+     ],
+     "releaseNames": [
+      "fixture",
+      "fixture-one-process",
+      "generated-programs",
+      "public-corpus",
+      "muter",
+      "muter-shared",
+      "compare-reports"
+     ],
+     "tagCommit": null,
+     "version": "0.23.0"
+    },
+    "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
+    "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [
+     "helper",
+     "keepsTheLine"
+    ],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
+   },
+   "responses": {
+    "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
+    "repos/RyoHirota68/xcmutate/actions/runs/600/jobs?filter=latest&per_page=100": {
+     "jobs": [
+      {
+       "completed_at": "2026-12-26T09:50:00Z",
+       "conclusion": "success",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/600/job/611",
+       "id": 611,
+       "labels": [
+        "macos-26"
+       ],
+       "name": "checks (self-mutation)",
+       "runner_name": "GitHub Actions 2",
+       "started_at": "2026-12-26T09:01:00Z",
+       "status": "completed"
+      }
+     ]
+    },
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
+     "total_count": 1,
+     "workflow_runs": [
+      {
+       "conclusion": "success",
+       "created_at": "2026-12-26T09:00:00Z",
+       "display_title": "Checks of 4ead000000000000000000000000000000000000: self-mutation (since 3e46e00000000000000000000000000000000000)",
+       "event": "workflow_dispatch",
+       "head_branch": "main",
+       "head_sha": "ba5e000000000000000000000000000000000000",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/600",
+       "id": 600,
+       "path": ".github/workflows/checks.yml",
+       "run_attempt": 1,
+       "status": "completed",
+       "updated_at": "2026-12-26T09:50:00Z"
+      }
+     ]
+    },
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-24": {
+     "total_count": 1,
+     "workflow_runs": [
+      {
+       "conclusion": "success",
+       "created_at": "2026-12-26T09:00:00Z",
+       "display_title": "Checks of 4ead000000000000000000000000000000000000: self-mutation (since 3e46e00000000000000000000000000000000000)",
+       "event": "workflow_dispatch",
+       "head_branch": "main",
+       "head_sha": "ba5e000000000000000000000000000000000000",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/600",
+       "id": 600,
+       "path": ".github/workflows/checks.yml",
+       "run_attempt": 1,
+       "status": "completed",
+       "updated_at": "2026-12-26T09:50:00Z"
+      }
+     ]
+    },
+    "repos/RyoHirota68/xcmutate/commits/5ca1ab1e00000000000000000000000000000000/pulls": [],
+    "repos/RyoHirota68/xcmutate/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/pulls": [
+     {
+      "author_association": "OWNER",
+      "body": "Fixes a bug.\n\n- `Sources/A.swift::f()::op::1` is equivalent. Reason: the branch returns the same value either way\n",
+      "created_at": "2026-12-20T08:00:00Z",
+      "head": "4ead000000000000000000000000000000000000",
+      "html_url": "https://github.com/RyoHirota68/xcmutate/pull/501",
+      "merge_commit_sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merged_at": "2026-12-26T10:00:00Z",
+      "number": 501
+     }
+    ],
+    "repos/RyoHirota68/xcmutate/commits/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2/pulls": [],
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...4ead000000000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...5ca1ab1e00000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/ba5e000000000000000000000000000000000000...4ead000000000000000000000000000000000000": {
+     "merge_base_commit": {
+      "sha": "3e46e00000000000000000000000000000000000"
+     }
+    }
+   }
+  },
+  "per-pull-github-tests-changed-expired": {
+   "facts": {
+    "artifact results 600 4ead000000000000000000000000000000000000 3e46e00000000000000000000000000000000000 2026-12-26T09:01:00Z 2026-12-26T09:50:00Z": null,
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents 6666666666666666666666666666666666666666 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "git v0.22.0 5ca1ab1e00000000000000000000000000000000": {
+     "baseCommit": "ba5e000000000000000000000000000000000000",
+     "baseIsAncestor": true,
+     "baseVersion": "0.22.0",
+     "candidateDate": "2026-12-30T10:00:00+00:00",
+     "candidateFound": true,
+     "changelogEntries": [
+      "README.md"
+     ],
+     "changelogHeadings": [
+      "## [0.23.0] - 2026-12-30",
+      "## [0.22.0] - 2026-12-24"
+     ],
+     "onOriginMain": true,
+     "originMain": "5ca1ab1e00000000000000000000000000000000",
+     "regressionFixtures": [
+      "Alpha",
+      "Beta"
+     ],
+     "releaseNames": [
+      "fixture",
+      "fixture-one-process",
+      "generated-programs",
+      "public-corpus",
+      "muter",
+      "muter-shared",
+      "compare-reports"
+     ],
+     "tagCommit": null,
+     "version": "0.23.0"
+    },
+    "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
+    "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [
+     "helper",
+     "keepsTheLine"
+    ],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
+   },
+   "responses": {
+    "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
+    "repos/RyoHirota68/xcmutate/actions/runs/600/jobs?filter=latest&per_page=100": {
+     "jobs": [
+      {
+       "completed_at": "2026-12-26T09:50:00Z",
+       "conclusion": "success",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/600/job/611",
+       "id": 611,
+       "labels": [
+        "macos-26"
+       ],
+       "name": "checks (self-mutation)",
+       "runner_name": "GitHub Actions 2",
+       "started_at": "2026-12-26T09:01:00Z",
+       "status": "completed"
+      }
+     ]
+    },
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
+     "total_count": 1,
+     "workflow_runs": [
+      {
+       "conclusion": "success",
+       "created_at": "2026-12-26T09:00:00Z",
+       "display_title": "Checks of 4ead000000000000000000000000000000000000: self-mutation (since 3e46e00000000000000000000000000000000000)",
+       "event": "workflow_dispatch",
+       "head_branch": "main",
+       "head_sha": "ba5e000000000000000000000000000000000000",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/600",
+       "id": 600,
+       "path": ".github/workflows/checks.yml",
+       "run_attempt": 1,
+       "status": "completed",
+       "updated_at": "2026-12-26T09:50:00Z"
+      }
+     ]
+    },
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-24": {
+     "total_count": 1,
+     "workflow_runs": [
+      {
+       "conclusion": "success",
+       "created_at": "2026-12-26T09:00:00Z",
+       "display_title": "Checks of 4ead000000000000000000000000000000000000: self-mutation (since 3e46e00000000000000000000000000000000000)",
+       "event": "workflow_dispatch",
+       "head_branch": "main",
+       "head_sha": "ba5e000000000000000000000000000000000000",
+       "html_url": "https://github.com/RyoHirota68/xcmutate/actions/runs/600",
+       "id": 600,
+       "path": ".github/workflows/checks.yml",
+       "run_attempt": 1,
+       "status": "completed",
+       "updated_at": "2026-12-26T09:50:00Z"
+      }
+     ]
+    },
+    "repos/RyoHirota68/xcmutate/commits/5ca1ab1e00000000000000000000000000000000/pulls": [],
+    "repos/RyoHirota68/xcmutate/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/pulls": [
+     {
+      "author_association": "OWNER",
+      "body": "Fixes a bug.\n\n- `Sources/A.swift::f()::op::1` is equivalent. Reason: the branch returns the same value either way\n",
+      "created_at": "2026-12-20T08:00:00Z",
+      "head": "4ead000000000000000000000000000000000000",
+      "html_url": "https://github.com/RyoHirota68/xcmutate/pull/501",
+      "merge_commit_sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merged_at": "2026-12-26T10:00:00Z",
+      "number": 501
+     }
+    ],
+    "repos/RyoHirota68/xcmutate/commits/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2/pulls": [],
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...4ead000000000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...5ca1ab1e00000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/ba5e000000000000000000000000000000000000...4ead000000000000000000000000000000000000": {
+     "merge_base_commit": {
+      "sha": "3e46e00000000000000000000000000000000000"
+     }
+    }
+   }
+  },
   "per-pull-github-waiting": {
    "facts": {
     "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
@@ -11367,6 +11770,160 @@
      "merge_base_commit": {
       "sha": "3e46e00000000000000000000000000000000000"
      }
+    },
+    "repos/RyoHirota68/xcmutate/compare/ba5e000000000000000000000000000000000000...4ead000000000000000000000000000000000000": {
+     "merge_base_commit": {
+      "sha": "3e46e00000000000000000000000000000000000"
+     }
+    }
+   }
+  },
+  "per-pull-survivors-later": {
+   "facts": {
+    "blame 5ca1ab1e00000000000000000000000000000000 Sources/A.swift 10 12": [
+     "5ca1ab1e00000000000000000000000000000000",
+     "5ca1ab1e00000000000000000000000000000000",
+     "5ca1ab1e00000000000000000000000000000000"
+    ],
+    "blame 5ca1ab1e00000000000000000000000000000000 Sources/A.swift 20 20": [
+     "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+    ],
+    "blame 5ca1ab1e00000000000000000000000000000000 Sources/A.swift 30 30": [
+     "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+    ],
+    "blame 5ca1ab1e00000000000000000000000000000000 Sources/A.swift 40 41": [
+     "5ca1ab1e00000000000000000000000000000000",
+     "01d0000000000000000000000000000000000000"
+    ],
+    "contains 3e46e00000000000000000000000000000000000 01d0000000000000000000000000000000000000": true,
+    "contains 3e46e00000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents 6666666666666666666666666666666666666666 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "git v0.22.0 5ca1ab1e00000000000000000000000000000000": {
+     "baseCommit": "ba5e000000000000000000000000000000000000",
+     "baseIsAncestor": true,
+     "baseVersion": "0.22.0",
+     "candidateDate": "2026-12-30T10:00:00+00:00",
+     "candidateFound": true,
+     "changelogEntries": [
+      "README.md"
+     ],
+     "changelogHeadings": [
+      "## [0.23.0] - 2026-12-30",
+      "## [0.22.0] - 2026-12-24"
+     ],
+     "onOriginMain": true,
+     "originMain": "5ca1ab1e00000000000000000000000000000000",
+     "regressionFixtures": [
+      "Alpha",
+      "Beta"
+     ],
+     "releaseNames": [
+      "fixture",
+      "fixture-one-process",
+      "generated-programs",
+      "public-corpus",
+      "muter",
+      "muter-shared",
+      "compare-reports"
+     ],
+     "tagCommit": null,
+     "version": "0.23.0"
+    },
+    "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
+   },
+   "responses": {
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-24": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/commits/5ca1ab1e00000000000000000000000000000000/pulls": [],
+    "repos/RyoHirota68/xcmutate/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/pulls": [
+     {
+      "author_association": "OWNER",
+      "body": "Fixes a bug.\n\n- `Sources/A.swift::f()::op::1` is equivalent. Reason: the branch returns the same value either way\n",
+      "created_at": "2026-12-20T08:00:00Z",
+      "head": "4ead000000000000000000000000000000000000",
+      "html_url": "https://github.com/RyoHirota68/xcmutate/pull/501",
+      "merge_commit_sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merged_at": "2026-12-26T10:00:00Z",
+      "number": 501
+     }
+    ],
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...4ead000000000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...5ca1ab1e00000000000000000000000000000000": {
+     "status": "ahead"
     },
     "repos/RyoHirota68/xcmutate/compare/ba5e000000000000000000000000000000000000...4ead000000000000000000000000000000000000": {
      "merge_base_commit": {
