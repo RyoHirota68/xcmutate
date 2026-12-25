@@ -92,6 +92,8 @@ final class MutantExecutor: @unchecked Sendable {
         /// What a decided gate does: cuts the run short. The tool's tests record the decision instead, because
         /// `InterruptState` is shared by the whole process.
         var decideGate: @Sendable (String) -> Bool = { InterruptState.decideGate($0) }
+        /// Where the line about a decided gate goes: printed with `progress` by the tool, recorded by its tests.
+        var gateProgress = ProgressSink.standard
     }
 
     /// Where some of the executor's progress lines go.
@@ -888,7 +890,7 @@ final class MutantExecutor: @unchecked Sendable {
         guard let reason = gate.decided(tally: tally, pending: pending) else { return }
         gateDecision = reason
         if inputs.decideGate(reason) {
-            progress("the gate's result is decided (\(reason)); stopping child processes and writing the results so far (--stop-when-gate-decided)")
+            inputs.gateProgress.emit { "the gate's result is decided (\(reason)); stopping child processes and writing the results so far (--stop-when-gate-decided)" }
         }
     }
 

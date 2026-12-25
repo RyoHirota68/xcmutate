@@ -443,6 +443,8 @@ import Testing
         var report: RunReport
         var failures: [Gate.Failure]
         var log: [String]
+        /// The executor's line about the decided gate, as it printed it.
+        var progress: [String]
     }
 
     /// Mutants 0 ..< `count`: those in `settled` are in before the executor starts (as `--reuse` or a CompileError leaves
@@ -452,7 +454,8 @@ import Testing
     /// the whole run is there to compare with. The report and the gates are made as `RunSession` and `run` make them
     /// for a run that the decision cut short: the mutants that had not run are left out.
     private func gateRun(_ gate: Gate, count: Int, settled: [Int: MutantStatus], reached: Set<Int>, behaviours: [Int: Model.Behaviour],
-                         resumed: [Int: Bool] = [:], accepted: Set<Int> = [], stop: Bool = true, in directory: URL) throws -> GateRun {
+                         resumed: [Int: Bool] = [:], accepted: Set<Int> = [], stop: Bool = true, interruptedAlready: Bool = false,
+                         in directory: URL) throws -> GateRun {
         let model = Model()
         model.behaviours = behaviours
         let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
@@ -471,6 +474,7 @@ import Testing
         final class Decisions: @unchecked Sendable {
             let lock = NSLock()
             var first: (reason: String, log: [String])?
+            var progress: [String] = []
         }
         let decisions = Decisions()
         let journal = Journal(url: directory.appendingPathComponent("journal-\(UUID().uuidString).jsonl"))
@@ -494,7 +498,13 @@ import Testing
                               decisions.lock.lock()
                               defer { decisions.lock.unlock() }
                               if decisions.first == nil { decisions.first = (reason, log) }
-                              return true
+                              // An interrupt that came first keeps the run's reason, as `InterruptState.decideGate` does
+                              return !interruptedAlready
+                          },
+                          gateProgress: MutantExecutor.ProgressSink { message in
+                              decisions.lock.lock()
+                              defer { decisions.lock.unlock() }
+                              decisions.progress.append(message())
                           }),
             workers: [MutantExecutor.Worker(index: 0, xcode: invocation)])
         let settledIDs = Set(settled.keys)
@@ -517,7 +527,7 @@ import Testing
         report.pendingKeys = mutants.filter { results[$0.id] == nil }.map(\.key)
         report.resumedCount = executor.resumedCount
         return GateRun(decision: executor.gateDecision, ranBeforeDecision: decisions.first?.log, report: report,
-                       failures: gate.evaluate(report), log: model.log)
+                       failures: gate.evaluate(report), log: model.log, progress: decisions.progress)
     }
 
     /// Three Killed taken over from an earlier run, one NotReached, one to run: the score lies between 3/5 and 4/5, so
@@ -587,6 +597,22 @@ import Testing
                                        behaviours: [2: .fails], in: directory)
             #expect(survived.decision?.hasPrefix("fails: --fail-on-survived, App/Cart.swift:3 boundary is Survived") == true, "\(survived.decision ?? "")")
             #expect(survived.ranBeforeDecision == [])
+        }
+    }
+
+    /// The line about a decided gate is printed once, by the executor that cut the run short; when the run was being
+    /// interrupted already, the gate is decided all the same and the interrupt's line stands alone.
+    @Test func theLineAboutADecidedGateComesFromTheRunItCutShort() throws {
+        try withTemporaryDirectory { directory in
+            for interrupted in [false, true] {
+                let run = try gateRun(Gate(failUnder: 70), count: 6, settled: [0: .killed, 1: .killed, 2: .killed], reached: [3, 4, 5],
+                                      behaviours: [3: .passes, 4: .passes, 5: .fails], interruptedAlready: interrupted, in: directory)
+                let reason = try #require(run.decision)
+                #expect(reason.hasPrefix("fails: --fail-under"))
+                #expect(run.progress == (interrupted ? [] : [
+                    "the gate's result is decided (\(reason)); stopping child processes and writing the results so far (--stop-when-gate-decided)",
+                ]))
+            }
         }
     }
 
