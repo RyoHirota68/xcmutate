@@ -13,6 +13,8 @@ expected.json:
                (Survived after the tests that reach them only); absent: no survivor may be marked
   "narrowedDetections": [...]  when present: exactly the detected mutants of these must be marked `narrowedOnly`
                (detected by the tests that reach them, not run against all tests)
+  "reused":    [...]  when present: exactly the mutants of these must be marked `reused` (taken over from an earlier
+               run with --reuse); a mutant of another key must not be
   "details":   {"<declaration>::<operator>": ["<text>", ...]}  the detail of every mutant of that key must contain
                one of the texts (for example the limit that stopped a run)
   "maxSeconds": {"<declaration>::<operator>": <seconds>}  no mutant of that key may have taken longer
@@ -77,6 +79,10 @@ def main() -> int:
                           if any(result.get("narrowedOnly") and result["status"] in ("Killed", "Crash", "Timeout") for result in results))
         if detected != sorted(expected["narrowedDetections"]):
             problems.append(f"detections marked as resting on narrowed tests: {detected}, expected {sorted(expected['narrowedDetections'])}")
+    if "reused" in expected:
+        reused = sorted(name for name, results in found.items() if any(result.get("reused") for result in results))
+        if reused != sorted(expected["reused"]):
+            problems.append(f"results taken over from an earlier run (--reuse): {reused}, expected {sorted(expected['reused'])}")
     for name, texts in expected.get("details", {}).items():
         for result in found.get(name, []):
             detail = result.get("detail") or ""

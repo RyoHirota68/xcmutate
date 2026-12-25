@@ -15,6 +15,7 @@ import MutatorCore
 /// | No shared test code changed | `supportState` hashes the test-side files that declare no tests (helpers, mocks, resources) |
 /// | The mutant is the same | Same stable key, and the same tokens in the declaration that encloses it |
 /// | A test that killed it is unchanged and still runs | Every file that declares or extends the test's type or one of its superclasses is byte-identical, and the baseline of this run ran a test with that identifier |
+/// | The Killed was confirmed as this run asks | Each entry records the `--confirm-kills` mode of the run that killed the mutant and whether the detection rests on the tests that reach the mutant alone (`narrowedOnly`); `ReuseStore.Entry.satisfies` compares that with the mode of this run |
 ///
 /// Survived, NotReached, Crash, Timeout and everything else are run again: a new test can reach or kill a mutant
 /// that no earlier test did, and that cannot be known without running.
@@ -39,6 +40,34 @@ public struct ReuseStore: Codable, Sendable, Equatable {
         public var killers: [Killer]
         public var recordedAt: String
         public var commit: String?
+        /// The `--confirm-kills` mode of the run that killed the mutant. Absent in entries written before it was
+        /// recorded: such an entry is not reused, since what confirmed its Killed is not known.
+        public var confirmation: KillConfirmation?
+        /// True when the detection rests on the tests that reach the mutant alone (`--select-tests reach`, a
+        /// detection that the whole selection was not asked about). Kept on the reused result.
+        public var narrowedOnly: Bool?
+        /// The suites that the detecting run was narrowed to (`selectedTests` of the result). Kept on the reused result.
+        public var selectedTests: [String]?
+
+        /// Whether the evidence of this entry is at least what a run with `requested` would have for a Killed.
+        ///
+        /// - `full` asks for a detection by the whole selection: an entry of `full`, or of `auto` or `all` whose
+        ///   detection did not rest on narrowed tests (those modes are `auto` and more, and a detection by the whole
+        ///   selection is what `full` would have run).
+        /// - `auto` is satisfied by `auto`, `all` and `full`, which do what it does and more.
+        /// - `none` (a failing run counts as it is) is satisfied by every mode.
+        /// - `all` and `restore` only by themselves: `all` repeats every failing run, which no other mode does, and
+        ///   `restore` stands for a run without mutants differently from the others.
+        public func satisfies(_ requested: KillConfirmation) -> Bool {
+            guard let confirmation else { return false }
+            if confirmation == requested { return requested != .full || narrowedOnly != true }
+            switch requested {
+            case .none: return true
+            case .auto: return confirmation == .all || confirmation == .full
+            case .full: return (confirmation == .auto || confirmation == .all) && narrowedOnly != true
+            case .all, .restore: return false
+            }
+        }
     }
 
     public var version = formatVersion
@@ -192,13 +221,17 @@ public enum Reuse {
         public var reusable: [String: [String]] = [:]
         /// Why nothing at all is reused (nil when the store as a whole is usable).
         public var refusal: String?
+        /// Stable keys whose entry would otherwise be reused but whose Killed was not confirmed as this run asks
+        /// (`ReuseStore.Entry.satisfies`): these mutants are run.
+        public var unconfirmed: Set<String> = []
     }
 
     /// Which of `mutants` take over the Killed of the store.
     /// - Parameter declarations: stable key → hash of the enclosing declaration now.
     /// - Parameter baselineTests: identifiers of the tests that the baseline of this run ran; nil if not known.
+    /// - Parameter confirmation: the `--confirm-kills` mode of this run.
     public static func decide(store: ReuseStore?, environment: String, state: ReuseState, declarations: [String: String],
-                              baselineTests: Set<String>?) -> Decision {
+                              baselineTests: Set<String>?, confirmation: KillConfirmation) -> Decision {
         guard let store else { return Decision(refusal: "there are no results of an earlier run with --reuse in this work directory") }
         guard store.toolVersion == ToolInfo.version, store.environment == environment else {
             return Decision(refusal: "the tool, Xcode or the options for building and testing differ from the earlier run")
@@ -218,15 +251,36 @@ public enum Reuse {
             let valid = entry.killers.filter { killer in
                 !killer.files.isEmpty && baselineTests.contains(killer.test) && state.files(ofTest: killer.test) == killer.files
             }
-            if !valid.isEmpty { decision.reusable[key] = valid.map(\.test).sorted() }
+            guard !valid.isEmpty else { continue }
+            guard entry.satisfies(confirmation) else {
+                decision.unconfirmed.insert(key)
+                continue
+            }
+            decision.reusable[key] = valid.map(\.test).sorted()
         }
         return decision
     }
 
+    /// The results that `mutants` take over from the store: Killed, by the tests of the decision, with no stronger
+    /// evidence than the run that stored them had (`narrowedOnly` and `selectedTests` as they were).
+    public static func replay(_ decision: Decision, store: ReuseStore?, mutants: [Mutant]) -> [MutantResult] {
+        mutants.compactMap { mutant in
+            guard let tests = decision.reusable[mutant.key], let entry = store?.entries[mutant.key] else { return nil }
+            var result = MutantResult(mutant: mutant, status: .killed, killedBy: tests, durationSeconds: nil, attempts: 0,
+                                      detail: "not run: killed by \(tests.first ?? "a test") in the run of \(entry.recordedAt)\(entry.commit.map { " (commit \($0.prefix(12)))" } ?? ""); the product code and that test are unchanged (--reuse)")
+            result.reused = true
+            result.narrowedOnly = entry.narrowedOnly
+            result.selectedTests = entry.selectedTests
+            return result
+        }
+    }
+
     /// The store after a run: the earlier entries while they describe the same state, without the mutants that were
     /// run again, plus the mutants that this run killed.
+    /// - Parameter confirmation: the `--confirm-kills` mode of this run, recorded with each new entry.
     public static func updated(_ earlier: ReuseStore?, environment: String, state: ReuseState, results: [MutantResult],
-                               declarations: [String: String], commit: String?, now: Date = Date()) -> ReuseStore {
+                               declarations: [String: String], commit: String?, confirmation: KillConfirmation,
+                               now: Date = Date()) -> ReuseStore {
         var store = ReuseStore(toolVersion: ToolInfo.version, environment: environment, productState: state.productState, supportState: state.supportState)
         if let earlier, earlier.toolVersion == store.toolVersion, earlier.environment == environment,
            earlier.productState == state.productState, earlier.supportState == state.supportState {
@@ -241,7 +295,9 @@ public enum Reuse {
                 state.files(ofTest: test).map { ReuseStore.Killer(test: test, files: $0) }
             }
             guard !killers.isEmpty else { continue }
-            store.entries[key] = ReuseStore.Entry(declaration: declaration, killers: killers, recordedAt: date, commit: commit)
+            store.entries[key] = ReuseStore.Entry(declaration: declaration, killers: killers, recordedAt: date, commit: commit,
+                                                  confirmation: confirmation, narrowedOnly: result.narrowedOnly == true ? true : nil,
+                                                  selectedTests: result.selectedTests)
         }
         return store
     }
