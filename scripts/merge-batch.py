@@ -13,8 +13,8 @@ are listed under "must pass before the merge") before its merge, and on a Mac th
 a slot of scripts/heavy-slot.py. When several pull requests wait, `run` checks them once together instead of once each.
 
 `add` puts a pull request at the end of the queue with the commit that its author wants merged (`git rev-parse HEAD`
-after the push, as for scripts/merge-when-ready.py). Adding it again with another head moves it to the end: a new push
-is a new arrival. The queue lives in XCMUTATE_MERGE_BATCH_DIR (default /tmp/xcmutate-merge-batch), with a log of the
+after the push, as for scripts/merge-when-ready.py); it refuses a pull request that GitHub does not give. Adding it
+again with another head moves it to the end: a new push is a new arrival. The queue lives in XCMUTATE_MERGE_BATCH_DIR (default /tmp/xcmutate-merge-batch), with a log of the
 batches (batches.jsonl) and the checkout the batches are built in.
 
 `run` takes a lock in that directory (a second `run` exits at once) and repeats, every --interval seconds (default 300):
@@ -22,44 +22,56 @@ batches (batches.jsonl) and the checkout the batches are built in.
 1. It reads each queued pull request on GitHub, in the order they arrived. One that was merged, closed, comes from a
    fork, targets another branch than `main`, or whose head is no longer the commit given to `add`, leaves the queue,
    with the reason in `status`. One whose required checks (the branch protection of `main`) have not all passed on that
-   commit stays and waits; one with a failed required check leaves the queue as failed.
+   commit stays and waits (also when a required job was cancelled, as when no runner took it: run it again); one with
+   a failed required check leaves the queue as failed. One that GitHub does not give for a moment waits too.
 2. It takes the ready pull requests in arrival order, up to --max (default 4). A pull request that changes a file which
    decides whether a change passes for every pull request in a batch (the kinds `expectations`, `checks` and
    `workflows` of scripts/changed-gates.py: the fixtures' expected results, the check scripts, the workflows) is
-   checked alone, in a batch of its own, at its place in the order; the batch before it ends there.
+   checked alone, in a batch of its own, at its place in the order; the batch before it ends there. Its own copies of
+   those files run its checks, so it is never merged by the queue: when it passes, a comment says so and that a person
+   reviews those changes and merges it with scripts/merge-when-ready.py, and it leaves the queue as `checked`.
 3. It builds the batch in its checkout: `main` of GitHub, then each pull request squashed onto it in that order
    (`git merge --squash` of its head, which applies the change of the pull request since it left `main`, as GitHub's
    squash merge does). At the first conflict the batch ends there; that pull request stays queued for a later batch.
-   One that conflicts with `main` itself is not tried again until `main` or its head moves (rebase it and add it
-   again with the new head).
-4. It runs, once, the union of the checks that scripts/checks-for-change.py (of this clone) selects for each pull request
-   of the batch (its head against where it left `main`): `scripts/run-checks.py --base <main> <names>` of the batch
-   checkout, in one slot of scripts/heavy-slot.py (foreground class). self-mutation then covers the lines that the
-   batch changed. When a pull request needs the regressions, the batch commit is pushed to a temporary branch
+   One that conflicts with `main` itself is left out of the batch and not tried again until `main` or its head moves
+   (rebase it and add it again with the new head); the batch goes on with the others.
+4. It runs, once, `swift-test` (every unit test on macOS, the job `unit-tests` that is not required) and the union of
+   the checks that scripts/checks-for-change.py (of this clone) selects for each pull request of the batch (its head
+   against where it left `main`): `scripts/run-checks.py --base <main> swift-test <names>` of the batch checkout, as
+   each pull request's own checkout would run them, in one slot of scripts/heavy-slot.py (foreground class). A check
+   passes only with a result in .build/checks/results.json for the batch commit that says passed and was made on a
+   clean checkout. self-mutation covers the lines that the batch changed. When a pull request needs the regressions, the batch commit is pushed to a temporary branch
    merge-batch/<id>, regressions.yml runs on it on GitHub (started before the slot is taken), and
-   scripts/watch-regressions.py waits for it with --retry-unassigned; the branch is deleted afterwards. With
+   scripts/watch-regressions.py waits for it with --retry-unassigned (when a check in the slot failed, the run is
+   cancelled instead: the batch failed already); the branch is deleted afterwards. With
    --regressions local, or when a pull request of the batch changes regressions.yml or scripts/regression-batches.py
    (a run on GitHub would use its copy, which proves nothing), scripts/verify-regressions.sh runs in the slot instead.
 5. When everything passed, it merges the pull requests one by one, in the order of the batch: for each, it first posts
    a comment that names the batch commit, its base, the other pull requests and the checks with their result, then runs
    `scripts/merge-when-ready.py <PR> --head <SHA>` with the head that was queued (each pull request is squash-merged on
-   its own; a batch is never merged as one commit). When merge-when-ready.py stops for one, that one leaves the queue
-   as failed, and the rest of the batch stays queued: their checks included it, so they are checked again in a later
-   batch. When the batch is merged, `status` says whether the tree of `main` is that of the batch commit (another
-   merge into `main` meanwhile makes it differ; the release checks all merged pull requests together).
+   its own; a batch is never merged as one commit). Before each merge it reads the queue again: one that was removed
+   or added again meanwhile is not merged. When merge-when-ready.py stops for one (or one is not merged for that
+   reason), that one leaves the queue as failed, and the rest of the batch stays queued: their checks included it, so
+   they are checked again in a later batch. When the batch is merged, `status` says whether the tree of `main` is that
+   of the batch commit (another merge into `main` meanwhile makes it differ; the release checks all merged pull
+   requests together), and, when only the first ones were merged, that `main` holds code no check ran on.
 6. When a check failed, it splits the batch into halves and checks the first half, then the second, each built again
    on the `main` of that moment, splitting again on a failure, until a batch of one pull request fails. That pull
    request leaves the queue as failed, with a comment that names the failed checks, and the others go on.
 
 What the evidence is: the checks ran on the batch commit, which holds `main` and the pull requests of the batch up to
-and including this one, and the ones after it. A pull request merged first is merged without those after it; its
-checks saw more code, never less. A failure of the tools themselves (no slot, a push or a dispatch refused, no runner
+and including this one, and the ones after it. A pull request merged first is merged without those after it, so its
+checks ran on more code than it brings, and a later pull request of the batch can hide its failure (by changing the
+same code); when that later one is then not merged, `main` holds code that no check ran on, which `run` says and
+batches.jsonl records (`unchecked`). As for a pull request merged on its own (CONTRIBUTING.md, "From a branch to
+`main`"), the release runs every check on its commit. A failure of the tools themselves (no slot, a push or a dispatch refused, no runner
 for the regressions after the retries of watch-regressions.py) stops `run` with the reason, and the batch stays
 queued. A pull request is never merged when a check of its batch did not pass, and `run` never uses `--admin`.
 
 `run` runs the code of the pull requests on this Mac: it refuses pull requests from forks, as scripts/verify-pr.py
---run does. Run it from a clone of `main` (its scripts decide what runs and what passes); the batch checkout is a
-worktree of that clone.
+--run does. Run it from a clone of `main`: its scripts decide what each pull request needs, when it is ready, and the
+merges. The batch checkout is a worktree of that clone that `run` makes (default <dir>/checkout); it refuses a
+--checkout that exists and that it did not make, because it resets and cleans the checkout before each batch.
 
 `rate` counts the pull requests merged into `main` in a window (default the last 24 hours) and prints them per hour,
 and, from batches.jsonl, the batches and the pull requests merged through them in the same window: run it for a window
@@ -90,7 +102,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 # A change to these makes a run of regressions.yml on GitHub prove nothing (CONTRIBUTING.md)
 REGRESSION_WORKFLOW = [".github/workflows/regressions.yml", "scripts/regression-batches.py"]
 GATE_KINDS = ("expectations", "checks", "workflows")
-QUEUED, MERGED, FAILED, DROPPED = "queued", "merged", "failed", "dropped"
+QUEUED, MERGED, FAILED, DROPPED, CHECKED = "queued", "merged", "failed", "dropped", "checked"
 
 _spec = importlib.util.spec_from_file_location("changed_gates", os.path.join(HERE, "changed-gates.py"))
 changed_gates = importlib.util.module_from_spec(_spec)
@@ -165,12 +177,15 @@ class Queue:
                     entry.update(status=status, note=note, ended=stamp(), **extra)
         self.edit(change)
 
-    def note(self, pr, head, note):
+    def note(self, pr, head, note, **extra):
         def change(entries):
             for entry in entries:
                 if entry["pr"] == pr and entry["head"] == head and entry["status"] == QUEUED:
-                    entry["note"] = note
+                    entry.update(note=note, **extra)
         self.edit(change)
+
+    def is_queued(self, pr, head):
+        return any(e["pr"] == pr and e["head"] == head for e in self.queued())
 
 
 # GitHub
@@ -196,8 +211,10 @@ class GitHub:
         return self._repo
 
     def pull_request(self, pr):
-        return self.json("pr", "view", str(pr), "--repo", self.repo, "--json",
-                         "state,isDraft,headRefOid,baseRefName,isCrossRepository,mergeable,title,url")
+        """The pull request, or None when GitHub cannot give it (no such number, an error)."""
+        result = self.call("pr", "view", str(pr), "--repo", self.repo, "--json",
+                           "state,isDraft,headRefOid,baseRefName,isCrossRepository,mergeable,title,url", check=False)
+        return json.loads(result.stdout) if result.returncode == 0 else None
 
     def required(self):
         result = self.call("api", f"repos/{self.repo}/branches/main/protection/required_status_checks", check=False)
@@ -223,11 +240,13 @@ def required_state(runs, required):
         name = check.get("name")
         if name in required and (name not in newest or check.get("id", 0) > newest[name].get("id", 0)):
             newest[name] = check
+    # A cancelled job (no runner took it, or a newer push cancelled it) did not fail: it waits for a new run
     failed = [n for n, c in newest.items() if c.get("status") == "completed"
-              and c.get("conclusion") not in ("success", "skipped", "neutral")]
+              and c.get("conclusion") not in ("success", "skipped", "neutral", "cancelled")]
     if failed:
         return "failed", failed
-    waiting = [n for n in required if n not in newest or newest[n].get("status") != "completed"]
+    waiting = [n for n in required if n not in newest or newest[n].get("status") != "completed"
+               or newest[n].get("conclusion") == "cancelled"]
     return ("waiting", waiting) if waiting else ("passed", [])
 
 
@@ -251,10 +270,23 @@ class Git:
         merge_base = self("merge-base", base, head).stdout.strip()
         return [f for f in self("diff", "--name-only", "--no-renames", merge_base, head).stdout.splitlines() if f]
 
-    def prepare(self, base):
-        if not os.path.isdir(os.path.join(self.checkout, ".git")) and not os.path.isfile(
-                os.path.join(self.checkout, ".git")):
+    def prepare(self, base, record):
+        """Makes the checkout `base`; it must be the worktree that this script made (`record` names it)."""
+        made = None
+        try:
+            with open(record) as f:
+                made = f.read().strip()
+        except FileNotFoundError:
+            pass
+        here = os.path.realpath(self.checkout)
+        if os.path.exists(self.checkout):
+            if made != here:
+                raise Stop(f"{self.checkout} exists and is not the checkout that merge-batch.py made: it would be reset"
+                           " and cleaned; give another --checkout")
+        else:
             self("worktree", "add", "-q", "--detach", self.checkout, base)
+            with open(record, "w") as f:
+                f.write(os.path.realpath(self.checkout) + "\n")
         self("checkout", "-q", "--force", "--detach", base, cwd=self.checkout)
         self("reset", "-q", "--hard", base, cwd=self.checkout)
         # Untracked files go; ignored ones (.build: the tool's build, results.json) stay
@@ -294,8 +326,6 @@ class Runner:
         self.args, self.queue, self.github, self.git = args, queue, github, git
         self.batches_path = os.path.join(queue.directory, "batches.jsonl")
         self._required = None
-        # (PR, head) -> the main it conflicted with on its own: not tried again until main or its head moves
-        self.conflicts = {}
 
     def log_batch(self, record):
         with open(self.batches_path, "a") as f:
@@ -308,6 +338,10 @@ class Runner:
         for entry in self.queue.queued():
             pr, head = entry["pr"], entry["head"]
             info = self.github.pull_request(pr)
+            if info is None:
+                self.queue.note(pr, head, "waits: GitHub did not give the pull request")
+                say(f"#{pr}: GitHub did not give the pull request; it waits")
+                continue
             reason = None
             if info["state"] == "MERGED":
                 self.queue.set(pr, head, MERGED, "merged outside the batches")
@@ -346,6 +380,9 @@ class Runner:
             if (entry["pr"], entry["head"]) not in queued:
                 continue
             info = self.github.pull_request(entry["pr"])
+            if info is None:
+                say(f"#{entry['pr']}: GitHub did not give the pull request; it waits for a later batch")
+                continue
             if info["state"] == "OPEN" and info["headRefOid"] == entry["head"]:
                 kept.append(entry)
             else:
@@ -359,9 +396,14 @@ class Runner:
         """Up to --max ready pull requests in order; one that changes a gate goes alone."""
         batch = []
         for entry in ready:
-            if self.conflicts.get((entry["pr"], entry["head"])) == base:
+            if entry.get("conflictBase") == base:
                 continue
-            files = self.git.files(base, entry["head"])
+            try:
+                files = self.git.files(base, entry["head"])
+            except Stop as error:
+                self.queue.note(entry["pr"], entry["head"], "waits: its head cannot be read here")
+                say(f"#{entry['pr']}: {error}; it waits")
+                continue
             entry["files"] = files
             entry["gate"] = any(is_gate(f) for f in files)
             if entry["gate"]:
@@ -377,15 +419,19 @@ class Runner:
         if not entries:
             return False
         base = self.git.fetch([e["pr"] for e in entries])
-        self.git.prepare(base)
+        self.git.prepare(base, os.path.join(self.queue.directory, "checkout-made-by-merge-batch"))
         applied = []
         for entry in entries:
             if not self.git.squash(entry["head"], f"{entry.get('title') or 'Pull request'} (#{entry['pr']})"):
-                self.queue.note(entry["pr"], entry["head"],
-                                f"waits: conflicts with main at {base[:12]} and the pull requests before it in a batch")
-                say(f"#{entry['pr']} conflicts; it waits for a later batch")
                 if not applied:
-                    self.conflicts[(entry["pr"], entry["head"])] = base
+                    # It conflicts with main itself: it waits until main or its head moves, and the others go on
+                    self.queue.note(entry["pr"], entry["head"], f"waits: conflicts with main at {base[:12]}",
+                                    conflictBase=base)
+                    say(f"#{entry['pr']} conflicts with main; it waits until main or its head moves")
+                    continue
+                self.queue.note(entry["pr"], entry["head"],
+                                "waits: conflicts with the pull requests before it in a batch")
+                say(f"#{entry['pr']} conflicts with the pull requests before it; it waits for a later batch")
                 break
             applied.append(entry)
         if not applied:
@@ -399,6 +445,22 @@ class Runner:
         outcome = self.check(applied, base, commit, batch_id, record)
         record.update(ended=stamp(), result=outcome["result"], checks=outcome["names"],
                       regressions=outcome["regressions"], failed=outcome["failed"])
+        if outcome["result"] == "passed" and applied[0].get("gate"):
+            # Its own copies of the checks judged it: a person reads the change and merges it
+            entry = applied[0]
+            body = "\n".join([
+                f"Checked alone by `scripts/merge-batch.py`: commit `{commit}`, this pull request squashed onto `main` "
+                f"at `{base[:12]}`.", "", *[f"- {line}" for line in outcome["lines"]],
+                *([] if outcome["lines"] else ["- no check besides CI was needed"]), "",
+                "It changes files that decide whether a change passes (scripts/changed-gates.py), and its own copies of "
+                "them ran these checks, so it is not merged by the queue: a person reviews those changes and merges it "
+                f"with `scripts/merge-when-ready.py {entry['pr']} --head {entry['head']}`."])
+            self.github.comment(entry["pr"], body)
+            self.queue.set(entry["pr"], entry["head"], CHECKED, "checked alone; changes a gate: merged by a person",
+                           batch=batch_id)
+            say(f"#{entry['pr']} passed alone; it changes a gate, so a person merges it")
+            self.log_batch(record)
+            return True
         if outcome["result"] == "passed":
             merged = self.merge(applied, base, commit, outcome)
             record["merged"] = merged
@@ -406,6 +468,11 @@ class Runner:
             same = (self.git("rev-parse", f"{main}^{{tree}}").stdout.strip()
                     == self.git("rev-parse", f"{commit}^{{tree}}").stdout.strip())
             record["mainTree"] = "same as the batch" if same else "differs from the batch"
+            if merged and len(merged) < len(applied):
+                record["unchecked"] = ("main holds " + ", ".join(f"#{p}" for p in merged) + " without "
+                                       + ", ".join(f"#{p}" for p in prs if p not in merged)
+                                       + ": no check ran on that code")
+                say(f"warning: {record['unchecked']}")
             self.log_batch(record)
             return True
         self.log_batch(record)
@@ -427,7 +494,8 @@ class Runner:
         return True
 
     def check(self, applied, base, commit, batch_id, record):
-        names, regressions, local_regressions = [], False, self.args.regressions == "local"
+        # `swift test` with every unit test on macOS (the job unit-tests, not required) runs on the batch commit too
+        names, regressions, local_regressions = ["swift-test"], False, self.args.regressions == "local"
         for entry in applied:
             own, needs = selection(base, entry["head"])
             names += [n for n in own if n not in names]
@@ -464,7 +532,11 @@ class Runner:
                             failed.append("run-checks.py (exit %d)" % status)
                 finally:
                     run([script("heavy-slot.py"), "release"])
-            if regressions_run:
+            if regressions_run and failed:
+                # The batch failed already: no need to wait for the regressions
+                self.github.call("run", "cancel", str(regressions_run), "--repo", self.github.repo, check=False)
+                lines.append("regressions on GitHub: cancelled after the failure above")
+            elif regressions_run:
                 verdict = self.watch(regressions_run, commit)
                 url = f"https://github.com/{self.github.repo}/actions/runs/{regressions_run}"
                 lines.append(f"regressions on GitHub: {'passed' if verdict == 'passed' else 'FAILED'} ({url})")
@@ -507,7 +579,8 @@ class Runner:
                 entries = json.load(f).get("results", [])
         except (OSError, ValueError):
             return {}
-        return {e["check"]: e for e in entries if e.get("commit") == commit}
+        # A result made while the checkout changed (`clean` false) is no evidence for the commit (run-checks.py)
+        return {e["check"]: e for e in entries if e.get("commit") == commit and e.get("clean") is True}
 
     def start_regressions(self, branch, commit):
         self.git("push", "-q", "origin", f"{commit}:refs/heads/{branch}")
@@ -527,6 +600,12 @@ class Runner:
     def merge(self, applied, base, commit, outcome):
         merged = []
         for index, entry in enumerate(applied):
+            if not self.queue.is_queued(entry["pr"], entry["head"]):
+                say(f"#{entry['pr']} left the queue while its batch ran (removed or added again): not merged; "
+                    "the rest of the batch stays queued")
+                for rest in applied[index + 1:]:
+                    self.queue.note(rest["pr"], rest["head"], f"waits: #{entry['pr']} of its batch was not merged")
+                break
             others = [f"#{e['pr']}" for e in applied if e is not entry]
             body = "\n".join([
                 f"Checked in a batch by `scripts/merge-batch.py`: commit `{commit}`, which is `main` at `{base[:12]}` "
@@ -569,6 +648,21 @@ def command_add(args, queue):
     if not SHA.fullmatch(args.head):
         print("merge-batch: --head must be a full SHA (git rev-parse HEAD after the push)", file=sys.stderr)
         return 2
+
+    github = GitHub(args.gh)
+    try:
+        info = github.pull_request(args.pr)
+    except Stop as error:
+        info, why = None, str(error)
+    else:
+        why = "GitHub does not know it"
+    if info is None:
+        print(f"merge-batch: #{args.pr} cannot be read: {why}", file=sys.stderr)
+        return 1
+    if info.get("headRefOid") != args.head:
+        # GitHub can lag behind a push for a few seconds; `run` drops it if the head still differs then
+        print(f"merge-batch: warning: GitHub gives {info.get('headRefOid')} as the head of #{args.pr}, not {args.head}",
+              file=sys.stderr)
 
     def change(entries):
         for entry in entries:

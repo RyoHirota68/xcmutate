@@ -72,6 +72,10 @@ import Testing
     state = json.load(open(os.environ["FAKE_STATE"]))
     if name == "merge-when-ready.py" and sys.argv[1] in state.get("merge_fails", []):
         sys.exit(1)
+    if name == "heavy-slot.py" and sys.argv[1] == "acquire" and "remove_on_acquire" in state:
+        import subprocess
+        subprocess.run(["/usr/bin/python3", os.environ["FAKE_SCRIPT"], "--dir", os.environ["FAKE_QUEUE"], "remove",
+                        state["remove_on_acquire"]], check=True)
     if name == "watch-regressions.py":
         report = sys.argv[sys.argv.index("--json") + 1]
         verdict = state.get("regressions", "passed")
@@ -96,7 +100,9 @@ import Testing
     head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     broken = any(f.startswith("broken") for f in os.listdir("."))
     os.makedirs(".build/checks", exist_ok=True)
-    results = [{"check": n, "commit": head, "result": "failed" if broken else "passed", "line": n + " line"} for n in names]
+    dirty = any(f.startswith("dirty") for f in os.listdir("."))
+    results = [{"check": n, "commit": head, "result": "failed" if broken else "passed", "line": n + " line",
+                "clean": not dirty} for n in names]
     json.dump({"results": results}, open(".build/checks/results.json", "w"))
     sys.exit(1 if broken else 0)
     """#
@@ -179,6 +185,7 @@ import Testing
                                            environment: MergeBatchTests.identity.merging([
                 "MERGE_BATCH_GH": fakes.appendingPathComponent("gh").path, "MERGE_BATCH_SCRIPTS": fakes.path,
                 "FAKE_STATE": statePath.path, "FAKE_LOG": log.path, "FAKE_REPO": clone.path, "FAKE_ORIGIN": origin.path,
+                "FAKE_SCRIPT": MergeBatchTests.script, "FAKE_QUEUE": queue.path,
             ]) { $1 }))
         }
 
@@ -225,7 +232,7 @@ import Testing
             let result = try world.runOnce()
             #expect(result.status == 0, "\(result.output)")
             // One run of the union of the checks, with the base of self-mutation
-            #expect(world.checkRuns == [["--base", world.base, "fixture", "units"]], "\(result.output)")
+            #expect(world.checkRuns == [["--base", world.base, "swift-test", "fixture", "units"]], "\(result.output)")
             #expect(world.calls("heavy-slot.py").map { $0[1] } == ["acquire", "release"])
             #expect(world.calls("merge-when-ready.py") == [1, 2, 3].map {
                 ["merge-when-ready.py", "\($0)", "--head", world.heads[$0]!]
@@ -251,11 +258,11 @@ import Testing
             let result = try world.runOnce()
             #expect(result.status == 0, "\(result.output)")
             #expect(world.checkRuns.map { Array($0.dropFirst(2)) } == [
-                ["fixture", "units"],  // 1 2 3 4: failed
-                ["fixture"],           // 1 2: passed
-                ["units"],             // 3 4: failed
-                ["units"],             // 3: failed
-                ["units"],             // 4: passed
+                ["swift-test", "fixture", "units"],  // 1 2 3 4: failed
+                ["swift-test", "fixture"],           // 1 2: passed
+                ["swift-test", "units"],             // 3 4: failed
+                ["swift-test", "units"],             // 3: failed
+                ["swift-test", "units"],             // 4: passed
             ], "\(result.output)")
             #expect(world.merges == ["1", "2", "4"])
             #expect(try world.status(of: 3) == "failed")
@@ -281,14 +288,19 @@ import Testing
     @Test func aPullRequestThatConflictsWithMainWaits() throws {
         try Self.world { world in
             try world.pullRequest(1, ["shared.txt": "one\n"])
+            try world.pullRequest(2, ["two.txt": "2\n"])
             try "moved\n".write(to: world.clone.appendingPathComponent("shared.txt"), atomically: true, encoding: .utf8)
             _ = try world.git(world.clone, ["commit", "-q", "-am", "main moves"])
             _ = try world.git(world.clone, ["push", "-q", "origin", "main"])
-            try world.add(1)
+            try world.add(1, 2)
             let result = try world.runOnce()
-            #expect(result.status == 3, "\(result.output)")
-            #expect(world.merges.isEmpty && world.checkRuns.isEmpty)
+            #expect(result.status == 0, "\(result.output)")
+            #expect(world.merges == ["2"])
             #expect(try world.status(of: 1) == "queued")
+            // Not tried again by a later run while main stays where it was
+            let again = try world.runOnce()
+            #expect(again.status == 3, "\(again.output)")
+            #expect(world.checkRuns.count == 1)
         }
     }
 
@@ -301,10 +313,13 @@ import Testing
             try world.add(1, 2, 3)
             #expect(try world.runOnce().status == 0)
             #expect(world.merges == ["1"])
+            // Checked alone and left to a person: its own copies of the checks judged it
             #expect(try world.runOnce().status == 0)
-            #expect(world.merges == ["1", "2"])
+            #expect(world.merges == ["1"])
+            #expect(try world.status(of: 2) == "checked")
+            #expect(world.comments.last { $0.pr == "2" }?.body.contains("a person reviews") == true)
             #expect(try world.runOnce().status == 0)
-            #expect(world.merges == ["1", "2", "3"])
+            #expect(world.merges == ["1", "3"])
         }
     }
 
@@ -331,16 +346,66 @@ import Testing
         }
     }
 
+    /// #1 is merged, #2 is not: main holds #1 without #2, which the batch's checks also held; that is recorded.
     @Test func leavesTheRestQueuedWhenAMergeStops() throws {
         try Self.world { world in
             try world.pullRequest(1, ["one.txt": "1\n"])
             try world.pullRequest(2, ["two.txt": "2\n"])
+            try world.pullRequest(3, ["three.txt": "3\n"])
+            try world.add(1, 2, 3)
+            world.state = ["merge_fails": ["2"]]
+            let result = try world.runOnce()
+            #expect(result.status == 0)
+            #expect(world.merges == ["1", "2"])
+            #expect(try world.status(of: 1) == "merged")
+            #expect(try world.status(of: 2) == "failed")
+            #expect(try world.status(of: 3) == "queued")
+            #expect(result.output.contains("main holds #1 without #2, #3: no check ran on that code"), "\(result.output)")
+        }
+    }
+
+    @Test func doesNotMergeAPullRequestRemovedWhileItsBatchRan() throws {
+        try Self.world { world in
+            try world.pullRequest(1, ["one.txt": "1\n"])
+            try world.pullRequest(2, ["two.txt": "2\n"])
             try world.add(1, 2)
-            world.state = ["merge_fails": ["1"]]
+            world.state = ["remove_on_acquire": "1"]
             #expect(try world.runOnce().status == 0)
-            #expect(world.merges == ["1"])
-            #expect(try world.status(of: 1) == "failed")
+            #expect(world.merges.isEmpty)
+            #expect(try world.status(of: 1) == "dropped")
             #expect(try world.status(of: 2) == "queued")
+        }
+    }
+
+    /// A result that run-checks.py made while the checkout changed is no evidence for the batch commit.
+    @Test func aResultFromACheckoutThatChangedDoesNotPass() throws {
+        try Self.world { world in
+            try world.pullRequest(1, ["dirty.txt": "1\n"])
+            try world.add(1)
+            #expect(try world.runOnce().status == 0)
+            #expect(world.merges.isEmpty)
+            #expect(try world.status(of: 1) == "failed")
+        }
+    }
+
+    @Test func aCancelledRequiredCheckWaits() throws {
+        try Self.world { world in
+            try world.pullRequest(1, ["one.txt": "1\n"])
+            try world.add(1)
+            world.state = ["ci": [world.heads[1]!: "cancelled"]]
+            #expect(try world.runOnce().status == 3)
+            #expect(try world.status(of: 1) == "queued")
+        }
+    }
+
+    @Test func refusesACheckoutItDidNotMake() throws {
+        try Self.world { world in
+            try world.pullRequest(1, ["one.txt": "1\n"])
+            try world.add(1)
+            let result = try world.runOnce(["--checkout", world.clone.path])
+            #expect(result.status == 1, "\(result.output)")
+            #expect(result.output.contains("is not the checkout that merge-batch.py made"), "\(result.output)")
+            #expect(try world.status(of: 1) == "queued")
         }
     }
 
@@ -390,7 +455,8 @@ import Testing
             #expect(result.status == 0, "\(result.output)")
             #expect(world.calls("verify-regressions.sh").count == 1)
             #expect(world.calls("gh").allSatisfy { !$0.starts(with: ["gh", "workflow", "run"]) })
-            #expect(world.merges == ["1"])
+            #expect(world.merges.isEmpty)
+            #expect(try world.status(of: 1) == "checked")
         }
     }
 
@@ -404,6 +470,8 @@ import Testing
                                         as? [String: Any])?["entries"] as? [[String: Any]])
             #expect(entries.filter { $0["status"] as? String == "queued" }.map { $0["pr"] as? Int } == [2, 1])
             #expect(try world.batch(["add", "3", "--head", "abc"]).status == 2)
+            // GitHub does not know #9
+            #expect(try world.batch(["add", "9", "--head", world.heads[1]!]).status == 1)
             #expect(try world.batch(["remove", "2"]).status == 0)
             #expect(try world.status(of: 2) == "dropped")
         }

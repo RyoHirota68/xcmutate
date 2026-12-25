@@ -522,16 +522,19 @@ commands for an agent.
    and one process, `scripts/merge-batch.py run` (in the background, from a clone of `main`), checks them in batches.
    It takes the queued pull requests whose required checks passed, in the order they were added, up to four, squashes
    them onto `main` in that order (a batch ends at the first conflict), and runs the union of their checks once on
-   that commit, in one slot of `scripts/heavy-slot.py`, with the regressions on GitHub on a temporary branch when one
-   of them needs them. When everything passed it merges each pull request on its own with
+   that commit with `swift-test` (every unit test on macOS), in one slot of `scripts/heavy-slot.py`, with the
+   regressions on GitHub on a temporary branch when one of them needs them. When everything passed it merges each pull request on its own with
    `scripts/merge-when-ready.py --head`, after a comment that names the batch commit and the checks. When a check
    failed it checks the halves of the batch, splitting again, until the pull request that fails is found alone; that
    one leaves the queue with a comment, and the others go on. A pull request that changes a file which decides
    whether every pull request of a batch passes (the expected results of the fixtures, the check scripts, the
-   workflows: the first three kinds of `scripts/changed-gates.py`) is checked alone. `scripts/merge-batch.py status`
+   workflows: the first three kinds of `scripts/changed-gates.py`) is checked alone and never merged by the queue: its
+   own copies of those files judged it, so a person reviews them and merges it with `scripts/merge-when-ready.py`.
+   `scripts/merge-batch.py status`
    shows the queue and the batches, and `rate` the pull requests merged per hour. The script's description says the
    rest, and what the evidence of a batch is: the checks ran on code that holds each pull request and the ones queued
-   with it.
+   with it, so when only the first pull requests of a passed batch are merged, `main` holds code that no check ran on
+   (the script says so, and the release checks it).
 
 A release is a tag on `main`. It runs `unit-tests`, the regressions and the checks that take hours on its commit
 before the tag ([docs/development/releasing.md](docs/development/releasing.md)).
