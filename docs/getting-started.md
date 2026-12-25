@@ -333,7 +333,7 @@ Some mutants are *equivalent*: no input tells them apart from the original. A co
 Do not write a test that pins an implementation detail to kill such a mutant. Record it with a reason instead:
 
 ```bash
-xcmutate accept '<key>' --reason "equivalent: both branches return the same value when a == b"
+xcmutate accept '<key>' --reason "equivalent: both branches return the same value when a and b are equal"
 ```
 
 This writes the key and the reason to `xcmutate.accepted.json` at the root of the repository. Commit the file and review it like code. In later runs the mutant is reported as Accepted and counts neither in the score nor as a gap ([usage.md](usage.md#accept)).
