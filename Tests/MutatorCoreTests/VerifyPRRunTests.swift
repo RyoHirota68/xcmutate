@@ -105,6 +105,7 @@ import Testing
                                                 "FAKE_RUN_LOG": log.path, "FAKE_RUN_FAIL": fail,
                                                 "XCMUTATE_HEAVY_LOCK": slot.path,
                                                 "XCMUTATE_HEAVY_LOG": slot.path + ".log",
+                                                "XCMUTATE_HEAVY_CONF": slot.path + ".conf",
                                                 "XCMUTATE_HEAVY_SLOTS": "1", "XCMUTATE_HEAVY_TEST_LOAD": "0",
                                             ])
         let calls = ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").compactMap {

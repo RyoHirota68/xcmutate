@@ -104,7 +104,8 @@ def live(jobs, count, reserve, scale):
         environment = dict(os.environ, XCMUTATE_HEAVY_LOCK=os.path.join(directory, "lock"), XCMUTATE_HEAVY_LOG=log,
                            XCMUTATE_HEAVY_SLOTS=str(count), XCMUTATE_HEAVY_RESERVE=str(reserve),
                            XCMUTATE_HEAVY_MAX_LOAD="1e12")
-        for name in ("XCMUTATE_HEAVY_TEST_NOW", "XCMUTATE_HEAVY_TEST_LOAD"):
+        for name in ("XCMUTATE_HEAVY_TEST_NOW", "XCMUTATE_HEAVY_TEST_LOAD", "XCMUTATE_HEAVY_TEST_LOAD_FILE",
+                     "XCMUTATE_HEAVY_CONF"):    # the config file of the temporary slots: none
             environment.pop(name, None)
         shell = ('"$1" acquire --class "$2" --pid $$ --interval "$4" "replay $2" >/dev/null &&'
                  ' { sleep "$3"; "$1" release --pid $$ >/dev/null; }')

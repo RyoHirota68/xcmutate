@@ -48,11 +48,28 @@ only the first line works alongside this script: such a slot counts as taken unt
   slot was held, without labels, paths or PIDs, so that its output can be shared. A slot that was reclaimed because its
   owner ended without `release`, or that has no release in the log, has an unknown holding time.
 
+Limits that follow the load: a config file (XCMUTATE_HEAVY_CONF, default the first slot's path with `.conf`), read at
+every look, so that callers that already wait follow a change without being started again. It holds four lines
+`<key> <value>` (`#` starts a comment):
+
+    min 2       # slots allowed while the 5-minute load average is at or above `low` (at least 1)
+    max 6       # slots allowed while the 5-minute load average is below `low` (at least `min`)
+    low 20      # the 5-minute load average below which `max` slots are allowed
+    high 60     # no new slot while the 1-minute load average is above it (replaces XCMUTATE_HEAVY_MAX_LOAD)
+
+While the file exists, it replaces XCMUTATE_HEAVY_SLOTS and XCMUTATE_HEAVY_MAX_LOAD for every caller of this version,
+and every slot in use counts against the limit, also one beyond it (taken while the limit was higher): a lower limit
+takes no slot away from its owner, it only gives no new slot until enough are released. The reservation and the
+classes apply to the limit of the moment. `status` prints the limit and why. A file that cannot be read, or that
+lacks a key, gives one twice or has a value that is not a finite number, is reported once and ignored (the environment
+applies) until it is fixed. Write it to another name, make it readable by every user of the Mac (`chmod 644`) and
+rename it into place, so that nobody reads it half written. Without the file, the environment applies as before.
+
 Environment: XCMUTATE_HEAVY_SLOTS (number of slots, default 4), XCMUTATE_HEAVY_MAX_LOAD (default 60),
 XCMUTATE_HEAVY_RESERVE (slots kept from background owners, default 1; 0 turns the reservation off),
-XCMUTATE_HEAVY_LOCK (the first slot's path, default /tmp/xcmutate-heavy.lock; the queue and the guard file sit beside
-it), XCMUTATE_HEAVY_LOG (the log, default
-the first slot's path with `.log`; empty: no log).
+XCMUTATE_HEAVY_LOCK (the first slot's path, default /tmp/xcmutate-heavy.lock; the queue, the guard file and the config
+file sit beside it), XCMUTATE_HEAVY_CONF (the config file above), XCMUTATE_HEAVY_LOG (the log, default the first slot's
+path with `.log`; empty: no log).
 """
 
 import argparse
@@ -62,6 +79,7 @@ import errno
 import fcntl
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -74,6 +92,8 @@ import uuid
 PREFIX = os.environ.get("XCMUTATE_HEAVY_LOCK", "/tmp/xcmutate-heavy.lock")
 LOG = os.environ.get("XCMUTATE_HEAVY_LOG", PREFIX + ".log")
 QUEUE = PREFIX + ".queue"
+CONF = os.environ.get("XCMUTATE_HEAVY_CONF", PREFIX + ".conf")
+CONF_KEYS = ("min", "max", "low", "high")
 QUEUE_INTERVAL = 5    # how often, at most, a waiter with a ticket looks, in seconds
 FOREGROUND, BACKGROUND = "foreground", "background"
 CLASSES = (FOREGROUND, BACKGROUND)
@@ -94,10 +114,93 @@ def now():
     return float(fake) if fake else time.time()
 
 
-def load_average():
-    """The load average of the last minute; XCMUTATE_HEAVY_TEST_LOAD replaces it for tests."""
-    fake = os.environ.get("XCMUTATE_HEAVY_TEST_LOAD")
-    return float(fake) if fake else os.getloadavg()[0]
+def load_averages():
+    """The load averages of the last minute and of the last five minutes. For tests, XCMUTATE_HEAVY_TEST_LOAD_FILE names
+    a file read at each call, else XCMUTATE_HEAVY_TEST_LOAD gives the values: `<1-minute> [<5-minute>]`, one number
+    standing for both."""
+    fake = None
+    path = os.environ.get("XCMUTATE_HEAVY_TEST_LOAD_FILE")
+    if path:
+        try:
+            with open(path) as file:
+                fake = file.read()
+        except OSError:
+            pass
+    if not (fake or "").split():
+        fake = os.environ.get("XCMUTATE_HEAVY_TEST_LOAD")
+    words = (fake or "").split()[:2]
+    if words:
+        try:
+            return float(words[0]), float(words[-1])
+        except ValueError:
+            sys.exit(f"heavy-slot: the test load {' '.join(words)} is not a number")
+    one, five, _ = os.getloadavg()
+    return one, five
+
+
+COMPLAINED = set()    # the problems of the config file already reported by this process
+
+
+def read_config():
+    """The limits of the config file (CONF): a dict with min, max (ints), low and high (floats); None when there is no
+    file, or when it cannot be read whole (a missing key, a value that is not a number), which is reported once."""
+    try:
+        with open(CONF, encoding="utf-8", errors="replace") as file:    # bad bytes: a line that cannot be read
+            text = file.read()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        return complain(f"cannot read {CONF} ({error.strerror})")
+    values = {}
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        match = re.fullmatch(r"(\w+)\s*(?:=|\s)\s*(\S+)", line)
+        if not match or match.group(1) not in CONF_KEYS:
+            return complain(f"{CONF}: cannot read the line '{line}' (keys: {', '.join(CONF_KEYS)})")
+        key, value = match.groups()
+        if key in values:
+            return complain(f"{CONF}: {key} is given twice")
+        try:
+            values[key] = int(value) if key in ("min", "max") else float(value)
+        except ValueError:
+            values[key] = None
+        if values[key] is None or not math.isfinite(values[key]):
+            return complain(f"{CONF}: {key} {value} is not {'a whole' if key in ('min', 'max') else 'a finite'} number")
+    missing = [key for key in CONF_KEYS if key not in values]
+    if missing:
+        return complain(f"{CONF}: no {', '.join(missing)}")
+    if not 1 <= values["min"] <= values["max"]:
+        return complain(f"{CONF}: min {values['min']} and max {values['max']} must keep 1 <= min <= max")
+    return values
+
+
+def complain(text):
+    if text not in COMPLAINED:
+        COMPLAINED.add(text)
+        print(f"heavy-slot: {text}; ignoring the config file, the environment applies", file=sys.stderr, flush=True)
+    return None
+
+
+Limits = collections.namedtuple("Limits", "count limit reserve adaptive why")
+
+
+def current_limits(count, limit, reserve, five=None):
+    """The limits of the moment: from the config file when there is one (the number of slots from `five`, the 5-minute
+    load average, read when not given), else `count` and `limit` from the environment. `why` says where they come
+    from."""
+    config = read_config()
+    if config is None:
+        because = "ignored, see above" if os.path.exists(CONF) else "none"
+        return Limits(count, limit, reserve, False, f"fixed: XCMUTATE_HEAVY_SLOTS (config file {CONF}: {because})")
+    if five is None:
+        five = load_averages()[1]
+    if five < config["low"]:
+        count, why = config["max"], f"the 5-minute load average {five:.1f} is below low {config['low']:g}: max"
+    else:
+        count, why = config["min"], f"the 5-minute load average {five:.1f} is not below low {config['low']:g}: min"
+    return Limits(count, config["high"], reserve, True, f"{why} {count}, from {CONF}")
 
 
 def slot_path(index):
@@ -164,8 +267,9 @@ def zombie(pid):
     return state.startswith("Z")
 
 
-Owner = collections.namedtuple("Owner", "label pid since kind request limits holder started holder_started command",
-                               defaults=(None, None, None, None, None))
+Owner = collections.namedtuple("Owner",
+                               "label pid since kind request limits holder started holder_started command adaptive",
+                               defaults=(None, None, None, None, None, None))
 
 
 def owner(path):
@@ -194,7 +298,7 @@ def parse(path):
     except ValueError:
         limits = None
     return Owner(lines[0] if lines else "(no owner file)", pid, since, kind, fields.get("request"), limits, holder,
-                 fields.get("started"), fields.get("owner-started"), fields.get("command"))
+                 fields.get("started"), fields.get("owner-started"), fields.get("command"), fields.get("adaptive"))
 
 
 def started(pid):
@@ -260,14 +364,16 @@ class Guard:
         self.file.close()
 
 
-def owner_text(label, pid, kind, request, ticket=None):
+def owner_text(label, pid, kind, request, ticket=None, follows=False):
     """An owner file, or with `ticket` (the owner's PID, the number of slots, the reservation and the load limit of
-    the waiter) a ticket, whose `pid` is the waiting process."""
+    the waiter) a ticket, whose `pid` is the waiting process; `follows`: the waiter follows the config file now."""
     text = (f"{label} {time.strftime('%Y-%m-%d %H:%M:%S %Z')}\npid {pid}\nsince {time.time():.0f}\nclass {kind}\n"
             f"request {request}\n")
     if ticket:
         holder, count, reserve, limit = ticket
         text += f"owner {holder}\nlimits {count} {reserve} {limit:g}\n"
+        if follows:
+            text += adaptive_line()
         known = processes([pid, holder])
         for name, process in (("started", pid), ("owner-started", holder)):
             begun = known.get(process, ("", None, None))[1]
@@ -277,6 +383,36 @@ def owner_text(label, pid, kind, request, ticket=None):
         if command:
             text += f"command {' '.join(command.split())}\n"
     return text
+
+
+def adaptive_line():
+    """The line of a ticket whose waiter read the config file at its last look: others that read the same file judge
+    it by the limits of the moment, and by `limits` (its environment) otherwise (see `mark`)."""
+    return f"adaptive {CONF}\n"
+
+
+def mark(ticket, follows):
+    """Rewrites the `adaptive` line of the caller's ticket when whether it follows the config file changed (the file
+    appeared, went away, or became unreadable for this user), keeping its name and so its place."""
+    with Guard():
+        try:
+            with open(ticket) as file:
+                lines = file.read().splitlines()
+            # The first line is the label, which may start with the same word
+            lines = [line + "\n" for number, line in enumerate(lines) if number == 0 or not line.startswith("adaptive ")]
+        except OSError:
+            return
+        draft = ticket + ".new"
+        try:
+            with open(draft, "w") as file:
+                os.fchmod(file.fileno(), 0o644)
+                file.write("".join(lines) + (adaptive_line() if follows else ""))
+            if os.path.exists(ticket):    # not one removed meanwhile
+                os.rename(draft, ticket)
+        except OSError:
+            pass
+        finally:
+            dequeue(draft)
 
 
 def processes(pids):
@@ -398,7 +534,7 @@ def waiting(tickets):
     return live
 
 
-def enqueue(options, request, limits, number=None, quiet=False):
+def enqueue(options, request, limits, number=None, quiet=False, follows=False):
     """Puts a ticket for this process at the end of the queue and returns its path. The name starts with a number
     larger than any in the queue, so that the names sort in the order of arrival. Returns None when the queue cannot
     be written (another user's directory, for example): the caller then waits without a ticket, as before the queue."""
@@ -419,7 +555,7 @@ def enqueue(options, request, limits, number=None, quiet=False):
         number = number or max(time.time_ns(), last + 1)    # `number`: a place taken before (see `requeue`)
         path = os.path.join(QUEUE, f"{number:020d}-{request}")
         draft = path + ".new"    # written whole, then renamed: a ticket is never half written
-        text = owner_text(options.label, os.getpid(), options.kind, request, (options.pid,) + limits)
+        text = owner_text(options.label, os.getpid(), options.kind, request, (options.pid,) + limits, follows)
         if "\nstarted " not in text or "\ncommand " not in text:
             # Without them, nobody could tell this ticket from one left by a killed waiter whose PID runs again
             if not quiet:
@@ -441,14 +577,14 @@ def enqueue(options, request, limits, number=None, quiet=False):
     return path
 
 
-def requeue(ticket, place, options, request, limits):
+def requeue(ticket, place, options, request, limits, follows=False):
     """The caller's ticket: a new one at the end of the queue when its own was removed meanwhile (by hand, say), and
     for a waiter that could not queue a ticket, one at the place it took when it first looked, tried again each look."""
     if ticket is not None and os.path.exists(ticket):
         return ticket
     if ticket is not None:
-        return enqueue(options, request, limits)
-    return enqueue(options, request, limits, number=int(place.split("-")[0]), quiet=True)
+        return enqueue(options, request, limits, follows=follows)
+    return enqueue(options, request, limits, number=int(place.split("-")[0]), quiet=True, follows=follows)
 
 
 def dequeue(ticket):
@@ -467,26 +603,29 @@ def pick(used, count, low):
     return (above or free or [None])[0]
 
 
-def queued_refusal(kind, used, background, ahead, count, reserve, load, low=None):
+def queued_refusal(kind, used, background, ahead, count, reserve, load, low=None, every=False):
     """Like `refusal`, after the waiters `ahead` have taken what the rule lets them: ("queue", …) when they leave
     nothing for this caller although the slots alone would let it in. `used` holds the numbers of the slots in use (1
     for the first); `ahead`, oldest first, the class, number of slots, reservation and load limit of each waiter, which
-    may differ from the caller's: a waiter whose own limits keep it out takes nothing. Returns the reason (None: the
-    caller may take a slot) and the slots in use once the waiters ahead took theirs."""
-    def within(number, used):
-        return sum(1 for index in used if index <= number)
+    may differ from the caller's: a waiter whose own limits keep it out takes nothing. A caller or waiter with `every`
+    (the limits of the config file) counts every slot in use, also those beyond its number; the others count only the
+    slots up to their number. Returns the reason (None: the caller may take a slot) and the slots in use once the
+    waiters ahead took theirs."""
+    def within(number, used, every):
+        return len(used) if every else sum(1 for index in used if index <= number)
     used = set(used)
-    alone = refusal(kind, within(count, used), background, count, reserve)
-    for other, its_count, its_reserve, its_limit in ahead:
+    alone = refusal(kind, within(count, used, every), background, count, reserve)
+    for other, its_count, its_reserve, its_limit, *its_every in ahead:
         if load > its_limit:
             continue
-        reason = refusal(other, within(its_count, used), background, its_count, its_reserve)
+        reason = refusal(other, within(its_count, used, bool(its_every and its_every[0])), background, its_count,
+                         its_reserve)
         if reason is None:
             used.add(pick(used, its_count, its_count if low is None else low))
             background += other == BACKGROUND
     if alone:
         return alone, used
-    return ("queue" if refusal(kind, within(count, used), background, count, reserve) else None), used
+    return ("queue" if refusal(kind, within(count, used, every), background, count, reserve) else None), used
 
 
 def position(ticket=None):
@@ -498,11 +637,12 @@ def position(ticket=None):
     return f"{max(time.time_ns(), last + 1):020d}"
 
 
-def try_take(count, reserve, options, request, ticket=None, place=None, limit=float("inf"), load=0.0):
+def try_take(count, reserve, options, request, ticket=None, place=None, limit=float("inf"), load=0.0, adaptive=False):
     """Takes a free slot (reclaiming stale ones) and returns (its path, None), or (None, the reason of the refusal).
     Waiters whose tickets sort before `place` (the caller's `position`) go first; `ticket` is the caller's own, removed
     when it takes a slot. `limit` is the caller's load limit, for tickets that do not name theirs, and `load` the load
-    average now."""
+    average now. `adaptive`: `count` and `limit` come from the config file, which waiters of this version follow too,
+    and every slot in use counts."""
     slots = [slot_path(index) for index in range(1, count + 1)]
     place = place or position(ticket)
     # The calls of ps run before the guard, so that others are not kept waiting for them: owners and waiters change
@@ -529,11 +669,16 @@ def try_take(count, reserve, options, request, ticket=None, place=None, limit=fl
         used = {int(re.fullmatch(re.escape(PREFIX) + r"(\d*)", path).group(1) or 1)
                 for path, info in owners.items() if info is not None}
         background = sum(1 for info in owners.values() if info is not None and info.kind == BACKGROUND)
-        ahead = [(info.kind or FOREGROUND,) + (info.limits or (count, reserve, limit))
-                 for path, info in waiting(tickets)]
+        def its_limits(info):
+            """The number of slots, reservation, load limit and `every` of a waiter: the caller's own when both follow
+            the config file (or the ticket names none), else those it was started with."""
+            if adaptive and info.adaptive == CONF:
+                return count, info.limits[1] if info.limits else reserve, limit, True
+            return (info.limits or (count, reserve, limit)) + (adaptive and not info.limits,)
+        ahead = [(info.kind or FOREGROUND,) + its_limits(info) for path, info in waiting(tickets)]
         tickets = (parse(os.path.join(QUEUE, name)) for name in ticket_names())
-        low = min([count] + [info.limits[0] for info in tickets if info.limits and info.limits[0] >= 1])
-        reason, used = queued_refusal(options.kind, used, background, ahead, count, reserve, load, low)
+        low = min([count] + [its_limits(info)[0] for info in tickets if info.limits and info.limits[0] >= 1])
+        reason, used = queued_refusal(options.kind, used, background, ahead, count, reserve, load, low, adaptive)
         if reason:
             return None, reason
         # A slot that the waiters ahead leave, the first above `low` first (see `pick`)
@@ -566,8 +711,10 @@ def held_by_caller(slots, options):
     return held_by(slots, os.getpid()) or held_by(slots, os.getppid())
 
 
-def explain(reason, count, reserve, load, limit):
+def explain(reason, count, reserve, load, limit, why=None):
     if reason == "slots":
+        if why:    # the limits of the config file: slots beyond the limit may be in use
+            return f"the limit is {count} slots now and as many are taken ({why})"
         return f"all {count} slots are taken"
     if reason == "reserved":
         held = background_limit(count, reserve)
@@ -580,6 +727,8 @@ def explain(reason, count, reserve, load, limit):
 
 
 def acquire(options, count, limit, reserve):
+    environment = (count, limit, reserve)
+    count, limit, reserve, adaptive, why = current_limits(*environment)
     mine = held_by_caller(all_slots(count), options)
     if mine:
         print(f"heavy-slot: process {options.pid} already holds {mine[0]}; release it first", file=sys.stderr)
@@ -588,14 +737,16 @@ def acquire(options, count, limit, reserve):
     holder_begun = None if options.no_wait else processes([options.pid]).get(options.pid, ("", None, None))[1]
     kind = {"class": options.kind}
     record("request", id=request, label=options.label, pid=options.pid, slots=count, reserve=reserve, **kind)
-    said, waited, ticket = None, [], None
+    said, said_at, waited, ticket = None, 0.0, [], None
     for number in (signal.SIGTERM, signal.SIGHUP):    # end through `finally`, which removes the ticket
         if signal.getsignal(number) == signal.SIG_DFL:    # not one that nohup or the caller ignores
             signal.signal(number, lambda received, _: sys.exit(128 + received))
     try:
-        limits = (count, reserve, limit)
+        # The ticket names the limits of the environment: others judge it by them while there is no config file
+        limits = (environment[0], environment[2], environment[1])
         if not options.no_wait:
-            ticket = enqueue(options, request, limits)
+            ticket = enqueue(options, request, limits, follows=adaptive)
+        follows = adaptive    # what the ticket says
         place = position(ticket)    # without a ticket: kept from the first look
         while True:
             # An owner that ended (judged as `ticket_state` judges it) would get a slot only to have it reclaimed
@@ -605,12 +756,16 @@ def acquire(options, count, limit, reserve):
                 record("cancel", id=request, **kind)
                 print(f"heavy-slot: the owner (pid {options.pid}) ended; no longer waiting", file=sys.stderr)
                 return 1
-            requeued = ticket if options.no_wait else requeue(ticket, place, options, request, limits)
+            load, five = load_averages()
+            count, limit, reserve, adaptive, why = current_limits(*environment, five=five)
+            requeued = ticket if options.no_wait else requeue(ticket, place, options, request, limits, adaptive)
             if requeued != ticket:
-                ticket, place = requeued, position(requeued) if requeued else place
-            load = load_average()
+                ticket, place, follows = requeued, position(requeued) if requeued else place, adaptive
+            if ticket and follows != adaptive:
+                mark(ticket, adaptive)
+                follows = adaptive
             if load <= limit:
-                path, reason = try_take(count, reserve, options, request, ticket, place, limit, load)
+                path, reason = try_take(count, reserve, options, request, ticket, place, limit, load, adaptive)
                 if path:
                     record("acquire", id=request, waited=waited, **kind)
                     print(path, flush=True)
@@ -619,15 +774,19 @@ def acquire(options, count, limit, reserve):
                 reason = "load"
             if reason not in waited:
                 waited.append(reason)
-            text = explain(reason, count, reserve, load, limit)
+            text = explain(reason, count, reserve, load, limit, why if adaptive else None)
             if options.no_wait:
                 record("busy", id=request, reason=reason, **kind)
                 print(f"heavy-slot: {text}", file=sys.stderr)
                 return 1
-            if reason != said:
-                record("wait", id=request, reason=reason, **kind)
+            # A new reason, or new limits from the config file: these at most once a minute, as the 5-minute load
+            # may go back and forth across `low`
+            new_reason = reason != (said or (None,))[0]
+            if new_reason or ((reason, count, limit) != said and time.monotonic() - said_at >= 60):
+                if new_reason:
+                    record("wait", id=request, reason=reason, **kind)
                 print(f"{time.strftime('%H:%M')} heavy-slot: waiting: {text}", file=sys.stderr, flush=True)
-                said = reason
+                said, said_at = (reason, count, limit), time.monotonic()
             # Look often: a slot freed waits for the first waiters entitled to it, which others may not take (one look
             # runs one ps for the whole queue)
             time.sleep(min(options.interval, QUEUE_INTERVAL))
@@ -654,8 +813,11 @@ def release(options, count):
 
 
 def status(count, limit, reserve):
-    print(f"load {os.getloadavg()[0]:.1f} (limit {limit:g}), {count} slots, "
+    load, five = load_averages()
+    count, limit, reserve, adaptive, why = current_limits(count, limit, reserve, five)
+    print(f"load {load:.1f} (limit {limit:g}), {count} slots, "
           f"at most {background_limit(count, reserve)} for background checks")
+    print(f"limit: {why}")
     for path in all_slots(count):
         info = owner(path)
         if info is None:
