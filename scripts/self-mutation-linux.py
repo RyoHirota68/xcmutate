@@ -27,8 +27,8 @@ to run, mutants made for macOS) and lists the keys it decides and those it leave
 not such a run.
 
 `compare` checks a run on Linux against a whole run of the same selection on macOS: the arguments of self-mutation.sh
-without --shard and --runner are the same, and so are the commits, or at least the files that decide the mutants and
-the tests (Sources, Tests, Package.swift and Package.resolved; `git diff` in this checkout must know both commits). For
+without --shard, --runner and --since are the same, and so are the commit of --since and the commits of the runs, or
+at least the files that decide the verdicts (INPUTS below; `git diff` in this checkout must know both commits). For
 every key in both reports it counts the pair of verdicts, and it lists each key that Linux decides and whose verdict on
 macOS differs, the keys only one platform made, and the times: the wall time of each run and the machine time (the
 tool's own time on macOS; with --linux-times, the runner time of the jobs on Linux). Exit 0: every key that Linux
@@ -62,7 +62,10 @@ REASONS = {
 }
 OTHER_REASON = "no verdict that a run on Linux decides"
 # The files whose contents decide the mutants and the tests that run them
-INPUTS = ["Sources", "Tests", "Package.swift", "Package.resolved"]
+# What decides the verdicts of a run besides the platform: the code, the tests and the data they read, the mutants
+# accepted, and the options that self-mutation.sh gives the tool
+INPUTS = ["Sources", "Tests", "Fixtures", "Package.swift", "Package.resolved", "xcmutate.accepted.json",
+          "scripts/self-mutation.sh"]
 
 
 class Refused(Exception):

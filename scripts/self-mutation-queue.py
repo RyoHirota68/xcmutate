@@ -775,7 +775,9 @@ def command_part(options):
         fail(f"part {index} is {state} ({why})")
     path = part_directory(options.directory, index)
     os.makedirs(path, exist_ok=True)
-    resume = state == INTERRUPTED and journal_has_observations(options.directory, index)
+    # As a worker decides: --resume only for a run cut short that it can continue (a whole report without an exit
+    # status is started again, which --resume would refuse)
+    resume = state == INTERRUPTED and mode_of(plan, options.directory, index, state) == "resume"
     script = os.environ.get("SELF_MUTATION_QUEUE_COMMAND") or os.path.join(REPO, "scripts", "self-mutation.sh")
     command = [script] + (["--resume"] if resume else shard_arguments(plan, index))
     environment = dict(os.environ, SELF_MUTATION_OUT=path, XCMUTATE_BIN=plan["tool"])

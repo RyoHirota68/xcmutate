@@ -621,6 +621,20 @@ import Testing
             // No slot was taken and no worker claimed a part
             #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("slot.log").path))
             #expect(!FileManager.default.fileExists(atPath: queue.appendingPathComponent("part-1/claim.json").path))
+            // Stopped after a whole report and before its exit status was recorded, with a journal: started again,
+            // not continued (--resume refuses a run that left no mutant to run)
+            let second = queue.appendingPathComponent("part-2")
+            var record = try Self.json(second.appendingPathComponent("selection.json"))
+            record.removeValue(forKey: "exitStatus")
+            try JSONSerialization.data(withJSONObject: record).write(to: second.appendingPathComponent("selection.json"))
+            let journal = second.appendingPathComponent("work/journal")
+            try FileManager.default.createDirectory(at: journal, withIntermediateDirectories: true)
+            try (#"{"header":{"startedAt":"\#(try #require(record["startedAt"] as? String))"}}"# + "\n" + #"{"settled":{"key":"k"}}"# + "\n")
+                .write(to: journal.appendingPathComponent("observations.jsonl"), atomically: true, encoding: .utf8)
+            let restarted = try Self.run(["part", queue.path, "2"], environment)
+            #expect(restarted.status == 0, "\(restarted.output)")
+            #expect(try Self.json(second.appendingPathComponent("selection.json"))["arguments"] as? [String]
+                    == ["--runner", "swiftpm", "Sources/A.swift", "--shard", "2/3"])
             let again = try Self.run(["part", queue.path, "2"], environment)
             #expect(again.status == 0 && again.output.contains("part 2 is done already"), "\(again.output)")
             let outside = try Self.run(["part", queue.path, "4"], environment)

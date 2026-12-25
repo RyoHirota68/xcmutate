@@ -155,6 +155,12 @@ import Testing
             try "let a = 2\n".write(to: repository.appendingPathComponent("Sources/A.swift"), atomically: true, encoding: .utf8)
             _ = try Self.git(repository, ["commit", "-qam", "sources"])
             let sources = try Self.git(repository, ["rev-parse", "HEAD"])
+            // The data that the tests read decides verdicts too
+            try FileManager.default.createDirectory(at: repository.appendingPathComponent("Fixtures"), withIntermediateDirectories: true)
+            try "data\n".write(to: repository.appendingPathComponent("Fixtures/data.txt"), atomically: true, encoding: .utf8)
+            _ = try Self.git(repository, ["add", "-A"])
+            _ = try Self.git(repository, ["commit", "-qm", "fixtures"])
+            let fixtures = try Self.git(repository, ["rev-parse", "HEAD"])
             let verdicts = [("K1", "Killed")]
             let mac = try Self.result(directory, "mac", arguments: ["--since", "base"], head: first, verdicts: verdicts)
             let same = try Self.result(directory, "same", arguments: Self.linuxArguments, head: scriptsOnly, verdicts: verdicts)
@@ -173,6 +179,11 @@ import Testing
                 let refused = try Self.run(repository, ["compare", mac.path, linux.path])
                 #expect(refused.status == 2 && refused.output.contains(expected), "\(name): \(refused.output)")
             }
+            // Only the fixtures differ between the two commits
+            let macAtSources = try Self.result(directory, "mac-sources", arguments: ["--since", "base"], head: sources, verdicts: verdicts)
+            let linuxAtFixtures = try Self.result(directory, "fixtures", arguments: Self.linuxArguments, head: fixtures, verdicts: verdicts)
+            let refused = try Self.run(repository, ["compare", macAtSources.path, linuxAtFixtures.path])
+            #expect(refused.status == 2 && refused.output.contains("differ"), "\(refused.output)")
         }
     }
 }
