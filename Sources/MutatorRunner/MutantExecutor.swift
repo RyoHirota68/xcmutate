@@ -303,10 +303,17 @@ final class MutantExecutor: @unchecked Sendable {
     /// mutant is queued for a run against the whole selection. Returns true if it was queued (or, when the run is
     /// being cut short, listed as not run).
     private func queueFullConfirmation(_ mutant: Mutant, selected: [String]?) -> Bool {
-        guard inputs.confirmation == .full, selected != nil, !confirmingAgainstAll.contains(mutant.id) else { return false }
-        if InterruptState.isInterrupted {
+        switch ConfirmationPolicy.afterNarrowedDetection(narrowed: selected != nil, confirmation: inputs.confirmation,
+                                                         confirming: confirmingAgainstAll.contains(mutant.id), interrupted: InterruptState.isInterrupted) {
+        case .settle:
+            return false
+        case .leavePending:
             pending.append(mutant.key)
             return true
+        case .confirmAgainstWholeSelection:
+            break
+        case .recheckWholeSelection, .verifyAfterControl, .deferUntilSerial:
+            preconditionFailure("not a decision after a detection")
         }
         confirmingAgainstAll.insert(mutant.id)
         markUnnarrowed(mutant.id)
@@ -331,12 +338,19 @@ final class MutantExecutor: @unchecked Sendable {
     /// configures and another reads): with every test run, the later test fails; with the mutant's own suites, nothing
     /// does.
     private func queueRecheck(_ mutant: Mutant, selected: [String]?) -> Bool {
-        guard inputs.recheckSurvivors, selected != nil, !rechecking.contains(mutant.id) else { return false }
-        // The run is being cut short (an interrupt, the time limit): the mutant has passed its narrowed tests, which
-        // is half a result. It is listed as not run; reporting it as Survived would be a verdict that was not reached
-        if InterruptState.isInterrupted {
+        // When the run is being cut short (an interrupt, the time limit), the mutant has passed its narrowed tests,
+        // which is half a result. It is listed as not run; reporting it as Survived would be a verdict that was not reached
+        switch ConfirmationPolicy.afterNarrowedPass(narrowed: selected != nil, recheckSurvivors: inputs.recheckSurvivors,
+                                                    rechecking: rechecking.contains(mutant.id), interrupted: InterruptState.isInterrupted) {
+        case .settle:
+            return false
+        case .leavePending:
             pending.append(mutant.key)
             return true
+        case .recheckWholeSelection:
+            break
+        case .confirmAgainstWholeSelection, .verifyAfterControl, .deferUntilSerial:
+            preconditionFailure("not a decision after a pass")
         }
         rechecking.insert(mutant.id)
         remaining.rechecksBegun += 1
@@ -2452,7 +2466,7 @@ final class MutantExecutor: @unchecked Sendable {
                 // choosing the suites of the next run without mutants (a name without its suite chooses none)
                 let suspects = judged.status == .crash ? observation.summary?.runningAtCrash ?? [] : []
                 locked { noteRun(worker, passed: judged.status == .survived || judged.status == .notActivated, mutant: mutant, failed: judged.killedBy + suspects) }
-                if provisional, judged.status == .timeout || (judged.status.isDetected && confirmsSerially) {
+                if ConfirmationPolicy.defersUntilSerial(provisional: provisional, status: judged.status, confirmsSerially: confirmsSerially) {
                     let why = judged.status == .timeout ? "timed out" : "was detected (\(judged.status.rawValue))"
                     progress("#\(mutant.id) \(why) while \(workers.count) workers were running; it will be run again alone at the end")
                     locked {
@@ -2496,10 +2510,8 @@ final class MutantExecutor: @unchecked Sendable {
         // that repeats; a test that does not always pass (one that measures time on a loaded machine) does not.
         let outsideReach = locked { rechecking.contains(mutant.id) } && planned.selected == nil
             && outcome.map { inputs.selector?.failedOnlyOutsideReach(of: mutant.id, failed: $0.killedBy) == true } == true
-        let repeatAfterControl: Bool = {
-            guard controlsApply, let first = outcome, first.status.isDetected else { return false }
-            return (inputs.confirmation == .all && !cleanAtRun) || first.status == .crash || outsideReach
-        }()
+        let repeatAfterControl = ConfirmationPolicy.repeatsAfterControl(controlsApply: controlsApply, status: outcome?.status, confirmation: inputs.confirmation,
+                                                                        cleanAtRun: cleanAtRun, failedOnlyOutsideReach: outsideReach)
         if repeatAfterControl, let first = outcome {
             guard ensureClean(worker, scope: scope) else {
                 locked { if InterruptState.isInterrupted { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }

@@ -267,6 +267,109 @@ struct ControlRunTests {
         return executor
     }
 
+    /// The decisions after a run (`ConfirmationPolicy`, #384): for each behaviour of one narrowed mutant, each
+    /// `--confirm-kills` and the recheck of survivors on and off, the verdict and the sequence of runs with and
+    /// without mutants, as `Project` answers them. Written from the executor before the decisions were taken out of
+    /// it; a change here is a change of behaviour, not of structure.
+    static let decisionBehaviours: [(String, Project.Behaviour)] = [
+        ("passes", .passes), ("fails", .fails), ("failsOnlyWhenEveryTestRuns", .failsOnlyWhenEveryTestRuns),
+        ("failsOnlyWhenNarrowed", .failsOnlyWhenNarrowed), ("failsOnceWhenEveryTestRuns", .failsOnceWhenEveryTestRuns),
+        ("crashesWhileBRuns", .crashesWhileBRuns), ("hangs", .hangs)
+    ]
+
+    func decisionTable(in directory: URL) throws -> [String] {
+        var lines: [String] = []
+        for (name, behaviour) in Self.decisionBehaviours {
+            for confirmation in KillConfirmation.allCases where confirmation != .restore {
+                for recheck in [false, true] {
+                    let project = Project()
+                    project.recheck = recheck
+                    project.fullConfirmation = confirmation == .full
+                    project.suites = [0: "A"]
+                    project.behaviours = [0: behaviour]
+                    let status: String
+                    do {
+                        let executor = try run(project, mutants: 1, confirmation: confirmation, in: directory)
+                        status = executor.results[0]?.status.rawValue ?? "pending:\(executor.pending.count)"
+                    } catch {
+                        status = "error"
+                    }
+                    lines.append("\(name) \(confirmation.rawValue) recheck=\(recheck): \(status) \(project.log.joined(separator: " "))")
+                }
+            }
+        }
+        return lines
+    }
+
+    @Test func decisionsAfterARunAreUnchanged() throws {
+        try withTemporaryDirectory { directory in
+            let lines = try decisionTable(in: directory)
+            if let path = ProcessInfo.processInfo.environment["XCMUTATE_WRITE_DECISION_TABLE"] {
+                try lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+            }
+            #expect(lines == Self.expectedDecisions)
+        }
+    }
+
+    static let expectedDecisions: [String] = [
+        "passes auto recheck=false: Survived m0",
+        "passes auto recheck=true: Survived m0 m0:all",
+        "passes all recheck=false: Survived m0",
+        "passes all recheck=true: Survived m0 m0:all",
+        "passes none recheck=false: Survived m0",
+        "passes none recheck=true: Survived m0 m0:all",
+        "passes full recheck=false: Survived m0",
+        "passes full recheck=true: Survived m0 m0:all",
+        "fails auto recheck=false: Killed m0 c:T/A",
+        "fails auto recheck=true: Killed m0 c:T/A",
+        "fails all recheck=false: Killed m0 c:T/A",
+        "fails all recheck=true: Killed m0 c:T/A",
+        "fails none recheck=false: Killed m0",
+        "fails none recheck=true: Killed m0",
+        "fails full recheck=false: Killed m0 c:T/A c m0:all",
+        "fails full recheck=true: Killed m0 c:T/A c m0:all",
+        "failsOnlyWhenEveryTestRuns auto recheck=false: Survived m0",
+        "failsOnlyWhenEveryTestRuns auto recheck=true: Killed m0 m0:all c m0:all",
+        "failsOnlyWhenEveryTestRuns all recheck=false: Survived m0",
+        "failsOnlyWhenEveryTestRuns all recheck=true: Killed m0 m0:all c m0:all",
+        "failsOnlyWhenEveryTestRuns none recheck=false: Survived m0",
+        "failsOnlyWhenEveryTestRuns none recheck=true: Killed m0 m0:all",
+        "failsOnlyWhenEveryTestRuns full recheck=false: Survived m0",
+        "failsOnlyWhenEveryTestRuns full recheck=true: Killed m0 m0:all c m0:all",
+        "failsOnlyWhenNarrowed auto recheck=false: Killed m0 c:T/A",
+        "failsOnlyWhenNarrowed auto recheck=true: Killed m0 c:T/A",
+        "failsOnlyWhenNarrowed all recheck=false: Killed m0 c:T/A",
+        "failsOnlyWhenNarrowed all recheck=true: Killed m0 c:T/A",
+        "failsOnlyWhenNarrowed none recheck=false: Killed m0",
+        "failsOnlyWhenNarrowed none recheck=true: Killed m0",
+        "failsOnlyWhenNarrowed full recheck=false: Survived m0 c:T/A c m0:all",
+        "failsOnlyWhenNarrowed full recheck=true: Survived m0 c:T/A c m0:all",
+        "failsOnceWhenEveryTestRuns auto recheck=false: Survived m0",
+        "failsOnceWhenEveryTestRuns auto recheck=true: Survived m0 m0:all c m0:all",
+        "failsOnceWhenEveryTestRuns all recheck=false: Survived m0",
+        "failsOnceWhenEveryTestRuns all recheck=true: Survived m0 m0:all c m0:all",
+        "failsOnceWhenEveryTestRuns none recheck=false: Survived m0",
+        "failsOnceWhenEveryTestRuns none recheck=true: Killed m0 m0:all",
+        "failsOnceWhenEveryTestRuns full recheck=false: Survived m0",
+        "failsOnceWhenEveryTestRuns full recheck=true: Survived m0 m0:all c m0:all",
+        "crashesWhileBRuns auto recheck=false: Crash m0 c:T/A m0",
+        "crashesWhileBRuns auto recheck=true: Crash m0 c:T/A m0:all",
+        "crashesWhileBRuns all recheck=false: Crash m0 c:T/A m0",
+        "crashesWhileBRuns all recheck=true: Crash m0 c:T/A m0:all",
+        "crashesWhileBRuns none recheck=false: Crash m0",
+        "crashesWhileBRuns none recheck=true: Crash m0",
+        "crashesWhileBRuns full recheck=false: Crash m0 c:T/A m0:all c m0 c m0",
+        "crashesWhileBRuns full recheck=true: Crash m0 c:T/A m0:all c m0:all c m0:all",
+        "hangs auto recheck=false: Timeout m0 c:T/A",
+        "hangs auto recheck=true: Timeout m0 c:T/A",
+        "hangs all recheck=false: Timeout m0 c:T/A",
+        "hangs all recheck=true: Timeout m0 c:T/A",
+        "hangs none recheck=false: Timeout m0",
+        "hangs none recheck=true: Timeout m0",
+        "hangs full recheck=false: Timeout m0 c:T/A c m0:all",
+        "hangs full recheck=true: Timeout m0 c:T/A c m0:all",
+    ]
+
     /// The recheck of survivors (the default with --select-tests reach): a mutant that passes the suite that reaches it is run against every test before it is
     /// reported. Mutant 0 is detected only by a test of another suite (through state that its own suite's test leaves
     /// in the process); mutant 1 survives every test; mutant 2 is killed by its own suite and needs no second run.
