@@ -124,6 +124,10 @@ RESULTS = os.path.join(OUT, "results.json")
 # only lines without mutants: a change of the script itself, a version bump), it runs on this file instead, so that the
 # check still runs the tool on its source; its log and result line say so
 SELF_MUTATION_FALLBACK = "Sources/MutatorCore/DiffFilter.swift"
+# Files of Sources/ without a mutant to look for: the generated texts and the version (NOT_A_VERDICT of
+# scripts/checks-for-change.py, which asks for no self-mutation for them)
+SELF_MUTATION_NOT_MUTATED = ("Sources/MutatorRunner/AgentGuideText.swift", "Sources/MutatorRunner/AgentSkillText.swift",
+                             "Sources/MutatorRunner/ToolInfo.swift")
 SELF_MUTATION_OUT = os.path.join(REPO, os.environ.get("SELF_MUTATION_OUT") or os.path.join(".build", "self-mutation"))
 SELF_MUTATION_FILES = ("report.json", "report.md", "gaps.json", "selection.json")
 # The run on what changed fails when a mutant Survived: a gap of the tool's own tests, or an equivalent mutant that
@@ -150,12 +154,57 @@ def self_mutation_report(out=None):
     return report if report is not None and isinstance(report.get("results"), list) else None
 
 
+def survived_keys(out=None):
+    """The stable keys of the Survived mutants of self-mutation's report, in its order (empty without a report)."""
+    report = self_mutation_report(out) or {"results": []}
+    return [r["mutant"]["key"] for r in report["results"] if isinstance(r, dict) and r.get("status") == "Survived"
+            and isinstance(r.get("mutant"), dict) and isinstance(r["mutant"].get("key"), str)]
+
+
 def nothing_to_mutate(out=None):
     """Whether self-mutation's report is that of a whole run that found no mutant in its files (and could mutate all
     of them): then the check goes on to SELF_MUTATION_FALLBACK."""
     report = self_mutation_report(out)
     return (report is not None and not report["results"] and not report.get("pendingKeys")
             and not report.get("interrupted") and not report.get("skippedFiles"))
+
+
+def swift_sources_changed(since, head=None):
+    """Whether code of a Swift file of Sources/ (but SELF_MUTATION_NOT_MUTATED) changed since `since`: up to `head`,
+    or in the checkout (uncommitted changes and new files too, as --since takes them) without one. Changes of comments
+    and shown text alone do not count, as scripts/checks-for-change.py reads them."""
+    def swift(path):
+        return path.endswith(".swift") and path not in SELF_MUTATION_NOT_MUTATED
+    if not head:
+        new = subprocess.run(["git", "-C", REPO, "ls-files", "--others", "--exclude-standard", "--", "Sources"],
+                             capture_output=True, text=True).stdout.split("\n")
+        if any(swift(path) for path in new):
+            return True
+    diff = subprocess.run(["git", "-C", REPO, "diff", "--no-color", "--no-ext-diff", since] + ([head] if head else [])
+                          + ["--", "Sources"], capture_output=True, text=True).stdout
+    if not diff.strip():
+        return False
+    try:
+        changes = checks_for_change().changes_by_file(diff)
+    except ValueError:
+        return True   # a diff that cannot be read: taken as a change of code
+    return any(swift(path) and blocks and not checks_for_change().changed_code(blocks)[0]
+               for path, blocks in changes.items())
+
+
+_CHECKS_FOR_CHANGE = []
+
+
+def checks_for_change():
+    """scripts/checks-for-change.py as a module (its reading of a diff), loaded once."""
+    if not _CHECKS_FOR_CHANGE:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("checks_for_change",
+                                                      os.path.join(REPO, "scripts", "checks-for-change.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _CHECKS_FOR_CHANGE.append(module)
+    return _CHECKS_FOR_CHANGE[0]
 
 
 def mutants_in_report(out=None):
@@ -261,6 +310,15 @@ def judge_self_mutation(out=None, head=None):
                              " scripts/self-mutation.sh --resume")
     if not results:
         since = record.get("since")
+        since_commit = record.get("sinceCommit")
+        arguments = record.get("arguments") or []
+        # Only the check's whole run (`--since <commit>` and nothing else): files or options next to it narrow it
+        if (record.get("checkBase") and since_commit and not note and exit_status == 0
+                and len(arguments) == 2 and arguments[0] == "--since" and not record.get("mergedParts")
+                and swift_sources_changed(since_commit, None if head == git_head() else head)):
+            # Swift code of Sources/ changed (lines removed, a declaration, a text), and none of its lines has a
+            # mutant: the change has nothing to mutate, which is its check (not the fallback file's run)
+            return 0, f"self-mutation: no mutant in the lines of Sources/ that changed since {since_commit[:12]}"
         if since and not record.get("checkBase") and not note and exit_status == 0:
             # A part of a run split by file by hand: none of its files changed a line with a mutant since `since`
             return 0, f"self-mutation: no mutant in what these files changed since {since}; nothing to judge"
@@ -268,8 +326,7 @@ def judge_self_mutation(out=None, head=None):
     if exit_status != 0:
         return 1, f"{prefix}: {counts}{ended}"
     if note is None and any(isinstance(r, dict) and r.get("status") == "Survived" for r in results):
-        return 1, (f"self-mutation: {counts} (Survived: add a test, or accept an equivalent mutant; see"
-                   " reports/self-mutation/report.md)")
+        return 1, f"self-mutation: {counts} {SURVIVED_NOTE}"
     return 0, f"{prefix}: {counts}"
 
 
@@ -298,6 +355,14 @@ def keep_self_mutation_reports():
             shutil.copy2(path, target)
 
 
+# The commit that the last run_self_mutation compared with (--since of the run on what changed), for results.json
+LAST_SINCE = None
+
+# Ends the line of a whole run on what changed that ended with exit 0 and failed only because mutants Survived
+SURVIVED_NOTE = ("(Survived: add a test, accept an equivalent mutant, or explain it in the pull request: its stable"
+                 " key, then \"Reason:\" and why; see reports/self-mutation/report.md)")
+
+
 # The judged line of a self-mutation that run_self_mutation refused before anything ran (empty: the log's line is shown)
 REFUSED = ""
 
@@ -306,6 +371,8 @@ def run_self_mutation(base, env, log, resume=False):
     """(status, result line or None). Fails without running when the base cannot be read, or contains HEAD while
     Sources/ has no uncommitted change (a run on main without the previous release's tag as base would mutate nothing
     of the release). With `resume`, continues the run that selection.json records instead (self-mutation.sh --resume)."""
+    global LAST_SINCE
+    LAST_SINCE = None
     def refuse(message):
         """Nothing ran: the judged line is REFUSED (the log has the message), and results.jsonl records nothing."""
         with open(log, "w") as f:
@@ -341,9 +408,11 @@ def run_self_mutation(base, env, log, resume=False):
             return status, (REFUSED if stamp(selection_path) == selection_before else None)
         keep_self_mutation_reports()
         judged, line = judge_self_mutation()
-        if judged == 0 and status != 0:
-            return status, f"{line} (scripts/self-mutation.sh ended with exit {status}; see the log)"
-        return judged or status, line
+        if status != 0:
+            # Also after a failed judgement: the line then no longer ends with SURVIVED_NOTE, so that a run whose
+            # script failed is never taken for one that failed on its survivors alone
+            return judged or status, f"{line} (scripts/self-mutation.sh ended with exit {status}; see the log)"
+        return judged, line
 
     record = read_json(os.path.join(SELF_MUTATION_OUT, "selection.json")) or {}
     if resume:
@@ -354,11 +423,16 @@ def run_self_mutation(base, env, log, resume=False):
                           f"{f' with --base {base}' if base else ''} (its record names base {recorded or 'none'});"
                           " run it without --resume")
         base = recorded
+        # The commit of --since of the run on what changed (none for the run on the fallback file, which has no
+        # --since; its note decides)
+        LAST_SINCE = record.get("sinceCommit") or (subprocess.run(
+            ["git", "-C", REPO, "merge-base", base, "HEAD"], capture_output=True, text=True).stdout.strip() or None)
         env = {**env, "SELF_MUTATION_CHECK_BASE": base}
         status = run(["scripts/self-mutation.sh", "--resume"], env)
         # The run on the fallback file (its record has the note) is judged as it is; the run on what changed goes on
         # to the fallback file as a new run would, when it found no mutant
-        if record.get("note") or status != 0 or not nothing_to_mutate():
+        if record.get("note") or status != 0 or not nothing_to_mutate() or (
+                LAST_SINCE and swift_sources_changed(LAST_SINCE)):
             return result(status)
     else:
         base = base or "origin/main"
@@ -371,10 +445,31 @@ def run_self_mutation(base, env, log, resume=False):
         if not uncommitted and subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", "HEAD", base]).returncode == 0:
             return refuse(f"self-mutation: {base} already contains HEAD, so nothing changed since it; before a release,"
                           " give the previous release's tag (--base, or base of checks.yml)")
+        # The lines that HEAD changed since it left the base. A branch (origin/main, the base of a pull request) moves
+        # on: --since its merge base with HEAD, not the branch itself, whose own later changes would be mutated too.
+        # A tag (the previous release) or a commit is given as it is, so that results.jsonl's baseCommit is the
+        # commit compared with (scripts/release-readiness.py compares it with the tag's): HEAD must contain it, as
+        # neither it (its own side would be mutated too) nor the merge base would be the diff it names.
+        branch = any(subprocess.run(["git", "-C", REPO, "rev-parse", "--verify", "--quiet", f"refs/{kind}/{base}"],
+                                    capture_output=True).returncode == 0 for kind in ("heads", "remotes"))
+        if branch:
+            since = subprocess.run(["git", "-C", REPO, "merge-base", base, "HEAD"], capture_output=True,
+                                   text=True).stdout.strip()
+            if not since:
+                return refuse(f"self-mutation: no merge base of {base} and HEAD (--base)")
+        elif subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", base, "HEAD"]).returncode != 0:
+            return refuse(f"self-mutation: {base} is not in the history of HEAD; give --base a commit of it, or the"
+                          " branch to compare with")
+        else:
+            since = base
+        LAST_SINCE = subprocess.run(["git", "-C", REPO, "rev-parse", f"{since}^{{commit}}"], capture_output=True,
+                                    text=True).stdout.strip() or None
         # self-mutation.sh removes the reports of an earlier run once it holds the lock of the directory
         env = {**env, "SELF_MUTATION_CHECK_BASE": base}
-        status = run(["scripts/self-mutation.sh", "--since", base], env)
-        if status != 0 or not nothing_to_mutate():
+        status = run(["scripts/self-mutation.sh", "--since", since], env)
+        # No mutant in what changed: when Swift code of Sources/ changed, that is the check's result; otherwise (a
+        # change of the scripts) the run on the fallback file shows that the tool still runs on its source
+        if status != 0 or not nothing_to_mutate() or swift_sources_changed(since):
             return result(status)
     note = fallback_note(base)
     first = log + ".since"
@@ -978,6 +1073,13 @@ def main():
                      "minutes": round(minutes)}
             if name == "swift-test":
                 entry.update({"platform": "macOS", "full": True, "tests": tests, "seconds": round(seconds)})
+            if name == "self-mutation" and LAST_SINCE:
+                # verify-pr.py counts it only for the lines of the pull request: --since where it left its base
+                entry["since"] = LAST_SINCE
+            if name == "self-mutation" and result == "failed" and line.endswith(SURVIVED_NOTE):
+                # It failed on its survivors alone: verify-pr.py counts it as passed when the description of the pull
+                # request explains each of them: its stable key, then "Reason:"
+                entry["survived"] = survived_keys()
             record_result(args.results, entry)
             if summary:
                 with open(summary, "a") as f:

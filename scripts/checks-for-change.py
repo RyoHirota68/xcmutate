@@ -35,11 +35,13 @@ code into the project or the test host (WRITES_CODE), count as code. Which lines
 from the files before and after the change; with --diff-file, from the files of this checkout (for a file that is not
 there, every line with a comment or shown text counts as code).
 
-The checks that take hours and measure the tool as a whole rather than one change (RELEASE below: self-mutation,
-Muter both ways, the fixture with one process per mutant, the generated programs, the public corpus) are not run for
-each pull request. They are listed under their own heading, as checks that the release runs once on its commit, for all
-the changes since the last release (docs/development/releasing.md); --names leaves them out, and --release-names
-prints them.
+The checks that take hours and measure the tool as a whole rather than one change (RELEASE below: Muter both ways, the
+fixture with one process per mutant, the generated programs, the public corpus) are not run for each pull request.
+They are listed under their own heading, as checks that the release runs once on its commit, for all the changes since
+the last release (docs/development/releasing.md); --names leaves them out, and --release-names prints them, with the
+others that the release runs (RELEASE_RUN). Self-mutation runs on each pull request whose diff changes code of a Swift
+file under Sources/, on the lines that the pull request changes (`scripts/run-checks.py self-mutation`: --since the
+merge base with the base branch), which take minutes to an hour rather than the hours of a whole release.
 
 Output: the checks that CI runs anyway (no need to run them by hand), the checks to run, the workflows to start by
 hand before the merge (`regressions`: .github/workflows/regressions.yml, for a change to what decides a verdict), the
@@ -84,7 +86,9 @@ CHECKS = {
     "fixture-guards": ("scripts/verify-fixture-guards.sh <UDID>", "run"),
     "generated-programs": ("scripts/verify-generated-programs.sh", "run"),
     "public-corpus": ("scripts/verify-public-corpus.sh", "run"),
-    "self-mutation": ("scripts/self-mutation.sh <the changed files>", "run"),
+    # The script first, without options: verify-pr.py reads a description's `scripts/self-mutation.sh` as this check
+    "self-mutation": ("scripts/self-mutation.sh, as scripts/run-checks.py self-mutation runs it (since the merge base"
+                      " with origin/main: the lines that the branch changed)", "run"),
     "muter": ("scripts/verify-muter-fixtures.sh <UDID>", "run"),
     "muter-shared": ("MUTER_RUN_ARGS=--shared-process scripts/verify-muter-fixtures.sh <UDID>", "run"),
     "compare-reports": ("scripts/compare-reports.py <report of one process per mutant> <report with --shared-process>"
@@ -174,10 +178,12 @@ NOT_FOR_MESSAGES = LONG | {"regressions"}
 
 # The checks that take hours and measure the tool as a whole: they run before a release, on its commit, not for each
 # pull request. A row of the table that names one of them says "before the release" (--check-table).
-RELEASE = {"self-mutation", "muter", "muter-shared", "fixture-one-process", "generated-programs", "public-corpus"}
+RELEASE = {"muter", "muter-shared", "fixture-one-process", "generated-programs", "public-corpus"}
 # What the release runs: those, with the fixture check and compare-reports, which compares the pairs of reports
-# (one process per mutant and --shared-process: the fixture, each Muter project)
-RELEASE_RUN = sorted(RELEASE | {"fixture", "compare-reports"})
+# (one process per mutant and --shared-process: the fixture, each Muter project), and self-mutation on everything that
+# changed since the last release, until scripts/release-readiness.py takes the self-mutation of each merged pull
+# request instead (#394)
+RELEASE_RUN = sorted(RELEASE | {"fixture", "compare-reports", "self-mutation"})
 
 # The words of the narrower rules below whose checks are long: code with them gets the fixture check as well
 RUN_WORDS = (VERDICT_WORDS + ["selectTests", "TestSelection"]
@@ -186,6 +192,10 @@ RUN_WORDS = (VERDICT_WORDS + ["selectTests", "TestSelection"]
 
 WHAT_DECIDES_A_VERDICT_ROW = ("What decides a verdict: `Sources/MutatorCore/`, `Sources/MutatorRunner/`,"
                               " `Sources/xcmutate/` (its defaults), `Fixtures/Regression/`")
+
+# Self-mutation of the lines that a pull request changes: every Swift file of Sources/ but those of NOT_A_VERDICT (the
+# generated texts of the agent guide and the version, whose lines are literals without a mutant)
+SWIFT_SOURCES_ROW = "Swift code of `Sources/`"
 
 # (first cell of the row, path patterns, words in changed lines of Sources/, checks)
 RULES = [
@@ -203,8 +213,8 @@ RULES = [
      ["regressions"]),
     ("Operators, embedding (what is mutated and how it is written)",
      OPERATORS_AND_EMBEDDING, [], ["generated-programs", "public-corpus"]),
-    ("Verdicts, the journal, the stable key, gates",
-     VERDICTS, VERDICT_WORDS, ["self-mutation"]),
+    (SWIFT_SOURCES_ROW,
+     ["Sources/*.swift"], [], ["self-mutation"]),
     ("Operators, embedding, verdicts, test selection",
      OPERATORS_AND_EMBEDDING + VERDICTS + TEST_SELECTION + ["Fixtures/muter/*", "scripts/verify-muter-fixtures.sh",
                                                             "scripts/muter/*"],
@@ -332,7 +342,7 @@ NOT_A_VERDICT = ["Sources/MutatorRunner/AgentGuideText.swift", "Sources/MutatorR
 # Rows of the table whose rule is the general one: a file only they match gets a note
 GENERAL_ROW = "`Sources/`, `Tests/`, `scripts/`"
 # Rows that cover every file of a folder: they do not count as narrower rows for the note
-BROAD_ROWS = [GENERAL_ROW, WHAT_DECIDES_A_VERDICT_ROW]
+BROAD_ROWS = [GENERAL_ROW, WHAT_DECIDES_A_VERDICT_ROW, SWIFT_SOURCES_ROW]
 NARROW_HINT_PATHS = [SOURCES]
 
 
@@ -566,7 +576,7 @@ def select(paths, changes, contents=lambda path: (None, None)):
         codes[path] = code
         for row, patterns, words, checks in RULES + EXTRA_RULES:
             reason = row if match(path, patterns) else None
-            if row == WHAT_DECIDES_A_VERDICT_ROW and match(path, NOT_A_VERDICT):
+            if row in (WHAT_DECIDES_A_VERDICT_ROW, SWIFT_SOURCES_ROW) and match(path, NOT_A_VERDICT):
                 reason = None
             if not reason and words and code:
                 word = has_word(code, words)
@@ -695,11 +705,6 @@ def plan(paths, changes, contents=lambda path: (None, None)):
 
     def entry(c):
         command = CHECKS[c][0]
-        if c == "self-mutation":
-            # The files that made the rule apply, by path or by a word of their changed lines
-            verdict_files = sorted({f for f in (r.split(" (", 1)[0] for r in chosen[c])
-                                    if f.startswith("Sources/") and f.endswith(".swift")})
-            command = "scripts/self-mutation.sh " + (" ".join(verdict_files) or "<the changed files>")
         result = {"name": c, "command": command, "reasons": list(chosen[c])}
         if c == "regressions":
             # The paths that need the regressions (each reason is "<path> (<row>)"), and the advisory order for them:

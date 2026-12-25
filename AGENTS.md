@@ -94,6 +94,8 @@ Often used, with their times on an idle Mac (a loaded one takes several times lo
 scripts/verify-regressions.sh <fixture>       # one fixture of Fixtures/Regression
 scripts/verify-action.sh                      # 2 to 5 minutes, macOS: the GitHub Action's steps outside GitHub
 scripts/verify-action-compare.sh              # 4 to 8 minutes, macOS: the action's test-only-pull-requests: compare
+scripts/run-checks.py self-mutation           # up to an hour, macOS: the tool on the lines the branch changed in Sources/
+                                              # (a survivor explained in the description counts only for this local run)
 scripts/verify-init.sh                        # about 4 minutes: xcmutate init
 scripts/verify-test-scope.sh                  # about 4 minutes
 scripts/verify-retry-unresolved.sh            # 2 to 4 minutes: run --retry-unresolved
@@ -112,7 +114,7 @@ scripts/make-release.sh                       # builds and checks the universal 
 Several agents or people often work on this repository on one Mac at the same time.
 
 - Each change has its own worktree and branch from `origin/main`; nobody switches branches in a shared clone.
-- A long check run locally (a fixture, the units, Muter, the regressions, `init`, `--time-limit`) holds a slot of
+- A long check run locally (a fixture, the units, Muter, the regressions, self-mutation, `init`, `--time-limit`) holds a slot of
   `scripts/heavy-slot.py`, taken in the shell that runs it, one slot at a time with the checks one after another
   inside it ([CONTRIBUTING.md](CONTRIBUTING.md#what-to-run-for-which-change)). Do not write your own loop around
   `mkdir` for this. When the Mac is loaded, run the checks with `checks.yml` on GitHub; do not write a temporary

@@ -727,6 +727,17 @@ import Testing
             let changed = try Self.run(try Self.replayFile("sources-changed", in: directory),
                                        ["--self-mutation-dir", fallbackDirectory])
             #expect(changed.status("self-mutation") == "incomplete", "\(changed.reason("self-mutation"))")
+            // The check's run without a mutant: its result when Swift files of Sources/ changed, as run-checks.py takes it
+            let noMutant = try Self.selfMutationDirectory(in: directory, "no-mutant", report: ["results": [] as [Any]])
+            let withSources = try Self.run(try Self.replayFile("sources-changed", in: directory),
+                                           ["--self-mutation-dir", noMutant])
+            #expect(withSources.status("self-mutation") == "passed", "\(withSources.reason("self-mutation"))")
+            #expect(try judged(noMutant).status("self-mutation") != "passed")
+            // A report of another commit is not the check's run of the candidate
+            let otherReport = try Self.selfMutationDirectory(in: directory, "no-mutant-other", report: [
+                "results": [] as [Any], "commit": ["sha": String(repeating: "0", count: 40)]])
+            #expect(try Self.run(try Self.replayFile("sources-changed", in: directory),
+                                 ["--self-mutation-dir", otherReport]).status("self-mutation") != "passed")
             // A note on another selection (a run by hand with the note left set) is not the check's fallback run
             let otherFile = try judged(Self.selfMutationDirectory(
                 in: directory, "other-file", arguments: ["Sources/A.swift"], note: note, report: [

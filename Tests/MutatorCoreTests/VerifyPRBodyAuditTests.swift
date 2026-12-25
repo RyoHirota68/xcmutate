@@ -167,7 +167,8 @@ import Testing
                                 local: [["check": "time-limit", "commit": V.head, "result": "passed"]],
                                 options: ["--audit-body"])
         #expect(Self.audit(result)["rows"] as? Int == 6, "\(result.output)")
-        #expect(Self.kind(result, row: 1) == "unverified", "\(result.output)")
+        // Self-mutation is needed and has no result for the head: the --since commit is a base, not a tested commit
+        #expect(Self.kind(result, row: 1) == "no-evidence", "\(result.output)")
         #expect(Self.finding(result, row: 1)?["check"] as? String == "self-mutation")
         #expect(Self.kind(result, row: 2) == "supported", "\(result.output)")
         #expect(Self.finding(result, row: 2)?["item"] is NSNull)
@@ -315,7 +316,7 @@ import Testing
                                           pr: ["body": Self.body("docs only")], sourcesOnly: true),
                               options: ["--audit-body"])
         let claim = Self.findings(docs).first { $0["finding"] as? String == "docs-only-claim" }
-        #expect((claim?["evidence"] as? String)?.contains("fixture, regressions, swift-test") == true, "\(docs.output)")
+        #expect((claim?["evidence"] as? String)?.contains("fixture, self-mutation, regressions, swift-test") == true, "\(docs.output)")
         #expect(Self.audit(docs)["status"] as? String == "findings")
 
         let rows = "- [x] `swift test` passes with the new test that fails without the fix"
@@ -580,7 +581,7 @@ import Testing
         let responses = try V.responses(diff: "pr-292.diff", checkRuns: V.linuxPassed
                                         + [V.checkRun(3, "unit-tests", "completed", "success")],
                                         regressions: [V.workflowRun(81, "Regressions of fix")],
-                                        checks: [V.workflowRun(71, "Checks of \(String(V.head.prefix(12))): fixture",
+                                        checks: [V.workflowRun(71, "Checks of \(String(V.head.prefix(12))): fixture self-mutation",
                                                                sha: V.baseSHA)],
                                         pr: ["body": Self.body(rows)], sourcesOnly: true)
         let result = try V.plan(responses, options: ["--audit-body"])

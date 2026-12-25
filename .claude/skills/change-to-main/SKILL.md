@@ -58,6 +58,11 @@ names="$(scripts/checks-for-change.py --names)" && [ -n "$names" ] && scripts/he
 scripts/heavy-slot.py status                      # who holds the slots
 ```
 
+A change to code of a Swift file under `Sources/` lists `self-mutation`: the tool on the lines that the branch changed,
+up to an hour. Each mutant that Survived gets a test that kills it, an `xcmutate accept` entry with the reason it is
+equivalent, or its stable key and `Reason: <why>` on one line of the description of the pull request
+([CONTRIBUTING.md](../../../CONTRIBUTING.md#the-tool-on-itself)).
+
 For a single check by hand, inside a slot as well, borrow a simulator in the same command:
 
 ```bash

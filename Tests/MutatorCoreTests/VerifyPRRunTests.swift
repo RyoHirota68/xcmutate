@@ -122,9 +122,12 @@ import Testing
     static let regressionsHere = false
     #endif
 
-    static func responses(_ head: String, pr: [String: Any] = [:]) throws -> [String: Any] {
+    static func responses(_ head: String, pr: [String: Any] = [:], selfMutationPassed: Bool = true) throws -> [String: Any] {
+        // Self-mutation passed in a run of checks.yml on the head, so that only the fixture and the regressions run here
         try VerifyPRTests.responses(diff: "pr-292.diff", checkRuns: VerifyPRTests.linuxPassed
                                     + [VerifyPRTests.checkRun(3, "unit-tests", "completed", "success")],
+                                    checks: selfMutationPassed ? [VerifyPRTests.workflowRun(71, "Checks of \(head): self-mutation",
+                                                                                            sha: VerifyPRTests.baseSHA)] : [],
                                     pr: pr, extra: [
                                         // A fork's regressions are looked for on the branch of a maintainer
                                         "repos/owner/repo/actions/workflows/regressions.yml/runs?branch=regressions%2Fpr-5&per_page=50":
@@ -436,6 +439,22 @@ import Testing
                                    head: head, checkout: checkout, in: directory)
             #expect(run.result.status == 1 && run.result.output.contains("comes from a fork"), "\(run.result.output)")
             #expect(run.calls.isEmpty && !run.slotLeft)
+        }
+    }
+
+    /// A checkout whose run-checks.py records no "since" for self-mutation: its result could never count, so it is left
+    /// with the reason, and the other checks run.
+    @Test func leavesSelfMutationToARunChecksWithoutSince() throws {
+        try withTemporaryDirectory { directory in
+            let checkout = try Self.makeCheckout(in: directory)
+            let head = checkout.commits[1]
+            let run = try Self.run(Self.responses(head, selfMutationPassed: false), head: head, checkout: checkout,
+                                   in: directory)
+            #expect(run.calls.count == 1, "\(run.calls)")
+            #expect(checkout.arguments(run.calls.first)?.contains("fixture") == true, "\(run.calls)")
+            #expect(checkout.arguments(run.calls.first)?.contains("self-mutation") == false, "\(run.calls)")
+            #expect(run.result.output.contains("does not record the commit it compared with: rebase the branch on origin/main"),
+                    "\(run.result.output)")
         }
     }
 

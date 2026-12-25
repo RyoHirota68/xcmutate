@@ -17,7 +17,8 @@
 # pull request that changes it or scripts/run-checks.py runs it once with test-scope and fixture, to show that it
 # works.
 name: Checks
-run-name: "Checks of ${{ inputs.ref || github.head_ref }}: ${{ inputs.checks || 'test-scope fixture' }}"
+# With a base, the title ends with " (since <base>)": scripts/verify-pr.py counts self-mutation only since the merge base
+run-name: "Checks of ${{ inputs.ref || github.head_ref }}: ${{ inputs.checks || 'test-scope fixture' }}${{ inputs.base && format(' (since {0})', inputs.base) || '' }}"
 
 on:
   workflow_dispatch:

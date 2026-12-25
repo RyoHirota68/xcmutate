@@ -3,9 +3,13 @@
 # The survivors are the gaps of the tool's own tests; docs/verification.md says what the last run found and
 # what was done about each gap.
 #
-#   scripts/self-mutation.sh                                  # the files that decide verdicts (hours: see below)
-#   scripts/self-mutation.sh Sources/MutatorCore/Flattener.swift ...   # other files
-#   scripts/self-mutation.sh --since origin/main              # only what a branch changed (any `run` option works)
+#   scripts/self-mutation.sh                                  # the lines this branch changed since it left origin/main
+#   scripts/self-mutation.sh --since v0.22.0                  # what changed since a commit (any `run` option works)
+#   scripts/self-mutation.sh Sources/MutatorCore/Flattener.swift ...   # whole files (hours for some: see below)
+#
+# Without arguments it runs as the check of a pull request does (CONTRIBUTING.md): --since the merge base of HEAD with
+# SELF_MUTATION_BASE (default origin/main), so that only the lines the branch changed are mutated, and not the changes
+# that the base made after the branch left it.
 #
 # The tests that compile and run programs with swiftc, and those that run the built executable, are left out:
 # they take most of the time of a test run and exercise the instrumentation, not the code mutated here.
@@ -13,8 +17,8 @@
 # decisions at the end of a run are in MutatorRunner for that reason (docs/verification.md, "The tool on its own source").
 # Each mutant is run against the suites whose tests reach it (--select-tests reach with --shared-process); against
 # all 250 tests a mutant takes half a minute. Nearly every suite reaches StableKey.swift, so that file alone takes
-# about two hours; the others take one to two hours together. Give the files you changed as arguments
-# (The whole tool takes hours; the last run was made in pieces.)
+# about two hours. A pull request usually changes a few dozen lines, a few dozen mutants that take up to an hour; the
+# whole tool takes days.
 # Reports go to .build/self-mutation (JSON, Markdown and the agent's gaps), or to the directory that SELF_MUTATION_OUT
 # names (one per part when a run is split by file); the work directory is kept between runs so that the second build
 # is fast, and is removed with `xcmutate clean --work-dir .build/self-mutation/work`.
@@ -58,15 +62,20 @@ if [ "${1:-}" = "--resume" ]; then
   rm -f "$OUT/.arguments"
   RESUME=(--resume)
 else
-  DEFAULT_FILES=(
-    Sources/MutatorRunner/Judgement.swift
-    Sources/MutatorCore/DiffFilter.swift
-    Sources/MutatorCore/StableKey.swift
-    Sources/MutatorRunner/Journal.swift
-    Sources/MutatorRunner/Config.swift
-    Sources/MutatorRunner/ControlLedger.swift
-  )
-  if [ $# -eq 0 ]; then set -- "${DEFAULT_FILES[@]}"; fi
+  if [ $# -eq 0 ]; then
+    BASE="${SELF_MUTATION_BASE:-origin/main}"
+    MERGE_BASE="$(git merge-base "$BASE" HEAD 2>/dev/null)" || {
+      echo "self-mutation: no merge base of $BASE and HEAD (git fetch, or give --since <commit> or files)" >&2
+      exit 2
+    }
+    # Nothing to run is no passed run: on main, or before the first change of Sources/ is committed or made
+    if git diff --quiet "$MERGE_BASE" -- Sources && [ -z "$(git ls-files --others --exclude-standard -- Sources)" ]; then
+      echo "self-mutation: nothing in Sources/ changed since the merge base of $BASE and HEAD ($MERGE_BASE);" \
+        "give --since <commit> or files" >&2
+      exit 2
+    fi
+    set -- --since "$MERGE_BASE"
+  fi
   # The reports of an earlier run must not be taken for those of this one when this one stops before writing its own
   rm -f "$OUT/report.json" "$OUT/report.md" "$OUT/gaps.json"
   record start "$@" || exit 1
