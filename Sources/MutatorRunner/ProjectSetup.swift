@@ -711,7 +711,7 @@ public enum ProjectSetup {
             guard !found.isEmpty,
                   let pbxproj = try? String(contentsOf: project.appendingPathComponent("project.pbxproj"), encoding: .utf8),
                   // A local package, as a package reference or as a folder dragged in (a folder may be one)
-                  !pbxproj.contains("XCLocalSwiftPackageReference"), !pbxproj.contains("lastKnownFileType = folder") else { return nil }
+                  !pbxproj.contains("XCLocalSwiftPackageReference"), !pbxproj.contains("lastKnownFileType = folder;") else { return nil }
             names.formUnion(found)
         }
         return names.sorted()

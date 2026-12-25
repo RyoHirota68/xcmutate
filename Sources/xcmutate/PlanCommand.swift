@@ -422,7 +422,7 @@ struct Planner {
                         questions.append(.init(kind: "scheme", question: "The \(kind) \(path) has several schemes. Which one tests the code? Give --scheme.", choices: schemes))
                     }
                 } else {
-                    questions.append(.init(kind: "scheme", question: "The files of the \(kind) \(path) hold no scheme (xcodebuild makes one per target, which only `xcodebuild -list` shows; the scheme may also not be shared). Which scheme? Give --scheme.", choices: nil))
+                    questions.append(.init(kind: "scheme", question: "The files of the \(kind) \(path) do not tell all its schemes (it has no shared scheme, refers to a local package or a folder, or is a workspace with members other than projects); `xcodebuild -list` shows them. Which scheme? Give --scheme.", choices: nil))
                 }
             }
             if projectOptions.destination.isEmpty {

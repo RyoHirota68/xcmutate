@@ -345,6 +345,10 @@ import Testing
             try write("<Scheme/>", "App.xcodeproj/xcuserdata/me.xcuserdatad/xcschemes/Mine.xcscheme", in: directory)
             try write(Self.pbxproj, "App.xcodeproj/project.pbxproj", in: directory)
             #expect(ProjectSetup.schemesInFiles(kind: "project", path: "App.xcodeproj", directory: directory) == ["App"])
+            // An asset catalog is no folder reference
+            try write("// !$*UTF8*$!\n{ objects = { 1 = { isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; }; }; }\n", "App.xcodeproj/project.pbxproj", in: directory)
+            #expect(ProjectSetup.schemesInFiles(kind: "project", path: "App.xcodeproj", directory: directory) == ["App"])
+            try write(Self.pbxproj, "App.xcodeproj/project.pbxproj", in: directory)
             try write("<Scheme/>", "Bare.xcodeproj/xcuserdata/me.xcuserdatad/xcschemes/Bare.xcscheme", in: directory)
             try write(Self.pbxproj, "Bare.xcodeproj/project.pbxproj", in: directory)
             #expect(ProjectSetup.schemesInFiles(kind: "project", path: "Bare.xcodeproj", directory: directory) == nil)
