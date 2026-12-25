@@ -119,6 +119,64 @@ struct DiffFilterTests {
         #expect(parsed["Old.swift"] == nil)
     }
 
+    /// The path of a header is split from git's tab separator before its escapes are decoded (#374).
+    @Test func headerPathsKeepTabsInsideQuotedNames() {
+        #expect(DiffFilter.headerPath("b/plain.swift") == "b/plain.swift")
+        #expect(DiffFilter.headerPath("b/two spaces.swift\t") == "b/two spaces.swift")
+        #expect(DiffFilter.headerPath(#""b/tab\tname.swift""#) == "b/tab\tname.swift")
+        #expect(DiffFilter.headerPath(#""b/tab\t space.swift""# + "\t") == "b/tab\t space.swift")
+        #expect(DiffFilter.headerPath(#""b/quote\"d \\ back.swift""# + "\t") == "b/quote\"d \\ back.swift")
+        #expect(DiffFilter.headerPath(#""b/\347\224\273.swift""#) == "b/画.swift")
+        #expect(DiffFilter.headerPath("/dev/null") == "/dev/null")
+        // A prepended letter (U+0600) forms one grapheme with the backslash after it; the escape is still seen
+        let prepended = "\"b/x\u{600}\\\"y.swift\"", decoded = "b/x\u{600}\"y.swift"
+        #expect(DiffFilter.headerPath(Substring(prepended)) == decoded)
+        // Not a quoted name after all (no closing quote): as it is, up to a tab
+        #expect(DiffFilter.headerPath("\"b/odd.swift\tx") == "\"b/odd.swift")
+        // A name that does not start with a quote is not read as a quoted one, even with a quote inside
+        #expect(DiffFilter.headerPath("b/in\"side.swift\t") == "b/in\"side.swift")
+        // The first byte after the opening quote is read too: an escaped quote there does not end the name (a name
+        // without a prefix, as with `--no-prefix`), and a closing quote there ends it
+        #expect(DiffFilter.headerPath(#""\"lead.swift""# + "\t") == "\"lead.swift")
+        #expect(DiffFilter.headerPath(#""""# + "\t") == "")
+    }
+
+    /// The headers as git 2.55 prints them for such names (`--unified=0`, `core.quotePath=false`).
+    @Test func parsesHeadersOfNamesThatGitQuotes() {
+        let diff = """
+        --- "a/q\\"uote.swift"
+        +++ "b/q\\"uote.swift"
+        @@ -1 +1 @@
+        -x
+        +y
+        --- a/sp ace.swift\t
+        +++ b/sp ace.swift\t
+        @@ -1 +1 @@
+        -x
+        +y
+        --- "a/tab\\t sp.swift"\t
+        +++ "b/tab\\t sp.swift"\t
+        @@ -2 +2 @@
+        -x
+        +y
+        --- "a/tab\\tname.swift"
+        +++ "b/tab\\tname.swift"
+        @@ -3 +3 @@
+        -x
+        +y
+        --- a/画.swift
+        +++ b/画.swift
+        @@ -4,0 +5,2 @@
+        +y
+        +z
+        Binary files "a/bin\\tary.swift" and "b/bin\\tary.swift" differ
+        """
+        #expect(DiffFilter.parseUnifiedDiff(diff) == [
+            "q\"uote.swift": [1...1], "sp ace.swift": [1...1], "tab\t sp.swift": [2...2], "tab\tname.swift": [3...3],
+            "画.swift": [5...6], "bin\tary.swift": [1...Int.max],
+        ])
+    }
+
     @Test func filtersByLines() {
         let source = """
         func f(_ a: Int, _ b: Int) -> Bool {
