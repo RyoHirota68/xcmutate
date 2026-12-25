@@ -888,6 +888,16 @@ def write_record(record, name, status, start, minutes, line, before, interrupted
         commit = commit if isinstance(commit, dict) else {}
         entry["builtFromHead"] = selection.get("builtFromHead") is True
         entry["dirty"] = entry["dirty"] or bool(commit.get("dirty") or commit.get("configChanged"))
+        # The commit that --since was given (a branch's merge base with HEAD), and the survivors of a run that failed
+        # on them alone: release-readiness.py counts the run for the lines of a merged pull request, with the
+        # survivors that its description explains
+        if LAST_SINCE:
+            entry["since"] = LAST_SINCE
+        if selection.get("note"):
+            # The run on the fallback file: none of the lines that changed was mutated
+            entry["fallback"] = True
+        if entry["result"] == "failed" and (line or "").endswith(SURVIVED_NOTE):
+            entry["survived"] = survived_keys()
     os.makedirs(OUT, exist_ok=True)
     with open(RELEASE_RESULTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, sort_keys=True) + "\n")

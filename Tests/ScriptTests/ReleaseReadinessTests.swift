@@ -36,6 +36,12 @@ import Testing
             return Dictionary(rows.map { ($0["check"] as! String, $0) }) { a, _ in a }
         }
 
+        /// The rows of the self-mutation of each merged pull request, by label (#<number>, or a short SHA).
+        var pulls: [String: [String: Any]] {
+            let rows = (report["sections"] as? [String: Any])?["pulls"] as? [[String: Any]] ?? []
+            return Dictionary(rows.map { ($0["check"] as! String, $0) }) { a, _ in a }
+        }
+
         func status(_ name: String) -> String? { items[name]?["status"] as? String }
         func reason(_ name: String) -> String { items[name]?["reason"] as? String ?? "" }
         var notPassed: [String: String] { items.filter { $0.value["status"] as? String != "passed" }.mapValues { $0["status"] as! String } }
@@ -572,6 +578,268 @@ import Testing
         }
     }
 
+    static let pullHead = "4ead" + String(repeating: "0", count: 36)
+    static let pullSince = "3e46e" + String(repeating: "0", count: 35)
+
+    /// A line of results.jsonl for self-mutation on the head of pull request #501 of the fixture.
+    static func pullRecord(result: String = "passed", since: String? = pullSince, survived: [String]? = nil,
+                           line: String? = nil, dirty: Bool = false, builtFromHead: Bool = true,
+                           baseCommit: String = String(repeating: "7", count: 40)) -> String {
+        var object = (try! JSONSerialization.jsonObject(with: Data(record("self-mutation", head: pullHead, result: result,
+                                                                          dirty: dirty, base: "origin/main",
+                                                                          baseCommit: baseCommit,
+                                                                          builtFromHead: builtFromHead).utf8))) as! [String: Any]
+        object["since"] = since
+        object["survived"] = survived
+        if let line { object["line"] = line }
+        let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Without self-mutation among the release checks, each commit of main since the base that changed code of
+    /// Sources/ needs a self-mutation of its own: a merged pull request on its head since its merge base with main
+    /// before the merge, a commit pushed without one since its parent. A commit that changed no code needs none.
+    @Test func eachMergedPullRequestNeedsItsOwnSelfMutation() throws {
+        let result = try Self.run(case: "per-pull")
+        #expect(result.status == 1, "\(result.output)")
+        #expect(result.report["ready"] as? Bool == false)
+        #expect(result.items["self-mutation"] == nil)
+        #expect(Set(result.pulls.keys) == ["#501", "5ca1ab1e0000"], "\(result.pulls.keys)")
+        let pull = try #require(result.pulls["#501"])
+        #expect(pull["status"] as? String == "missing")
+        #expect(pull["head"] as? String == Self.pullHead && pull["since"] as? String == Self.pullSince)
+        let pushed = try #require(result.pulls["5ca1ab1e0000"])
+        #expect(pushed["since"] as? String == "b2" + String(repeating: "b2", count: 19))
+        #expect((pushed["reason"] as? String)?.contains("its parent") == true, "\(pushed)")
+        let commands = result.report["commands"] as? [String] ?? []
+        #expect(commands.contains { $0.hasPrefix("gh workflow run checks.yml -f ref=\(Self.pullHead) -f base=\(Self.pullSince)"
+                                                 + " -f checks=\"self-mutation\"") }, "\(commands)")
+        #expect(commands.contains { $0.contains("scripts/run-checks.py --base \(Self.pullSince) self-mutation") }, "\(commands)")
+        let timing = try #require(result.report["timing"] as? [String: Any])
+        #expect(timing["pulls_to_run"] as? [String] == ["#501", "5ca1ab1e0000"])
+    }
+
+    /// A local run counts for a pull request only on its head, on a clean tree, with the tool built from it and --since
+    /// its merge base; survivors count as passed only when the description explains each one, as verify-pr.py reads it.
+    @Test func aLocalRunCountsForThePullRequestItRanOn() throws {
+        try Self.withTemporaryDirectory { directory in
+            let replay = try Self.replayFile("per-pull", in: directory)
+            func judged(_ lines: [String]) throws -> [String: Any] {
+                let path = directory.appendingPathComponent("results-\(UUID().uuidString).jsonl")
+                try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
+                return try #require(try Self.run(replay, ["--local", path.path]).pulls["#501"])
+            }
+            #expect(try judged([Self.pullRecord()])["status"] as? String == "passed")
+            #expect(try judged([Self.pullRecord(dirty: true)])["status"] as? String == "stale")
+            #expect(try judged([Self.pullRecord(builtFromHead: false)])["status"] as? String == "incomplete")
+            let otherSince = try judged([Self.pullRecord(since: String(repeating: "9", count: 40))])
+            #expect(otherSince["status"] as? String == "stale")
+            #expect((otherSince["reason"] as? String)?.contains("not with its merge base 3e46e0000000") == true, "\(otherSince)")
+            // A line written before results.jsonl recorded --since: its base commit stands for it
+            #expect(try judged([Self.pullRecord(since: nil)])["status"] as? String == "stale")
+            #expect(try judged([Self.pullRecord(since: nil, baseCommit: Self.pullSince)])["status"] as? String == "passed")
+            let note = "self-mutation: 2 mutants: 1 Killed, 1 Survived (Survived: add a test, ...)"
+            let explained = try judged([Self.pullRecord(result: "failed", survived: ["Sources/A.swift::f()::op::1"], line: note)])
+            #expect(explained["status"] as? String == "passed", "\(explained)")
+            #expect((explained["reason"] as? String)?.contains("explains each survivor") == true)
+            // The description of an author who cannot push could be edited after the merge: it explains nothing
+            let outside = try Self.replayFile("per-pull-outside-author", in: directory)
+            let outsidePath = directory.appendingPathComponent("outside.jsonl")
+            try (Self.pullRecord(result: "failed", survived: ["Sources/A.swift::f()::op::1"], line: note) + "\n")
+                .write(to: outsidePath, atomically: true, encoding: .utf8)
+            #expect(try Self.run(outside, ["--local", outsidePath.path]).pulls["#501"]?["status"] as? String == "failed")
+            let unexplained = try judged([Self.pullRecord(result: "failed", survived: ["Sources/A.swift::f()::op::2"], line: note)])
+            #expect(unexplained["status"] as? String == "failed")
+            #expect(try judged([Self.pullRecord(result: "failed")])["status"] as? String == "failed")
+            // As verify-pr.py reads results.json, the newest run at the head decides: a failure that a later pass
+            // replaced before the merge does not count, and a later failure does
+            let later = { (record: String) in record.replacingOccurrences(of: "2026-12-30T11:30:00Z", with: "2026-12-30T11:45:00Z") }
+            #expect(try judged([Self.pullRecord(result: "failed"), later(Self.pullRecord())])["status"] as? String == "passed")
+            #expect(try judged([Self.pullRecord(), later(Self.pullRecord(result: "failed"))])["status"] as? String == "failed")
+            // A later line that proves nothing (Ctrl-C) does not hide a pass
+            #expect(try judged([Self.pullRecord(), later(Self.pullRecord(result: "interrupted"))])["status"] as? String
+                    == "passed")
+            // A run on the fallback file is not the pull request's self-mutation
+            let fallback = Self.pullRecord().replacingOccurrences(of: "\"exit\"", with: "\"fallback\":true,\"exit\"")
+            #expect(try judged([fallback])["status"] as? String == "incomplete")
+            // A failure on the head is answered by a pass at the candidate since the same merge base, which mutates
+            // those lines with the candidate's tests; a failure there decides as well
+            let atCandidate = { (result: String) in
+                Self.pullRecord(result: result).replacingOccurrences(of: Self.pullHead, with: Self.fixture.candidate)
+                    .replacingOccurrences(of: "2026-12-30T11:30:00Z", with: "2026-12-30T12:30:00Z")
+            }
+            let answered = try judged([Self.pullRecord(result: "failed"), atCandidate("passed")])
+            #expect(answered["status"] as? String == "passed", "\(answered)")
+            #expect((answered["reason"] as? String)?.hasPrefix("at the candidate since its merge base") == true, "\(answered)")
+            #expect(try judged([atCandidate("passed")])["status"] as? String == "passed")
+            // A failure there may be a later pull request's survivor: over a head without a run it does not decide
+            #expect(try judged([atCandidate("failed")])["status"] as? String == "missing")
+            // A later run at the candidate for another pull request (another merge base) hides nothing, also when it
+            // ran on the fallback file
+            let otherPull = atCandidate("passed").replacingOccurrences(of: Self.pullSince, with: String(repeating: "8", count: 40))
+                .replacingOccurrences(of: "2026-12-30T12:30:00Z", with: "2026-12-30T13:30:00Z")
+                .replacingOccurrences(of: "\"exit\"", with: "\"fallback\":true,\"exit\"")
+            #expect(try judged([Self.pullRecord(result: "failed"), atCandidate("passed"), otherPull])["status"] as? String
+                    == "passed")
+            // It never overrides a head that passed: it also fails on the survivors of later pull requests
+            #expect(try judged([Self.pullRecord(), atCandidate("failed")])["status"] as? String == "passed")
+            #expect(try judged([Self.pullRecord(result: "failed"), atCandidate("failed")])["status"] as? String == "failed")
+            // A failure on the head while a run at the candidate since the merge base goes on: running, and no second
+            // run is suggested
+            let going = try Self.replayFile("per-pull-github-waiting-at-candidate", in: directory)
+            let goingPath = directory.appendingPathComponent("going.jsonl")
+            try (Self.pullRecord(result: "failed") + "\n").write(to: goingPath, atomically: true, encoding: .utf8)
+            let goingResult = try Self.run(going, ["--local", goingPath.path])
+            #expect(goingResult.pulls["#501"]?["status"] as? String == "running", "\(goingResult.pulls)")
+            #expect(!(goingResult.report["commands"] as? [String] ?? []).contains { $0.contains("ref=\(Self.fixture.candidate) -f base=\(Self.pullSince)") })
+            // The advice for a failure: the run at the candidate that would replace it
+            let failedPath = directory.appendingPathComponent("failed.jsonl")
+            try (Self.pullRecord(result: "failed") + "\n").write(to: failedPath, atomically: true, encoding: .utf8)
+            let commands = try Self.run(replay, ["--local", failedPath.path]).report["commands"] as? [String] ?? []
+            #expect(commands.contains { $0.hasPrefix("gh workflow run checks.yml -f ref=\(Self.fixture.candidate) -f base=\(Self.pullSince)") },
+                    "\(commands)")
+            // Every commit that needs one has a pass: the report is ready
+            let pushed = Self.record("self-mutation", base: "b2" + String(repeating: "b2", count: 19),
+                                     baseCommit: "b2" + String(repeating: "b2", count: 19))
+            let path = directory.appendingPathComponent("both.jsonl")
+            try ([Self.pullRecord(), pushed].joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
+            let ready = try Self.run(replay, ["--local", path.path])
+            #expect(ready.status == 0 && ready.report["ready"] as? Bool == true, "\(ready.output)")
+            // A directory of kept records: each *.jsonl in it is read (one per pull request), nothing else
+            let kept = directory.appendingPathComponent("kept")
+            try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+            try (Self.pullRecord() + "\n").write(to: kept.appendingPathComponent("pr-501-4ead000-results.jsonl"),
+                                                 atomically: true, encoding: .utf8)
+            try (pushed + "\n").write(to: kept.appendingPathComponent("main-5ca1ab1-results.jsonl"), atomically: true,
+                                      encoding: .utf8)
+            try "{\"results\": []}".write(to: kept.appendingPathComponent("pr-501-4ead000-results.json"), atomically: true,
+                                          encoding: .utf8)
+            let fromDirectory = try Self.run(replay, ["--local", kept.path])
+            #expect(fromDirectory.status == 0, "\(fromDirectory.output)")
+            try FileManager.default.removeItem(at: kept.appendingPathComponent("main-5ca1ab1-results.jsonl"))
+            #expect(try Self.run(replay, ["--local", kept.path]).pulls["5ca1ab1e0000"]?["status"] as? String == "missing")
+        }
+    }
+
+    /// A run of checks.yml counts for a pull request when its job checked out the head with the merge base as BASE.
+    @Test func aRunOfChecksYmlCountsForThePullRequestItCheckedOut() throws {
+        let result = try Self.run(case: "per-pull-github")
+        let pull = try #require(result.pulls["#501"])
+        #expect(pull["status"] as? String == "passed", "\(pull)")
+        #expect(((pull["decided_by"] as? [String: Any])?["source"] as? String)?.hasPrefix("checks.yml run 600") == true)
+        let other = try #require(try Self.run(case: "per-pull-github-other-base").pulls["#501"])
+        #expect(other["status"] as? String == "stale", "\(other)")
+        #expect((other["reason"] as? String)?.contains("compared with v0.22.0") == true, "\(other)")
+        // Dispatched with the default base before the merge: the job compared the head with its merge base with main
+        let byDefault = try #require(try Self.run(case: "per-pull-github-default-base").pulls["#501"])
+        #expect(byDefault["status"] as? String == "passed", "\(byDefault)")
+        // After a squash merge main does not hold the head, so the merge base is the same; after a merge that put the
+        // head into main, such a run compared it with itself
+        let after = try #require(try Self.run(case: "per-pull-github-default-base-after-merge").pulls["#501"])
+        #expect(after["status"] as? String == "passed", "\(after)")
+        let merged = try #require(try Self.run(case: "per-pull-github-default-base-after-true-merge").pulls["#501"])
+        #expect(merged["status"] as? String == "stale", "\(merged)")
+        // A run on the fallback file mutated none of the lines that changed
+        let fallbackResult = try Self.run(case: "per-pull-github-fallback")
+        let fallback = try #require(fallbackResult.pulls["#501"])
+        #expect(fallback["status"] as? String == "incomplete", "\(fallback)")
+        // Its head's scripts would run on the fallback file again: the command runs at the candidate instead
+        let fallbackCommands = fallbackResult.report["commands"] as? [String] ?? []
+        #expect(fallbackCommands.contains { $0.hasPrefix("gh workflow run checks.yml -f ref=\(Self.fixture.candidate) -f base=\(Self.pullSince)") },
+                "\(fallbackCommands)")
+        // A run given a branch whose log is gone names no commit: it is not counted, and does not keep the report from
+        // being ready
+        // Given the head's SHA, a job whose log is gone is incomplete evidence of the row, not a block of the report
+        let shaGone = try Self.run(case: "per-pull-github-log-gone")
+        #expect(shaGone.pulls["#501"]?["status"] as? String == "incomplete", "\(shaGone.pulls)")
+        #expect((shaGone.report["warnings"] as? [String] ?? []).allSatisfy { !$0.contains("job 611") })
+        // A run given a branch whose first attempt failed (the baseline) and whose rerun passed at the same head
+        let rerun = try Self.run(case: "per-pull-github-rerun-branch")
+        #expect(rerun.pulls["#501"]?["status"] as? String == "passed", "\(rerun.pulls)")
+        let gone = try Self.run(case: "per-pull-github-branch-log-gone")
+        #expect(gone.pulls["#501"]?["status"] as? String == "missing", "\(gone.pulls)")
+        #expect((gone.report["warnings"] as? [String] ?? []).allSatisfy { !$0.contains("job 611") }, "\(gone.report["warnings"] ?? "")")
+        // A run that waits for its plan, given the head or a branch now at it, is running: no second run is started
+        for name in ["per-pull-github-waiting", "per-pull-github-waiting-branch", "per-pull-github-running-branch"] {
+            let result = try Self.run(case: name)
+            #expect(result.pulls["#501"]?["status"] as? String == "running", "\(name): \(result.pulls)")
+            let commands = result.report["commands"] as? [String] ?? []
+            #expect(!commands.contains { $0.contains("ref=\(Self.pullHead)") }, "\(name): \(commands)")
+        }
+    }
+
+    /// A run that goes on counts only for the base its title names; a run started from another branch than main ran
+    /// that branch's checks.yml and never counts; a listing cut short and a merge base that GitHub does not give make
+    /// only that row incomplete; the commits of a rebase merge are the pull request's one row.
+    @Test func whatARowOfAPullRequestReadsAndWhatItDoesNot() throws {
+        let otherBase = try Self.run(case: "per-pull-github-waiting-other-base")
+        #expect(otherBase.pulls["#501"]?["status"] as? String == "missing", "\(otherBase.pulls)")
+        // Without a base in its title, after a merge that put the head into main, it compares the head with itself
+        let afterMerge = try Self.run(case: "per-pull-github-waiting-after-true-merge")
+        #expect(afterMerge.pulls["#501"]?["status"] as? String == "missing", "\(afterMerge.pulls)")
+        let otherBranch = try Self.run(case: "per-pull-github-other-branch")
+        #expect(otherBranch.pulls["#501"]?["status"] as? String == "missing", "\(otherBranch.pulls)")
+        let cut = try Self.run(case: "per-pull-listing-cut")
+        #expect(cut.pulls["#501"]?["status"] as? String == "incomplete", "\(cut.pulls)")
+        #expect((cut.report["warnings"] as? [String] ?? []).allSatisfy { !$0.contains("only 0 could be read") },
+                "\(cut.report["warnings"] ?? "")")
+        let noBase = try Self.run(case: "per-pull-no-merge-base")
+        #expect(noBase.pulls["#501"]?["status"] as? String == "incomplete", "\(noBase.pulls)")
+        #expect(noBase.pulls["5ca1ab1e0000"]?["status"] as? String == "missing", "\(noBase.pulls)")
+        // A head whose run-checks.py passed self-mutation whatever survived (before #226): its pass is no evidence,
+        // and the command runs at the candidate
+        let old = try Self.run(case: "per-pull-github-old-runner")
+        #expect(old.pulls["#501"]?["status"] as? String == "incomplete", "\(old.pulls)")
+        #expect((old.report["commands"] as? [String] ?? []).contains {
+            $0.hasPrefix("gh workflow run checks.yml -f ref=\(Self.fixture.candidate) -f base=\(Self.pullSince)") },
+                "\(old.report["commands"] ?? "")")
+        // Merged as its own commits (a fast-forward): since the parent of its earliest commit on main
+        let forward = try Self.run(case: "per-pull-fast-forward")
+        #expect(forward.pulls["#501"]?["since"] as? String == "ba5e" + String(repeating: "0", count: 36), "\(forward.pulls)")
+        // A run whose plan ended before its checks' jobs were made, and one given base=origin/main before the merge,
+        // are running
+        for name in ["per-pull-github-waiting-after-plan", "per-pull-github-waiting-origin-main"] {
+            #expect(try Self.run(case: name).pulls["#501"]?["status"] as? String == "running", "\(name)")
+        }
+        // GitHub does not tell whether the head fails on survivors, gives no jobs of a run, or does not tell which pull
+        // request merged a commit: that row is incomplete, and the report is still made
+        let unknown = try Self.run(case: "per-pull-github-runner-unknown")
+        #expect(unknown.pulls["#501"]?["status"] as? String == "incomplete", "\(unknown.pulls)")
+        #expect((unknown.pulls["#501"]?["reason"] as? String)?.contains("did not tell") == true, "\(unknown.pulls)")
+        for name in ["per-pull-github-jobs-gone", "per-pull-pulls-gone"] {
+            let result = try Self.run(case: name)
+            #expect(result.status == 1, "\(name): \(result.output)")
+            #expect(result.pulls.values.contains { $0["status"] as? String == "incomplete" }, "\(name): \(result.pulls)")
+        }
+        // A merge commit on main that is no pull request's merge commit brings commits the first-parent line hides
+        let byHand = try Self.run(case: "per-pull-merge-by-hand")
+        #expect(byHand.pulls[String(repeating: "a1", count: 6)]?["status"] as? String == "incomplete", "\(byHand.pulls)")
+        // One that brought no code of Sources/ (its diff from its first parent holds all it brings) needs nothing
+        let noCode = try Self.run(case: "per-pull-merge-by-hand-no-code")
+        #expect(noCode.pulls[String(repeating: "a1", count: 6)] == nil, "\(noCode.pulls)")
+        // Of the attempts of one run, one cut short replaces nothing: the earlier failure stays
+        let cutAttempt = try Self.run(case: "per-pull-github-rerun-cut")
+        #expect(cutAttempt.pulls["#501"]?["status"] as? String == "failed", "\(cutAttempt.pulls)")
+        // A run that goes on again (a rerun) is running, whatever its earlier attempt left
+        let going = try Self.run(case: "per-pull-github-rerun-going")
+        #expect(going.pulls["#501"]?["status"] as? String == "running", "\(going.pulls)")
+        let rebased = try Self.run(case: "per-pull-rebase-merged")
+        #expect(Set(rebased.pulls.keys) == ["#501", "5ca1ab1e0000"], "\(rebased.pulls.keys)")
+        #expect(rebased.pulls["#501"]?["commit"] as? String == String(repeating: "a1", count: 20))
+    }
+
+    /// When git cannot list the commits since the base, the report stops instead of finding none to check.
+    @Test func anUnreadableHistoryIsNotAnEmptyOne() throws {
+        let result = try Self.withTemporaryDirectory { directory in
+            try #require(runProcess("/usr/bin/python3", [Self.script, "--base", "v0.22.0", "--candidate", Self.fixture.candidate,
+                                                         "--replay", try Self.replayFile("per-pull-unreadable-log", in: directory),
+                                                         "--now", Self.now],
+                                    environment: ["RELEASE_READINESS_GH": "/nonexistent/gh"]))
+        }
+        #expect(result.status == 3, "\(result.output)")
+        #expect(result.output.contains("git log --first-parent"), "\(result.output)")
+    }
+
     @Test func theNewestComparisonOfEachPairDecides() throws {
         try Self.withTemporaryDirectory { directory in
             let replay = try Self.replayFile("full", in: directory)
@@ -659,6 +927,39 @@ import Testing
             let result = try #require(runProcess("/usr/bin/python3", ["-c", code, runChecks, directory.path]))
             // The last: a self-mutation report made with a changed config file
             #expect(result.output.contains("[false, true, true, true, true]"), "\(result.output)")
+        }
+    }
+
+    /// A line of self-mutation records the commit that --since was given, and the survivors of a run that failed on
+    /// them alone, for the self-mutation of each merged pull request.
+    @Test func aRecordOfSelfMutationKeepsItsSinceAndSurvivors() throws {
+        try Self.withTemporaryDirectory { directory in
+            let code = """
+            import importlib.util, json, sys
+            spec = importlib.util.spec_from_file_location("run_checks", sys.argv[1])
+            m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+            m.OUT, m.RELEASE_RESULTS, m.SELF_MUTATION_OUT = sys.argv[2], sys.argv[2] + "/results.jsonl", sys.argv[2]
+            m.tree_state = lambda untracked=True: ("a" * 40, False)
+            record = {"head": "a" * 40, "dirty": False}
+            json.dump({"builtFromHead": True}, open(sys.argv[2] + "/selection.json", "w"))
+            json.dump({"results": [{"status": "Survived", "mutant": {"key": "Sources/A.swift::f()::op::1"}},
+                                   {"status": "Killed", "mutant": {"key": "Sources/A.swift::f()::op::2"}}],
+                       "commit": {"sha": "a" * 40}}, open(sys.argv[2] + "/report.json", "w"))
+            m.LAST_SINCE = "c" * 40
+            m.write_record(record, "self-mutation", 1, 0, 1, "self-mutation: 2 mutants " + m.SURVIVED_NOTE, ("a" * 40, False))
+            m.write_record(record, "self-mutation", 1, 0, 1, "self-mutation: 2 mutants (exit 3)", ("a" * 40, False))
+            json.dump({"builtFromHead": True, "note": "a note"}, open(sys.argv[2] + "/selection.json", "w"))
+            m.write_record(record, "self-mutation", 0, 0, 1, "self-mutation: on the fallback file", ("a" * 40, False))
+            lines = [json.loads(l) for l in open(m.RELEASE_RESULTS)]
+            print(json.dumps([[l.get("since"), l.get("survived")] for l in lines[:2]]), [l.get("fallback") for l in lines])
+            """
+            let runChecks = repositoryRoot.appendingPathComponent("scripts/run-checks.py").path
+            let result = try #require(runProcess("/usr/bin/python3", ["-c", code, runChecks, directory.path]))
+            let since = String(repeating: "c", count: 40)
+            #expect(result.output.contains("[[\"\(since)\", [\"Sources/A.swift::f()::op::1\"]], [\"\(since)\", null]]"),
+                    "\(result.output)")
+            // The run on the fallback file says so
+            #expect(result.output.contains("[None, None, True]"), "\(result.output)")
         }
     }
 
@@ -1006,7 +1307,7 @@ import Testing
             #expect(result.output.contains("no answer for"))
         }
         // Every command it can run reads: `gh api` without a method (GET), `gh repo view`, git show, ls-tree,
-        // rev-parse, diff --name-only and merge-base, and checks-for-change.py --release-names
+        // rev-parse, diff --name-only, log and merge-base, and checks-for-change.py --release-names
         let source = try String(contentsOfFile: Self.script, encoding: .utf8)
         let allowed = ["[self.gh, \"repo\", \"view\"", "[self.gh, \"api\", \"-H\", \"Accept: application/vnd.github+json\", path]",
                        "[\"git\", \"-C\", REPO, *args]", "[\"git\", \"-C\", REPO, \"merge-base\", \"--is-ancestor\"",
@@ -1018,6 +1319,6 @@ import Testing
         }
         let gitCalls = source.components(separatedBy: "git(\"").dropFirst().map { $0.prefix { $0 != "\"" } }
         #expect(!gitCalls.isEmpty)
-        #expect(Set(gitCalls).isSubset(of: ["show", "ls-tree", "rev-parse", "diff"]), "\(Set(gitCalls))")
+        #expect(Set(gitCalls).isSubset(of: ["show", "ls-tree", "rev-parse", "diff", "log"]), "\(Set(gitCalls))")
     }
 }
