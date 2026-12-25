@@ -1,6 +1,60 @@
 {
   "accepted" : [
     {
+      "acceptedAt" : "2026-12-25T01:16:52Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ArgumentRemovalOperatorCollector.InheritanceIndex.hasSuperclassOfOtherModule(_:)::condition-constant::312af677fb2f2d86",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:376:20 name == unknownType -> false",
+      "reason" : "Equivalent: the unknown name is never a key of superclasses, aliasMembers or aliases, and never a known protocol, so without this line the same iteration returns true at the last branch."
+    },
+    {
+      "acceptedAt" : "2026-12-25T01:16:52Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ArgumentRemovalOperatorCollector.InheritanceIndex.hasSuperclassOfOtherModule(_:)::condition-constant::4e0495cd329ae220",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:400:24 aliased.isEmpty -> false",
+      "reason" : "Equivalent: appending the empty name instead makes it the next name popped. The empty name is not a key of any of the maps and not a known protocol, so it returns true at the last branch, as the original does here."
+    },
+    {
+      "acceptedAt" : "2026-12-25T01:16:51Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ArgumentRemovalOperatorCollector.calleeKey(_:)::condition-constant::db8229cf51239b72",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:64:12 base.is(SuperExprSyntax.self) -> false",
+      "reason" : "Equivalent: the line is never reached with a super base. Two lines up, a member access whose base is super already returns nil, before the check for init."
+    },
+    {
+      "acceptedAt" : "2026-12-25T01:16:52Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ArgumentRemovalOperatorCollector.namesGenericOfExtendedType(_:_:)::guard-removal::24ef1685be2b9875",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:446:15 !names.isEmpty -> true",
+      "reason" : "Equivalent: the guard only saves work. With no names, the identifiers are disjoint from the empty set and the function returns false, as the guard does."
+    },
+    {
+      "acceptedAt" : "2026-12-25T01:16:52Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ArgumentRemovalOperatorCollector.visit(_:)::loop-control::05916889e9b1cfc4",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:122:114 continue -> break",
+      "reason" : "Equivalent: every argument that passes the guard above has the same fitting set, the lists that have every label of the call. So the inheritance test gives the same answer for each, and an argument skipped here means every later one is skipped here too."
+    },
+    {
+      "acceptedAt" : "2026-12-25T01:16:52Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ArgumentRemovalOperatorCollector.visit(_:)::loop-control::08c1fdbef37cf7cb",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:118:127 continue -> break",
+      "reason" : "Equivalent: every argument that passes the guard above has the same fitting set, the lists that have every label of the call (a list without the removed label would be a second declaration, which the guard refuses). So its parameters share the same extendedType, and an argument skipped here means every later one is skipped here too."
+    },
+    {
+      "acceptedAt" : "2026-12-25T01:16:51Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ArgumentRemovalOperatorCollector.visit(_:)::operand-removal::facb29330f92922f",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:84:50 $0.first?.inTests == true -> true",
+      "reason" : "Equivalent: the filter keeps only lists that are not already in the code set, and every list of the code side is in it (asCode leaves it as it is, and its form without owners is in codeWithoutOwners). So dropping the inTests test adds nothing to declared."
+    },
+    {
+      "acceptedAt" : "2026-12-25T01:16:52Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.genericNames(around:)::operand-removal::f2d3e3dfc3cd3ada",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:528:50 n.is(ProtocolDeclSyntax.self) -> false",
+      "reason" : "Equivalent for code that compiles: the names of a protocol only matter for a parameter with a default value, and a protocol body declares no default values, no nested types and no memberwise initializer."
+    },
+    {
+      "acceptedAt" : "2026-12-25T01:16:53Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.typeName(_:)::operand-removal::8a942c27845363bd",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:573:48 type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) -> false",
+      "reason" : "Equivalent for code that compiles: typeName is given extended types, inheritance clauses, constraints and the value of a type alias, and Swift does not allow an implicitly unwrapped optional in any of these places."
+    },
+    {
       "acceptedAt" : "2026-12-24T08:41:02Z",
       "key" : "Sources/MutatorCore/Infection.swift::InfectionObservation.observable(_:source:)::guard-removal::72c4e9ff971048a7",
       "location" : "Sources/MutatorCore/Infection.swift:96:15 !compared.isEmpty -> true",
