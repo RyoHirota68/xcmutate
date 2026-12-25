@@ -278,6 +278,20 @@ import Testing
         }
     }
 
+    @Test func aPullRequestThatConflictsWithMainWaits() throws {
+        try Self.world { world in
+            try world.pullRequest(1, ["shared.txt": "one\n"])
+            try "moved\n".write(to: world.clone.appendingPathComponent("shared.txt"), atomically: true, encoding: .utf8)
+            _ = try world.git(world.clone, ["commit", "-q", "-am", "main moves"])
+            _ = try world.git(world.clone, ["push", "-q", "origin", "main"])
+            try world.add(1)
+            let result = try world.runOnce()
+            #expect(result.status == 3, "\(result.output)")
+            #expect(world.merges.isEmpty && world.checkRuns.isEmpty)
+            #expect(try world.status(of: 1) == "queued")
+        }
+    }
+
     /// A pull request that changes a check script is checked alone: the batch before it ends there.
     @Test func checksAPullRequestThatChangesAGateAlone() throws {
         try Self.world { world in

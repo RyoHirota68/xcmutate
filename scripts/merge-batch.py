@@ -30,6 +30,8 @@ batches (batches.jsonl) and the checkout the batches are built in.
 3. It builds the batch in its checkout: `main` of GitHub, then each pull request squashed onto it in that order
    (`git merge --squash` of its head, which applies the change of the pull request since it left `main`, as GitHub's
    squash merge does). At the first conflict the batch ends there; that pull request stays queued for a later batch.
+   One that conflicts with `main` itself is not tried again until `main` or its head moves (rebase it and add it
+   again with the new head).
 4. It runs, once, the union of the checks that scripts/checks-for-change.py (of this clone) selects for each pull request
    of the batch (its head against where it left `main`): `scripts/run-checks.py --base <main> <names>` of the batch
    checkout, in one slot of scripts/heavy-slot.py (foreground class). self-mutation then covers the lines that the
@@ -64,7 +66,7 @@ and, from batches.jsonl, the batches and the pull requests merged through them i
 before and one after the queue is used.
 
 Exit status: 0 done (run --once: a batch was settled or the queue is empty), 1 stopped (the message says why), 2
-usage, 3 run --once: nothing is ready yet.
+usage, 3 run --once: nothing was checked (no pull request is ready, or the ready ones conflict with `main`).
 """
 
 import argparse
@@ -260,12 +262,12 @@ class Git:
 
     def squash(self, head, message):
         """Squashes `head` onto the checkout's HEAD; False (and the checkout as it was) on a conflict."""
-        merged = self("merge", "--squash", "--no-verify", head, cwd=self.checkout, check=False)
+        merged = self("merge", "--squash", head, cwd=self.checkout, check=False)
         if merged.returncode != 0:
             self("reset", "-q", "--hard", "HEAD", cwd=self.checkout)
             self("clean", "-q", "-ffd", cwd=self.checkout)
             return False
-        self("commit", "-q", "--no-verify", "--allow-empty", "-m", message, cwd=self.checkout)
+        self("commit", "-q", "--allow-empty", "-m", message, cwd=self.checkout)
         return True
 
 
@@ -292,6 +294,8 @@ class Runner:
         self.args, self.queue, self.github, self.git = args, queue, github, git
         self.batches_path = os.path.join(queue.directory, "batches.jsonl")
         self._required = None
+        # (PR, head) -> the main it conflicted with on its own: not tried again until main or its head moves
+        self.conflicts = {}
 
     def log_batch(self, record):
         with open(self.batches_path, "a") as f:
@@ -355,6 +359,8 @@ class Runner:
         """Up to --max ready pull requests in order; one that changes a gate goes alone."""
         batch = []
         for entry in ready:
+            if self.conflicts.get((entry["pr"], entry["head"])) == base:
+                continue
             files = self.git.files(base, entry["head"])
             entry["files"] = files
             entry["gate"] = any(is_gate(f) for f in files)
@@ -366,10 +372,10 @@ class Runner:
         return batch
 
     def settle(self, entries):
-        """Builds, checks and merges `entries`, splitting them on a failure."""
+        """Builds, checks and merges `entries`, splitting them on a failure; False when none of them was checked."""
         entries = self.still_open(entries)
         if not entries:
-            return
+            return False
         base = self.git.fetch([e["pr"] for e in entries])
         self.git.prepare(base)
         applied = []
@@ -378,10 +384,12 @@ class Runner:
                 self.queue.note(entry["pr"], entry["head"],
                                 f"waits: conflicts with main at {base[:12]} and the pull requests before it in a batch")
                 say(f"#{entry['pr']} conflicts; it waits for a later batch")
+                if not applied:
+                    self.conflicts[(entry["pr"], entry["head"])] = base
                 break
             applied.append(entry)
         if not applied:
-            return
+            return False
         commit = self.git("rev-parse", "HEAD", cwd=self.git.checkout).stdout.strip()
         batch_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{commit[:8]}"
         prs = [e["pr"] for e in applied]
@@ -399,7 +407,7 @@ class Runner:
                     == self.git("rev-parse", f"{commit}^{{tree}}").stdout.strip())
             record["mainTree"] = "same as the batch" if same else "differs from the batch"
             self.log_batch(record)
-            return
+            return True
         self.log_batch(record)
         if len(applied) == 1:
             entry = applied[0]
@@ -410,12 +418,13 @@ class Runner:
             self.queue.set(entry["pr"], entry["head"], FAILED, "checks failed alone: " + ", ".join(outcome["failed"]),
                            batch=batch_id)
             say(f"#{entry['pr']} failed alone: {', '.join(outcome['failed'])}")
-            return
+            return True
         half = len(applied) // 2
         say(f"batch {batch_id} failed ({', '.join(outcome['failed'])}): checking "
             f"{', '.join(f'#{p}' for p in prs[:half])}, then {', '.join(f'#{p}' for p in prs[half:])}")
         self.settle(applied[:half])
         self.settle(applied[half:])
+        return True
 
     def check(self, applied, base, commit, batch_id, record):
         names, regressions, local_regressions = [], False, self.args.regressions == "local"
@@ -463,7 +472,7 @@ class Runner:
                     failed.append("regressions")
         finally:
             if regressions_run:
-                self.git("push", "-q", "--no-verify", "origin", "--delete", branch, check=False)
+                self.git("push", "-q", "origin", "--delete", branch, check=False)
         return {"result": "failed" if failed else "passed", "names": names, "failed": failed, "lines": lines,
                 "regressions": "local" if regressions and local_regressions else (
                     "github" if regressions else "not needed")}
@@ -501,7 +510,7 @@ class Runner:
         return {e["check"]: e for e in entries if e.get("commit") == commit}
 
     def start_regressions(self, branch, commit):
-        self.git("push", "-q", "--no-verify", "origin", f"{commit}:refs/heads/{branch}")
+        self.git("push", "-q", "origin", f"{commit}:refs/heads/{branch}")
         self.github.call("workflow", "run", "regressions.yml", "--repo", self.github.repo, "--ref", branch)
         for _ in range(20):
             time.sleep(self.args.poll)
@@ -512,7 +521,7 @@ class Runner:
             if found:
                 say(f"regressions on GitHub: run {found[0]}")
                 return found[0]
-        self.git("push", "-q", "--no-verify", "origin", "--delete", branch, check=False)
+        self.git("push", "-q", "origin", "--delete", branch, check=False)
         raise Stop(f"the run of regressions.yml on {branch} was not found")
 
     def merge(self, applied, base, commit, outcome):
@@ -551,8 +560,7 @@ class Runner:
             return False
         base = self.git.fetch([e["pr"] for e in ready])
         batch = self.first_batch(ready, base)
-        self.settle(batch)
-        return True
+        return bool(batch) and self.settle(batch)
 
 
 # Commands
