@@ -64,6 +64,22 @@ Reports are written even when a gate fails, the run is interrupted or `--time-li
 
 The `text`, `xcode`, `github`, `sarif`, `codequality` and `comment` reports add one short sentence to each Survived or NotReached: what a test would have to do to detect it. It is chosen from the verdict and the operator alone, as a shorter form of the operator's entry in `obligations` ([agent-integration.md](agent-integration.md)); [results.md](results.md#by-kind-of-change) explains it at length. For a NotReached in a run whose tests were narrowed (`--only-testing`, `--skip-testing` or a selection), it says to check the selection first. For a Survived that was not run against all tests (`--no-recheck-survivors`), it says to run again without that option before writing a test. For a mutant in a [macro target](#files-of-macro-targets), it names macro-expansion tests as the tests to add or strengthen, keeping the parts on the selection and on `infection`. For a Survived whose `infection` is known, it starts with whether a test input changed the value ([Why a mutant survived](#why-a-mutant-survived)). The JSON reports do not carry it.
 
+For a `boundary` mutant of a comparison between a name and a decimal integer literal (`totalPrice >= 5_000`, `0 < count`, also in parentheses or with a minus sign), the sentence names the input at which the two operators give different results: the name with the value of the literal, spelt as in the code. For integers, `>=` and `>` (like `<` and `<=`) differ only when the two sides are equal. When `infection` is `notInfected`, the sentence says to try that input; when infection is not known, it gives the input as an example of the exact boundary; when a test already gave the value another value (`infected`), it keeps the advice to assert on the result. The input is read from the expression that the mutant recorded: nothing is evaluated, and the working tree is not read. It does not say what the result must be at that input, since neither the code nor the mutant says which behavior is intended; the specification does. Any other expression (a member such as `items.count`, a call, a computation, two names, a hexadecimal, binary, octal or floating-point literal) keeps the general sentence. Verdicts, keys, the score, gates and the JSON reports are the same either way.
+
+A pull request adds `if totalPrice >= 5_000 { … }`, and the tests use totals of 4,000 and 6,000. Before:
+
+```
+  Sources/Shop/Shipping.swift:3:19 [Survived] boundary `>=` -> `>`  (shippingFee(totalPrice:))
+    No test input changes this value. Test the exact boundary and assert on the result.
+```
+
+After:
+
+```
+  Sources/Shop/Shipping.swift:3:19 [Survived] boundary `>=` -> `>`  (shippingFee(totalPrice:))
+    No test input changes this value. Try totalPrice = 5_000, where `>=` and `>` differ, and assert on the result.
+```
+
 ### The first findings in the comment
 
 Below its table, the `comment` report repeats the first three rows (in the same order) with what a reviewer needs to act on them:

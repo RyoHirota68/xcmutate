@@ -543,9 +543,22 @@ enum ReportText {
         }
         switch result.infection {
         case .infected: return "A test input changes this value and no test fails: assert on the result it leads to, or accept the mutant if no result can differ."
-        case .notInfected: return "No test input changes this value. " + operatorStep(result.mutant.operator)
-        case nil: return operatorStep(result.mutant.operator)
+        case .notInfected:
+            if let input = boundaryInput(result.mutant) { return "No test input changes this value. Try \(input), and assert on the result." }
+            return "No test input changes this value. " + operatorStep(result.mutant.operator)
+        case nil:
+            if let input = boundaryInput(result.mutant) { return "Test the exact boundary and assert on the result: for example \(input)." }
+            return operatorStep(result.mutant.operator)
         }
+    }
+
+    /// For a `boundary` mutant of a comparison of a name with an integer literal, the input at which the two operators
+    /// differ: `totalPrice = 5_000, where `>=` and `>` differ`. Read from the recorded expression (`BoundaryInput`);
+    /// nil for any other mutant. It names the input, not what the result must be: neither the code nor the mutant says that.
+    static func boundaryInput(_ mutant: Mutant) -> String? {
+        guard mutant.operator == .boundary,
+              let found = BoundaryInput.suggestion(expression: mutant.originalExpression, operator: mutant.original) else { return nil }
+        return "\(found.name) = \(found.literal), where `\(mutant.original)` and `\(mutant.replacement)` differ"
     }
 
     /// What a test must do for each kind of change, in short.
