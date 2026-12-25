@@ -1624,10 +1624,10 @@ def hand_survivors(rows, targets, explains):
     """Each survivor that a row's deciding run at the candidate handed to another row (later_survivors) fails that
     row, unless its description explains it (as for a survivor of its own run)."""
     by_label = {t["label"]: t for t in targets}
-    for row in rows:
-        decided = row.get("decided_by") or {}
-        if row["status"] != "passed" or not decided.get("handed"):
-            continue
+    # Collected before any row changes, so that the order of the rows does not matter
+    handing = [(row, row["decided_by"]) for row in rows
+               if row["status"] == "passed" and (row.get("decided_by") or {}).get("handed")]
+    for row, decided in handing:
         for label, keys in decided["handed"].items():
             other = next((r for r in rows if r["check"] == label), None)
             if other is None:
@@ -1820,7 +1820,22 @@ def swift_declarations(text):
         line_end = len(code) if line_end < 0 else line_end
         brace = code.find("{", match.end())
         end = line_end
-        if brace >= 0 and (kind in BLOCKS or brace < line_end):
+        if kind not in BLOCKS:
+            # A property, a constant or a case: to the end of the line where its brackets close (a literal over
+            # several lines, a computed property's block)
+            depth, j = 0, match.end()
+            while j < len(code):
+                if code[j] in "([{":
+                    depth += 1
+                elif code[j] in ")]}":
+                    depth -= 1
+                    if depth < 0:
+                        break
+                elif code[j] == "\n" and depth == 0:
+                    break
+                j += 1
+            end, brace = j, -1
+        if brace >= 0 and kind in BLOCKS:
             depth, j = 0, brace
             while j < len(code):
                 if code[j] == "{":
@@ -1874,7 +1889,13 @@ def tests_reaching(changed, files):
         kept = list(code)
         for d in top:
             kept[d["start"]:d["end"] + 1] = [" "] * (d["end"] + 1 - d["start"])
-        return re.sub(r"\s+", "", "".join(kept))
+        rest = "".join(kept)
+        # An import is the file's own (but `@_exported`); attributes and modifiers of a declaration are not code
+        rest = re.sub(r"^\s*(?!@_exported)(?:@\w+\s+)*import\s+[^\n]*$", "", rest, flags=re.M)
+        rest = re.sub(r"@(?!_exported)\w+(?:\([^)\n]*\))?", "", rest)
+        rest = re.sub(r"\b(?:final|public|private|fileprivate|internal|open|static|override|nonisolated|indirect"
+                      r"|package|required|convenience|dynamic|lazy|weak|unowned|mutating|nonmutating)\b", "", rest)
+        return re.sub(r"\s+", "", rest)
     for texts in changed.values():
         # A change outside any declaration may change what every test runs
         if len({outside(t) for t in texts}) > 1:

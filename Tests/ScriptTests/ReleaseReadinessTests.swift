@@ -865,6 +865,21 @@ import Testing
                     {"F.swift": [fixtures, fixtures.replace('"a"', '"b"')]}))
         print(reach({}, dict(sup, **{"E.swift": ['@_exported import Foo\n', '@_exported import Bar\n']})))
         print(reach({}, {"E.swift": ['// a\nimport Foo\n', '// b\nimport Foo\n']}))
+        # Not a change outside the declarations: a file added with its imports, a class added with its attributes
+        # and modifiers, a constant over several lines
+        a = 'import Testing\n@Suite struct A {\n    @Test func a() {}\n}\n'
+        print(reach({}, {"A.swift": [a, a + '@MainActor final class B {\n    func b() {}\n}\n']}))
+        print(reach({}, {"N.swift": [None, 'import Foundation\n@testable import X\nstruct N {\n    func n() {}\n}\n']}))
+        samples = 'let samples = [\n    "a",\n    1,\n]\nstruct T {\n    func testX() { _ = samples }\n}\n'
+        print(reach({"S.swift": samples.replace("1,", "2,")}, {"S.swift": [samples, samples.replace("1,", "2,")]}))
+        # Survivors handed on are collected before any row changes: the order of the rows does not matter
+        for order in ([0, 1, 2], [1, 0, 2]):
+            rows = [{"check": "A", "status": "passed", "decided_by": {"handed": {"B": ["k1"]}}},
+                    {"check": "B", "status": "passed", "decided_by": {"handed": {"C": ["k2"]}}},
+                    {"check": "C", "status": "passed", "decided_by": {}}]
+            rows = [rows[i] for i in order]
+            m.hand_survivors(rows, [{"label": l, "body": ""} for l in "ABC"], lambda line, key: False)
+            print(json.dumps(sorted((r["check"], r["status"]) for r in rows)))
         """#
         let result = try #require(runProcess("/usr/bin/python3", ["-c", code, Self.script]))
         let lines = result.output.split(separator: "\n").map(String.init)
@@ -872,7 +887,10 @@ import Testing
         #expect(lines.dropFirst().first == "[\"*\"]", "\(result.output)")
         #expect(lines.dropFirst(2).first == "[\"usesMaker\"]", "\(result.output)")
         #expect(Array(lines.dropFirst(3)) == ["[\"hidden\", \"make\", \"t1\"]", "[\"hidden\", \"make\", \"t3\"]", "[\"H\", \"make\"]",
-                                             "[\"helper\", \"testA\"]", "[\"usesSample\"]", "[\"*\"]", "[]"],
+                                             "[\"helper\", \"testA\"]", "[\"usesSample\"]", "[\"*\"]", "[]",
+                                             "[\"a\", \"b\"]", "[\"n\"]", "[\"testX\"]",
+                                             "[[\"A\", \"passed\"], [\"B\", \"failed\"], [\"C\", \"failed\"]]",
+                                             "[[\"A\", \"passed\"], [\"B\", \"failed\"], [\"C\", \"failed\"]]"],
                 "\(result.output)")
     }
 
