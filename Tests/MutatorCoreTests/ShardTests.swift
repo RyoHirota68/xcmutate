@@ -332,6 +332,122 @@ struct ShardTests {
         #expect(throws: ShardMerge.MergeError.self) { try ShardMerge.merge(Self.named(auto)) }
     }
 
+    /// The messages of `merge` name the shards and what differs between them.
+    @Test func refusalsSayWhatDiffers() throws {
+        #expect(ShardMerge.MergeError.missingShards([3], total: 1).description == "shard 3 is missing")
+        #expect(ShardMerge.MergeError.missingShards([2, 3], total: 2).description == "shards 2, 3 are missing")
+        #expect(ShardMerge.MergeError.missingShards([2, 3], total: 5).description == "5 shards are missing (the first: 2, 3)")
+        var shards = (1...2).map { Self.shard($0, of: 2) }
+        for i in shards.indices {
+            shards[i].testSelection = RunReport.TestSelection(mode: "manual", fallback: false, onlyTesting: ["AppTests"], matches: [])
+        }
+        shards[1].testSelection?.onlyTesting = ["OtherTests"]
+        #expect(Self.refusal(shards) == .different("shard-1.json ran its mutants against --select-tests manual, only AppTests, shard-2.json against --select-tests manual, only OtherTests"))
+        shards[1].testSelection?.onlyTesting = []
+        shards[1].testSelection?.skipTesting = ["AppTests/SlowTests"]
+        shards[0].testSelection?.recheckSurvivors = true
+        #expect(Self.refusal(shards) == .different("shard-1.json ran its mutants against --select-tests manual, only AppTests, survivors rechecked, shard-2.json against --select-tests manual, except AppTests/SlowTests"))
+        // Survivors rechecked in one shard and not in another; a fallen-back shard (no value) in between
+        var reach = (1...3).map { Self.shard($0, of: 3) }
+        for i in reach.indices {
+            reach[i].testSelection = RunReport.TestSelection(mode: "reach", recheckSurvivors: true, fallback: false, onlyTesting: [], matches: [])
+        }
+        reach[1].testSelection = RunReport.TestSelection(mode: "all", fallback: false, onlyTesting: [], matches: [])
+        reach[1].warnings.append(RunWarning(kind: "reachSelectionUnavailable", message: "reach could not be used"))
+        reach[2].testSelection?.recheckSurvivors = false
+        #expect(Self.refusal(reach) == .different("shard-1.json rechecked its survivors against all tests, shard-3.json ran with --no-recheck-survivors"))
+        reach[0].testSelection?.recheckSurvivors = false
+        reach[2].testSelection?.recheckSurvivors = true
+        #expect(Self.refusal(reach) == .different("shard-1.json ran with --no-recheck-survivors, shard-3.json rechecked its survivors against all tests"))
+        // A shard that fell back from reach is accepted only beside a shard of reach: without one, its `all` is
+        // another selection than `manual`
+        var noReach = (1...2).map { Self.shard($0, of: 2) }
+        noReach[0].testSelection = RunReport.TestSelection(mode: "manual", fallback: false, onlyTesting: [], matches: [])
+        noReach[1].testSelection = RunReport.TestSelection(mode: "all", fallback: false, onlyTesting: [], matches: [])
+        noReach[1].warnings.append(RunWarning(kind: "reachSelectionUnavailable", message: "reach could not be used"))
+        #expect(Self.refusal(noReach) == .different("shard-1.json ran its mutants against --select-tests manual, shard-2.json against --select-tests all"))
+    }
+
+    /// The fields that the shards each hold a part of, or that hold in the merged report only when every shard agrees.
+    @Test func mergedFieldsComeFromEveryShard() throws {
+        var shards = (1...2).map { Self.shard($0, of: 2) }
+        for i in shards.indices {
+            shards[i].testSelection = RunReport.TestSelection(mode: "reach", recheckSurvivors: true, fallback: false, onlyTesting: [], matches: [])
+            shards[i].baseline = RunReport.Baseline(durationSeconds: 5, testCount: 50, passedTests: 48, skippedTests: 2, reachedCount: 10, timeoutSeconds: 20)
+        }
+        let plain = try ShardMerge.merge(Self.named(shards))
+        // Nothing ran against the whole selection: no count of mutants that were not narrowed is made up
+        #expect(plain.testSelection?.unnarrowedMutants == nil)
+        #expect(plain.testSelection?.unmatchedFiles == nil)
+        #expect(plain.testSelection?.reachUnavailable == nil)
+        #expect(plain.reuse == nil)
+        #expect(plain.reproduction == nil)
+        #expect(plain.baseline?.testCount == 50)
+        // A baseline that differs in any one of its counts is not that of the other shard
+        for change in [{ (b: inout RunReport.Baseline) in b.testCount = 49 }, { $0.passedTests = 47 }, { $0.skippedTests = 3 }] {
+            var other = shards
+            change(&other[1].baseline!)
+            #expect(try ShardMerge.merge(Self.named(other)).baseline == nil)
+        }
+        var rich = shards
+        let command = RunReport.Reproduction(mutantArguments: [], projectArguments: ["--scheme", "App"], directory: "")
+        for i in rich.indices {
+            rich[i].reproduction = command
+            rich[i].reuse = RunReport.ReuseSummary(reusedCount: 3 + i, refusal: nil, storedCount: 10)
+            rich[i].testSelection?.unmatchedFiles = ["App/F\(i).swift"]
+        }
+        rich[1].testSelection?.reachUnavailable = true
+        let merged = try ShardMerge.merge(Self.named(rich))
+        #expect(merged.reproduction == command)
+        #expect(merged.reuse?.reusedCount == 7)
+        #expect(merged.reuse?.storedCount == 20)
+        #expect(merged.testSelection?.unmatchedFiles == ["App/F0.swift", "App/F1.swift"])
+        #expect(merged.testSelection?.reachUnavailable == true)
+        rich[1].reproduction = RunReport.Reproduction(mutantArguments: [], projectArguments: ["--scheme", "Other"], directory: "")
+        #expect(try ShardMerge.merge(Self.named(rich)).reproduction == nil)
+    }
+
+    /// How the reports name the tests of a selection, the tests chosen per shard included.
+    @Test func theTestsOfASelectionAreNamed() throws {
+        var selection = RunReport.TestSelection(mode: "manual", fallback: false, onlyTesting: ["AppTests"], matches: [])
+        #expect(selection.testsDescription == "AppTests")
+        selection.skipTesting = ["AppTests/SlowTests"]
+        #expect(selection.testsDescription == "AppTests except AppTests/SlowTests")
+        selection.onlyTesting = []
+        #expect(selection.testsDescription == "all tests except AppTests/SlowTests")
+        selection.skipTesting = nil
+        #expect(selection.testsDescription == "all tests")
+        selection.chosenPerShard = true
+        #expect(selection.testsDescription == "the tests that --select-tests auto chose in each mutant's shard")
+        #expect(DetectionComparison.describe(selection) == "manual, chosen per shard")
+
+        var report = Self.shard(1, of: 1, survived: [Self.keys[0]])
+        report.testSelection = RunReport.TestSelection(mode: "all", fallback: false, onlyTesting: [], matches: [])
+        #expect(!ReportText.restricted(report))
+        #expect(AgentReport(report: report).fixes["notDetected"]?.hasPrefix("tests run this code, but none fails") == true)
+        report.testSelection?.onlyTesting = ["AppTests"]
+        #expect(ReportText.restricted(report))
+        #expect(AgentReport(report: report).fixes["notDetected"]?.hasPrefix("Among the selected tests (AppTests), tests run this code") == true)
+        report.testSelection?.onlyTesting = []
+        report.testSelection?.chosenPerShard = true
+        #expect(ReportText.restricted(report))
+
+        // compare: tests chosen per shard on either side are not the tests of one run, and the modes must agree
+        var perShard = Self.shard(1, of: 1)
+        perShard.testSelection = RunReport.TestSelection(mode: "auto", fallback: false, onlyTesting: ["AppTests/CartTests"], matches: [])
+        perShard.testSelection?.chosenPerShard = true
+        var oneRun = perShard
+        oneRun.testSelection?.chosenPerShard = nil
+        let problems = DetectionComparison.compare(before: perShard, after: oneRun, sourceDifference: { _ in nil }, selectedTests: []).problems
+        #expect(problems.contains { $0.hasPrefix("the runs selected tests differently (before: auto, chosen per shard, only AppTests/CartTests; after: auto, only AppTests/CartTests)") })
+        var otherMode = oneRun
+        otherMode.testSelection?.mode = "manual"
+        #expect(DetectionComparison.compare(before: oneRun, after: otherMode, sourceDifference: { _ in nil }, selectedTests: []).problems
+            .contains { $0.hasPrefix("the runs selected tests differently") })
+        #expect(!DetectionComparison.compare(before: oneRun, after: oneRun, sourceDifference: { _ in nil }, selectedTests: []).problems
+            .contains { $0.hasPrefix("the runs selected tests differently") })
+    }
+
     /// Reports of other sources, a key in the wrong shard, or a shard that lost mutants cannot make a complete report.
     @Test func reportsOfOtherSourcesAreRefused() {
         var all = (1...4).map { Self.shard($0, of: 4) }
