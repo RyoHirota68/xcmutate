@@ -836,7 +836,8 @@ public struct RunReport: Codable, Sendable {
         return "\(count) of \(results.count) mutants could not be run and are not in the score (\(kinds)\(dropped)). The score covers only the mutants that were judged"
     }
 
-    /// Number of mutants removed with their whole declaration because the instrumented declaration did not compile.
+    /// Number of mutants removed with others (their whole declaration, or every mutant of their line) because the
+    /// instrumented code did not compile there, without being shown not to compile themselves.
     public var collateralCount: Int { results.filter { $0.status == .compileError && $0.collateral == true }.count }
 
     /// What was asked for and could not be examined, one line per kind; empty if everything was. A gate does not pass
@@ -846,7 +847,7 @@ public struct RunReport: Codable, Sendable {
         if unevaluatedCount > 0 { lines.append("\(unevaluatedCount) mutants could not be evaluated (RunnerError / NotActivated)") }
         if collateralCount > 0 {
             let declarations = Set(results.filter { $0.status == .compileError && $0.collateral == true }.map { "\($0.mutant.file): \($0.mutant.enclosingDecl)" }).sorted()
-            lines.append("\(collateralCount) mutants were removed with their whole declaration because the instrumented declaration does not compile (\(declarations.prefix(3).joined(separator: "; "))\(declarations.count > 3 ? "; …" : ""))")
+            lines.append("\(collateralCount) mutants were removed with their whole declaration or line because the instrumented code does not compile there (\(declarations.prefix(3).joined(separator: "; "))\(declarations.count > 3 ? "; …" : ""))")
         }
         if !skippedFiles.isEmpty {
             let files = skippedFiles.sorted { $0.key < $1.key }.map { "\($0.key) (\($0.value))" }
@@ -862,18 +863,21 @@ public struct RunReport: Codable, Sendable {
 /// Why a failed build put a mutant down as a CompileError. It is recorded with the mutant (the journal keeps it for
 /// `--resume`), so that what counts as examined never depends on the wording of the detail.
 public enum CompileAttribution: String, Codable, Sendable {
-    /// A diagnostic in the mutant's own branch, or on a line that it rewrites. When the position is in no mutated
-    /// branch, every mutant on the line is attributed so (the rule of `RunSession.analyzeCompileErrors`, step 2),
-    /// though not each of them need be the cause: they count as examined, as they did before this was recorded.
+    /// A diagnostic in the mutant's own mutated branch, or on a line where it is the only mutant: the mutant itself
+    /// does not compile.
     case direct
+    /// A diagnostic on a line with several mutants but in none of their mutated branches, and the bisection among
+    /// them could not be finished (`--max-bisect-builds`, or the build failed without them): the rest of the line was
+    /// removed, innocent ones possibly among them, so they were not examined (`MutantResult.collateral`).
+    case line
     /// A diagnostic in the mutant's declaration but on no mutated line: every mutant of the declaration was removed,
     /// innocent ones among them (`MutantResult.collateral`). They were not examined.
     case declaration
     /// Bisection found that the build fails with this mutant and passes without it.
     case bisection
 
-    /// Removed with its whole declaration, without being shown not to compile itself.
-    public var isCollateral: Bool { self == .declaration }
+    /// Removed with other mutants (of its declaration or of its line), without being shown not to compile itself.
+    public var isCollateral: Bool { self == .declaration || self == .line }
 }
 
 extension MutantResult {

@@ -936,10 +936,10 @@ struct OtherOptions: ParsableArguments {
     @Option(help: "Maximum number of mutants embedded in one expression (default: 12, or the config file).")
     var maxSwitchesPerExpression: Int?
 
-    @Option(help: "Maximum number of rebuilds after leaving out mutants that do not compile.")
+    @Option(help: "Maximum number of rebuilds after leaving out mutants that do not compile (a rebuild after a bisection among the mutants of a line is counted by --max-bisect-builds instead).")
     var maxRebuilds: Int = 5
 
-    @Option(help: "Maximum number of builds used to find mutants that do not compile when the compiler does not point at them.")
+    @Option(help: "Maximum number of builds used to find mutants that do not compile when the compiler does not point at them (counted apart for the bisection among the mutants of a line and for the rest).")
     var maxBisectBuilds: Int = 16
 
     @Flag(help: "Keep the .xcresult bundle of every mutant's run.")
@@ -1558,7 +1558,7 @@ struct Run: ParsableCommand {
         let historyURL = reports.history.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL }
         config.historyPaths = Set(historyURL.map { [$0.path, Paths.canonical($0)] } ?? [])
         config.fingerprintIgnoredPaths = Set(outputs.compactMap { $0.path }.flatMap { [$0.standardizedFileURL.path, Paths.canonical($0)] }).union(config.historyPaths)
-        config.fingerprintParts = ["since=\(since ?? "")", "files=\(targetFiles.joined(separator: ","))", "maxRebuilds=\(maxRebuilds)", "shard=\(limits.shard ?? "")"]
+        config.fingerprintParts = ["since=\(since ?? "")", "files=\(targetFiles.joined(separator: ","))", "maxRebuilds=\(maxRebuilds)", "maxBisectBuilds=\(maxBisectBuilds)", "shard=\(limits.shard ?? "")"]
 
         let (gate, earlierCommit) = try Self.gate(failUnder: failUnder, failOnSurvived: failOnSurvived, baselineReport: baselineReport, cwd: cwd)
 
