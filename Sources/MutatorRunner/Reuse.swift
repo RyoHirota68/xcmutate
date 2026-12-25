@@ -202,9 +202,10 @@ public enum Reuse {
     /// Hash of everything about the tool and the way of building and testing that a verdict depends on: the version
     /// of the tool and of the toolchain (`BuildTestIdentity.toolchain`), and `BuildTestIdentity` (the runner, the
     /// project or package, scheme, destination, test plan, filters, build and test arguments in their order, build
-    /// settings, prepare command and the way the tests are chosen).
+    /// settings, prepare command and the way the tests are chosen, with an impact map counted as reach:
+    /// `BuildTestIdentity.reuseText`).
     static func environment(config: RunConfiguration, toolchain: String) -> String {
-        let parts = ["tool=\(ToolInfo.version)", "toolchain=\(toolchain)", "identity=" + BuildTestIdentity(config: config).text]
+        let parts = ["tool=\(ToolInfo.version)", "toolchain=\(toolchain)", "identity=" + BuildTestIdentity(config: config).reuseText]
         return ReuseState.sha256(Data(parts.joined(separator: "\u{0}").utf8))
     }
 

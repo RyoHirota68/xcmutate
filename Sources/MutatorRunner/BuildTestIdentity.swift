@@ -64,8 +64,19 @@ struct BuildTestIdentity: Codable, Equatable, Sendable {
         return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "\(value)"
     }
 
-    /// The whole identity (what `--reuse` hashes).
+    /// The whole identity.
     var text: String { Self.text(self) }
+
+    /// What `--reuse` hashes: the identity with `impact` as the form of reach that it narrows by. A Killed found among
+    /// the suites of an impact map rests on a test that failed as one found with reach does, and the stored result
+    /// keeps the suites it was narrowed to, so runs of the two modes in one work directory keep each other's results
+    /// (a nightly run with reach that writes the map, and pull-request runs with the map). `--resume` still tells
+    /// them apart, with the contents of the map.
+    var reuseText: String {
+        var identity = self
+        if identity.selection == .impact { identity.selection = .all }
+        return Self.text(identity)
+    }
 
     /// What builds and runs the tests, with the form of the identity (the part `xcode` of the fingerprint of `--resume`).
     var invocationText: String { "v\(version)|" + Self.text(invocation) }
