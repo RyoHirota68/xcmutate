@@ -278,7 +278,7 @@ struct SimulatorRestoreTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = directory.appendingPathComponent("Calendar.sqlitedb").path
         func run(_ sql: String) throws -> String {
-            let outcome = try Subprocess.capture([sqlite, database, sql], timeout: 30)
+            let outcome = try Subprocess.capture([sqlite, database, sql], timeout: 30, interruptedBy: nil)
             #expect(outcome.status == 0, "\(outcome.output)")
             return outcome.output.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -326,8 +326,8 @@ struct SimulatorRestoreTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = directory.appendingPathComponent("Calendar.sqlitedb").path
-        _ = try Subprocess.capture([sqlite, database, "create table CalendarItem (ROWID integer primary key, calendar_id integer)"], timeout: 30)
-        let outcome = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQuery], timeout: 30)
+        _ = try Subprocess.capture([sqlite, database, "create table CalendarItem (ROWID integer primary key, calendar_id integer)"], timeout: 30, interruptedBy: nil)
+        let outcome = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQuery], timeout: 30, interruptedBy: nil)
         #expect(outcome.status != 0)
     }
 

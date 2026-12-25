@@ -46,7 +46,7 @@ import Testing
             #expect(WorkDirectoryGuard.refusal(directory: empty, root: root, copyRoot: nil, home: home) == nil)
             let own = base.appendingPathComponent("own")
             try make(own, files: ["src/a.swift"])
-            WorkDirectoryInfo.write(to: own, root: root)
+            WorkDirectoryInfo.write(to: own, root: root, interruptedBy: nil)
             #expect(WorkDirectoryGuard.refusal(directory: own, root: root, copyRoot: nil, home: home) == nil)
         }
     }
@@ -112,7 +112,7 @@ import Testing
             #expect(refused(home.deletingLastPathComponent()))
             #expect(refused(URL(fileURLWithPath: "/")))
             // Even with the marker file inside: the root itself is never a work directory
-            WorkDirectoryInfo.write(to: root, root: root)
+            WorkDirectoryInfo.write(to: root, root: root, interruptedBy: nil)
             #expect(refused(root))
             // A relative spelling of the root (`--work-dir .` resolved against the current directory)
             #expect(refused(root.appendingPathComponent("Sources/..")))

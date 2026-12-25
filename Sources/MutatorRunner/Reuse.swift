@@ -119,8 +119,8 @@ public struct ReuseState: Sendable, Equatable {
 
     /// Reads every file under `root` (as the work copy would copy it) once.
     /// - Parameter ignoring: absolute paths left out (the reports this tool writes).
-    public static func scan(root: URL, ignoring: Set<String> = []) -> ReuseState {
-        let files = ((try? WorkCopy.listFiles(root: root)) ?? []).sorted()
+    public static func scan(root: URL, ignoring: Set<String> = [], interruptedBy stop: RunStop?) -> ReuseState {
+        let files = ((try? WorkCopy.listFiles(root: root, interruptedBy: stop)) ?? []).sorted()
         return scan(paths: files.filter { !ignoring.contains(root.appendingPathComponent($0).standardizedFileURL.path) }) {
             try? Data(contentsOf: root.appendingPathComponent($0))
         }
@@ -301,8 +301,8 @@ public enum Reuse {
 
 /// The identifiers of the tests in a result bundle (`Suite/test()`), as `killedBy` names them.
 enum TestCaseList {
-    static func load(_ bundle: URL) -> Set<String>? {
-        guard let result = try? Subprocess.capture(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle.path, "--compact"], timeout: 300),
+    static func load(_ bundle: URL, interruptedBy stop: RunStop?) -> Set<String>? {
+        guard let result = try? Subprocess.capture(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle.path, "--compact"], timeout: 300, interruptedBy: stop),
               result.status == 0, let start = result.output.firstIndex(of: "{"),
               let json = try? JSONSerialization.jsonObject(with: Data(result.output[start...].utf8)) as? [String: Any] else { return nil }
         return parse(json)

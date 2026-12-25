@@ -13,7 +13,7 @@ struct LimitsAndReportingTests {
         let numbered = runs.enumerated().map { (log: directory.appendingPathComponent("out-\($0.offset).log").path, script: $0.element.script,
                                                 watch: $0.element.watch) }
         return try await concurrently(numbered, width: numbered.count) { run in
-            Result { try Subprocess.run(["/bin/sh", "-c", run.script], logPath: run.log, timeout: 60, stop: .immediate, watch: run.watch) }
+            Result { try Subprocess.run(["/bin/sh", "-c", run.script], logPath: run.log, timeout: 60, stop: .immediate, interruptedBy: nil, watch: run.watch) }
         }.map { try $0.get() }
     }
 
@@ -973,14 +973,14 @@ struct LimitsAndReportingTests {
             let log = directory.appendingPathComponent("out.log").path
             // The limit comes before the first regular look at the log
             let late = try Subprocess.run(["/bin/sh", "-c", "echo \"Test Case '-[T t]' started.\"; sleep 2"], logPath: log, timeout: 60, stop: .immediate,
-                                          watch: LogWatch(startupLimit: 0.1, afterStart: 30))
+                                          interruptedBy: nil, watch: LogWatch(startupLimit: 0.1, afterStart: 30))
             #expect(!late.timedOut)
             #expect((late.firstMarkerAfter ?? 99) < 1.5)
 
-            let quick = try Subprocess.run(["/bin/sh", "-c", "echo \"Test Suite 'All tests' started\""], logPath: log, timeout: 60, stop: .immediate, watch: LogWatch())
+            let quick = try Subprocess.run(["/bin/sh", "-c", "echo \"Test Suite 'All tests' started\""], logPath: log, timeout: 60, stop: .immediate, interruptedBy: nil, watch: LogWatch())
             #expect(!quick.timedOut)
             #expect(quick.firstMarkerAfter != nil)
-            let nothing = try Subprocess.run(["/bin/sh", "-c", "echo launching"], logPath: log, timeout: 60, stop: .immediate, watch: LogWatch())
+            let nothing = try Subprocess.run(["/bin/sh", "-c", "echo launching"], logPath: log, timeout: 60, stop: .immediate, interruptedBy: nil, watch: LogWatch())
             #expect(nothing.firstMarkerAfter == nil)
 
             // A log that is not there is a log without a marker

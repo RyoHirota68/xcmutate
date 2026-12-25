@@ -24,8 +24,12 @@ final class DestinationBoot: @unchecked Sendable {
     /// Runs `xcrun simctl` with these arguments: the exit status and the output, or nil when it could not be run.
     typealias Simctl = @Sendable (_ arguments: [String], _ timeout: TimeInterval, _ ignoresInterrupt: Bool) -> (status: Int32, output: String)?
 
-    static let liveSimctl: Simctl = { arguments, timeout, ignoresInterrupt in
-        try? Subprocess.capture(["/usr/bin/xcrun", "simctl"] + arguments, timeout: timeout, ignoresInterrupt: ignoresInterrupt)
+    /// `xcrun simctl` in the run that `stop` belongs to: a command that does not ignore the interrupt is stopped when
+    /// that run is cut short.
+    static func liveSimctl(_ stop: RunStop) -> Simctl {
+        { arguments, timeout, ignoresInterrupt in
+            try? Subprocess.capture(["/usr/bin/xcrun", "simctl"] + arguments, timeout: timeout, interruptedBy: ignoresInterrupt ? nil : stop)
+        }
     }
 
     private let simctl: Simctl
@@ -41,7 +45,7 @@ final class DestinationBoot: @unchecked Sendable {
     private var waited = false
     private var restored = false
 
-    init(simctl: @escaping Simctl = DestinationBoot.liveSimctl, say: @escaping (String) -> Void = progress, users: SimulatorUsers = .live) {
+    init(simctl: @escaping Simctl, say: @escaping (String) -> Void = progress, users: SimulatorUsers = .live) {
         self.simctl = simctl
         self.say = say
         self.users = users

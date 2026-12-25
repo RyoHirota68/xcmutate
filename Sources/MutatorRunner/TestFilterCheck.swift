@@ -141,9 +141,9 @@ enum TestFilterCheck {
 
     /// The test targets of a package, from `swift package describe`: their module names, which the test identifiers
     /// of `swift test` start with (`Web_Tests` for a target `Web-Tests`). Nil when it cannot be read.
-    static func packageTestTargets(directory: String?, scratchPath: URL) -> [String]? {
+    static func packageTestTargets(directory: String?, scratchPath: URL, interruptedBy stop: RunStop?) -> [String]? {
         guard let result = try? Subprocess.capture(["swift", "package", "--scratch-path", scratchPath.path, "describe", "--type", "json"],
-                                                   cwd: directory, timeout: 120),
+                                                   cwd: directory, timeout: 120, interruptedBy: stop),
               result.status == 0 else { return nil }
         return testTargets(describeOutput: result.output)
     }

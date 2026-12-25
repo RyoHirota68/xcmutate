@@ -398,7 +398,7 @@ public enum RetryUnresolved {
             guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFLNK else { continue }
             if index < parts.count - 1 { return "its path goes through a symbolic link to a directory" }
             let target = CanonicalPath.of(url.resolvingSymlinksInPath())
-            if !target.hasPrefix(CanonicalPath.of(root) + "/"), !inWorkCopy(parts.joined(separator: "/"), root: root) {
+            if !target.hasPrefix(CanonicalPath.of(root) + "/"), !inWorkCopy(parts.joined(separator: "/"), root: root, interruptedBy: nil) {
                 return "it is a symbolic link to a file outside the root that the project does not hold"
             }
         }
@@ -408,11 +408,11 @@ public enum RetryUnresolved {
     /// Whether the run of all files would take `file` into its work copy: git lists it among the tracked files and
     /// the untracked ones that are not ignored (as `WorkCopy.listFiles`), or, outside a repository, the files are
     /// listed one by one.
-    static func inWorkCopy(_ file: String, root: URL) -> Bool {
-        if let result = try? Subprocess.capture(["git", "-C", root.path, "ls-files", "-z", "-co", "--exclude-standard", "--", ":(literal)" + file]), result.status == 0 {
+    static func inWorkCopy(_ file: String, root: URL, interruptedBy stop: RunStop?) -> Bool {
+        if let result = try? Subprocess.capture(["git", "-C", root.path, "ls-files", "-z", "-co", "--exclude-standard", "--", ":(literal)" + file], interruptedBy: stop), result.status == 0 {
             return result.output.split(separator: "\0").contains { String($0) == file }
         }
-        return (try? WorkCopy.listFiles(root: root))?.contains(file) == true
+        return (try? WorkCopy.listFiles(root: root, interruptedBy: stop))?.contains(file) == true
     }
 
     /// Whether a component of `file` (relative to `root`) is a symbolic link, by `lstat` of each one.

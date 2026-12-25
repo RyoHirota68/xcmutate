@@ -462,7 +462,7 @@ struct InitAndTimingTests {
             try "let a = 1\n".write(to: root.appendingPathComponent("App/A.swift"), atomically: true, encoding: .utf8)
             try "local\n".write(to: root.appendingPathComponent("Local.txt"), atomically: true, encoding: .utf8)
             for arguments in [["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base"]] {
-                #expect(try Subprocess.capture(["/usr/bin/git", "-C", root.path] + arguments).status == 0)
+                #expect(try Subprocess.capture(["/usr/bin/git", "-C", root.path] + arguments, interruptedBy: nil).status == 0)
             }
             let options = ProjectSetup.Options(root: root, configFile: root.appendingPathComponent("xcmutate.yml"), executable: "x", cwd: root)
             let work = directory.appendingPathComponent("work")
@@ -844,7 +844,7 @@ struct InitAndTimingTests {
     /// A command that cannot be started is said as such, not as one that did not end in time (on Linux, init said
     /// that `xcodebuild -list` had not ended within 5 minutes, less than a second after it started).
     @Test func aListThatCouldNotBeStartedIsNotATimeout() {
-        let missing = ProjectSetup.capture(["/nonexistent/xcodebuild", "-list"], timeout: 30)
+        let missing = ProjectSetup.capture(["/nonexistent/xcodebuild", "-list"], timeout: 30, interruptedBy: nil)
         #expect(missing.launchError != nil && !missing.timedOut)
         let notStarted = ProjectSetup.listFailure(missing, place: "package .", arguments: [], cwd: "/repo")
         #expect(notStarted.hasPrefix("`xcodebuild -list` could not be started to list the schemes of the package . ("))

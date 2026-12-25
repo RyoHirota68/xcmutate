@@ -109,7 +109,7 @@ struct SwiftPMRunnerTests {
         let xunit = try Self.write(Self.passingXCTest, Self.passingTesting)
         let summary = try #require(SwiftPMResults.summary(xunit: xunit, log: ""))
         try JSONEncoder().encode(summary).write(to: xunit.deletingLastPathComponent().appendingPathComponent(SwiftPMResults.summaryFileName))
-        #expect(TestSummary.load(xunit.deletingLastPathComponent()) == summary)
+        #expect(TestSummary.load(xunit.deletingLastPathComponent(), interruptedBy: nil) == summary)
     }
 
     /// The options that this runner does not support yet are refused before anything runs (exit code 64).

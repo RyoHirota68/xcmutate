@@ -1712,7 +1712,7 @@ struct ControlRunTests {
             try "first line\n\n  the app says why  \nlast line\n".write(to: session.appendingPathComponent("host.log"), atomically: true, encoding: .utf8)
             try "command".write(to: session.appendingPathComponent("launch.txt"), atomically: true, encoding: .utf8)
             try "HELLO 1 0\n".write(to: session.appendingPathComponent("events.log"), atomically: true, encoding: .utf8)
-            let kept = SharedProcess.keepEvidence(sessionDirectory: session, logs: logs, name: "direct-launch-1")
+            let kept = SharedProcess.keepEvidence(sessionDirectory: session, logs: logs, name: "direct-launch-1", interruptedBy: nil)
             // The session directory is used again by the next process; the copies are not
             try FileManager.default.removeItem(at: session)
             #expect(kept.directory.path == logs.appendingPathComponent("direct-launch-1").path)
@@ -1725,7 +1725,7 @@ struct ControlRunTests {
             // A host that wrote nothing
             let empty = directory.appendingPathComponent("shared-process/2")
             try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
-            #expect(SharedProcess.keepEvidence(sessionDirectory: empty, logs: logs, name: "direct-launch-2").note.contains("The host wrote nothing."))
+            #expect(SharedProcess.keepEvidence(sessionDirectory: empty, logs: logs, name: "direct-launch-2", interruptedBy: nil).note.contains("The host wrote nothing."))
         }
     }
 
@@ -1769,7 +1769,7 @@ struct ControlRunTests {
             try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
             try output.write(to: session.appendingPathComponent("host.log"), atomically: true, encoding: .utf8)
             try "command".write(to: session.appendingPathComponent("launch.txt"), atomically: true, encoding: .utf8)
-            let note = SharedProcess.keepEvidence(sessionDirectory: session, logs: logs, name: "direct-launch-1").note
+            let note = SharedProcess.keepEvidence(sessionDirectory: session, logs: logs, name: "direct-launch-1", interruptedBy: nil).note
             #expect(note.hasPrefix("What the host said: Failure: No test bundle found at path"))
             #expect(!note.contains("__XPC_DYLD"))
         }
@@ -1934,7 +1934,7 @@ struct ControlRunTests {
     @Test func theNamesOfUntrackedFilesAreInTheRepositoryState() throws {
         try withTemporaryDirectory { directory in
             func git(_ arguments: [String]) throws {
-                let result = try Subprocess.capture(["git", "-C", directory.path, "-c", "user.name=t", "-c", "user.email=t@example.com"] + arguments, timeout: 60)
+                let result = try Subprocess.capture(["git", "-C", directory.path, "-c", "user.name=t", "-c", "user.email=t@example.com"] + arguments, timeout: 60, interruptedBy: nil)
                 #expect(result.status == 0, "git \(arguments.joined(separator: " ")): \(result.output)")
             }
             try git(["init", "-q"])
@@ -1942,11 +1942,11 @@ struct ControlRunTests {
             try git(["add", "Tracked.swift"])
             try git(["commit", "-q", "-m", "one"])
             try "same".write(to: directory.appendingPathComponent("A.swift"), atomically: true, encoding: .utf8)
-            let before = RunFingerprint.repositoryState(directory)
+            let before = RunFingerprint.repositoryState(directory, interruptedBy: nil)
             try FileManager.default.moveItem(at: directory.appendingPathComponent("A.swift"), to: directory.appendingPathComponent("B.swift"))
-            #expect(RunFingerprint.repositoryState(directory) != before)
+            #expect(RunFingerprint.repositoryState(directory, interruptedBy: nil) != before)
             try FileManager.default.moveItem(at: directory.appendingPathComponent("B.swift"), to: directory.appendingPathComponent("A.swift"))
-            #expect(RunFingerprint.repositoryState(directory) == before)
+            #expect(RunFingerprint.repositoryState(directory, interruptedBy: nil) == before)
         }
     }
 

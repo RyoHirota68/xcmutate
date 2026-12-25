@@ -388,12 +388,12 @@ public struct TestSuiteInfo: Sendable, Equatable, Codable {
         return seen ? total : nil
     }
 
-    static func load(_ bundle: URL) -> [TestSuiteInfo]? {
+    static func load(_ bundle: URL, interruptedBy stop: RunStop?) -> [TestSuiteInfo]? {
         // A run of `swift test` (`--runner swiftpm`) leaves its suites in the directory
         if let data = FileManager.default.contents(atPath: bundle.appendingPathComponent(SwiftPMResults.suitesFileName).path) {
             return try? JSONDecoder().decode([TestSuiteInfo].self, from: data)
         }
-        guard let result = try? Subprocess.capture(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle.path, "--compact"], timeout: 300),
+        guard let result = try? Subprocess.capture(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle.path, "--compact"], timeout: 300, interruptedBy: stop),
               result.status == 0, let start = result.output.firstIndex(of: "{"),
               let json = try? JSONSerialization.jsonObject(with: Data(result.output[start...].utf8)) as? [String: Any] else { return nil }
         return parse(json)

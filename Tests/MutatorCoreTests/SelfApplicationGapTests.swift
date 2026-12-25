@@ -152,7 +152,7 @@ import Testing
             try "let a = 1\n".write(to: file, atomically: true, encoding: .utf8)
             try git(["add", "-A"], in: directory)
             try git(["commit", "-q", "-m", "one"], in: directory)
-            func fingerprint(ignoring: Set<String> = []) -> String { RunFingerprint.compute(copyRoot: directory, parts: ["p"], ignoring: ignoring) }
+            func fingerprint(ignoring: Set<String> = []) -> String { RunFingerprint.compute(copyRoot: directory, parts: ["p"], ignoring: ignoring, interruptedBy: nil) }
             let committed = fingerprint()
             #expect(committed == fingerprint())
             // (b) an uncommitted edit
@@ -184,14 +184,14 @@ import Testing
         try withTemporaryDirectory { directory in
             try "x".write(to: directory.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
             func fingerprint(_ parts: [String], version: String = "1.0.0") -> String {
-                RunFingerprint.compute(copyRoot: directory, parts: parts, toolVersion: version)
+                RunFingerprint.compute(copyRoot: directory, parts: parts, toolVersion: version, interruptedBy: nil)
             }
             #expect(fingerprint(["ab", "c"]) != fingerprint(["a", "bc"]))
             #expect(fingerprint(["ab", "c"]) != fingerprint(["abc"]))
             #expect(fingerprint(["ab", "c"]) == fingerprint(["ab", "c"]))
             #expect(fingerprint(["p"], version: "1.0.0") != fingerprint(["p"], version: "1.0.1"))
             // The default is the version of this build
-            #expect(RunFingerprint.compute(copyRoot: directory, parts: ["p"]) == fingerprint(["p"], version: ToolInfo.version))
+            #expect(RunFingerprint.compute(copyRoot: directory, parts: ["p"], interruptedBy: nil) == fingerprint(["p"], version: ToolInfo.version))
         }
     }
 
@@ -205,9 +205,9 @@ import Testing
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 try "same".write(to: directory.appendingPathComponent(name), atomically: true, encoding: .utf8)
             }
-            #expect(RunFingerprint.repositoryState(one) != RunFingerprint.repositoryState(other))
+            #expect(RunFingerprint.repositoryState(one, interruptedBy: nil) != RunFingerprint.repositoryState(other, interruptedBy: nil))
             try FileManager.default.moveItem(at: other.appendingPathComponent("B.swift"), to: other.appendingPathComponent("A.swift"))
-            #expect(RunFingerprint.repositoryState(one) == RunFingerprint.repositoryState(other))
+            #expect(RunFingerprint.repositoryState(one, interruptedBy: nil) == RunFingerprint.repositoryState(other, interruptedBy: nil))
         }
     }
 

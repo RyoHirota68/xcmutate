@@ -18,7 +18,7 @@ import Testing
     @discardableResult
     private func git(_ arguments: [String], in directory: URL) throws -> String {
         let result = try Subprocess.capture(["git", "-C", directory.path, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
-                                             "-c", "commit.gpgsign=false"] + arguments, timeout: 60)
+                                             "-c", "commit.gpgsign=false"] + arguments, timeout: 60, interruptedBy: nil)
         #expect(result.status == 0, "git \(arguments.joined(separator: " ")): \(result.output)")
         return result.output
     }
@@ -48,26 +48,26 @@ import Testing
             try git(["worktree", "add", "-q", "-b", "feature", worktree.path], in: main)
             let cache = base.appendingPathComponent("cache")
 
-            let fromMain = WorkDirectoryInfo.identity(forRoot: main)
-            let fromWorktree = WorkDirectoryInfo.identity(forRoot: worktree)
+            let fromMain = WorkDirectoryInfo.identity(forRoot: main, interruptedBy: nil)
+            let fromWorktree = WorkDirectoryInfo.identity(forRoot: worktree, interruptedBy: nil)
             #expect(fromMain.repository == CanonicalPath.of(main.appendingPathComponent(".git")))
             #expect(fromMain == fromWorktree)
             #expect(WorkDirectoryInfo.defaultDirectory(forRoot: main, cacheRoot: cache) == WorkDirectoryInfo.defaultDirectory(forRoot: worktree, cacheRoot: cache))
 
             // A root below the top level of a worktree: shared with the same subdirectory of the other worktree only
-            let subMain = WorkDirectoryInfo.identity(forRoot: main.appendingPathComponent("App"))
-            let subWorktree = WorkDirectoryInfo.identity(forRoot: worktree.appendingPathComponent("App"))
+            let subMain = WorkDirectoryInfo.identity(forRoot: main.appendingPathComponent("App"), interruptedBy: nil)
+            let subWorktree = WorkDirectoryInfo.identity(forRoot: worktree.appendingPathComponent("App"), interruptedBy: nil)
             #expect(subMain.root == "App" && subMain == subWorktree && subMain.stem != fromMain.stem)
 
             // Another clone of the same history is another repository
             let clone = base.appendingPathComponent("clone")
             try git(["clone", "-q", main.path, clone.path], in: base)
-            #expect(WorkDirectoryInfo.identity(forRoot: clone).stem != fromMain.stem)
+            #expect(WorkDirectoryInfo.identity(forRoot: clone, interruptedBy: nil).stem != fromMain.stem)
 
             // Outside git: the path of the root, as in versions up to 0.15 (so such a directory keeps its name)
             let plain = base.appendingPathComponent("plain")
             try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
-            let outside = WorkDirectoryInfo.identity(forRoot: plain)
+            let outside = WorkDirectoryInfo.identity(forRoot: plain, interruptedBy: nil)
             #expect(outside.repository == nil)
             #expect(WorkDirectoryInfo.defaultDirectory(forRoot: plain, cacheRoot: cache) == WorkDirectoryInfo.legacyDirectory(forRoot: plain, cacheRoot: cache))
         }
@@ -100,7 +100,7 @@ import Testing
             let cache = base.appendingPathComponent("cache")
             let root = base.appendingPathComponent("project")
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            let identity = WorkDirectoryInfo.identity(forRoot: root)
+            let identity = WorkDirectoryInfo.identity(forRoot: root, interruptedBy: nil)
 
             let first = try WorkDirectoryInfo.choose(forRoot: root, cacheRoot: cache)
             #expect(first.directory.lastPathComponent == identity.stem + ".noindex")
@@ -188,7 +188,7 @@ import Testing
             let worktree = base.appendingPathComponent("wt")
             try git(["worktree", "add", "-q", "-b", "feature", worktree.path], in: main)
             let work = base.appendingPathComponent("work")
-            WorkDirectoryInfo.write(to: work, root: worktree)
+            WorkDirectoryInfo.write(to: work, root: worktree, interruptedBy: nil)
             #expect(WorkDirectoryInfo.read(work)?.repository == CanonicalPath.of(main.appendingPathComponent(".git")))
             try git(["worktree", "remove", worktree.path], in: main)
             // The root of the last run is gone, the repository is not: other worktrees still use the directory
@@ -308,7 +308,7 @@ import Testing
             let mine = base.appendingPathComponent("mine")
             let other = base.appendingPathComponent("other")
             for url in [mine, other] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
-            let stem = WorkDirectoryInfo.identity(forRoot: mine).stem
+            let stem = WorkDirectoryInfo.identity(forRoot: mine, interruptedBy: nil).stem
             var held: [WorkDirectoryLock] = []
             for slot in 1...WorkDirectoryInfo.maximumSlots {
                 let url = WorkDirectoryInfo.directory(stem: stem, slot: slot, cacheRoot: cache)
@@ -421,7 +421,7 @@ import Testing
             let root = base.appendingPathComponent("root")
             let other = base.appendingPathComponent("other")
             for url in [root, other] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
-            let stem = WorkDirectoryInfo.identity(forRoot: root).stem
+            let stem = WorkDirectoryInfo.identity(forRoot: root, interruptedBy: nil).stem
             let first = WorkDirectoryInfo.directory(stem: stem, slot: 1, cacheRoot: cache)
             let second = WorkDirectoryInfo.directory(stem: stem, slot: 2, cacheRoot: cache)
             for url in [first, second] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
@@ -461,7 +461,7 @@ import Testing
 
             // The second directory no longer holds a run that keeps it from another root
             try journal(first, root: root, startedAt: "2026-03-01T00:00:00Z", observed: 1)
-            let fromOther = try WorkDirectoryInfo.choose(forRoot: other, cacheRoot: cache, identity: WorkDirectoryInfo.identity(forRoot: root))
+            let fromOther = try WorkDirectoryInfo.choose(forRoot: other, cacheRoot: cache, identity: WorkDirectoryInfo.identity(forRoot: root, interruptedBy: nil))
             #expect(fromOther.directory.path == second.path)
             fromOther.lock.release()
         }
@@ -472,14 +472,14 @@ import Testing
             let root = base.appendingPathComponent("root")
             let work = base.appendingPathComponent("work")
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            WorkDirectoryInfo.write(to: work, root: root)
+            WorkDirectoryInfo.write(to: work, root: root, interruptedBy: nil)
             #expect(WorkDirectoryInfo.unfinishedRunDescription(work) == nil)
             try journal(work, root: root, startedAt: "2026-01-01T00:00:00Z", observed: 3)
             #expect(WorkDirectoryInfo.unfinishedRunDescription(work) == "an unfinished run of --root \(root.path) (started at 2026-01-01T00:00:00Z, 3 results)")
             try journal(work, root: root, observed: 3, finished: true)
             #expect(WorkDirectoryInfo.unfinishedRunDescription(work) == nil)
             #expect(WorkDirectoryInfo.formatSize(nil) == "size unknown")
-            #expect((WorkDirectoryInfo.size(of: work, timeout: 60) ?? 0) > 0)
+            #expect((WorkDirectoryInfo.size(of: work, timeout: 60, interruptedBy: nil) ?? 0) > 0)
         }
     }
 

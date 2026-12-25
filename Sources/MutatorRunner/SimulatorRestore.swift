@@ -44,12 +44,12 @@ final class SimulatorRestore: @unchecked Sendable {
     /// The app's data container and App Group containers, looked up again every time (an install by xcodebuild can
     /// give the app a new container).
     private func containers() throws -> (data: URL, groups: [String: URL]) {
-        let data = try Subprocess.capture(["/usr/bin/xcrun", "simctl", "get_app_container", udid, bundleIdentifier, "data"], timeout: 60, ignoresInterrupt: true)
+        let data = try Subprocess.capture(["/usr/bin/xcrun", "simctl", "get_app_container", udid, bundleIdentifier, "data"], timeout: 60, interruptedBy: nil)
         guard data.status == 0, let path = data.output.split(whereSeparator: \.isNewline).last.map(String.init), path.hasPrefix("/") else {
             throw Failure("simctl get_app_container did not name the data container of \(bundleIdentifier)")
         }
         var groups: [String: URL] = [:]
-        if let listed = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "get_app_container", udid, bundleIdentifier, "groups"], timeout: 60, ignoresInterrupt: true),
+        if let listed = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "get_app_container", udid, bundleIdentifier, "groups"], timeout: 60, interruptedBy: nil),
            listed.status == 0 {
             for line in listed.output.split(whereSeparator: \.isNewline) {
                 let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
@@ -62,8 +62,8 @@ final class SimulatorRestore: @unchecked Sendable {
     /// Stops the app, and the simulator's preferences and keychain daemons (they hold what they read in memory and
     /// would write it back over the copy); launchd starts them again on demand.
     private func quiesce() throws {
-        _ = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "terminate", udid, bundleIdentifier], timeout: 60, ignoresInterrupt: true)
-        let list = try Subprocess.capture(["/bin/ps", "-axo", "pid=,ppid=,command="], timeout: 30, ignoresInterrupt: true)
+        _ = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "terminate", udid, bundleIdentifier], timeout: 60, interruptedBy: nil)
+        let list = try Subprocess.capture(["/bin/ps", "-axo", "pid=,ppid=,command="], timeout: 30, interruptedBy: nil)
         let rows = list.output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         guard let launchd = rows.first(where: { $0.contains("launchd_sim") && $0.contains("Devices/\(udid)/") })?.split(separator: " ").first.flatMap({ Int32($0) }) else {
             throw Failure("the launchd of simulator \(udid) was not found (is it booted?)")
@@ -125,7 +125,7 @@ final class SimulatorRestore: @unchecked Sendable {
     private func copyContents(of source: URL, into destination: URL) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
-        let outcome = try Subprocess.capture(["/bin/cp", "-c", "-R", source.path + "/.", destination.path + "/"], timeout: 600, ignoresInterrupt: true)
+        let outcome = try Subprocess.capture(["/bin/cp", "-c", "-R", source.path + "/.", destination.path + "/"], timeout: 600, interruptedBy: nil)
         guard outcome.status == 0 else { throw Failure("copying \(source.lastPathComponent) failed: \(outcome.output.prefix(200))") }
     }
 
@@ -190,7 +190,7 @@ final class SimulatorRestore: @unchecked Sendable {
                     try fm.removeItem(at: item)
                 }
                 for item in try fm.contentsOfDirectory(at: saved, includingPropertiesForKeys: nil) where item.lastPathComponent.hasPrefix("keychain-2") {
-                    _ = try Subprocess.capture(["/bin/cp", "-c", item.path, keychains.appendingPathComponent(item.lastPathComponent).path], timeout: 60, ignoresInterrupt: true)
+                    _ = try Subprocess.capture(["/bin/cp", "-c", item.path, keychains.appendingPathComponent(item.lastPathComponent).path], timeout: 60, interruptedBy: nil)
                 }
             }
             // The pasteboard's text is put back too (what the fingerprint compares), only when a test changed it:
@@ -207,7 +207,7 @@ final class SimulatorRestore: @unchecked Sendable {
                 let file = snapshot.appendingPathComponent("pasteboard.txt")
                 defer { try? FileManager.default.removeItem(at: file) }
                 try Data(text.utf8).write(to: file)
-                _ = try? Subprocess.capture(["/bin/sh", "-c", "/usr/bin/xcrun simctl pbcopy \"$0\" < \"$1\"", udid, file.path], timeout: 30, ignoresInterrupt: true)
+                _ = try? Subprocess.capture(["/bin/sh", "-c", "/usr/bin/xcrun simctl pbcopy \"$0\" < \"$1\"", udid, file.path], timeout: 30, interruptedBy: nil)
             }
             var now = try fingerprint(groups: Array(found.groups.keys))
             lock.lock()
@@ -270,7 +270,7 @@ final class SimulatorRestore: @unchecked Sendable {
         if FileManager.default.fileExists(atPath: keychain.path) {
             let rows = try? Subprocess.capture(["/usr/bin/sqlite3", "-readonly", keychain.path,
                                                 "select agrp,count(*),max(mdat) from genp group by agrp union all select 'inet',count(*),max(mdat) from inet union all select 'keys',count(*),max(mdat) from keys"],
-                                               timeout: 30, ignoresInterrupt: true)
+                                               timeout: 30, interruptedBy: nil)
             print["keychain"] = hash(rows?.output ?? "unreadable")
         }
         print["pasteboard"] = readPasteboard().value
@@ -278,7 +278,7 @@ final class SimulatorRestore: @unchecked Sendable {
         if FileManager.default.fileExists(atPath: tcc.path) {
             let rows = try? Subprocess.capture(["/usr/bin/sqlite3", "-readonly", tcc.path,
                                                 "select service||'='||auth_value from access where client='\(bundleIdentifier.replacingOccurrences(of: "'", with: "''"))' order by service"],
-                                               timeout: 30, ignoresInterrupt: true)
+                                               timeout: 30, interruptedBy: nil)
             print["privacy permissions"] = hash(rows?.output ?? "unreadable")
         }
         // Pending and delivered notifications of this app (the folder holds the system's own files too)
@@ -295,7 +295,7 @@ final class SimulatorRestore: @unchecked Sendable {
             // The first query that the database answers; the later ones are for a schema without what it needs
             var value = Self.unreadable
             for query in queries {
-                guard let rows = try? Subprocess.capture(["/usr/bin/sqlite3", "-readonly", file.path, query], timeout: 30, ignoresInterrupt: true),
+                guard let rows = try? Subprocess.capture(["/usr/bin/sqlite3", "-readonly", file.path, query], timeout: 30, interruptedBy: nil),
                       rows.status == 0 else { continue }
                 value = rows.output.trimmingCharacters(in: .whitespacesAndNewlines)
                 break
@@ -308,8 +308,8 @@ final class SimulatorRestore: @unchecked Sendable {
     /// The pasteboard now: its value in the fingerprint, its text (nil when `simctl pbpaste` did not answer), and
     /// whether `simctl pbinfo` answered too.
     private func readPasteboard() -> (value: String, text: String?, info: String?, complete: Bool) {
-        let read = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "pbpaste", udid], timeout: 30, ignoresInterrupt: true)
-        let listed = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "pbinfo", udid], timeout: 30, ignoresInterrupt: true)
+        let read = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "pbpaste", udid], timeout: 30, interruptedBy: nil)
+        let listed = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "pbinfo", udid], timeout: 30, interruptedBy: nil)
         let text = read?.status == 0 ? read?.output : nil
         let info = listed?.status == 0 ? listed?.output : nil
         let value = Self.pasteboardValue(info: info, text: text)
@@ -524,7 +524,7 @@ final class SimulatorRestore: @unchecked Sendable {
         lock.unlock()
         if let known { return known }
         var found: Set<String> = []
-        if let listed = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "listapps", udid], timeout: 60, ignoresInterrupt: true), listed.status == 0 {
+        if let listed = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "listapps", udid], timeout: 60, interruptedBy: nil), listed.status == 0 {
             found = Self.groupsOnlyOfSystemApps(listapps: listed.output)
         }
         lock.lock()

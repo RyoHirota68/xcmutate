@@ -158,26 +158,26 @@ public enum SimulatorCheck {
         return nil
     }
 
-    public static func platform(forDestination destination: String) -> TargetPlatform? {
+    public static func platform(forDestination destination: String, interruptedBy stop: RunStop?) -> TargetPlatform? {
         platform(forDestination: destination) {
-            (try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "list", "devices", "-j"], timeout: 60)).flatMap { $0.status == 0 ? Data($0.output.utf8) : nil }
+            (try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "list", "devices", "-j"], timeout: 60, interruptedBy: stop)).flatMap { $0.status == 0 ? Data($0.output.utf8) : nil }
         }
     }
 
     /// The simulator that the destination names, read from `xcrun simctl list devices -j`; nil if it is not one simulator.
-    public static func simulator(forDestination destination: String) -> Device? {
+    public static func simulator(forDestination destination: String, interruptedBy stop: RunStop?) -> Device? {
         let fields = fields(ofDestination: destination)
         guard fields["id"] != nil || fields["name"] != nil else { return nil }
-        guard let result = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "list", "devices", "-j"], timeout: 60), result.status == 0 else { return nil }
+        guard let result = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "list", "devices", "-j"], timeout: 60, interruptedBy: stop), result.status == 0 else { return nil }
         return device(forDestination: destination, simctlJSON: Data(result.output.utf8))
     }
 
     /// Reads the simulator list and returns the warning, if any. Any failure (no `simctl`, a timeout) means no warning.
     public static func warning(forDestination destination: String, source: String = "the command line",
-                               githubActions: Bool = DestinationAdvice.onGitHubActions) -> String? {
+                               githubActions: Bool = DestinationAdvice.onGitHubActions, interruptedBy stop: RunStop?) -> String? {
         let fields = fields(ofDestination: destination)
         guard fields["id"] != nil || fields["name"] != nil else { return nil }
-        guard let result = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "list", "devices", "-j"], timeout: 60), result.status == 0,
+        guard let result = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "list", "devices", "-j"], timeout: 60, interruptedBy: stop), result.status == 0,
               let device = device(forDestination: destination, simctlJSON: Data(result.output.utf8)) else { return nil }
         return warning(for: device, source: source, githubActions: githubActions)
     }
