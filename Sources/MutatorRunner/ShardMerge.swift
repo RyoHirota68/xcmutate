@@ -11,7 +11,8 @@ import Foundation
 /// their shard index, and each field is combined by what it describes.
 /// - The same in every shard, or the merge is refused: the tool version, the scope, the commit, the candidates, the
 ///   reason for each skipped file, and the tests that the mutants were run against (`testSelection.mode`,
-///   `onlyTesting` except with `--select-tests auto`, `skipTesting`, `recheckSurvivors`).
+///   `onlyTesting` except with `--select-tests auto`, `skipTesting`, `recheckSurvivors`; a shard of
+///   `--select-tests reach` that could not use its record of reach and ran the whole selection is accepted).
 /// - Joined: the results, the mutants not run, the files, the skipped files, the ignored mutants, the warnings, the
 ///   files of macro targets, the accepted mutants found Killed or stale, and the tests and suites chosen by `auto`
 ///   (each shard chose them for the files of its own mutants).
@@ -208,8 +209,10 @@ public enum ShardMerge {
 
     /// The tests that the shards ran their mutants against. A shard without mutants has none, and does not count. The
     /// selection must be the same in every shard, except the tests that `--select-tests auto` chose: each shard chose
-    /// them for the files of its own mutants, so they are joined (all tests, when a shard ran all of them), and a
-    /// mutant was run against those of its shard. The counts of mutants are added up.
+    /// them for the files of its own mutants, so they are joined and marked `chosenPerShard` (a mutant was run against
+    /// those of its shard; the reports say so instead of naming the joined list). The counts of mutants are added up.
+    /// (`onlyTesting` of `auto` holds `--only-testing` together with the tests it chose, so shards started with other
+    /// `--only-testing` values cannot be told apart there.)
     static func mergedTestSelection(_ shards: [Entry]) throws -> RunReport.TestSelection? {
         let present = shards.compactMap { s in s.report.testSelection.map { (name: s.name, selection: $0) } }
         guard let first = present.first else { return nil }
@@ -224,7 +227,7 @@ public enum ShardMerge {
             let (a, b) = (first.selection, other.selection)
             let recheckDiffers = a.recheckSurvivors != nil && b.recheckSurvivors != nil && a.recheckSurvivors != b.recheckSurvivors
             let testsDiffer = a.mode != "auto" && Set(a.onlyTesting) != Set(b.onlyTesting)
-            if a.mode != b.mode || testsDiffer || Set(a.skipTesting ?? []) != Set(b.skipTesting ?? []) || recheckDiffers {
+            if family(a.mode) != family(b.mode) || testsDiffer || Set(a.skipTesting ?? []) != Set(b.skipTesting ?? []) || recheckDiffers {
                 throw MergeError.different("\(first.name) ran its mutants against \(describe(a)), \(other.name) against \(describe(b))")
             }
         }
@@ -240,8 +243,12 @@ public enum ShardMerge {
         merged.survivedNarrowedOnly = total(\.survivedNarrowedOnly)
         merged.detectedNarrowedOnly = total(\.detectedNarrowedOnly)
         merged.detectedNarrowedOnlyShared = total(\.detectedNarrowedOnlyShared)
-        if merged.mode == "auto" {
-            merged.onlyTesting = all.contains { $0.onlyTesting.isEmpty } ? [] : Set(all.flatMap(\.onlyTesting)).sorted()
+        // A shard of `--select-tests reach` whose record of reach could not be used ran its mutants against the whole
+        // selection, and says `all` or `manual` (with the warning reachSelectionUnavailable)
+        if all.contains(where: { $0.mode == "reach" }) { merged.mode = "reach" }
+        if testsChosenPerShard(shards) {
+            merged.onlyTesting = Set(all.flatMap(\.onlyTesting)).sorted()
+            merged.chosenPerShard = true
         }
         merged.recheckSurvivors = all.compactMap(\.recheckSurvivors).first
         merged.fallback = all.contains { $0.fallback }
@@ -251,6 +258,12 @@ public enum ShardMerge {
         merged.impact = all.compactMap(\.impact).first
         merged.reachUnavailable = all.contains { $0.reachUnavailable == true } ? true : nil
         return merged
+    }
+
+    /// Modes of one command: `--select-tests reach` says `all` or `manual` (by `--only-testing` and `--skip-testing`,
+    /// compared apart) in a shard where the record of reach could not be used.
+    static func family(_ mode: String) -> String {
+        ["reach", "all", "manual"].contains(mode) ? "whole selection" : mode
     }
 
     /// Whether `--select-tests auto` chose other tests in different shards (each for the files of its own mutants):

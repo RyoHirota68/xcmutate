@@ -156,6 +156,7 @@ public enum DetectionComparison {
 
     static func describe(_ selection: RunReport.TestSelection) -> String {
         var parts = [selection.mode]
+        if selection.chosenPerShard == true { parts.append("chosen per shard") }
         if !selection.onlyTesting.isEmpty { parts.append("only " + selection.onlyTesting.sorted().joined(separator: ", ")) }
         if let skip = selection.skipTesting, !skip.isEmpty { parts.append("skip " + skip.sorted().joined(separator: ", ")) }
         return parts.joined(separator: ", ")

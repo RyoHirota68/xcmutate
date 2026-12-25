@@ -249,6 +249,12 @@ struct ShardTests {
                                                         matches: [TestSelector.Match(sourceFile: "App/Cart.swift", testFile: "AppTests/CartTests.swift", typeName: "CartTests")])
         auto[1].testSelection = RunReport.TestSelection(mode: "auto", fallback: false, onlyTesting: ["AppTests/PriceTests"],
                                                         matches: [TestSelector.Match(sourceFile: "App/Price.swift", testFile: "AppTests/PriceTests.swift", typeName: "PriceTests")])
+        // The reports say that each mutant was run against the tests of its shard, not that the joined tests (or all
+        // tests) ran for it
+        let perShard = try ShardMerge.merge(Self.named(auto))
+        #expect(perShard.testSelection?.chosenPerShard == true)
+        #expect(ReportText.restricted(perShard))
+        #expect(ReproductionText.selection(perShard.testSelection) == "the tests that --select-tests auto chose in this mutant's shard")
         auto[1].baseline?.testCount = 30
         auto[1].baseline?.passedTests = 30
         for order in [auto, auto.reversed()] {
@@ -273,9 +279,23 @@ struct ShardTests {
         auto[1].testSelection?.fallback = true
         for order in [auto, auto.reversed()] {
             let m = try ShardMerge.merge(Self.named(order))
-            #expect(m.testSelection?.onlyTesting == [])
+            #expect(m.testSelection?.chosenPerShard == true)
             #expect(m.testSelection?.fallback == true)
+            #expect(ReportText.restricted(m))
         }
+        // A shard of --select-tests reach that could not use its record of reach ran the whole selection: accepted
+        var reach = shards
+        for i in reach.indices { reach[i].testSelection?.onlyTesting = [] }
+        reach[0].testSelection?.mode = "reach"
+        reach[0].testSelection?.narrowedMutants = 3
+        reach[1].testSelection?.mode = "all"
+        for order in [reach, reach.reversed()] {
+            let m = try ShardMerge.merge(Self.named(order))
+            #expect(m.testSelection?.mode == "reach")
+            #expect(m.testSelection?.narrowedMutants == 3)
+        }
+        reach[1].testSelection?.mode = "impact"
+        #expect(throws: ShardMerge.MergeError.self) { try ShardMerge.merge(Self.named(reach)) }
         auto[1].testSelection?.skipTesting = ["AppTests/SlowTests"]
         #expect(throws: ShardMerge.MergeError.self) { try ShardMerge.merge(Self.named(auto)) }
     }
