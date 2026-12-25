@@ -625,7 +625,7 @@ extension CommandLineTests {
             let created = try String(contentsOf: file, encoding: .utf8)
             #expect(created.hasPrefix("# AGENTS.md\n\n" + AgentInstall.beginMarker + "\n## Mutation testing"))
             #expect(created.hasSuffix(AgentInstall.endMarker + "\n"))
-            #expect(created.contains("run `xcmutate agent-guide`"))
+            #expect(created.contains("`xcmutate agent-guide --task <task>`"))
             #expect(try install() == .upToDate(file.path))
 
             // A file of the user: the section goes to the end, the rest stays
@@ -814,6 +814,212 @@ extension CommandLineTests {
             let missing = try run(["list", "--since", "HEAD", "--package", "Nowhere"], in: directory)
             #expect(missing.status == 64)
             #expect(missing.output.contains("--package Nowhere does not exist"))
+        }
+    }
+}
+
+// MARK: agent-guide --task
+
+extension CommandLineTests {
+    /// The lines of `text` from the line `heading` up to the next heading of any level (outside code blocks).
+    private static func section(_ heading: String, in text: String) -> String? {
+        var lines: [Substring] = [], inside = false, fenced = false
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("```") { fenced.toggle() }
+            let headingLevel = fenced || line.hasPrefix("```") ? 0 : line.prefix { $0 == "#" }.count
+            if inside, headingLevel > 0, line.dropFirst(headingLevel).hasPrefix(" ") { break }
+            if line == heading { inside = true }
+            if inside { lines.append(line) }
+        }
+        return inside ? lines.joined(separator: "\n").trimmingCharacters(in: .newlines) : nil
+    }
+
+    /// Every task shares the safeguards of the guide; the sections it takes from the guide start with the guide's
+    /// text, so a task never holds an older copy of a step.
+    @Test func everyTaskKeepsTheSafeguardsAndTheGuidesText() throws {
+        #expect(AgentTasks.all.map(\.name) == ["review", "repair", "explain", "resume", "setup", "ci"])
+        for task in AgentTasks.all {
+            let text = task.text
+            #expect(text.hasPrefix("# xcmutate: "), "\(task.name)")
+            #expect(text.hasSuffix("\n") && !text.hasSuffix("\n\n"), "\(task.name)")
+            #expect(text.range(of: #"(?m)^<!-- (part|task|use|guide): "#, options: .regularExpression) == nil, "\(task.name): an instruction for the script was left in the text")
+            for safeguard in ["Do not change production code", "Do not run `xcmutate accept` on your own",
+                              "Do not start a run that you expect to take more than 15 minutes without asking first",
+                              "Do not create, erase or delete simulators", "`--confirm-kills none`",
+                              "Do not commit, push or open a pull request unless the user asked for it",
+                              "keep its numbers"] {
+                #expect(text.contains(safeguard), "\(task.name) lacks: \(safeguard)")
+            }
+            for heading in text.split(separator: "\n").map(String.init) where heading.range(of: #"^#{2,3} "#, options: .regularExpression) != nil {
+                guard let inGuide = Self.section(heading, in: AgentGuide.text) else { continue }
+                let inTask = try #require(Self.section(heading, in: text))
+                #expect(inTask.hasPrefix(inGuide), "\(task.name): \(heading) differs from the guide's; run scripts/generate-agent-guide.py")
+            }
+        }
+        // repair is the guide's procedure, all of it
+        let repair = try #require(AgentTaskIndex.task(named: "repair")).text
+        for heading in AgentGuide.text.split(separator: "\n").filter({ $0.hasPrefix("## ") }) {
+            #expect(repair.contains("\n" + heading + "\n"), "repair lacks \(heading)")
+        }
+        #expect(AgentTaskIndex.task(named: "Review") == nil && AgentTaskIndex.task(named: "") == nil)
+    }
+
+    /// The tasks that end in a report stop before any edit: no step that writes tests, accepts a mutant or writes the
+    /// config file. The repair task checks each gap again, keeps the stop for a disagreement with the specification
+    /// and for unknown keys.
+    @Test func reviewAndExplanationEndBeforeAnyEditAndRepairChecksAgain() throws {
+        let editing = ["## 5. Close the gaps", "## 6. Check each gap again", "## 7. Mutants that no test can detect",
+                       "### A config file for the repository", "xcmutate init --yes", "xcmutate accept '<key>'", "Write new tests"]
+        for name in ["review", "explain", "resume", "ci"] {
+            let text = try #require(AgentTaskIndex.task(named: name)).text
+            for step in editing { #expect(!text.contains(step), "\(name) holds an editing step: \(step)") }
+        }
+        let review = try #require(AgentTaskIndex.task(named: "review")).text
+        #expect(review.contains("This task changes no file of the repository"))
+        #expect(review.contains("## D. Report, then stop"))
+        #expect(try #require(review.components(separatedBy: "\n## ").last).hasPrefix("D. Report, then stop"), "the report is the last step of review")
+        #expect(review.contains("Do not write the tests"))
+        // The evidence of CI: applicable, stale or incomplete; and a diff of tests only
+        for phrase in ["`commit.sha` of `mutation.json` is the head commit", "is stale", "`commit.dirty` is false",
+                       "`complete` of `agent.json` is true", "The change has only tests", "test-only-pull-requests: compare",
+                       "xcmutate list --since <base>", "--max-mutants 50 --time-limit 20m"] {
+            #expect(review.contains(phrase), "review lacks: \(phrase)")
+        }
+        let explain = try #require(AgentTaskIndex.task(named: "explain")).text
+        #expect(explain.contains("Do not run the tests for it") && explain.contains("This task changes no file of the repository"))
+        #expect(!explain.contains("xcmutate run "), "explain runs no mutants")
+        for phrase in ["`commit.sha` and `commit.dirty`", "`interrupted` and `pendingCount`", "xcmutate show '<key>'"] {
+            #expect(explain.contains(phrase), "explain lacks: \(phrase)")
+        }
+        let resume = try #require(AgentTaskIndex.task(named: "resume")).text
+        for phrase in ["with `--resume` added", "only `sampled`, has nothing to continue",
+                       "Do not start a new full run in its place without asking"] {
+            #expect(resume.contains(phrase), "resume lacks: \(phrase)")
+        }
+        let repair = try #require(AgentTaskIndex.task(named: "repair")).text
+        for phrase in ["--only '<key>'", "--retry-unresolved \"$OUT/report.json\"", "decide which is right: the code as it is, or the mutant",
+                       "the run warns `unknownKey`", "leave out `--profile pr` when its profile holds one of them"] {
+            #expect(repair.contains(phrase), "repair lacks: \(phrase)")
+        }
+        let setup = try #require(AgentTaskIndex.task(named: "setup")).text
+        #expect(setup.contains("### A config file for the repository") && setup.contains("Run it only when the user agrees"))
+        #expect(!setup.contains("## 5. Close the gaps"))
+    }
+
+    /// The fields that the review, explain and resume tasks decide by are the ones the reports carry, for a report
+    /// that applies, one of another commit, one that is incomplete (a sample) and one of an interrupted run.
+    @Test func theTasksDecideByFieldsThatTheReportsCarry() throws {
+        func reports(_ change: (inout RunReport) -> Void) throws -> (full: [String: Any], agent: [String: Any]) {
+            var report = ConfigJournalAndReportTests.report([(.survived, "App/Cart.swift"), (.killed, "App/Cart.swift")])
+            report.scope = "diff"
+            report.commit = RunReport.Commit(sha: "1111111111111111111111111111111111111111", dirty: false)
+            change(&report)
+            let full = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: report))) as? [String: Any])
+            let agent = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(AgentReport(report: report))) as? [String: Any])
+            return (full, agent)
+        }
+        let applicable = try reports { _ in }
+        let commit = try #require(applicable.full["commit"] as? [String: Any])
+        #expect(commit["sha"] as? String == "1111111111111111111111111111111111111111" && commit["dirty"] as? Bool == false)
+        #expect(applicable.agent["scope"] as? String == "diff" && applicable.agent["complete"] as? Bool == true)
+        let stale = try reports { $0.commit = RunReport.Commit(sha: "2222222222222222222222222222222222222222", dirty: true) }
+        #expect((stale.full["commit"] as? [String: Any])?["sha"] as? String != commit["sha"] as? String)
+        #expect((stale.full["commit"] as? [String: Any])?["dirty"] as? Bool == true)
+        let sampled = try reports { $0.sampling = RunReport.Sampling(limit: 2, candidates: 9, omittedKeys: ["k1", "k2"]) }
+        #expect(sampled.agent["complete"] as? Bool == false)
+        #expect(sampled.agent["incompleteReasons"] as? [String] == ["sampled"])
+        #expect(sampled.agent["interrupted"] as? Bool == false)
+        let interrupted = try reports { $0.interrupted = true; $0.pendingKeys = ["k3", "k4", "k5"] }
+        #expect(interrupted.agent["interrupted"] as? Bool == true && interrupted.agent["pendingCount"] as? Int == 3)
+        #expect(interrupted.agent["incompleteReasons"] as? [String] == ["interrupted"])
+        let cut = try reports { $0.interrupted = true; $0.timeLimitReached = true; $0.pendingKeys = ["k3"] }
+        #expect(cut.agent["incompleteReasons"] as? [String] == ["timeLimit"])
+        // Each field is named by the tasks that decide by it
+        let review = try #require(AgentTaskIndex.task(named: "review")).text
+        let explain = try #require(AgentTaskIndex.task(named: "explain")).text
+        let resume = try #require(AgentTaskIndex.task(named: "resume")).text
+        for field in ["`commit.sha`", "`commit.dirty`", "`scope`", "`complete`", "`incompleteReasons`"] { #expect(review.contains(field), "review: \(field)") }
+        for field in ["`commit.sha`", "`complete`", "`incompleteReasons`", "`interrupted`", "`pendingCount`"] { #expect(explain.contains(field), "explain: \(field)") }
+        for field in ["`interrupted`", "`incompleteReasons`", "`timeLimit`", "`pendingCount`", "`sampled`"] { #expect(resume.contains(field), "resume: \(field)") }
+    }
+
+    /// A change of tests only has no mutant: `list --since` says 0, which the review task explains instead of
+    /// reporting the tests as sufficient.
+    @Test(.enabled(if: available)) func aChangeOfTestsOnlyCountsNoMutants() throws {
+        try withRepository { directory in
+            let test = directory.appendingPathComponent("Tests/AppTests/ATests.swift")
+            try FileManager.default.createDirectory(at: test.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "import XCTest\nfinal class ATests: XCTestCase {\n    func testKeep() { XCTAssertTrue(keep(0) == true) }\n}\n".write(to: test, atomically: true, encoding: .utf8)
+            let result = try run(["list", "--since", "HEAD"], in: directory)
+            #expect(result.status == 0, "\(result.output)")
+            #expect(result.output.hasPrefix("0 mutants") || result.output.contains("\n0 mutants"), "\(result.output)")
+        }
+        let review = try #require(AgentTaskIndex.task(named: "review")).text
+        #expect(review.contains("When it says 0 mutants, find out why before you report"))
+    }
+
+    /// The requests of the skill's index, in English and Japanese, lead to the task whose procedure fits them; the
+    /// skill and the section of AGENTS.md name every task and no other. (Which task an agent chooses for a prompt
+    /// needs a model; this checks the text it chooses by.)
+    @Test func theIndexRoutesRepresentativeRequests() throws {
+        let rows = AgentSkill.text.split(separator: "\n").filter { $0.hasPrefix("| ") && $0.hasSuffix("` |") }
+        func task(for request: String) -> String? {
+            rows.first { $0.contains(request) }.flatMap { $0.split(separator: "`").dropLast().last.map(String.init) }
+        }
+        let requests = ["are this PR's tests sufficient?": "review", "このPRのテスト十分？": "review",
+                        "テストの抜けを直して": "repair", "Add tests for the gaps": "repair",
+                        "この結果どういう意味？": "explain", "Continue a run": "resume", "Set up xcmutate": "setup", "Run xcmutate in CI": "ci"]
+        for (request, expected) in requests {
+            #expect(task(for: request) == expected, "\(request)")
+        }
+        let names = Set(AgentTasks.all.map(\.name))
+        #expect(Set(rows.compactMap { $0.split(separator: "`").dropLast().last.map(String.init) }) == names)
+        for prompt in ["このPRのテスト十分？", "テストの抜けを直して", "この結果どういう意味？"] {
+            #expect(AgentSkill.text.split(separator: "\n").first { $0.hasPrefix("description: ") }?.contains(prompt) == true, "the skill's description lacks \(prompt)")
+        }
+        for name in names {
+            #expect(AgentInstall.agentsSection.contains("- `\(name)`: "), "the AGENTS.md section lacks \(name)")
+        }
+        #expect(AgentSkill.text.contains("xcmutate agent-guide --task <task>") && AgentInstall.agentsSection.contains("`xcmutate agent-guide --task <task>`"))
+        // A tool older than the skill: the fallback keeps a review free of edits
+        #expect(AgentSkill.text.contains("If the tool does not know `--task`"))
+    }
+
+    /// Through the command line: each task byte for byte, an unknown task and --task with --install refused (64),
+    /// nothing written.
+    @Test(.enabled(if: available)) func taskThroughTheCommandLine() throws {
+        let executable = try #require(Self.executable)
+        try withTemporaryDirectory { directory in
+            // Standard error goes to a file: with two pipes read one after the other, a child that fills the second
+            // one while the first is read never ends (a pipe's buffer is small on a loaded machine)
+            let errors = Scratch.unique("agent-task-errors")
+            defer { try? FileManager.default.removeItem(at: errors) }
+            func tool(_ arguments: [String]) throws -> (status: Int32, out: Data, err: String) {
+                FileManager.default.createFile(atPath: errors.path, contents: nil)
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: executable)
+                process.arguments = arguments
+                process.currentDirectoryURL = directory
+                let out = Pipe(), err = try FileHandle(forWritingTo: errors)
+                defer { try? err.close() }
+                process.standardOutput = out
+                process.standardError = err
+                try process.run()
+                let printed = out.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                return (process.terminationStatus, printed, try String(contentsOf: errors, encoding: .utf8))
+            }
+            for task in AgentTasks.all {
+                let result = try tool(["agent-guide", "--task", task.name])
+                #expect(result.status == 0 && result.out == Data(task.text.utf8) && result.err.isEmpty, "\(task.name)")
+            }
+            let unknown = try tool(["agent-guide", "--task", "fix"])
+            #expect(unknown.status == 64 && unknown.out.isEmpty)
+            #expect(unknown.err.contains("no such task") && unknown.err.contains("review "))
+            #expect(try tool(["agent-guide", "--task", "review", "--install"]).status == 64)
+            #expect(try tool(["agent-guide", "--task", "review", "--install-for", "claude"]).status == 64)
+            #expect(try tool(["agent-guide", "--help"]).out.count > 0)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
         }
     }
 }

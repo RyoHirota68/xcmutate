@@ -117,7 +117,7 @@ check() {   # check <worktree>: 0 to let the agent stop, 2 to block, with the re
   places="$(mktemp "${TMPDIR:-/tmp}/xcmutate-stop-check.XXXXXX")"
   XCMUTATE_SECRET_PLACES="$places" \
     run "private names, paths and secrets (scripts/git-hooks/pre-push --worktree)" scripts/git-hooks/pre-push --worktree
-  touches '^(docs/agent-guide\.md|\.claude/skills/mutation-test-loop/|Sources/MutatorRunner/Agent(Guide|Skill)Text\.swift|scripts/generate-agent-guide\.py)' &&
+  touches '^(docs/agent-(guide|tasks)\.md|\.claude/skills/mutation-test-loop/|Sources/MutatorRunner/Agent(Guide|Skill|Task)Text\.swift|scripts/generate-agent-guide\.py)' &&
     trusted scripts/generate-agent-guide.py &&
     run "generated texts are out of date: run scripts/generate-agent-guide.py" /usr/bin/python3 -I scripts/generate-agent-guide.py --check
   touches '^(CONTRIBUTING\.md|scripts/checks-for-change\.py)$' && trusted scripts/checks-for-change.py &&

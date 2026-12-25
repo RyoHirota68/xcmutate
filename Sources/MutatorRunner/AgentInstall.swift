@@ -39,9 +39,20 @@ public enum AgentInstall {
     public static let agentsSection = """
     ## Mutation testing (xcmutate)
 
-    When you are asked to check or strengthen tests with mutation testing (to find gaps in the tests, to kill \
-    surviving mutants), run `xcmutate agent-guide`, read all of its output and follow it. The guide is the one of the \
+    When you are asked about tests with mutation testing, choose the task from the request, run \
+    `xcmutate agent-guide --task <task>`, read all of its output and follow it. The procedures are those of the \
     installed version of the tool.
+
+    - `review`: whether the tests of a change or a pull request are sufficient. It ends with a report and edits no file.
+    - `repair`: add tests for the gaps (kill surviving mutants), and check each gap again.
+    - `explain`: what a report, a gap, a warning or a score means, without running tests.
+    - `resume`: continue a run that a time limit or an interruption cut short.
+    - `setup`: set up xcmutate for the project, or make its runs faster.
+    - `ci`: run xcmutate in CI.
+
+    When a request could be `review` or `repair`, take `review`, and start `repair` only when the user asks for tests \
+    to be written. If the tool does not know `--task`, run `xcmutate agent-guide` instead; for a review, follow its \
+    steps 1 to 4 only and edit no file.
 
     These rules hold even before you have read the guide:
 

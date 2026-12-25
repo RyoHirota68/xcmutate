@@ -812,6 +812,23 @@ xcmutate agent-guide
 Prints the procedure that a coding agent follows to find and close gaps: how to work out the scheme and the destination, how to estimate and bound the first run, how to read the report for agents, and what to ask the user before doing. Without options it reads nothing from the project. The text is the one in [agent-guide.md](agent-guide.md), for the installed version. [agent-integration.md](agent-integration.md) says how to hand it to an agent.
 
 ```bash
+xcmutate agent-guide --task review
+```
+
+Prints the procedure of one task instead of the whole guide. Each is made from the rules that every task shares and the sections of the guide that the task needs ([agent-tasks.md](agent-tasks.md) is the original):
+
+| Task | For a request to |
+|------|------------------|
+| `review` | Say whether the tests of a change or a pull request are sufficient. It looks for a result of CI for the same commit first, counts and runs the change bounded otherwise, and ends with a report; it edits no file |
+| `repair` | Close the gaps by writing tests and check each gap again: the procedure of the whole guide |
+| `explain` | Explain an existing report, a gap, a warning or a score, without running tests |
+| `resume` | Continue a run that a time limit or an interruption cut short, with `--resume` |
+| `setup` | Set up the runs (`init`) or make them faster, with advice before any change of the config file |
+| `ci` | Propose a CI configuration that runs the tool |
+
+An unknown task is refused (exit code 64), with the list. `--task` does not go with `--install` or `--install-for`.
+
+```bash
 xcmutate agent-guide --install
 ```
 

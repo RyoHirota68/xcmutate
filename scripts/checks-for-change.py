@@ -337,6 +337,7 @@ DEFAULT_ORDER_PATHS = VERDICTS + ["Fixtures/Regression/*", "scripts/verify-regre
 
 # Files of the rule above that cannot change a verdict: text generated from the documents, the version
 NOT_A_VERDICT = ["Sources/MutatorRunner/AgentGuideText.swift", "Sources/MutatorRunner/AgentSkillText.swift",
+                 "Sources/MutatorRunner/AgentTaskText.swift",
                  "Sources/MutatorRunner/ToolInfo.swift"]
 
 # Rows of the table whose rule is the general one: a file only they match gets a note

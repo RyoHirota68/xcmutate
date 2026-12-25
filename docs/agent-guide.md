@@ -4,6 +4,8 @@ You are asked to find and close the gaps in the tests of a Swift / Xcode project
 
 xcmutate makes mutants: copies of the code with one small change each. It runs the tests against each mutant. A mutant that no test detects is a gap. Close gaps by writing tests, one function at a time, and report what is left.
 
+This guide is for the request to add tests. For other requests, print the procedure of the task instead: `xcmutate agent-guide --task review` when you are asked whether a change's tests are sufficient (it ends with a report and edits no file), `--task explain` to explain an existing report without running tests, `--task resume` to continue an interrupted run, `--task setup` to set up or speed up the runs, and `--task ci` for a CI configuration. `xcmutate agent-guide --task repair` prints this procedure.
+
 ## Rules
 
 Keep these throughout. When a rule and a step seem to conflict, the rule wins.
@@ -34,6 +36,8 @@ Look for instructions first (`CLAUDE.md`, `AGENTS.md`, the README, a CI workflow
 7. Whether the project needs a step before it builds (for example `xcodegen generate`). If so, pass it as `--prepare '<command>'`. Files that git ignores are not in the tool's work copy; create them in `--prepare` too.
 
 If you cannot decide one of these, ask the user. Do not guess a simulator or a scheme.
+
+### A config file for the repository
 
 If the repository has no config file (`xcmutate.yml`, or `xcmutate.config.json` of an earlier version) with a `run` object or `profiles` yet, and the user agrees to a few minutes of trial runs, run `xcmutate init --yes` once before the first run (with `--destination 'platform=iOS Simulator,name=<device name>'` for an app on a simulator, `--scheme` if there are several, and `--runner swiftpm` for a package that you run with SwiftPM). `init` writes the runner and the faster modes it found into a file that the repository shares: when SwiftPM comes from anything other than the project's instructions (Linux, the user or your session saying that `xcodebuild` cannot test it, or an error of `xcodebuild` as in step 1, item 2), ask the user before you run `init`, or leave it out and pass `--runner swiftpm` in each command. `init` builds, tries a sample of mutants in the default and the faster modes, and writes the options it found to be safe and fastest, with the reasons as comments. Then use `--profile pr` in the commands below, and leave out the options that the profile holds. It never writes a gate or an option that makes verdicts weaker. If the file already has run options, or is `xcmutate.config.json` (which `--force` would replace with `xcmutate.yml`), `init` writes nothing and shows what it would write; do not pass `--force` without asking. When `init` stops, its message starts with the phase (`[build]`, `[trial 1 (one process per mutant): baseline]`); read the log it names, and for a file missing in the copy run it again with the `--prepare` command that creates the file.
 
@@ -82,6 +86,8 @@ xcmutate run --since <base> \
 - `agent.json` is the report you read: the gaps, and the result of every mutant by key (`results[]`). `report.json` is the full report; `accept` reads it in step 7. Progress goes to standard error.
 - The tool works on a copy of the repository and does not modify the working tree.
 - `progress.jsonl` says how far the run is, one JSON object per line. If you expect the run to take more than a few minutes and can run it in the background, do so, and read the last lines of the file every few minutes. Tell the user the phase (`phaseStart`: build, baseline, mutants, final baseline), how many mutants have a result (`index` and `total` of the last `mutant` line) and the time left (`remainingSeconds`). A `heartbeat` line comes when nothing else has happened for a minute; its `hint` says how far a long build or baseline is. The run is over when a `runEnd` line with `exitCode` is there; then read `agent.json`.
+
+### Making a long run shorter
 
 To make a long run shorter, in this order:
 
@@ -193,6 +199,8 @@ xcmutate run <--package … | --workspace … | --project …> --scheme <scheme>
 `--since` is not needed here: the keys select the mutants. With `--runner swiftpm`, the first line is `xcmutate run --package . --runner swiftpm \`, as in step 3.
 
 The result of each key is in `results[]` of `recheck.json` (`key`, `status`). A gap is closed when its status is `Killed`, `Crash` or `Timeout`; its key is then gone from `scopes[].gaps[]` as well. Do not match mutants by the `#<number>` of the progress lines: the numbers change from run to run.
+
+After you changed tests for many gaps of one run, you can check all of them at once from its full report instead of naming the keys: add `--retry-unresolved "$OUT/report.json" --json-output "$OUT/recheck-report.json"` to the command above in place of the `--only` options. It runs the Survived and NotReached mutants of that report again, and `retry.entries[]` of `recheck-report.json` says what became of each (`detected`, `stillUndetected`, `noCurrentMatch`, `inconclusive`). It refuses file arguments, `--since`, `--only`, `--max-mutants` and `--shard`, also from a profile (exit code 64): leave out `--profile pr` when its profile holds one of them. A gap without a current match is not closed. When the earlier run did not examine all of its selection (a sample of `--max-mutants`, a time limit), the recheck ends with exit code 7 and `retryEarlierIncomplete` in `incompleteReasons`: the gaps it lists were rechecked, and the mutants that run never examined are still unknown.
 
 If a gap is still there, the test does not tell the two versions apart. Change the input or the assertion instead of adding similar tests.
 

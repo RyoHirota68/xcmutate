@@ -66,7 +66,18 @@ Found AGENTS.md: wrote the xcmutate section into AGENTS.md
 For Claude Code, also run: xcmutate agent-guide --install-for claude
 ```
 
-Neither file holds the procedure. Both tell the agent to run `xcmutate agent-guide` and follow it, so the procedure stays that of the installed version. The section in `AGENTS.md` also states the three rules of the prompt above. Claude Code picks the skill up by itself for requests such as "strengthen the tests of this branch". Commit the files to share them with your team. The idea of the loop comes from the skill of the same name in [mizchi/mutator](https://github.com/mizchi/mutator).
+Neither file holds the procedure. Both tell the agent to choose a task from the request and run `xcmutate agent-guide --task <task>`, so the procedure stays that of the installed version:
+
+| The request | Task | Ends with |
+|---|---|---|
+| "Are this PR's tests sufficient?" | `review` | A report of the gaps and the tests that would close them; no file is edited |
+| "Add tests for the gaps", "kill the surviving mutants" | `repair` | Tests written and each gap checked again (the procedure of section 1) |
+| "What does this result mean?" | `explain` | An explanation from the existing reports; no test is run |
+| "Continue the interrupted run" | `resume` | The rest of the run, with `--resume` |
+| "Set up xcmutate", "make the runs faster" | `setup` | Advice, and changes only with your agreement |
+| "Run xcmutate in CI" | `ci` | A proposed configuration |
+
+When a request could be a review or a repair, the agent takes the review and asks before writing tests. A tool older than the skill has no `--task`; the skill then falls back to `xcmutate agent-guide` and, for a review, its steps 1 to 4 only. The tasks are composed from [agent-tasks.md](agent-tasks.md) and the sections of the guide; `xcmutate agent-guide` without `--task` prints the guide unchanged. The section in `AGENTS.md` also states the three rules of the prompt above. Claude Code picks the skill up by itself for requests such as "strengthen the tests of this branch" or "are this PR's tests sufficient?". Commit the files to share them with your team. The idea of the loop comes from the skill of the same name in [mizchi/mutator](https://github.com/mizchi/mutator).
 
 Running the command again is safe. In `AGENTS.md` the section stands between two marker comments; only what lies between them is replaced, and the rest of the file is not touched. A file that is up to date is not written. A skill file that differs from what the tool writes, for example one you edited, is left alone: the command says so and exits with code 2. `--force` replaces it.
 

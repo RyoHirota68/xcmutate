@@ -11,8 +11,9 @@ import Testing
         "scripts/agent-stop-check.sh", "scripts/changed-gates.py", "scripts/git-hooks/pre-push",
         "scripts/git-hooks/pre-push.allow", "scripts/generate-agent-guide.py", "scripts/checks-for-change.py",
         "scripts/collect-changelog.py", "CONTRIBUTING.md", "CHANGELOG.md", "changelog.d/README.md",
-        "docs/agent-guide.md", ".claude/skills/mutation-test-loop/SKILL.md",
+        "docs/agent-guide.md", "docs/agent-tasks.md", ".claude/skills/mutation-test-loop/SKILL.md",
         "Sources/MutatorRunner/AgentGuideText.swift", "Sources/MutatorRunner/AgentSkillText.swift",
+        "Sources/MutatorRunner/AgentTaskText.swift",
     ]
 
     /// The hook of this checkout, as the session's project runs it; the worktrees it checks are the scratch ones.
