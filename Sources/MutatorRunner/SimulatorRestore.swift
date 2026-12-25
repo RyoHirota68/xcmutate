@@ -209,13 +209,39 @@ final class SimulatorRestore: @unchecked Sendable {
                 try Data(text.utf8).write(to: file)
                 _ = try? Subprocess.capture(["/bin/sh", "-c", "/usr/bin/xcrun simctl pbcopy \"$0\" < \"$1\"", udid, file.path], timeout: 30, ignoresInterrupt: true)
             }
-            let now = try fingerprint(groups: Array(found.groups.keys))
+            var now = try fingerprint(groups: Array(found.groups.keys))
             lock.lock()
             let expected = reference
             lock.unlock()
+            // A reading that differs is read again before it counts (`settled`, `settles`): one that simctl did not
+            // answer under load says nothing about what a test left. What a test wrote stays until something replaces
+            // it, so it still differs in every reading.
+            // A value that stayed through the waits once is not waited for again: a test that writes the same item
+            // after every run would otherwise cost the waits at every fallback.
+            // A readable value that differed in the reading before the copy was put back (`current`) may be what a
+            // test wrote: then an item from the Mac in the fingerprint may be that value coming back (`settles`)
+            let seenBefore = current.complete && !Self.pasteboardUnchanged(expected: before, now: current.value, snapshotText: text) ? current.value : nil
+            var pasteboardStands: Bool?
+            if let first = now["pasteboard"],
+               !Self.pasteboardUnchanged(expected: expected["pasteboard"], now: first, snapshotText: text)
+                || (seenBefore != nil && first == Self.pasteboardFromTheMac) {
+                if lastedThroughWaits(first) {
+                    pasteboardStands = false
+                } else {
+                    let settled = Self.settledPasteboard(first: seenBefore ?? first, fresh: readPasteboard(), value: \.value, again: readPasteboard,
+                                                         expected: expected["pasteboard"], snapshotText: text)
+                    now["pasteboard"] = settled.reading.value
+                    pasteboardStands = settled.stands
+                    if !settled.stands {
+                        noteDifferingPasteboard(Self.describePasteboard(info: settled.reading.info, text: settled.reading.text), lasting: settled.reading.value)
+                    }
+                }
+            }
             // A value that could not be read says nothing about the state, so it never counts as unchanged
             let differing = Set(expected.keys).union(now.keys).sorted().filter { key in
-                if key == "pasteboard" { return !Self.pasteboardUnchanged(expected: expected[key], now: now[key], snapshotText: text) }
+                if key == "pasteboard" {
+                    return !(pasteboardStands ?? Self.pasteboardUnchanged(expected: expected[key], now: now[key], snapshotText: text))
+                }
                 return expected[key] != now[key] || now[key] == Self.unreadable
             }
             return differing.isEmpty ? nil : "what the copy does not cover differs from the snapshot: \(differing.joined(separator: ", "))"
@@ -281,14 +307,132 @@ final class SimulatorRestore: @unchecked Sendable {
 
     /// The pasteboard now: its value in the fingerprint, its text (nil when `simctl pbpaste` did not answer), and
     /// whether `simctl pbinfo` answered too.
-    private func readPasteboard() -> (value: String, text: String?, complete: Bool) {
+    private func readPasteboard() -> (value: String, text: String?, info: String?, complete: Bool) {
         let read = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "pbpaste", udid], timeout: 30, ignoresInterrupt: true)
         let listed = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "pbinfo", udid], timeout: 30, ignoresInterrupt: true)
         let text = read?.status == 0 ? read?.output : nil
         let info = listed?.status == 0 ? listed?.output : nil
         let value = Self.pasteboardValue(info: info, text: text)
-        return (value, text, info != nil && (text != nil || value == Self.pasteboardFromTheMac))
+        return (value, text, info, info != nil && (text != nil || value == Self.pasteboardFromTheMac))
     }
+
+    /// What was on the pasteboard when it differed from the snapshot, each description once, at most
+    /// `maxPasteboardNotes`: the warning `restoreFellBack` adds them after its reasons, which stay the same for every
+    /// pasteboard so that it counts them together.
+    var differingPasteboards: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return pasteboardNotes
+    }
+    private var pasteboardNotes: [String] = []
+    static let maxPasteboardNotes = 3
+
+    /// The pasteboards that differed, for the end of the warning: empty when none did.
+    static func pasteboardNote(_ descriptions: [String]) -> String {
+        descriptions.isEmpty ? "" : ". The pasteboard when it still differed after it was read again: \(descriptions.joined(separator: "; "))"
+    }
+
+    /// The pasteboard's values that still differed after the waits (`settled`), apart from an unreadable one (which
+    /// says nothing about the state, and may read differently next time).
+    private var lasting: Set<String> = []
+
+    private func lastedThroughWaits(_ value: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return lasting.contains(value)
+    }
+
+    /// - Parameter value: the value of the last reading, which still differed after the waits.
+    private func noteDifferingPasteboard(_ description: String, lasting value: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if pasteboardNotes.count < Self.maxPasteboardNotes, !pasteboardNotes.contains(description) { pasteboardNotes.append(description) }
+        if value != Self.hashOfText(Self.unreadable) { lasting.insert(value) }
+    }
+
+    /// What was on the pasteboard, for the reason of a fallback, without its text (which can be anything copied on
+    /// the Mac): the number of items, their types, how many came from the Mac, and whether simctl answered.
+    static func describePasteboard(info: String?, text: String?) -> String {
+        guard let info else { return "simctl pbinfo did not answer" }
+        var types: [String: Set<String>] = [:]
+        for line in info.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: ":", maxSplits: 2).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count >= 2, parts[0].hasPrefix("Item ") else { continue }
+            types[parts[0], default: []].insert(parts[1])
+        }
+        let answered = text == nil ? "; simctl pbpaste did not answer" : ""
+        guard !types.isEmpty else { return "now empty\(answered)" }
+        // Only the public types of the items that are not from the Mac are named: an item that is still being copied
+        // in from the Mac has not got the type of the sync yet, and a type that an app defines could tell
+        // what was copied there
+        let fromTheMac = types.values.filter { $0.contains(syncedFromTheMacType) }.count
+        let others = Set(types.values.filter { !$0.contains(syncedFromTheMacType) }.flatMap { $0 })
+        let named = others.filter { $0.hasPrefix("public.") }.sorted()
+        let unnamed = others.count - named.count
+        let listed = named + (unnamed > 0 ? ["\(unnamed) other type\(unnamed == 1 ? "" : "s")"] : [])
+        return "now \(types.count) item\(types.count == 1 ? "" : "s"), \(fromTheMac) of them from the Mac\(listed.isEmpty ? "" : "; the others: \(listed.joined(separator: ", "))")\(answered)"
+    }
+
+    /// A reading that is read again while it is not `unchanged`, after the waits of `waits` (seconds): the first
+    /// reading that is, else the last. The pasteboard's state settles within seconds after the Mac's pasteboard
+    /// changes (`syncedFromTheMacType`), while what a test left stays until something replaces it.
+    /// No wait starts that would end more than `budget` seconds after the first, counting the time of the readings:
+    /// the budget leaves room for readings of a second or two beside the waits, while a `simctl` that takes long
+    /// under load does not add its time to every wait.
+    static func settled<Reading>(_ first: Reading, waits: [Double] = settleWaits, budget: Double = settleBudget,
+                                 clock: () -> Double = { Date().timeIntervalSinceReferenceDate },
+                                 sleep: (Double) -> Void = { usleep(useconds_t($0 * 1_000_000)) },
+                                 again: () -> Reading, unchanged: (Reading) -> Bool) -> Reading {
+        var reading = first
+        let start = clock()
+        for wait in waits where !unchanged(reading) {
+            guard clock() - start + wait <= budget else { break }
+            sleep(wait)
+            reading = again()
+        }
+        return reading
+    }
+
+    /// The pasteboard read again after a first reading (`first`, the fingerprint's) that differed: the last reading,
+    /// and whether it stands for the snapshot (`settles`). The value that `settles` is given as the first is the first
+    /// one that `simctl` answered and that differed, in any reading: one that it did not answer says nothing, and a
+    /// later readable value may be what a test wrote. Waits as `settled`.
+    static func settledPasteboard<Reading>(first: String, fresh: Reading, value: (Reading) -> String, again: () -> Reading,
+                                           expected: String?, snapshotText: String?, waits: [Double] = settleWaits, budget: Double = settleBudget,
+                                           clock: () -> Double = { Date().timeIntervalSinceReferenceDate },
+                                           sleep: (Double) -> Void = { usleep(useconds_t($0 * 1_000_000)) }) -> (reading: Reading, stands: Bool) {
+        var seen = first
+        func stands(_ reading: Reading) -> Bool {
+            let now = value(reading)
+            if settles(first: seen, now: now, expected: expected, snapshotText: snapshotText) { return true }
+            if seen == hashOfText(unreadable), now != hashOfText(unreadable) { seen = now }
+            return false
+        }
+        var standing = false
+        let reading = settled(fresh, waits: waits, budget: budget, clock: clock, sleep: sleep, again: again) { reading in
+            standing = stands(reading)
+            return standing
+        }
+        // The reading after the last wait has not been looked at yet
+        if !standing { standing = stands(reading) }
+        return (reading, standing)
+    }
+
+    /// Whether a reading taken again (`now`) stands for the snapshot, after a first reading (`first`) that did not.
+    /// After a first reading that `simctl` did not answer, as for a single reading (`pasteboardUnchanged`). After one
+    /// that it answered, which may be what a test wrote, only the snapshot's own value: a reading that has turned into
+    /// one from the Mac might be the test's value coming back from the Mac's pasteboard (not seen on iOS 27.2, but not
+    /// ruled out for every runtime), so it is not taken as a sign that nothing a test wrote is left.
+    static func settles(first: String, now: String, expected: String?, snapshotText: String?) -> Bool {
+        guard pasteboardUnchanged(expected: expected, now: now, snapshotText: snapshotText) else { return false }
+        if first == hashOfText(unreadable) { return true }
+        return now != pasteboardFromTheMac
+    }
+
+    /// The waits before each reading again of a pasteboard that differs: 7 seconds in all, more than the few seconds
+    /// that the simulator takes to copy in what was copied on the Mac.
+    static let settleWaits: [Double] = [1, 2, 4]
+    static let settleBudget: Double = 15
 
     static func hashOfText(_ text: String) -> String {
         String(text.utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }, radix: 16)
