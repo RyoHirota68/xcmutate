@@ -167,6 +167,35 @@ struct SimulatorRestoreTests {
     }
 
     /// The reason of a fallback for the pasteboard says what was on it, without its text.
+    /// The edges of the waits: a wait that ends exactly at the budget is taken; one that would end past it stops the
+    /// waits, also when a shorter one follows; and without waits the first reading still decides.
+    @Test func theWaitsStopAtTheBudgetAndWithoutWaitsTheFirstReadingDecides() {
+        let unreadable = Self.text(SimulatorRestore.unreadable)
+        func neverUnchanged(_: String) -> Bool { false }
+        var now = 0.0
+        var waited: [Double] = []
+        _ = SimulatorRestore.settled(unreadable, waits: [1, 2, 4], budget: 7, clock: { now }, sleep: { waited.append($0); now += $0 },
+                                     again: { unreadable }, unchanged: neverUnchanged)
+        #expect(waited == [1, 2, 4])
+        now = 0
+        waited = []
+        _ = SimulatorRestore.settled(unreadable, waits: [5, 1], budget: 2, clock: { now }, sleep: { waited.append($0); now += $0 },
+                                     again: { unreadable }, unchanged: neverUnchanged)
+        #expect(waited.isEmpty)
+        let result = SimulatorRestore.settledPasteboard(first: unreadable, fresh: unreadable, value: { $0 }, again: { unreadable },
+                                                        expected: Self.text(""), snapshotText: "", waits: [], sleep: { _ in })
+        #expect(result.stands == false)
+        let empty = SimulatorRestore.settledPasteboard(first: unreadable, fresh: Self.text(""), value: { $0 }, again: { unreadable },
+                                                       expected: Self.text(""), snapshotText: "", waits: [], sleep: { _ in })
+        #expect(empty.stands)
+    }
+
+    /// pbinfo's lines that are not items are passed over, and an item's line needs only its type
+    @Test func theDescriptionReadsOnlyTheItemLines() {
+        let info = "Pasteboard: general\nItem 1: public.png\nItem 2: public.utf8-plain-text: Promised\n"
+        #expect(SimulatorRestore.describePasteboard(info: info, text: "") == "now 2 items, 0 of them from the Mac; the others: public.png, public.utf8-plain-text")
+    }
+
     @Test func theReasonDescribesThePasteboardWithoutItsText() {
         #expect(SimulatorRestore.describePasteboard(info: nil, text: "copied text") == "simctl pbinfo did not answer")
         #expect(SimulatorRestore.describePasteboard(info: "Pasteboard is empty.\n", text: "") == "now empty")
