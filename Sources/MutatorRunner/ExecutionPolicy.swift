@@ -32,13 +32,16 @@ public struct ExecutionPolicy: Equatable, Sendable {
         case auto
         /// `--select-tests reach`: each mutant runs the suites of the tests that reached it in the baseline.
         case reach
-        /// `--select-tests impact`: the suites that the map chooses, narrowed by reach within them like `reach`.
-        case impact(map: URL)
+        /// `--select-tests impact`: the suites that the map chooses, narrowed by reach within them like `reach`. A
+        /// caller of the library that sets `impactMap` without `selectTestsByReach` gets the suites without narrowing
+        /// (`narrowing` false), as before; the command line always narrows.
+        case impact(map: URL, narrowing: Bool = true)
 
         /// Mutants are narrowed to the suites of the tests that reached them.
         public var narrowsByReach: Bool {
             switch self {
-            case .reach, .impact: true
+            case .reach: true
+            case let .impact(_, narrowing): narrowing
             case .none, .auto: false
             }
         }
@@ -77,7 +80,7 @@ public struct ExecutionPolicy: Equatable, Sendable {
         if config.selectTestsAutomatically {
             selection = .auto
         } else if let map = config.impactMap {
-            selection = .impact(map: map)
+            selection = .impact(map: map, narrowing: config.selectTestsByReach)
         } else if config.selectTestsByReach {
             selection = .reach
         } else {
@@ -121,9 +124,6 @@ public struct ExecutionPolicy: Equatable, Sendable {
         if config.selectTestsAutomatically, config.selectTestsByReach || config.impactMap != nil {
             problems.append("selectTestsAutomatically cannot be combined with selectTestsByReach or impactMap: choose one way of selecting tests.")
         }
-        if config.impactMap != nil, !config.selectTestsByReach {
-            problems.append("impactMap needs selectTestsByReach: the suites that the map chooses are narrowed by reach within them.")
-        }
         if config.writeImpactMap != nil, !config.selectTestsByReach {
             problems.append("writeImpactMap needs selectTestsByReach: the map is written from the per-test record of the baseline.")
         }
@@ -139,8 +139,9 @@ public struct ExecutionPolicy: Equatable, Sendable {
         if !config.directLaunch, !sharing {
             problems.append("directLaunch = false needs shared processes (sharedProcess or sharedProcessAuto).")
         }
-        if !config.stopAtFirstFailure, !sharing {
-            problems.append("stopAtFirstFailure = false needs shared processes (sharedProcess or sharedProcessAuto).")
+        // `launchDirectly` starts mutants with the tool's driver too, which stops at the first failing test unless told not to
+        if !config.stopAtFirstFailure, !sharing, !config.launchDirectly {
+            problems.append("stopAtFirstFailure = false needs shared processes (sharedProcess or sharedProcessAuto) or launchDirectly.")
         }
         if !config.narrowGate, !sharing || !config.selectTestsByReach {
             problems.append("narrowGate = false needs shared processes (sharedProcess or sharedProcessAuto) and selectTestsByReach.")
@@ -171,7 +172,7 @@ public struct ExecutionPolicy: Equatable, Sendable {
     }
 
     private var impactMapPath: String {
-        if case let .impact(map) = testSelection { return map.path }
+        if case let .impact(map, _) = testSelection { return map.path }
         return ""
     }
 }
@@ -184,7 +185,7 @@ extension RunConfiguration {
         sharedProcessByDefault = policy.processSharingOrigin == .byDefault
         selectTestsAutomatically = policy.testSelection == .auto
         selectTestsByReach = policy.testSelection.narrowsByReach
-        if case let .impact(map) = policy.testSelection { impactMap = map } else { impactMap = nil }
+        if case let .impact(map, _) = policy.testSelection { impactMap = map } else { impactMap = nil }
         launchDirectly = policy.launchDirectly
         directLaunch = policy.sharedDirectLaunch
         trustSharedSurvivors = policy.trustSharedSurvivors

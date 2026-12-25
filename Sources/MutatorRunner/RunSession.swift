@@ -733,7 +733,7 @@ public final class RunSession {
             testSelection = RunReport.TestSelection(mode: "auto", fallback: ids == nil, onlyTesting: runXcode.options.onlyTesting,
                                                     skipTesting: config.xcode.skipTesting.isEmpty ? nil : config.xcode.skipTesting, matches: matches,
                                                     unmatchedFiles: unmatched.isEmpty ? nil : unmatched)
-        } else if case let .impact(mapURL) = policy.testSelection {
+        } else if case let .impact(mapURL, _) = policy.testSelection {
             let summary = impactSelection(map: mapURL, xctestrun: xctestrun)
             if let suites = summary.suites {
                 runXcode.options.onlyTesting = suites

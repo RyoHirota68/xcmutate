@@ -71,6 +71,13 @@ import Testing
         #expect(policy.testSelection.narrowsByReach)
         #expect(policy.recheckSurvivors)
         #expect(!ExecutionPolicy.TestSelection.auto.narrowsByReach && !ExecutionPolicy.TestSelection.none.narrowsByReach)
+        // A caller of the library that set the map without reach keeps the suites without narrowing, as before
+        let unnarrowed = ExecutionPolicy(Self.configuration { $0.impactMap = Self.map; $0.recheckSurvivors = false })
+        #expect(unnarrowed.testSelection == .impact(map: Self.map, narrowing: false))
+        #expect(!unnarrowed.testSelection.narrowsByReach)
+        var config = Self.configuration()
+        config.apply(unnarrowed)
+        #expect(config.impactMap == Self.map && !config.selectTestsByReach)
     }
 
     /// The text that `--resume` and `--reuse` compare is the one written before the policy.
@@ -82,6 +89,7 @@ import Testing
         #expect(line("selectTests=") { $0.selectTestsAutomatically = true } == ["selectTests=true|reach=false|impact="])
         #expect(line("selectTests=") { $0.selectTestsByReach = true } == ["selectTests=false|reach=true|impact="])
         #expect(line("selectTests=") { $0.selectTestsByReach = true; $0.impactMap = Self.map } == ["selectTests=false|reach=true|impact=/nonexistent/impact.json"])
+        #expect(line("selectTests=") { $0.impactMap = Self.map } == ["selectTests=false|reach=false|impact=/nonexistent/impact.json"])
         #expect(line("recheckSurvivors=") { $0.selectTestsByReach = true; $0.recheckSurvivors = true } == ["recheckSurvivors=true"])
         #expect(line("recheckSurvivors=") { _ in }.isEmpty)
         let base = "|narrowGate=true|stopAtFirstFailure=true|killerSuitesFirst=true"
@@ -107,7 +115,6 @@ import Testing
             ("sharedProcess and sharedProcessAuto", { $0.sharedProcess = true; $0.sharedProcessAuto = true }),
             ("sharedProcessByDefault", { $0.sharedProcess = true; $0.sharedProcessByDefault = true }),
             ("selectTestsAutomatically", { $0.selectTestsAutomatically = true; $0.selectTestsByReach = true }),
-            ("impactMap needs selectTestsByReach", { $0.impactMap = Self.map }),
             ("writeImpactMap needs selectTestsByReach", { $0.writeImpactMap = Self.map }),
             ("recheckSurvivors needs selectTestsByReach", { $0.recheckSurvivors = true }),
             ("killerSuitesFirst = false", { $0.killerSuitesFirst = false }),
@@ -128,6 +135,8 @@ import Testing
             { $0.sharedProcessAuto = true; $0.sharedProcessByDefault = true },
             { $0.sharedProcess = true; $0.launchDirectly = true },
             { $0.launchDirectly = true },
+            { $0.launchDirectly = true; $0.stopAtFirstFailure = false },
+            { $0.impactMap = Self.map },
             { $0.selectTestsByReach = true; $0.impactMap = Self.map; $0.recheckSurvivors = true },
             { $0.selectTestsByReach = true; $0.writeImpactMap = Self.map; $0.killerSuitesFirst = false },
             { $0.sharedProcessAuto = true; $0.selectTestsByReach = true; $0.narrowGate = false; $0.stopAtFirstFailure = false
