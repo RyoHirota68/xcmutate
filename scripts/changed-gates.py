@@ -39,7 +39,7 @@ KINDS = [
       "scripts/fuzz/*_check.py", "scripts/swiftpm-runner/*", "scripts/build-fixture.sh", "scripts/make-guard-fixture.sh", "scripts/run-checks.py", "scripts/checks-for-change.py",
       "scripts/regression-batches.py",
       "scripts/self-mutation.sh", "scripts/agent-stop-check.sh", "scripts/changed-gates.py",
-      "scripts/merge-when-ready.py", "scripts/git-hooks/*", "scripts/collect-changelog.py",
+      "scripts/merge-when-ready.py", "scripts/merge-batch.py", "scripts/git-hooks/*", "scripts/collect-changelog.py",
       "scripts/generate-agent-guide.py", "Package.swift"]),
     ("workflows", "GitHub workflows", [".github/workflows/*"]),
     ("rules", "rules for contributors, agents and reviews",

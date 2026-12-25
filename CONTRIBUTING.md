@@ -517,6 +517,21 @@ commands for an agent.
    same commit (all the regressions run locally, quoted on the pull request), name that check with
    `--ignore-check <name>@<job id>`, which covers that job only (not a new attempt or another dispatch): the script says so in its log and in a comment on the pull request just before the merge. A
    required check cannot be named.
+7. **Several pull requests at once** (maintainer, optional). When several pull requests wait for the long checks on one
+   Mac, `scripts/merge-batch.py add <number> --head <SHA>` queues one instead of steps 3 (the long checks), 5 and 6,
+   and one process, `scripts/merge-batch.py run` (in the background, from a clone of `main`), checks them in batches.
+   It takes the queued pull requests whose required checks passed, in the order they were added, up to four, squashes
+   them onto `main` in that order (a batch ends at the first conflict), and runs the union of their checks once on
+   that commit, in one slot of `scripts/heavy-slot.py`, with the regressions on GitHub on a temporary branch when one
+   of them needs them. When everything passed it merges each pull request on its own with
+   `scripts/merge-when-ready.py --head`, after a comment that names the batch commit and the checks. When a check
+   failed it checks the halves of the batch, splitting again, until the pull request that fails is found alone; that
+   one leaves the queue with a comment, and the others go on. A pull request that changes a file which decides
+   whether every pull request of a batch passes (the expected results of the fixtures, the check scripts, the
+   workflows: the first three kinds of `scripts/changed-gates.py`) is checked alone. `scripts/merge-batch.py status`
+   shows the queue and the batches, and `rate` the pull requests merged per hour. The script's description says the
+   rest, and what the evidence of a batch is: the checks ran on code that holds each pull request and the ones queued
+   with it.
 
 A release is a tag on `main`. It runs `unit-tests`, the regressions and the checks that take hours on its commit
 before the tag ([docs/development/releasing.md](docs/development/releasing.md)).
