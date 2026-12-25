@@ -127,7 +127,8 @@ jobs:
     name: ${{ inputs.name }} part ${{ matrix.part }}
     runs-on: ubuntu-latest
     container: swift:${{ inputs.swift }}
-    timeout-minutes: 300
+    # The most a job on a GitHub-hosted runner may take. A part that needs longer gives no result: give more parts
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v7
         with:
@@ -144,27 +145,15 @@ jobs:
           name: ${{ inputs.name }}-plan
           path: ${{ env.QUEUE }}
 
-      # What an earlier attempt of this job kept under the same plan (a part cut short at its time limit, with its
-      # journal): `part` continues it with --resume, starts a failed one again and says that one that finished is
-      # done. Not under a plan made again (a rerun of all jobs), whose tool and --since may differ
-      - name: The part as an earlier attempt left it
-        if: ${{ needs.plan.outputs.attempt != format('{0}', github.run_attempt) }}
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ inputs.name }}-plan${{ needs.plan.outputs.attempt }}-part-${{ matrix.part }}
-          path: ${{ env.QUEUE }}/part-${{ matrix.part }}
-
-      # An artifact keeps no file mode. The part stops 20 minutes before the job's limit, as at Ctrl-C: the tool writes
-      # the report of what finished and the script records its exit status, which the next attempt continues from
+      # An artifact keeps no file mode. Each attempt runs the part from the beginning: a rerun of a failed job starts
+      # it again, and nothing of an earlier attempt is continued
       - name: Run part ${{ matrix.part }}
         run: |
           chmod +x "$QUEUE/xcmutate"
-          timeout --signal=INT --kill-after=10m 270m scripts/self-mutation-queue.py part "$QUEUE" "${{ matrix.part }}"
+          scripts/self-mutation-queue.py part "$QUEUE" "${{ matrix.part }}"
 
-      # Also after a failure or the time limit: the journal is what --resume continues from
       - name: Keep the part's result
-        if: ${{ always() }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           overwrite: true
@@ -174,7 +163,6 @@ jobs:
             ${{ env.QUEUE }}/part-${{ matrix.part }}/report.json
             ${{ env.QUEUE }}/part-${{ matrix.part }}/report.md
             ${{ env.QUEUE }}/part-${{ matrix.part }}/gaps.json
-            ${{ env.QUEUE }}/part-${{ matrix.part }}/work/journal/
           if-no-files-found: warn
           retention-days: 7
 
