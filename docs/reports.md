@@ -284,6 +284,7 @@ Warnings appear on stderr, in the text report and in `warnings` of the JSON repo
 | `interrupted` | The run was interrupted; results are partial |
 | `gateDecided` | `--stop-when-gate-decided`: the run stopped because the gates' result could no longer change; the message says how. `pendingKeys` lists the mutants that were not run. Results are valid; the score is that of the mutants that were run |
 | `timeLimit` | `--time-limit` was reached; results are partial, and `pendingKeys` lists the mutants that were not run. Keeps a gate from being confirmed |
+| `shardBaselinesDiffer` | `merge`: the shards' runs without mutants ran different numbers of tests (shards on destinations that run other tests); the message gives each shard's counts. The merged report has no `baseline`, and the verdicts of each shard rest on that shard's own baseline |
 | `sampled` | `--max-mutants` left mutants out: the report covers a sample, chosen by stable key |
 | `survivorsNotRechecked` | `--no-recheck-survivors`: some mutants are reported as Survived after passing only the tests that reach them (`narrowedOnly`). A test that reads state left by another test could still detect them |
 | `infectionCheckDropped` | The comparison that records `infection` made the build fail, and the build was repeated without it for the mutants named in the message (or for all); or the run that compares values did not pass. Those Survived carry no `infection`; the verdicts are not affected |

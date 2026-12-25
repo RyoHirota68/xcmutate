@@ -816,4 +816,32 @@ extension CommandLineTests {
             #expect(missing.output.contains("--package Nowhere does not exist"))
         }
     }
+
+    /// `merge` reads the shard of each JSON report as data: a count, an index or a number of candidates that no run
+    /// writes ends with a message and the exit status of a merge error, not a trap, and a huge count is not gone
+    /// through.
+    @Test(.enabled(if: Self.available)) func mergeRefusesMalformedShards() throws {
+        try withTemporaryDirectory("xcmutate-cli") { directory in
+            let data = try JSONEncoder().encode(JSONReport(report: ShardTests.shard(1, of: 1)))
+            let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let cases: [(String, [String: Any], String)] = [
+                ("zero", ["count": 0], "its shard count is 0"),
+                ("index", ["index": 3, "count": 2], "it is shard 3 of 2"),
+                ("candidates", ["candidates": -1], "its split was of -1 mutants"),
+                ("huge", ["count": Int.max], "\(Int.max - 1) shards are missing (the first: 2, 3, "),
+            ]
+            for (name, fields, message) in cases {
+                var report = object
+                var shard = try #require(report["shard"] as? [String: Any])
+                shard.merge(fields) { $1 }
+                report["shard"] = shard
+                let url = directory.appendingPathComponent("\(name).json")
+                try JSONSerialization.data(withJSONObject: report).write(to: url)
+                let result = try run(["merge", url.path], in: directory)
+                #expect(result.status == ExitCodes.infrastructure, "\(name): \(result.output)")
+                #expect(result.output.contains("merge: "), "\(name): \(result.output)")
+                #expect(result.output.contains(message), "\(name): \(result.output)")
+            }
+        }
+    }
 }

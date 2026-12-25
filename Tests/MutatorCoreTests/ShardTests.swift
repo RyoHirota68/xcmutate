@@ -83,13 +83,165 @@ struct ShardTests {
 
     @Test func missingOrRepeatedShardsAreRefused() {
         let all = (1...4).map { Self.shard($0, of: 4) }
-        #expect(throws: ShardMerge.MergeError.missingShards([3])) { try ShardMerge.merge(Self.named([all[0], all[1], all[3]])) }
+        #expect(throws: ShardMerge.MergeError.missingShards([3], total: 1)) { try ShardMerge.merge(Self.named([all[0], all[1], all[3]])) }
         #expect(throws: ShardMerge.MergeError.duplicateShard(2)) { try ShardMerge.merge(Self.named([all[0], all[1], all[1], all[2], all[3]])) }
         #expect(throws: ShardMerge.MergeError.self) { try ShardMerge.merge(Self.named([all[0], Self.shard(2, of: 3)])) }
         var noShard = all[0]
         noShard.shard = nil
         #expect(throws: ShardMerge.MergeError.notAShard("shard-0.json")) { try ShardMerge.merge(Self.named([noShard])) }
         #expect(throws: ShardMerge.MergeError.noReports) { try ShardMerge.merge([]) }
+    }
+
+    /// The fields of a JSON report are checked before they size anything: a count, an index or a number of
+    /// candidates that no `run --shard` writes is an error of its own, and a huge count does not make a list as long.
+    @Test func malformedDimensionsAreRefused() throws {
+        func refusal(_ change: (inout RunReport) -> Void) -> ShardMerge.MergeError? {
+            var report = Self.shard(1, of: 1)
+            change(&report)
+            return Self.refusal([report])
+        }
+        for (count, index) in [(0, 1), (-3, 1), (4, 0), (4, 5), (4, -1), (Int.min, 1)] {
+            let error = refusal { $0.shard?.count = count; $0.shard?.index = index }
+            guard case .invalidShard? = error else { Issue.record("\(index)/\(count): \(String(describing: error))"); continue }
+        }
+        guard case .invalidShard? = refusal({ $0.shard?.candidates = -1 }) else { Issue.record("negative candidates"); return }
+        guard case .invalidShard? = refusal({ $0.retry = RetryUnresolved.Summary(report: "r.json", gaps: 0, counts: [:], duplicateKeys: 0, acceptedThen: 0,
+                                                                                    notExaminedThen: [], entries: []) }) else {
+            Issue.record("a shard of --retry-unresolved"); return
+        }
+        // The missing ones of a split into Int.max shards: counted, and at most `shownMissing` of them named
+        let huge = refusal { $0.shard?.count = Int.max }
+        #expect(huge == .missingShards(Array(2...(ShardMerge.shownMissing + 1)), total: Int.max - 1))
+        #expect(huge?.description.hasPrefix("\(Int.max - 1) shards are missing (the first: 2, 3, ") == true)
+        // Extra shards beyond the count, given in any order
+        let all = (1...3).map { Self.shard($0, of: 3) }
+        guard case .invalidShard? = Self.refusal([all[2], Self.shard(4, of: 3), all[0], all[1]]) else { Issue.record("shard 4 of 3"); return }
+    }
+
+    static func refusal(_ reports: [RunReport]) -> ShardMerge.MergeError? {
+        do {
+            _ = try ShardMerge.merge(named(reports))
+            return nil
+        } catch {
+            return error as? ShardMerge.MergeError
+        }
+    }
+
+    /// A split of four keys into four shards (one of them empty), run as a real run would write them: each shard
+    /// with mutants has a baseline, a test selection and the acceptance of its own share; the empty one has none.
+    static func evidenceShards() -> [RunReport] {
+        let few = Array(keys.prefix(4))
+        let count = 4
+        let killedAccepted = Set(few.filter { ShardAssignment.share(of: $0, count: count) != ShardAssignment.share(of: few[0], count: count) }.prefix(1) + [few[0]])
+        return (1...count).map { index in
+            var report = shard(index, of: count, keys: few)
+            report.skippedFiles = ["App/Broken.swift": "it does not parse"]
+            report.warnings = [RunWarning(kind: "skippedFile", message: "App/Broken.swift was not mutated", file: "App/Broken.swift")]
+            report.ignored = [ConfigJournalAndReportTests.ignored(.disabledByComment)]
+            guard !report.results.isEmpty else { return report }
+            report.baseline = RunReport.Baseline(durationSeconds: Double(10 + index), testCount: 120, passedTests: 118, skippedTests: 2,
+                                                 reachedCount: report.results.count, timeoutSeconds: Double(30 + index))
+            report.testSelection = RunReport.TestSelection(mode: "reach", narrowedMutants: report.results.count, unnarrowedMutants: 0, allSuitesMutants: 0,
+                                                           recheckSurvivors: true, survivedNarrowedOnly: 0, detectedNarrowedOnly: 1, detectedNarrowedOnlyShared: 0,
+                                                           fallback: false, onlyTesting: [], matches: [])
+            let killed = report.results.map(\.mutant.key).filter { killedAccepted.contains($0) }
+            report.acceptance = RunReport.Acceptance(killed: killed, stale: ["App/Gone.swift::f()::boundary::1"])
+            report.warnings += killed.map { RunWarning(kind: "acceptedButKilled", message: "accepted mutant is detected now", key: $0) }
+            return report
+        }
+    }
+
+    static func permutations<T>(_ items: [T]) -> [[T]] {
+        guard items.count > 1 else { return [items] }
+        return items.indices.flatMap { i -> [[T]] in
+            var rest = items
+            let item = rest.remove(at: i)
+            return permutations(rest).map { [item] + $0 }
+        }
+    }
+
+    static func encoded(_ report: RunReport) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return String(decoding: try encoder.encode(JSONReport(report: report)), as: UTF8.self)
+    }
+
+    /// The merged report is the same whatever order the reports are given in, an empty shard first included: the
+    /// accepted mutants found Killed on different shards are all there, the baseline is one run's tests, and the
+    /// counts of the test selection are added up.
+    @Test func theMergeDoesNotDependOnTheOrderOfTheReports() throws {
+        let shards = Self.evidenceShards()
+        let withMutants = shards.filter { !$0.results.isEmpty }
+        let killedAccepted = Set(withMutants.flatMap { $0.acceptance?.killed ?? [] })
+        #expect(Set(withMutants.compactMap { $0.acceptance?.killed.first }).count >= 2, "accepted Killed keys on at least two shards")
+        let canonical = try ShardMerge.merge(Self.named(shards))
+        let expected = try Self.encoded(canonical)
+        let orders = Self.permutations(shards)
+        #expect(orders.count == 24)
+        #expect(orders.contains { $0[0].results.isEmpty })
+        for order in orders {
+            let merged = try ShardMerge.merge(Self.named(order))
+            #expect(try Self.encoded(merged) == expected, "order \(order.map { $0.shard?.index ?? 0 })")
+        }
+        #expect(canonical.acceptance?.killed == killedAccepted.sorted())
+        #expect(canonical.acceptance?.stale == ["App/Gone.swift::f()::boundary::1"])
+        #expect(canonical.warnings.filter { $0.kind == "acceptedButKilled" }.count == killedAccepted.count)
+        #expect(canonical.baseline?.testCount == 120)
+        #expect(canonical.baseline?.passedTests == 118)
+        #expect(canonical.baseline?.reachedCount == 4)
+        #expect(canonical.baseline?.durationSeconds == withMutants.compactMap { $0.baseline?.durationSeconds }.max())
+        #expect(canonical.testSelection?.mode == "reach")
+        #expect(canonical.testSelection?.narrowedMutants == 4)
+        #expect(canonical.testSelection?.detectedNarrowedOnly == withMutants.count)
+        #expect(canonical.skippedFiles == ["App/Broken.swift": "it does not parse"])
+        #expect(canonical.ignored.count == 1)
+        #expect(canonical.warnings.filter { $0.kind == "skippedFile" }.count == 1)
+        // The skipped file keeps every gate from passing, in every order
+        #expect(!canonical.unexamined.isEmpty)
+    }
+
+    /// A shard that names a skipped file that another does not still keeps the gate from passing, whichever comes
+    /// first; one file with two reasons is refused.
+    @Test func aSkippedFileStaysInEveryOrder() throws {
+        var shards = (1...2).map { Self.shard($0, of: 2) }
+        shards[1].skippedFiles = ["App/Broken.swift": "it does not parse"]
+        for order in [shards, shards.reversed()] {
+            let merged = try ShardMerge.merge(Self.named(order))
+            #expect(merged.skippedFiles == ["App/Broken.swift": "it does not parse"])
+            #expect(merged.unexamined.contains { $0.contains("App/Broken.swift") })
+        }
+        shards[0].skippedFiles = ["App/Broken.swift": "it is not UTF-8"]
+        for order in [shards, shards.reversed()] {
+            #expect(throws: ShardMerge.MergeError.self) { try ShardMerge.merge(Self.named(order)) }
+        }
+    }
+
+    /// Shards that ran their mutants against different tests are not one run; shards whose baselines ran different
+    /// numbers of tests (other destinations) merge without a baseline, and a warning says so.
+    @Test func testSelectionsMustAgreeAndBaselinesAreNotAddedUp() throws {
+        var shards = (1...2).map { Self.shard($0, of: 2) }
+        for i in shards.indices {
+            shards[i].testSelection = RunReport.TestSelection(mode: "manual", fallback: false, onlyTesting: ["AppTests"], matches: [])
+            shards[i].baseline = RunReport.Baseline(durationSeconds: 5, testCount: 50, passedTests: 50, skippedTests: 0, reachedCount: 10, timeoutSeconds: 20)
+        }
+        let merged = try ShardMerge.merge(Self.named(shards))
+        #expect(merged.baseline?.testCount == 50)
+        #expect(merged.baseline?.reachedCount == 20)
+        #expect(!merged.warnings.contains { $0.kind == "shardBaselinesDiffer" })
+        var differentTests = shards
+        differentTests[1].baseline?.testCount = 48
+        differentTests[1].baseline?.passedTests = 48
+        for order in [differentTests, differentTests.reversed()] {
+            let m = try ShardMerge.merge(Self.named(order))
+            #expect(m.baseline == nil)
+            #expect(m.warnings.filter { $0.kind == "shardBaselinesDiffer" }.map(\.message)
+                == ["The shards' runs without mutants did not run the same tests (shard 1: 50 tests, 50 passed, 0 skipped; shard 2: 48 tests, 48 passed, 0 skipped), so the merged report has no baseline. The verdicts of each shard rest on that shard's own baseline; destinations that run different tests (another OS version) are a usual cause"])
+        }
+        var differentSelection = shards
+        differentSelection[1].testSelection?.onlyTesting = ["OtherTests"]
+        for order in [differentSelection, differentSelection.reversed()] {
+            #expect(throws: ShardMerge.MergeError.self) { try ShardMerge.merge(Self.named(order)) }
+        }
     }
 
     /// Reports of other sources, a key in the wrong shard, or a shard that lost mutants cannot make a complete report.
