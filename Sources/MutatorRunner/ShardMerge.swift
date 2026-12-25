@@ -37,6 +37,8 @@ public enum ShardMerge {
         case wrongShare(key: String, report: String)
         case keyInTwoShards(String)
         case incomplete(found: Int, expected: Int)
+        /// A count that the reports add up to more than the tool can hold: a report that was edited or is corrupt.
+        case countOverflow(String)
 
         public var description: String {
             switch self {
@@ -52,6 +54,7 @@ public enum ShardMerge {
             case let .wrongShare(key, report): "\(report) holds \(key), which belongs to another shard (a report of another split, or made from other sources)"
             case let .keyInTwoShards(key): "\(key) is in two shards"
             case let .incomplete(found, expected): "the shards hold \(found) mutants, and the split was of \(expected): the reports were not made from the same sources, or a report lost mutants"
+            case let .countOverflow(what): "the shards' \(what) add up to more than \(Int.max): a report was edited or is corrupt"
             }
         }
     }
@@ -144,7 +147,7 @@ public enum ShardMerge {
         let macroMutants = results.filter { macroTargetFiles[$0.mutant.file] != nil }.count
             + ordered.flatMap(\.pendingKeys).filter { key in macroTargetFiles[key.components(separatedBy: "::").first ?? ""] != nil }.count
         if let warning = MacroTargets.warning(mutantCount: macroMutants, files: macroTargetFiles) { warnings.append(warning) }
-        let (baseline, baselineWarning) = mergedBaseline(shards, testsPerShard: testsChosenPerShard(shards))
+        let (baseline, baselineWarning) = try mergedBaseline(shards, testsPerShard: testsChosenPerShard(shards))
         if let baselineWarning { warnings.append(baselineWarning) }
         var merged = base.report
         merged.results = results
@@ -177,12 +180,12 @@ public enum ShardMerge {
         merged.gateDecidedEarly = nil
         merged.gateDecision = nil
         merged.pendingKeys = ordered.flatMap(\.pendingKeys).sorted()
-        merged.resumedCount = ordered.reduce(0) { $0 + $1.resumedCount }
+        merged.resumedCount = try add(ordered.map(\.resumedCount), "resumed results")
         let reuses = ordered.compactMap(\.reuse)
-        merged.reuse = reuses.isEmpty ? nil : RunReport.ReuseSummary(reusedCount: reuses.reduce(0) { $0 + $1.reusedCount },
+        merged.reuse = reuses.isEmpty ? nil : RunReport.ReuseSummary(reusedCount: try add(reuses.map(\.reusedCount), "reused results"),
                                                                      refusal: reuses.compactMap(\.refusal).first,
-                                                                     storedCount: reuses.reduce(0) { $0 + $1.storedCount })
-        merged.durations = sum(ordered.map(\.durations))
+                                                                     storedCount: try add(reuses.map(\.storedCount), "stored results"))
+        merged.durations = try sum(ordered.map(\.durations))
         return merged
     }
 
@@ -250,24 +253,24 @@ public enum ShardMerge {
             throw MergeError.different("\(a.0) \(a.1 ? "rechecked its survivors against all tests" : "ran with --no-recheck-survivors"), \(b.0) \(b.1 ? "rechecked its survivors against all tests" : "ran with --no-recheck-survivors")")
         }
         let all = present.map(\.selection)
-        func total(_ path: KeyPath<RunReport.TestSelection, Int?>) -> Int? {
+        func total(_ path: KeyPath<RunReport.TestSelection, Int?>, _ what: String) throws -> Int? {
             let values = all.compactMap { $0[keyPath: path] }
-            return values.isEmpty ? nil : values.reduce(0, +)
+            return values.isEmpty ? nil : try add(values, what)
         }
         var merged = first.selection
-        merged.narrowedMutants = total(\.narrowedMutants)
-        merged.unnarrowedMutants = total(\.unnarrowedMutants)
-        merged.allSuitesMutants = total(\.allSuitesMutants)
-        merged.survivedNarrowedOnly = total(\.survivedNarrowedOnly)
-        merged.detectedNarrowedOnly = total(\.detectedNarrowedOnly)
-        merged.detectedNarrowedOnlyShared = total(\.detectedNarrowedOnlyShared)
+        merged.narrowedMutants = try total(\.narrowedMutants, "narrowed mutants")
+        merged.unnarrowedMutants = try total(\.unnarrowedMutants, "mutants not narrowed")
+        merged.allSuitesMutants = try total(\.allSuitesMutants, "mutants reached by all suites")
+        merged.survivedNarrowedOnly = try total(\.survivedNarrowedOnly, "survivors not rechecked")
+        merged.detectedNarrowedOnly = try total(\.detectedNarrowedOnly, "detections by narrowed tests")
+        merged.detectedNarrowedOnlyShared = try total(\.detectedNarrowedOnlyShared, "detections by narrowed tests in shared processes")
         // A shard of `--select-tests reach` whose record of reach could not be used ran its mutants against the whole
         // selection, and says `all` or `manual` (with the warning reachSelectionUnavailable)
         // whose mutants count as not narrowed
         if reach != nil {
             merged.mode = "reach"
-            let wholeSelection = present.filter { $0.selection.mode != "reach" }.reduce(0) { $0 + $1.report.durations.executedMutants }
-            if wholeSelection > 0 { merged.unnarrowedMutants = (merged.unnarrowedMutants ?? 0) + wholeSelection }
+            let wholeSelection = try add(present.filter { $0.selection.mode != "reach" }.map(\.report.durations.executedMutants), "executed mutants")
+            if wholeSelection > 0 { merged.unnarrowedMutants = try add([merged.unnarrowedMutants ?? 0, wholeSelection], "mutants not narrowed") }
         }
         if testsChosenPerShard(shards) {
             merged.onlyTesting = Set(all.flatMap(\.onlyTesting)).sorted()
@@ -294,7 +297,7 @@ public enum ShardMerge {
     /// of one run, not their sum. The switches reached are added up (each shard instruments only its own mutants), and
     /// the duration and the timeout are the longest. When the shards ran different tests, there is no one baseline:
     /// nil, and a warning with each shard's counts and why.
-    static func mergedBaseline(_ shards: [Entry], testsPerShard: Bool) -> (RunReport.Baseline?, RunWarning?) {
+    static func mergedBaseline(_ shards: [Entry], testsPerShard: Bool) throws -> (RunReport.Baseline?, RunWarning?) {
         let present = shards.compactMap { s in s.report.baseline.map { (index: s.shard.index, baseline: $0) } }
         guard let first = present.first?.baseline else { return (nil, nil) }
         func tests(_ b: RunReport.Baseline) -> String {
@@ -313,22 +316,31 @@ public enum ShardMerge {
         let all = present.map(\.baseline)
         return (RunReport.Baseline(durationSeconds: all.map(\.durationSeconds).max() ?? first.durationSeconds, testCount: first.testCount,
                                    passedTests: first.passedTests, skippedTests: first.skippedTests,
-                                   reachedCount: all.reduce(0) { $0 + $1.reachedCount },
+                                   reachedCount: try add(all.map(\.reachedCount), "switches reached in the baselines"),
                                    timeoutSeconds: all.map(\.timeoutSeconds).max() ?? first.timeoutSeconds), nil)
     }
 
+    /// The counts of the shards added up; a sum that the tool cannot hold is an error, not a trap.
+    static func add(_ values: [Int], _ what: String) throws -> Int {
+        try values.reduce(0) { total, value in
+            let (sum, overflow) = total.addingReportingOverflow(value)
+            if overflow { throw MergeError.countOverflow(what) }
+            return sum
+        }
+    }
+
     /// The times and counts of the shards added up: machine time, not the wall-clock time of the shards side by side.
-    static func sum(_ all: [RunDurations]) -> RunDurations {
+    static func sum(_ all: [RunDurations]) throws -> RunDurations {
         var d = RunDurations()
+        d.buildCount = try add(all.map(\.buildCount), "builds")
+        d.executedMutants = try add(all.map(\.executedMutants), "executed mutants")
         for x in all {
             d.generationSeconds += x.generationSeconds
             d.copySeconds += x.copySeconds
             d.buildSeconds += x.buildSeconds
-            d.buildCount += x.buildCount
             d.baselineSeconds += x.baselineSeconds
             d.finalBaselineSeconds += x.finalBaselineSeconds
             d.mutantSeconds += x.mutantSeconds
-            d.executedMutants += x.executedMutants
             d.totalSeconds += x.totalSeconds
             if let phase = x.mutantPhaseSeconds { d.mutantPhaseSeconds = (d.mutantPhaseSeconds ?? 0) + phase }
         }

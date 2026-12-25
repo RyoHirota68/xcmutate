@@ -109,6 +109,20 @@ struct ShardTests {
                                                                                     notExaminedThen: [], entries: []) }) else {
             Issue.record("a shard of --retry-unresolved"); return
         }
+        // Counts that add up to more than Int.max: an error, not a trap
+        var huge2 = (1...2).map { Self.shard($0, of: 2) }
+        for i in huge2.indices {
+            huge2[i].testSelection = RunReport.TestSelection(mode: "reach", narrowedMutants: Int.max, fallback: false, onlyTesting: [], matches: [])
+        }
+        #expect(Self.refusal(huge2) == .countOverflow("narrowed mutants"))
+        huge2 = (1...2).map { Self.shard($0, of: 2) }
+        for i in huge2.indices {
+            huge2[i].baseline = RunReport.Baseline(durationSeconds: 1, testCount: 5, reachedCount: Int.max, timeoutSeconds: 10)
+        }
+        #expect(Self.refusal(huge2) == .countOverflow("switches reached in the baselines"))
+        huge2 = (1...2).map { Self.shard($0, of: 2) }
+        for i in huge2.indices { huge2[i].durations.executedMutants = Int.max }
+        #expect(Self.refusal(huge2) == .countOverflow("executed mutants"))
         // The missing ones of a split into Int.max shards: counted, and at most `shownMissing` of them named
         let huge = refusal { $0.shard?.count = Int.max }
         #expect(huge == .missingShards(Array(2...(ShardMerge.shownMissing + 1)), total: Int.max - 1))
