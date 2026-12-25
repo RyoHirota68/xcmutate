@@ -282,6 +282,7 @@ struct ControlRunTests {
                 for recheck in [false, true] {
                     let project = Project()
                     project.recheck = recheck
+                    project.fullConfirmation = confirmation == .full
                     project.suites = [0: "A"]
                     project.behaviours = [0: behaviour]
                     let status: String
@@ -323,7 +324,7 @@ struct ControlRunTests {
         "fails all recheck=true: Killed m0 c:T/A",
         "fails none recheck=false: Killed m0",
         "fails none recheck=true: Killed m0",
-        "fails full recheck=false: RunnerError m0 c:T/A c m0 m0",
+        "fails full recheck=false: Killed m0 c:T/A c m0:all",
         "fails full recheck=true: Killed m0 c:T/A c m0:all",
         "failsOnlyWhenEveryTestRuns auto recheck=false: Survived m0",
         "failsOnlyWhenEveryTestRuns auto recheck=true: Killed m0 m0:all c m0:all",
@@ -339,7 +340,7 @@ struct ControlRunTests {
         "failsOnlyWhenNarrowed all recheck=true: Killed m0 c:T/A",
         "failsOnlyWhenNarrowed none recheck=false: Killed m0",
         "failsOnlyWhenNarrowed none recheck=true: Killed m0",
-        "failsOnlyWhenNarrowed full recheck=false: RunnerError m0 c:T/A c m0 m0",
+        "failsOnlyWhenNarrowed full recheck=false: Survived m0 c:T/A c m0:all",
         "failsOnlyWhenNarrowed full recheck=true: Survived m0 c:T/A c m0:all",
         "failsOnceWhenEveryTestRuns auto recheck=false: Survived m0",
         "failsOnceWhenEveryTestRuns auto recheck=true: Survived m0 m0:all c m0:all",
@@ -355,7 +356,7 @@ struct ControlRunTests {
         "crashesWhileBRuns all recheck=true: Crash m0 c:T/A m0:all",
         "crashesWhileBRuns none recheck=false: Crash m0",
         "crashesWhileBRuns none recheck=true: Crash m0",
-        "crashesWhileBRuns full recheck=false: Crash m0 c:T/A m0 c m0 c m0",
+        "crashesWhileBRuns full recheck=false: Crash m0 c:T/A m0:all c m0 c m0",
         "crashesWhileBRuns full recheck=true: Crash m0 c:T/A m0:all c m0:all c m0:all",
         "hangs auto recheck=false: Timeout m0 c:T/A",
         "hangs auto recheck=true: Timeout m0 c:T/A",
@@ -363,7 +364,7 @@ struct ControlRunTests {
         "hangs all recheck=true: Timeout m0 c:T/A",
         "hangs none recheck=false: Timeout m0",
         "hangs none recheck=true: Timeout m0",
-        "hangs full recheck=false: Timeout m0 c:T/A c m0",
+        "hangs full recheck=false: Timeout m0 c:T/A c m0:all",
         "hangs full recheck=true: Timeout m0 c:T/A c m0:all",
     ]
 
