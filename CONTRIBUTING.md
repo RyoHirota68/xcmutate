@@ -323,8 +323,10 @@ validates the merged result against its manifest and lists what the run decides.
 `scripts/portable-unit-tests.sh` leaves out and tests that skip themselves there do not run, so such a test may detect or
 reach a mutant that every test on Linux lets pass. A run on Linux therefore decides only Killed.
 `scripts/self-mutation-linux.py classify` lists every other verdict there (Survived, NotReached, Crash, Timeout,
-CompileError, no verdict) as not examined, with the reason, and writes those keys for `--only` of a run on macOS; code
-in a branch of `#if` that Linux does not compile gets no mutant there, and the run on macOS makes its own. None of these
+CompileError, no verdict) as not examined, with the reason, and writes those keys for `--only` of a run on macOS.
+Without `--destination` the tool evaluates `#if` for macOS on Linux too, so the run makes the mutants of a run on macOS
+key for key (code under `#if os(macOS)` gets mutants that no test on Linux reaches, NotReached there) and those keys are
+the whole rest of the selection; `classify` refuses a run whose mutants were made for another platform. None of these
 keys is counted as Killed or Survived from Linux. `scripts/self-mutation-linux.py compare <run on macOS> <run on Linux>`
 checks the Linux decisions against a run of the same selection and sources on macOS, key by key, with the times of
 both.

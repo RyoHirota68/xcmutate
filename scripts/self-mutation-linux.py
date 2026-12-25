@@ -15,12 +15,14 @@ self-mutation.sh leaves out on Linux, and tests that skip themselves there. A te
 mutant that every test on Linux lets pass, and may reach one that no test on Linux reaches. A run on Linux therefore
 decides only Killed: a test failed while the mutant's switch was on, after the same tests passed without mutants.
 Every other verdict there (Survived, NotReached, Crash and Timeout, which depend on how the platform ends a process,
-CompileError and the mutants without a verdict) is not examined on Linux and is left to a run on macOS. Code that Linux
-does not compile (a branch of `#if` that is inactive there) gets no mutant on Linux at all; the run on macOS makes its
-own mutants there.
+CompileError and the mutants without a verdict) is not examined on Linux and is left to a run on macOS. Without
+--destination the tool evaluates `#if` for macOS on Linux too (the report's `generator` says `platform macOS`), so a
+run on Linux makes the mutants of a run on macOS, key for key: code under `#if os(macOS)` gets its mutants, which no
+test on Linux reaches (NotReached there, left to macOS), and branches that macOS does not compile get none on either
+platform. The keys left to macOS are therefore the whole rest of the selection.
 
 `classify` checks that the directory holds a whole run on Linux (--runner swiftpm, exit 0, not cut short, no key left
-to run) and lists the keys it decides and those it leaves to macOS, each with its verdict on Linux and the reason.
+to run, mutants made for macOS) and lists the keys it decides and those it leaves to macOS, each with its verdict on Linux and the reason.
 --keys writes the keys left to macOS, one per line, for `--only` of a run on macOS. Exit 0, or 2 when the directory is
 not such a run.
 
@@ -151,8 +153,20 @@ def place(result):
 
 # --- classify --------------------------------------------------------------------------------------------------------
 
+def platform_of(report):
+    """The platform for which the run evaluated `#if` (its report's `generator`), or None for a report without it."""
+    for entry in report.get("generator") or []:
+        if isinstance(entry, str) and entry.startswith("platform "):
+            return entry[len("platform "):]
+    return None
+
+
 def classify(directory):
     record, report = whole_run(directory, "swiftpm")
+    platform = platform_of(report)
+    if platform not in (None, "macOS"):
+        # Its keys would not be those of a run on macOS, and --only of the keys left would miss mutants
+        raise Refused(f"the run in {directory} made its mutants for the platform {platform}, not for macOS")
     results = verdicts(report)
     decided, left = [], []
     counts = {}
@@ -168,10 +182,10 @@ def classify(directory):
                      operator=entry.get("operator"), declaration=entry.get("enclosingDecl"))
                 for entry in report.get("ignored") or []
                 if isinstance(entry, dict) and entry.get("reason") == "inactive-if-config"]
-    return dict(version=VERSION, directory=os.path.abspath(directory), head=record.get("head"),
+    return dict(version=VERSION, directory=os.path.abspath(directory), head=record.get("head"), platform=platform,
                 sinceCommit=record.get("sinceCommit"), arguments=record["arguments"],
                 selection=selection_of(record["arguments"]), counts=counts, decided=decided, leftToMacOS=left,
-                inactiveOnLinux=inactive)
+                inactiveOnMacOS=inactive)
 
 
 def print_classification(result):
@@ -185,10 +199,12 @@ def print_classification(result):
         by_verdict.setdefault(entry["linux"], []).append(entry)
     for status, entries in sorted(by_verdict.items(), key=lambda item: str(item[0])):
         print(f"  - {len(entries)} {status} on Linux: {entries[0]['reason']}")
-    if result["inactiveOnLinux"]:
-        files = sorted({str(entry["file"]) for entry in result["inactiveOnLinux"]})
-        print(f"- {len(result['inactiveOnLinux'])} candidates in branches of `#if` that Linux does not compile, in"
-              f" {len(files)} file(s), got no mutant here; the run on macOS makes its own mutants there")
+    print(f"- `#if` evaluated for {result['platform'] or 'macOS (the report does not say)'}: the mutants are those of a"
+          " run on macOS, and the keys left are the rest of the selection")
+    if result["inactiveOnMacOS"]:
+        files = sorted({str(entry["file"]) for entry in result["inactiveOnMacOS"]})
+        print(f"- {len(result['inactiveOnMacOS'])} candidates in branches of `#if` that macOS does not compile, in"
+              f" {len(files)} file(s), got no mutant, as in a run on macOS")
 
 
 # --- compare ---------------------------------------------------------------------------------------------------------

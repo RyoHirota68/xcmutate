@@ -82,13 +82,24 @@ jobs:
         run: |
           case "$PARTS" in ''|*[!0-9]*) echo "::error::parts must be a number from 1 to 64"; exit 1 ;; esac
           if [ "$PARTS" -lt 1 ] || [ "$PARTS" -gt 64 ]; then echo "::error::parts must be from 1 to 64"; exit 1; fi
-          read -ra words <<< "$ARGUMENTS"
+          read -ra given <<< "$ARGUMENTS"
+          # --since as a full SHA: each part checks out the plan's commit detached, where a branch name may name
+          # nothing or another commit
+          words=(); previous=""
+          for word in "${given[@]}"; do
+            case "$previous:$word" in
+              --since:*) word=$(git rev-parse --verify "$word^{commit}") || { echo "::error::--since $word names no commit"; exit 1; } ;;
+              *:--since=*) word="--since=$(git rev-parse --verify "${word#--since=}^{commit}")" || { echo "::error::$word names no commit"; exit 1; } ;;
+            esac
+            words+=("$word"); previous="$word"
+          done
           scripts/self-mutation-queue.py plan "$QUEUE" --parts "$PARTS" -- --runner swiftpm "${words[@]}"
           echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "parts=$(python3 -c "import json; print(json.dumps(list(range(1, $PARTS + 1))))")" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: self-mutation-linux-plan
           path: |
             ${{ env.QUEUE }}/plan.json
@@ -132,6 +143,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: self-mutation-linux-part-${{ matrix.part }}
           path: |
             ${{ env.QUEUE }}/part-${{ matrix.part }}/selection.json
@@ -145,6 +157,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: self-mutation-linux-part-${{ matrix.part }}-logs-attempt-${{ github.run_attempt }}
           path: ${{ env.QUEUE }}/part-${{ matrix.part }}/work/logs/
           if-no-files-found: ignore
@@ -190,12 +203,15 @@ jobs:
           done
           # Exit 2: a part is missing or not whole. Otherwise the run's judgement as a check of macOS (1 with a
           # Survived), which does not apply to a run on Linux: the next steps say what it decides
-          scripts/self-mutation-queue.py merge "$QUEUE"; status=$?
+          status=0
+          scripts/self-mutation-queue.py merge "$QUEUE" || status=$?
           if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then exit "$status"; fi
           scripts/self-mutation-evidence.py validate "$QUEUE/merged" --json "$QUEUE/validation.json"
 
       - name: What the run decides
         if: ${{ !cancelled() && steps.merge.outcome == 'success' }}
+        # bash with pipefail: a refusal of classify fails the step through tee
+        shell: bash
         run: |
           scripts/self-mutation-linux.py classify "$QUEUE/merged" --json "$QUEUE/linux.json" \
             --keys "$QUEUE/left-to-macos.txt" | tee "$QUEUE/summary.txt"
@@ -212,6 +228,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
+          overwrite: true
           name: self-mutation-linux
           path: |
             ${{ env.QUEUE }}/plan.json

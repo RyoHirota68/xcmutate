@@ -63,7 +63,8 @@ import Testing
             let inactive: [String: Any] = ["reason": "inactive-if-config", "file": "Sources/A.swift", "start": ["line": 3],
                                            "operator": "boundary", "enclosingDecl": "f()"]
             let out = try Self.result(directory, "linux", arguments: Self.linuxArguments, head: head, verdicts: verdicts,
-                                      report: ["ignored": [inactive, ["reason": "arid-call", "file": "Sources/A.swift"]]])
+                                      report: ["ignored": [inactive, ["reason": "arid-call", "file": "Sources/A.swift"]],
+                                               "generator": ["operators default", "platform macOS"]])
             let keys = directory.appendingPathComponent("keys.txt"), json = directory.appendingPathComponent("linux.json")
             let classified = try Self.run(repository, ["classify", out.path, "--keys", keys.path, "--json", json.path])
             #expect(classified.status == 0, "\(classified.output)")
@@ -71,11 +72,12 @@ import Testing
             #expect(classified.output.contains("left to the run on macOS: 6"), "\(classified.output)")
             #expect(classified.output.contains("1 Survived on Linux: every test that runs on Linux passed"), "\(classified.output)")
             #expect(classified.output.contains("1 RunnerError on Linux: no verdict that a run on Linux decides"), "\(classified.output)")
-            #expect(classified.output.contains("1 candidates in branches of `#if` that Linux does not compile"), "\(classified.output)")
+            #expect(classified.output.contains("1 candidates in branches of `#if` that macOS does not compile"), "\(classified.output)")
+            #expect(classified.output.contains("`#if` evaluated for macOS:"), "\(classified.output)")
             #expect(try String(contentsOf: keys, encoding: .utf8) == "K2\nK3\nK4\nK5\nK6\nK7\n")
             let written = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: json)) as? [String: Any])
             #expect(written["decided"] as? [String] == ["K1"])
-            #expect((written["inactiveOnLinux"] as? [Any])?.count == 1)
+            #expect((written["inactiveOnMacOS"] as? [Any])?.count == 1)
         }
     }
 
@@ -92,6 +94,8 @@ import Testing
                 ("shard", Self.linuxArguments, [:], ["shard": ["index": 1, "count": 2]], [("K1", "Killed")], "one shard"),
                 ("twice", Self.linuxArguments, [:], [:], [("K1", "Killed"), ("K1", "Survived")], "given twice"),
                 ("elsewhere", Self.linuxArguments, [:], ["commit": ["sha": "other"]], [("K1", "Killed")], "was made at other"),
+                ("platform", Self.linuxArguments, [:], ["generator": ["platform linux"]], [("K1", "Killed")],
+                 "for the platform linux, not for macOS"),
             ]
             for (name, arguments, record, report, verdicts, expected) in cases {
                 let out = try Self.result(directory, name, arguments: arguments, head: head, verdicts: verdicts,
