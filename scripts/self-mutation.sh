@@ -6,10 +6,17 @@
 #   scripts/self-mutation.sh                                  # the lines this branch changed since it left origin/main
 #   scripts/self-mutation.sh --since v0.22.0                  # what changed since a commit (any `run` option works)
 #   scripts/self-mutation.sh Sources/MutatorCore/Flattener.swift ...   # whole files (hours for some: see below)
+#   scripts/self-mutation.sh --runner swiftpm --since <commit> --shard 3/16   # on Linux: swift test, one share
 #
 # Without arguments it runs as the check of a pull request does (CONTRIBUTING.md): --since the merge base of HEAD with
 # SELF_MUTATION_BASE (default origin/main), so that only the lines the branch changed are mutated, and not the changes
-# that the base made after the branch left it.
+# that the base made after the branch left it. So does a run given nothing but the runner (--runner swiftpm).
+#
+# With --runner swiftpm (to be given on Linux, where there is no xcodebuild) the tool builds and tests the package with
+# SwiftPM, without --shared-process and --select-tests reach: on Linux neither is available, so every mutant runs every
+# test that the run keeps, and a test that runs only on macOS may detect or reach a mutant that every test on Linux lets
+# pass. scripts/self-mutation-linux.py says which of the verdicts of such a run count
+# (.github/workflows/self-mutation-linux.yml).
 #
 # The tests that compile and run programs with swiftc, and those that run the built executable, are left out:
 # they take most of the time of a test run and exercise the instrumentation, not the code mutated here. So are the
@@ -56,6 +63,17 @@ exec 9>>"$OUT/.lock"
   exit 2
 }
 
+# The value of --runner among the arguments (`--runner X` or `--runner=X`); xcodebuild when there is none
+runner_of() {
+  local previous="" argument runner=xcodebuild
+  for argument in "$@"; do
+    case "$argument" in --runner=*) runner="${argument#--runner=}" ;; esac
+    [ "$previous" = "--runner" ] && runner="$argument"
+    previous="$argument"
+  done
+  echo "$runner"
+}
+
 RESUME=()
 if [ "${1:-}" = "--resume" ]; then
   [ $# -eq 1 ] || { echo "self-mutation: --resume continues the recorded selection and takes no other argument"; exit 64; }
@@ -65,6 +83,11 @@ if [ "${1:-}" = "--resume" ]; then
   rm -f "$OUT/.arguments"
   RESUME=(--resume)
 else
+  # Nothing but the runner: the lines the branch changed, as without arguments
+  ONLY_RUNNER=()
+  if [ $# -eq 2 ] && [ "$1" = "--runner" ]; then ONLY_RUNNER=("$@"); set --
+  elif [ $# -eq 1 ] && [ "${1#--runner=}" != "$1" ]; then ONLY_RUNNER=("$1"); set --
+  fi
   if [ $# -eq 0 ]; then
     BASE="${SELF_MUTATION_BASE:-origin/main}"
     MERGE_BASE="$(git merge-base "$BASE" HEAD 2>/dev/null)" || {
@@ -77,7 +100,7 @@ else
         "give --since <commit> or files" >&2
       exit 2
     fi
-    set -- --since "$MERGE_BASE"
+    set -- "${ONLY_RUNNER[@]+"${ONLY_RUNNER[@]}"}" --since "$MERGE_BASE"
   fi
   # The reports of an earlier run must not be taken for those of this one when this one stops before writing its own
   rm -f "$OUT/report.json" "$OUT/report.md" "$OUT/gaps.json"
@@ -104,6 +127,13 @@ SLOW=(ExecutionOracleTests CompilableShapesTests EmbeddingTokenTests CommandLine
 # work copy does not have.
 SKIP=(--skip-testing ScriptTests)
 for suite in "${SLOW[@]}"; do SKIP+=(--skip-testing "MutatorCoreTests/$suite"); done
+if [ "$(runner_of "$@")" = swiftpm ]; then
+  # The runner itself is among the arguments, which selection.json records
+  TARGET=()
+else
+  # Another value of --runner is the tool's to refuse
+  TARGET=(--scheme xcmutate-Package --destination 'platform=macOS' --shared-process --select-tests reach)
+fi
 
 # The scheme of a package with several products is <package>-Package
 # In the foreground, with a trap: a signal to the process group (Ctrl-C, SIGHUP of a closed terminal, a CI job's
@@ -111,8 +141,7 @@ for suite in "${SLOW[@]}"; do SKIP+=(--skip-testing "MutatorCoreTests/$suite"); 
 # exit status. A signal to this script alone does not stop the tool: the script waits for it, so that no run is left
 # behind without its exit status (the tool's lock on its work directory keeps another run out meanwhile)
 trap 'echo "self-mutation: signal received; waiting for xcmutate run to end" >&2' TERM HUP INT
-"$BIN" run --root . --package . --scheme xcmutate-Package --destination 'platform=macOS' \
-  --work-dir "$OUT/work" --shared-process --select-tests reach "${SKIP[@]}" \
+"$BIN" run --root . --package . "${TARGET[@]+"${TARGET[@]}"}" --work-dir "$OUT/work" "${SKIP[@]}" \
   --reporter text --report json:"$OUT/report.json" --report markdown:"$OUT/report.md" --report agent:"$OUT/gaps.json" \
   "${RESUME[@]+"${RESUME[@]}"}" "$@" 9>&-
 STATUS=$?

@@ -9,6 +9,8 @@ and complete, merges their reports with `xcmutate merge` and judges the merged r
     scripts/self-mutation-queue.py work <dir>                                  # one more worker (another shell)
     scripts/self-mutation-queue.py status <dir> [--json]                       # each part, and the times of the run
     scripts/self-mutation-queue.py merge <dir>                                 # <dir>/merged, judged
+    scripts/self-mutation-queue.py plan <dir> --parts 16 -- --runner swiftpm --since <sha>   # plan only (CI)
+    scripts/self-mutation-queue.py part <dir> 3                                # run part 3 here, without a slot (CI)
 
 The arguments after `--` are those of scripts/self-mutation.sh (files, --since <tag>, options of `xcmutate run`).
 
@@ -49,6 +51,12 @@ The arguments after `--` are those of scripts/self-mutation.sh (files, --since <
   plan's arguments without --shard and `mergedParts`; manifest.json binds the plan, each part's selection.json and
   report.json and the merged files by their SHA-256 (scripts/self-mutation-evidence.py describes it and validates a
   merged result with it). scripts/release-readiness.py validates a merged result, and does not count one yet (#362).
+
+- `plan` and `part` are for machines that each run one part, such as the jobs of a CI matrix
+  (.github/workflows/self-mutation-linux.yml): `plan` writes plan.json and builds the tool without starting workers,
+  and `part` checks the plan as a worker does and runs part k in the foreground, without a slot, a claim or the
+  queue.log entries of a worker. Every machine must see the plan's directory, the checkout and the tool at the paths
+  of plan.json; `merge` then takes the parts as it takes those of workers.
 
 Environment: XCMUTATE_HEAVY_* as scripts/heavy-slot.py reads them. For tests: SELF_MUTATION_QUEUE_COMMAND replaces
 scripts/self-mutation.sh, SELF_MUTATION_QUEUE_INTERVAL the seconds between looks at the slots (default 60).
@@ -340,8 +348,9 @@ def plan_for(directory, parts, arguments):
             # A profile or a config file can set gates and limits as well
             fail(f"the arguments take no gate ({', '.join(gates)}; a profile or --config can set one): `merge` judges"
                  " the merged result")
-        if not arguments:
-            # self-mutation.sh takes its default files only when it gets no argument, and each part gets --shard
+        if not without_runner(arguments):
+            # self-mutation.sh takes its default files only when it gets no argument but the runner, and each part
+            # gets --shard
             fail("give the files or --since <tag> after --: self-mutation.sh's default files are not taken with --shard")
         inside = os.path.relpath(directory, REPO)
         if not inside.startswith("..") and subprocess.run(["git", "-C", REPO, "check-ignore", "-q", inside + "/"],
@@ -388,6 +397,19 @@ def plan_for(directory, parts, arguments):
     if arguments and arguments != plan["arguments"]:
         fail(f"{directory} holds a split of {' '.join(plan['arguments'])}; give no arguments to continue it")
     return plan
+
+
+def without_runner(arguments):
+    """The arguments without --runner and its value."""
+    out, skip = [], False
+    for word in arguments:
+        if skip:
+            skip = False
+        elif word == "--runner":
+            skip = True
+        elif not word.startswith("--runner="):
+            out.append(word)
+    return out
 
 
 def tree_digest(directory):
@@ -730,6 +752,54 @@ def command_status(options):
     return 0
 
 
+def command_plan(options):
+    plan = plan_for(options.directory, options.parts, options.arguments)
+    check_plan(plan, options.directory)
+    print(f"self-mutation-queue: planned {plan['parts']} parts of {' '.join(plan['arguments'])} at {plan['head']}")
+    return 0
+
+
+def command_part(options):
+    """Part k in the foreground: self-mutation.sh in <dir>/part-k with the plan's tool and arguments. Its exit status
+    is the run's; a part that is done already is not run again, and one that was cut short is continued."""
+    plan = plan_for(options.directory, None, [])
+    check_plan(plan, options.directory)
+    index = options.index
+    if not 1 <= index <= plan["parts"]:
+        fail(f"part {index} is not one of the plan's parts 1 … {plan['parts']}")
+    state, why = part_state(plan, options.directory, index)
+    if state == DONE:
+        print(f"self-mutation-queue: part {index} is done already ({why})")
+        return 0
+    if state == RUNNING:
+        fail(f"part {index} is {state} ({why})")
+    path = part_directory(options.directory, index)
+    if state == FAILED:
+        # Asked for by name, as --retry-failed asks a worker: started again from the beginning, without what the failed
+        # run left (its exit status, its report and its journal)
+        print(f"self-mutation-queue: part {index} failed ({why}); starting it again")
+        for name in ("selection.json", "report.json", "report.md", "gaps.json"):
+            if os.path.exists(os.path.join(path, name)):
+                os.remove(os.path.join(path, name))
+        shutil.rmtree(os.path.join(path, "work", "journal"), ignore_errors=True)
+    os.makedirs(path, exist_ok=True)
+    # As a worker decides: --resume only for a run cut short that it can continue (a whole report without an exit
+    # status is started again, which --resume would refuse)
+    resume = state == INTERRUPTED and mode_of(plan, options.directory, index, state) == "resume"
+    script = os.environ.get("SELF_MUTATION_QUEUE_COMMAND") or os.path.join(REPO, "scripts", "self-mutation.sh")
+    command = [script] + (["--resume"] if resume else shard_arguments(plan, index))
+    environment = dict(os.environ, SELF_MUTATION_OUT=path, XCMUTATE_BIN=plan["tool"])
+    environment.pop("SELF_MUTATION_BUILT_FROM", None)
+    if plan.get("builtFrom"):
+        environment["SELF_MUTATION_BUILT_FROM"] = plan["builtFrom"]
+    # As a worker runs its part: in a session of its own, with the first signal passed on once, so that the script
+    # waits for the tool and records its exit status (a second one would end the tool without its report)
+    on_signals()
+    # A continuation that fails (a build, a baseline, the tool refusing the journal) fails the call; the next call
+    # continues from the journal again. One that keeps failing needs a new plan (CONTRIBUTING.md)
+    return wait(subprocess.Popen(command, cwd=REPO, env=environment, start_new_session=True), group=True)
+
+
 def command_merge(options):
     directory = options.directory
     plan = read_json(os.path.join(directory, "plan.json"))
@@ -786,6 +856,12 @@ def main():
     status = commands.add_parser("status", help="the parts and the times of the run")
     status.add_argument("directory")
     status.add_argument("--json", action="store_true")
+    planned = commands.add_parser("plan", help="plan a split and build the tool, without workers")
+    planned.add_argument("directory")
+    planned.add_argument("--parts", type=int, required=True, help="the number of parts")
+    one_part = commands.add_parser("part", help="run one part of a planned split here, without a slot")
+    one_part.add_argument("directory")
+    one_part.add_argument("index", type=int)
     merge = commands.add_parser("merge", help="merge the parts and judge the result")
     merge.add_argument("directory")
     check = commands.add_parser("check", help=argparse.SUPPRESS)
@@ -795,8 +871,8 @@ def main():
     split = words.index("--") if "--" in words else len(words)
     options = parser.parse_args(words[:split])
     options.arguments = words[split + 1:]
-    if options.arguments and options.command != "run":
-        parser.error("only run takes the arguments of self-mutation.sh")
+    if options.arguments and options.command not in ("run", "plan"):
+        parser.error("only run and plan take the arguments of self-mutation.sh")
     options.directory = os.path.abspath(options.directory)
     if options.command == "run":
         if options.workers is not None and options.workers < 1:
@@ -806,7 +882,8 @@ def main():
         # The shell of a part, before it starts: exit 2 when the plan does not hold any more
         check_plan(plan_for(options.directory, None, []), options.directory)
         return 0
-    return dict(work=command_work, status=command_status, merge=command_merge)[options.command](options)
+    return dict(work=command_work, status=command_status, merge=command_merge, plan=command_plan,
+                part=command_part)[options.command](options)
 
 
 if __name__ == "__main__":

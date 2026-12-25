@@ -593,6 +593,94 @@ import Testing
             // self-mutation.sh takes its default files only without arguments, and each part gets --shard
             let defaults = try Self.run(["run", queue.path, "--parts", "2"], Self.environment(directory))
             #expect(defaults.status == 2 && defaults.output.contains("give the files or --since"), "\(defaults.output)")
+            let runnerOnly = try Self.run(["plan", queue.path, "--parts", "2", "--", "--runner", "swiftpm"],
+                                          Self.environment(directory))
+            #expect(runnerOnly.status == 2 && runnerOnly.output.contains("give the files or --since"), "\(runnerOnly.output)")
+        }
+    }
+
+    /// `plan` and `part`, as the jobs of a CI matrix use them: a plan without workers, then each part run on its own
+    /// in the foreground (no slot, no claim), and the merge of a worker's parts, which validates. A part that is done
+    /// is not run again, a part outside the plan is refused, and a plan is not made again with another number of
+    /// parts.
+    @Test func planAndPartRunASplitOneMachinePerPart() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let environment = Self.environment(directory, seconds: 0.1)
+            let planned = try Self.run(["plan", queue.path, "--parts", "3", "--", "--runner", "swiftpm", "Sources/A.swift"],
+                                       environment)
+            #expect(planned.status == 0, "\(planned.output)")
+            #expect(planned.output.contains("planned 3 parts of --runner swiftpm Sources/A.swift"), "\(planned.output)")
+            #expect(try Self.states(queue, environment).values.allSatisfy { $0 == "pending" })
+            for index in 1...3 {
+                let part = try Self.run(["part", queue.path, "\(index)"], environment)
+                #expect(part.status == 0, "\(part.output)")
+                let record = try Self.json(queue.appendingPathComponent("part-\(index)/selection.json"))
+                #expect(record["arguments"] as? [String] == ["--runner", "swiftpm", "Sources/A.swift", "--shard", "\(index)/3"])
+            }
+            // No slot was taken and no worker claimed a part
+            #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("slot.log").path))
+            #expect(!FileManager.default.fileExists(atPath: queue.appendingPathComponent("part-1/claim.json").path))
+            // Stopped after a whole report and before its exit status was recorded, with a journal: started again,
+            // not continued (--resume refuses a run that left no mutant to run)
+            let second = queue.appendingPathComponent("part-2")
+            var record = try Self.json(second.appendingPathComponent("selection.json"))
+            record.removeValue(forKey: "exitStatus")
+            try JSONSerialization.data(withJSONObject: record).write(to: second.appendingPathComponent("selection.json"))
+            let journal = second.appendingPathComponent("work/journal")
+            try FileManager.default.createDirectory(at: journal, withIntermediateDirectories: true)
+            try (#"{"header":{"startedAt":"\#(try #require(record["startedAt"] as? String))"}}"# + "\n" + #"{"settled":{"key":"k"}}"# + "\n")
+                .write(to: journal.appendingPathComponent("observations.jsonl"), atomically: true, encoding: .utf8)
+            let restarted = try Self.run(["part", queue.path, "2"], environment)
+            #expect(restarted.status == 0, "\(restarted.output)")
+            #expect(try Self.json(second.appendingPathComponent("selection.json"))["arguments"] as? [String]
+                    == ["--runner", "swiftpm", "Sources/A.swift", "--shard", "2/3"])
+            // A failed part (exit 7: mutants that could not be run) asked for again starts from the beginning, as a
+            // rerun of a CI job asks for it
+            let third = queue.appendingPathComponent("part-3/selection.json")
+            var failed = try Self.json(third)
+            failed["exitStatus"] = 7
+            try JSONSerialization.data(withJSONObject: failed).write(to: third)
+            let retried = try Self.run(["part", queue.path, "3"], environment)
+            #expect(retried.status == 0 && retried.output.contains("part 3 failed"), "\(retried.output)")
+            #expect(try Self.json(third)["exitStatus"] as? Int == 0)
+            let again = try Self.run(["part", queue.path, "2"], environment)
+            #expect(again.status == 0 && again.output.contains("part 2 is done already"), "\(again.output)")
+            let outside = try Self.run(["part", queue.path, "4"], environment)
+            #expect(outside.status == 2 && outside.output.contains("not one of the plan's parts"), "\(outside.output)")
+            let renumbered = try Self.run(["plan", queue.path, "--parts", "4"], environment)
+            #expect(renumbered.status == 2 && renumbered.output.contains("never renumbered"), "\(renumbered.output)")
+            // The parts are merged, but a run with --runner swiftpm is not the check of macOS (exit 1, which the
+            // workflow lets through to classify)
+            let merged = try Self.run(["merge", queue.path], environment)
+            #expect(merged.status == 1 && merged.output.contains("--runner swiftpm is not this check"), "\(merged.output)")
+            #expect(Set(try Self.mergedKeys(queue)) == Self.keys)
+            let valid = try Self.evidence(["validate", queue.appendingPathComponent("merged").path])
+            #expect(valid.status == 0, "\(valid.output)")
+        }
+    }
+
+    /// A part cut short is continued. A continuation that fails is the call's failure, and does not throw away what
+    /// the part judged: the next call continues it again.
+    @Test func aContinuationThatFailsIsContinuedAgain() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let cut = directory.appendingPathComponent("cut"), fail = directory.appendingPathComponent("fail")
+            try "1".write(to: cut, atomically: true, encoding: .utf8)
+            let environment = Self.environment(directory, seconds: 0.1, extra: ["FAKE_CUT": cut.path, "FAKE_FAIL": fail.path])
+            #expect(try Self.run(["plan", queue.path, "--parts", "1", "--", "--runner", "swiftpm", "Sources/A.swift"],
+                                 environment).status == 0)
+            let first = try Self.run(["part", queue.path, "1"], environment)
+            #expect(first.status == 130, "\(first.output)")
+            // The continuation fails (as a build would) and leaves the run cut short; the next call continues it
+            try "1".write(to: fail, atomically: true, encoding: .utf8)
+            let failed = try Self.run(["part", queue.path, "1"], environment)
+            #expect(failed.status == 1, "\(failed.output)")
+            let second = try Self.run(["part", queue.path, "1"], environment)
+            #expect(second.status == 0, "\(second.output)")
+            let record = try Self.json(queue.appendingPathComponent("part-1/selection.json"))
+            #expect((record["resumedAt"] as? [Any])?.count == 2, "\(record)")
+            #expect(try Self.json(queue.appendingPathComponent("part-1/selection.json"))["exitStatus"] as? Int == 0)
         }
     }
 }

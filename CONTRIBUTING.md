@@ -311,6 +311,38 @@ judges a run; it also writes `merged/manifest.json`, which binds the plan, each 
 merged result against that manifest without running anything (every part once, unchanged since the merge, whole, and
 together the merged report), and `scripts/self-mutation-evidence.py compare <whole run> <dir>/merged` compares two
 results of one selection key by key and refuses results of different commits or selections.
+On machines that each run one part, such as the jobs of a CI matrix, `plan <dir> --parts n -- <arguments>` records the
+split without starting workers and `part <dir> k` runs part k in the foreground without a slot.
+
+The workflow `self-mutation-linux.yml` runs a selection that way on GitHub's Linux runners, which are free far more
+often than its macOS runners and this Mac: `gh workflow run self-mutation-linux.yml -f arguments="--since <sha>" -f
+parts=16 --ref <branch>` (another workflow can call it, `uses: ./.github/workflows/self-mutation-linux.yml`). Each part
+runs `scripts/self-mutation.sh --runner swiftpm … --shard k/n` in the `swift` container, and a last job merges the parts,
+validates the merged result against its manifest and lists what the run decides. On Linux the tool runs without
+`--shared-process` and `--select-tests reach`, and the tests compiled only for macOS, the suites that
+`scripts/portable-unit-tests.sh` leaves out and tests that skip themselves there do not run, so such a test may detect or
+reach a mutant that every test on Linux lets pass. A run on Linux therefore decides only Killed. Without the reach of
+the tests every mutant runs every test that the run keeps there, so a test that fails now and then counts against
+every mutant it runs with: the tests of the scripts (the test target `ScriptTests`, which runs no code of Sources) are
+left out with either runner, and in a trial at a commit from before they were, one of them made the only two Killed on
+Linux that a run on macOS did not confirm.
+`scripts/self-mutation-linux.py classify` lists every other verdict there (Survived, NotReached, Crash, Timeout,
+CompileError and the rest) as not examined, with the reason, and writes those keys for `--only` of a run on macOS. A
+part with a mutant that could not be run ends with exit 7 and fails, and the merge waits for every part: run the failed
+jobs again (`gh run rerun <run> --failed`), which run their parts from the beginning. A part must finish within the
+6 hours that a job on a GitHub-hosted runner may take (on Linux every mutant runs every test that the run keeps, about
+half a minute each); give more parts when it would not. Running all jobs again makes a new plan, which uses none of
+the earlier parts. A mutant that cannot be run on Linux on any attempt keeps its part failed,
+and the run gives no result: run that selection on macOS. A Killed on Linux rests on the tests compiled there, which
+include the branches of `#if !os(macOS)` and `#else` in Tests; such a branch can detect a mutant that every test on
+macOS lets pass, so a Linux decision says that a test of the tool detects the mutant on Linux.
+Without `--destination` the tool evaluates `#if` for macOS on Linux too, so the run makes the mutants of a run on macOS
+key for key (code under `#if os(macOS)` gets mutants that no test on Linux reaches, NotReached there) and those keys are
+the whole rest of the selection; `classify` refuses a run whose mutants were made for another platform. None of these
+keys is counted as Killed or Survived from Linux, and `scripts/run-checks.py --judge-self-mutation` and
+`scripts/release-readiness.py` do not take a run with `--runner swiftpm` for the check of macOS. `scripts/self-mutation-linux.py compare <run on macOS> <run on Linux>`
+checks the Linux decisions against a run of the same selection and sources on macOS, key by key, with the times of
+both.
 `scripts/self-mutation-split-replay.py` replays a selection (the reports of earlier runs, or a made-up
 one with slow outliers) split into 3, 4, 6, 12 and 24 parts on the slots and compares the wall time, the machine time
 and the slot-minutes left idle at the end. Both scripts describe the details.
