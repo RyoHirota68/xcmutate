@@ -19,6 +19,10 @@ from pathlib import Path
 
 # `--confirm-kills restore`: the largest share of the runs without mutants that may fall back to the tests
 RESTORE_FALLBACK_SHARE = 0.02
+# `--confirm-kills restore`: the fallbacks after the system added the simulator's calendar of holidays (once, and once
+# more when the run right after it ended without a result, as when the host was still going down; a run in which tests
+# failed gives the warning restoreCalendarNotPassed instead, which fails the comparison)
+RESTORE_CALENDAR_FALLBACKS = 2
 
 report = json.load(open(sys.argv[1]))
 fixture = Path(sys.argv[2])
@@ -103,20 +107,28 @@ for kind in warning_kinds:
     if not any(w["kind"] == kind for w in report.get("warnings", [])):
         mismatches.append(f"expected a warning of kind {kind}; got {[w['kind'] for w in report.get('warnings', [])]}")
 # `--confirm-kills restore`: a fallback runs the tests without mutants, as `auto` does, so it does not change a verdict.
-# A few under load are expected, when a simulator daemon did not stop in time; other reasons (a difference of the
-# fingerprint, a copy that could not be put back) or many fallbacks mean that the restore does not work.
+# A few under load are expected, when a simulator daemon did not stop in time, or when the system added the
+# simulator's calendar of holidays after the snapshot (all the tests run in that state, once as a rule, counted apart
+# from the share up to RESTORE_CALENDAR_FALLBACKS); other reasons (a difference
+# of the fingerprint, a copy that could not be put back) or many fallbacks mean that the restore does not work.
 confirmation = report.get("durations", {}).get("confirmation") or {}
 restored, fallbacks = confirmation.get("restoredStates") or 0, confirmation.get("restoreFallbacks") or 0
 fell_back = next((w for w in report.get("warnings", []) if w["kind"] == "restoreFellBack"), None)
 reasons = fell_back["message"].split("instead: ", 1)[-1].split("; ") if fell_back else []
 # The message lists only the most frequent reasons, so their counts must add up to all the fallbacks
 counted = [re.match(r"(\d+)× (.*)", reason) for reason in reasons]
-if fallbacks and counted and all(m and "did not stop" in m.group(2) for m in counted) \
+CALENDAR_ADDED = "the system added a calendar of holidays after the snapshot"
+calendar_fallbacks = sum(int(m.group(1)) for m in counted if m and m.group(2).startswith(CALENDAR_ADDED))
+if fallbacks and counted \
+        and all(m and ("did not stop" in m.group(2) or m.group(2).startswith(CALENDAR_ADDED))
+                for m in counted) \
         and sum(int(m.group(1)) for m in counted) == fallbacks \
-        and fallbacks <= RESTORE_FALLBACK_SHARE * (restored + fallbacks):
+        and calendar_fallbacks <= RESTORE_CALENDAR_FALLBACKS \
+        and fallbacks - calendar_fallbacks <= RESTORE_FALLBACK_SHARE * (restored + fallbacks):
     warning_kinds.append("restoreFellBack")
     print(f"restore: {fallbacks} of {restored + fallbacks} runs without mutants fell back to the tests because a "
-          f"simulator daemon did not stop (allowed up to {RESTORE_FALLBACK_SHARE:.0%})")
+          f"simulator daemon did not stop or the system added its calendar of holidays (allowed: up to "
+          f"{RESTORE_FALLBACK_SHARE:.0%} for the daemons, and {RESTORE_CALENDAR_FALLBACKS} for the calendar)")
 for w in report.get("warnings", []):
     if w["kind"] not in warning_kinds:
         mismatches.append(f'unexpected warning [{w["kind"]}] {w["message"][:200]}')
