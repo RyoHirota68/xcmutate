@@ -317,7 +317,10 @@ public enum ProjectSetup {
         }
         if let branch = facts.defaultBranch {
             pr["since"] = branch
-            prWhy["since"] = "the lines changed since the default branch"
+            prWhy["since"] = "the lines changed since the default branch; for a pull request with another base, give --since <base> to run"
+        } else {
+            // Without a base a run of the profile mutates every file: it is not a run of a pull request's changes
+            prWhy["since"] = "not written: git knows no default branch (origin/HEAD, origin/main, origin/master, main or master); give --since <base of the pull request> to each run, or add since to this profile"
         }
         if shared {
             pr["sharedProcess"] = "auto"
@@ -1411,8 +1414,39 @@ public enum ProjectSetup {
         if ((try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? []).isEmpty { try? FileManager.default.removeItem(at: work) }
     }
 
-    /// Runs `init`. Returns the exit code: 0 written (or shown with --dry-run), 1 the file exists and differs (shown;
-    /// --force writes), 2 the project could not be tried.
+    /// Why init would write nothing, said before anything is built or tried, or nil: the config file already has run
+    /// options, or the JSON file of an earlier version is there (both need --force). A second setup of a project that
+    /// is set up so costs no trials; `--dry-run` still measures and shows what would be written, `--force` replaces.
+    /// A file that cannot be read is left to the discovery, which names the error.
+    public static func refusalBeforeTrials(_ options: Options) -> [String]? {
+        guard !options.force, !options.dryRun else { return nil }
+        let documentation = "The keys: \(ConfigFile.runOptionsDocumentation)"
+        let target = options.configFile
+        if let old = options.legacyConfig, ConfigFile.format(of: target) == .yaml {
+            let legacy = (try? ConfigFile.object(at: old)) ?? [:]
+            let moved = legacy.keys.filter { $0 != "run" && $0 != "profiles" && !$0.hasPrefix("_") }.sorted()
+            let profiles = (legacy["profiles"] as? [String: Any])?.keys.sorted() ?? []
+            let replaced = (legacy["run"] != nil ? ["run"] : []) + (profiles.isEmpty ? [] : ["profiles \(profiles.joined(separator: ", "))"])
+            return [
+                "\(old.path) is the config file of versions up to 0.14. init would write \(target.lastPathComponent) instead, with its settings (\(moved.joined(separator: ", ").nonEmpty ?? "none")) carried over\(replaced.isEmpty ? "" : "; its run options (\(replaced.joined(separator: "; "))) would be replaced by those of init"), and remove \(old.lastPathComponent), so that there is one config file. It does that only with --force. Nothing was built, tried or written.",
+                "To see the file init would write, after its trials: init --dry-run. To write it: init --force (\(old.lastPathComponent) is removed then; git still has it). To keep the JSON file: init --config \(old.lastPathComponent). \(documentation)",
+            ]
+        }
+        guard let existing = try? ConfigFile.object(at: target), existing["run"] != nil || existing["profiles"] != nil else { return nil }
+        let profiles = (existing["profiles"] as? [String: Any])?.keys.sorted() ?? []
+        let held = (existing["run"] != nil ? ["run"] : []) + (profiles.isEmpty ? [] : ["profiles \(profiles.joined(separator: ", "))"])
+        let check = profiles.contains("pr")
+            ? "To check what the profile pr selects, without building: \(ToolInfo.name) plan --profile pr (add --since <base> when the pull request's base is not the profile's). "
+            : ""
+        return [
+            "\(target.path) already has run options (\(held.joined(separator: "; "))), so init built, tried and wrote nothing.",
+            "\(check)To measure again and see what init would write: init --dry-run. To replace them: init --force (the other keys of the file\(ConfigFile.format(of: target) == .yaml ? " and its comments" : "") are kept). \(documentation)",
+        ]
+    }
+
+    /// Runs `init`. Returns the exit code: 0 written (or shown with --dry-run), 1 nothing written: the file already has
+    /// run options, or the JSON file of an earlier version is there (said before the trials; --force writes), 2 the
+    /// project could not be tried.
     public static func perform(_ options: Options, say: (String) -> Void) throws -> Int32 {
         let started = Date()
         let runner = runner(options)
@@ -1426,6 +1460,10 @@ public enum ProjectSetup {
         }
         if runner == .swiftpm, let refusal = swiftPMRefusal(options, onLinux: onLinux) {
             throw Failure(phase: "discovery", refusal)
+        }
+        if let refusal = refusalBeforeTrials(options) {
+            for line in refusal { say(line) }
+            return 1
         }
         if let workDir = options.workDir,
            let refusal = WorkDirectoryGuard.refusal(directory: resolved(workDir, options), root: options.root, copyRoot: nil,
@@ -1702,7 +1740,9 @@ public enum ProjectSetup {
             }
             if output.commentsLost { say("the comments of \(output.file.lastPathComponent) could not be kept: it was written anew from its values") }
             let prepare = options.prepare.map { " " + Self.prepareArguments($0) } ?? ""
-            say("written: \(output.file.path). Run: \(ToolInfo.name) run --profile pr\(prepare) (or --profile nightly\(prepare)). \(documentation)")
+            let base = (recommendation.profiles["pr"]?["since"] as? String).map { "the profile pr compares with \($0); for a pull request with another base, add --since <base>" }
+                ?? "the profile pr has no base (git knows no default branch): add --since <base of the pull request>, or the run mutates every file"
+            say("written: \(output.file.path). Run: \(ToolInfo.name) run --profile pr\(prepare) (or --profile nightly\(prepare)); \(base). To check what it selects first, without building: \(ToolInfo.name) plan --profile pr. \(documentation)")
             return 0
         } catch {
             sayTimings()
