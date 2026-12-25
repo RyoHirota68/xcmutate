@@ -279,6 +279,50 @@ import Testing
     }
     #endif
 
+    /// The settings say what the parser of run takes from `--shared-process off` (two arguments); options that run
+    /// refuses, and an accepted file that it cannot read, are questions, not "nothing to run" or "ready".
+    @Test(.enabled(if: available)) func optionsAreReportedAsRunTakesThem() throws {
+        try withRepository { directory in
+            try append(Self.added, to: "Sources/Lib/A.swift", in: directory)
+            let swiftpm = ["--since", "HEAD", "--package", ".", "--runner", "swiftpm"]
+            for (form, value) in [(["--shared-process", "off"], "off"), (["--shared-process=auto"], "auto"), (["--shared-process"], "on")] {
+                let settings = try #require(try xcmutate(["plan", "--json"] + swiftpm + form, in: directory).plan()["settings"] as? [[String: String]])
+                #expect(settings.contains { $0["option"] == "--shared-process" && $0["value"] == value }, "\(form): \(settings)")
+            }
+            let zero = try xcmutate(["plan", "--json", "--max-mutants", "0"] + swiftpm, in: directory)
+            #expect(zero.status == 3, "\(zero.stdout)")
+            #expect(try (zero.plan()["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?.contains("--max-mutants takes a number of 1 or more") == true } == true)
+
+            try write("{ not json", AcceptedFile.defaultName, in: directory)
+            let accepted = try xcmutate(["plan", "--json"] + swiftpm, in: directory)
+            #expect(accepted.status == 3, "\(accepted.stdout)")
+            #expect(try accepted.plan()["run"] == nil)
+        }
+    }
+
+    /// Schemes come from the files only where they tell all of them: the shared ones and the current user's (not
+    /// another user's); a workspace with a group, a package or a project without scheme files is not known.
+    @Test func schemesAreReadFromTheFilesOnlyWhereTheyTellAll() throws {
+        try withTemporaryDirectory("xcmutate-plan-schemes") { directory in
+            try write("<Scheme/>", "App.xcodeproj/xcshareddata/xcschemes/App.xcscheme", in: directory)
+            try write("<Scheme/>", "App.xcodeproj/xcuserdata/someone-else.xcuserdatad/xcschemes/Other.xcscheme", in: directory)
+            try write("<Scheme/>", "App.xcodeproj/xcuserdata/me.xcuserdatad/xcschemes/Mine.xcscheme", in: directory)
+            let both = ProjectSetup.schemesInFiles(kind: "project", path: "App.xcodeproj", directory: directory, user: "me")
+            #expect(both == ["App", "Mine"], "\(String(describing: both))")
+            try FileManager.default.createDirectory(at: directory.appendingPathComponent("Bare.xcodeproj"), withIntermediateDirectories: true)
+            #expect(ProjectSetup.schemesInFiles(kind: "project", path: "Bare.xcodeproj", directory: directory, user: "me") == nil)
+
+            func workspace(_ refs: String) throws -> [String]? {
+                try write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Workspace version = \"1.0\">\n\(refs)</Workspace>\n", "App.xcworkspace/contents.xcworkspacedata", in: directory)
+                return ProjectSetup.schemesInFiles(kind: "workspace", path: "App.xcworkspace", directory: directory, user: "me")
+            }
+            #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == ["App", "Mine"])
+            #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n<FileRef location = \"group:Bare.xcodeproj\"></FileRef>\n") == nil)
+            #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n<FileRef location = \"group:Packages/Core\"></FileRef>\n") == nil)
+            #expect(try workspace("<Group location = \"container:Modules\"><FileRef location = \"group:Core.xcodeproj\"></FileRef></Group>\n<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == nil)
+        }
+    }
+
     /// The fields of the JSON that a program may rely on (planVersion 1).
     @Test(.enabled(if: available)) func theJSONHasTheFieldsOfItsVersion() throws {
         try withRepository { directory in

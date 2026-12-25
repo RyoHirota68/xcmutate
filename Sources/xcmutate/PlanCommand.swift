@@ -315,8 +315,9 @@ struct Planner {
             if options.contains(where: typedOption) {
                 var values = typedValues(key.option)
                 if key.kind == .sharedProcess {
-                    values = [typed.contains(where: { $0 == "--shared-process-off" || $0 == "--shared-process=off" }) ? "off"
-                              : typed.contains(where: { $0 == "--shared-process-auto" || $0 == "--shared-process=auto" }) ? "auto" : "on"]
+                    // The forms with a value (`--shared-process off`, `--shared-process=auto`) as the parser sees them
+                    let flags = XCMutate.rewrittenArguments(typed).prefix { $0 != "--" }
+                    values = [flags.contains("--shared-process-off") ? "off" : flags.contains("--shared-process-auto") ? "auto" : "on"]
                 } else if key.kind == .flag {
                     values = ["true"]
                 }
@@ -460,7 +461,13 @@ struct Planner {
                     selected = MutantSelection.shard(selected, index: shard.index, count: shard.count).mutants
                 }
                 let acceptedURL = plan.verdicts.accepted.map { URL(fileURLWithPath: $0, relativeTo: cwd) } ?? rootURL.appendingPathComponent(AcceptedFile.defaultName)
-                let acceptedKeys = (try? AcceptedFile.load(acceptedURL))?.keys ?? []
+                // As the run reads it: a file that cannot be read stops the run, so it is a question here
+                let acceptedKeys: Set<String>
+                do {
+                    acceptedKeys = try AcceptedFile.load(acceptedURL).keys
+                } catch {
+                    throw ValidationError("the accepted file \(acceptedURL.path) cannot be read, and the run would stop: \(error.localizedDescription)")
+                }
                 files = .init(mutated: targetFiles, excluded: excluded.files.map { .init(file: $0.file, reason: $0.reason, detail: $0.detail) },
                               excludedCounts: excluded.counts, skipped: generated.skipped, packageDirectory: packageDirectory)
                 mutants = .init(candidates: generated.mutants.count, selected: selected.count, ignored: generated.ignored.count,
@@ -511,7 +518,9 @@ struct Planner {
 
         let status: String
         let summary: String
-        if selectionKnown, let mutants, mutants.selected == 0 {
+        // Options that the run refuses, and what plan does not cover, come first: they are no "nothing to run"
+        let optionProblems = questions.contains { $0.kind == "options" || $0.kind == "unsupported" }
+        if selectionKnown, !optionProblems, let mutants, mutants.selected == 0 {
             status = PlanDocument.Status.noCandidates
             summary = mutants.candidates == 0
                 ? (files?.mutated.isEmpty ?? true ? "no production Swift file would be mutated" : "the files to mutate have no mutant on the selected lines")
