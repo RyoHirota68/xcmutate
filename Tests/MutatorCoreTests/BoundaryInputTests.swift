@@ -54,6 +54,11 @@ import Testing
         ] {
             #expect(BoundaryInput.suggestion(expression: expression, operator: op) == nil, "\(expression)")
         }
+        // Digits outside ASCII count as numbers for Character but are no Swift literal: the text is not repeated
+        #expect(BoundaryInput.decimal("1_000") == "1_000")
+        #expect(BoundaryInput.decimal("1\u{0662}") == nil)
+        #expect(BoundaryInput.decimal("\u{0661}2") == nil)
+        #expect(BoundaryInput.decimal("_1") == nil)
     }
 
     /// The mutants that the generator makes record the comparison as written, so a report can read it.
