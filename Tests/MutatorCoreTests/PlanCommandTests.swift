@@ -282,6 +282,13 @@ import Testing
             #expect(try (ignored.plan()["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?.contains("--prepare") == true } == true)
             let prepared = try xcmutate(["plan", "--json", "--since", "HEAD", "--project", "Gen.xcodeproj", "--destination", "platform=macOS", "--prepare", "xcodegen generate"], in: directory)
             #expect(prepared.status == 0, "\(prepared.stdout)")
+            // So is a member of a workspace that git ignores (CocoaPods' Pods)
+            try write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Workspace version = \"1.0\">\n<FileRef location = \"group:App.xcodeproj\"></FileRef>\n<FileRef location = \"group:Gen.xcodeproj\"></FileRef>\n</Workspace>\n",
+                      "App.xcworkspace/contents.xcworkspacedata", in: directory)
+            let member = try xcmutate(["plan", "--json", "--since", "HEAD", "--workspace", "App.xcworkspace", "--scheme", "App", "--destination", "platform=macOS"], in: directory)
+            #expect(member.status == 3, "\(member.stdout)")
+            #expect(try (member.plan()["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?.contains("which the workspace App.xcworkspace refers to") == true } == true)
+            try FileManager.default.removeItem(at: directory.appendingPathComponent("App.xcworkspace"))
             try FileManager.default.removeItem(at: directory.appendingPathComponent(".gitignore"))
             try FileManager.default.removeItem(at: directory.appendingPathComponent("Gen.xcodeproj"))
 

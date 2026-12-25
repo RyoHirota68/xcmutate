@@ -681,6 +681,17 @@ public enum ProjectSetup {
     /// not have when git ignores `xcuserdata`), a project that refers to a local Swift package (whose schemes `xcodebuild`
     /// lists too) or to a folder (which may be one), and a workspace whose members are not all projects listed directly in it.
     /// - Parameter path: the `.xcworkspace` or `.xcodeproj`, relative to `directory`.
+    /// The files and folders that a workspace lists (`<FileRef location = "group:Pods/Pods.xcodeproj">`), relative to
+    /// its directory; locations of other kinds and those nested in groups are left out. Nil when the workspace cannot
+    /// be read.
+    public static func workspaceReferences(_ workspace: URL) -> [URL]? {
+        guard let text = try? String(contentsOf: workspace.appendingPathComponent("contents.xcworkspacedata"), encoding: .utf8),
+              let pattern = try? NSRegularExpression(pattern: #"location\s*=\s*"(group|container):([^"]*)""#) else { return nil }
+        return pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            Range(match.range(at: 2), in: text).map { workspace.deletingLastPathComponent().appendingPathComponent(String(text[$0])).standardizedFileURL }
+        }
+    }
+
     public static func schemesInFiles(kind: String, path: String, directory: URL) -> [String]? {
         let container = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : directory.appendingPathComponent(path)).standardizedFileURL
         var projects = [container]

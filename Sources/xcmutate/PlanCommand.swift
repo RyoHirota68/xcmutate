@@ -385,8 +385,13 @@ struct Planner {
                 // run's copy holds only the files that git knows
                 _ = try rootPaths.relative(path, mustExist: kind == "package" || projectOptions.prepare == nil)
                 let absolute = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : cwd.appendingPathComponent(path)).standardizedFileURL.path
-                if projectOptions.prepare == nil, WorkDirectoryGuard.gitIgnores(absolute, in: rootURL) {
-                    questions.append(.init(kind: "options", question: "--\(kind) \(path): git ignores it, so the run's copy of the repository does not have it. Give the command that makes it in the copy with --prepare (for example 'xcodegen generate').", choices: nil))
+                if projectOptions.prepare == nil {
+                    // A workspace's members too (CocoaPods' Pods/Pods.xcodeproj)
+                    let members = kind == "workspace" ? ProjectSetup.workspaceReferences(URL(fileURLWithPath: absolute)) ?? [] : []
+                    if let missing = ([absolute] + members.map(\.path)).first(where: { WorkDirectoryGuard.gitIgnores($0, in: rootURL) }) {
+                        let what = missing == absolute ? "--\(kind) \(path)" : "\(missing), which the workspace \(path) refers to"
+                        questions.append(.init(kind: "options", question: "\(what): git ignores it, so the run's copy of the repository does not have it. Give the command that makes it in the copy with --prepare (for example 'xcodegen generate' or 'pod install').", choices: nil))
+                    }
                 }
             } catch let error as ValidationError {
                 questions.append(.init(kind: "options", question: "--\(kind) \(error.message)", choices: nil))
