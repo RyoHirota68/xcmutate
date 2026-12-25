@@ -1,0 +1,5 @@
+# The operators for hand-written init(from:), off by default, turned on to check them
+enabledOperators:
+  - decode-if-present-nil
+  - decode-wrong-key
+  - decode-error-to-nil

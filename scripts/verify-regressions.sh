@@ -46,7 +46,7 @@ OUT="${OUT:-$REPO/.build/regression}"
 CHECKER="${CHECKER:-$REPO/scripts/check-regression.py}"
 
 # The fixtures, in the default order. Each has a function fixture_<name> below with all its runs.
-FIXTURES="StateLeak WorkCopyLeftover SharedState Shapes StateAcrossSuites FlakyOutsideReach DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment InfectionWitness"
+FIXTURES="StateLeak WorkCopyLeftover SharedState Shapes StateAcrossSuites FlakyOutsideReach DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment InfectionWitness CodableDecoding"
 
 usage() { echo "usage: $0 [--list] [--first \"<fixture> ...\"] [<fixture>]"; }
 ONLY=""
@@ -291,6 +291,16 @@ fixture_InfectionWitness() {
   run InfectionWitness reach-shared InfectionWitness --select-tests reach --shared-process
   EXPECTED=expected-without-reach.json
   run InfectionWitness one-process-per-mutant InfectionWitness
+  EXPECTED=expected.json
+}
+
+# The operators for a hand-written init(from:), off by default: turned on in the fixture's xcmutate.yml, and narrowed to
+# one of them on the command line. A test that only decodes lets each change survive; tests of each value detect them.
+fixture_CodableDecoding() {
+  run CodableDecoding one-process-per-mutant CodableDecoding
+  run CodableDecoding reach-shared CodableDecoding --select-tests reach --shared-process
+  EXPECTED=expected-wrong-key.json
+  run CodableDecoding one-operator CodableDecoding --disable-operator decode-if-present-nil --disable-operator decode-error-to-nil
   EXPECTED=expected.json
 }
 

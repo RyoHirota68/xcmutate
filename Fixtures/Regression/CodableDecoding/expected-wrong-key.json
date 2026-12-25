@@ -1,0 +1,8 @@
+{
+  "comment": "As expected.json, with decode-if-present-nil and decode-error-to-nil turned off again on the command line: only the changes of decode-wrong-key are made.",
+  "statuses": {
+    "Draft.init(from:)::decode-wrong-key": ["Survived", "Survived"],
+    "Item.init(from:)::decode-wrong-key": ["Killed", "Killed"]
+  },
+  "noWarnings": ["skippedFile", "stateLeak", "runnerError"]
+}

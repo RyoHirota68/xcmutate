@@ -68,6 +68,15 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
     /// Removes one labeled argument of a call whose parameter has a default value, when exactly one declaration of the
     /// project matches the call (`Request(url: u, timeout: 5)` → `Request(url: u)`). Disabled by default
     case argumentRemoval = "argument-removal"
+    /// In a hand-written `init(from:)`, drops the value of `try c.decodeIfPresent(T.self, forKey: .k)` as a typed nil
+    /// after the call (which still throws for a malformed value). Disabled by default
+    case decodeIfPresentNil = "decode-if-present-nil"
+    /// In a hand-written `init(from:)`, replaces the key of a decode call with another key that the same container
+    /// decodes with the same method and type (`forKey: .stock` → `forKey: .reserved`). Disabled by default
+    case decodeWrongKey = "decode-wrong-key"
+    /// In a hand-written `init(from:)`, turns `try c.decode(T.self, forKey: .k)` into `try?` where the value goes to a
+    /// destination declared `T?`. Disabled by default
+    case decodeErrorToNil = "decode-error-to-nil"
 
     /// Operators not used by default (they can be enabled with `--enable-operator` / `enabledOperators` in the config file).
     ///
@@ -88,10 +97,13 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
     ///   (docs/operators.md has the measurement)
     /// - `bitwise`, `bitwise-assignment`: new, so they start off (docs/operators.md has the measurement)
     /// - `argument-removal`: new; 8 reached mutants on real code so far (docs/operators.md has the measurement)
+    /// - `decode-if-present-nil`, `decode-wrong-key`, `decode-error-to-nil`: new, and only for hand-written `init(from:)`
+    ///   (docs/operators.md has the measurement)
     public static let disabledByDefault: Set<MutationOperator> = [.nilCoalescingDefault, .arithmetic, .compoundAssignment,
                                                                 .tryOptionalNil, .conditionRemoval,
                                                                 .returnCase, .implicitReturnValue, .closureStatementRemoval,
-                                                                .collectionMethod, .bitwise, .bitwiseAssignment, .argumentRemoval]
+                                                                .collectionMethod, .bitwise, .bitwiseAssignment, .argumentRemoval,
+                                                                .decodeIfPresentNil, .decodeWrongKey, .decodeErrorToNil]
 
     /// Operators that replace a statement with another statement (instrumented as `if isOn(ID) { mutated version } else { original statement }`)
     public var replacesStatement: Bool { self == .earlyReturn || self == .loopControl || self == .compoundAssignment || self == .bitwiseAssignment }
@@ -156,6 +168,12 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
             "The bit operation is replaced (`&`/`|`, `<<`/`>>`) or a `~` is dropped: assert on the exact computed value, with operands for which the two differ (for `&`/`|`, a bit set in only one operand; for a shift, a value with set bits and a shift that is not 0)."
         case .argumentRemoval:
             "The argument is left out, so the parameter's default value is used: assert on what the argument changes, with a value that differs from the default (a test that never checks the effect of this setting does not detect it)."
+        case .decodeIfPresentNil:
+            "The field is decoded but its value is dropped, as if it were missing: decode a payload in which this field has a value and assert on the decoded property (a test that only checks that decoding succeeds does not detect it)."
+        case .decodeWrongKey:
+            "The field is read from another key of the same container: decode a payload in which the two fields have different values and assert on each decoded property."
+        case .decodeErrorToNil:
+            "A decoding error of this field becomes nil instead of an error: decode a payload in which this field is missing or has a value of the wrong type, and assert that decoding throws."
         case .guardRemoval:
             "The early exit of the `guard` never happens: add a case where the condition is false and assert on the result of the early exit (it must differ from what the rest of the function produces for that input)."
         }

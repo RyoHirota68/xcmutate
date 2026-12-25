@@ -1,0 +1,12 @@
+{
+  "comment": "The operators for a hand-written init(from:), turned on in xcmutate.yml (issue #371). Draft and Item decode the same fields in the same way. The only test of Draft checks that a payload with all fields decodes, so each change survives: a value dropped as nil, a field read from the other key, and a required field whose error becomes nil. The tests of Item check each value with fields that differ, and that a payload without the required field throws, so each change is detected.",
+  "statuses": {
+    "Draft.init(from:)::decode-if-present-nil": ["Survived", "Survived"],
+    "Draft.init(from:)::decode-wrong-key": ["Survived", "Survived"],
+    "Draft.init(from:)::decode-error-to-nil": "Survived",
+    "Item.init(from:)::decode-if-present-nil": ["Killed", "Killed"],
+    "Item.init(from:)::decode-wrong-key": ["Killed", "Killed"],
+    "Item.init(from:)::decode-error-to-nil": "Killed"
+  },
+  "noWarnings": ["skippedFile", "stateLeak", "runnerError"]
+}
