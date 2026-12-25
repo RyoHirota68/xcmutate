@@ -332,6 +332,9 @@ struct Planner {
         for (option, set) in [("--only", !target.only.isEmpty), ("--retry-unresolved", target.retryUnresolved != nil)] where set {
             questions.append(.init(kind: "unsupported", question: "\(option) chooses the mutants by their keys; plan does not cover it yet. Leave it out to plan the run of the files or of the changed lines."))
         }
+        if plan.limits.resume {
+            questions.append(.init(kind: "unsupported", question: "--resume continues an earlier run from its work directory, which plan does not look into; plan does not cover it yet. Leave it out to plan a new run."))
+        }
 
         // 1. The runner and the container. A workspace or a project runs with xcodebuild; on Linux, which has no
         // xcodebuild, a package runs with SwiftPM unless a runner is given. Without a container, the one at the top of
@@ -378,7 +381,8 @@ struct Planner {
         // (it may be made by --prepare)
         if let kind, let path {
             do {
-                _ = try rootPaths.relative(path, mustExist: kind == "package")
+                // Without --prepare, nothing would create a missing workspace or project
+                _ = try rootPaths.relative(path, mustExist: kind == "package" || projectOptions.prepare == nil)
             } catch let error as ValidationError {
                 questions.append(.init(kind: "options", question: "--\(kind) \(error.message)", choices: nil))
             }
@@ -388,6 +392,17 @@ struct Planner {
             _ = try Run.gate(failUnder: plan.reports.failUnder, failOnSurvived: plan.reports.failOnSurvived, baselineReport: plan.reports.baselineReport, cwd: cwd)
         } catch let error as ValidationError {
             questions.append(.init(kind: "options", question: error.message, choices: nil))
+        }
+        // A --work-dir that the run refuses (not its own, inside the copied tree, …): the same checks, which only read
+        if let workDir = plan.other.workDir {
+            let copyRoot = plan.other.copyScope == .gitRoot
+                ? (try? GitDiff.git(["-C", rootURL.path, "rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+                : nil
+            let directory = URL(fileURLWithPath: Paths.canonical(URL(fileURLWithPath: workDir, relativeTo: cwd)))
+            if let refusal = WorkDirectoryGuard.refusal(directory: directory, root: rootURL, copyRoot: copyRoot,
+                                                        ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: copyRoot ?? rootURL) }) {
+                questions.append(.init(kind: "options", question: refusal.description, choices: nil))
+            }
         }
         if let impactMap = plan.reports.impactMap, FileManager.default.contents(atPath: URL(fileURLWithPath: impactMap, relativeTo: cwd).path) == nil {
             questions.append(.init(kind: "options", question: "--impact-map: cannot read \(URL(fileURLWithPath: impactMap, relativeTo: cwd).path)", choices: nil))
@@ -548,11 +563,10 @@ struct Planner {
         let summary: String
         // Options that the run refuses, and what plan does not cover, come first: they are no "nothing to run"
         let optionProblems = questions.contains { $0.kind == "options" || $0.kind == "unsupported" }
-        if selectionKnown, !optionProblems, let mutants, mutants.selected == 0 {
+        // A share of --shard without mutants is still run: merge needs the report of every share
+        if selectionKnown, !optionProblems, let mutants, mutants.candidates == 0 {
             status = PlanDocument.Status.noCandidates
-            summary = mutants.candidates == 0
-                ? (files?.mutated.isEmpty ?? true ? "no production Swift file would be mutated" : "the files to mutate have no mutant on the selected lines")
-                : "--max-mutants or --shard leaves no mutant"
+            summary = files?.mutated.isEmpty ?? true ? "no production Swift file would be mutated" : "the files to mutate have no mutant on the selected lines"
         } else if !questions.isEmpty {
             status = PlanDocument.Status.needsInput
             summary = "\(questions.count) thing\(questions.count == 1 ? "" : "s") to answer before the run"

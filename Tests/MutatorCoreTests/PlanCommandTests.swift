@@ -269,6 +269,10 @@ import Testing
             #expect(configured.status == 0, "\(configured.stdout)\(configured.stderr)")
             #expect((try configured.plan()["run"] as? [String: Any])?["arguments"] as? [String] == ["xcmutate", "run", "--since", "HEAD"])
 
+            // A workspace that does not exist, and that no --prepare would make
+            let missing = try xcmutate(["plan", "--json", "--since", "HEAD", "--workspace", "Missing.xcworkspace", "--scheme", "App", "--destination", "platform=macOS"], in: directory)
+            #expect(missing.status == 3, "\(missing.stdout)")
+
             // One scheme in the files is taken, and said
             try FileManager.default.removeItem(at: directory.appendingPathComponent(schemes + "AppUITests.xcscheme"))
             try FileManager.default.removeItem(at: directory.appendingPathComponent("xcmutate.yml"))
@@ -300,8 +304,15 @@ import Testing
             #expect(zero.status == 3, "\(zero.stdout)")
             #expect(try (zero.plan()["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?.contains("--max-mutants takes a number of 1 or more") == true } == true)
 
-            // Paths that the run would refuse, and files it reads before it starts
-            for extra in [["--root", "Sources", "--package", "Nope"], ["--baseline-report", "missing.json"]] {
+            // A share of --shard without mutants is run all the same (merge needs every share's report)
+            let shares = try (1...4).map { try xcmutate(["plan", "--json", "--shard", "\($0)/4"] + swiftpm, in: directory).plan() }
+            #expect(shares.allSatisfy { $0["status"] as? String == "ready" }, "\(shares.map { $0["status"] ?? "" })")
+            #expect(shares.compactMap { ($0["mutants"] as? [String: Any])?["selected"] as? Int }.reduce(0, +)
+                    == (shares.first?["mutants"] as? [String: Any])?["candidates"] as? Int)
+
+            // Paths that the run would refuse, files it reads before it starts, and what plan does not cover
+            for extra in [["--root", "Sources", "--package", "Nope"], ["--baseline-report", "missing.json"], ["--resume"],
+                          ["--work-dir", "Sources"]] {
                 var arguments = ["plan", "--json", "--since", "HEAD", "--runner", "swiftpm"] + extra
                 if !extra.contains("--package") { arguments += ["--package", "."] }
                 let refused = try xcmutate(arguments, in: directory)
