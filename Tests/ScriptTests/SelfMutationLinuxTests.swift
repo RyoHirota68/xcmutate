@@ -222,7 +222,8 @@ import Testing
     print(json.dumps({"files": [listing]}))
     """#
 
-    /// A listing of Sources/A.swift: mutants (key, line) and candidates in branches of `#if` left out (line).
+    /// A listing of Sources/A.swift: mutants (key, line) and candidates in branches of `#if` left out (line), which
+    /// are not compared (`--since` keeps them by their first line only).
     static func listing(_ mutants: [(String, Int)], inactive: [Int]) -> [String: Any] {
         func place(_ line: Int) -> [String: Any] {
             ["file": "Sources/A.swift", "start": ["line": line, "column": 5], "operator": "boundary", "replacement": ">="]
@@ -247,7 +248,8 @@ import Testing
             // L2 hold the same text, so that both have the key X
             let lists: [String: Any] = [
                 "platform=Linux": Self.listing([("K1", 1), ("L1", 3), ("X", 4)], inactive: [2, 5]),
-                "platform=macOS": Self.listing([("K1", 1), ("M1", 2), ("X", 5)], inactive: [3, 4]),
+                // L1's candidate is not listed here, as when --since keeps the mutant by a later line of it
+                "platform=macOS": Self.listing([("K1", 1), ("M1", 2), ("X", 5)], inactive: [4]),
             ]
             var environment = ["FAKE_CALLS": calls.path,
                                "FAKE_LISTS": String(decoding: try JSONSerialization.data(withJSONObject: lists), as: UTF8.self)]

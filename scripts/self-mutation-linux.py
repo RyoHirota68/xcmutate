@@ -39,8 +39,9 @@ decides and macOS made too has the same verdict on macOS; 1: some differ; 2: the
 
 Code that only Linux compiles (`#if os(Linux)`, `#if !os(macOS)`, the `#else` of `#if os(macOS)`) gets no mutant in
 that run, as on macOS. Its mutants are run apart, by the next three commands. `linux-only-keys` lists, with the tool of
-a plan of scripts/self-mutation-queue.py and that plan's selection (files, or --since; no other option), the keys that
-`xcmutate list --destination 'platform=Linux'` makes and `--destination 'platform=macOS'` does not, and writes them
+a plan of scripts/self-mutation-queue.py and that plan's selection (files, or --since; no other option), the keys of the
+mutants that `xcmutate list --destination 'platform=Linux'` makes where `--destination 'platform=macOS'` makes none
+(compared by place and replacement: two branches with the same text can have the same key), and writes them
 with the plan's commit into a JSON file. `run-linux-only` runs them with self-mutation.sh, --runner swiftpm
 --destination 'platform=Linux' and --only, in <dir> (nothing when there is no key). `classify-linux-only` checks that
 <dir> holds that run, whole, at the plan's commit and with exactly those keys, and decides Killed, Survived and
@@ -381,15 +382,14 @@ def selection_words(arguments):
 
 
 def position(entry):
-    """Where a mutant or an ignored candidate is, and what it writes: keys cannot tell the branches of an `#if` apart
-    when they hold the same text (the second one's key gets `#2` only among the mutants that are made)."""
+    """Where a mutant is, and what it writes: keys cannot tell the branches of an `#if` apart when they hold the same
+    text (the second one's key gets `#2` only among the mutants that are made)."""
     start = entry.get("start") or {}
     return (entry.get("file"), start.get("line"), start.get("column"), entry.get("operator"), entry.get("replacement"))
 
 
 def listed(tool, platform, files, since):
-    """(the mutants, the positions of the candidates in branches of `#if` that the platform does not compile) of
-    `xcmutate list --destination 'platform=<platform>'` for the selection."""
+    """The mutants of `xcmutate list --destination 'platform=<platform>'` for the selection."""
     command = [tool, "list", "--format", "json", "--destination", f"platform={platform}"]
     command += (["--since", since] if since else []) + ["--"] + files
     done = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
@@ -399,18 +399,16 @@ def listed(tool, platform, files, since):
         result = json.loads(done.stdout)
     except ValueError:
         raise Refused(f"xcmutate list for {platform} printed no JSON")
-    mutants, inactive = [], set()
+    mutants = []
     for entry in result.get("files") or []:
         if entry.get("skippedReason"):
             # A file that could not be read for one platform cannot be compared
             raise Refused(f"xcmutate list skipped {entry.get('file')} ({entry.get('skippedReason')})")
         mutants += entry.get("mutants") or []
-        inactive |= {position(ignored) for ignored in entry.get("ignored") or []
-                     if ignored.get("reason") == "inactive-if-config"}
     keys = [mutant.get("key") for mutant in mutants]
     if len(set(keys)) != len(keys):
         raise Refused(f"xcmutate list for {platform} gave a key twice")
-    return mutants, inactive
+    return mutants
 
 
 def linux_only_keys(queue):
@@ -424,18 +422,23 @@ def linux_only_keys(queue):
                   arguments=plan["arguments"], keys=[], sameKeyAsMacOS=[], onlyMacOS=None, notListed=None)
     try:
         files, since = selection_words(plan["arguments"])
-        linux, linux_inactive = listed(plan["tool"], "Linux", files, since)
-        mac, mac_inactive = listed(plan["tool"], "macOS", files, since)
+        linux = listed(plan["tool"], "Linux", files, since)
+        mac = listed(plan["tool"], "macOS", files, since)
     except Refused as refusal:
         # The run of the parts goes on; the summary says why this code was not run
         result["notListed"] = str(refusal)
         return result
-    # Linux's mutants where macOS leaves a branch out. Under `#if` evaluated for Linux, each key names one of them
-    only_linux = [mutant for mutant in linux if position(mutant) in mac_inactive]
+    # Linux's mutants where macOS makes none: the same sources give the mutants of code that both compile at the same
+    # places, and a selection by changed lines keeps or drops a mutant alike for both platforms. (The candidates that a
+    # listing leaves out are not compared: --since keeps those by their first line, and mutants by any line.) Under
+    # `#if` evaluated for Linux, each key names one of these
+    mac_places = {position(mutant) for mutant in mac}
+    linux_places = {position(mutant) for mutant in linux}
+    only_linux = [mutant for mutant in linux if position(mutant) not in mac_places]
     mac_keys = {mutant["key"] for mutant in mac}
     result.update(keys=sorted(mutant["key"] for mutant in only_linux),
                   sameKeyAsMacOS=sorted(mutant["key"] for mutant in only_linux if mutant["key"] in mac_keys),
-                  onlyMacOS=sum(1 for mutant in mac if position(mutant) in linux_inactive))
+                  onlyMacOS=sum(1 for mutant in mac if position(mutant) not in linux_places))
     return result
 
 

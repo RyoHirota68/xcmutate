@@ -345,8 +345,9 @@ checks the Linux decisions against a run of the same selection and sources on ma
 both.
 Code that only Linux compiles (`#if os(Linux)`, `#if !os(macOS)`, the `#else` of `#if os(macOS)`; a dozen mutants in
 the whole tool) gets no mutant in those parts, nor in any run on macOS. The workflow's job `linux-only` runs it apart
-(#457): the plan lists, with the plan's tool and selection, the keys that `xcmutate list --destination 'platform=Linux'`
-makes and `--destination 'platform=macOS'` does not (`scripts/self-mutation-linux.py linux-only-keys`; a selection with
+(#457): the plan lists, with the plan's tool and selection, the mutants that `xcmutate list --destination 'platform=Linux'`
+makes where `--destination 'platform=macOS'` makes none (compared by place, since the keys of two branches with the
+same text can be equal) (`scripts/self-mutation-linux.py linux-only-keys`; a selection with
 an option other than files and `--since` is not listed, and the summary says so), and the job runs them with
 `--runner swiftpm --destination 'platform=Linux' --only <key>…` (`run-linux-only`). `classify-linux-only` takes the
 result only when it is whole, made at the plan's commit, with `#if` evaluated for Linux and with exactly the listed keys,

@@ -112,7 +112,8 @@ jobs:
           echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "parts=$(python3 -c "import json; print(json.dumps(list(range(1, $PARTS + 1))))")" >> "$GITHUB_OUTPUT"
 
-      # The keys that the tool makes with `#if` evaluated for Linux and not for macOS, in the plan's selection
+      # The mutants that the tool makes with `#if` evaluated for Linux where it makes none for macOS, in the plan's
+      # selection
       - name: List the mutants of code that only Linux compiles
         id: linux-only
         run: |
