@@ -222,7 +222,7 @@ Do not write a test that pins an implementation detail to kill such a mutant. Li
 xcmutate accept '<key>' --reason "<why no input can observe it>" --report "$OUT/report.json"
 ```
 
-Write the reason in words, without the character `=`: "when percent is 100, both branches return 100", not "at percent == 100". Some agents' permission checks hold a command for approval when one of its arguments contains `=`, and an agent that runs without a person then cannot accept the mutant. The operators are not needed in the reason: with `--report`, the entry also records the location and the change (`>` to `>=`).
+Write the reason in words, without the character `=`: "when percent is 100, both branches return 100", not "at percent == 100". Some agents' permission checks hold a command for approval when one of its arguments contains `=`; a reason without it keeps `accept` from being held for that. The operators are not needed in the reason: with `--report`, the entry also records the location and the change (`>` to `>=`).
 
 This writes `xcmutate.accepted.json` at the root of the repository, a file meant to be committed. To check that it took effect, run step 3 again: `counts` shows `Accepted`, and the key is gone from the gaps. The mutant is still run, and its progress line says `Survived (accepted)`. An accepted mutant is left out of the score, so say "N accepted" beside any score you report.
 
