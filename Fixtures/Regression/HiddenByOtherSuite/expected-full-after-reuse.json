@@ -1,0 +1,14 @@
+{
+  "comment": "--select-tests reach --confirm-kills full --reuse after runs of --select-tests reach --reuse: the stored Killed of threshold() rest on narrowed tests, which --confirm-kills full does not take as confirmed. Nothing is taken over, the mutants are run against every test, and the verdicts are those of a run with nothing stored (expected.json).",
+  "statuses": {
+    "threshold()::boundary": "Survived",
+    "threshold()::ternary-swap": "Survived",
+    "isExpensive(_:)::boundary": "Survived"
+  },
+  "reused": [],
+  "noWarnings": [
+    "dependentTests",
+    "stateLeak",
+    "runnerError"
+  ]
+}

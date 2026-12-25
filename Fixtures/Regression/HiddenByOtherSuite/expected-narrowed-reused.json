@@ -1,0 +1,21 @@
+{
+  "comment": "--select-tests reach --reuse after a run of the same options with --reuse: the two detections of narrowed tests in threshold() are taken over from that run, and they keep the mark of a detection that rests on narrowed tests (expected-narrowed.json); the survivor is run again.",
+  "statuses": {
+    "threshold()::boundary": "Killed",
+    "threshold()::ternary-swap": "Killed",
+    "isExpensive(_:)::boundary": "Survived"
+  },
+  "narrowedDetections": [
+    "threshold()::boundary",
+    "threshold()::ternary-swap"
+  ],
+  "reused": [
+    "threshold()::boundary",
+    "threshold()::ternary-swap"
+  ],
+  "noWarnings": [
+    "dependentTests",
+    "stateLeak",
+    "runnerError"
+  ]
+}

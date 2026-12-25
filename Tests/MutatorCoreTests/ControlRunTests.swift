@@ -924,6 +924,77 @@ struct ControlRunTests {
         }
     }
 
+    /// `--reuse` across the two runs above: the Killed of the plain run rest on narrowed tests, so a later run with
+    /// `--confirm-kills full` does not take them over. Its mutants are run, and the results, score and selection
+    /// metadata equal those of a run of `full` with nothing stored. A later plain run takes them over as they were.
+    @Test func aNarrowedKillStoredForReuseDoesNotBypassFullConfirmation() throws {
+        try withTemporaryDirectory { directory in
+            let suites = [0: "A", 1: "A", 2: "A"]
+            let behaviours: [Int: Project.Behaviour] = [0: .failsOnlyWhenNarrowed, 1: .fails, 2: .passes]
+            func project(full: Bool) -> Project {
+                let project = Project()
+                project.fullConfirmation = full
+                project.suites = suites
+                project.behaviours = behaviours
+                return project
+            }
+            let mutants = (0..<3).map { ConfigJournalAndReportTests.mutant($0) }
+            let declarations = Dictionary(uniqueKeysWithValues: mutants.map { ($0.key, "d\($0.id)") })
+            let state = ReuseState.scan(paths: ["App/Cart.swift", "AppTests/A.swift"]) { path in
+                Data((path == "App/Cart.swift" ? "struct Cart {}\n" : "import Testing\n@Suite struct A {\n    @Test func one() {}\n    @Test func two() {}\n}\n").utf8)
+            }
+            let baselineTests: Set<String> = ["A/one()", "A/two()"]
+            func results(_ executor: MutantExecutor) -> [MutantResult] { (0..<3).compactMap { executor.results[$0] } }
+
+            let plain = try run(project(full: false), mutants: 3, in: directory)
+            let store = Reuse.updated(nil, environment: "env", state: state, results: results(plain), declarations: declarations,
+                                      commit: nil, confirmation: .auto)
+            #expect(store.entries.keys.sorted() == [mutants[0].key, mutants[1].key])
+            #expect(store.entries.values.allSatisfy { $0.narrowedOnly == true && $0.confirmation == .auto })
+
+            // Warm: `full` with the plain run's store; nothing is taken over, every mutant runs
+            let decision = Reuse.decide(store: store, environment: "env", state: state, declarations: declarations,
+                                        baselineTests: baselineTests, confirmation: .full)
+            #expect(decision.refusal == nil)
+            #expect(decision.reusable.isEmpty)
+            #expect(decision.unconfirmed == [mutants[0].key, mutants[1].key])
+            #expect(Reuse.replay(decision, store: store, mutants: mutants).isEmpty)
+            let warmProject = project(full: true)
+            let warm = try run(warmProject, mutants: 3, confirmation: .full, in: directory)
+            #expect(warmProject.runs == [0: 2, 1: 2, 2: 1])
+            // Cold: `full` with nothing stored
+            let coldFull = try run(project(full: true), mutants: 3, confirmation: .full, in: directory)
+            for (a, b) in zip(results(warm), results(coldFull)) {
+                #expect(a.status == b.status && a.killedBy == b.killedBy && a.narrowedOnly == b.narrowedOnly
+                        && a.selectedTests == b.selectedTests && a.reused == b.reused, "\(a.mutant.id)")
+            }
+            #expect(results(warm).map(\.status) == [.survived, .killed, .survived])
+            #expect(RunReport.score(results(warm), reachedOnly: false) == RunReport.score(results(coldFull), reachedOnly: false))
+            #expect(RunReport.score(results(warm), reachedOnly: false) == 1.0 / 3.0)
+
+            // The store after the warm run: mutant 0 has no entry any more, mutant 1 one of `full`
+            let after = Reuse.updated(store, environment: "env", state: state, results: results(warm), declarations: declarations,
+                                      commit: nil, confirmation: .full)
+            #expect(after.entries.keys.sorted() == [mutants[1].key])
+            #expect(after.entries[mutants[1].key]?.confirmation == .full)
+            #expect(after.entries[mutants[1].key]?.narrowedOnly == nil)
+            let again = Reuse.decide(store: after, environment: "env", state: state, declarations: declarations,
+                                     baselineTests: baselineTests, confirmation: .full)
+            #expect(again.reusable.keys.sorted() == [mutants[1].key])
+
+            // A plain run takes the plain run's Killed over, still marked as detected by narrowed tests alone
+            let plainAgain = Reuse.decide(store: store, environment: "env", state: state, declarations: declarations,
+                                          baselineTests: baselineTests, confirmation: .auto)
+            let replayed = Reuse.replay(plainAgain, store: store, mutants: mutants)
+            #expect(replayed.map(\.mutant.id) == [0, 1])
+            for result in replayed {
+                let original = try #require(plain.results[result.mutant.id])
+                #expect(result.status == original.status && result.narrowedOnly == original.narrowedOnly
+                        && result.selectedTests == original.selectedTests && result.killedBy == original.killedBy)
+            }
+        }
+    }
+
     /// The same check when the failure of the narrowed tests was real: the suite passes by itself, so the detection
     /// stands and nothing is run again; the next failure of the same suites needs no check.
     @Test func aSuiteThatStandsAloneIsCheckedOnce() throws {

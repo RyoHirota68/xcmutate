@@ -219,6 +219,14 @@ fixture_HiddenByOtherSuite() {
   run HiddenByOtherSuite reach-shared-wide-gate HiddenByOtherSuite --select-tests reach --shared-process --no-narrow-gate
   EXPECTED=expected-narrowed.json
   run HiddenByOtherSuite reach HiddenByOtherSuite --select-tests reach
+  # --reuse: the detections of narrowed tests that one run stores are taken over by the next run of the same options,
+  # still marked as such, and not by a run with --confirm-kills full, which runs the mutants and reaches its own verdict
+  [ "$LIST" = 1 ] || rm -rf "$OUT/work-HiddenByOtherSuite/reuse"
+  run HiddenByOtherSuite reach-reuse-store HiddenByOtherSuite --select-tests reach --reuse
+  EXPECTED=expected-narrowed-reused.json
+  run HiddenByOtherSuite reach-reuse-taken-over HiddenByOtherSuite --select-tests reach --reuse
+  EXPECTED=expected-full-after-reuse.json
+  run HiddenByOtherSuite reach-full-after-reuse HiddenByOtherSuite --select-tests reach --confirm-kills full --reuse
   EXPECTED=expected.json
 }
 

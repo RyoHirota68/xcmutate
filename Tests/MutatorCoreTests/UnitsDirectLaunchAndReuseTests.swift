@@ -775,14 +775,14 @@ struct ReuseTests {
         survived.status = .survived
         let store = Reuse.updated(nil, environment: "env", state: state,
                                   results: [Self.killed("k1", by: ["CartTests/testTotal()"]), Self.killed("k2", by: ["PriceTests/rounding()", "GhostTests/testX()"]), survived],
-                                  declarations: declarations, commit: "abc")
+                                  declarations: declarations, commit: "abc", confirmation: .auto)
         // Killed with at least one traceable test is stored; Survived is not
         #expect(store.entries.keys.sorted() == ["k1", "k2"])
         #expect(store.entries["k2"]?.killers.map(\.test) == ["PriceTests/rounding()"])
         let all: Set<String> = ["CartTests/testTotal()", "PriceTests/rounding()", "PriceTests/more()"]
 
         func decide(_ files: [String: String], environment: String = "env", declarations: [String: String] = declarations, tests: Set<String>? = all) -> Reuse.Decision {
-            Reuse.decide(store: store, environment: environment, state: Self.state(files), declarations: declarations, baselineTests: tests)
+            Reuse.decide(store: store, environment: environment, state: Self.state(files), declarations: declarations, baselineTests: tests, confirmation: .auto)
         }
         // Nothing changed
         #expect(decide(Self.files()).reusable == ["k1": ["CartTests/testTotal()"], "k2": ["PriceTests/rounding()"]])
@@ -801,7 +801,7 @@ struct ReuseTests {
         #expect(decide(Self.files(["AppTests/Helpers.swift": "import XCTest\n"])).refusal?.contains("declare no tests") == true)
         #expect(decide(Self.files(), environment: "other").refusal != nil)
         #expect(decide(Self.files(), tests: nil).refusal != nil)
-        #expect(Reuse.decide(store: nil, environment: "env", state: state, declarations: declarations, baselineTests: all).refusal != nil)
+        #expect(Reuse.decide(store: nil, environment: "env", state: state, declarations: declarations, baselineTests: all, confirmation: .auto).refusal != nil)
         #expect(decide(Self.files(["App/Cart.swift": Self.product + "// x"])).reusable.isEmpty)
     }
 
@@ -810,21 +810,149 @@ struct ReuseTests {
         let declarations = ["k1": "d1", "k2": "d2"]
         let first = Reuse.updated(nil, environment: "env", state: state,
                                   results: [Self.killed("k1", by: ["CartTests/testTotal()"]), Self.killed("k2", by: ["PriceTests/rounding()"])],
-                                  declarations: declarations, commit: nil)
+                                  declarations: declarations, commit: nil, confirmation: .auto)
         // A later run with other mutants keeps the earlier entries; a mutant that was run again and survived loses its entry
         var nowSurvived = Self.killed("k1", by: [])
         nowSurvived.status = .survived
         var reused = Self.killed("k2", by: ["PriceTests/rounding()"])
         reused.reused = true
         let second = Reuse.updated(first, environment: "env", state: state, results: [nowSurvived, reused, Self.killed("k9", by: ["PriceTests/more()"])],
-                                   declarations: ["k1": "d1", "k2": "d2", "k9": "d9"], commit: nil)
+                                   declarations: ["k1": "d1", "k2": "d2", "k9": "d9"], commit: nil, confirmation: .auto)
         #expect(second.entries.keys.sorted() == ["k2", "k9"])
         #expect(second.entries["k2"] == first.entries["k2"])
         // After a change of product code the earlier entries are gone
         let changed = Self.state(Self.files(["App/Cart.swift": Self.product + "// x"]))
-        let third = Reuse.updated(second, environment: "env", state: changed, results: [Self.killed("k9", by: ["PriceTests/more()"])], declarations: ["k9": "d9"], commit: nil)
+        let third = Reuse.updated(second, environment: "env", state: changed, results: [Self.killed("k9", by: ["PriceTests/more()"])], declarations: ["k9": "d9"], commit: nil, confirmation: .auto)
         #expect(third.entries.keys.sorted() == ["k9"])
         #expect(third.productState == changed.productState)
+    }
+
+    static func narrowedKill(_ key: String, by tests: [String], suites: [String]) -> MutantResult {
+        var result = killed(key, by: tests)
+        result.narrowedOnly = true
+        result.selectedTests = suites
+        return result
+    }
+
+    /// `--confirm-kills full` asks the whole selection about every detection of narrowed tests. A Killed that rested
+    /// on the tests that reach the mutant alone is not that evidence: under `full` the mutant is run, while a Killed
+    /// of the whole selection is still taken over. Taken over, a result keeps the evidence it had.
+    @Test func aNarrowedKillIsNotTakenOverWhenEveryTestMustConfirmIt() {
+        let state = Self.state(Self.files())
+        let declarations = ["k1": "d1", "k2": "d2"]
+        let all: Set<String> = ["CartTests/testTotal()", "PriceTests/rounding()", "PriceTests/more()"]
+        let store = Reuse.updated(nil, environment: "env", state: state,
+                                  results: [Self.narrowedKill("k1", by: ["CartTests/testTotal()"], suites: ["AppTests/CartTests"]),
+                                            Self.killed("k2", by: ["PriceTests/rounding()"])],
+                                  declarations: declarations, commit: nil, confirmation: .auto)
+        #expect(store.entries["k1"]?.confirmation == .auto)
+        #expect(store.entries["k1"]?.narrowedOnly == true)
+        #expect(store.entries["k1"]?.selectedTests == ["AppTests/CartTests"])
+        #expect(store.entries["k2"]?.narrowedOnly == nil)
+
+        let full = Reuse.decide(store: store, environment: "env", state: state, declarations: declarations, baselineTests: all, confirmation: .full)
+        #expect(full.refusal == nil)
+        #expect(full.reusable == ["k2": ["PriceTests/rounding()"]])
+        #expect(full.unconfirmed == ["k1"])
+
+        let auto = Reuse.decide(store: store, environment: "env", state: state, declarations: declarations, baselineTests: all, confirmation: .auto)
+        #expect(auto.reusable.keys.sorted() == ["k1", "k2"])
+        #expect(auto.unconfirmed.isEmpty)
+        let replayed = Reuse.replay(auto, store: store, mutants: [Self.killed("k1", by: []).mutant, Self.killed("k2", by: []).mutant])
+        #expect(replayed.map(\.mutant.key) == ["k1", "k2"])
+        #expect(replayed.allSatisfy { $0.status == .killed && $0.reused == true })
+        #expect(replayed.map(\.narrowedOnly) == [true, nil])
+        #expect(replayed.map(\.selectedTests) == [["AppTests/CartTests"], nil])
+        #expect(replayed.map(\.killedBy) == [["CartTests/testTotal()"], ["PriceTests/rounding()"]])
+    }
+
+    /// Which mode of the run that stored a Killed satisfies which mode of a later run. An entry without a mode
+    /// (written before the mode was recorded) satisfies none.
+    @Test func theModeOfAnEntryIsComparedWithTheModeOfTheRun() {
+        func entry(_ confirmation: KillConfirmation?, narrowed: Bool = false) -> ReuseStore.Entry {
+            ReuseStore.Entry(declaration: "d", killers: [], recordedAt: "", commit: nil, confirmation: confirmation,
+                             narrowedOnly: narrowed ? true : nil, selectedTests: narrowed ? ["T/A"] : nil)
+        }
+        let modes = KillConfirmation.allCases
+        func satisfied(_ e: ReuseStore.Entry) -> [KillConfirmation] { modes.filter { e.satisfies($0) } }
+        #expect(satisfied(entry(nil)).isEmpty)
+        #expect(satisfied(entry(nil, narrowed: true)).isEmpty)
+        #expect(Set(satisfied(entry(.auto))) == [.auto, .none, .full])
+        #expect(Set(satisfied(entry(.auto, narrowed: true))) == [.auto, .none])
+        #expect(Set(satisfied(entry(.all))) == [.all, .auto, .none, .full])
+        #expect(Set(satisfied(entry(.all, narrowed: true))) == [.all, .auto, .none])
+        #expect(Set(satisfied(entry(.full))) == [.full, .auto, .none])
+        // Not made by a run of `full` (its detections of narrowed tests are run against every test); refused all the same
+        #expect(Set(satisfied(entry(.full, narrowed: true))) == [.auto, .none])
+        #expect(Set(satisfied(entry(KillConfirmation.none))) == [.none])
+        #expect(Set(satisfied(entry(KillConfirmation.none, narrowed: true))) == [.none])
+        #expect(Set(satisfied(entry(.restore))) == [.restore, .none])
+        #expect(Set(satisfied(entry(.restore, narrowed: true))) == [.restore, .none])
+    }
+
+    /// A store written before the mode was recorded is read, and none of its entries is taken over; the next run
+    /// replaces the entry of every mutant it runs.
+    @Test func anEntryWithoutAModeIsNotTakenOver() throws {
+        let state = Self.state(Self.files())
+        let killers = try #require(state.files(ofTest: "CartTests/testTotal()"))
+        let files = String(decoding: try JSONEncoder().encode(killers), as: UTF8.self)
+        let json = """
+        {"version": 1, "toolVersion": "\(ToolInfo.version)", "environment": "env", "productState": "\(state.productState)",
+         "supportState": "\(state.supportState)", "entries": {"k1": {"declaration": "d1", "recordedAt": "2026-01-01T00:00:00Z",
+         "killers": [{"test": "CartTests/testTotal()", "files": \(files)}]}}}
+        """
+        let legacy = try JSONDecoder().decode(ReuseStore.self, from: Data(json.utf8))
+        #expect(legacy.entries["k1"]?.confirmation == nil)
+        for mode in KillConfirmation.allCases {
+            let decision = Reuse.decide(store: legacy, environment: "env", state: state, declarations: ["k1": "d1"],
+                                        baselineTests: ["CartTests/testTotal()"], confirmation: mode)
+            #expect(decision.refusal == nil && decision.reusable.isEmpty && decision.unconfirmed == ["k1"], "\(mode)")
+        }
+        let next = Reuse.updated(legacy, environment: "env", state: state, results: [Self.killed("k1", by: ["CartTests/testTotal()"])],
+                                 declarations: ["k1": "d1"], commit: nil, confirmation: .full)
+        #expect(next.entries["k1"]?.confirmation == .full)
+        #expect(Reuse.decide(store: next, environment: "env", state: state, declarations: ["k1": "d1"],
+                             baselineTests: ["CartTests/testTotal()"], confirmation: .full).reusable.keys.sorted() == ["k1"])
+    }
+
+    /// The entry of a mutant follows its latest run: a narrowed Killed run again under `full` is replaced by what
+    /// that run found (no entry for Survived, an entry of `full` for Killed), and an entry of `full` is taken over
+    /// by a later run of `full`. Only Killed is stored.
+    @Test func anEntryIsReplacedByTheRunThatAskedForMore() {
+        let state = Self.state(Self.files())
+        let declarations = ["k1": "d1", "k2": "d2"]
+        let all: Set<String> = ["CartTests/testTotal()", "PriceTests/rounding()", "PriceTests/more()"]
+        let narrowed = Reuse.updated(nil, environment: "env", state: state,
+                                     results: [Self.narrowedKill("k1", by: ["CartTests/testTotal()"], suites: ["AppTests/CartTests"]),
+                                               Self.narrowedKill("k2", by: ["PriceTests/rounding()"], suites: ["AppTests/PriceTests"])],
+                                     declarations: declarations, commit: nil, confirmation: .auto)
+        // The run of `full`: k1 passes every test, k2 is confirmed by them
+        var survived = Self.killed("k1", by: [])
+        survived.status = .survived
+        let confirmed = Reuse.updated(narrowed, environment: "env", state: state, results: [survived, Self.killed("k2", by: ["PriceTests/rounding()"])],
+                                      declarations: declarations, commit: nil, confirmation: .full)
+        #expect(confirmed.entries.keys.sorted() == ["k2"])
+        #expect(confirmed.entries["k2"]?.confirmation == .full)
+        #expect(confirmed.entries["k2"]?.narrowedOnly == nil)
+        for mode in [KillConfirmation.full, .auto] {
+            let decision = Reuse.decide(store: confirmed, environment: "env", state: state, declarations: declarations, baselineTests: all, confirmation: mode)
+            #expect(decision.reusable == ["k2": ["PriceTests/rounding()"]], "\(mode)")
+        }
+        // A reused result keeps its entry as it was: the evidence of the run that stored it
+        var reused = Self.narrowedKill("k1", by: ["CartTests/testTotal()"], suites: ["AppTests/CartTests"])
+        reused.reused = true
+        let kept = Reuse.updated(narrowed, environment: "env", state: state, results: [reused], declarations: declarations, commit: nil, confirmation: .none)
+        #expect(kept.entries["k1"] == narrowed.entries["k1"])
+        // Detections other than Killed, and undetected mutants, are run again
+        let others: [MutantStatus] = [.survived, .crash, .timeout, .notReached]
+        let results = others.enumerated().map { index, status -> MutantResult in
+            var result = Self.killed("s\(index)", by: ["CartTests/testTotal()"])
+            result.status = status
+            return result
+        }
+        let none = Reuse.updated(nil, environment: "env", state: state, results: results,
+                                 declarations: Dictionary(uniqueKeysWithValues: (0..<others.count).map { ("s\($0)", "d") }), commit: nil, confirmation: .auto)
+        #expect(none.entries.isEmpty)
     }
 
     @Test func theTestsOfABaselineAreListedByIdentifier() {

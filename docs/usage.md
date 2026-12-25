@@ -427,6 +427,16 @@ A stored Killed is taken over only if all of this holds:
 | No shared test code changed | The test-side files that declare no tests (helpers, mocks, resources) |
 | The mutant is the same | Same stable key, and the same tokens in the declaration that encloses it |
 | A test that killed it is unchanged and still runs | Every file that declares or extends the test's type, or one of its superclasses, is byte-identical, and the baseline of this run ran a test with that identifier |
+| The Killed was confirmed as this run asks | The stored result records the `--confirm-kills` mode of its run and whether the detection rests on the tests that reach the mutant alone; the table below compares that with this run's mode |
+
+| `--confirm-kills` of this run | Stored Killed that are taken over |
+|---|---|
+| `none` | Of every mode |
+| `auto` | Of `auto`, `all` and `full` |
+| `full` | Of `full`; of `auto` and `all` when the whole selection detected the mutant. A detection by narrowed tests (`--select-tests reach`) that the whole selection was not asked about is run again: `full` asks every test, and a run of all tests can pass where the suites that reach the mutant fail by themselves |
+| `all`, `restore` | Of the same mode only |
+
+A stored Killed that was written by a version that did not record the mode is not taken over. A result that is taken over keeps what its run had: a detection by narrowed tests stays marked `narrowedOnly`, with the suites it ran in `selectedTests`. A mutant that is run again replaces its stored result with that of the new run.
 
 The worktrees of a repository share the stored results ([configuration.md](configuration.md#the-work-directory)): a run whose product code differs replaces them. To keep the results of two branches, give one of them its own `--work-dir`.
 

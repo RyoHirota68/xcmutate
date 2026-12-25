@@ -924,14 +924,8 @@ public final class RunSession {
             let candidateKeys = Set(candidates.map(\.key))
             let decision = Reuse.decide(store: reuseStore, environment: reuseEnvironment, state: state,
                                         declarations: reuseDeclarations.filter { candidateKeys.contains($0.key) },
-                                        baselineTests: TestCaseList.load(baselineBundle))
-            for mutant in candidates {
-                guard let tests = decision.reusable[mutant.key], let entry = reuseStore?.entries[mutant.key] else { continue }
-                var result = MutantResult(mutant: mutant, status: .killed, killedBy: tests, durationSeconds: nil, attempts: 0,
-                                          detail: "not run: killed by \(tests.first ?? "a test") in the run of \(entry.recordedAt)\(entry.commit.map { " (commit \($0.prefix(12)))" } ?? ""); the product code and that test are unchanged (--reuse)")
-                result.reused = true
-                results[mutant.id] = result
-            }
+                                        baselineTests: TestCaseList.load(baselineBundle), confirmation: config.confirmKills)
+            for result in Reuse.replay(decision, store: reuseStore, mutants: candidates) { results[result.mutant.id] = result }
             let reusedIDs = Set(results.values.filter { $0.reused == true }.map(\.mutant.id))
             active.removeAll { reusedIDs.contains($0.id) }
             reuseSummary = RunReport.ReuseSummary(reusedCount: reusedIDs.count, refusal: decision.refusal, storedCount: 0)
@@ -939,6 +933,9 @@ public final class RunSession {
                 progress("--reuse: nothing is reused: \(refusal)")
             } else {
                 progress("--reuse: \(reusedIDs.count) of \(candidates.count) reached mutants take over the Killed of an earlier run; \(candidates.count - reusedIDs.count) are run")
+            }
+            if !decision.unconfirmed.isEmpty {
+                progress("--reuse: \(decision.unconfirmed.count) earlier Killed are run again: they were not confirmed as --confirm-kills \(config.confirmKills.rawValue) asks (detected by the tests that reach the mutant alone, another mode, or stored before the mode was recorded)")
             }
         }
 
@@ -1403,7 +1400,8 @@ public final class RunSession {
         // because the run was interrupted, is not a source of results
         if config.reuse, let state = reuseState, !interrupted, !warnings.contains(where: { $0.kind == "stateLeak" }) {
             let store = Reuse.updated(reuseStore, environment: reuseEnvironment, state: state, results: selected.compactMap { results[$0.id] },
-                                      declarations: reuseDeclarations, commit: commit.flatMap { $0.dirty ? nil : $0.sha })
+                                      declarations: reuseDeclarations, commit: commit.flatMap { $0.dirty ? nil : $0.sha },
+                                      confirmation: config.confirmKills)
             do {
                 try store.save(to: reuseStoreURL)
                 reuseSummary?.storedCount = store.entries.count
