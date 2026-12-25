@@ -596,6 +596,56 @@ import Testing
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// A line of results.jsonl written by a run-checks.py before #433 records no survivor keys: they are read from
+    /// the report that the same run kept next to it, and only when that report is provably this run's (#434).
+    @Test func anOlderRecordReadsItsSurvivorsFromTheReportItKept() throws {
+        try Self.withTemporaryDirectory { directory in
+            let replay = try Self.replayFile("per-pull", in: directory)
+            let key = "Sources/A.swift::f()::op::1"
+            let line = "self-mutation: 3 mutants: 2 Killed, 1 Survived (Survived: add a test, or accept an equivalent"
+                + " mutant; see reports/self-mutation/report.md)"
+            func judged(report: [String: Any]? = [:], selection: [String: Any] = [:], survivors: [String] = [key],
+                        line: String = line) throws -> [String: Any] {
+                let folder = directory.appendingPathComponent(UUID().uuidString)
+                let reports = folder.appendingPathComponent("reports/self-mutation")
+                try FileManager.default.createDirectory(at: reports, withIntermediateDirectories: true)
+                let path = folder.appendingPathComponent("results.jsonl")
+                try (Self.pullRecord(result: "failed", line: line) + "\n").write(to: path, atomically: true, encoding: .utf8)
+                if let report {
+                    var whole: [String: Any] = [
+                        "commit": ["sha": Self.pullHead, "dirty": false], "interrupted": false, "unevaluatedCount": 0,
+                        "pendingKeys": [String](), "startedAt": "2026-12-30T10:31:00Z", "finishedAt": "2026-12-30T11:29:00Z",
+                        "results": [["status": "Killed", "mutant": ["key": "Sources/A.swift::f()::op::0"]],
+                                    ["status": "Killed", "mutant": ["key": "Sources/A.swift::f()::op::2"]]]
+                            + survivors.map { ["status": "Survived", "mutant": ["key": $0]] }]
+                    whole.merge(report) { $1 }
+                    try JSONSerialization.data(withJSONObject: whole).write(to: reports.appendingPathComponent("report.json"))
+                    var chosen: [String: Any] = ["head": Self.pullHead, "sinceCommit": Self.pullSince]
+                    chosen.merge(selection) { $1 }
+                    try JSONSerialization.data(withJSONObject: chosen).write(to: reports.appendingPathComponent("selection.json"))
+                }
+                return try #require(try Self.run(replay, ["--local", folder.path]).pulls["#501"])
+            }
+            let read = try judged()
+            #expect(read["status"] as? String == "passed", "\(read)")
+            #expect((read["reason"] as? String)?.contains("explains each survivor") == true, "\(read)")
+            // Not this run's report, or not all of it: the line stays failed
+            #expect(try judged(report: nil)["status"] as? String == "failed")
+            #expect(try judged(report: ["startedAt": "2026-12-30T11:40:00Z", "finishedAt": "2026-12-30T12:20:00Z"])["status"]
+                    as? String == "failed")
+            #expect(try judged(report: ["commit": ["sha": Self.pullSince, "dirty": false]])["status"] as? String == "failed")
+            #expect(try judged(report: ["commit": ["sha": Self.pullHead, "dirty": true]])["status"] as? String == "failed")
+            #expect(try judged(report: ["interrupted": true])["status"] as? String == "failed")
+            #expect(try judged(report: ["unevaluatedCount": 2])["status"] as? String == "failed")
+            #expect(try judged(selection: ["sinceCommit": String(repeating: "9", count: 40)])["status"] as? String == "failed")
+            #expect(try judged(survivors: [key, "Sources/A.swift::f()::op::3"])["status"] as? String == "failed")
+            // A survivor that the description does not explain, and a line that failed for another reason
+            #expect(try judged(survivors: ["Sources/A.swift::f()::op::3"])["status"] as? String == "failed")
+            #expect(try judged(line: "self-mutation: FAILED (exit 1): 3 mutants: 2 Killed, 1 Survived")["status"]
+                    as? String == "failed")
+        }
+    }
+
     /// Without self-mutation among the release checks, each commit of main since the base that changed code of
     /// Sources/ needs a self-mutation of its own: a merged pull request on its head since its merge base with main
     /// before the merge, a commit pushed without one since its parent. A commit that changed no code needs none.
