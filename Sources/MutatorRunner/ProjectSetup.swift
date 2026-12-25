@@ -674,20 +674,20 @@ public enum ProjectSetup {
                         hasPackage: items.contains("Package.swift"))
     }
 
-    /// The schemes that the files of a workspace or project hold, without running `xcodebuild -list` (which resolves
-    /// the packages): the shared ones (`xcshareddata/xcschemes`) and those of the current user (`xcuserdata/<user>.xcuserdatad/xcschemes`;
-    /// `xcodebuild` does not list other users' schemes), for a workspace also those of the projects it lists. Nil when
-    /// the files do not tell: a project without such a file (`xcodebuild` then makes schemes of its own, one per
-    /// target, which only it can list), and a workspace whose members are not all projects at the top of its
-    /// directory (groups, Swift packages, which have schemes of their own, references that need XML unescaping).
+    /// The shared schemes (`xcshareddata/xcschemes`) of a workspace or project, read from its files without running
+    /// `xcodebuild -list` (which resolves the packages); for a workspace also those of the projects it lists. Nil when
+    /// the files do not tell all the schemes that `xcodebuild` would list: a project without a shared scheme (`xcodebuild`
+    /// then makes schemes of its own, one per target, or takes a user's scheme, which a work copy of the repository does
+    /// not have when git ignores `xcuserdata`), a project that refers to a local Swift package (whose schemes `xcodebuild`
+    /// lists too), and a workspace whose members are not all projects listed directly in it.
     /// - Parameter path: the `.xcworkspace` or `.xcodeproj`, relative to `directory`.
-    public static func schemesInFiles(kind: String, path: String, directory: URL, user: String = NSUserName()) -> [String]? {
+    public static func schemesInFiles(kind: String, path: String, directory: URL) -> [String]? {
         let container = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : directory.appendingPathComponent(path)).standardizedFileURL
-        var bundles = [container]
+        var projects = [container]
         if kind == "workspace" {
             guard let text = try? String(contentsOf: container.appendingPathComponent("contents.xcworkspacedata"), encoding: .utf8),
                   !text.contains("<Group"), !text.contains("&") else { return nil }
-            bundles = []
+            projects = []
             // Every <FileRef location = "group:App.xcodeproj">, relative to the directory of the workspace
             guard let pattern = try? NSRegularExpression(pattern: #"location\s*=\s*"([^"]*)""#) else { return nil }
             for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
@@ -696,21 +696,21 @@ public enum ProjectSetup {
                 guard let colon = location.firstIndex(of: ":"), ["group", "container"].contains(location[..<colon]) else { return nil }
                 let reference = String(location[location.index(after: colon)...])
                 guard reference.hasSuffix(".xcodeproj") else { return nil }
-                bundles.append(container.deletingLastPathComponent().appendingPathComponent(reference).standardizedFileURL)
+                projects.append(container.deletingLastPathComponent().appendingPathComponent(reference).standardizedFileURL)
             }
-            if bundles.isEmpty { return nil }
+            if projects.isEmpty { return nil }
         }
-        func schemes(of bundle: URL) -> [String] {
-            [bundle.appendingPathComponent("xcshareddata/xcschemes"), bundle.appendingPathComponent("xcuserdata/\(user).xcuserdatad/xcschemes")]
-                .flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? [] }
+        func shared(_ bundle: URL) -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: bundle.appendingPathComponent("xcshareddata/xcschemes").path)) ?? [])
                 .filter { $0.hasSuffix(".xcscheme") }.map { String($0.dropLast(".xcscheme".count)) }
         }
         // The workspace's own schemes, which it may not have
-        var names = Set(kind == "workspace" ? schemes(of: container) : [])
-        for bundle in bundles {
-            let found = schemes(of: bundle)
-            // A project without a scheme of its own: xcodebuild would make some
-            if found.isEmpty { return nil }
+        var names = Set(kind == "workspace" ? shared(container) : [])
+        for project in projects {
+            let found = shared(project)
+            guard !found.isEmpty,
+                  let pbxproj = try? String(contentsOf: project.appendingPathComponent("project.pbxproj"), encoding: .utf8),
+                  !pbxproj.contains("XCLocalSwiftPackageReference") else { return nil }
             names.formUnion(found)
         }
         return names.sorted()

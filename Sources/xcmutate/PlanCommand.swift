@@ -374,6 +374,25 @@ struct Planner {
             recommendations.append(.init(option: "--runner swiftpm", reason: "a Swift package whose tests do not need iOS or an app can also run with `swift test`, without --scheme and --destination (the agent guide, step 1). Keep xcodebuild when the tests need a simulator."))
         }
 
+        // The container's path as the run resolves it: a package that exists, a workspace or project inside the root
+        // (it may be made by --prepare)
+        if let kind, let path {
+            do {
+                _ = try rootPaths.relative(path, mustExist: kind == "package")
+            } catch let error as ValidationError {
+                questions.append(.init(kind: "options", question: "--\(kind) \(error.message)", choices: nil))
+            }
+        }
+        // The files that the run reads before it starts, read as it reads them
+        do {
+            _ = try Run.gate(failUnder: plan.reports.failUnder, failOnSurvived: plan.reports.failOnSurvived, baselineReport: plan.reports.baselineReport, cwd: cwd)
+        } catch let error as ValidationError {
+            questions.append(.init(kind: "options", question: error.message, choices: nil))
+        }
+        if let impactMap = plan.reports.impactMap, FileManager.default.contents(atPath: URL(fileURLWithPath: impactMap, relativeTo: cwd).path) == nil {
+            questions.append(.init(kind: "options", question: "--impact-map: cannot read \(URL(fileURLWithPath: impactMap, relativeTo: cwd).path)", choices: nil))
+        }
+
         // 3. The scheme and the destination, for xcodebuild
         if runner == .xcodebuild, let kind, let path {
             if projectOptions.scheme == nil {

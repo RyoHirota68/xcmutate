@@ -252,7 +252,8 @@ import Testing
     /// asked for; configured in the file, the plan is ready and its command is the one typed.
     @Test(.enabled(if: available)) func aProjectWithSeveralSchemesOrConfiguredInTheFile() throws {
         let schemes = "App.xcodeproj/xcshareddata/xcschemes/"
-        try withRepository(extra: [schemes + "App.xcscheme": "<Scheme/>\n", schemes + "AppUITests.xcscheme": "<Scheme/>\n"]) { directory in
+        try withRepository(extra: [schemes + "App.xcscheme": "<Scheme/>\n", schemes + "AppUITests.xcscheme": "<Scheme/>\n",
+                                   "App.xcodeproj/project.pbxproj": Self.pbxproj]) { directory in
             try append(Self.added, to: "Sources/Lib/A.swift", in: directory)
             let ambiguous = try xcmutate(["plan", "--json", "--since", "HEAD"], in: directory)
             #expect(ambiguous.status == 3)
@@ -299,6 +300,15 @@ import Testing
             #expect(zero.status == 3, "\(zero.stdout)")
             #expect(try (zero.plan()["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?.contains("--max-mutants takes a number of 1 or more") == true } == true)
 
+            // Paths that the run would refuse, and files it reads before it starts
+            for extra in [["--root", "Sources", "--package", "Nope"], ["--baseline-report", "missing.json"]] {
+                var arguments = ["plan", "--json", "--since", "HEAD", "--runner", "swiftpm"] + extra
+                if !extra.contains("--package") { arguments += ["--package", "."] }
+                let refused = try xcmutate(arguments, in: directory)
+                #expect(refused.status == 3, "\(extra): \(refused.stdout)")
+                #expect(try refused.plan()["run"] == nil)
+            }
+
             try write("{ not json", AcceptedFile.defaultName, in: directory)
             let accepted = try xcmutate(["plan", "--json"] + swiftpm, in: directory)
             #expect(accepted.status == 3, "\(accepted.stdout)")
@@ -306,26 +316,32 @@ import Testing
         }
     }
 
-    /// Schemes come from the files only where they tell all of them: the shared ones and the current user's (not
-    /// another user's); a workspace with a group, a package or a project without scheme files is not known.
+    static let pbxproj = "// !$*UTF8*$!\n{\n\tobjects = {\n\t};\n}\n"
+
+    /// Schemes come from the files only where they tell all of them: the shared ones (a user's scheme is not in the
+    /// work copy when git ignores `xcuserdata`); a project without a shared scheme or with a local package, and a
+    /// workspace with a group or a package, are not known.
     @Test func schemesAreReadFromTheFilesOnlyWhereTheyTellAll() throws {
         try withTemporaryDirectory("xcmutate-plan-schemes") { directory in
             try write("<Scheme/>", "App.xcodeproj/xcshareddata/xcschemes/App.xcscheme", in: directory)
-            try write("<Scheme/>", "App.xcodeproj/xcuserdata/someone-else.xcuserdatad/xcschemes/Other.xcscheme", in: directory)
             try write("<Scheme/>", "App.xcodeproj/xcuserdata/me.xcuserdatad/xcschemes/Mine.xcscheme", in: directory)
-            let both = ProjectSetup.schemesInFiles(kind: "project", path: "App.xcodeproj", directory: directory, user: "me")
-            #expect(both == ["App", "Mine"], "\(String(describing: both))")
-            try FileManager.default.createDirectory(at: directory.appendingPathComponent("Bare.xcodeproj"), withIntermediateDirectories: true)
-            #expect(ProjectSetup.schemesInFiles(kind: "project", path: "Bare.xcodeproj", directory: directory, user: "me") == nil)
+            try write(Self.pbxproj, "App.xcodeproj/project.pbxproj", in: directory)
+            #expect(ProjectSetup.schemesInFiles(kind: "project", path: "App.xcodeproj", directory: directory) == ["App"])
+            try write("<Scheme/>", "Bare.xcodeproj/xcuserdata/me.xcuserdatad/xcschemes/Bare.xcscheme", in: directory)
+            try write(Self.pbxproj, "Bare.xcodeproj/project.pbxproj", in: directory)
+            #expect(ProjectSetup.schemesInFiles(kind: "project", path: "Bare.xcodeproj", directory: directory) == nil)
+            try write("<Scheme/>", "Local.xcodeproj/xcshareddata/xcschemes/Local.xcscheme", in: directory)
+            try write("// !$*UTF8*$!\n{ objects = { 1 /* XCLocalSwiftPackageReference \"Core\" */ = { isa = XCLocalSwiftPackageReference; }; }; }\n", "Local.xcodeproj/project.pbxproj", in: directory)
+            #expect(ProjectSetup.schemesInFiles(kind: "project", path: "Local.xcodeproj", directory: directory) == nil)
 
             func workspace(_ refs: String) throws -> [String]? {
                 try write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Workspace version = \"1.0\">\n\(refs)</Workspace>\n", "App.xcworkspace/contents.xcworkspacedata", in: directory)
-                return ProjectSetup.schemesInFiles(kind: "workspace", path: "App.xcworkspace", directory: directory, user: "me")
+                return ProjectSetup.schemesInFiles(kind: "workspace", path: "App.xcworkspace", directory: directory)
             }
-            #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == ["App", "Mine"])
+            #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == ["App"])
             // The workspace's own schemes count too
             try write("<Scheme/>", "App.xcworkspace/xcshareddata/xcschemes/All.xcscheme", in: directory)
-            #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == ["All", "App", "Mine"])
+            #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == ["All", "App"])
             #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n<FileRef location = \"group:Bare.xcodeproj\"></FileRef>\n") == nil)
             #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n<FileRef location = \"group:Packages/Core\"></FileRef>\n") == nil)
             #expect(try workspace("<Group location = \"container:Modules\"><FileRef location = \"group:Core.xcodeproj\"></FileRef></Group>\n<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == nil)
