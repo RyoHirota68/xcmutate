@@ -84,13 +84,14 @@ import Testing
         #expect(refusal(package + ["--workers", "1"]) == nil)
         #expect(refusal(package + ["--destination", "id=A", "--workers", "1"])?.contains("smaller than the number") == true)
         #expect(refusal(package + ["--destination", "id=A", "--workers", "2"]) == nil)
-        #expect(refusal(package + ["--runner", "swiftpm", "--destination", "id=A"])?.contains("--runner swiftpm runs the tests on this") == true)
+        let refusedHere = Run.onMacOS ? "runs the tests on this Mac: leave out --destination, or give 'platform=macOS'." : "runs the tests on this machine:"
+        #expect(refusal(package + ["--runner", "swiftpm", "--destination", "id=A"])?.contains(refusedHere) == true)
         // With --runner swiftpm, only this machine: not a simulator, not Mac Catalyst
         #expect(refusal(["run", "--package", ".", "--runner", "swiftpm", "--destination", "platform=macOS"]) == nil)
         #expect(refusal(["run", "--package", ".", "--runner", "swiftpm", "--destination", "platform=iOS Simulator,name=iPhone 16"])?
-            .contains("--runner swiftpm runs the tests on this") == true)
+            .contains(refusedHere) == true)
         #expect(refusal(["run", "--package", ".", "--runner", "swiftpm", "--destination", "platform=macOS,variant=Mac Catalyst"])?
-            .contains("--runner swiftpm runs the tests on this") == true)
+            .contains(refusedHere) == true)
         #expect(refusal(["run", "--package", ".", "--runner", "swiftpm"]) == nil)
         #expect(refusal(["run", "--package", ".", "--runner", "swiftpm", "--destination", "macOS"]) == nil)
         // Linux's branches of `#if` only where the tests run on Linux
