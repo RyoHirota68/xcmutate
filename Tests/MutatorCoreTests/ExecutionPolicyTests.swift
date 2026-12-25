@@ -53,6 +53,7 @@ import Testing
         #expect(policy.processSharingOrigin == c.expected.origin)
         #expect(policy.recheckSurvivors == c.expected.recheck)
         #expect(policy.testSelection == c.selection)
+        #expect(policy.narrowsByReach == c.selection.narrowsByReach)
         #expect(policy.launchDirectly == c.launchDirectly)
         #expect(policy.sharedDirectLaunch == !c.noDirectLaunch)
         #expect(policy.trustSharedSurvivors == c.trust)
@@ -68,16 +69,22 @@ import Testing
     @Test func impactNarrowsByReach() {
         let policy = ExecutionPolicy(Self.configuration { $0.selectTestsByReach = true; $0.impactMap = Self.map; $0.recheckSurvivors = true })
         #expect(policy.testSelection == .impact(map: Self.map))
-        #expect(policy.testSelection.narrowsByReach)
+        #expect(policy.narrowsByReach)
         #expect(policy.recheckSurvivors)
         #expect(!ExecutionPolicy.TestSelection.auto.narrowsByReach && !ExecutionPolicy.TestSelection.none.narrowsByReach)
         // A caller of the library that set the map without reach keeps the suites without narrowing, as before
         let unnarrowed = ExecutionPolicy(Self.configuration { $0.impactMap = Self.map; $0.recheckSurvivors = false })
-        #expect(unnarrowed.testSelection == .impact(map: Self.map, narrowing: false))
-        #expect(!unnarrowed.testSelection.narrowsByReach)
+        #expect(unnarrowed.testSelection == .impact(map: Self.map))
+        #expect(!unnarrowed.narrowsByReach)
         var config = Self.configuration()
         config.apply(unnarrowed)
         #expect(config.impactMap == Self.map && !config.selectTestsByReach)
+        // And one that combined the selection by name with narrowing
+        let both = ExecutionPolicy(Self.configuration { $0.selectTestsAutomatically = true; $0.selectTestsByReach = true; $0.recheckSurvivors = true })
+        #expect(both.testSelection == .auto && both.narrowsByReach && both.recheckSurvivors)
+        config = Self.configuration()
+        config.apply(both)
+        #expect(ExecutionPolicy(config) == both)
     }
 
     /// The text that `--resume` and `--reuse` compare is the one written before the policy.
@@ -90,6 +97,7 @@ import Testing
         #expect(line("selectTests=") { $0.selectTestsByReach = true } == ["selectTests=false|reach=true|impact="])
         #expect(line("selectTests=") { $0.selectTestsByReach = true; $0.impactMap = Self.map } == ["selectTests=false|reach=true|impact=/nonexistent/impact.json"])
         #expect(line("selectTests=") { $0.impactMap = Self.map } == ["selectTests=false|reach=false|impact=/nonexistent/impact.json"])
+        #expect(line("selectTests=") { $0.selectTestsAutomatically = true; $0.selectTestsByReach = true } == ["selectTests=true|reach=true|impact="])
         #expect(line("recheckSurvivors=") { $0.selectTestsByReach = true; $0.recheckSurvivors = true } == ["recheckSurvivors=true"])
         #expect(line("recheckSurvivors=") { _ in }.isEmpty)
         let base = "|narrowGate=true|stopAtFirstFailure=true|killerSuitesFirst=true"
@@ -99,7 +107,8 @@ import Testing
         #expect(line("sharedProcess=") { $0.sharedProcessAuto = true; $0.sharedProcessByDefault = true } == ["sharedProcess=auto|trust=false|directLaunch=true\(base)|launchDirectly=false"])
         #expect(line("sharedProcess=") { $0.launchDirectly = true } == ["sharedProcess=false|trust=false|directLaunch=true\(base)|launchDirectly=true"])
         // --reuse: the hash of the same parts as before
-        for change: (inout RunConfiguration) -> Void in [{ _ in }, { $0.selectTestsAutomatically = true }, { $0.selectTestsByReach = true }] {
+        for change: (inout RunConfiguration) -> Void in [{ _ in }, { $0.selectTestsAutomatically = true }, { $0.selectTestsByReach = true },
+                                                         { $0.selectTestsAutomatically = true; $0.selectTestsByReach = true }] {
             let config = Self.configuration(change)
             let before = [
                 "tool=\(ToolInfo.version)", "xcode=1", "container=\(config.xcode.container)", "scheme=S", "destination=platform=macOS", "testPlan=",
@@ -114,7 +123,7 @@ import Testing
         let contradictions: [(String, (inout RunConfiguration) -> Void)] = [
             ("sharedProcess and sharedProcessAuto", { $0.sharedProcess = true; $0.sharedProcessAuto = true }),
             ("sharedProcessByDefault", { $0.sharedProcess = true; $0.sharedProcessByDefault = true }),
-            ("selectTestsAutomatically", { $0.selectTestsAutomatically = true; $0.selectTestsByReach = true }),
+            ("selectTestsAutomatically and impactMap", { $0.selectTestsAutomatically = true; $0.selectTestsByReach = true; $0.impactMap = Self.map }),
             ("writeImpactMap needs selectTestsByReach", { $0.writeImpactMap = Self.map }),
             ("recheckSurvivors needs selectTestsByReach", { $0.recheckSurvivors = true }),
             ("killerSuitesFirst = false", { $0.killerSuitesFirst = false }),
@@ -135,8 +144,9 @@ import Testing
             { $0.sharedProcessAuto = true; $0.sharedProcessByDefault = true },
             { $0.sharedProcess = true; $0.launchDirectly = true },
             { $0.launchDirectly = true },
-            { $0.launchDirectly = true; $0.stopAtFirstFailure = false },
+            { $0.launchDirectly = true; $0.stopAtFirstFailure = false; $0.directLaunch = false },
             { $0.impactMap = Self.map },
+            { $0.selectTestsAutomatically = true; $0.selectTestsByReach = true; $0.recheckSurvivors = true },
             { $0.selectTestsByReach = true; $0.impactMap = Self.map; $0.recheckSurvivors = true },
             { $0.selectTestsByReach = true; $0.writeImpactMap = Self.map; $0.killerSuitesFirst = false },
             { $0.sharedProcessAuto = true; $0.selectTestsByReach = true; $0.narrowGate = false; $0.stopAtFirstFailure = false

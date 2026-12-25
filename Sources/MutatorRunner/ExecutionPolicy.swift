@@ -32,16 +32,13 @@ public struct ExecutionPolicy: Equatable, Sendable {
         case auto
         /// `--select-tests reach`: each mutant runs the suites of the tests that reached it in the baseline.
         case reach
-        /// `--select-tests impact`: the suites that the map chooses, narrowed by reach within them like `reach`. A
-        /// caller of the library that sets `impactMap` without `selectTestsByReach` gets the suites without narrowing
-        /// (`narrowing` false), as before; the command line always narrows.
-        case impact(map: URL, narrowing: Bool = true)
+        /// `--select-tests impact`: the suites that the map chooses, narrowed by reach within them like `reach`.
+        case impact(map: URL)
 
-        /// Mutants are narrowed to the suites of the tests that reached them.
+        /// The mode narrows mutants to the suites of the tests that reached them (on the command line).
         public var narrowsByReach: Bool {
             switch self {
-            case .reach: true
-            case let .impact(_, narrowing): narrowing
+            case .reach, .impact: true
             case .none, .auto: false
             }
         }
@@ -50,6 +47,10 @@ public struct ExecutionPolicy: Equatable, Sendable {
     public var processSharing: ProcessSharing
     public var processSharingOrigin: Origin
     public var testSelection: TestSelection
+    /// Mutants are narrowed to the suites of the tests that reached them in the baseline (`selectTestsByReach`).
+    /// The command line derives it from the mode; a caller of the library sets it apart from the mode, and could
+    /// combine it with `auto`, or leave it out with `impactMap`, before the policy, which still works.
+    public var narrowsByReach: Bool
     /// `--launch-directly`, as requested: without shared processes, the tool starts each mutant's test process itself.
     /// The run says when it could not (shared processes were used, or the project does not allow it) and uses
     /// `xcodebuild`; a separate thing from `sharedDirectLaunch`.
@@ -61,16 +62,18 @@ public struct ExecutionPolicy: Equatable, Sendable {
     /// With narrowing: a mutant that survives its narrowed tests runs once more against the whole selection.
     public var recheckSurvivors: Bool
 
-    /// `recheckSurvivors` applies only with a selection that narrows by reach.
-    public init(processSharing: ProcessSharing, origin: Origin, testSelection: TestSelection, launchDirectly: Bool,
-                sharedDirectLaunch: Bool, trustSharedSurvivors: Bool, recheckSurvivors: Bool) {
+    /// `narrowsByReach` nil: as the mode says. `recheckSurvivors` applies only when mutants are narrowed.
+    public init(processSharing: ProcessSharing, origin: Origin, testSelection: TestSelection, narrowsByReach: Bool? = nil,
+                launchDirectly: Bool, sharedDirectLaunch: Bool, trustSharedSurvivors: Bool, recheckSurvivors: Bool) {
         self.processSharing = processSharing
         processSharingOrigin = origin
         self.testSelection = testSelection
+        let narrows = narrowsByReach ?? testSelection.narrowsByReach
+        self.narrowsByReach = narrows
         self.launchDirectly = launchDirectly
         self.sharedDirectLaunch = sharedDirectLaunch
         self.trustSharedSurvivors = trustSharedSurvivors
-        self.recheckSurvivors = testSelection.narrowsByReach && recheckSurvivors
+        self.recheckSurvivors = narrows && recheckSurvivors
     }
 
     /// The policy of a configuration. For one with `problems(in:)`, the first of the contradictory fields in the
@@ -80,7 +83,7 @@ public struct ExecutionPolicy: Equatable, Sendable {
         if config.selectTestsAutomatically {
             selection = .auto
         } else if let map = config.impactMap {
-            selection = .impact(map: map, narrowing: config.selectTestsByReach)
+            selection = .impact(map: map)
         } else if config.selectTestsByReach {
             selection = .reach
         } else {
@@ -88,6 +91,7 @@ public struct ExecutionPolicy: Equatable, Sendable {
         }
         self.init(processSharing: config.sharedProcessAuto ? .auto : config.sharedProcess ? .on : .off,
                   origin: config.sharedProcessByDefault ? .byDefault : .requested, testSelection: selection,
+                  narrowsByReach: config.selectTestsByReach,
                   launchDirectly: config.launchDirectly, sharedDirectLaunch: config.directLaunch,
                   trustSharedSurvivors: config.trustSharedSurvivors, recheckSurvivors: config.recheckSurvivors)
     }
@@ -121,8 +125,8 @@ public struct ExecutionPolicy: Equatable, Sendable {
         if config.sharedProcessByDefault, config.sharedProcess, !config.sharedProcessAuto {
             problems.append("sharedProcessByDefault says the mode is the default, which is auto, but sharedProcess (on) is set: set sharedProcessByDefault to false.")
         }
-        if config.selectTestsAutomatically, config.selectTestsByReach || config.impactMap != nil {
-            problems.append("selectTestsAutomatically cannot be combined with selectTestsByReach or impactMap: choose one way of selecting tests.")
+        if config.selectTestsAutomatically, config.impactMap != nil {
+            problems.append("selectTestsAutomatically and impactMap both choose the suites: set one of them.")
         }
         if config.writeImpactMap != nil, !config.selectTestsByReach {
             problems.append("writeImpactMap needs selectTestsByReach: the map is written from the per-test record of the baseline.")
@@ -136,10 +140,10 @@ public struct ExecutionPolicy: Equatable, Sendable {
         if config.trustSharedSurvivors, !sharing {
             problems.append("trustSharedSurvivors needs shared processes (sharedProcess or sharedProcessAuto).")
         }
-        if !config.directLaunch, !sharing {
-            problems.append("directLaunch = false needs shared processes (sharedProcess or sharedProcessAuto).")
+        // `launchDirectly` prepares the tool's driver as shared processes do and reads these two as well
+        if !config.directLaunch, !sharing, !config.launchDirectly {
+            problems.append("directLaunch = false needs shared processes (sharedProcess or sharedProcessAuto) or launchDirectly.")
         }
-        // `launchDirectly` starts mutants with the tool's driver too, which stops at the first failing test unless told not to
         if !config.stopAtFirstFailure, !sharing, !config.launchDirectly {
             problems.append("stopAtFirstFailure = false needs shared processes (sharedProcess or sharedProcessAuto) or launchDirectly.")
         }
@@ -160,11 +164,11 @@ public struct ExecutionPolicy: Equatable, Sendable {
     /// The parts of the run's identity that come from the policy, in the text that `--resume` and `--reuse` compare
     /// (unchanged from before the policy, so that earlier work directories and stores still match).
     var selectionFingerprint: String {
-        "selectTests=\(testSelection == .auto)|reach=\(testSelection.narrowsByReach)|impact=\(impactMapPath)"
+        "selectTests=\(testSelection == .auto)|reach=\(narrowsByReach)|impact=\(impactMapPath)"
     }
 
     var reuseSelectionPart: String {
-        "selectTests=\(testSelection == .auto)|\(testSelection.narrowsByReach)"
+        "selectTests=\(testSelection == .auto)|\(narrowsByReach)"
     }
 
     var processSharingFingerprint: String {
@@ -172,7 +176,7 @@ public struct ExecutionPolicy: Equatable, Sendable {
     }
 
     private var impactMapPath: String {
-        if case let .impact(map, _) = testSelection { return map.path }
+        if case let .impact(map) = testSelection { return map.path }
         return ""
     }
 }
@@ -184,8 +188,8 @@ extension RunConfiguration {
         sharedProcessAuto = policy.processSharing == .auto
         sharedProcessByDefault = policy.processSharingOrigin == .byDefault
         selectTestsAutomatically = policy.testSelection == .auto
-        selectTestsByReach = policy.testSelection.narrowsByReach
-        if case let .impact(map, _) = policy.testSelection { impactMap = map } else { impactMap = nil }
+        selectTestsByReach = policy.narrowsByReach
+        if case let .impact(map) = policy.testSelection { impactMap = map } else { impactMap = nil }
         launchDirectly = policy.launchDirectly
         directLaunch = policy.sharedDirectLaunch
         trustSharedSurvivors = policy.trustSharedSurvivors

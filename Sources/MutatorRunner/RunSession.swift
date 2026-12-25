@@ -733,7 +733,7 @@ public final class RunSession {
             testSelection = RunReport.TestSelection(mode: "auto", fallback: ids == nil, onlyTesting: runXcode.options.onlyTesting,
                                                     skipTesting: config.xcode.skipTesting.isEmpty ? nil : config.xcode.skipTesting, matches: matches,
                                                     unmatchedFiles: unmatched.isEmpty ? nil : unmatched)
-        } else if case let .impact(mapURL, _) = policy.testSelection {
+        } else if case let .impact(mapURL) = policy.testSelection {
             let summary = impactSelection(map: mapURL, xctestrun: xctestrun)
             if let suites = summary.suites {
                 runXcode.options.onlyTesting = suites
@@ -789,14 +789,14 @@ public final class RunSession {
         }
         let baselineTrace = tracesDirectory.appendingPathComponent("baseline.trace")
         let baselineLog = logsDirectory.appendingPathComponent("baseline.log")
-        let baselineTestLogs = { RunProgress.testLogs(baselineLog.path, trace: self.policy.testSelection.narrowsByReach ? baselineTrace.path : nil) }
+        let baselineTestLogs = { RunProgress.testLogs(baselineLog.path, trace: self.policy.narrowsByReach ? baselineTrace.path : nil) }
         RunProgress.begin("baseline", hint: { RunProgress.testProgress(inLogs: baselineTestLogs())?.text("so far") })
-        progress("baseline (all mutants off, recording reached switches\(policy.testSelection.narrowsByReach ? " per test" : ""))...")
+        progress("baseline (all mutants off, recording reached switches\(policy.narrowsByReach ? " per test" : ""))...")
         let baselineBundle = resultsDirectory.appendingPathComponent("baseline.xcresult")
         let baselineOutcome = try runXcode.testWithoutBuilding(
             xctestrun: xctestrun,
             environment: ["TEST_RUNNER_\(names.trace)": baselineTrace.path]
-                .merging(policy.testSelection.narrowsByReach ? ["TEST_RUNNER_\(names.testTrace)": "1"] : [:]) { $1 },
+                .merging(policy.narrowsByReach ? ["TEST_RUNNER_\(names.testTrace)": "1"] : [:]) { $1 },
             resultBundle: baselineBundle, log: baselineLog, timeout: config.baselineTimeout,
             // No limits that stop anything: only to learn how long the host takes until the first test starts, and
             // the longest time in which no test started or ended
@@ -817,14 +817,14 @@ public final class RunSession {
         if baselineOutcome.timedOut {
             // Not a failure of the tests: say how far it got, and what was run, so that it can be run by hand
             let reached = RunProgress.testProgress(inLogs: baselineTestLogs())?.text("when it was stopped")
-            let commands = runXcode.testCommands(xctestrun: xctestrun, resultBundle: baselineBundle, traced: policy.testSelection.narrowsByReach)
+            let commands = runXcode.testCommands(xctestrun: xctestrun, resultBundle: baselineBundle, traced: policy.narrowsByReach)
                 .map { ShellWord.command($0) }.joined(separator: " && ")
             var message = "the run without mutants did not end within \(Self.formatDuration(config.baselineTimeout)), the limit of the baseline"
                 + (reached.map { "; \($0)" } ?? "") + ". Command (with the tool's environment variables): \(commands)"
             let rerun = (try? Data(contentsOf: baselineLog)).map { String(decoding: $0, as: UTF8.self) }?.contains(Xcode.parallelRerunNote) ?? false
-            if runXcode.options.runner == .swiftpm, policy.testSelection.narrowsByReach || rerun || !runXcode.readsXCTestLines {
+            if runXcode.options.runner == .swiftpm, policy.narrowsByReach || rerun || !runXcode.readsXCTestLines {
                 message += ". XCTest ran with --parallel"
-                    + (policy.testSelection.narrowsByReach ? " (--select-tests reach records one test at a time)"
+                    + (policy.narrowsByReach ? " (--select-tests reach records one test at a time)"
                         : rerun ? " (it did not pass in one process, see the log)" : "")
                     + ", which starts a process for every test: a large XCTest suite can take many times as long as a plain `swift test`. Narrow the tests with --only-testing"
             }
@@ -859,7 +859,7 @@ public final class RunSession {
         // Where the attribution is uncertain, do not narrow (run everything)
         var selector: ReachSelector?
         let reached: Set<Int>
-        if policy.testSelection.narrowsByReach {
+        if policy.narrowsByReach {
             let reach = TestReach.parse((try? String(decoding: Data(contentsOf: baselineTrace), as: UTF8.self)) ?? "")
             reached = reach.reached
             let made = ReachSelector(reach: reach, suites: TestSuiteInfo.load(baselineBundle) ?? [], totalTestCount: summary.totalTestCount)
@@ -1293,7 +1293,7 @@ public final class RunSession {
             // of the tests: that names the test that saw it (`InfectionWitness`). Not with swift test, whose traced run
             // is made of other commands
             let witnessTrace = tracesDirectory.appendingPathComponent("infection.trace")
-            var tracesTests = policy.testSelection.narrowsByReach && infectionXcode.options.runner != .swiftpm
+            var tracesTests = policy.narrowsByReach && infectionXcode.options.runner != .swiftpm
             RunProgress.begin("infection", hint: {
                 RunProgress.testProgress(inLogs: RunProgress.testLogs(infectionLog.path, trace: tracesTests ? witnessTrace.path : nil))?.text("so far")
             })
@@ -1468,7 +1468,7 @@ public final class RunSession {
         // What an observation in the journal holds and when it is written (2: only settled runs, with the suites
         // they were narrowed to). A journal of another form is not continued
         parts.append("journal=\(Journal.formatVersion)")
-        if policy.testSelection.narrowsByReach { parts.append("recheckSurvivors=\(policy.recheckSurvivors)") }
+        if policy.narrowsByReach { parts.append("recheckSurvivors=\(policy.recheckSurvivors)") }
         // How mutants are run decides what an observation in the journal means (a pass in a shared process is a verdict
         // only with --trust-shared-survivors; timeouts and confirmations depend on the workers)
         parts.append("sharedProcess=\(policy.processSharingFingerprint)|trust=\(policy.trustSharedSurvivors)|directLaunch=\(policy.sharedDirectLaunch)|narrowGate=\(config.narrowGate)|stopAtFirstFailure=\(config.stopAtFirstFailure)|killerSuitesFirst=\(config.killerSuitesFirst)|launchDirectly=\(policy.launchDirectly)")
