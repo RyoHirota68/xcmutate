@@ -199,8 +199,12 @@ calls.
    the line's start and end, with as many Survived mutants as the line counts), so keep that folder with
    `results.jsonl` ([#434](https://github.com/RyoHirota68/xcmutate/issues/434)). Otherwise stop the release: a new pull request adds
    the tests or accepts the equivalent mutants, and then a pass at the candidate since the failed pull request's
-   merge base replaces the failure (the report prints that command). Pull requests merged by
-   `scripts/merge-batch.py` were checked on a batch commit, which does not count for them yet
+   merge base replaces the failure (the report prints that command). A pull request merged by
+   `scripts/merge-batch.py` counts with the self-mutation of its batch commit, which `batches.jsonl` records (give it
+   with `--batches`, the file or its directory: `XCMUTATE_MERGE_BATCH_DIR`, by default `/tmp/xcmutate-merge-batch`, so
+   keep a copy): that run mutated the lines of the whole batch since its `main`, with the tests of the whole batch. It
+   counts only when every pull request of the batch was merged; when only the first ones were (`unchecked`), tests of
+   the others may have killed its mutants, and its row is incomplete until it gets a run of its own
    ([#436](https://github.com/RyoHirota68/xcmutate/issues/436)).
    For a candidate whose `scripts/checks-for-change.py --release-names` still lists self-mutation (a commit before
    this change), the report asks for it on the whole diff instead, and `--self-mutation-dir <dir>` judges a directory

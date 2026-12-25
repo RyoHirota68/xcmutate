@@ -596,6 +596,56 @@ import Testing
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// A pull request merged by scripts/merge-batch.py counts with the self-mutation of its batch commit, which mutated
+    /// its lines with the tests of the whole batch, once every pull request of the batch is merged (#436).
+    @Test func theSelfMutationOfABatchCountsForItsPullRequests() throws {
+        try Self.withTemporaryDirectory { directory in
+            let batchBase = String(repeating: "6", count: 40)
+            func judged(_ change: [String: Any] = [:], run: [String: Any] = [:], replay: String = "per-pull",
+                        whole: ((Result) -> Void)? = nil) throws -> [String: Any] {
+                var selfMutation: [String: Any] = ["result": "passed", "since": batchBase, "dirty": false,
+                                                   "builtFromHead": true, "line": "self-mutation: 3 mutants: 3 Killed",
+                                                   "ended": "2026-12-30T12:00:00Z", "killed": [String: [String]]()]
+                selfMutation.merge(run) { $1 }
+                var record: [String: Any] = ["id": "batch-1", "base": batchBase, "commit": String(repeating: "8", count: 40),
+                                             "prs": [500, 501], "heads": [String(repeating: "9", count: 40), Self.pullHead],
+                                             "result": "passed", "merged": [500, 501], "selfMutation": selfMutation]
+                record.merge(change) { $1 }
+                let path = directory.appendingPathComponent("batches-\(UUID().uuidString).jsonl")
+                let data = try JSONSerialization.data(withJSONObject: record)
+                try (String(decoding: data, as: UTF8.self) + "\n").write(to: path, atomically: true, encoding: .utf8)
+                let result = try Self.run(Self.replayFile(replay, in: directory), ["--batches", path.path])
+                whole?(result)
+                return try #require(result.pulls["#501"])
+            }
+            let counted = try judged()
+            #expect(counted["status"] as? String == "passed", "\(counted)")
+            #expect((counted["reason"] as? String)?.contains("batch commit") == true)
+            // Only part of the batch merged: tests of the others may have killed its mutants
+            #expect(try judged(["merged": [501]])["status"] as? String == "incomplete")
+            #expect(try judged(["unchecked": "main holds #501 without #500"])["status"] as? String == "incomplete")
+            // Not its batch, not merged by it, or a run that does not count
+            #expect(try judged(["heads": [String(repeating: "9", count: 40), Self.pullSince]])["status"] as? String == "missing")
+            #expect(try judged(["merged": [500]])["status"] as? String == "missing")
+            #expect(try judged(["result": "failed"])["status"] as? String == "missing")
+            #expect(try judged(["selfMutation": NSNull()])["status"] as? String == "missing")
+            #expect(try judged(run: ["dirty": true])["status"] as? String == "stale")
+            #expect(try judged(run: ["since": Self.pullSince])["status"] as? String == "stale")
+            #expect(try judged(run: ["builtFromHead": false])["status"] as? String == "incomplete")
+            #expect(try judged(run: ["fallback": true])["status"] as? String == "incomplete")
+            // The tests of another pull request of the same batch were in the batch's run: not a later change (#435)
+            let killing = ["Sources/A.swift::f()::op::1": ["ATests/keepsTheLine()"]]
+            _ = try judged(run: ["killed": killing], replay: "per-pull-tests-changed-batch") { result in
+                let retests = (result.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]]
+                #expect(retests?.isEmpty == true, "\(retests ?? [])")
+            }
+            _ = try judged(run: ["killed": killing], replay: "per-pull-tests-changed") { result in
+                let retests = (result.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]]
+                #expect(retests?.first?["keys"] as? [String] == ["Sources/A.swift::f()::op::1"], "\(retests ?? [])")
+            }
+        }
+    }
+
     /// A mutant that a pull request's tests killed on its head is run again at the candidate when a later commit changed
     /// the file of a test that killed it (#435): the run on the head proves nothing about the candidate's tests then.
     @Test func aMutantWhoseKillingTestChangedLaterRunsAgainAtTheCandidate() throws {
