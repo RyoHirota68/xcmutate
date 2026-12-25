@@ -129,8 +129,8 @@ public struct ExecutionPolicy: Equatable, Sendable {
         if config.selectTestsAutomatically, config.impactMap != nil {
             problems.append("selectTestsAutomatically and impactMap both choose the suites: set one of them.")
         }
-        if config.writeImpactMap != nil, !config.selectTestsByReach {
-            problems.append("writeImpactMap needs selectTestsByReach: the map is written from the per-test record of the baseline.")
+        if config.writeImpactMap != nil, !config.selectTestsByReach || config.selectTestsAutomatically || config.impactMap != nil {
+            problems.append("writeImpactMap needs selectTestsByReach without selectTestsAutomatically and impactMap: the map is written from the per-test record of a baseline of the whole selection.")
         }
         if config.recheckSurvivors, !config.selectTestsByReach {
             problems.append("recheckSurvivors needs selectTestsByReach: only a mutant run against narrowed tests is checked again.")
@@ -141,10 +141,11 @@ public struct ExecutionPolicy: Equatable, Sendable {
         if config.trustSharedSurvivors, !sharing {
             problems.append("trustSharedSurvivors needs shared processes (sharedProcess or sharedProcessAuto).")
         }
-        // Without shared processes, the tool starts test hosts only for `launchDirectly`, which `directLaunch = false`
-        // forbids: the two contradict each other there
         if !config.directLaunch, !sharing {
-            problems.append("directLaunch = false needs shared processes (sharedProcess or sharedProcessAuto); with launchDirectly it would keep the tool from starting the test hosts that launchDirectly asks for.")
+            problems.append("directLaunch = false needs shared processes (sharedProcess or sharedProcessAuto).")
+        }
+        if !config.directLaunch, config.launchDirectly {
+            problems.append("directLaunch = false keeps the tool from starting the test hosts that launchDirectly asks for: set one of them.")
         }
         // `launchDirectly` runs mutants with the tool's driver, which stops at the first failing test unless told not to
         if !config.stopAtFirstFailure, !sharing, !config.launchDirectly {
