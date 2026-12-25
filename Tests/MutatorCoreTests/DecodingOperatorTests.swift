@@ -307,6 +307,94 @@ struct DecodingOperatorTests {
         #expect(changes(source).filter { $0.contains("error-to-nil") } == ["10 decode-error-to-nil try -> try?"])
     }
 
+    /// A type `Item` of the kind `kind` with `members` and an `init(from:)` whose body is `body`.
+    private static func decodable(_ kind: String = "struct", members: String, body: String) -> String {
+        """
+        \(kind) Item: Decodable {
+        \(members)
+            init(from decoder: Decoder) throws {
+        \(body)
+            }
+        }
+
+        """
+    }
+
+    private func changes(_ op: MutationOperator, _ source: String) -> [String] {
+        changes(source).filter { $0.contains(" \(op.rawValue) ") }
+    }
+
+    @Test func findsTheContainerAfterOtherStatementsAndKeepsEachContainersKeysApart() {
+        // A statement before the container's binding does not end the search for it
+        let later = Self.decodable(members: "    var a: Int?", body: """
+                let ready = true
+                let c = try decoder.container(keyedBy: K.self)
+                a = try c.decodeIfPresent(Int.self, forKey: .a)
+                _ = ready
+        """)
+        #expect(changes(.decodeIfPresentNil, later).count == 1)
+        // Two containers, one call each: no key of the one is put into a call on the other
+        let two = Self.decodable(members: "    var a: Int?\n    var b: Int?", body: """
+                let c = try decoder.container(keyedBy: K.self)
+                let d = try decoder.container(keyedBy: L.self)
+                a = try c.decodeIfPresent(Int.self, forKey: .a)
+                b = try d.decodeIfPresent(Int.self, forKey: .b)
+        """)
+        #expect(changes(.decodeWrongKey, two).isEmpty)
+    }
+
+    @Test func takesOnlyATypeWrittenAsANameAndAnAssignmentAsTheDestination() {
+        // `Self` and a name with argument labels are not type names that the changes can write (`Self?.none`)
+        for type in ["Self", "Item(from:)"] {
+            let source = Self.decodable(members: "    var a: Int?", body: """
+                    let c = try decoder.container(keyedBy: K.self)
+                    a = try c.decodeIfPresent(\(type).self, forKey: .a)
+            """)
+            #expect(changes(.decodeIfPresentNil, source).isEmpty, "\(type)")
+        }
+        // The value of `try` goes into `??`, not straight into an assignment
+        let fallback = Self.decodable(members: "    var a: Int?", body: """
+                let c = try decoder.container(keyedBy: K.self)
+                a = 0 ?? try c.decodeIfPresent(Int.self, forKey: .a)
+        """)
+        #expect(changes(.decodeIfPresentNil, fallback).isEmpty)
+    }
+
+    @Test func readsTheStoredPropertiesOfClassesAndActorsAndLeavesTypePropertiesOut() {
+        let body = """
+                let c = try decoder.container(keyedBy: K.self)
+                count = try c.decode(Int.self, forKey: .count)
+        """
+        // Classes and actors have their stored properties read like structs
+        for kind in ["final class", "actor"] {
+            #expect(changes(.decodeErrorToNil, Self.decodable(kind, members: "    var count: Int?", body: body)).count == 1, "\(kind)")
+        }
+        // A property of the type itself is not the property assigned; one before the others does not end the reading
+        let typeProperties: [(String, String)] = [
+            ("struct", "    static var count: Int? = nil"),
+            ("final class", "    class var count: Int? { get { nil } set {} }"),
+        ]
+        for (kind, members) in typeProperties {
+            #expect(changes(.decodeErrorToNil, Self.decodable(kind, members: members, body: body)).isEmpty, "\(members)")
+        }
+        #expect(changes(.decodeErrorToNil, Self.decodable(members: "    static var shared: Int? = nil\n    var count: Int?", body: body)).count == 1)
+        // A binding with a pattern other than a name does not end the reading of the later bindings
+        #expect(changes(.decodeErrorToNil, Self.decodable(members: "    var (x, y) = (0, 0), count: Int?", body: body)).count == 1)
+        // `var count, b: Int?` gives `count` the type `Int?`; `var count: Int, b: Int?` keeps `Int`
+        #expect(changes(.decodeErrorToNil, Self.decodable(members: "    var count, b: Int?", body: body)).count == 1)
+        #expect(changes(.decodeErrorToNil, Self.decodable(members: "    var count: Int, b: Int?", body: body)).isEmpty)
+        // A name declared twice has no known type
+        #expect(changes(.decodeErrorToNil, Self.decodable(members: "    var count: Int\n    var count: Int?", body: body)).isEmpty)
+        // `self.count` is the property even when the body declares a local `count`
+        let viaSelf = Self.decodable(members: "    var count: Int?", body: """
+                let c = try decoder.container(keyedBy: K.self)
+                let count: Int = 0
+                self.count = try c.decode(Int.self, forKey: .count)
+                _ = count
+        """)
+        #expect(changes(.decodeErrorToNil, viaSelf).count == 1)
+    }
+
     @Test func nextStepsAndObligationsNameTheInputsWithoutPayloads() {
         for op in Self.operators {
             #expect(!op.testObligation.isEmpty)
