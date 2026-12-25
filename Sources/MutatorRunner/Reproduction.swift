@@ -141,6 +141,7 @@ enum ReproductionText {
     static func selection(_ selection: RunReport.TestSelection?) -> String {
         guard let selection else { return "the selected tests" }
         let skipped = (selection.skipTesting ?? []).isEmpty ? "" : " less --skip-testing"
+        if selection.chosenPerShard == true { return "the tests that --select-tests auto chose in this mutant's shard\(skipped)" }
         if selection.onlyTesting.isEmpty { return "all tests of the scheme\(skipped)" }
         let names = selection.onlyTesting.prefix(3).joined(separator: ", ") + (selection.onlyTesting.count > 3 ? " and \(selection.onlyTesting.count - 3) more" : "")
         let chosen: String

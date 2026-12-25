@@ -126,6 +126,12 @@
       "reason" : "Equivalent: the tuples hold each mutant's offset in the list, which no two share, so no two tuples are equal and <= orders them as < does."
     },
     {
+      "acceptedAt" : "2026-12-25T10:44:30Z",
+      "key" : "Sources/MutatorRunner/ShardMerge.swift::ShardMerge.merge(_:)::boundary::a202519e20806539",
+      "location" : "Sources/MutatorRunner/ShardMerge.swift:105:38 < -> <=",
+      "reason" : "Equivalent: a shard index that two reports share is refused as duplicateShard before the sort, so no two elements compare equal and < and <= give the same order."
+    },
+    {
       "acceptedAt" : "2026-12-24T00:53:39Z",
       "key" : "Sources/MutatorRunner/SharedProcess.swift::SharedProcess.inheritedEnvironment(caller:developerDirectory:isMacOS:isAppHosted:appBundleIdentifier:)::return-value::60d7b6eda51f24c5",
       "reason" : "Equivalent: environment is still empty at this return."

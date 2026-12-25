@@ -602,6 +602,17 @@ public struct RunReport: Codable, Sendable {
         /// true: this run could not record which tests execute each mutant, because `--select-tests reach` is not
         /// available where it ran (Linux). Absent otherwise.
         public var reachUnavailable: Bool?
+        /// `merge` of shards run with `--select-tests auto` that chose other tests: each shard chose them for the files
+        /// of its own mutants, and a mutant was run against those of its shard only. `onlyTesting` joins them (it is
+        /// not what every mutant was run against). Absent otherwise.
+        public var chosenPerShard: Bool?
+        /// The tests, as the reports name them: what `onlyTesting` and `skipTesting` say, or for `chosenPerShard` that
+        /// each mutant's shard chose them.
+        var testsDescription: String {
+            let skipped = (skipTesting ?? []).isEmpty ? "" : " except " + (skipTesting ?? []).joined(separator: ", ")
+            if chosenPerShard == true { return "the tests that --select-tests auto chose in each mutant's shard" + skipped }
+            return (onlyTesting.isEmpty ? "all tests" : onlyTesting.joined(separator: ", ")) + skipped
+        }
         public struct Impact: Codable, Sendable {
             public var commit: String
             public var changedFiles: [String]
