@@ -88,13 +88,13 @@ import Testing
             #expect(release.contains("  \(name) "), "\(name): \(result.output)")
             #expect(!parts[0].contains("  \(name) "), "\(name): \(result.output)")
         }
-        // Self-mutation runs on the lines of the pull request; the release still runs it on its whole diff
+        // Self-mutation runs on the lines of the pull request; the release looks for those runs instead of running it
         #expect(!release.contains("  self-mutation "), "\(result.output)")
         #expect(parts[0].contains("  self-mutation          scripts/self-mutation.sh, as scripts/run-checks.py self-mutation"),
                 "\(result.output)")
         let names = try Self.run(["--release-names"])
         #expect(names.output.trimmingCharacters(in: .whitespacesAndNewlines)
-                == "fixture fixture-one-process generated-programs public-corpus self-mutation muter muter-shared compare-reports")
+                == "fixture fixture-one-process generated-programs public-corpus muter muter-shared compare-reports")
     }
 
     /// The regressions run on GitHub by hand before the merge of a change to what decides a verdict, and only then.

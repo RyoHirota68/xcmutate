@@ -27,11 +27,32 @@ What it reports, each with its evidence (where it was run, the commit, the base,
 - **The checks that take hours** (step 3): the names of `scripts/checks-for-change.py --release-names` of the
   candidate. A run of checks.yml counts only for the commit that its job checked out (the line `checking <sha>` of the
   job's log), not for its title, branch or conclusion; a check passed only with its line `run-checks: <check>: passed`.
-  self-mutation counts only with the base given here (`BASE` of the job). compare-reports passes only when each pair
+  self-mutation counts only with the base given here (`BASE` of the job), for a candidate whose release checks still
+  list it (before #394). compare-reports passes only when each pair
   of the release (one process per mutant and --shared-process) was compared on the candidate. A job that ended
   without a check's line of result (cancelled, out of time, a runner lost; also when the job itself succeeded) leaves
   that check incomplete.
-- **Local records**: `--local` reads the lines that scripts/run-checks.py appends to .build/checks/results.jsonl
+- **Self-mutation of each pull request** (#394): each commit of main from the base to the candidate (first parent)
+  whose diff changed code of a Swift file of Sources/ (as scripts/run-checks.py reads it) needs a run of self-mutation
+  on the head of the pull request merged as it, compared with the merge base of that head and the commit before the
+  merge (GitHub's compare), the lines that the pull request changed; a commit pushed without a pull request, on that
+  commit, compared with its parent. A job of checks.yml counts when its log says it checked out the head with that
+  commit as BASE, or with the default (origin/main) before the merge or after a squash merge, which leaves the head
+  out of main: its merge base with main; a line of results.jsonl (--local) when it is on the head, on a clean tree, with the tool built from
+  it and `since` (or, in an older line, its base commit) that commit. A line that failed only on Survived mutants
+  counts as passed when the description of the pull request explains each of them, as scripts/verify-pr.py reads it;
+  of the local lines on the head, the newest decides, as in results.json. A run that goes on (given the head, or a
+  branch now at it) is running. Each is decided as a check on the candidate is, and the commands start only those
+  without a run. A head whose run-checks.py passed self-mutation whatever survived (before #226) counts only
+  through the run at the candidate. A run at the candidate since that commit also stands for the pull request (it mutates those lines
+  with the candidate's tests, and the lines changed after them) when the head has no passing run: it answers a failure
+  once a later pull request added the tests. The description's explanations count only when its author can push to
+  the repository (it can be edited after the merge). A run on the fallback file never counts. A pull request that changes only
+  tests gets none (#435); one merged by scripts/merge-batch.py was checked on a batch commit, which does not count
+  for it yet (#436).
+- **Local records**: `--local` (a file, or a directory whose *.jsonl files are read: the results.jsonl of each
+  worktree, kept under a name of its own before the worktree was removed) reads the lines that scripts/run-checks.py
+  appends to .build/checks/results.jsonl
   (the commit, whether the tree had uncommitted changes, the base, the toolchain, the outcome). `--self-mutation-dir`
   judges a directory of scripts/self-mutation.sh with the check's own judgement (scripts/run-checks.py) against the
   candidate. A part of a run split by file, a shard or a sample is not the whole run: until merged results of parts
@@ -905,6 +926,441 @@ def self_mutation_dir_items(directories, facts, candidate, base, source):
     return items
 
 
+# --- self-mutation of each merged pull request ----------------------------------------------------------------------
+
+# The authors of a pull request whose description's explanations of survivors count at the release (GitHub's
+# author_association of those who can push: not MEMBER, which an organization can give without write access)
+TRUSTED_AUTHORS = ("OWNER", "COLLABORATOR")
+
+
+def first_parents(source, base_commit, candidate):
+    """The commits of main from the base to the candidate, oldest first, each with its first parent: a pull request is
+    merged as one commit, and its first parent is main just before the merge."""
+    def compute():
+        out = git("log", "--reverse", "--first-parent", "--format=%H %P", f"{base_commit}..{candidate}")
+        if out is None:
+            return None
+        return [{"commit": l.split()[0], "parent": (l.split()[1:] or [None])[0], "merge": len(l.split()) > 2}
+                for l in out.splitlines() if l.strip()]
+    return source.fact(f"first parents {base_commit} {candidate}", compute)
+
+
+def commit_date(source, commit):
+    """The committer date of a commit (ISO 8601), or None."""
+    return source.fact(f"date {commit}", lambda: (git("show", "-s", "--format=%cI", commit) or "").strip() or None)
+
+
+def merged_as(source, commit, merged_commits):
+    """The pull request merged with `commit` on main: as its merge commit, or as an earlier commit of a rebase merge
+    whose merge commit (its last) is one of `merged_commits`; None for a commit pushed without one."""
+    keep = lambda v: [{"number": p.get("number"), "merge_commit_sha": p.get("merge_commit_sha"),
+                       "merged_at": p.get("merged_at"), "created_at": p.get("created_at"),
+                       "head": (p.get("head") or {}).get("sha"),
+                       "body": p.get("body"), "html_url": p.get("html_url"),
+                       "author_association": p.get("author_association")} for p in (v or [])]
+    pulls = cached(("pulls", commit), lambda: source.api(f"repos/{source.repo}/commits/{commit}/pulls", keep))
+    found = [p for p in pulls if p.get("merged_at") and p.get("merge_commit_sha") == commit]
+    found += [p for p in pulls if p.get("merged_at") and p.get("merge_commit_sha") in merged_commits and p not in found]
+    return found[0] if found else None
+
+
+# The commit from which scripts/run-checks.py fails self-mutation on a Survived mutant (#226): before it, the check
+# passed whatever survived, so a run with an older head's scripts is no evidence
+FAILS_ON_SURVIVED = "4dffaf741c4934ddf5e05de591dc251b84b4bdc8"
+
+
+def fails_on_survived(source, head):
+    """Whether the head's scripts/run-checks.py fails self-mutation on a Survived mutant (the head contains
+    FAILS_ON_SURVIVED, by GitHub's compare); None when GitHub does not tell."""
+    keep = lambda v: {"status": (v or {}).get("status")}
+    try:
+        status = source.api(f"repos/{source.repo}/compare/{FAILS_ON_SURVIVED}...{head}", keep)["status"]
+    except Failure:
+        return None
+    return status in ("ahead", "identical") if status else None
+
+
+def merge_base_on_github(source, parent, head):
+    """The merge base of main before the merge (`parent`) and the pull request's head, from GitHub (the head of a
+    merged pull request need not be in this clone); None when GitHub does not give it."""
+    keep = lambda v: {"merge_base_commit": {"sha": ((v or {}).get("merge_base_commit") or {}).get("sha")}}
+    try:
+        return source.api(f"repos/{source.repo}/compare/{parent}...{head}", keep)["merge_base_commit"]["sha"]
+    except Failure:
+        return None
+
+
+def pull_targets(source, facts, candidate):
+    """What has to have its own self-mutation: each pull request merged on main since the base with a commit that
+    changed code of a Swift file of Sources/ (as run-checks.py reads it), and each such commit pushed without one, as
+    {label, commit, head, since, body, url}. For a merged pull request, its head, compared with its merge base with main
+    before the merge (the parent of its merge commit): the lines that the pull request changed, as scripts/run-checks.py
+    self-mutation runs on them (--base origin/main, rebased on main). The commits of a rebase merge are one row. A
+    commit pushed without a pull request is its own head, compared with its parent. `since` is None when GitHub does
+    not give the merge base."""
+    commits = first_parents(source, facts["baseCommit"], candidate)
+    if commits is None:
+        raise Failure(f"git log --first-parent {facts['baseCommit'][:12]}..{candidate[:12]} failed: the commits merged"
+                      " since the base, whose self-mutation the release needs, could not be read (git fetch origin)")
+    by_commit = {c["commit"]: c for c in commits}
+    order = [c["commit"] for c in commits]
+    targets, seen = [], set()
+    for c in commits:
+        if c.get("merge") and c["parent"] and sources_changed(source, c["parent"], c["commit"]):
+            # A merge commit on main is read only as a pull request's merge commit (its head the other parent).
+            # Another one (a branch with main merged in, then fast-forwarded; a merge pushed by hand) brings commits
+            # that the first-parent line does not show: their pull requests cannot be told here. Its diff from its
+            # first parent holds all it brings, so one that brought no code of Sources/ needs nothing
+            try:
+                pull = merged_as(source, c["commit"], by_commit)
+            except Failure as error:
+                targets.append({"runner": None, "label": c["commit"][:12], "commit": c["commit"], "head": c["commit"],
+                                "since": None, "body": "", "url": None, "since_is": "its merge base", "created": None,
+                                "merged": None, "head_in_main": True,
+                                "why": f"GitHub did not tell which pull request merged {c['commit'][:12]} ({error})"})
+                continue
+            if not pull or not pull.get("head") or pull["head"] == c["commit"]:
+                targets.append({"runner": None, "label": c["commit"][:12], "commit": c["commit"], "head": c["commit"],
+                                "since": None, "body": "", "url": None, "since_is": "its merge base", "created": None,
+                                "merged": None, "head_in_main": True,
+                                "why": f"{c['commit'][:12]} is a merge commit on main that is no pull request's merge"
+                                       " commit: the commits it brings, and their pull requests, are not read here"
+                                       " (look at them by hand)"})
+                continue
+        if not c["parent"] or not sources_changed(source, c["parent"], c["commit"]):
+            continue
+        try:
+            pull = merged_as(source, c["commit"], by_commit)
+        except Failure as error:
+            # Which pull request merged it is unknown: that row is incomplete, not the whole report
+            targets.append({"runner": None, "label": c["commit"][:12], "commit": c["commit"], "head": c["commit"],
+                            "since": None, "body": "", "url": None, "since_is": "its merge base", "created": None,
+                            "merged": None, "head_in_main": True,
+                            "why": f"GitHub did not tell which pull request merged {c['commit'][:12]} ({error})"})
+            continue
+        if pull and pull.get("head"):
+            if pull["number"] in seen:
+                continue
+            seen.add(pull["number"])
+            merge = by_commit.get(pull["merge_commit_sha"], c)
+            if pull["head"] == merge["commit"]:
+                # Merged as its own commits (a fast-forward): main before the merge is the parent of the earliest
+                # commit of main that belongs to the pull request, not the parent of its head
+                first = order.index(merge["commit"])
+                try:
+                    while first > 0 and (merged_as(source, order[first - 1], by_commit) or {}).get("number") == pull["number"]:
+                        first -= 1
+                    since = commits[first]["parent"]
+                except Failure:
+                    since = None
+            else:
+                since = merge_base_on_github(source, merge["parent"], pull["head"])
+            # The description is read as it is now, and its author can edit it after the merge: its explanations count
+            # only when that author can push to the repository anyway
+            trusted = pull.get("author_association") in TRUSTED_AUTHORS
+            targets.append({"runner": fails_on_survived(source, pull["head"]),
+                            "label": f"#{pull['number']}", "commit": merge["commit"], "head": pull["head"],
+                            "since": since, "body": (pull.get("body") or "") if trusted else "",
+                            "url": pull.get("html_url"), "since_is": "its merge base",
+                            "created": pull.get("created_at"), "merged": pull.get("merged_at"),
+                            # Squash- or rebase-merged (one parent, another commit than the head): main never holds
+                            # the head
+                            "head_in_main": merge.get("merge") is not False or pull["head"] == merge["commit"]})
+        else:
+            targets.append({"runner": fails_on_survived(source, c["commit"]),
+                            "label": c["commit"][:12], "commit": c["commit"], "head": c["commit"], "since": c["parent"],
+                            "body": "", "url": None, "since_is": "its parent (pushed without a pull request)",
+                            "created": None, "merged": None, "head_in_main": True})
+    return targets
+
+
+# What the line of a run on the fallback file says (scripts/run-checks.py fallback_note): it mutated none of the lines
+# that changed, so it is never a pull request's self-mutation
+FALLBACK_LINE = "only shows that the tool runs on its source"
+FALLBACK_REASON = "it ran on the fallback file"
+OLD_RUNNER_REASON = "the head's scripts/run-checks.py passes self-mutation whatever survives (before #226)"
+
+
+def local_pull_items(paths, target, explains, head=None):
+    """Evidence for one target from results.jsonl: a whole run of self-mutation on its head (or `head`, the candidate),
+    --since its merge base."""
+    head = head or target["head"]
+    items = []
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.readlines()
+        except OSError as error:
+            raise Failure(f"--local {path}: {error.strerror}")
+        for number, text in enumerate(lines, 1):
+            try:
+                record = json.loads(text)
+            except ValueError:
+                continue
+            if not isinstance(record, dict) or record.get("check") != "self-mutation" or record.get("head") != head:
+                continue
+            toolchain = ", ".join(t for t in (record.get("toolchain") or {}).values() if t) or None
+            # A line written before results.jsonl recorded --since: its base given as a commit (or a branch at it)
+            since = record.get("since") or record.get("baseCommit")
+            common = dict(source=f"local record {os.path.basename(path)}:{number}", commit=record.get("head"),
+                          toolchain=toolchain, inputs={"base": record.get("base"), "since": since},
+                          at=record.get("ended"), minutes=record.get("minutes"))
+            line = record.get("line") or ""
+            # A run compared with another commit is another pull request's (at the candidate) or no one's: first, so
+            # that it never hides this pull request's run as the newest
+            if since != target["since"]:
+                items.append(item("self-mutation", "stale", f"compared with {str(since)[:12]}, not with"
+                                  f" {target['since_is']} {str(target['since'])[:12]}", **common))
+            elif record.get("dirty"):
+                items.append(item("self-mutation", "stale", "run on a tree with uncommitted changes", **common))
+            elif record.get("builtFromHead") is not True:
+                items.append(item("self-mutation", "incomplete", "the record does not show that the tool was built from"
+                                  " the head", **common))
+            elif record.get("fallback") or FALLBACK_LINE in line:
+                items.append(item("self-mutation", "incomplete", f"{FALLBACK_REASON}, not on the lines that changed"
+                                  " (that run's scripts found no change of code)", **common))
+            elif record.get("result") == "passed":
+                items.append(item("self-mutation", "passed", line or "passed", **common))
+            elif record.get("result") == "interrupted" or "INCOMPLETE" in line or record.get("exit") == 130:
+                items.append(item("self-mutation", "incomplete", f"not finished: {line}", **common))
+            elif survived_explained(record.get("survived"), target["body"], explains):
+                items.append(item("self-mutation", "passed", f"{line.split(' (Survived:')[0]}; the pull request explains"
+                                  " each survivor", **common))
+            else:
+                items.append(item("self-mutation", "failed", line or "failed", **common))
+    # As scripts/verify-pr.py reads results.json (the newest result of a check for a commit): of the runs on the head
+    # with its merge base, the newest decides; an earlier failure that a later run at the same head replaced before the
+    # merge does not stop the release
+    # A later line that proves nothing (Ctrl-C, a fallback run, a tool not built from the head) replaces nothing
+    counted = [i for i in items if i["status"] in ("passed", "failed")]
+    newest = max(counted, key=lambda i: i.get("at") or "", default=None)
+    return [i for i in items if i not in counted or i is newest]
+
+
+def branch_head(source, branch):
+    """The commit that a branch of the repository points at now, from GitHub (None when it is gone)."""
+    keep = lambda v: {"commit": {"sha": ((v or {}).get("commit") or {}).get("sha")}}
+    try:
+        return source.api(f"repos/{source.repo}/branches/{branch}", keep)["commit"]["sha"]
+    except Failure:
+        return None
+
+
+def survived_explained(keys, body, explains):
+    """Whether the description of the pull request explains every survivor (as scripts/verify-pr.py counts it)."""
+    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys):
+        return False
+    lines = (body or "").replace("\r\n", "\n").split("\n")
+    return all(any(explains(line, k) for line in lines) for k in keys)
+
+
+CACHE = {}
+
+
+def cached(key, compute):
+    """An answer read once for every row of the report (the jobs of a run, the head of a branch)."""
+    if key not in CACHE:
+        CACHE[key] = compute()
+    return CACHE[key]
+
+
+def pull_log(source, job_id, logs={}):
+    """The parsed log of a job of checks.yml, read once for every target (None when it cannot be read)."""
+    if job_id not in logs:
+        try:
+            logs[job_id] = parse_log(log_of(source, job_id))
+        except Failure as error:
+            logs[job_id] = error
+    return logs[job_id]
+
+
+def github_pull_items(source, listed, target, unread, head=None):
+    """Evidence for one target from runs of checks.yml: a job that checked out its head (or `head`, the candidate) and
+    ran self-mutation with its merge base as BASE. Survivors of a run on GitHub are not explained there (verify-pr.py
+    counts local ones)."""
+    head = head or target["head"]
+    items = []
+    for run in listed:
+        title = TITLE.match(run.get("display_title") or "")
+        if run["event"] != "workflow_dispatch" or not title:
+            continue
+        # Started from another branch than main, it ran that branch's checks.yml (scripts/verify-pr.py does not count
+        # it either)
+        if run.get("head_branch") != "main":
+            continue
+        ref = title.group(1)
+        suffix = re.search(r"\s*\(since ([^)]*)\)\s*$", title.group(2))
+        titled = re.split(r"[\s,]+", title.group(2)[:suffix.start()] if suffix else title.group(2).strip())
+        titled = [n for n in titled if n]
+        if "self-mutation" not in titled or (SHA.match(ref) and ref != head):
+            continue
+        run_where = f"checks.yml run {run['id']}"
+        try:
+            jobs = cached(("jobs", run["id"]), lambda: jobs_of(source, run["id"], every_attempt=not SHA.match(ref)))
+        except Failure as error:
+            # One run whose jobs GitHub does not give: incomplete evidence of this row when it may be its run, never
+            # the end of the whole report
+            if ref == head or not SHA.match(ref):
+                items.append(item("self-mutation", "incomplete", f"the jobs of the run could not be read ({error})",
+                                  at=run["created_at"], source=run_where, url=run["html_url"]))
+            continue
+        at_head = ref == head or (not SHA.match(ref) and cached(("branch", ref), lambda: branch_head(source, ref)) == head)
+        # The base it compares with, by its title: given, that commit; without one, the head's merge base with main,
+        # which is this pull request's only on its own head
+        before_merge = bool(target["merged"] and normal_time(run.get("created_at"))
+                            and normal_time(run["created_at"]) < (normal_time(target["merged"]) or ""))
+        default = not suffix or suffix.group(1).strip() in ("origin/main", "main")
+        compares = (head == target["head"] and target["since_is"] == "its merge base"
+                    and (before_merge or not target["head_in_main"]) if default
+                    else resolve(source, suffix.group(1)) == target["since"])
+        if run["status"] != "completed" and at_head and compares:
+            # A run that goes on, given the head or a branch at it, is running whatever its jobs show (its plan may
+            # not have made them yet, and a new attempt has none of its own yet), so that a new run is not started
+            # meanwhile; a pass of an earlier attempt does not decide while it goes on, a failure does
+            items.append(item("self-mutation", "running", "the run goes on" + (
+                "" if ref == head else f" on {ref}, now at {head[:12]}; its log decides once it ends"),
+                commit=head, job=f"run {run['id']}", started=None, at=run["created_at"],
+                source=run_where, url=run["html_url"]))
+        for job in jobs:
+            if not job["name"].startswith("checks"):
+                continue
+            where = dict(source=f"{run_where}, job {job['id']}", url=job.get("html_url") or run["html_url"])
+            if not (job.get("runner_name") and job.get("status") == "completed"):
+                if run["status"] != "completed" and at_head and compares and job_state(job) == "running":
+                    items.append(item("self-mutation", "running", "the job is running", commit=head,
+                                      job=job["id"], started=job.get("started_at"),
+                                      at=job.get("started_at") or run["created_at"], **where))
+                continue
+            info = pull_log(source, job["id"])
+            if isinstance(info, Failure):
+                # Given the head's SHA, the job checked it out, and a failure may be in its log: it is incomplete
+                # evidence (a pass elsewhere decides over it; without one the row is incomplete), not a listing that
+                # keeps the whole report from being ready. Given a branch, it names no commit without its log, and is
+                # not counted (as for the release checks)
+                if ref == head:
+                    items.append(item("self-mutation", "incomplete", f"the job's log could not be read ({info})",
+                                      commit=head, at=job.get("completed_at") or run["created_at"], **where))
+                continue
+            if info["commit"] != head or "self-mutation" not in (info["checks"] or titled):
+                continue
+            toolchain = ", ".join(t for t in (info["xcode"], info["swift"]) if t) or None
+            common = dict(commit=info["commit"], toolchain=toolchain, inputs={"BASE": info["base"]},
+                          at=job.get("completed_at"), bySha=ref == head, **where)
+            # Without a base (or with the default, origin/main) the job compared the head with its merge base with main
+            # then: before the merge, that is the merge base with main just before it, as main only moves forward
+            # (also after a squash merge, which leaves the head out of main; a merge that put the head into main makes
+            # it its own merge base, so only a job that started before it counts)
+            default = (info["base"] or "origin/main") in ("origin/main", "main")
+            before_merge = bool(target["merged"] and job.get("started_at") and normal_time(job["started_at"])
+                                and normal_time(job["started_at"]) < (normal_time(target["merged"]) or ""))
+            if (default and head == target["head"] and target["since_is"] == "its merge base"
+                    and (before_merge or not target["head_in_main"])):
+                pass
+            elif resolve(source, info["base"] or "") != target["since"]:
+                items.append(item("self-mutation", "stale", f"compared with {info['base']}, not with"
+                                  f" {target['since_is']} {target['since'][:12]}", **common))
+                continue
+            if "self-mutation" not in info["results"]:
+                items.append(item("self-mutation", "incomplete", "the job ended without the check's line of result",
+                                  **common))
+                continue
+            outcome, minutes, line, stamp = info["results"]["self-mutation"]
+            common["at"] = normal_time(stamp) or common["at"]
+            if FALLBACK_LINE in line:
+                items.append(item("self-mutation", "incomplete", f"{FALLBACK_REASON}, not on the lines that changed"
+                                  " (that run's scripts found no change of code)", minutes=minutes, **common))
+                continue
+            status = ("incomplete" if "INCOMPLETE" in line or "exit 130" in outcome
+                      else "passed" if outcome == "passed" else "failed")
+            items.append(item("self-mutation", status, line or outcome, minutes=minutes, run=run["id"], **common))
+    # A run given a branch is read in every attempt: at the same head and base, its latest attempt replaces an earlier
+    # one (gh run rerun --failed after a runner failed), as the latest attempt of a run given the SHA does
+    # (only a pass or a failure replaces: an attempt cut short proves nothing)
+    newest = {}
+    for i in items:
+        if i.get("run") and i["status"] in ("passed", "failed"):
+            if i["run"] not in newest or (i.get("at") or "") > (newest[i["run"]].get("at") or ""):
+                newest[i["run"]] = i
+    return [i for i in items if not i.get("run") or i["status"] not in ("passed", "failed") or newest[i["run"]] is i]
+
+
+def pull_items(source, facts, candidate, local, unread):
+    """One row per commit of main since the base that changed code of Sources/: its self-mutation, decided as a check
+    on the candidate is (a failure decides, a pass does not while a job runs), with what decided it."""
+    targets = pull_targets(source, facts, candidate)
+    if not targets:
+        return []
+    explains = load("verify-pr").explains
+    date = commit_date(source, facts["baseCommit"])
+    if not date:
+        unread.append(f"the date of {facts['baseCommit'][:12]} could not be read: runs of checks.yml were not listed")
+    day = lambda t: parse_time(t).astimezone(datetime.timezone.utc).date()
+
+    def runs_for(target):
+        """(the runs of checks.yml that may hold the target's run, a warning when not all could be listed): those
+        created since 30 days before the older of the base's date and the pull request's creation (a pull request runs
+        its self-mutation before its merge, possibly before the base was tagged, and a head is often checked before its
+        pull request is opened; GitHub runs an attempt again within 30 days). Each window is listed once."""
+        if not date:
+            return [], None, None
+        start = str(min([day(date)] + ([day(target["created"])] if target["created"] else []))
+                    - datetime.timedelta(days=30))
+        path = (f"repos/{source.repo}/actions/workflows/{os.path.basename(CHECKS)}/runs?per_page=100"
+                f"&event=workflow_dispatch&created=%3E%3D{start}")
+        listed, warning = cached(("runs", start), lambda: all_runs(source, path))
+        return listed, warning, start
+
+    rows = []
+    for target in targets:
+        if not target["since"]:
+            rows.append({"check": target["label"], "status": "incomplete", "decided_by": None, "evidence": [],
+                         "reason": (target.get("why") or f"GitHub did not give the merge base of {target['head'][:12]}"
+                                    " and main before the merge") + ": make the report again",
+                         "head": target["head"], "since": None,
+                         "commit": target["commit"], "url": target["url"]})
+            continue
+        listed, warning, start = runs_for(target)
+        # The listing gives the newest runs: when it was cut short, older runs of this head may be missing. That is
+        # incomplete evidence of this row (a pass decides over it), not of the whole report
+        truncated = ([item("self-mutation", "incomplete", f"not every run of checks.yml since {start} could be"
+                           f" listed ({warning})", source="checks.yml runs", at=None)] if warning else [])
+        evidence = (local_pull_items(local, target, explains) + github_pull_items(source, listed, target, unread)
+                    + truncated)
+        if target["runner"] is not True:
+            # Its scripts passed self-mutation whatever survived (or GitHub did not tell whether they do): what they
+            # said is not evidence, and only the run at the candidate (below) decides the row
+            why = (OLD_RUNNER_REASON if target["runner"] is False else
+                   f"GitHub's compare did not tell whether the head contains {FAILS_ON_SURVIVED[:12]} (#226), from"
+                   " which its scripts/run-checks.py fails on a Survived mutant: make the report again")
+            evidence = [dict(e, status="incomplete", reason=f"{why}: {e['reason']}")
+                        if e["status"] in ("passed", "failed", "running") else e for e in evidence]
+            evidence.append(item("self-mutation", "incomplete", why + (
+                f": run it at the candidate since {target['since_is']}" if target["runner"] is False else ""),
+                at=None, source=None))
+        status, reason, decided = decide("self-mutation", evidence, [])
+        if status == "missing":
+            reason = f"no self-mutation of {target['head'][:12]} since {target['since_is']} {target['since'][:12]}"
+        # A run at the candidate since the same commit mutates those lines with every test of the candidate (and the
+        # lines changed after them): it answers a failure on the head once a later pull request added the tests or
+        # accepted the equivalent mutants, and stands for a run on the head that is missing or did not finish; it never
+        # overrides a head that passed, as it also fails on the survivors of later pull requests. Its survivors may be in
+        # lines of later pull requests, so this description does not explain them
+        later = [] if target["head"] == candidate or status == "passed" else [
+            dict(e, atCandidate=True) for e in local_pull_items(local, target, lambda line, key: False, candidate)
+            + github_pull_items(source, listed, target, unread, candidate)]
+        at_candidate = decide("self-mutation", later, []) if later else None
+        # A failure there decides only over a head that failed too: it may be a later pull request's survivor, and a
+        # head without a run still gets its own command
+        if at_candidate and (at_candidate[0] == "passed" or (at_candidate[0] == "failed" and status == "failed")
+                             or (at_candidate[0] == "running" and status != "passed")):
+            status, reason, decided = (at_candidate[0], f"at the candidate since {target['since_is']}"
+                                       f" {target['since'][:12]}: {at_candidate[1]}", at_candidate[2])
+        rows.append({"check": target["label"], "status": status, "reason": reason, "decided_by": decided,
+                     "head": target["head"], "since": target["since"], "commit": target["commit"], "url": target["url"],
+                     "evidence": sorted(evidence + later, key=lambda e: e.get("at") or "")})
+    return rows
+
+
 # --- the decision ------------------------------------------------------------------------------------------------
 
 # The pairs that compare-reports compares (scripts/run-checks.py): one process per mutant, and --shared-process
@@ -1059,6 +1515,11 @@ def report(args, source):
         checks.append({"check": name, "status": status, "reason": reason, "decided_by": decided,
                        "evidence": sorted(mine, key=lambda e: e.get("at") or "")})
     sections["checks"] = checks
+    # Self-mutation runs on each pull request (#394): before a release, each merged one that changed code of Sources/
+    # needs its own run on its head; a candidate whose release checks still list self-mutation runs it on the whole
+    # diff instead
+    sections["pulls"] = ([] if "self-mutation" in names
+                         else pull_items(source, facts, candidate, args.local, unread))
     warnings += unread
 
     statuses = {c["check"]: c["status"] for c in checks}
@@ -1096,6 +1557,7 @@ def report(args, source):
         spent = (now - began).total_seconds() / 60 if began else 0
         running_left.append(max(0, round(job["minutes"] - spent)))
     longest = max((g["minutes"] for g in groups), default=0)
+    pulls_to_run = [r for r in sections["pulls"] if r["status"] not in ("passed", "running", "failed")]
     used = sum(e.get("minutes") or 0 for c in checks for e in c["evidence"] if e["status"] in ("passed", "failed"))
     timing = {
         "now": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1106,10 +1568,14 @@ def report(args, source):
         "plan_reason": plan_reason,
         "machine_minutes_of_evidence": used,
         "not_estimated": [n for n in ("ci", "regressions") if any(i["status"] != "passed" for i in sections[
-            "ci" if n == "ci" else "regressions"])],
+            "ci" if n == "ci" else "regressions"])] + (
+            [f"self-mutation of {len(pulls_to_run)} merged commit{'s' if len(pulls_to_run) != 1 else ''} (a run each,"
+             " on the lines that it changed)"]
+            if pulls_to_run else []),
+        "pulls_to_run": [r["check"] for r in pulls_to_run],
     }
     commands = next_commands(remote_main, sections, start, base, candidate, checks, now)
-    every = [i for k in ("version", "ci", "regressions") for i in sections[k]] + checks
+    every = [i for k in ("version", "ci", "regressions", "pulls") for i in sections[k]] + checks
     # A listing of runs that could not be read whole may hide a failure on the candidate
     ready = all(i["status"] == "passed" for i in every) and not unread
     return {
@@ -1182,6 +1648,29 @@ def next_commands(remote_main, sections, start, base, candidate, checks, now=Non
             commands.append(f'gh workflow run checks.yml -f ref={candidate} -f base={base} -f checks="self-mutation"'
                             f"   # or on a Mac, in a worktree at the candidate: scripts/run-checks.py --base {base}"
                             " self-mutation")
+    pulls = sections.get("pulls") or []
+    failed_pulls = [r["check"] for r in pulls if r["status"] == "failed"]
+    if failed_pulls:
+        commands.append(f"# self-mutation failed for {', '.join(failed_pulls)}: once a new pull request has added the tests"
+                        " or accepted the equivalent mutants, a pass at the candidate since the same merge base replaces"
+                        " the failure (it mutates those lines with the candidate's tests, and the lines changed after them):")
+        commands += [f'gh workflow run checks.yml -f ref={candidate} -f base={r["since"]} -f checks="self-mutation"'
+                     f'   # {r["check"]}; or on a Mac, in a worktree at the candidate: scripts/run-checks.py'
+                     f' --base {r["since"]} self-mutation' for r in pulls if r["status"] == "failed"]
+    to_run = [r for r in pulls if r["status"] not in ("passed", "running", "failed") and r["since"]]
+    if to_run:
+        commands.append("# self-mutation of each merged pull request without evidence, on its head since its merge base"
+                        " with main before the merge (a commit pushed without one: since its parent):")
+        for r in to_run:
+            # A head whose own scripts found no change of code ran on the fallback file, and would again: the run at
+            # the candidate reads its lines with the candidate's scripts
+            # (and a head whose scripts pass whatever survives)
+            where = candidate if any(FALLBACK_REASON in (e.get("reason") or "") or OLD_RUNNER_REASON in (
+                e.get("reason") or "") for e in r["evidence"]) else r["head"]
+            commands.append(f'gh workflow run checks.yml -f ref={where} -f base={r["since"]} -f checks="self-mutation"'
+                            f'   # {r["check"]}; or on a Mac, in a worktree at {where[:12]}: scripts/run-checks.py'
+                            f' --base {r["since"]} self-mutation (it counts only when that commit\'s run-checks.py'
+                            " records builtFromHead in .build/checks/results.jsonl; otherwise use checks.yml)")
     return commands
 
 
@@ -1224,6 +1713,19 @@ def markdown(result):
     if len(other) > len(shown):
         lines += [f"{len(other) - len(shown)} results of other commits, other bases or commits that could not be read"
                   " were not counted (all of them are in --json).", ""]
+    if result["sections"].get("pulls"):
+        lines.extend(["## Self-mutation of each pull request since the base", "",
+                      "Each run mutated the lines of its own pull request with the tests of its head: a later change"
+                      " that rewrote or removed a test that killed one of those mutants is not caught here (#435).", "",
+                      "| Pull request | Status | Decided by | Head | Since |", "|---|---|---|---|---|"])
+        for r in result["sections"]["pulls"]:
+            d = r["decided_by"] or {}
+            source = d.get("source")
+            link = f"[{source}]({d['url']})" if source and d.get("url") else (source or "-")
+            label = f"[{r['check']}]({r['url']})" if r.get("url") else f"`{r['check']}`"
+            lines.append(f"| {label} | {r['status']}: {r['reason'].replace('|', '/')} | {link} | {r['head'][:12]} |"
+                         f" {str(r['since'] or '-')[:12]} |")
+        lines.append("")
     t = result["timing"]
     lines += ["## Time", ""]
     if t["to_start"]:
@@ -1236,7 +1738,9 @@ def markdown(result):
         lines += [f"- Nothing left to start among the checks that take hours; what is running needs about"
                   f" {t['elapsed_minutes_left']} more minutes by its estimate."]
     if t["not_estimated"]:
-        lines += [f"- Not estimated here: {', '.join(t['not_estimated'])} (one macOS job per batch of fixtures, or per platform)."]
+        jobs = (" (one macOS job per batch of fixtures, or per platform)"
+                if set(t["not_estimated"]) & {"ci", "regressions"} else "")
+        lines += [f"- Not estimated here: {', '.join(t['not_estimated'])}{jobs}."]
     lines += [f"- Machine minutes of the results read: {t['machine_minutes_of_evidence']}.", ""]
     if result["commands"]:
         lines += ["## Commands to start what is missing (not run by this script)", "", "```bash", *result["commands"],
@@ -1251,7 +1755,8 @@ def main():
     parser.add_argument("--base", required=True, help="the previous release's tag")
     parser.add_argument("--candidate", required=True, help="the full SHA of the commit to release")
     parser.add_argument("--local", action="append", default=[], metavar="FILE",
-                        help="a results.jsonl of scripts/run-checks.py (repeatable)")
+                        help="a results.jsonl of scripts/run-checks.py, or a directory whose *.jsonl files are read"
+                             " (repeatable)")
     parser.add_argument("--self-mutation-dir", action="append", default=[], metavar="DIR",
                         help="a directory of scripts/self-mutation.sh to judge against the candidate (repeatable)")
     parser.add_argument("--now", help="the time to measure what is left from (ISO 8601, UTC), e.g. the planned tag")
@@ -1267,6 +1772,11 @@ def main():
             print(f"release-readiness: --now takes a time of ISO 8601 (2026-12-24T15:00:00Z), not {args.now}",
                   file=sys.stderr)
             return 2
+    # A directory of kept records (the results.jsonl of each worktree, copied before it was removed): every *.jsonl in it
+    args.local = [f for path in args.local
+                  for f in (sorted(os.path.join(path, n) for n in os.listdir(path) if n.endswith(".jsonl")
+                                   and os.path.isfile(os.path.join(path, n)))
+                            if os.path.isdir(path) else [path])]
     if not SHA.match(args.candidate):
         print("release-readiness: --candidate takes a full commit SHA (40 hexadecimal digits), not a branch or a"
               " short SHA", file=sys.stderr)

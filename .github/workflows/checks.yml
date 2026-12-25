@@ -34,7 +34,7 @@ on:
         required: false
         default: "1"
       base:
-        description: "What self-mutation compares with (empty: origin/main; before a release, the previous release's tag)"
+        description: "What self-mutation compares with (empty: origin/main; for a merged pull request, its merge base with main before the merge)"
         required: false
         default: ""
       runner:

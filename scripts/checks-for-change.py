@@ -41,7 +41,8 @@ They are listed under their own heading, as checks that the release runs once on
 the last release (docs/development/releasing.md); --names leaves them out, and --release-names prints them, with the
 others that the release runs (RELEASE_RUN). Self-mutation runs on each pull request whose diff changes code of a Swift
 file under Sources/, on the lines that the pull request changes (`scripts/run-checks.py self-mutation`: --since the
-merge base with the base branch), which take minutes to an hour rather than the hours of a whole release.
+merge base with the base branch), which take minutes to an hour rather than the hours of a whole release; before a
+release, scripts/release-readiness.py looks for such a run on the head of each merged pull request.
 
 Output: the checks that CI runs anyway (no need to run them by hand), the checks to run, the workflows to start by
 hand before the merge (`regressions`: .github/workflows/regressions.yml, for a change to what decides a verdict), the
@@ -180,10 +181,9 @@ NOT_FOR_MESSAGES = LONG | {"regressions"}
 # pull request. A row of the table that names one of them says "before the release" (--check-table).
 RELEASE = {"muter", "muter-shared", "fixture-one-process", "generated-programs", "public-corpus"}
 # What the release runs: those, with the fixture check and compare-reports, which compares the pairs of reports
-# (one process per mutant and --shared-process: the fixture, each Muter project), and self-mutation on everything that
-# changed since the last release, until scripts/release-readiness.py takes the self-mutation of each merged pull
-# request instead (#394)
-RELEASE_RUN = sorted(RELEASE | {"fixture", "compare-reports", "self-mutation"})
+# (one process per mutant and --shared-process: the fixture, each Muter project). Not self-mutation: it runs on each
+# pull request, and scripts/release-readiness.py looks for a run of it on the head of each merged pull request (#394)
+RELEASE_RUN = sorted(RELEASE | {"fixture", "compare-reports"})
 
 # The words of the narrower rules below whose checks are long: code with them gets the fixture check as well
 RUN_WORDS = (VERDICT_WORDS + ["selectTests", "TestSelection"]

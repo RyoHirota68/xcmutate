@@ -57,8 +57,8 @@ batches (batches.jsonl) and the checkout the batches are built in.
    or added again meanwhile is not merged. When merge-when-ready.py stops for one (or one is not merged for that
    reason), that one leaves the queue as failed, and the rest of the batch stays queued: their checks included it, so
    they are checked again in a later batch. When the batch is merged, `status` says whether the tree of `main` is that
-   of the batch commit (another merge into `main` meanwhile makes it differ; the release checks all merged pull
-   requests together), and, when only the first ones were merged, that `main` holds code no check ran on.
+   of the batch commit (another merge into `main` meanwhile makes it differ; the release runs its long checks on all
+   merged pull requests together), and, when only the first ones were merged, that `main` holds code no check ran on.
 6. When a check failed, it splits the batch into halves and checks the first half, then the second, each built again
    on the `main` of that moment, splitting again on a failure, until a batch of one pull request fails. That pull
    request leaves the queue as failed, with a comment that names the failed checks, and the others go on.
@@ -68,7 +68,9 @@ and including this one, and the ones after it. A pull request merged first is me
 checks ran on more code than it brings, and a later pull request of the batch can hide its failure (by changing the
 same code); when that later one is then not merged, `main` holds code that no check ran on, which `run` says and
 batches.jsonl records (`unchecked`). As for a pull request merged on its own (CONTRIBUTING.md, "From a branch to
-`main`"), the release runs every check on its commit. A failure of the tools themselves (no slot, a push or a dispatch refused, no runner
+`main`"), the release runs its long checks on its commit. Self-mutation is not among them: before a release,
+scripts/release-readiness.py asks for it on the head of each merged pull request, which the run on a batch commit is
+not, or at the candidate since the pull request's merge base. A failure of the tools themselves (no slot, a push or a dispatch refused, no runner
 for the regressions after the retries of watch-regressions.py) stops `run` with the reason, and the batch stays
 queued. A pull request is never merged when a check of its batch did not pass, and `run` never uses `--admin`.
 

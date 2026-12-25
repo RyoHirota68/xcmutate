@@ -135,9 +135,7 @@ calls.
    new version's section of `CHANGELOG.md`, not into `changelog.d/`) and run this step again.
 
    **The checks that take hours**, on the same commit, which pull requests do not run
-   ([CONTRIBUTING.md](../../CONTRIBUTING.md#before-a-release)): self-mutation on what changed since the last release
-   (each pull request that changed `Sources/` also ran it on its own lines; the release still runs it on the whole diff),
-   the Muter fixtures both ways, the fixture with one process per mutant and with `--shared-process` with their
+   ([CONTRIBUTING.md](../../CONTRIBUTING.md#before-a-release)): the Muter fixtures both ways, the fixture with one process per mutant and with `--shared-process` with their
    reports compared, the generated programs and the public corpus:
 
    ```bash
@@ -149,33 +147,50 @@ calls.
    with a simulator runtime). `jobs=auto` takes 1 to 3 jobs from the checks' estimated minutes
    ([CONTRIBUTING.md](../../CONTRIBUTING.md#what-to-run-for-which-change)), and the plan job's log gives the estimates
    and the reason; `scripts/run-checks.py --plan auto <names>` prints the same before the dispatch. Every check of the
-   job summary must pass. Self-mutation runs in one job and has its 350
-   minutes; `StableKey.swift` alone takes about two hours. When the release changed many lines of the files that decide
-   verdicts, leave it out of the workflow's checks and run it on a Mac, which has no such limit:
-   `scripts/run-checks.py --base v<previous version> self-mutation`. A run that was cut short (the Mac slept, the
-   shell was closed, Ctrl-C) is continued in the same worktree with `scripts/run-checks.py --resume self-mutation`: it
-   runs the same selection in the same work directory, builds and runs the baseline again, and runs only the mutants
-   that have no result yet. It refuses when HEAD or the tag moved, and the tool refuses when its inputs changed
-   ([usage.md](../usage.md#interrupting-and-resuming)); then run it again without `--resume`. A run cut short is never
-   a passed check, whatever its exit code: the result line says `INCOMPLETE` and how many mutants have a result. To
-   split the run by file, give each part its own directory, so that the parts do not overwrite each other's reports
-   and journal: `SELF_MUTATION_OUT=.build/self-mutation-<part> scripts/self-mutation.sh --since v<previous version>
-   <files>`, continued with `SELF_MUTATION_OUT=… scripts/self-mutation.sh --resume`. That script ends with 0 whatever
-   survives; judge each part as the check does with `scripts/run-checks.py --judge-self-mutation
-   .build/self-mutation-<part>`, which fails on a Survived, on an exit code other than 0, and on a part that is not
-   complete; a part whose files changed no line with a mutant since the tag has nothing to judge and passes. On a Mac that others share, each part runs inside its own slot of
-   `scripts/heavy-slot.py` taken with `--class background`, which leaves the last slot to pull requests
-   ([CONTRIBUTING.md](../../CONTRIBUTING.md#what-to-run-for-which-change) has the command). Instead of a split by
-   file, `scripts/self-mutation-queue.py run <dir> --parts <n> -- --since v<previous version>` splits the mutants
-   into n shards that workers take as background slots become free, and `scripts/self-mutation-queue.py merge <dir>`
-   judges the merged result; [#305](https://github.com/RyoHirota68/xcmutate/issues/305) has the measurements.
-   `scripts/release-readiness.py --self-mutation-dir <dir>/merged` validates a merged result with the manifest that
-   `merge` writes and fails one with a Survived, but does not count a passing one until a merged run of a release
-   diff has agreed with a whole run (`scripts/self-mutation-evidence.py compare`,
-   [#362](https://github.com/RyoHirota68/xcmutate/issues/362)): run the release's self-mutation as one run. If one fails, stop the release: the check's
-   log and the reports in the run's artifact say what differed, and `git log --oneline v<previous version>..<the
-   commit>` lists the pull requests to look among (those that changed the files the check is about first). Merge the
-   fix and run this step again, with the regressions.
+   job summary must pass.
+
+   **Self-mutation of each pull request.** Self-mutation is not run on the release's whole diff: each pull request
+   that changed code of a Swift file under `Sources/` ran it on its own lines before its merge
+   ([CONTRIBUTING.md](../../CONTRIBUTING.md#the-tool-on-itself)). `scripts/release-readiness.py` (below) lists every
+   commit of `main` since the previous tag that changed such code, with the run that counts for it: on the head of its
+   pull request, compared with the merge base of that head and `main` just before the merge (a commit pushed without
+   a pull request: on that commit, compared with its parent). A job of `checks.yml` that checked out the head with
+   that commit as `base` counts, and so does a line of `.build/checks/results.jsonl` given with `--local`, on a clean
+   tree with the tool built from the head; a run that failed only on Survived mutants counts as passed when the
+   description of the pull request explains each of them; of the local lines at one head, the newest decides. A pull
+   request that changes only tests gets no row, and no pull request's run mutates the lines of earlier ones again: a
+   later pull request that rewrites or removes a test that killed an earlier mutant is not caught here
+   ([#435](https://github.com/RyoHirota68/xcmutate/issues/435)). The
+   report prints, for each pull request without such a
+   run, the command that runs only that one (`gh workflow run checks.yml -f ref=<head> -f base=<merge base> -f
+   checks=self-mutation`, or `scripts/run-checks.py --base <merge base> self-mutation` in a worktree at the head).
+   `results.jsonl` is in the worktree where the check ran: keep it when the worktree is removed after the merge (for
+   example as `~/.local/share/xcmutate-evidence/pr-<number>-<short head SHA>-results.jsonl`), and give the folder to
+   `--local`, which reads every `*.jsonl` file of a directory; or run the pull request again. A run that was cut short is continued in its worktree with `scripts/run-checks.py
+   --resume self-mutation` ([usage.md](../usage.md#interrupting-and-resuming)). A run of `checks.yml` dispatched
+   without `base` counts as well, before the merge or after a squash merge: it compared the head with its merge base
+   with `main`. A run on the fallback file never counts: it mutated none of the lines. A run at the candidate compared
+   with the same merge base also stands for a pull request whose head has no passing run: it mutates those lines with
+   the candidate's tests (and the lines changed after them, whose survivors it fails on too, so it never overrides a
+   head that passed, and a failure there decides only over a head that failed too). Only runs of `checks.yml`
+   started from `main` count (one started from another branch ran that branch's workflow), and a run that goes on
+   counts for the base its title names. Within one run given a branch, the latest attempt at the head replaces an
+   earlier one. The commits of a rebase merge are one row. A local run at an old head counts only
+   when that commit's `scripts/run-checks.py` records `builtFromHead` in `results.jsonl`; otherwise use `checks.yml`.
+   A head older than #226, whose `scripts/run-checks.py` passed self-mutation whatever survived, counts only through
+   the run at the candidate.
+   If a run on a head fails on survivors, the description of the merged pull request can still
+   explain them (its description is read each time, so only when its author can push to the repository), when the
+   line of `results.jsonl` records their keys;
+   a line of a `scripts/run-checks.py` older than that records none
+   ([#434](https://github.com/RyoHirota68/xcmutate/issues/434)). Otherwise stop the release: a new pull request adds
+   the tests or accepts the equivalent mutants, and then a pass at the candidate since the failed pull request's
+   merge base replaces the failure (the report prints that command). Pull requests merged by
+   `scripts/merge-batch.py` were checked on a batch commit, which does not count for them yet
+   ([#436](https://github.com/RyoHirota68/xcmutate/issues/436)).
+   For a candidate whose `scripts/checks-for-change.py --release-names` still lists self-mutation (a commit before
+   this change), the report asks for it on the whole diff instead, and `--self-mutation-dir <dir>` judges a directory
+   of `scripts/self-mutation.sh` against the candidate.
 
    **CI on the same commit.** Pull requests can be merged before `unit-tests` on macOS ran
    ([CONTRIBUTING.md](../../CONTRIBUTING.md#from-a-branch-to-main), step 6), so every job of `ci.yml`, `unit-tests`
@@ -194,9 +209,10 @@ calls.
    log of a job that cannot be read whole keeps the report from being ready (its warning says which). The report ends with the time left (the estimated minutes of what has yet to
    start, as machine time and as the longest job; `--now <the planned tag time>` measures what is running from then)
    and the commands that would start what is missing; it never starts them. Results of `scripts/run-checks.py` on a
-   Mac count with `--local .build/checks/results.jsonl` of a worktree at the candidate, and a directory of
-   `scripts/self-mutation.sh` with `--self-mutation-dir <dir>`, judged as the check judges it; a part of a run split
-   by file, a shard or a sample is reported as incomplete until merged parts can be validated
+   Mac count with `--local .build/checks/results.jsonl` of a worktree at the candidate (and, for the self-mutation of
+   each pull request, of the worktrees at their heads), and a directory of `scripts/self-mutation.sh` with
+   `--self-mutation-dir <dir>`, judged as the check judges it; a part of a run split by file, a shard or a sample is
+   reported as incomplete until merged parts can be validated
    ([#264](https://github.com/RyoHirota68/xcmutate/issues/264)). `scripts/verify-regressions.sh` on a Mac leaves no
    record that it can read: the regressions count only from `regressions.yml`. The tag waits until every line passed.
 4. **The tag.** On the commit of step 3, the merged `main`. `changelog.d/` must hold only its README there: an entry
