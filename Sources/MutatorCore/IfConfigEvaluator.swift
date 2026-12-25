@@ -62,7 +62,7 @@ enum IfConfigEvaluator {
             }
         case "canImport":
             switch value {
-            case "UIKit": return platform.os != "macOS"
+            case "UIKit": return ["iOS", "tvOS", "watchOS", "visionOS"].contains(platform.os)
             case "AppKit": return platform.os == "macOS" || platform.isMacCatalyst
             default: return nil
             }

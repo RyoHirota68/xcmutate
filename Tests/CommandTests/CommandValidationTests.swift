@@ -1,4 +1,5 @@
 import ArgumentParser
+import MutatorCore
 @testable import xcmutate
 import Testing
 
@@ -91,11 +92,39 @@ import Testing
         #expect(refusal(["run", "--package", ".", "--runner", "swiftpm", "--destination", "platform=macOS,variant=Mac Catalyst"])?
             .contains("runs the tests on this Mac") == true)
         #expect(refusal(["run", "--package", ".", "--runner", "swiftpm"]) == nil)
+        #expect(refusal(["run", "--package", ".", "--runner", "swiftpm", "--destination", "macOS"]) == nil)
+        // Linux's branches of `#if` only where the tests run on Linux
+        let linux = refusal(["run", "--package", ".", "--runner", "swiftpm", "--destination", "platform=Linux"])
+        if Run.onMacOS {
+            #expect(linux?.contains("runs the tests on this Mac: leave out --destination, or give 'platform=macOS'") == true)
+        } else {
+            #expect(linux == nil)
+            #expect(refusal(["run", "--package", ".", "--runner", "swiftpm", "--destination", "platform=iOS Simulator"])?
+                .contains("runs the tests on this machine: leave out --destination, or give 'platform=macOS'") == true)
+        }
         #expect(refusal(["run", "--project", "A.xcodeproj", "--scheme", "S", "--runner", "swiftpm"])?
             .contains("--runner swiftpm needs --package") == true)
         #expect(refusal(package + ["--runner", "swiftpm", "--select-tests", "auto"])?.contains("does not support") == true)
         #expect(refusal(package + ["--no-killer-suites-first"])?.contains("needs --select-tests reach") == true)
         #expect(refusal(package + ["--select-tests", "reach", "--no-killer-suites-first"]) == nil)
+    }
+
+    /// `--runner swiftpm` evaluates `#if` for macOS, and on Linux for Linux too when it is given as the destination.
+    @Test func swiftPMEvaluatesIfConfigForMacOSOrForLinuxOnLinux() {
+        #expect(Run.swiftPMPlatforms(onMacOS: true) == [TargetPlatform(os: "macOS")])
+        #expect(Run.swiftPMPlatforms(onMacOS: false) == [TargetPlatform(os: "macOS"), TargetPlatform(os: "Linux")])
+    }
+
+    /// `list --destination` takes the forms that `run` takes; a platform that is not known stops it with the forms.
+    @Test func listTakesADestinationOfRun() throws {
+        #expect(refusal(["list", "--destination", "platform=Linux", "A.swift"]) == nil)
+        #expect(refusal(["list", "--destination", "macOS", "A.swift"]) == nil)
+        #expect(refusal(["list", "A.swift"]) == nil)
+        #expect(refusal(["list", "--destination", "Linux", "A.swift"])?.contains("without `=`, only macOS and a simulator's UDID") == true)
+        #expect(refusal(["list", "--destination", "platform=Plan 9", "A.swift"])?.contains("its platform is not known") == true)
+        #expect(try List.parse(["--destination", "platform=Linux", "A.swift"]).platform() == TargetPlatform(os: "Linux"))
+        #expect(try List.parse(["--destination", "macOS", "A.swift"]).platform() == TargetPlatform(os: "macOS"))
+        #expect(try List.parse(["A.swift"]).platform() == nil)
     }
 
     /// A destination without `=` is macOS or a simulator's UDID (#448); anything else stops `run` and `init` before

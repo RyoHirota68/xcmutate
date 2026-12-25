@@ -405,6 +405,11 @@ import Testing
         #expect(simulator.inactive == [6, 8, 22, 24])
         let tv = lines(TargetPlatform(os: "tvOS", isSimulator: true))
         #expect(tv.made == [8, 13, 15, 20])
+        // Linux (`--runner swiftpm --destination 'platform=Linux'`): neither UIKit nor tvOS, and `canImport(Glibc)` is
+        // not known (another C library, Musl, has another module)
+        let linux = lines(TargetPlatform(os: "Linux"))
+        #expect(linux.made == [8, 13, 15, 22, 24])
+        #expect(linux.inactive == [3, 6, 20])
     }
 
     @Test func conditionsAreEvaluatedOnlyWhereThePlatformDecides() {
@@ -434,6 +439,21 @@ import Testing
         #expect(value("arch(arm64)", phone) == nil)
         #expect(value("swift(>=5.9)", phone) == nil)
         #expect(value("os(Plan9)", phone) == nil)
+        let linux = TargetPlatform(os: "Linux")
+        #expect(value("os(Linux)", linux) == true)
+        #expect(value("os(macOS)", linux) == false)
+        #expect(value("!os(macOS)", linux) == true)
+        #expect(value("os(Linux)", mac) == false)
+        #expect(value("canImport(UIKit)", linux) == false)
+        #expect(value("canImport(AppKit)", linux) == false)
+        #expect(value("canImport(UIKit)", mac) == false)
+        #expect(value("canImport(AppKit)", mac) == true)
+        #expect(value("canImport(UIKit)", TargetPlatform(os: "watchOS")) == true)
+        #expect(value("canImport(UIKit)", TargetPlatform(os: "visionOS", isSimulator: true)) == true)
+        #expect(value("canImport(UIKit)", TargetPlatform(os: "iOS", isMacCatalyst: true)) == true)
+        #expect(value("canImport(Glibc)", linux) == nil)
+        #expect(value("targetEnvironment(simulator)", linux) == false)
+        #expect(value("targetEnvironment(macCatalyst)", linux) == false)
     }
 
     @Test func thePlatformComesFromTheDestination() {
@@ -441,5 +461,8 @@ import Testing
         #expect(TargetPlatform(destinationPlatform: "iOS Simulator") == TargetPlatform(os: "iOS", isSimulator: true))
         #expect(TargetPlatform(destinationPlatform: "macOS", variant: "Mac Catalyst") == TargetPlatform(os: "iOS", isMacCatalyst: true))
         #expect(TargetPlatform(destinationPlatform: "Plan 9") == nil)
+        #expect(TargetPlatform(destinationPlatform: "Linux") == TargetPlatform(os: "Linux"))
+        #expect(TargetPlatform(destinationPlatform: "Linux", variant: "Mac Catalyst") == nil)
+        #expect(TargetPlatform(destinationPlatform: "Linux Simulator") == nil)
     }
 }
