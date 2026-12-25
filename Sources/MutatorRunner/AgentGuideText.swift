@@ -58,6 +58,8 @@ xcmutate list --since <base>
 
 Without file arguments, `list --since` looks at the files that `run --since` would mutate. Uncommitted changes count. Give `list` the same `--package` as the run: with a subdirectory (`--package Shop`), both look only at the files below it. The last line gives the totals (`16 mutants, 1 ignored, 3 files`). If it says 0 mutants, tell the user that the change has no code that the tool mutates, and stop.
 
+`xcmutate plan --since <base> --format json` gives the same count before a build, with the files, the settings it found and where each comes from, and the questions that are still open (the scheme, the destination). When its `status` is `ready`, `run.arguments` is the command of the run, one argument per item; pass them without a shell. It never builds or runs anything.
+
 "Ignored" candidates are places that the tool deliberately does not mutate (for example a call that is the return value of its function). They are not gaps. `xcmutate list --since <base> --show-ignored` shows them with the reason, and so does `ignored[]` in `agent.json`.
 
 Estimate the time as mutants × time per mutant, plus the build and two runs of all tests:

@@ -645,25 +645,83 @@ public enum ProjectSetup {
         }
     }
 
+    /// The workspaces, projects and `Package.swift` at the top of a directory: what a run can be given to build with
+    /// `--workspace`, `--project` or `--package`. Read from the directory listing alone.
+    public struct TopLevel: Sendable, Equatable {
+        public var workspaces: [String]
+        public var projects: [String]
+        public var hasPackage: Bool
+
+        /// The container that the setup takes by itself: the one workspace; else the one project; else the package
+        /// (under SwiftPM, the package whatever else is there). Nil when there is none, or more than one to choose from.
+        public func chosen(runner: TestRunner) -> (kind: String, path: String)? {
+            if runner == .swiftpm { return hasPackage ? ("package", ".") : nil }
+            if workspaces.count == 1 { return ("workspace", workspaces[0]) }
+            if workspaces.isEmpty, projects.count == 1 { return ("project", projects[0]) }
+            if workspaces.isEmpty, projects.isEmpty, hasPackage { return ("package", ".") }
+            return nil
+        }
+
+        /// Every candidate, as the options that name it would (`Package.swift` for the package).
+        public var all: [String] { workspaces + projects + (hasPackage ? ["Package.swift"] : []) }
+    }
+
+    /// What is at the top of `directory` (`TopLevel`).
+    public static func topLevel(of directory: URL) -> TopLevel {
+        let items = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return TopLevel(workspaces: items.filter { $0.hasSuffix(".xcworkspace") }.sorted(),
+                        projects: items.filter { $0.hasSuffix(".xcodeproj") }.sorted(),
+                        hasPackage: items.contains("Package.swift"))
+    }
+
+    /// The schemes that the files of a workspace or project hold, without running `xcodebuild -list` (which resolves
+    /// the packages): the shared ones (`xcshareddata/xcschemes`) and those of the users (`xcuserdata/*/xcschemes`), for a
+    /// workspace also those of the projects it lists. Nil when there is no such file: `xcodebuild` then makes schemes of
+    /// its own (one per target), which only it can list.
+    /// - Parameter path: the `.xcworkspace` or `.xcodeproj`, relative to `directory`.
+    public static func schemesInFiles(kind: String, path: String, directory: URL) -> [String]? {
+        let fm = FileManager.default
+        let container = URL(fileURLWithPath: path, relativeTo: directory).standardizedFileURL
+        var bundles = [container]
+        if kind == "workspace", let text = try? String(contentsOf: container.appendingPathComponent("contents.xcworkspacedata"), encoding: .utf8) {
+            // <FileRef location = "group:App.xcodeproj">: relative to the directory of the workspace (groups nested in
+            // the workspace, which have locations of their own, are not followed)
+            let pattern = try? NSRegularExpression(pattern: #"location\s*=\s*"(group|container|absolute):([^"]+\.xcodeproj)""#)
+            for match in pattern?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? [] {
+                guard let kindRange = Range(match.range(at: 1), in: text), let pathRange = Range(match.range(at: 2), in: text) else { continue }
+                let reference = String(text[pathRange])
+                bundles.append(text[kindRange] == "absolute" ? URL(fileURLWithPath: reference)
+                    : URL(fileURLWithPath: reference, relativeTo: container.deletingLastPathComponent()).standardizedFileURL)
+            }
+        }
+        var names: Set<String> = []
+        for bundle in bundles {
+            var directories = [bundle.appendingPathComponent("xcshareddata/xcschemes")]
+            let users = bundle.appendingPathComponent("xcuserdata")
+            for user in (try? fm.contentsOfDirectory(atPath: users.path)) ?? [] where user.hasSuffix(".xcuserdatad") {
+                directories.append(users.appendingPathComponent(user).appendingPathComponent("xcschemes"))
+            }
+            for directory in directories {
+                for file in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] where file.hasSuffix(".xcscheme") {
+                    names.insert(String(file.dropLast(".xcscheme".count)))
+                }
+            }
+        }
+        return names.isEmpty ? nil : names.sorted()
+    }
+
     /// The workspace, project or package at the root (or as given), and its scheme.
     static func container(_ options: Options, runner: TestRunner = .xcodebuild) throws -> (kind: String, path: String) {
         if let workspace = options.workspace { return ("workspace", workspace) }
         if let project = options.project { return ("project", project) }
         if let package = options.package { return ("package", package) }
-        let items = (try? FileManager.default.contentsOfDirectory(atPath: options.root.path)) ?? []
+        let top = topLevel(of: options.root)
+        if let chosen = top.chosen(runner: runner) { return chosen }
         // SwiftPM tests a package only: a workspace or project beside it does not count
         if runner == .swiftpm {
-            guard items.contains("Package.swift") else {
-                throw Failure(phase: "discovery", "no Package.swift at the top of \(options.root.path); with \(runnerSource(options)) init sets up a Swift package: name its directory with --package")
-            }
-            return ("package", ".")
+            throw Failure(phase: "discovery", "no Package.swift at the top of \(options.root.path); with \(runnerSource(options)) init sets up a Swift package: name its directory with --package")
         }
-        let workspaces = items.filter { $0.hasSuffix(".xcworkspace") }.sorted()
-        let projects = items.filter { $0.hasSuffix(".xcodeproj") }.sorted()
-        if workspaces.count == 1 { return ("workspace", workspaces[0]) }
-        if workspaces.isEmpty, projects.count == 1 { return ("project", projects[0]) }
-        if workspaces.isEmpty, projects.isEmpty, items.contains("Package.swift") { return ("package", ".") }
-        let found = workspaces + projects + (items.contains("Package.swift") ? ["Package.swift"] : [])
+        let found = top.all
         throw Failure(phase: "discovery", found.isEmpty
             ? "no workspace, project or Package.swift at the top of \(options.root.path); name one with --workspace, --project or --package"
             : "more than one of \(found.joined(separator: ", ")) at the top of \(options.root.path); name one with --workspace, --project or --package")

@@ -181,7 +181,7 @@ Swift のミューテーションテストツールとしては [Muter](https://
 | [Getting started](docs/getting-started.md) | 最初の実行、レポートの読み方、抜けの埋め方 |
 | [Results](docs/results.md) | 結果それぞれの意味と、それぞれにすること |
 | [Recipes](docs/recipes.md) | やりたいことごとに使うオプション |
-| [Usage reference](docs/usage.md) | すべてのサブコマンド（`run`・`merge`・`init`・`accept`・`clean`・`list`・`show`・`apply`・`agent-guide`・`instrument`、試験的な `test-scope`・`compare`）とすべてのオプション、用語集、設定ファイルの項目 |
+| [Usage reference](docs/usage.md) | すべてのサブコマンド（`run`・`plan`・`merge`・`init`・`accept`・`clean`・`list`・`show`・`apply`・`agent-guide`・`instrument`、試験的な `test-scope`・`compare`）とすべてのオプション、用語集、設定ファイルの項目 |
 | [Limitations](docs/limitations.md) | 対応していないこと、まだ確認できていないこと、既知の問題 |
 | [Reports](docs/reports.md) | 結果の種類、スコア、レポートの形式、警告、ゲートと終了コード |
 | [Configuration](docs/configuration.md) | 設定ファイル（`xcmutate.yml`）、どのファイルを書き換えるか、無効化コメント |

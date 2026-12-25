@@ -10,6 +10,7 @@
 | use the options that `init` wrote | `--profile pr` | [usage.md](usage.md#run-options-in-the-config-file-run-and-profiles) |
 | check only the lines my branch changed | `--since origin/main` | [usage.md](usage.md#what-a-run-does) |
 | count the mutants of a change before I run it | `xcmutate list --since origin/main` | [usage.md](usage.md#list-and-instrument) |
+| see what a run of my change would do, what is still missing, and the command for it, without building | `xcmutate plan --since origin/main` | [usage.md](usage.md#plan) |
 | leave out the UI tests of an app | `--only-testing <UnitTestTarget>` | [usage.md](usage.md#--only-testing) |
 | build a project that needs files git ignores, such as `Pods`, a local `.xcconfig` or a generated Xcode project | `--prepare 'xcodegen generate'` | [usage.md](usage.md#when-the-build-cannot-find-a-file) |
 | leave files out of the run | `--exclude 'Sources/Generated/**'` | [configuration.md](configuration.md#which-files-are-mutated) |

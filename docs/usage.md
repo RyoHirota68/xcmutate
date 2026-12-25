@@ -5,6 +5,7 @@ This page describes every subcommand and option. If you are new to the tool, sta
 | Subcommand | Purpose |
 |------------|---------|
 | [`run`](#run) | Run mutation testing: build once, then test once per mutant |
+| [`plan`](#plan) | Show what a run would mutate and how it would run, and the command for it, without building or changing anything |
 | [`merge`](#merge) | Combine the JSON reports of the shards of a run (`run --shard`) and check the gates |
 | [`test-scope`, `compare`](#pull-requests-that-change-only-tests-test-scope-and-compare-experimental) | Experimental: for a change that adds or edits tests only, choose the production files and tests for a run, and compare the runs with the tests before and after the change |
 | [`init`](#init) | Try the project and write the run options of `xcmutate.yml` (`run` and the profiles `pr` and `nightly`) |
@@ -768,6 +769,85 @@ xcmutate clean --all --dry-run    # only show what would be removed, with sizes
 Without options and with `--root`, `clean` removes every directory of that repository and root: the first one, those that runs side by side took (`<hash>-2.noindex` and so on), and the one that versions up to 0.15 made for the path of the root. `--orphans` removes a directory when the git directory of its repository no longer exists, that is when the repository and all its worktrees were deleted; removing one worktree does not make the directory an orphan, since the other worktrees use it. For a directory of a root outside git, and a directory without a repository in its marker file, it is the root that must no longer exist.
 
 `clean` says when a directory holds an unfinished run that `--resume` could continue (`it holds an unfinished run of --root … (started at …, N results), which --resume could continue`), also with `--dry-run`. It removes a directory under its lock, after renaming it aside (`.xcmutate-trash-<UUID>` next to it); `clean --work-dir` also deletes such leftovers of an earlier `clean` that was stopped, next to the directory given. Every form of `clean` also deletes worker simulators whose run no longer exists. A work directory that a run is using is skipped. `--all` removes the work directories of every checkout on the machine, so on a shared machine look at `--all --dry-run` first. A directory given with `--work-dir` is removed only if it contains the marker file that `run` writes (`xcmutate-workdir.json`).
+
+## plan
+
+```bash
+xcmutate plan --since origin/main                      # the plan as text
+xcmutate plan --profile pr --format json               # versioned JSON, for a program or a coding agent
+xcmutate plan --since origin/main --package Shop --runner swiftpm
+```
+
+`plan` takes the options of `run`, reads the config file as `run` does (its `run` options, then the profile of `--profile`, then the command line, which wins), and says what that run would do before anything is paid for: the project and its runner, where each setting comes from, the base of the diff and its merge base, the production files that would be mutated and those left out with the reason, and the number of mutants. It goes through the same code as `run` for the files and the mutants, so the counts and the stable keys are those of the run (and of `list` with the same options).
+
+Nothing is built, tested or written: no `xcodebuild`, no `swift build`, no dependency resolution, no `--prepare`, no work directory, no simulator, no change to the config file, and it does not run `init`. Git is asked only to read. What only a build or the run without mutants can tell stays open and is listed as such: mutants that do not compile, the tests' reach of `--select-tests reach`, whether `--shared-process auto` uses shared processes, and the results that `--reuse` or `--resume` would keep.
+
+What `plan` finds by itself, and says so (`discovered`): the workspace, project or `Package.swift` when the top of the current directory holds exactly one candidate (as `init` decides), the scheme of a workspace or project when its files hold exactly one (shared or of a user; `xcodebuild -list`, which resolves the packages, is not run), and the runner `swiftpm` on Linux. Everything else that is missing becomes a question, never a guess: several containers or schemes (with the choices), the scheme of a package under `xcodebuild`, the destination, a base that is not given or that git does not know, an option that `run` refuses (with its message), and `--only` and `--retry-unresolved`, which `plan` does not cover yet. Without `--since` and without file arguments, `plan` asks for the base: it never proposes a run of the whole repository in place of a missing base, and an empty diff, or one that changes only tests, is `noCandidates`.
+
+The status of the plan:
+
+| Status | Exit code | Meaning |
+|---|---|---|
+| `ready` | 0 | The run can start; the plan ends with its command |
+| `needsInput` | 3 | Something has to be answered or fixed first (`questions`) |
+| `noCandidates` | 4 | The selection is known and has no mutant to examine: nothing to run |
+
+A mistake in the options themselves (an unknown option, a profile that the config file does not have) is a usage error, exit code 64, as for `run`.
+
+Only a ready plan offers the command of the run. It is the command line that was typed, without the options of `plan` (`--format`, `--json`), with what `plan` found put after `run`, and it is checked by the parser of `run` (with the config file's options) before it is offered. It keeps `--profile`, so that `run` reads the config file as `plan` did; run it from the same directory. In the JSON, `run.arguments` is a list of arguments, the executable's name first: pass it as it is, without a shell, so that a path with a space stays one argument. `run.commandLine` is the same for a POSIX shell, each argument quoted where it has to be.
+
+### The JSON of `plan`
+
+`--format json` (or `--json`) writes one JSON object to standard output and nothing else; warnings go to standard error. `planVersion` is 1. It changes when a field changes its meaning or is removed; fields may be added without a new version.
+
+```json
+{
+  "planVersion" : 1,
+  "tool" : { "name" : "xcmutate", "version" : "…" },
+  "status" : "ready",
+  "summary" : "1 mutant in 1 file",
+  "workingDirectory" : "/path/to/Shop",
+  "root" : "/path/to/Shop",
+  "project" : { "kind" : "package", "path" : ".", "runner" : "swiftpm", "runnerSource" : "command line" },
+  "base" : { "ref" : "origin/main", "source" : "command line", "mergeBase" : "f5d0e030…" },
+  "files" : { "mutated" : [ "Sources/Shop/Cart.swift" ], "excluded" : [ ], "excludedCounts" : { }, "skipped" : { } },
+  "mutants" : {
+    "candidates" : 1, "selected" : 1, "ignored" : 0, "accepted" : 0,
+    "selectedKeys" : [ "Sources/Shop/Cart.swift::isFree(_:)::boundary::2985b4a047494518" ],
+    "countedBefore" : [ "mutants that do not compile", "the tests' reach (--select-tests reach)", "results kept by --reuse or --resume" ]
+  },
+  "settings" : [
+    { "option" : "--since", "value" : "origin/main", "source" : "command line" },
+    { "option" : "--runner", "value" : "swiftpm", "source" : "command line" },
+    { "option" : "--package", "value" : ".", "source" : "discovered: Package.swift is the only candidate at the top of the current directory" },
+    { "option" : "--destination", "value" : "platform=macOS", "source" : "default: swiftpm runs the tests on this machine" }
+  ],
+  "recommendations" : [ { "option" : "xcmutate init", "reason" : "…" } ],
+  "deferred" : [ { "setting" : "--shared-process auto", "reason" : "…" } ],
+  "questions" : [ ],
+  "warnings" : [ ],
+  "run" : {
+    "arguments" : [ "xcmutate", "run", "--package", ".", "--since", "origin/main", "--runner", "swiftpm" ],
+    "commandLine" : "xcmutate run --package . --since origin/main --runner swiftpm"
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `status`, `summary` | `ready`, `needsInput` or `noCandidates`, and one sentence that says why |
+| `workingDirectory` | The directory `plan` ran in: the paths of the command are relative to it |
+| `project` | `kind` (`package`, `project`, `workspace`, or absent when it is not known), its `path`, the `runner` and where the runner comes from |
+| `base` | `--since`: the ref, where it comes from, and the merge base with HEAD that the changes are compared with. Absent without `--since` |
+| `files` | `mutated`: the production files the run would mutate (with `--since`, those that changed). `excluded` and `excludedCounts`: those left out with the reason (`test-code`, `generated`, `config-exclude`, …; test files by count only). `skipped`: files that cannot be mutated (a syntax error). `packageDirectory`: the subdirectory of `--package` that limits the files. Absent until the base is known |
+| `mutants` | `candidates`: the mutants of those files (on the changed lines). `selected`: those the run would examine, after `--max-mutants` and `--shard`, with their `selectedKeys`. `ignored`: places deliberately not mutated. `accepted`: selected mutants in the accepted file (they run, and an undetected one is reported as accepted). `countedBefore`: what the counts do not take into account yet |
+| `settings` | Each run option that is set, with its value and its source: `command line`, `config`, `profile <name>`, `discovered: …`, `default: …` or the default of the GitHub Action |
+| `recommendations` | Options worth considering, with the reason. They are not put into the command |
+| `deferred` | What the build or the run without mutants decides |
+| `questions` | What has to be answered before the run: `kind` (`container`, `scheme`, `destination`, `base`, `options`, `unsupported`), the question, and `choices` when they are known |
+| `run` | Only when `ready`: `arguments` and `commandLine` |
+
+For a coding agent: run `xcmutate plan --since <base> --format json` (with `--profile pr` when the repository has one), answer each question with the user, run `plan` again with the answers, and start the run with `run.arguments` once the status is `ready`. With `noCandidates`, tell the user that the change has no code the tool mutates.
 
 ## list and instrument
 

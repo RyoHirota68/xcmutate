@@ -17,7 +17,7 @@ struct XCMutate: ParsableCommand {
         Documentation: \(Documentation.url)/getting-started.md
         """,
         version: ToolInfo.version,
-        subcommands: [Run.self, Merge.self, List.self, Show.self, Apply.self, InitCommand.self, Accept.self, Clean.self, AgentGuideCommand.self, Instrument.self, TestScopeCommand.self, Compare.self]
+        subcommands: [Run.self, Plan.self, Merge.self, List.self, Show.self, Apply.self, InitCommand.self, Accept.self, Clean.self, AgentGuideCommand.self, Instrument.self, TestScopeCommand.self, Compare.self]
     )
 
     /// As the default `main`, except for an error that a command raises while it runs (a file that does not exist,
@@ -26,8 +26,10 @@ struct XCMutate: ParsableCommand {
     /// the options themselves (found while parsing and in `validate`) is still followed by the usage.
     static func main() {
         var command: ParsableCommand
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.first == "plan" { planCommandLine = Array(arguments.dropFirst()) }
         do {
-            command = try parseAsRoot(try withProfile(rewrittenArguments(Array(CommandLine.arguments.dropFirst()))))
+            command = try parseAsRoot(try withProfile(rewrittenArguments(arguments)))
         } catch {
             exit(withError: error)
         }
@@ -46,11 +48,11 @@ struct XCMutate: ParsableCommand {
 nonisolated(unsafe) var profileExpansion = RunProfile.Expansion()
 
 extension XCMutate {
-    /// `run`: the run options of the config file (its `run` object and the profile named by `--profile`) put in front of
-    /// the command line's, which therefore win. Other commands are left as they are.
+    /// `run` and `plan`: the run options of the config file (its `run` object and the profile named by `--profile`) put
+    /// in front of the command line's, which therefore win. Other commands are left as they are.
     static func withProfile(_ arguments: [String]) throws -> [String] {
         // The help is shown whatever the config file holds
-        guard arguments.first == "run", !arguments.contains("--help"), !arguments.contains("-h") else { return arguments }
+        guard let command = arguments.first, command == "run" || command == "plan", !arguments.contains("--help"), !arguments.contains("-h") else { return arguments }
         func value(of option: String) -> String? {
             for (index, argument) in arguments.enumerated() {
                 if argument == "--" { break }
@@ -76,7 +78,7 @@ extension XCMutate {
         } catch let failure as RunProfile.Failure {
             throw ValidationError(failure.description)
         }
-        return ["run"] + profileExpansion.arguments + arguments.dropFirst()
+        return [command] + profileExpansion.arguments + arguments.dropFirst()
     }
 
     /// `--shared-process auto` and `--shared-process=auto` become `--shared-process-auto`, and `--shared-process off`
@@ -1260,31 +1262,19 @@ struct Run: ParsableCommand {
 
     func runAndReport() throws {
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        let rootURL: URL
-        if let root {
-            rootURL = URL(fileURLWithPath: root, relativeTo: cwd).standardizedFileURL
-        } else if let top = try? GitDiff.git(["rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines), !top.isEmpty {
-            rootURL = URL(fileURLWithPath: top).standardizedFileURL
-        } else {
-            rootURL = cwd.standardizedFileURL
-        }
+        let rootURL = RunSelection.root(given: root, cwd: cwd)
         guard FileManager.default.fileExists(atPath: rootURL.path) else { throw ValidationError("--root \(rootURL.path) does not exist") }
-        let rootPath = rootURL.resolvingSymlinksInPath().path + "/"
-        let canonicalRoot = Paths.canonical(rootURL) + "/"
+        let rootPaths = RunSelection.RootPaths(root: rootURL, cwd: cwd)
         /// - Parameter mustExist: false for what `--prepare` may create in the work copy (a generated `.xcodeproj`).
         func relativeToRoot(_ path: String, mustExist: Bool = true) throws -> String {
-            let url = URL(fileURLWithPath: path, relativeTo: cwd).standardizedFileURL
-            if mustExist, !FileManager.default.fileExists(atPath: url.path) {
-                throw ValidationError("\(path) does not exist (looked for \(url.path); paths are relative to the current directory)")
+            try rootPaths.relative(path, mustExist: mustExist)
+        }
+        /// Prints the notes of the selection and records their warnings in the report.
+        func note(_ notes: [RunSelection.Note], into warnings: inout [RunWarning]) {
+            for note in notes {
+                warn(note.message)
+                if let warning = note.warning { warnings.append(warning) }
             }
-            // Compared in canonical form: a path that does not exist yet is resolved through its existing parents, so that
-            // a root under a symbolic link (/tmp) and a file in it are spelled the same way
-            let absolute = Paths.canonical(url)
-            if absolute + "/" == canonicalRoot { return "" }
-            guard absolute.hasPrefix(canonicalRoot) else {
-                throw ValidationError("\(path) is outside the root \(rootURL.path)\(FileManager.default.fileExists(atPath: url.path) ? "" : " (and does not exist)")")
-            }
-            return String(absolute.dropFirst(canonicalRoot.count))
         }
 
         let configURL = try configFile(given: config, root: rootURL, cwd: cwd)
@@ -1317,26 +1307,9 @@ struct Run: ParsableCommand {
 
         var changed: [String: [ClosedRange<Int>]]?
         if let since {
-            var map: [String: [ClosedRange<Int>]] = [:]
-            let changes = try GitDiff.changes(since: since, root: rootURL)
-            for (absolute, ranges) in changes.lines {
-                let resolved = URL(fileURLWithPath: absolute).resolvingSymlinksInPath().path
-                guard resolved.hasPrefix(rootPath) else { continue }
-                let relative = String(resolved.dropFirst(rootPath.count))
-                map[relative] = ranges
-                if let why = changes.wholeFiles[absolute] {
-                    let message = "--since \(since): \(relative): \(why)"
-                    warn(message)
-                    initialWarnings.append(RunWarning(kind: "sinceWholeFile", message: message, file: relative))
-                }
-                // A path in the diff that is not a file (and not a deleted one, which has no lines): the diff was not understood
-                if !ranges.isEmpty, !FileManager.default.fileExists(atPath: resolved) {
-                    let message = "--since \(since): the diff names \(relative), which does not exist under \(rootURL.path); its changes are not mutated. Please report the output of `git diff \(since) -- '*.swift' | head`"
-                    warn(message)
-                    initialWarnings.append(RunWarning(kind: "sinceUnknownPath", message: message, file: relative))
-                }
-            }
-            changed = map
+            let found = try RunSelection.changedLines(since: since, paths: rootPaths)
+            note(found.notes, into: &initialWarnings)
+            changed = found.lines
         }
 
         var targetFiles = try files.map { try relativeToRoot($0) }
@@ -1359,11 +1332,7 @@ struct Run: ParsableCommand {
         }
         // --package with a subdirectory and no --root: the default targets are the files of that package only. The root
         // (and with it the keys, the accepted file, the config file and the work directory) stays the git top level
-        let packageDirectory: String? = try {
-            guard root == nil, files.isEmpty, only.isEmpty, let package else { return nil }
-            let relative = try relativeToRoot(package)
-            return relative.isEmpty || relative == "." || relative.hasPrefix("/") ? nil : relative
-        }()
+        let packageDirectory = try rootPaths.packageDirectory(package: package, rootGiven: root != nil, filesGiven: !files.isEmpty, onlyGiven: !only.isEmpty)
         if let retrySource {
             // The files of the gaps, mutated as named files (as with --only): the earlier run mutated them, by its
             // own selection or because it was given them. Two things of this run's configuration leave a file out, and
@@ -1406,59 +1375,17 @@ struct Run: ParsableCommand {
         if targetFiles.isEmpty, retrySource == nil, only.isEmpty {
             // Default targets: the Swift files tracked by git (plus untracked ones that are not ignored), minus tests, generated code and the like.
             // Excluded files are not silently dropped but listed in the report. Those excluded although they are in the diff produce a warning
-            var selection: FileSelector.Selection
-            do {
-                selection = try WorkCopyFiles.select(root: rootURL, patterns: (mutatorConfig.exclude ?? []) + exclude)
-            } catch {
-                // Without arguments the files are the ones that git knows: outside a repository there is no such list
-                guard (try? GitDiff.git(["-C", rootURL.path, "rev-parse", "--is-inside-work-tree"])) == nil else { throw error }
-                throw GitDiff.notInRepository(rootURL.path, "so there is no list of tracked files to choose from. Name the Swift files to mutate as arguments.")
-            }
-            if let packageDirectory { selection = selection.narrowed(to: packageDirectory) }
-            targetFiles = selection.included
-            let relevant = changed.map { map in selection.excluded.filter { map[$0.file] != nil } } ?? selection.excluded
-            for file in relevant { excluded.counts[file.reason, default: 0] += 1 }
-            // Test files are not listed one by one, except those outside a directory named like a test target: such a
-            // file may be product code that was taken for a test, and must not drop out without its name being said
-            let misplaced = Set(relevant.filter { $0.reason == "test-code" && FileSelector.conventionalTestDirectory(of: $0.file) == nil }.map(\.file))
-            excluded.files = relevant.filter { $0.reason != "test-code" || misplaced.contains($0.file) }
-            if changed == nil {
-                for file in misplaced.sorted() {
-                    let message = "\(file) is not mutated: it imports a test framework (test-code) although it is not in a test directory. If it is product code, add \"!\(file)\" to `exclude` in \(MutatorConfig.defaultName) or pass the file as an argument."
-                    warn(message)
-                    initialWarnings.append(RunWarning(kind: "excludedTestCode", message: message, file: file))
-                }
-            }
-            if changed != nil {
-                for file in excluded.files {
-                    let message = "\(file.file) is changed but not mutated (\(file.reason)\(file.detail.map { ": \($0)" } ?? "")). To mutate it, add \"!\(file.file)\" to `exclude` in \(MutatorConfig.defaultName) or pass the file as an argument."
-                    warn(message)
-                    initialWarnings.append(RunWarning(kind: "excludedChangedFile", message: message, file: file.file))
-                }
-            }
+            let selection = try RunSelection.defaultFiles(root: rootURL, patterns: (mutatorConfig.exclude ?? []) + exclude,
+                                                          packageDirectory: packageDirectory, changed: changed)
+            targetFiles = selection.files
+            excluded = selection.excluded
+            note(selection.notes, into: &initialWarnings)
         }
-        if let changed {
-            let candidates = targetFiles
-            targetFiles = targetFiles.filter { changed[$0] != nil }
-            // Files named on the command line that did not change are left out by --since: say so
-            if !files.isEmpty, !targetFiles.isEmpty, targetFiles.count < candidates.count, let since {
-                let unchanged = candidates.filter { changed[$0] == nil }
-                warn("--since \(since): \(unchanged.count) of the \(candidates.count) files given did not change and are not mutated (\(unchanged.prefix(5).joined(separator: ", "))\(unchanged.count > 5 ? ", …" : "")). Without --since, the files given are mutated as a whole.")
-            }
-            // "0 mutants" must not look like "nothing to check" when Swift files did change
-            if targetFiles.isEmpty, let since {
-                let existing = changed.keys.filter { FileManager.default.fileExists(atPath: rootURL.appendingPathComponent($0).path) }
-                    .filter { file in packageDirectory.map { file.hasPrefix($0 + "/") } ?? true }.sorted()
-                if existing.isEmpty {
-                    warn("--since \(since): no Swift file under \(packageDirectory.map { rootURL.appendingPathComponent($0).path } ?? rootURL.path) has changed; there is nothing to mutate.")
-                } else {
-                    let message = "--since \(since): \(existing.count) changed Swift file\(existing.count == 1 ? "" : "s") under the root (\(existing.prefix(5).joined(separator: ", "))\(existing.count > 5 ? ", …" : "")), and none of them is mutated: " + (files.isEmpty
-                        ? "all are excluded (tests, generated code, `exclude`: see `files not mutated` in the report). To mutate one, pass it as an argument."
-                        : "none of them is among the \(candidates.count) files given as arguments (--since narrows the files given to those that changed).")
-                    warn(message)
-                    initialWarnings.append(RunWarning(kind: "sinceNothingMutated", message: message))
-                }
-            }
+        if let changed, let since {
+            let narrowed = RunSelection.changedFiles(targetFiles, changed: changed, since: since, filesGiven: !files.isEmpty,
+                                                     root: rootURL, packageDirectory: packageDirectory)
+            targetFiles = narrowed.files
+            note(narrowed.notes, into: &initialWarnings)
         }
 
         // One spelling of the path whether or not the directory exists yet: `standardizedFileURL` turns
