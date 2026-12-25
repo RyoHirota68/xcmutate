@@ -33,8 +33,8 @@ The arguments after `--` are those of scripts/self-mutation.sh (files, --since <
   releases the slot: nothing holds a slot without a part to run, a pull request gets the reserved slot, and a part
   never interrupts anything. The slot and the claim belong to that shell, so that they stay taken while the part runs
   also when its worker ended; when the shell ends, the part can be claimed again.
-- `run` starts --workers workers (default: the slots that background checks may hold, XCMUTATE_HEAVY_SLOTS minus
-  XCMUTATE_HEAVY_RESERVE) and waits for them and for the parts that other workers run; `work` adds one when more
+- `run` starts --workers workers (default: the slots that background checks may hold, XCMUTATE_HEAVY_SLOTS, or
+  the `max` of heavy-slot.py's config file while there is one, minus XCMUTATE_HEAVY_RESERVE) and waits for them and for the parts that other workers run; `work` adds one when more
   slots become free. Workers and parts run in
   sessions of their own: the first signal to `run` or to a worker (Ctrl-C, SIGTERM, SIGHUP) is passed on to each
   part that runs, which writes its reports as after Ctrl-C, and the workers take no further part.
@@ -629,8 +629,11 @@ def command_run(options):
     check_plan(plan, options.directory)
     if options.retry_failed:
         request_retries(plan, options.directory)
-    count = options.workers or heavy.background_limit(heavy.setting("XCMUTATE_HEAVY_SLOTS", 4, int),
-                                                      heavy.setting("XCMUTATE_HEAVY_RESERVE", 1, int))
+    # With heavy-slot.py's config file, enough workers for its `max` slots: they wait for slots, holding none
+    config = heavy.read_config()
+    count = options.workers or heavy.background_limit(
+        config["max"] if config else heavy.setting("XCMUTATE_HEAVY_SLOTS", 4, int),
+        heavy.setting("XCMUTATE_HEAVY_RESERVE", 1, int))
     on_signals()
     workers = []
     for number in range(1, count + 1):

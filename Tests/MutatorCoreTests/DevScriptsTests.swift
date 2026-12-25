@@ -11,17 +11,21 @@ import Testing
     }
 
     /// The environment of the script: its slots below `prefix` and a load limit that the Mac's load does not reach.
+    /// The config file beside them, not one that the person who runs the tests may have exported.
     static func environment(_ prefix: URL, slots: Int, maxLoad: String = "1000000") -> [String: String] {
         ["XCMUTATE_HEAVY_LOCK": prefix.path, "XCMUTATE_HEAVY_SLOTS": "\(slots)", "XCMUTATE_HEAVY_MAX_LOAD": maxLoad,
-         "XCMUTATE_HEAVY_RESERVE": "1", "XCMUTATE_HEAVY_LOG": prefix.path + ".log"]
+         "XCMUTATE_HEAVY_RESERVE": "1", "XCMUTATE_HEAVY_LOG": prefix.path + ".log",
+         "XCMUTATE_HEAVY_CONF": prefix.path + ".conf", "XCMUTATE_HEAVY_TEST_LOAD_FILE": ""]
     }
 
     /// Starts the script without waiting for it; its output goes nowhere.
-    static func start(_ prefix: URL, _ arguments: [String], slots: Int) throws -> Process {
+    static func start(_ prefix: URL, _ arguments: [String], slots: Int, environment extra: [String: String] = [:]) throws
+        -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         process.arguments = [script] + arguments
         process.environment = ProcessInfo.processInfo.environment.merging(environment(prefix, slots: slots)) { $1 }
+            .merging(extra) { $1 }
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
@@ -204,6 +208,7 @@ import Testing
             guard FileManager.default.isExecutableFile(atPath: "/bin/zsh") else { return }
             let result = try #require(runProcess("/bin/zsh", ["-c", shell, "sh", Self.script, prefix.path], environment: [
                 "XCMUTATE_HEAVY_LOCK": prefix.path, "XCMUTATE_HEAVY_MAX_LOAD": "1000000",
+                "XCMUTATE_HEAVY_CONF": prefix.path + ".conf",
             ]))
             let lines = result.output.split(separator: "\n")
             #expect(result.status == 0 && lines.count == 3, "\(result.output)")
@@ -541,6 +546,173 @@ import Testing
             try Self.ticket(prefix, number: 1, pid: waiter.processIdentifier, label: "four slots", limits: "4 1 1000000")
             let taken = try Self.run(prefix, ["acquire", "PR 3", "--no-wait", "--pid", "\(b.processIdentifier)"], slots: 2)
             #expect(taken.status == 0 && taken.output == prefix.path + "2\n", "\(taken.output)")
+        }
+    }
+
+    /// Writes the config file of the limits that follow the load (min, max, low, high), whole, as the docs ask.
+    static func configure(_ prefix: URL, _ text: String) throws {
+        try text.write(toFile: prefix.path + ".conf", atomically: true, encoding: .utf8)
+    }
+
+    /// With the config file, the number of slots follows the 5-minute load: max below `low`, min at or above it. A
+    /// lower limit takes no slot away; slots beyond it still count until they are released.
+    @Test func theConfigFileSetsTheLimitFromTheLoad() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            try Self.configure(prefix, "# limits\nmin 1\nmax 3\nlow 20   # 5-minute load\nhigh=60\n")
+            let owners = try (0..<4).map { _ in try Self.owner() }
+            defer { owners.forEach { Self.stop($0) } }
+            func acquire(_ index: Int, load: String) throws -> (status: Int32, output: String) {
+                try Self.run(prefix, ["acquire", "PR \(index)", "--no-wait", "--pid", "\(owners[index].processIdentifier)"],
+                             slots: 1, environment: ["XCMUTATE_HEAVY_TEST_LOAD": load])
+            }
+            for index in 0..<3 {
+                let taken = try acquire(index, load: "5 5")
+                #expect(taken.status == 0 && taken.output == (index == 0 ? prefix.path : prefix.path + "\(index + 1)") + "\n",
+                        "\(taken.output)")
+            }
+            let full = try acquire(3, load: "5 5")
+            #expect(full.status == 1 && full.output.contains("the limit is 3 slots now"), "\(full.output)")
+            let status = try Self.run(prefix, ["status"], slots: 1, environment: ["XCMUTATE_HEAVY_TEST_LOAD": "5 5"])
+            #expect(status.output.contains("load 5.0 (limit 60), 3 slots"), "\(status.output)")
+            #expect(status.output.contains("below low 20: max 3"), "\(status.output)")
+
+            // The load rises: the limit drops to 1, and nobody loses a slot
+            let busy = try Self.run(prefix, ["status"], slots: 1, environment: ["XCMUTATE_HEAVY_TEST_LOAD": "5 30"])
+            #expect(busy.output.contains("1 slots") && busy.output.contains("not below low 20: min 1"), "\(busy.output)")
+            #expect(Self.taken(prefix, slots: 3).count == 3)
+            for index in 0..<2 {
+                _ = try Self.run(prefix, ["release", "--pid", "\(owners[index].processIdentifier)"], slots: 1)
+            }
+            // Slot 3, beyond the limit of 1, still counts
+            let beyond = try acquire(3, load: "5 30")
+            #expect(beyond.status == 1 && beyond.output.contains("the limit is 1 slots now"), "\(beyond.output)")
+            _ = try Self.run(prefix, ["release", "--pid", "\(owners[2].processIdentifier)"], slots: 1)
+            let taken = try acquire(3, load: "5 30")
+            #expect(taken.status == 0 && taken.output == prefix.path + "\n", "\(taken.output)")
+
+            // Above `high` (the 1-minute load), no new slot, whatever the number of slots
+            let high = try acquire(0, load: "61 5")
+            #expect(high.status == 1 && high.output.contains("the load average is 61, above 60"), "\(high.output)")
+        }
+    }
+
+    /// A config file that cannot be read whole is reported and ignored: the environment applies.
+    @Test(arguments: ["min 1\nmax 3\nlow 20\n", "min 1\nmax three\nlow 20\nhigh 60\n", "min 3\nmax 2\nlow 20\nhigh 60\n",
+                      "min 1\nmax 3\nlow 20\nhigh 60\nslots 4\n", "min 1\nmax 3\nlow 20\nhigh nan\n",
+                      "min 1\nmax 3\nlow inf\nhigh 60\n", "min 1\nmax 3\nmax 4\nlow 20\nhigh 60\n"])
+    func aConfigFileThatCannotBeReadIsIgnored(text: String) throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            try Self.configure(prefix, text)
+            let status = try Self.run(prefix, ["status"], slots: 2, environment: ["XCMUTATE_HEAVY_TEST_LOAD": "5 5"])
+            #expect(status.output.contains("ignoring the config file, the environment applies"), "\(status.output)")
+            #expect(status.output.contains("2 slots") && status.output.contains("ignored, see above"), "\(status.output)")
+        }
+    }
+
+    /// Callers that already wait read the config file and the load at every look: a lower load, or a larger max,
+    /// lets them in without being started again.
+    @Test func waitersFollowTheConfigFileAndTheLoad() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let load = directory.appendingPathComponent("load").path
+            try "5 30".write(toFile: load, atomically: true, encoding: .utf8)
+            try Self.configure(prefix, "min 1\nmax 2\nlow 20\nhigh 60\n")
+            let holder = try Self.owner(), a = try Self.owner(), b = try Self.owner()
+            defer { Self.stop(holder, a, b) }
+            let fake = ["XCMUTATE_HEAVY_TEST_LOAD_FILE": load]
+            _ = try Self.run(prefix, ["acquire", "holder", "--no-wait", "--pid", "\(holder.processIdentifier)"], slots: 1,
+                             environment: fake)
+            let first = try Self.start(prefix, ["acquire", "a", "--interval", "0.05", "--pid", "\(a.processIdentifier)"],
+                                       slots: 1, environment: fake)
+            defer { if first.isRunning { Self.stop(first) } }
+            #expect(Self.eventually(within: 30) { Self.tickets(prefix).count == 1 })
+            usleep(300_000)
+            #expect(first.isRunning, "the limit of 1 is taken")
+            // The ticket names the limits of the environment, for when there is no config file
+            let ticket = (try? String(contentsOfFile: prefix.path + ".queue/" + (Self.tickets(prefix).first ?? ""),
+                                      encoding: .utf8)) ?? ""
+            #expect(ticket.contains("limits 1 1 1e+06\nadaptive \(prefix.path).conf\n"), "\(ticket)")
+
+            try "5 5".write(toFile: load, atomically: true, encoding: .utf8)    // below low: max 2
+            #expect(Self.ends(first, within: 30) && first.terminationStatus == 0)
+            #expect(Self.owner(of: prefix.path + "2").contains("pid \(a.processIdentifier)\n"))
+
+            let second = try Self.start(prefix, ["acquire", "b", "--interval", "0.05", "--pid", "\(b.processIdentifier)"],
+                                        slots: 1, environment: fake)
+            defer { if second.isRunning { Self.stop(second) } }
+            #expect(Self.eventually(within: 30) { Self.tickets(prefix).count == 1 })
+            usleep(300_000)
+            #expect(second.isRunning, "the limit of 2 is taken")
+            try Self.configure(prefix, "min 1\nmax 3\nlow 20\nhigh 60\n")
+            #expect(Self.ends(second, within: 30) && second.terminationStatus == 0)
+            #expect(Self.owner(of: prefix.path + "3").contains("pid \(b.processIdentifier)\n"))
+        }
+    }
+
+    /// While the config file exists, a waiter ahead that follows it is judged by its limit of the moment, not by the
+    /// number of slots it was started with; one of an earlier version keeps its own.
+    @Test func aWaiterAheadThatFollowsTheConfigFileUsesItsLimitNow() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            try Self.configure(prefix, "min 1\nmax 2\nlow 20\nhigh 60\n")
+            let holder = try Self.owner(), waiter = try Self.owner(), a = try Self.owner()
+            defer { Self.stop(holder, waiter, a) }
+            let fake = ["XCMUTATE_HEAVY_TEST_LOAD": "5 5"]
+            _ = try Self.run(prefix, ["acquire", "holder", "--no-wait", "--pid", "\(holder.processIdentifier)"], slots: 1,
+                             environment: fake)
+            // Started with 4 slots in its environment, it follows the file: a limit of 2, which it takes
+            try Self.ticket(prefix, number: 1, pid: waiter.processIdentifier, label: "adaptive", limits: "4 1 1000000\nadaptive \(prefix.path).conf")
+            let busy = try Self.run(prefix, ["acquire", "PR 1", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1,
+                                    environment: fake)
+            #expect(busy.status == 1 && busy.output.contains("asked earlier"), "\(busy.output)")
+            // An earlier version's ticket with 1 slot finds the first one taken and takes nothing
+            try FileManager.default.removeItem(atPath: prefix.path + ".queue")
+            try Self.ticket(prefix, number: 1, pid: waiter.processIdentifier, label: "earlier", limits: "1 1 1000000")
+            let taken = try Self.run(prefix, ["acquire", "PR 1", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1,
+                                     environment: fake)
+            #expect(taken.status == 0 && taken.output == prefix.path + "2\n", "\(taken.output)")
+            _ = try Self.run(prefix, ["release", "--pid", "\(a.processIdentifier)"], slots: 1)
+            // So does one that follows another config file
+            try FileManager.default.removeItem(atPath: prefix.path + ".queue")
+            try Self.ticket(prefix, number: 1, pid: waiter.processIdentifier, label: "elsewhere",
+                            limits: "1 1 1000000\nadaptive \(directory.path)/elsewhere.conf")
+            let again = try Self.run(prefix, ["acquire", "PR 1", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1,
+                                     environment: fake)
+            #expect(again.status == 0 && again.output == prefix.path + "2\n", "\(again.output)")
+        }
+    }
+
+    /// A waiter's ticket says whether it follows the config file at its last look, so that others judge it as it
+    /// judges itself; bytes that are not UTF-8 make the file unreadable, not the script fail.
+    @Test func aWaitersTicketSaysWhetherItFollowsTheConfigFile() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            try Data([0x6D, 0x69, 0x6E, 0x20, 0xFF, 0x0A]).write(to: URL(fileURLWithPath: prefix.path + ".conf"))
+            let holder = try Self.owner(), a = try Self.owner()
+            defer { Self.stop(holder, a) }
+            let fake = ["XCMUTATE_HEAVY_TEST_LOAD": "5 5"]
+            let status = try Self.run(prefix, ["status"], slots: 1, environment: fake)
+            #expect(status.status == 0 && status.output.contains("ignoring the config file"), "\(status.output)")
+            _ = try Self.run(prefix, ["acquire", "holder", "--no-wait", "--pid", "\(holder.processIdentifier)"], slots: 1,
+                             environment: fake)
+            // A label that starts like the line stays the label
+            let waiter = try Self.start(prefix, ["acquire", "adaptive a", "--interval", "0.05",
+                                                 "--pid", "\(a.processIdentifier)"], slots: 1, environment: fake)
+            defer { if waiter.isRunning { Self.stop(waiter) } }
+            func ticket() -> String {
+                (try? String(contentsOfFile: prefix.path + ".queue/" + (Self.tickets(prefix).first ?? "-"), encoding: .utf8)) ?? ""
+            }
+            #expect(Self.eventually(within: 30) { ticket().contains("limits 1 1 ") })
+            #expect(!ticket().contains("\nadaptive "), "\(ticket())")
+            try Self.configure(prefix, "min 1\nmax 1\nlow 20\nhigh 60\n")
+            #expect(Self.eventually(within: 30) { ticket().contains("adaptive \(prefix.path).conf\n") }, "\(ticket())")
+            #expect(waiter.isRunning, "the limit of 1 is taken")
+            #expect(ticket().hasPrefix("adaptive a ") && ticket().contains("\npid "), "\(ticket())")
+            try FileManager.default.removeItem(atPath: prefix.path + ".conf")
+            #expect(Self.eventually(within: 30) { !ticket().contains("\nadaptive ") && ticket().contains("limits ") },
+                    "\(ticket())")
         }
     }
 
@@ -1303,7 +1475,8 @@ import Testing
             "$1" acquire outer --no-wait >/dev/null; /bin/zsh -c '"$1" acquire inner --no-wait >/dev/null && { true; "$1" release }' sh "$1"; cat "$2/owner"; "$1" release
             """
             let result = try #require(runProcess("/bin/sh", ["-c", shell, "sh", HeavySlotTests.script, prefix.path],
-                                                 environment: ["XCMUTATE_HEAVY_LOCK": prefix.path, "XCMUTATE_HEAVY_MAX_LOAD": "1000000"]))
+                                                 environment: ["XCMUTATE_HEAVY_LOCK": prefix.path, "XCMUTATE_HEAVY_MAX_LOAD": "1000000",
+                                                               "XCMUTATE_HEAVY_CONF": prefix.path + ".conf"]))
             let lines = result.output.split(separator: "\n")
             #expect(lines.first == "released \(prefix.path)2", "\(result.output)")
             #expect(lines.dropFirst().first?.hasPrefix("outer ") == true, "\(result.output)")

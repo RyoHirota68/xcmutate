@@ -48,6 +48,7 @@ import Testing
         return ["XCMUTATE_HEAVY_LOCK": directory.appendingPathComponent("slot").path, "XCMUTATE_HEAVY_SLOTS": "\(slots)",
          "XCMUTATE_HEAVY_RESERVE": "1", "XCMUTATE_HEAVY_MAX_LOAD": "1000000",
          "XCMUTATE_HEAVY_LOG": directory.appendingPathComponent("slot.log").path,
+         "XCMUTATE_HEAVY_CONF": directory.appendingPathComponent("slot.conf").path,
          "SELF_MUTATION_QUEUE_COMMAND": fixtures.appendingPathComponent("fake-self-mutation.py").path,
          "SELF_MUTATION_QUEUE_INTERVAL": "0.1", "XCMUTATE_BIN": fixtures.appendingPathComponent("fake-xcmutate.py").path,
          "FAKE_SECONDS": "\(seconds)"].merging(extra) { $1 }
