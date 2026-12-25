@@ -49,10 +49,82 @@
       "reason" : "Equivalent for code that compiles: the names of a protocol only matter for a parameter with a default value, and a protocol body declares no default values, no nested types and no memberwise initializer."
     },
     {
+      "acceptedAt" : "2026-12-25T21:25:30Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.isTopLevel(_:)::operand-removal::11db51fe79a2b529",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:683:20 n.is(AccessorDeclSyntax.self) -> false",
+      "reason" : "Equivalent: an accessor belongs to a variable or to a subscript, and a subscript compiles only inside a type, an extension or a protocol. So the walk up from a type declared in an accessor's body meets a VariableDeclSyntax or a DeclGroupSyntax and returns false without this check."
+    },
+    {
+      "acceptedAt" : "2026-12-25T21:25:30Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.isTopLevel(_:)::operand-removal::a0018755fdfefd9b",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:682:94 n.is(InitializerDeclSyntax.self) -> false",
+      "reason" : "Equivalent: an initializer compiles only inside a type, an extension or a protocol, which are DeclGroupSyntax, so the walk up from a type declared in its body meets one of those and returns false without this check."
+    },
+    {
+      "acceptedAt" : "2026-12-25T21:25:30Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.recordTogether(_:)::boundary::9e82f6893bbb19e6",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:714:15 names.count > 1 -> names.count >= 1",
+      "reason" : "Equivalent: with one name, the inner loop over the names other than it has nothing to add, as the guard's early return does."
+    },
+    {
+      "acceptedAt" : "2026-12-25T21:25:30Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.recordTogether(_:)::guard-removal::f110c132c4db13db",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:714:15 names.count > 1 -> true",
+      "reason" : "Equivalent: the guard only saves work. With fewer than two names, the inner loop over the other names has nothing to add."
+    },
+    {
       "acceptedAt" : "2026-12-25T01:16:53Z",
       "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.typeName(_:)::operand-removal::8a942c27845363bd",
       "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:573:48 type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) -> false",
       "reason" : "Equivalent for code that compiles: typeName is given extended types, inheritance clauses, constraints and the value of a type alias, and Swift does not allow an implicitly unwrapped optional in any of these places."
+    },
+    {
+      "acceptedAt" : "2026-12-25T21:25:30Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.visit(_:)::boolean-literal::313096fb6d79a64a",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:802:88 true -> false",
+      "reason" : "Equivalent: the CompositionTypeSyntax visit records each member's both names together, so the last part X of a qualified member always has unknown among its self constraints. The mutant lists X where the original lists unknown. hasSuperclassOfOtherModule goes from X to unknown and returns true, as it does for unknown. mayInheritMethods adds the alias below a type only when X itself is below it, and then the answer is already true through X's constraint."
+    },
+    {
+      "acceptedAt" : "2026-12-25T21:25:30Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.visit(_:)::boolean-literal::6bdf696a1f471bf1",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:823:90 false -> true",
+      "reason" : "Equivalent: localClause only chooses between the parameters of the generic parameter clause and the empty set. A protocol passes nil for the clause, so both are empty."
+    },
+    {
+      "acceptedAt" : "2026-12-25T21:25:30Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.visit(_:)::boolean-literal::95247ef2f33da343",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:883:118 false -> true",
+      "reason" : "Equivalent: localClause only chooses between the parameters of the generic parameter clause and the empty set. An extension passes nil for the clause, so both are empty."
+    },
+    {
+      "acceptedAt" : "2026-12-25T21:25:30Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.visit(_:)::loop-control::36e83185b1e4ca78",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:936:113 continue -> break",
+      "reason" : "Equivalent: a binding with an accessor block (a getter, or willSet / didSet) compiles only as the single binding of its declaration ('var' declarations with multiple variables cannot have explicit getters/setters). So it is the last binding, and break ends the loop as continue does."
+    },
+    {
+      "acceptedAt" : "2026-12-25T21:25:30Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.visit(_:)::operand-removal::2fa651d31c1d2d73",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:793:26 node.parent?.is(CodeBlockItemSyntax.self) == true -> true",
+      "reason" : "Equivalent: the only child of a SourceFileSyntax that is a node is its CodeBlockItemList, whose elements are CodeBlockItemSyntax. So when the parent's parent's parent is the source file, the parent is a code block item, and the first operand is always true where the second is."
+    },
+    {
+      "acceptedAt" : "2026-12-25T21:25:30Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.visit(_:)::operand-removal::d5e8b228cfe8db39",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:801:76 node.initializer.value.is(AttributedTypeSyntax.self) -> false",
+      "reason" : "Equivalent: in a top-level type alias that compiles, only a function type can have attributes (@unchecked, @preconcurrency, @retroactive, @unsafe and @nonisolated apply only in inheritance clauses; @Sendable only to function types). Its member names are [unknown]. Without this operand the alias is recorded with an empty aliased type, and hasSuperclassOfOtherModule returns true for both. mayInheritMethods looks for an alias whose members contain a name it walks. The unknown name is walked only as an owner, and that owner's answer is already true."
+    },
+    {
+      "acceptedAt" : "2026-12-25T21:25:30Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.visit(_:)::side-effect-removal::49284e62b2d85944",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:733:9 recordTogether(group) -> ",
+      "reason" : "Equivalent: an associated type compiles only inside a protocol, so the owner around it is never nil and the loop below records every name of the group under scopedConstraints for the same key. InheritanceIndex links each name of a scoped group to all the others in constraints, the same pairs that recordTogether adds through selfConstraints, which nothing else reads."
+    },
+    {
+      "acceptedAt" : "2026-12-25T21:25:30Z",
+      "key" : "Sources/MutatorCore/ArgumentRemovalOperators.swift::ParameterListFinder.visit(_:)::ternary-swap::d82b9b9eb5269e01",
+      "location" : "Sources/MutatorCore/ArgumentRemovalOperators.swift:797:72 inTests -> !(inTests)",
+      "reason" : "Equivalent: typeKinds is read only for the kinds class, protocol, other, their test forms, extended, qualified alias, a suffix of protocol, and a prefix of nested or test nested. nested alias and test nested alias both count as nested and match none of the others, so swapping them changes no answer."
     },
     {
       "acceptedAt" : "2026-12-24T08:41:02Z",
