@@ -208,18 +208,30 @@ import Testing
         }
     }
 
-    /// Stands for `xcmutate list --format json --destination …`: the keys of FAKE_LINUX or FAKE_MACOS (comma-separated),
-    /// and its arguments appended to FAKE_CALLS.
+    /// Stands for `xcmutate list --format json --destination …`: the listing of FAKE_LISTS (JSON) for the destination,
+    /// or exit 1 when it has none; its arguments are appended to FAKE_CALLS.
     static let fakeList = #"""
     #!/usr/bin/python3
     import json, os, sys
     args = sys.argv[1:]
     with open(os.environ["FAKE_CALLS"], "a") as f:
         f.write(json.dumps(args) + "\n")
-    platform = args[args.index("--destination") + 1]
-    keys = os.environ["FAKE_LINUX" if platform == "platform=Linux" else "FAKE_MACOS"].split(",")
-    print(json.dumps({"files": [{"file": "Sources/A.swift", "mutants": [{"key": k} for k in keys if k]}]}))
+    listing = json.loads(os.environ["FAKE_LISTS"]).get(args[args.index("--destination") + 1])
+    if listing is None:
+        sys.exit(1)
+    print(json.dumps({"files": [listing]}))
     """#
+
+    /// A listing of Sources/A.swift: mutants (key, line) and candidates in branches of `#if` left out (line).
+    static func listing(_ mutants: [(String, Int)], inactive: [Int]) -> [String: Any] {
+        func place(_ line: Int) -> [String: Any] {
+            ["file": "Sources/A.swift", "start": ["line": line, "column": 5], "operator": "boundary", "replacement": ">="]
+        }
+        return ["file": "Sources/A.swift",
+                "mutants": mutants.map { place($0.1).merging(["key": $0.0]) { $1 } },
+                "ignored": inactive.map { place($0).merging(["reason": "inactive-if-config"]) { $1 } }
+                    + [place(9).merging(["reason": "arid-call"]) { $1 }]]
+    }
 
     /// The keys that `#if` evaluated for Linux makes and for macOS does not, listed with the plan's tool and selection;
     /// a selection with another option of `run` is not listed, and a checkout at another commit is refused.
@@ -231,7 +243,14 @@ import Testing
             let tool = queue.appendingPathComponent("xcmutate")
             try writeExecutable(Self.fakeList, to: tool)
             let calls = directory.appendingPathComponent("calls.jsonl")
-            let environment = ["FAKE_CALLS": calls.path, "FAKE_LINUX": "K1,K2,L1,L2", "FAKE_MACOS": "K1,K2,M1"]
+            // K1 in code that both compile, M1 and M2 in macOS's branches, L1 and L2 in Linux's; the branches of M2 and
+            // L2 hold the same text, so that both have the key X
+            let lists: [String: Any] = [
+                "platform=Linux": Self.listing([("K1", 1), ("L1", 3), ("X", 4)], inactive: [2, 5]),
+                "platform=macOS": Self.listing([("K1", 1), ("M1", 2), ("X", 5)], inactive: [3, 4]),
+            ]
+            var environment = ["FAKE_CALLS": calls.path,
+                               "FAKE_LISTS": String(decoding: try JSONSerialization.data(withJSONObject: lists), as: UTF8.self)]
             func plan(_ arguments: [String], head: String) throws {
                 try JSONSerialization.data(withJSONObject: ["arguments": arguments, "tool": tool.path, "head": head,
                                                             "builtFrom": head]).write(to: queue.appendingPathComponent("plan.json"))
@@ -246,21 +265,28 @@ import Testing
             }
             try plan(["--runner", "swiftpm", "--since", "abc"], head: head)
             let listed = try list()
-            #expect(listed.status == 0 && listed.output.contains("2 mutants; only macOS: 1"), "\(listed.output)")
-            #expect(listed.json?["keys"] as? [String] == ["L1", "L2"])
+            #expect(listed.status == 0 && listed.output.contains("2 mutants; only macOS: 2"), "\(listed.output)")
+            #expect(listed.json?["keys"] as? [String] == ["L1", "X"])
+            #expect(listed.json?["sameKeyAsMacOS"] as? [String] == ["X"])
             #expect(listed.json?["head"] as? String == head && listed.json?["builtFrom"] as? String == head)
             let made = ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
             #expect(made == [#"["list", "--format", "json", "--destination", "platform=Linux", "--since", "abc", "--"]"#,
                              #"["list", "--format", "json", "--destination", "platform=macOS", "--since", "abc", "--"]"#])
             try? FileManager.default.removeItem(at: calls)
             try plan(["--runner=swiftpm", "Sources/A.swift"], head: head)
-            #expect(try list().json?["keys"] as? [String] == ["L1", "L2"])
+            #expect(try list().json?["keys"] as? [String] == ["L1", "X"])
             #expect(((try? String(contentsOf: calls, encoding: .utf8)) ?? "").contains(#""--", "Sources/A.swift"]"#))
             // Another option of run could make other mutants than the list: not listed, and the parts go on
             try plan(["--runner", "swiftpm", "--since", "abc", "--operators", "boundary"], head: head)
             let other = try list()
             #expect(other.status == 0 && other.output.contains("not listed, the selection holds --operators"), "\(other.output)")
             #expect(other.json?["keys"] as? [String] == [] && other.json?["notListed"] is String)
+            // A listing that fails is not listed either
+            environment["FAKE_LISTS"] = #"{"platform=Linux": {"file": "Sources/A.swift", "mutants": []}}"#
+            try plan(["--runner", "swiftpm", "--since", "abc"], head: head)
+            let failed = try list()
+            #expect(failed.status == 0 && failed.output.contains("not listed, xcmutate list for macOS ended with exit 1"),
+                    "\(failed.output)")
             try plan(["--runner", "swiftpm", "--since", "abc"], head: String(repeating: "0", count: 40))
             let elsewhere = try list()
             #expect(elsewhere.status == 2 && elsewhere.output.contains("not at the plan's commit"), "\(elsewhere.output)")
@@ -310,13 +336,14 @@ import Testing
             let (repository, head) = try Self.repository(directory)
             let plan = directory.appendingPathComponent("linux-only-plan.json")
             func write(_ keys: [String], notListed: String? = nil) throws {
-                var body: [String: Any] = ["keys": keys, "head": head, "tool": "/t/xcmutate", "onlyMacOS": 4]
+                var body: [String: Any] = ["keys": keys, "head": head, "tool": "/t/xcmutate", "onlyMacOS": 4,
+                                           "sameKeyAsMacOS": keys.contains("L2") ? ["L2"] : []]
                 if let notListed { body["notListed"] = notListed }
                 try JSONSerialization.data(withJSONObject: body).write(to: plan)
             }
-            let arguments = ["--runner", "swiftpm", "--destination", "platform=Linux", "--only", "L1"]
-            let linux: [String: Any] = ["generator": ["platform Linux"]]
             let verdicts = [("L1", "Killed"), ("L2", "Survived"), ("L3", "NotReached"), ("L4", "Crash")]
+            let arguments = ["--runner", "swiftpm", "--destination", "platform=Linux"] + verdicts.flatMap { ["--only", $0.0] }
+            let linux: [String: Any] = ["generator": ["platform Linux"]]
             try write(verdicts.map(\.0))
             let out = try Self.result(directory, "linux-only", arguments: arguments, head: head, verdicts: verdicts, report: linux)
             let json = directory.appendingPathComponent("linux-only.json")
@@ -326,6 +353,7 @@ import Testing
             #expect(decided.output.contains("- 1 Killed, decided on Linux\n- 1 Survived, decided on Linux\n  - Sources/A.swift:1  L2\n- 1 NotReached"),
                     "\(decided.output)")
             #expect(decided.output.contains("- not decided: Crash at Sources/A.swift:1"), "\(decided.output)")
+            #expect(decided.output.contains("- 1 of them have the key of a mutant in macOS's branch"), "\(decided.output)")
             let written = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: json)) as? [String: Any])
             #expect((written["decided"] as? [String: Any])?.keys.sorted() == ["Killed", "NotReached", "Survived"])
             #expect((written["notDecided"] as? [Any])?.count == 1)
@@ -337,6 +365,9 @@ import Testing
                 ("fewer", [:], linux, Array(verdicts.dropLast()), "1 missing, 0 not listed; first: L4"),
                 ("more", [:], linux, verdicts + [("L5", "Killed")], "0 missing, 1 not listed; first: L5"),
                 ("failed", ["exitStatus": 1], linux, verdicts, "ended with exit 1"),
+                // Fewer tests than every test that the run keeps: Survived and NotReached would not stand
+                ("narrower", ["arguments": arguments + ["--only-testing", "MutatorCoreTests/Foo"]], linux, verdicts,
+                 "other arguments than run-linux-only gives"),
             ]
             for (name, record, report, verdicts, expected) in cases {
                 let out = try Self.result(directory, name, arguments: arguments, head: head, verdicts: verdicts,

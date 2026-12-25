@@ -380,26 +380,37 @@ def selection_words(arguments):
     return files, since
 
 
-def listed_keys(tool, platform, files, since):
-    """The keys of `xcmutate list --destination 'platform=<platform>'` for the selection."""
+def position(entry):
+    """Where a mutant or an ignored candidate is, and what it writes: keys cannot tell the branches of an `#if` apart
+    when they hold the same text (the second one's key gets `#2` only among the mutants that are made)."""
+    start = entry.get("start") or {}
+    return (entry.get("file"), start.get("line"), start.get("column"), entry.get("operator"), entry.get("replacement"))
+
+
+def listed(tool, platform, files, since):
+    """(the mutants, the positions of the candidates in branches of `#if` that the platform does not compile) of
+    `xcmutate list --destination 'platform=<platform>'` for the selection."""
     command = [tool, "list", "--format", "json", "--destination", f"platform={platform}"]
     command += (["--since", since] if since else []) + ["--"] + files
     done = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
     if done.returncode != 0:
         raise Refused(f"xcmutate list for {platform} ended with exit {done.returncode}: {done.stderr.strip()[-500:]}")
     try:
-        listed = json.loads(done.stdout)
+        result = json.loads(done.stdout)
     except ValueError:
         raise Refused(f"xcmutate list for {platform} printed no JSON")
-    keys = []
-    for entry in listed.get("files") or []:
+    mutants, inactive = [], set()
+    for entry in result.get("files") or []:
         if entry.get("skippedReason"):
             # A file that could not be read for one platform cannot be compared
             raise Refused(f"xcmutate list skipped {entry.get('file')} ({entry.get('skippedReason')})")
-        keys += [mutant["key"] for mutant in entry.get("mutants") or []]
+        mutants += entry.get("mutants") or []
+        inactive |= {position(ignored) for ignored in entry.get("ignored") or []
+                     if ignored.get("reason") == "inactive-if-config"}
+    keys = [mutant.get("key") for mutant in mutants]
     if len(set(keys)) != len(keys):
         raise Refused(f"xcmutate list for {platform} gave a key twice")
-    return set(keys)
+    return mutants, inactive
 
 
 def linux_only_keys(queue):
@@ -410,16 +421,21 @@ def linux_only_keys(queue):
     if head != plan.get("head"):
         raise Refused(f"the checkout is at {head}, not at the plan's commit {plan.get('head')}")
     result = dict(version=VERSION, head=plan["head"], tool=plan["tool"], builtFrom=plan.get("builtFrom"),
-                  arguments=plan["arguments"], keys=[], onlyMacOS=None, both=None, notListed=None)
+                  arguments=plan["arguments"], keys=[], sameKeyAsMacOS=[], onlyMacOS=None, notListed=None)
     try:
         files, since = selection_words(plan["arguments"])
+        linux, linux_inactive = listed(plan["tool"], "Linux", files, since)
+        mac, mac_inactive = listed(plan["tool"], "macOS", files, since)
     except Refused as refusal:
         # The run of the parts goes on; the summary says why this code was not run
         result["notListed"] = str(refusal)
         return result
-    linux = listed_keys(plan["tool"], "Linux", files, since)
-    mac = listed_keys(plan["tool"], "macOS", files, since)
-    result.update(keys=sorted(linux - mac), onlyMacOS=len(mac - linux), both=len(linux & mac))
+    # Linux's mutants where macOS leaves a branch out. Under `#if` evaluated for Linux, each key names one of them
+    only_linux = [mutant for mutant in linux if position(mutant) in mac_inactive]
+    mac_keys = {mutant["key"] for mutant in mac}
+    result.update(keys=sorted(mutant["key"] for mutant in only_linux),
+                  sameKeyAsMacOS=sorted(mutant["key"] for mutant in only_linux if mutant["key"] in mac_keys),
+                  onlyMacOS=sum(1 for mutant in mac if position(mutant) in linux_inactive))
     return result
 
 
@@ -428,6 +444,14 @@ def read_linux_only_plan(path):
     if not isinstance(plan, dict) or not isinstance(plan.get("keys"), list) or not plan.get("head"):
         raise Refused(f"no readable list of the keys of code that only Linux compiles in {path}")
     return plan
+
+
+def linux_only_arguments(keys):
+    """The arguments of self-mutation.sh for the keys of code that only Linux compiles."""
+    arguments = ["--runner", "swiftpm", "--destination", "platform=Linux"]
+    for key in keys:
+        arguments += ["--only", key]
+    return arguments
 
 
 def run_linux_only(plan_path, directory):
@@ -440,16 +464,15 @@ def run_linux_only(plan_path, directory):
     environment.pop("SELF_MUTATION_BUILT_FROM", None)
     if plan.get("builtFrom"):
         environment["SELF_MUTATION_BUILT_FROM"] = plan["builtFrom"]
-    arguments = ["--runner", "swiftpm", "--destination", "platform=Linux"]
-    for key in plan["keys"]:
-        arguments += ["--only", key]
-    return subprocess.run([os.path.join(HERE, "self-mutation.sh")] + arguments, cwd=REPO, env=environment).returncode
+    return subprocess.run([os.path.join(HERE, "self-mutation.sh")] + linux_only_arguments(plan["keys"]), cwd=REPO,
+                          env=environment).returncode
 
 
 def classify_linux_only(plan_path, directory):
     plan = read_linux_only_plan(plan_path)
     result = dict(version=VERSION, head=plan["head"], planned=len(plan["keys"]), onlyMacOS=plan.get("onlyMacOS"),
-                  notListed=plan.get("notListed"), decided={}, notDecided=[])
+                  notListed=plan.get("notListed"), sameKeyAsMacOS=plan.get("sameKeyAsMacOS") or [], decided={},
+                  notDecided=[])
     if not plan["keys"]:
         return result
     record, report = whole_run(directory, "swiftpm")
@@ -457,6 +480,10 @@ def classify_linux_only(plan_path, directory):
         raise Refused(f"the run in {directory} made its mutants for the platform {platform_of(report)}, not for Linux")
     if record.get("head") != plan["head"]:
         raise Refused(f"the run in {directory} was made at {record.get('head')}, and the keys at {plan['head']}")
+    # Survived and NotReached rest on every test that the run keeps: no other option than those of run-linux-only
+    if record.get("arguments") != linux_only_arguments(plan["keys"]):
+        raise Refused(f"the run in {directory} was given other arguments than run-linux-only gives:"
+                      f" {' '.join(map(str, record.get('arguments') or []))[:300]}")
     results = verdicts(report)
     if set(results) != set(plan["keys"]):
         missing, other = sorted(set(plan["keys"]) - set(results)), sorted(set(results) - set(plan["keys"]))
@@ -489,6 +516,9 @@ def print_linux_only(result):
                 print(f"  - {entry['file']}:{entry['line']}  {entry['key']}")
     for entry in result["notDecided"]:
         print(f"- not decided: {entry['linux']} at {entry['file']}:{entry['line']} ({entry['reason']})  {entry['key']}")
+    if result["sameKeyAsMacOS"]:
+        print(f"- {len(result['sameKeyAsMacOS'])} of them have the key of a mutant in macOS's branch (the branches hold the"
+              " same text): the verdict here is that of Linux's branch")
 
 
 # --- times -----------------------------------------------------------------------------------------------------------
