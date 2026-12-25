@@ -62,7 +62,8 @@ import Testing
         @discardableResult
         func git(_ arguments: [String]) throws -> String {
             let result = try #require(runProcess("/usr/bin/git", ["-C", root.path, "-c", "user.name=test",
-                                                                   "-c", "user.email=test@example.invalid"] + arguments))
+                                                                   "-c", "user.email=test@example.invalid",
+                                                                   "-c", "commit.gpgsign=false", "-c", "tag.gpgSign=false"] + arguments))
             try #require(result.status == 0, "git \(arguments): \(result.output)")
             return result.output
         }
@@ -319,6 +320,23 @@ import Testing
         #expect(try sample.read("CHANGELOG.md") == edited.replacingOccurrences(of: "- Fix of 400.\n", with: "- Fix of 400.\n- Fix of 402.\n"))
         #expect(!sample.exists("changelog.d/402.md") && !sample.exists("changelog.d/403.md"))
         #expect(try sample.run(["--version", "0.23.0", "--date", "2026-12-30", "--check"]).status == 0)
+    }
+
+    /// Nothing to collect (every entry collected, no Unreleased section, as on main right after a release): the
+    /// fields are still prepared, and --check fails until the version has its section.
+    @Test func nothingToCollectStillPreparesTheFields() throws {
+        let sample = try Sample()
+        defer { sample.remove() }
+        try FileManager.default.removeItem(at: sample.root.appendingPathComponent("changelog.d/400.md"))
+        try FileManager.default.removeItem(at: sample.root.appendingPathComponent("changelog.d/401.md"))
+        try sample.commit("no entries")
+        let preview = try sample.run(Self.next)
+        #expect(preview.status == 0 && preview.output.contains("nothing to collect"), "\(preview.output)")
+        #expect(try sample.state().isEmpty)
+        #expect(try sample.run(Self.next + ["--write"]).status == 0)
+        #expect(try sample.read("README.md").contains("(0.23.0;"))
+        let check = try sample.run(["--version", "0.23.0", "--check"])
+        #expect(check.status == 1 && check.output.contains("no ## [0.23.0] section"), "\(check.output)")
     }
 
     /// The draft names the checks of step 2 of the release procedure, and the procedure names the script.

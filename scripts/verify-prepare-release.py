@@ -63,7 +63,8 @@ def replay(name, merge, version, date, editorial):
         subprocess.run(["tar", "-x", "-C", root], input=archive.stdout, check=True)
         git("init", "-q", cwd=root)
         git("add", "-A", cwd=root)
-        git("-c", "user.name=replay", "-c", "user.email=replay@example.invalid", "commit", "-qm", "before", cwd=root)
+        git("-c", "user.name=replay", "-c", "user.email=replay@example.invalid", "-c", "commit.gpgsign=false",
+            "commit", "-qm", "before", cwd=root)
 
         preview = run(root, "--version", version, "--date", date)
         if preview.returncode != 0 or state(root):

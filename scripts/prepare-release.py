@@ -215,6 +215,9 @@ def stage_changelog(root, version, date):
                       " or change its date by hand")
     if own and not names:
         return text, [], f"CHANGELOG.md has ## [{version}] - {date}; changelog.d holds no entry to add"
+    if not own and not names and not any(line.strip() == "## [Unreleased]" for line in text.splitlines()):
+        return text, [], (f"nothing to collect: changelog.d holds no entry and CHANGELOG.md no ## [Unreleased];"
+                          f" write ## [{version}] - {date} by hand (--check fails without it)")
     with tempfile.TemporaryDirectory(prefix="prepare-release-") as temp:
         changelog = os.path.join(temp, "CHANGELOG.md")
         fragments = os.path.join(temp, "changelog.d")
