@@ -69,31 +69,54 @@ public struct MutantGenerator: Sendable {
             options.projectParameterLists.merge(parameterLists.lists) { $0.union($1) }
         }
 
-        let collector = CandidateCollector(options: options, viewMode: .sourceAccurate)
-        collector.walk(foldedFile)
-        let statements = StatementCollector(options: options)
-        statements.walk(foldedFile)
-        let extra = ExtendedOperatorCollector(options: options)
-        extra.walk(foldedFile)
-        let conditionsAndOperands = ConditionAndOperandOperatorCollector(options: options)
-        conditionsAndOperands.walk(foldedFile)
+        // The walks of the collectors, in a fixed order (`CandidateWalk.planned`); a family whose operators are all off
+        // is not walked. The candidates of each walk are appended in that order: candidates at the same offset keep
+        // it through the sort below, as before.
         let bodiesAndConditions = BodyAndConditionOperatorCollector(options: options)
-        bodiesAndConditions.walk(foldedFile)
-        let returnsAndClosures = ReturnAndClosureOperatorCollector(options: options)
-        returnsAndClosures.walk(foldedFile)
-        let collectionMethods = CollectionMethodOperatorCollector(options: options)
-        collectionMethods.walk(foldedFile)
-        let bitwise = BitwiseOperatorCollector(options: options)
-        bitwise.walk(foldedFile)
-        let argumentRemovals = ArgumentRemovalOperatorCollector(options: options)
-        argumentRemovals.walk(foldedFile)
-        let decoding = DecodingOperatorCollector(options: options)
-        decoding.collect(foldedFile)
-        // One list of lists, not a chain of `+`: each `+` of a long chain is a mutant of `arithmetic`, and their nested
-        // switches made the instrumented file deeper than the parser accepts
-        let collected = [collector.candidates, statements.candidates, extra.candidates, conditionsAndOperands.candidates,
-                         bodiesAndConditions.candidates, returnsAndClosures.candidates, collectionMethods.candidates,
-                         bitwise.candidates, argumentRemovals.candidates, decoding.candidates]
+        var collected: [[Candidate]] = []
+        for walk in CandidateWalk.planned(for: options.operators) {
+            switch walk {
+            case .basic:
+                let collector = CandidateCollector(options: options, viewMode: .sourceAccurate)
+                collector.walk(foldedFile)
+                collected.append(collector.candidates)
+            case .statements:
+                let statements = StatementCollector(options: options)
+                statements.walk(foldedFile)
+                collected.append(statements.candidates)
+            case .extended:
+                let extra = ExtendedOperatorCollector(options: options)
+                extra.walk(foldedFile)
+                collected.append(extra.candidates)
+            case .conditionsAndOperands:
+                let conditionsAndOperands = ConditionAndOperandOperatorCollector(options: options)
+                conditionsAndOperands.walk(foldedFile)
+                collected.append(conditionsAndOperands.candidates)
+            case .bodiesAndConditions:
+                bodiesAndConditions.walk(foldedFile)
+                collected.append(bodiesAndConditions.candidates)
+            case .returnsAndClosures:
+                let returnsAndClosures = ReturnAndClosureOperatorCollector(options: options)
+                returnsAndClosures.walk(foldedFile)
+                collected.append(returnsAndClosures.candidates)
+            case .collectionMethods:
+                let collectionMethods = CollectionMethodOperatorCollector(options: options)
+                collectionMethods.walk(foldedFile)
+                collected.append(collectionMethods.candidates)
+            case .bitwise:
+                let bitwise = BitwiseOperatorCollector(options: options)
+                bitwise.walk(foldedFile)
+                collected.append(bitwise.candidates)
+            case .argumentRemoval:
+                let argumentRemovals = ArgumentRemovalOperatorCollector(options: options)
+                argumentRemovals.walk(foldedFile)
+                collected.append(argumentRemovals.candidates)
+            case .decoding:
+                let decoding = DecodingOperatorCollector(options: options)
+                decoding.collect(foldedFile)
+                collected.append(decoding.candidates)
+            }
+        }
         let candidates = collected.flatMap { $0 }.sorted { $0.point.start < $1.point.start }
 
         var mutants: [Mutant] = []
@@ -271,6 +294,30 @@ public struct MutantGenerator: Sendable {
         }
         out.append(contentsOf: bytes[cursor..<region.end])
         return String(decoding: out, as: UTF8.self)
+    }
+}
+
+/// One walk of the syntax tree by a collector of candidates, in the order in which `MutantGenerator` runs them.
+enum CandidateWalk: CaseIterable, Sendable {
+    case basic, statements, extended, conditionsAndOperands, bodiesAndConditions, returnsAndClosures
+    case collectionMethods, bitwise, argumentRemoval, decoding
+
+    /// The operators that the walk can make candidates of, or nil when it serves operators of many families and is
+    /// always made. A walk with a set is made only when one of its operators is on: it makes candidates of those
+    /// operators only, and nothing else of the generation reads it.
+    var operators: Set<MutationOperator>? {
+        switch self {
+        case .basic, .statements, .extended, .conditionsAndOperands, .bodiesAndConditions, .returnsAndClosures: nil
+        case .collectionMethods: [.collectionMethod]
+        case .bitwise: [.bitwise, .bitwiseAssignment]
+        case .argumentRemoval: [.argumentRemoval]
+        case .decoding: DecodingOperatorCollector.operators
+        }
+    }
+
+    /// The walks for the operators that are on (after the config file and the command line), in their order.
+    static func planned(for operators: Set<MutationOperator>) -> [CandidateWalk] {
+        allCases.filter { walk in walk.operators.map { !$0.isDisjoint(with: operators) } ?? true }
     }
 }
 
