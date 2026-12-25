@@ -59,10 +59,11 @@ RESULT_JOB = {
 }
 WORK_JOB = re.compile(r"^pilot (?:serial|unit|runner) \(swift ([0-9.]+)\) / (all|unit|runner)$")
 UNIT_LINE = re.compile(r"portable-unit-tests: listed (\d+), ran (\S+), skipped (\d+), of (\d+) tests")
-SECTION_LINE = re.compile(r"(?:^|\s)(== \S.*)$")
+# A section starts its line, after the timestamp of the log (a compiler warning can hold "a == b" too)
+SECTION_LINE = re.compile(r"^(?:\S+Z )?(== \S.*)$")
 RUNNER_PASSED = "all checks of --runner swiftpm passed"
 UNIT_STEP, RUNNER_STEP = "Run scripts/portable-unit-tests.sh", "Run scripts/verify-swiftpm-runner.sh"
-LOG_KEEP = re.compile(r"portable-unit-tests: listed |(?:^|\s)== \S|all checks of --runner swiftpm passed"
+LOG_KEEP = re.compile(r"portable-unit-tests: listed |^(?:\S+Z )?== \S|all checks of --runner swiftpm passed"
                       r"|Run scripts/(?:portable-unit-tests|verify-swiftpm-runner)\.sh")
 
 

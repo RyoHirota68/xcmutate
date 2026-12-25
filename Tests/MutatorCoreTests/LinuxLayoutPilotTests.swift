@@ -159,7 +159,8 @@ import Testing
     }
 
     /// The coverage is read only within the step that writes it: the line "== not a section" in the output of the
-    /// unit tests of run 101 is not a section of the runner check.
+    /// unit tests of run 101 is not a section of the runner check, and neither is a compiler warning that holds
+    /// "runner == .swiftpm" within the runner check (a section starts its line).
     @Test func readsTheCoverageFromTheLogs() throws {
         let runs = try #require(Self.comparison()["runs"] as? [[String: Any]])
         let serial = try #require(runs.first { $0["id"] as? Int == 101 })
