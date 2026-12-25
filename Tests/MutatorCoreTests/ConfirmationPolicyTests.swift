@@ -1,0 +1,76 @@
+@testable import MutatorRunner
+import Testing
+
+/// The decisions after a run, without a test runner (#384).
+@Suite struct ConfirmationPolicyTests {
+    typealias Decision = ConfirmationPolicy.Decision
+
+    @Test func aNarrowedPass() {
+        // (narrowed, recheck, rechecking, interrupted) → decision
+        let table: [((Bool, Bool, Bool, Bool), Decision)] = [
+            ((true, true, false, false), .recheckWholeSelection),
+            ((true, true, false, true), .leavePending),
+            ((true, true, true, false), .settle),   // this was the recheck
+            ((true, true, true, true), .settle),
+            ((true, false, false, false), .settle), // --no-recheck-survivors
+            ((true, false, false, true), .settle),
+            ((false, true, false, false), .settle), // the whole selection ran already
+            ((false, true, false, true), .settle),
+        ]
+        for ((narrowed, recheck, rechecking, interrupted), expected) in table {
+            #expect(ConfirmationPolicy.afterNarrowedPass(narrowed: narrowed, recheckSurvivors: recheck, rechecking: rechecking,
+                                                         interrupted: interrupted) == expected, "\(narrowed) \(recheck) \(rechecking) \(interrupted)")
+        }
+    }
+
+    @Test func aNarrowedDetection() {
+        for confirmation in KillConfirmation.allCases {
+            for narrowed in [false, true] {
+                for confirming in [false, true] {
+                    for interrupted in [false, true] {
+                        let expected: Decision = confirmation == .full && narrowed && !confirming
+                            ? (interrupted ? .leavePending : .confirmAgainstWholeSelection) : .settle
+                        #expect(ConfirmationPolicy.afterNarrowedDetection(narrowed: narrowed, confirmation: confirmation, confirming: confirming,
+                                                                          interrupted: interrupted) == expected)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func aRunRepeatedAfterAControl() {
+        func repeats(_ status: MutantStatus?, _ confirmation: KillConfirmation = .auto, controls: Bool = true, clean: Bool = true, outside: Bool = false) -> Bool {
+            ConfirmationPolicy.repeatsAfterControl(controlsApply: controls, status: status, confirmation: confirmation, cleanAtRun: clean, failedOnlyOutsideReach: outside)
+        }
+        // A detection right after a passing run without mutants is the result, with `auto`
+        #expect(!repeats(.killed))
+        #expect(!repeats(.killed, .all))
+        // `all`: a detection that did not follow a passing run without mutants is repeated
+        #expect(repeats(.killed, .all, clean: false))
+        #expect(!repeats(.killed, .auto, clean: false))
+        #expect(!repeats(.killed, .full, clean: false))
+        // A crash, and a recheck that failed only outside the reach, whatever the mode
+        #expect(repeats(.crash))
+        #expect(repeats(.killed, outside: true))
+        // Not where the runs without mutants do not count, and not for what was not detected
+        #expect(!repeats(.crash, controls: false))
+        #expect(!repeats(.killed, .all, controls: false, clean: false))
+        for status: MutantStatus? in [nil, .survived, .notActivated, .runnerError] {
+            #expect(!repeats(status, .all, clean: false, outside: true))
+        }
+        // Timeout is a detection: repeated like Killed
+        #expect(repeats(.timeout, .all, clean: false))
+        #expect(!repeats(.timeout))
+    }
+
+    @Test func aRunWhileWorkersRanSideBySide() {
+        #expect(ConfirmationPolicy.defersUntilSerial(provisional: true, status: .timeout, confirmsSerially: false))
+        #expect(ConfirmationPolicy.defersUntilSerial(provisional: true, status: .killed, confirmsSerially: true))
+        #expect(ConfirmationPolicy.defersUntilSerial(provisional: true, status: .crash, confirmsSerially: true))
+        #expect(!ConfirmationPolicy.defersUntilSerial(provisional: true, status: .killed, confirmsSerially: false))
+        #expect(!ConfirmationPolicy.defersUntilSerial(provisional: true, status: .survived, confirmsSerially: true))
+        for status in [MutantStatus.timeout, .killed, .crash, .survived] {
+            #expect(!ConfirmationPolicy.defersUntilSerial(provisional: false, status: status, confirmsSerially: true))
+        }
+    }
+}
