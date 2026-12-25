@@ -422,7 +422,7 @@ A stored Killed is taken over only if all of this holds:
 
 | Condition | How it is checked |
 |---|---|
-| Same tool, same toolchain, same way of building and testing | Tool version, `xcodebuild -version` (with `--runner swiftpm`, `swift --version` and, on macOS, `xcodebuild -version` when there is an Xcode), `--runner`, the project or package, scheme, destination, test plan, build and test arguments in their order, build settings, `--prepare`, `--only-testing` / `--skip-testing`, `--select-tests`. When the toolchain version cannot be read, nothing is reused and nothing is kept |
+| Same tool, same toolchain, same way of building and testing | Tool version, `xcodebuild -version` (with `--runner swiftpm`, `swift --version` and, on macOS, `xcodebuild -version` when there is an Xcode), `--runner`, the project or package, scheme, destination, test plan, build and test arguments in their order, build settings, `--prepare`, `--only-testing` / `--skip-testing`, `--select-tests` (`impact` and `reach` differ: a Killed confirmed among the suites of an impact map was not run against every test, so runs of the two modes in one work directory replace each other's results; give them separate work directories). The toolchain version is read in the directory the build runs in. When it cannot be read, nothing is reused and nothing is kept |
 | No file outside the tests changed | Every file of the repository that is not on the test side, byte for byte. One change anywhere and nothing is taken over |
 | No shared test code changed | The test-side files that declare no tests (helpers, mocks, resources) |
 | The mutant is the same | Same stable key, and the same tokens in the declaration that encloses it |

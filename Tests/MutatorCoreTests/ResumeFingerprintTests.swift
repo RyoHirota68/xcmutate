@@ -115,6 +115,15 @@ import Testing
         #expect(BuildTestIdentity.toolchain(runner: .xcodebuild, capture: { _ in "xcode-select: error: tool 'xcodebuild' requires Xcode" }) == nil)
     }
 
+    /// The version commands run where the build runs, where a toolchain manager may pick the toolchain from a file.
+    @Test func theToolchainIsReadWhereTheBuildRuns() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-cwd-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let printed = try #require(BuildTestIdentity.capture(["pwd", "-P"], cwd: directory.path))
+        #expect(printed.hasSuffix("/" + directory.lastPathComponent))
+    }
+
     /// An impact map outside the repository that changes in place: its contents are part of the fingerprint, so the
     /// run is refused before the build.
     @Test func theContentsOfAnImpactMapArePartOfTheFingerprint() throws {

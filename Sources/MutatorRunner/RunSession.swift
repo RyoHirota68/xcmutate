@@ -921,7 +921,7 @@ public final class RunSession {
         var reuseStore: ReuseStore?
         if config.reuse {
             // Without the version of the toolchain nothing is known to be built as before: nothing is reused or kept
-            let toolchain = BuildTestIdentity.toolchain(runner: config.xcode.runner)
+            let toolchain = BuildTestIdentity.toolchain(runner: config.xcode.runner, cwd: config.xcode.workingDirectory)
             reuseEnvironment = toolchain.map { Reuse.environment(config: config, toolchain: $0) } ?? ""
             let state = ReuseState.scan(root: layout.copyRoot, ignoring: config.fingerprintIgnoredPaths)
             reuseState = state

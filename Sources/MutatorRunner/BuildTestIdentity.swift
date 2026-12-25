@@ -82,7 +82,11 @@ struct BuildTestIdentity: Codable, Equatable, Sendable {
     ///
     /// Only the lines that name a version are kept (`versionLines`): the output is read with standard error, where
     /// `xcodebuild` can write lines with a time and a process id that differ in every run.
-    static func toolchain(runner: TestRunner, capture: ([String]) -> String? = Self.capture) -> String? {
+    ///
+    /// The commands run in `cwd`, the directory that the build and the tests run in: a toolchain manager can choose
+    /// the toolchain from a file there (such as `.swift-version`).
+    static func toolchain(runner: TestRunner, cwd: String? = nil, capture: (([String]) -> String?)? = nil) -> String? {
+        let capture = capture ?? { Self.capture($0, cwd: cwd) }
         func xcode() -> String? { capture(["xcodebuild", "-version"]).flatMap { versionLines($0, xcodebuild: true) } }
         switch runner {
         case .xcodebuild:
@@ -107,8 +111,8 @@ struct BuildTestIdentity: Codable, Equatable, Sendable {
     }
 
     /// The output of a command that ended with status 0 and printed something; nil otherwise.
-    static func capture(_ command: [String]) -> String? {
-        guard let result = try? Subprocess.capture(command, timeout: 120), result.status == 0 else { return nil }
+    static func capture(_ command: [String], cwd: String? = nil) -> String? {
+        guard let result = try? Subprocess.capture(command, cwd: cwd, timeout: 120), result.status == 0 else { return nil }
         let output = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
         return output.isEmpty ? nil : output
     }
