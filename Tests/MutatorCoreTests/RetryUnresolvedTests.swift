@@ -61,7 +61,7 @@ import Testing
         #expect(source.notExaminedThen == [
             "2 mutants were not run (the time limit was reached)",
             "1 mutants were left out of a sample (--max-mutants)",
-            "3 mutants got no verdict (CompileError with the declaration 1, NotActivated 1, RunnerError 1)",
+            "3 mutants got no verdict (CompileError with others 1, NotActivated 1, RunnerError 1)",
             "1 files could not be mutated",
         ])
         let shard = try RetryUnresolved.read(Self.data([], ["shard": ["index": 1, "count": 4, "candidates": 40, "candidatesDigest": "x"]]))
