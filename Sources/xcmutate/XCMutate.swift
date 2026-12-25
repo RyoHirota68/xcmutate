@@ -1029,16 +1029,34 @@ struct Run: ParsableCommand {
     /// The mode of the run. Without one of the options it is `auto`, except where shared processes cannot run at all:
     /// with `--launch-directly` (one process per mutant, started by the tool), and on Linux (they need Xcode's
     /// `xctest` agent).
-    var sharedProcessMode: SharedProcessMode {
+    var sharedProcessMode: ExecutionPolicy.ProcessSharing { executionPolicy(cwd: URL(fileURLWithPath: "/")).processSharing }
+    static var onMacOS: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+    /// The process sharing given on the command line or by the config file; nil when none was.
+    var requestedSharing: ExecutionPolicy.ProcessSharing? {
         if speed.sharedProcessOff { return .off }
         if speed.sharedProcessAuto { return .auto }
         if speed.sharedProcess { return .on }
-        if speed.launchDirectly { return .off }
-        #if !os(macOS)
-        return .off
-        #else
-        return .auto
-        #endif
+        return nil
+    }
+    /// The options of process sharing and test selection, after the config file, the profile and the command line,
+    /// as the run reads them (`ExecutionPolicy`; `validate()` has checked them).
+    func executionPolicy(cwd: URL) -> ExecutionPolicy {
+        let selection: ExecutionPolicy.TestSelection = switch selectTests {
+        case .none: .none
+        case .auto: .auto
+        case .reach: .reach
+        // `validate()` requires --impact-map with impact
+        case .impact: .impact(map: URL(fileURLWithPath: reports.impactMap ?? "", relativeTo: cwd).standardizedFileURL)
+        }
+        return ExecutionPolicy.commandLine(processSharing: requestedSharing, testSelection: selection, launchDirectly: speed.launchDirectly,
+                                           noDirectLaunch: noDirectLaunch, trustSharedSurvivors: trustSharedSurvivors,
+                                           recheckSurvivors: recheckSurvivors, onMacOS: Self.onMacOS)
     }
     /// Shared processes may be used: `--shared-process`, or `auto` (which decides later whether they are used).
     var sharedProcess: Bool { sharedProcessMode != .off }
@@ -1534,9 +1552,7 @@ struct Run: ParsableCommand {
         config.generatorOptions.targetPlatform = SimulatorCheck.platform(forDestination: destination[0])
         OperatorDeclarationSources.apply(to: &config.generatorOptions, root: rootURL,
                                          extraFiles: targetFiles.map { rootURL.appendingPathComponent($0).path })
-        config.selectTestsAutomatically = selectTests == .auto
-        config.selectTestsByReach = selectTests.narrowsByReach
-        config.impactMap = reports.impactMap.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL }
+        config.apply(executionPolicy(cwd: cwd))
         config.writeImpactMap = reports.writeImpactMap.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL }
         config.maxBisectBuilds = maxBisectBuilds
         config.packageCache = packageCache.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL }
@@ -1549,20 +1565,13 @@ struct Run: ParsableCommand {
         config.giveUpUnfinished = workChoice?.ownUnfinishedElsewhere ?? []
         config.settings = RunProfile.settings(of: profileExpansion)
         config.reproduction = reproduction(cwd: cwd, rootURL: rootURL)
-        config.sharedProcess = sharedProcessMode == .on
-        config.sharedProcessAuto = sharedProcessMode == .auto
-        config.sharedProcessByDefault = !sharedProcessGiven
-        config.trustSharedSurvivors = trustSharedSurvivors
-        config.directLaunch = !noDirectLaunch
         config.narrowGate = !speed.noNarrowGate
         config.stopAtFirstFailure = !speed.noStopAtFirstFailure
         config.killerSuitesFirst = !speed.noKillerSuitesFirst
         config.removeCrashReports = other.removeCrashReports
         config.recordInfection = other.recordInfection
-        config.launchDirectly = speed.launchDirectly
         config.reuse = reuse
         config.confirmKills = confirmKills
-        config.recheckSurvivors = selectTests.narrowsByReach && (recheckSurvivors ?? true)
         config.filesWereGiven = !files.isEmpty
         config.maxMutants = maxMutants
         config.shard = shard
@@ -1935,10 +1944,6 @@ extension KillConfirmation: ExpressibleByArgument {}
 extension TestRunner: ExpressibleByArgument {}
 
 /// `--shared-process`: always, `auto` (the default) or `off`.
-enum SharedProcessMode {
-    case on, auto, off
-}
-
 enum TestSelectionMode: String, ExpressibleByArgument {
     case auto, reach, impact, none
 

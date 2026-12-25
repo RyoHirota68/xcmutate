@@ -200,14 +200,14 @@ public struct ReuseState: Sendable, Equatable {
 
 public enum Reuse {
     /// Hash of everything about the tool and the way of building and testing that a verdict depends on.
-    static func environment(config: RunConfiguration, xcodeVersion: String) -> String {
+    static func environment(config: RunConfiguration, policy: ExecutionPolicy, xcodeVersion: String) -> String {
         let x = config.xcode
         let parts = [
             "tool=\(ToolInfo.version)", "xcode=\(xcodeVersion)",
             "container=\(x.container)", "scheme=\(x.scheme ?? "")", "destination=\(x.destination)", "testPlan=\(x.testPlan ?? "")",
             "build=\(x.extraBuildArguments)", "test=\(x.extraTestArguments)", "only=\(x.onlyTesting)", "skip=\(x.skipTesting)",
             "settings=\(x.buildSettings)", "cwd=\(x.workingDirectory ?? "")", "prepare=\(config.prepareCommand ?? "")",
-            "selectTests=\(config.selectTestsAutomatically)|\(config.selectTestsByReach)",
+            policy.reuseSelectionPart,
         ]
         return ReuseState.sha256(Data(parts.joined(separator: "\u{0}").utf8))
     }
