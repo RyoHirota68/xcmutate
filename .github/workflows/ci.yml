@@ -205,5 +205,6 @@ jobs:
             .build/swiftpm-runner/*.txt
             .build/swiftpm-runner/work-*/logs/
             .build/swiftpm-runner/work-*/results/
+            .build/swiftpm-runner/self-test/
           if-no-files-found: ignore
           retention-days: 14

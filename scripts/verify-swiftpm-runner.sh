@@ -3,7 +3,10 @@
 #
 #   scripts/verify-swiftpm-runner.sh
 #
-# 1. Fixtures/LogicKit (XCTest and Swift Testing) with both runners: the same mutants and the same verdict for each.
+# 0. The helpers of this script, on stand-ins (scripts/swiftpm-runner/self-test.sh): expect_exit, which requires an
+#    exit status and a diagnostic together, and compare-verdicts, which compares the status of each mutant key.
+# 1. Fixtures/LogicKit (XCTest and Swift Testing) with both runners: the same mutants and the same verdict for each,
+#    as reviewed in scripts/swiftpm-runner/expected/logickit.tsv.
 # 2. A copy with cases that must give each kind of result with swift test: a crash in an XCTest test and in a Swift
 #    Testing test (Crash), a loop that never ends (Timeout, and no test process left running afterwards), a mutant that
 #    does not compile (CompileError, removed by one rebuild), assertions that fail (Killed, with the assertion's
@@ -17,19 +20,26 @@
 #    macOS with --test-arg=--parallel and with --select-tests reach): RunnerError, not Survived or Killed.
 #
 # 3. LogicKit with --only-testing and with --skip-testing, of one suite and of a Swift Testing function with argument
-#    labels, with both runners: the same verdicts, and the counts of tests that the baseline ran.
+#    labels, with both runners: the verdict of each mutant as reviewed (scripts/swiftpm-runner/expected/), and the
+#    counts of tests that the baseline ran.
 # 3b. --only-testing of a Swift Testing function outside a suite with --skip-testing of its name without parentheses:
 #    swift test leaves the function out and the --only-testing value gets no warning testFilterUnmatched, since the
 #    skip overlaps it; xcodebuild runs the function.
-# 4. LogicKit with --workers 3: the verdicts of one worker, and a build directory of its own for each worker.
+# 4. LogicKit with --workers 3: the verdict of each mutant as with one worker, and a build directory of its own for
+#    each worker.
 # 5. LogicKit with --select-tests reach with both runners: the same verdicts, the same tests that reach each
 #    mutant, and the same narrowed selections.
 # 6. --shared-process: LogicKit gives the verdicts of one process per mutant, in a shared process that the tool
 #    started itself; the cases of step 2 give the same kinds of result there.
 #
 # On Linux (no xcodebuild, no Python) only the steps that need neither run, and the verdicts are compared with the
-# counts that xcodebuild gives on macOS: LogicKit, --only-testing and --skip-testing, the cases of steps 2 and 2c,
-# --workers 3, and the refusal of --shared-process and --select-tests reach, which are macOS only.
+# reviewed verdicts of scripts/swiftpm-runner/expected/, which the runs with xcodebuild on macOS also match: step 0,
+# LogicKit, the swift test half of steps 3 and 3b, the cases of steps 2 and 2c, --workers 3, and the refusal of
+# --shared-process and --select-tests reach, which are macOS only (exit status 64, each with its own diagnostic).
+# The comparisons use compare-verdicts, which the script builds with swiftc.
+#
+# A change to Fixtures/LogicKit or to the mutant keys changes the expected verdicts: after reviewing the new ones,
+# write them with <.build/swiftpm-runner/compare-verdicts> pairs <JSON report of xcodebuild on macOS>.
 #
 # Reports and logs go to .build/swiftpm-runner/; the cases of step 2 also keep the result files of every run of swift
 # test (work-kinds/results/). On Linux, when those cases do not give the expected results, the end of the log of each
@@ -47,6 +57,26 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 failures=0
 check() { if "$@"; then echo "  ok: $CHECK"; else echo "  FAILED: $CHECK"; failures=$((failures + 1)); fi; }
+HELPERS="$REPO/scripts/swiftpm-runner"
+EXPECTED="$HELPERS/expected"
+# shellcheck source=swiftpm-runner/expect-exit.sh
+source "$HELPERS/expect-exit.sh"
+COMPARE="$OUT/compare-verdicts"
+swiftc -O "$HELPERS/compare-verdicts.swift" -o "$COMPARE" >"$OUT/compare-verdicts.log" 2>&1 ||
+  { cat "$OUT/compare-verdicts.log"; echo "swiftc failed to build compare-verdicts"; exit 1; }
+same() { "$COMPARE" same "$@"; }                          # same <report> <report>
+expect() { "$COMPARE" expect "$EXPECTED/$1.tsv" "$2"; }   # expect <name of the reviewed file> <report>
+in_dir() { cd "$1" && shift && "$@"; }                    # in_dir <directory> <command...>, for expect_exit
+# baseline_ran <log> <count>: the run without mutants passed with that many tests
+baseline_ran() {
+  grep -q "baseline passed: $2 tests" "$1" && return 0
+  echo "    the run without mutants did not pass with $2 tests: $(grep -m1 -o 'baseline [a-z]*: [0-9]* tests' "$1" || echo "no count") ($1)"
+  return 1
+}
+
+echo "== 0. The helpers of this script"
+CHECK="expect_exit and compare-verdicts accept and refuse what they should (scripts/swiftpm-runner/self-test.sh)"
+check "$HELPERS/self-test.sh" "$COMPARE" "$OUT/self-test"
 # The processes whose command line holds a path, other than this script's own commands
 running() { ps -eo args | grep -F -- "$1" | grep -v -e "grep -F" -e "bash -c" -e "verify-swiftpm-runner" | wc -l | tr -d ' '; }
 
@@ -61,25 +91,77 @@ copy() {   # copy <name>: a git repository with Fixtures/LogicKit
 
 summary_line() { grep -m1 -E '^  (Killed|Crash|Timeout|Survived)' "$1"; }
 
+# The swift test half of step 3: LogicKit with one filter, compared with the reviewed verdicts of
+# expected/logickit-<name>.tsv and the number of tests that the baseline ran
+#   swiftpm_filter <name> <option> <value> <tests>
+swiftpm_filter() {
+  local name="$1" flag="$2" value="$3" tests="$4"
+  (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
+    "$flag" "$value" --report "text:$OUT/swiftpm-$name.txt" --report "json:$OUT/swiftpm-$name.json" >"$OUT/swiftpm-$name.log" 2>&1)
+  CHECK="$flag $value with swift test: the baseline ran $tests tests, and each mutant has its reviewed verdict (logickit-$name.tsv)"
+  check eval 'baseline_ran "$OUT/swiftpm-$name.log" "$tests" && expect "logickit-$name" "$OUT/swiftpm-$name.json"'
+}
+# The labeled Swift Testing function of step 3 (#289): its identifier in SwiftPM goes on with its source location
+LABELED="LogicKitTests/DiscountTests/discountSteps(subtotal:expected:)"
+# The filters of step 3, as <name>:<option>:<tests in the baseline>:<value>
+FILTERS=(only:--only-testing:3:LogicKitTests/SubtotalTests skip:--skip-testing:3:LogicKitTests/SubtotalTests
+  "only-labeled:--only-testing:1:$LABELED" "skip-labeled:--skip-testing:5:$LABELED")
+
+# Step 3b: a copy of LogicKit with a Swift Testing function outside a suite, and the filters that overlap on it
+FREE_ARGS=(--only-testing LogicKitTests/SubtotalTests --only-testing 'LogicKitTests/freeCheck()' --skip-testing LogicKitTests/freeCheck)
+copy_free() {
+  copy free
+  cat >"$OUT/free/Tests/LogicKitTests/FreeTests.swift" <<'SWIFT'
+import Testing
+
+@Test func freeCheck() {
+    #expect(1 + 1 == 2)
+}
+SWIFT
+  git -C "$OUT/free" add -A
+  git -C "$OUT/free" -c user.name=check -c user.email=check@example.invalid commit -q -m "free function"
+}
+# The swift test half of step 3b: the skip leaves freeCheck() out (3 tests), the --only-testing value that lost its
+# test to the skip gets no warning testFilterUnmatched, and the verdicts are those of --only-testing SubtotalTests
+swiftpm_free() {
+  (cd "$OUT/free" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-free-swiftpm" \
+    "${FREE_ARGS[@]}" --reporter json --json-output "$OUT/free-swiftpm.json" >"$OUT/free-swiftpm.log" 2>&1)
+  CHECK="swift test leaves freeCheck() out (the baseline ran 3 tests), with no testFilterUnmatched, and the verdicts of logickit-only.tsv"
+  check eval 'baseline_ran "$OUT/free-swiftpm.log" 3 && unmatched="$("$COMPARE" warnings "$OUT/free-swiftpm.json" testFilterUnmatched)" &&
+    { [ "$unmatched" = 0 ] || { echo "    $unmatched warning(s) testFilterUnmatched"; false; }; } && expect logickit-only "$OUT/free-swiftpm.json"'
+}
+
 if [[ "$(uname)" == Linux ]]; then
   echo "== Linux: LogicKit"
   copy same
-  (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" --report "text:$OUT/swiftpm.txt" >"$OUT/swiftpm.log" 2>&1)
+  (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
+    --report "text:$OUT/swiftpm.txt" --report "json:$OUT/swiftpm.json" >"$OUT/swiftpm.log" 2>&1)
   CHECK="the counts of xcodebuild on macOS: Killed 18, Survived 5"
-  check bash -c "summary_line() { grep -m1 -E '^  (Killed|Crash|Timeout|Survived)' \"\$1\"; }; [ \"\$(summary_line '$OUT/swiftpm.txt')\" = '  Killed 18, Survived 5, Ignored 1' ]"
-  (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --workers 3 --work-dir "$OUT/work-workers" --report "text:$OUT/workers.txt" >"$OUT/workers.log" 2>&1)
+  check grep -q '^  Killed 18, Survived 5, Ignored 1$' "$OUT/swiftpm.txt"
+  CHECK="each mutant has its reviewed verdict (logickit.tsv)"
+  check expect logickit "$OUT/swiftpm.json"
+  (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --workers 3 --work-dir "$OUT/work-workers" \
+    --report "text:$OUT/workers.txt" --report "json:$OUT/workers.json" >"$OUT/workers.log" 2>&1)
   CHECK="--workers 3: the same counts, a clone of the build for each worker"
-  check bash -c "[ -d '$OUT/work-workers/DerivedData/SwiftPM-w2' ] && grep -q '^  Killed 18, Survived 5, Ignored 1' '$OUT/workers.txt'"
+  check bash -c "[ -d '$OUT/work-workers/DerivedData/SwiftPM-w1' ] && [ -d '$OUT/work-workers/DerivedData/SwiftPM-w2' ] && grep -q '^  Killed 18, Survived 5, Ignored 1\$' '$OUT/workers.txt'"
+  CHECK="--workers 3: the verdict of each mutant of one worker"
+  check same "$OUT/swiftpm.json" "$OUT/workers.json"
+  echo "== Linux: --only-testing and --skip-testing (the swift test half of step 3)"
   # The tests that a run selects are the only ones that run: the baseline counts and the verdicts of xcodebuild on macOS
-  for option in only:3:'Killed 6, Survived 3, NotReached 14, Ignored 1' skip:3:'Killed 14, Survived 8, NotReached 1, Ignored 1'; do
-    IFS=: read -r name tests line <<<"$option"
-    (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
-      --$name-testing LogicKitTests/SubtotalTests --report "text:$OUT/swiftpm-$name.txt" >"$OUT/swiftpm-$name.log" 2>&1)
-    CHECK="--$name-testing LogicKitTests/SubtotalTests: the baseline ran $tests tests, $line (as on macOS)"
-    check bash -c "grep -q 'baseline passed: $tests tests' '$OUT/swiftpm-$name.log' && grep -q '^  $line\$' '$OUT/swiftpm-$name.txt'"
+  for filter in "${FILTERS[@]}"; do
+    IFS=: read -r name flag tests value <<<"$filter"
+    swiftpm_filter "$name" "$flag" "$value" "$tests"
   done
-  CHECK="--shared-process and --select-tests reach are refused (exit code 64)"
-  check bash -c "cd '$OUT/same' && ! '$BIN' run --package . --runner swiftpm --shared-process >/dev/null 2>&1; [ \$? -eq 0 ] && '$BIN' run --package . --runner swiftpm --select-tests reach 2>&1 | grep -q 'reach (macOS only)'"
+  echo "== Linux: --only-testing Target/f() with --skip-testing Target/f (the swift test half of step 3b)"
+  copy_free
+  swiftpm_free
+  echo "== Linux: options that are macOS only"
+  CHECK="--shared-process is refused with exit status 64 and says why"
+  check expect_exit 64 "--runner swiftpm does not support --shared-process (macOS only) yet." "$OUT/refused-shared-process.log" \
+    in_dir "$OUT/same" "$BIN" run --package . --runner swiftpm --shared-process
+  CHECK="--select-tests reach is refused with exit status 64 and says why"
+  check expect_exit 64 "--runner swiftpm does not support --select-tests reach (macOS only) yet." "$OUT/refused-reach.log" \
+    in_dir "$OUT/same" "$BIN" run --package . --runner swiftpm --select-tests reach
   LINUX=1
 fi
 
@@ -90,12 +172,10 @@ copy same
   --reporter json --json-output "$OUT/xcodebuild.json" >"$OUT/xcodebuild.log" 2>&1)
 (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
   --reporter json --json-output "$OUT/swiftpm.json" >"$OUT/swiftpm.log" 2>&1)
-CHECK="the same mutants and the same verdicts (and at least one Killed and one Survived)"
-check /usr/bin/python3 - "$OUT/xcodebuild.json" "$OUT/swiftpm.json" <<'PY'
-import json, sys
-a, b = ({r["mutant"]["key"]: r["status"] for r in json.load(open(p))["results"]} for p in sys.argv[1:3])
-sys.exit(0 if a == b and "Killed" in a.values() and "Survived" in a.values() else 1)
-PY
+CHECK="xcodebuild: each mutant has its reviewed verdict (logickit.tsv, with Killed and Survived)"
+check expect logickit "$OUT/xcodebuild.json"
+CHECK="swift test: the same mutants and the same verdicts"
+check same "$OUT/xcodebuild.json" "$OUT/swiftpm.json"
 
 fi
 
@@ -365,57 +445,33 @@ check bash -c "grep -q 'the run without mutants in one process did not pass (Iso
 fi
 
 echo "== 3. --only-testing and --skip-testing"
-# The last two name a Swift Testing function with argument labels, whose identifier in SwiftPM goes on with its
-# source location (#289)
-for filter in only:LogicKitTests/SubtotalTests skip:LogicKitTests/SubtotalTests \
-  "only-labeled:LogicKitTests/DiscountTests/discountSteps(subtotal:expected:)" \
-  "skip-labeled:LogicKitTests/DiscountTests/discountSteps(subtotal:expected:)"; do
-  option="${filter%%:*}"; value="${filter#*:}"; flag="--${option%-labeled}-testing"
+for filter in "${FILTERS[@]}"; do
+  IFS=: read -r name flag tests value <<<"$filter"
   (cd "$OUT/same" && "$BIN" run --shared-process off --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-xcodebuild" \
-    "$flag" "$value" --reporter json --json-output "$OUT/xcodebuild-$option.json" >"$OUT/xcodebuild-$option.log" 2>&1)
-  (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-swiftpm" \
-    "$flag" "$value" --reporter json --json-output "$OUT/swiftpm-$option.json" >"$OUT/swiftpm-$option.log" 2>&1)
-  CHECK="$flag $value: the same verdicts with both runners, and the baseline ran the same number of tests"
-  check /usr/bin/python3 - "$OUT/xcodebuild-$option.json" "$OUT/swiftpm-$option.json" "$OUT/xcodebuild-$option.log" "$OUT/swiftpm-$option.log" <<'PY'
-import json, re, sys
-a, b = ({r["mutant"]["key"]: r["status"] for r in json.load(open(p))["results"]} for p in sys.argv[1:3])
-counts = [re.search(r"baseline passed: (\d+) tests", open(p).read()) for p in sys.argv[3:5]]
-sys.exit(0 if a == b and a and all(counts) and counts[0].group(1) == counts[1].group(1) else 1)
-PY
+    "$flag" "$value" --reporter json --json-output "$OUT/xcodebuild-$name.json" >"$OUT/xcodebuild-$name.log" 2>&1)
+  CHECK="$flag $value with xcodebuild: the baseline ran $tests tests, and each mutant has its reviewed verdict (logickit-$name.tsv)"
+  check eval 'baseline_ran "$OUT/xcodebuild-$name.log" "$tests" && expect "logickit-$name" "$OUT/xcodebuild-$name.json"'
+  swiftpm_filter "$name" "$flag" "$value" "$tests"
+  CHECK="$flag $value: the same verdicts with both runners"
+  check same "$OUT/xcodebuild-$name.json" "$OUT/swiftpm-$name.json"
 done
 
 echo "== 3b. --only-testing Target/f() with --skip-testing Target/f"
 # swift test's pattern for LogicKitTests/freeCheck matches the function freeCheck(), so the skip leaves it out; with
 # xcodebuild, -skip-testing:LogicKitTests/freeCheck does not (Xcode 27.2). Under swift test the --only-testing value
 # lost its test to the skip, and is not reported as selecting no test (#330)
-copy free
-cat >"$OUT/free/Tests/LogicKitTests/FreeTests.swift" <<'SWIFT'
-import Testing
-
-@Test func freeCheck() {
-    #expect(1 + 1 == 2)
-}
-SWIFT
-git -C "$OUT/free" add -A
-git -C "$OUT/free" -c user.name=check -c user.email=check@example.invalid commit -q -m "free function"
-free_args=(--only-testing LogicKitTests/SubtotalTests --only-testing 'LogicKitTests/freeCheck()' --skip-testing LogicKitTests/freeCheck)
+copy_free
 (cd "$OUT/free" && "$BIN" run --shared-process off --package . --scheme LogicKit --destination platform=macOS --work-dir "$OUT/work-free-xcodebuild" \
-  "${free_args[@]}" --reporter json --json-output "$OUT/free-xcodebuild.json" >"$OUT/free-xcodebuild.log" 2>&1)
-(cd "$OUT/free" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-free-swiftpm" \
-  "${free_args[@]}" --reporter json --json-output "$OUT/free-swiftpm.json" >"$OUT/free-swiftpm.log" 2>&1)
-CHECK="the baseline ran freeCheck() with xcodebuild (4 tests) and left it out with swift test (3), which gives no testFilterUnmatched"
-check /usr/bin/python3 - "$OUT/free-xcodebuild.log" "$OUT/free-swiftpm.log" "$OUT/free-swiftpm.json" <<'PY'
-import json, re, sys
-counts = [re.search(r"baseline passed: (\d+) tests", open(p).read()) for p in sys.argv[1:3]]
-warnings = [w for w in json.load(open(sys.argv[3])).get("warnings", []) if w.get("kind") == "testFilterUnmatched"]
-sys.exit(0 if all(counts) and [c.group(1) for c in counts] == ["4", "3"] and not warnings else 1)
-PY
+  "${FREE_ARGS[@]}" --reporter json --json-output "$OUT/free-xcodebuild.json" >"$OUT/free-xcodebuild.log" 2>&1)
+CHECK="xcodebuild runs freeCheck() (the baseline ran 4 tests)"
+check baseline_ran "$OUT/free-xcodebuild.log" 4
+swiftpm_free
 
 echo "== 4. --workers 3"
 (cd "$OUT/same" && "$BIN" run --shared-process off --package . --runner swiftpm --workers 3 --work-dir "$OUT/work-workers" \
   --reporter json --json-output "$OUT/workers.json" >"$OUT/workers.log" 2>&1)
 CHECK="three workers give the verdicts of one, each with a clone of the build directory"
-check bash -c "[ -d '$OUT/work-workers/DerivedData/SwiftPM-w1' ] && [ -d '$OUT/work-workers/DerivedData/SwiftPM-w2' ] && /usr/bin/python3 -c 'import json,sys; a,b=({r[\"mutant\"][\"key\"]: r[\"status\"] for r in json.load(open(p))[\"results\"]} for p in sys.argv[1:3]); sys.exit(0 if a == b else 1)' '$OUT/swiftpm.json' '$OUT/workers.json'"
+check eval '[ -d "$OUT/work-workers/DerivedData/SwiftPM-w1" ] && [ -d "$OUT/work-workers/DerivedData/SwiftPM-w2" ] && same "$OUT/swiftpm.json" "$OUT/workers.json"'
 
 echo "== 5. --select-tests reach"
 (cd "$OUT/same" && "$BIN" run --shared-process off --package . --scheme LogicKit --destination platform=macOS --select-tests reach --work-dir "$OUT/work-xcodebuild" \
@@ -445,7 +501,7 @@ PY
   --enable-operator compound-assignment --timeout-constant 15 --reporter json --json-output "$OUT/kinds-shared.json" \
   Sources/LogicKit/Edge.swift Sources/LogicKit/Exit.swift >"$OUT/kinds-shared.log" 2>&1)
 CHECK="the cases of step 2 in shared processes: the same verdicts (crashes, timeout, compile error, kills), no test process left"
-check bash -c "/usr/bin/python3 -c 'import json,sys; a,b=({r[\"mutant\"][\"key\"]: r[\"status\"] for r in json.load(open(p))[\"results\"]} for p in sys.argv[1:3]); sys.exit(0 if a == b else 1)' '$OUT/kinds.json' '$OUT/kinds-shared.json'"
+check same "$OUT/kinds.json" "$OUT/kinds-shared.json"
 left="$(running "$OUT/work-kinds-shared/DerivedData/")"
 CHECK="no test process of the shared run is left"
 check test "$left" = 0

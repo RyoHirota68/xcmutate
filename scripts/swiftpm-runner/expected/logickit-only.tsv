@@ -1,0 +1,26 @@
+# run --package . --only-testing LogicKitTests/SubtotalTests (the baseline runs 3 tests)
+# The verdict of each mutant of Fixtures/LogicKit, as xcodebuild gives it on macOS and swift test on macOS and Linux.
+# Reviewed by hand; written with: compare-verdicts pairs <JSON report of xcodebuild>. Lines: <status><TAB><key>.
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.discount(for:)::boundary::6174fbeea6650455
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.discount(for:)::boundary::a090cca00cc5bcb0
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.discount(for:)::condition-constant::973d9cd6e39fc7c8
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.discount(for:)::condition-constant::e080ab63a7ddc147
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.discount(for:)::return-value::5256e7a9f58f998f
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.discount(for:)::return-value::cc633e12ae669437
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.shipping(for:itemCount:)::boundary::d7041193c0b023cd
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.shipping(for:itemCount:)::condition-constant::e3914b6b68844417
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.shipping(for:itemCount:)::equality-flip::bc10f41ce6094fea
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.shipping(for:itemCount:)::logical-connector::c4563dca8a3ab72c
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.shipping(for:itemCount:)::operand-removal::b60fac7b5ee9e739
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.shipping(for:itemCount:)::operand-removal::e574c36e65ce754a
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.shipping(for:itemCount:)::return-value::f5c4b71097cba58e
+Survived	Sources/LogicKit/Pricing.swift::Pricing.subtotal(_:)::boundary::113bbfcd9d295e88
+Killed	Sources/LogicKit/Pricing.swift::Pricing.subtotal(_:)::condition-constant::95dda258596c7773
+Killed	Sources/LogicKit/Pricing.swift::Pricing.subtotal(_:)::loop-control::0873a8031937cadb
+Killed	Sources/LogicKit/Pricing.swift::Pricing.subtotal(_:)::return-value::15b52a2bb5a10057
+Survived	Sources/LogicKit/Pricing.swift::Pricing.tax(_:ratePercent:)::boundary::ad7c769f69bbb28f
+Killed	Sources/LogicKit/Pricing.swift::Pricing.tax(_:ratePercent:)::logical-connector::a7834668b1d82f69
+Survived	Sources/LogicKit/Pricing.swift::Pricing.tax(_:ratePercent:)::operand-removal::074a2ca1e92e9429
+Killed	Sources/LogicKit/Pricing.swift::Pricing.tax(_:ratePercent:)::operand-removal::aa700ea89f9ec68b
+Killed	Sources/LogicKit/Pricing.swift::Pricing.tax(_:ratePercent:)::return-value::c19f6e430f0fb58a
+NotReached	Sources/LogicKit/Pricing.swift::Pricing.total(_:ratePercent:)::return-value::7d44e4a96264c052
