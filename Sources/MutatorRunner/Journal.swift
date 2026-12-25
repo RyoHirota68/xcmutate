@@ -162,6 +162,8 @@ struct JournalLine: Codable {
     }
 
     var header: Header?
+    /// The tests that the run chose, written before its baseline.
+    var selection: TestSelectionRecord?
     var baseline: BaselineEvidence?
     var compileError: CompileFailure?
     /// A line of a journal of format 2 or earlier: one observation by itself. Read only to say that such a journal
@@ -187,9 +189,12 @@ final class Journal {
     /// before the checks that decide that; it names the suites it was narrowed to and their number of tests.
     /// 3: a mutant's result is one line (`SettledMutant`) with all its observations and the fields of its report:
     /// with one line per observation, a run that died between two of them left a first failure that read as Killed.
-    static let formatVersion = 3
+    /// 4: the tests that the run chose are written before the baseline (`TestSelectionRecord`), and the fingerprint
+    /// holds the runner (`BuildTestIdentity`).
+    static let formatVersion = 4
 
     private(set) var header: JournalLine.Header?
+    private(set) var selection: TestSelectionRecord?
     private(set) var baseline: BaselineEvidence?
     private(set) var compileErrors: [String: String] = [:]
     /// The results recorded, by key (a later record of a key replaces an earlier one: a mutant that `--resume` ran
@@ -221,6 +226,7 @@ final class Journal {
             guard let newline = data[offset...].firstIndex(of: UInt8(ascii: "\n")) else { break }
             guard let line = try? decoder.decode(JournalLine.self, from: data[offset..<newline]) else { break }
             if let h = line.header { header = h }
+            if let s = line.selection { selection = s }
             if let b = line.baseline { baseline = b }
             if let c = line.compileError { compileErrors[c.key] = c.detail }
             if let o = line.observation { olderObservationKeys.insert(o.key) }
@@ -241,6 +247,7 @@ final class Journal {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: url.path, contents: nil)
         header = nil
+        selection = nil
         baseline = nil
         compileErrors = [:]
         settled = [:]
@@ -250,6 +257,11 @@ final class Journal {
                                    startedAt: ISO8601DateFormatter().string(from: Date()), components: components)
         try append(JournalLine(header: h))
         header = h
+    }
+
+    func record(selection record: TestSelectionRecord) throws {
+        selection = record
+        try append(JournalLine(selection: record))
     }
 
     func record(baseline evidence: BaselineEvidence) throws {
@@ -300,6 +312,23 @@ enum RunFingerprint {
     ///   interrupted run writes its report, and that must not make `--resume` refuse to continue).
     /// - Parameter toolVersion: the version of the tool (a parameter so that a test can show that it is part of the fingerprint).
     static func compute(copyRoot: URL, parts: [String], ignoring: Set<String> = [], toolVersion: String = ToolInfo.version) -> String {
+        compute(parts: parts, repositoryState: repositoryState(copyRoot, ignoring: ignoring), toolVersion: toolVersion)
+    }
+
+    /// The fingerprint and its components from one reading of the repository (`repositoryState`): the two describe
+    /// the same state, also when a file changes while the run starts.
+    static func snapshot(copyRoot: URL, parts: [String], ignoring: Set<String> = [], toolVersion: String = ToolInfo.version)
+        -> (fingerprint: String, components: [String: String]) {
+        snapshot(parts: parts, repositoryState: repositoryState(copyRoot, ignoring: ignoring), toolVersion: toolVersion)
+    }
+
+    /// `snapshot(copyRoot:parts:ignoring:toolVersion:)` with the state already read.
+    static func snapshot(parts: [String], repositoryState state: String, toolVersion: String = ToolInfo.version)
+        -> (fingerprint: String, components: [String: String]) {
+        (compute(parts: parts, repositoryState: state, toolVersion: toolVersion), components(parts: parts, repositoryState: state, toolVersion: toolVersion))
+    }
+
+    static func compute(parts: [String], repositoryState state: String, toolVersion: String = ToolInfo.version) -> String {
         var hasher = SHA256()
         func add(_ text: String) {
             hasher.update(data: Data(text.utf8))
@@ -307,15 +336,15 @@ enum RunFingerprint {
         }
         add(toolVersion)
         for part in parts { add(part) }
-        add(repositoryState(copyRoot, ignoring: ignoring))
+        add(state)
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     /// The parts of the fingerprint by name, each as a short hash (the list of mutants and the state of the sources
     /// are long): the options one by one, `mutants`, `sources`, `tool`.
-    static func components(copyRoot: URL, parts: [String], ignoring: Set<String> = [], toolVersion: String = ToolInfo.version) -> [String: String] {
+    static func components(parts: [String], repositoryState state: String, toolVersion: String = ToolInfo.version) -> [String: String] {
         let short = componentHash
-        var result = ["tool": toolVersion, "sources": short(repositoryState(copyRoot, ignoring: ignoring))]
+        var result = ["tool": toolVersion, "sources": short(state)]
         for (index, part) in parts.enumerated() {
             let name = part.split(separator: "=", maxSplits: 1).first.map(String.init) ?? "option \(index)"
             result[result[name] == nil ? name : "\(name) \(index)"] = short(part)
@@ -339,8 +368,8 @@ enum RunFingerprint {
         let words: [String: String] = [
             "tool": "the version of the tool", "sources": "the sources (a commit, an uncommitted change or an untracked file in the tree that is copied)",
             "mutants": "the list of mutants (the files or lines selected, --only, --since, the operators, the config file)",
-            "xcode": "the project, scheme, destination, test plan or the build and test arguments", "root": "--root", "prepare": "--prepare",
-            "timeout": "--timeout-factor or --timeout-constant", "selectTests": "--select-tests", "confirmKills": "--confirm-kills",
+            "xcode": "the runner, the project or package, scheme, destination, test plan, test filters or the build and test arguments", "root": "--root", "prepare": "--prepare",
+            "timeout": "--timeout-factor or --timeout-constant", "selectTests": "--select-tests or the contents of the impact map", "confirmKills": "--confirm-kills",
             "recheckSurvivors": "--recheck-survivors", "sharedProcess": "--shared-process, --trust-shared-survivors or --no-direct-launch",
             "workers": "--workers or the destinations", "since": "--since", "files": "the files to mutate", "maxRebuilds": "--max-rebuilds", "copyRoot": "--copy-root", "reuse": "--reuse", "journal": "the form of the journal (another version of the tool)",
         ]

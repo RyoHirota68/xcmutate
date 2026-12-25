@@ -87,17 +87,17 @@ import Testing
         #expect(ExecutionPolicy(config) == both)
     }
 
-    /// The text that `--resume` and `--reuse` compare is the one written before the policy.
-    @Test func theIdentityOfARunIsUnchanged() {
+    /// The text that `--resume` and `--reuse` compare follows the modes of the policy.
+    @Test func theIdentityOfARunFollowsThePolicy() {
         func line(_ prefix: String, _ change: (inout RunConfiguration) -> Void) -> [String] {
             RunSession(config: Self.configuration(change)).fingerprintParts([]).filter { $0.hasPrefix(prefix) }
         }
-        #expect(line("selectTests=") { _ in } == ["selectTests=false|reach=false|impact="])
-        #expect(line("selectTests=") { $0.selectTestsAutomatically = true } == ["selectTests=true|reach=false|impact="])
-        #expect(line("selectTests=") { $0.selectTestsByReach = true } == ["selectTests=false|reach=true|impact="])
-        #expect(line("selectTests=") { $0.selectTestsByReach = true; $0.impactMap = Self.map } == ["selectTests=false|reach=true|impact=/nonexistent/impact.json"])
-        #expect(line("selectTests=") { $0.impactMap = Self.map } == ["selectTests=false|reach=false|impact=/nonexistent/impact.json"])
-        #expect(line("selectTests=") { $0.selectTestsAutomatically = true; $0.selectTestsByReach = true } == ["selectTests=true|reach=true|impact="])
+        #expect(line("selectTests=") { _ in } == ["selectTests=all"])
+        #expect(line("selectTests=") { $0.selectTestsAutomatically = true } == ["selectTests=auto"])
+        #expect(line("selectTests=") { $0.selectTestsByReach = true } == ["selectTests=all+reach"])
+        #expect(line("selectTests=") { $0.selectTestsByReach = true; $0.impactMap = Self.map } == ["selectTests=impact+reach|impact=/nonexistent/impact.json|map=unreadable"])
+        #expect(line("selectTests=") { $0.impactMap = Self.map } == ["selectTests=impact|impact=/nonexistent/impact.json|map=unreadable"])
+        #expect(line("selectTests=") { $0.selectTestsAutomatically = true; $0.selectTestsByReach = true } == ["selectTests=auto+reach"])
         #expect(line("recheckSurvivors=") { $0.selectTestsByReach = true; $0.recheckSurvivors = true } == ["recheckSurvivors=true"])
         #expect(line("recheckSurvivors=") { _ in }.isEmpty)
         let base = "|narrowGate=true|stopAtFirstFailure=true|killerSuitesFirst=true"
@@ -106,17 +106,17 @@ import Testing
             == ["sharedProcess=true|trust=true|directLaunch=false\(base)|launchDirectly=false"])
         #expect(line("sharedProcess=") { $0.sharedProcessAuto = true; $0.sharedProcessByDefault = true } == ["sharedProcess=auto|trust=false|directLaunch=true\(base)|launchDirectly=false"])
         #expect(line("sharedProcess=") { $0.launchDirectly = true } == ["sharedProcess=false|trust=false|directLaunch=true\(base)|launchDirectly=true"])
-        // --reuse: the hash of the same parts as before
+        // --reuse: the selection of the identity is the policy's, and each mode gives another hash
+        var hashes: Set<String> = []
         for change: (inout RunConfiguration) -> Void in [{ _ in }, { $0.selectTestsAutomatically = true }, { $0.selectTestsByReach = true },
                                                          { $0.selectTestsAutomatically = true; $0.selectTestsByReach = true }] {
             let config = Self.configuration(change)
-            let before = [
-                "tool=\(ToolInfo.version)", "xcode=1", "container=\(config.xcode.container)", "scheme=S", "destination=platform=macOS", "testPlan=",
-                "build=[]", "test=[]", "only=[]", "skip=[]", "settings=[]", "cwd=", "prepare=",
-                "selectTests=\(config.selectTestsAutomatically)|\(config.selectTestsByReach)",
-            ]
-            #expect(Reuse.environment(config: config, policy: ExecutionPolicy(config), xcodeVersion: "1") == ReuseState.sha256(Data(before.joined(separator: "\u{0}").utf8)))
+            let identity = BuildTestIdentity(config: config)
+            #expect(identity.selection.rawValue == (ExecutionPolicy(config).testSelection == .auto ? "auto" : "all"))
+            #expect(identity.reach == ExecutionPolicy(config).narrowsByReach)
+            hashes.insert(Reuse.environment(config: config, toolchain: "1"))
         }
+        #expect(hashes.count == 4)
     }
 
     @Test func contradictoryFieldsAreNamed() {

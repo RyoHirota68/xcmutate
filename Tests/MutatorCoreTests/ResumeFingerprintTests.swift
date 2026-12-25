@@ -37,6 +37,152 @@ import Testing
         #expect(base != parts { $0.copyRoot = URL(fileURLWithPath: "/nonexistent") })
     }
 
+    private func environment(_ change: (inout RunConfiguration) -> Void = { _ in }) -> String {
+        Reuse.environment(config: configuration(change), toolchain: "xcodebuild: Xcode 27.2")
+    }
+
+    /// A macOS package: the same scheme, working directory and destination for xcodebuild and for SwiftPM.
+    private func package(_ config: inout RunConfiguration) {
+        config.xcode.workingDirectory = "/nonexistent/root/Package"
+        config.xcode.scheme = "Package"
+        config.xcode.destination = "platform=macOS"
+    }
+
+    /// Changing only the runner changes what `--resume` and `--reuse` compare.
+    @Test func theRunnerIsPartOfBothIdentities() {
+        let xcodebuild = parts { package(&$0) }
+        let swiftpm = parts { package(&$0); $0.xcode.runner = .swiftpm }
+        #expect(xcodebuild != swiftpm)
+        #expect(environment { package(&$0) } != environment { package(&$0); $0.xcode.runner = .swiftpm })
+        // Only the part that describes building and testing changed, and the message says what it covers
+        let before = RunFingerprint.components(parts: xcodebuild, repositoryState: "s")
+        let after = RunFingerprint.components(parts: swiftpm, repositoryState: "s")
+        #expect(Set(before.keys).filter { before[$0] != after[$0] } == ["xcode"])
+        let words = RunFingerprint.differences(earlier: before, now: after)
+        #expect(words?.contains("the runner") == true)
+        // No argument or path of the run is in the message
+        #expect(words?.contains("/nonexistent") == false)
+    }
+
+    /// The same options give the same identities; the places the reports are written to are not part of them.
+    @Test func identitiesAreStableAndLeaveOutTheReports() {
+        let options: (inout RunConfiguration) -> Void = {
+            $0.xcode.extraBuildArguments = ["-quiet", "-jobs", "4"]
+            $0.xcode.buildSettings = ["A=1", "A=2"]
+            $0.xcode.onlyTesting = ["T/B", "T/A"]
+            $0.prepareCommand = "make"
+        }
+        #expect(parts(options) == parts(options))
+        #expect(environment(options) == environment(options))
+        let reports: (inout RunConfiguration) -> Void = { options(&$0); $0.fingerprintIgnoredPaths = ["/nonexistent/report.json"] }
+        #expect(parts(options) == parts(reports))
+        #expect(environment(options) == environment(reports))
+        // The order of the arguments decides what xcodebuild does (a later setting wins), so it is kept
+        #expect(parts(options) != parts { options(&$0); $0.xcode.buildSettings = ["A=2", "A=1"] })
+        #expect(environment(options) != environment { options(&$0); $0.xcode.extraBuildArguments = ["-jobs", "4", "-quiet"] })
+        // Each other input of building and testing is in both
+        let changes: [(inout RunConfiguration) -> Void] = [
+            { $0.xcode.container = ["-project", "/p/App.xcodeproj"] }, { $0.xcode.scheme = "Other" }, { $0.xcode.destination = "id=X" },
+            { $0.xcode.testPlan = "Plan" }, { $0.xcode.extraTestArguments = ["-parallel-testing-enabled", "NO"] },
+            { $0.xcode.skipTesting = ["T/C"] }, { $0.xcode.workingDirectory = "/p" }, { $0.prepareCommand = "make other" },
+            { $0.selectTestsAutomatically = true }, { $0.selectTestsByReach = true }, { $0.impactMap = URL(fileURLWithPath: "/nonexistent/map.json") },
+        ]
+        for change in changes {
+            #expect(parts(options) != parts { options(&$0); change(&$0) })
+            #expect(environment(options) != environment { options(&$0); change(&$0) })
+        }
+        // The toolchain is part of the reuse environment
+        #expect(Reuse.environment(config: configuration(options), toolchain: "a") != Reuse.environment(config: configuration(options), toolchain: "b"))
+    }
+
+    /// The toolchain of the runner; nothing when its command cannot be read.
+    @Test func theToolchainFollowsTheRunner() {
+        let both: ([String]) -> String? = { $0.first == "swift" ? "Swift 6.4" : "Xcode 27.2" }
+        #expect(BuildTestIdentity.toolchain(runner: .xcodebuild, capture: both) == "xcodebuild: Xcode 27.2")
+        #expect(BuildTestIdentity.toolchain(runner: .swiftpm, capture: both)?.contains("swift: Swift 6.4") == true)
+        #expect(BuildTestIdentity.toolchain(runner: .xcodebuild, capture: { _ in nil }) == nil)
+        #expect(BuildTestIdentity.toolchain(runner: .swiftpm, capture: { $0.first == "swift" ? nil : "Xcode 27.2" }) == nil)
+        #expect(BuildTestIdentity.toolchain(runner: .swiftpm, capture: { $0.first == "swift" ? "Swift 6.4" : nil }) == "swift: Swift 6.4")
+    }
+
+    /// An impact map outside the repository that changes in place: its contents are part of the fingerprint, so the
+    /// run is refused before the build.
+    @Test func theContentsOfAnImpactMapArePartOfTheFingerprint() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-map-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let map = directory.appendingPathComponent("map.json")
+        try Data("A".utf8).write(to: map)
+        let first = parts { $0.impactMap = map }
+        #expect(first == parts { $0.impactMap = map })
+        try Data("B".utf8).write(to: map)
+        let second = parts { $0.impactMap = map }
+        #expect(first != second)
+        let changed = RunFingerprint.differences(earlier: RunFingerprint.components(parts: first, repositoryState: "s"),
+                                                 now: RunFingerprint.components(parts: second, repositoryState: "s"))
+        #expect(changed == "--select-tests or the contents of the impact map")
+    }
+
+    /// The tests a run chose are compared on `--resume` themselves, not by their number.
+    @Test func aResumedRunMustChooseTheSameTests() {
+        let a = TestSelectionRecord(mode: "impact", onlyTesting: ["App/ATests", "App/BTests"], fallback: false, mapDigest: "1")
+        // The same path, another map that selects as many suites
+        let b = TestSelectionRecord(mode: "impact", onlyTesting: ["App/CTests", "App/DTests"], fallback: false, mapDigest: "2")
+        let refusal = TestSelectionRecord.resumeRefusal(earlier: a, now: b, baselineRecorded: true)
+        #expect(refusal?.contains("the contents of the impact map") == true)
+        #expect(refusal?.contains("not the same ones") == true)
+        // The same map read again, with other suites chosen (other test targets in the build)
+        #expect(TestSelectionRecord.resumeRefusal(earlier: a, now: .init(mode: "impact", onlyTesting: ["App/CTests", "App/DTests"], fallback: false, mapDigest: "1"),
+                                                  baselineRecorded: true) != nil)
+        // A fallback to all tests is not the same as a selection, in either direction
+        let all = TestSelectionRecord(mode: "impact", onlyTesting: [], fallback: true, mapDigest: "1")
+        #expect(TestSelectionRecord.resumeRefusal(earlier: a, now: all, baselineRecorded: true)?.contains("this run fell back") == true)
+        #expect(TestSelectionRecord.resumeRefusal(earlier: all, now: a, baselineRecorded: true)?.contains("the run being resumed fell back") == true)
+        // The same selection, in another order, is the same
+        #expect(TestSelectionRecord.resumeRefusal(earlier: a, now: .init(mode: "impact", onlyTesting: ["App/BTests", "App/ATests"], fallback: false, mapDigest: "1"),
+                                                  baselineRecorded: true) == nil)
+        // A journal stopped before its selection was written is continued and records it; one with a baseline and
+        // no selection is not of this form
+        #expect(TestSelectionRecord.resumeRefusal(earlier: nil, now: a, baselineRecorded: false) == nil)
+        #expect(TestSelectionRecord.resumeRefusal(earlier: nil, now: a, baselineRecorded: true) != nil)
+        // No path in the message
+        #expect(refusal?.contains("/") == false)
+    }
+
+    /// The journal keeps the selection, and a new journal forgets it.
+    @Test func theJournalKeepsTheSelection() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-journal-\(UUID().uuidString)/observations.jsonl")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let record = TestSelectionRecord(mode: "impact", onlyTesting: ["App/ATests"], fallback: false, mapDigest: "1")
+        let journal = Journal(url: url)
+        try journal.start(fingerprint: "f")
+        try journal.record(selection: record)
+        try journal.record(baseline: BaselineEvidence(testCount: 2, passedTests: 2, skippedTests: 0))
+        journal.close()
+        let read = Journal(url: url)
+        #expect(read.load())
+        #expect(read.selection == record)
+        try read.start(fingerprint: "g")
+        #expect(read.selection == nil)
+        read.close()
+    }
+
+    /// The fingerprint and the components that explain it come from one reading of the repository.
+    @Test func oneReadingOfTheRepositoryMakesTheFingerprintAndItsComponents() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-snapshot-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("let a = 1\n".utf8).write(to: directory.appendingPathComponent("A.swift"))
+        let made = RunFingerprint.snapshot(parts: ["xcode=x"], repositoryState: "state")
+        #expect(made.fingerprint == RunFingerprint.compute(parts: ["xcode=x"], repositoryState: "state"))
+        #expect(made.components["sources"] == RunFingerprint.componentHash("state"))
+        let read = RunFingerprint.snapshot(copyRoot: directory, parts: ["xcode=x"])
+        let state = RunFingerprint.repositoryState(directory)
+        #expect(read.fingerprint == RunFingerprint.compute(copyRoot: directory, parts: ["xcode=x"]))
+        #expect(read.components["sources"] == RunFingerprint.componentHash(state))
+        #expect(read == RunFingerprint.snapshot(parts: ["xcode=x"], repositoryState: state))
+    }
+
     /// A pass that was recorded in a shared process under `--trust-shared-survivors` is not a verdict without it.
     @Test func aTrustedPassIsNotFinalWithoutTheOption() {
         let summary = TestSummary(result: "Passed", totalTestCount: 3, passedTests: 3, failedTests: 0, skippedTests: 0, expectedFailures: 0, failures: [])
