@@ -381,8 +381,13 @@ struct Planner {
         // (it may be made by --prepare)
         if let kind, let path {
             do {
-                // Without --prepare, nothing would create a missing workspace or project
+                // Without --prepare, nothing would create a missing workspace or project, or one that git ignores: the
+                // run's copy holds only the files that git knows
                 _ = try rootPaths.relative(path, mustExist: kind == "package" || projectOptions.prepare == nil)
+                let absolute = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : cwd.appendingPathComponent(path)).standardizedFileURL.path
+                if projectOptions.prepare == nil, WorkDirectoryGuard.gitIgnores(absolute, in: rootURL) {
+                    questions.append(.init(kind: "options", question: "--\(kind) \(path): git ignores it, so the run's copy of the repository does not have it. Give the command that makes it in the copy with --prepare (for example 'xcodegen generate').", choices: nil))
+                }
             } catch let error as ValidationError {
                 questions.append(.init(kind: "options", question: "--\(kind) \(error.message)", choices: nil))
             }

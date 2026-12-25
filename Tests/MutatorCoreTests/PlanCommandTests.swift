@@ -273,6 +273,18 @@ import Testing
             let missing = try xcmutate(["plan", "--json", "--since", "HEAD", "--workspace", "Missing.xcworkspace", "--scheme", "App", "--destination", "platform=macOS"], in: directory)
             #expect(missing.status == 3, "\(missing.stdout)")
 
+            // A project that git ignores is not in the run's copy: it needs --prepare
+            try write("<Scheme/>", "Gen.xcodeproj/xcshareddata/xcschemes/Gen.xcscheme", in: directory)
+            try write(Self.pbxproj, "Gen.xcodeproj/project.pbxproj", in: directory)
+            try write("Gen.xcodeproj\n", ".gitignore", in: directory)
+            let ignored = try xcmutate(["plan", "--json", "--since", "HEAD", "--project", "Gen.xcodeproj", "--destination", "platform=macOS"], in: directory)
+            #expect(ignored.status == 3, "\(ignored.stdout)")
+            #expect(try (ignored.plan()["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?.contains("--prepare") == true } == true)
+            let prepared = try xcmutate(["plan", "--json", "--since", "HEAD", "--project", "Gen.xcodeproj", "--destination", "platform=macOS", "--prepare", "xcodegen generate"], in: directory)
+            #expect(prepared.status == 0, "\(prepared.stdout)")
+            try FileManager.default.removeItem(at: directory.appendingPathComponent(".gitignore"))
+            try FileManager.default.removeItem(at: directory.appendingPathComponent("Gen.xcodeproj"))
+
             // One scheme in the files is taken, and said
             try FileManager.default.removeItem(at: directory.appendingPathComponent(schemes + "AppUITests.xcscheme"))
             try FileManager.default.removeItem(at: directory.appendingPathComponent("xcmutate.yml"))
