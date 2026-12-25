@@ -137,6 +137,10 @@ struct ArgumentRemovalEdgeTests {
         // Two ways to the same protocol before the constraint that leads to a class of another module
         let twice = index("protocol P {}\nprotocol X: P where Self: ZView, Self: P {}\nextension X where Self: NSView {}\n")
         #expect(twice.hasSuperclassOfOtherModule("extension:X"))
+        // Two protocols that refine the same one: the second visit of `Root` is skipped, and the constraint on `Self`,
+        // still pending below them, names a class of another module
+        let diamond = index("protocol Root {}\nprotocol Left: Root {}\nprotocol Right: Root {}\nprotocol Item: Left, Right where Self: NSObject {}\n")
+        #expect(diamond.hasSuperclassOfOtherModule("Item"))
     }
 
     @Test func aliasesWithoutAPlainNameAndChainsOfAliases() {
