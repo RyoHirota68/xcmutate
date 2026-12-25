@@ -223,7 +223,7 @@ import Testing
             // A damaged line that ends with a line break, and a good line after it
             let later = Journal(url: directory.appendingPathComponent("other.jsonl"))
             try later.start(fingerprint: "g")
-            try later.record(compileError: "key", detail: "d")
+            try later.record(compileError: "key", detail: "d", attribution: .direct)
             later.close()
             let tail = try Data(contentsOf: later.url)
             try (good + Data("{\"observation\": damaged\n".utf8) + tail).write(to: url)

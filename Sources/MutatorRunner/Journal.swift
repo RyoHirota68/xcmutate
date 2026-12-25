@@ -109,9 +109,18 @@ struct JournalLine: Codable {
         var components: [String: String]?
     }
 
-    struct CompileFailure: Codable {
+    struct CompileFailure: Codable, Equatable {
         var key: String
         var detail: String
+        /// Why the mutant was removed. Absent in a journal of a format before it: such a line is still read (so that the
+        /// lines after it, and whether the run finished, are known), but such a journal is not resumed (the format
+        /// version is part of the fingerprint). The detail's wording is never read for it; `resumedAttribution` says
+        /// what a line without it would count as.
+        var attribution: CompileAttribution?
+
+        /// What `--resume` takes the record for: without an attribution, removed with its declaration, which keeps a
+        /// requested gate from passing (it is not known that the mutant was examined).
+        var resumedAttribution: CompileAttribution { attribution ?? .declaration }
     }
 
     var header: Header?
@@ -134,11 +143,11 @@ final class Journal {
 
     /// 2: an observation is written when its run is the mutant's result, not
     /// before the checks that decide that; it names the suites it was narrowed to and their number of tests.
-    static let formatVersion = 2
+    static let formatVersion = 3
 
     private(set) var header: JournalLine.Header?
     private(set) var baseline: BaselineEvidence?
-    private(set) var compileErrors: [String: String] = [:]
+    private(set) var compileErrors: [String: JournalLine.CompileFailure] = [:]
     private(set) var observations: [String: [MutantObservation]] = [:]
     /// The run that wrote the journal judged every mutant (it was not interrupted and did not die).
     private(set) var finished = false
@@ -161,7 +170,7 @@ final class Journal {
             guard let line = try? decoder.decode(JournalLine.self, from: data[offset..<newline]) else { break }
             if let h = line.header { header = h }
             if let b = line.baseline { baseline = b }
-            if let c = line.compileError { compileErrors[c.key] = c.detail }
+            if let c = line.compileError { compileErrors[c.key] = c }
             if let o = line.observation { observations[o.key, default: []].append(o) }
             if line.finished == true { finished = true }
             offset = newline + 1
@@ -194,9 +203,10 @@ final class Journal {
         try append(JournalLine(baseline: evidence))
     }
 
-    func record(compileError key: String, detail: String) throws {
-        compileErrors[key] = detail
-        try append(JournalLine(compileError: .init(key: key, detail: detail)))
+    func record(compileError key: String, detail: String, attribution: CompileAttribution) throws {
+        let failure = JournalLine.CompileFailure(key: key, detail: detail, attribution: attribution)
+        compileErrors[key] = failure
+        try append(JournalLine(compileError: failure))
     }
 
     /// Marks the run as complete: every mutant has been judged.
