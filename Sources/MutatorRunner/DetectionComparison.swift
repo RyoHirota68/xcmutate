@@ -71,7 +71,9 @@ public enum DetectionComparison {
         var problems: [String] = []
         var notes: [String] = []
         if let a = before.testSelection, let b = after.testSelection {
-            if a.mode != b.mode || Set(a.onlyTesting) != Set(b.onlyTesting) || Set(a.skipTesting ?? []) != Set(b.skipTesting ?? []) {
+            // Tests chosen per shard (`merge` of `--select-tests auto`) are not what each mutant was run against
+            if a.mode != b.mode || Set(a.onlyTesting) != Set(b.onlyTesting) || Set(a.skipTesting ?? []) != Set(b.skipTesting ?? [])
+                || a.chosenPerShard == true || b.chosenPerShard == true {
                 problems.append("the runs selected tests differently (before: \(describe(a)); after: \(describe(b))): a mutant that only the after run looks at for longer is not detection that the change adds")
             }
         } else if (before.testSelection == nil) != (after.testSelection == nil) {

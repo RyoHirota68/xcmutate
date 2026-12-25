@@ -254,6 +254,11 @@ struct ShardTests {
         let perShard = try ShardMerge.merge(Self.named(auto))
         #expect(perShard.testSelection?.chosenPerShard == true)
         #expect(ReportText.restricted(perShard))
+        // compare does not take the joined tests for those of a run that ran every mutant against all of them
+        var oneRun = perShard
+        oneRun.testSelection?.chosenPerShard = nil
+        #expect(DetectionComparison.compare(before: oneRun, after: perShard, sourceDifference: { _ in nil }, selectedTests: []).problems
+            .contains { $0.hasPrefix("the runs selected tests differently") })
         #expect(ReproductionText.selection(perShard.testSelection) == "the tests that --select-tests auto chose in this mutant's shard")
         auto[1].baseline?.testCount = 30
         auto[1].baseline?.passedTests = 30
@@ -283,17 +288,30 @@ struct ShardTests {
             #expect(m.testSelection?.fallback == true)
             #expect(ReportText.restricted(m))
         }
-        // A shard of --select-tests reach that could not use its record of reach ran the whole selection: accepted
-        var reach = shards
-        for i in reach.indices { reach[i].testSelection?.onlyTesting = [] }
-        reach[0].testSelection?.mode = "reach"
-        reach[0].testSelection?.narrowedMutants = 3
-        reach[1].testSelection?.mode = "all"
-        for order in [reach, reach.reversed()] {
+        // A shard of --select-tests reach that could not use its record of reach ran the whole selection: accepted,
+        // its mutants not narrowed
+        var reach = (1...3).map { Self.shard($0, of: 3) }
+        for i in reach.indices {
+            reach[i].testSelection = RunReport.TestSelection(mode: "reach", narrowedMutants: 3, unnarrowedMutants: 1, recheckSurvivors: true,
+                                                             fallback: false, onlyTesting: [], matches: [])
+        }
+        reach[1].testSelection = RunReport.TestSelection(mode: "all", fallback: false, onlyTesting: [], matches: [])
+        reach[1].durations.executedMutants = 7
+        #expect(throws: ShardMerge.MergeError.self) { try ShardMerge.merge(Self.named(reach)) }
+        reach[1].warnings.append(RunWarning(kind: "reachSelectionUnavailable", message: "--select-tests reach: the tests that reach each mutant could not be attributed reliably"))
+        for order in Self.permutations(reach) {
             let m = try ShardMerge.merge(Self.named(order))
             #expect(m.testSelection?.mode == "reach")
-            #expect(m.testSelection?.narrowedMutants == 3)
+            #expect(m.testSelection?.narrowedMutants == 6)
+            #expect(m.testSelection?.unnarrowedMutants == 2 + 7)
+            #expect(m.testSelection?.recheckSurvivors == true)
         }
+        // Shards that ran with and without --no-recheck-survivors, a fallen-back shard among them, in every order
+        reach[2].testSelection?.recheckSurvivors = false
+        for order in Self.permutations(reach) {
+            #expect(throws: ShardMerge.MergeError.self) { try ShardMerge.merge(Self.named(order)) }
+        }
+        reach[2].testSelection?.recheckSurvivors = true
         reach[1].testSelection?.mode = "impact"
         #expect(throws: ShardMerge.MergeError.self) { try ShardMerge.merge(Self.named(reach)) }
         auto[1].testSelection?.skipTesting = ["AppTests/SlowTests"]
