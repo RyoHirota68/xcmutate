@@ -138,6 +138,64 @@ import Testing
         }
     }
 
+    /// `diff.interHunkContext` joins nearby hunks of `git diff --unified=0` into one that holds the unchanged lines
+    /// between them (#374). The lines and keys that `--since` selects are the same with the setting at 0, at 3 and
+    /// left out: the unchanged comparison between two edits is not selected, the lines around a deletion are.
+    @Test(.enabled(if: available)) func sinceSelectsTheSameLinesWhateverTheInterHunkContext() throws {
+        try withRepository { directory in
+            let url = directory.appendingPathComponent("Sources/A.swift")
+            let before = (1...5).map { "    let v\($0) = a > \($0)\n" }.joined()
+            try ("func f(_ a: Int) -> Bool {\n" + before + "    return v1 && v2 && v3 && v4 && v5\n}\n").write(to: url, atomically: true, encoding: .utf8)
+            try git(["commit", "-q", "-am", "five comparisons"], in: directory)
+            // Lines 2 and 4 change, line 3 does not; old line 6 (`v5`) is deleted, so new lines 5 and 6 are its neighbours
+            let after = "    let v1 = a < 1\n    let v2 = a > 2\n    let v3 = a < 3\n    let v4 = a > 4\n"
+            try ("func f(_ a: Int) -> Bool {\n" + after + "    return v1 && v2 && v3 && v4 && v5\n}\n").write(to: url, atomically: true, encoding: .utf8)
+            func selection() throws -> [Substring] {
+                let result = try run(["list", "--keys", "--since", "HEAD", "--root", ".", "Sources/A.swift"], in: directory)
+                try #require(result.status == 0, "\(result.output)")
+                return result.output.split(separator: "\n").filter { $0.contains(": [") }
+            }
+            let control = try selection()
+            let lines = Set(control.compactMap { Int($0.split(separator: ":")[1]) })
+            #expect(lines == [2, 4, 5, 6], "\(control)")
+            for setting in ["0", "3"] {
+                try git(["config", "diff.interHunkContext", setting], in: directory)
+                #expect(try selection() == control, "diff.interHunkContext=\(setting)")
+            }
+            // What git itself prints with the setting at 3: one hunk over lines 2 to 5, without the deletion's neighbour
+            #expect(try git(["diff", "--unified=0", "HEAD"], in: directory).contains("@@ -2,5 +2,4 @@"))
+        }
+    }
+
+    /// Names that git quotes or ends with a tab in its `+++` header (#374): an escaped tab inside a quoted name, a
+    /// tab and a space, spaces (a tab after the name), a double quote and non-ASCII letters. Each changed file is
+    /// found under its own path, with git's default quoting and with `core.quotePath` off, tracked or untracked.
+    @Test(.enabled(if: available)) func sinceFindsChangedFilesWhoseNamesGitQuotesOrEndsWithATab() throws {
+        try withRepository { directory in
+            let names = ["Sources/tab\tname.swift", "Sources/tab\t space.swift", "Sources/two spaces.swift", "Sources/quote\"d.swift", "Sources/画面/名前.swift"]
+            let unchanged = ["Sources/tab\tkept.swift", "Sources/kept space.swift"]
+            for path in names + unchanged {
+                let url = directory.appendingPathComponent(path)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try "func keep(_ a: Int) -> Bool {\n    return a == 0\n}\n".write(to: url, atomically: true, encoding: .utf8)
+            }
+            try git(["add", "-A"], in: directory)
+            try git(["commit", "-q", "-m", "quoted names"], in: directory)
+            for path in names { try change(path, in: directory) }
+            let untracked = "Sources/new\ttab.swift"
+            try "func fresh(_ a: Int) -> Bool {\n    return a > 1\n}\n".write(to: directory.appendingPathComponent(untracked), atomically: true, encoding: .utf8)
+            let files = Self.all + names + unchanged + [untracked]
+            for quotePath in ["true", "false"] {
+                try git(["config", "core.quotePath", quotePath], in: directory)
+                #expect(try mutatedFiles(directory, files: files) == Set(names + [untracked]), "core.quotePath=\(quotePath)")
+            }
+            // Only the added lines, as for any other name
+            let result = try run(["list", "--since", "HEAD", "--root", ".", "Sources/tab\t space.swift"], in: directory)
+            let lines = result.output.split(separator: "\n").filter { $0.contains(": [") }
+            #expect(!lines.isEmpty && lines.allSatisfy { $0.hasPrefix("Sources/tab\t space.swift:5:") }, "\(result.output)")
+        }
+    }
+
     private func runArguments(_ directory: URL, _ extra: [String]) -> [String] {
         ["run", "--root", ".", "--package", ".", "--scheme", "None", "--destination", "platform=macOS", "--no-caffeinate",
          "--work-dir", directory.appendingPathComponent(".build/work").path, "--reporter", "text"] + extra

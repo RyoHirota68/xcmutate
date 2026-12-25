@@ -29,9 +29,8 @@ public enum DiffFilter {
         var oldRemaining = 0
         var newRemaining = 0
         func destination(_ raw: Substring) -> String? {
-            var path = unquote(String(raw))
+            let path = headerPath(raw)
             if path == "/dev/null" { return nil }
-            if let tab = path.firstIndex(of: "\t") { path = String(path[..<tab]) }
             // `b/` is the prefix the tool asks git for; the others are what `diff.mnemonicPrefix` makes of it
             for prefix in ["b/", "w/", "i/", "c/", "o/"] where path.hasPrefix(prefix) { return String(path.dropFirst(2)) }
             return path
@@ -80,6 +79,33 @@ public enum DiffFilter {
             }
         }
         return result
+    }
+
+    /// The path of a `+++ ` or `--- ` header line (without those four characters), decoded.
+    ///
+    /// git may end the path with a tab (its separator before metadata; it adds one to a name that contains a
+    /// space). The header is split there before the escapes are decoded, so that a tab inside a quoted name
+    /// (`"b/a\tb.swift"`) stays part of the name: a quoted name ends at its closing quote, a plain one at the first
+    /// tab, since git quotes every name that contains a tab.
+    public static func headerPath(_ raw: Substring) -> String {
+        guard raw.hasPrefix("\"") else {
+            return String(raw.firstIndex(of: "\t").map { raw[..<$0] } ?? raw)
+        }
+        // By bytes, not Characters: a letter that joins the next one into a grapheme (U+0600 before `\`) would hide
+        // the escape
+        var escaped = false
+        for index in raw.utf8.indices.dropFirst() {
+            let byte = raw.utf8[index]
+            if escaped {
+                escaped = false
+            } else if byte == UInt8(ascii: "\\") {
+                escaped = true
+            } else if byte == UInt8(ascii: "\"") {
+                return unquote(String(raw[...index]))
+            }
+        }
+        // No closing quote: not a name git quoted; up to the first tab, as it is
+        return String(raw.firstIndex(of: "\t").map { raw[..<$0] } ?? raw)
     }
 
     /// A path as git prints it when it contains bytes it quotes: `"dir/\347\224\273.swift"` → `dir/画.swift`.
