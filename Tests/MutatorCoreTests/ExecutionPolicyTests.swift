@@ -138,6 +138,18 @@ import Testing
             ("impactMap chooses the suites itself", { $0.selectTestsByReach = true; $0.impactMap = Self.map; $0.xcode.onlyTesting = ["T/A"] }),
             ("narrowGate = false", { $0.sharedProcess = true; $0.narrowGate = false }),
         ]
+        // Each operand of a rule decides on its own (found by self-mutation)
+        let alsoNamed: [(String, (inout RunConfiguration) -> Void)] = [
+            // launchDirectly is tried with sharing off, and with auto (also when on is set with it)
+            ("directLaunch = false keeps", { $0.directLaunch = false; $0.launchDirectly = true }),
+            ("directLaunch = false keeps", { $0.directLaunch = false; $0.launchDirectly = true; $0.sharedProcess = true; $0.sharedProcessAuto = true }),
+            // narrowing without shared processes
+            ("narrowGate = false", { $0.narrowGate = false; $0.selectTestsByReach = true }),
+        ]
+        for (text, change) in alsoNamed {
+            let problems = ExecutionPolicy.problems(in: Self.configuration(change))
+            #expect(problems.contains { $0.contains(text) }, "\(text): \(problems)")
+        }
         for (text, change) in contradictions {
             let problems = ExecutionPolicy.problems(in: Self.configuration(change))
             #expect(problems.count == 1 && problems[0].contains(text), "\(text): \(problems)")
