@@ -1063,6 +1063,13 @@ struct Run: ParsableCommand {
         false
         #endif
     }
+    /// What `--history` adds for the platform of `#if`: a run for Linux makes other mutants than one for macOS (the code
+    /// that only one of them compiles), so its scores are a series of their own. The series of the other platforms keep
+    /// the targets they had.
+    static func historyPlatform(_ platform: TargetPlatform?) -> [String] {
+        platform?.os == "Linux" ? ["platform Linux"] : []
+    }
+
     /// The platforms for which `--runner swiftpm` evaluates `#if`, given as its `--destination`. The tests run on this
     /// machine: on a Mac only macOS, whose branches are the ones compiled. On Linux macOS too, the default, so that a
     /// run there makes the mutants of a run on macOS, key for key, or Linux, whose branches are the ones compiled there.
@@ -1600,7 +1607,8 @@ struct Run: ParsableCommand {
                             + ScoreHistory.generatorDescription(operators: config.generatorOptions.operators.map(\.rawValue),
                                                                 aridCalls: config.generatorOptions.aridCallPatterns,
                                                                 excludedDeclarations: config.generatorOptions.excludedDeclarationPatterns,
-                                                                maxSwitches: config.generatorOptions.maxSwitchesPerExpression))
+                                                                maxSwitches: config.generatorOptions.maxSwitchesPerExpression)
+                            + Self.historyPlatform(config.generatorOptions.targetPlatform))
     }
 }
 

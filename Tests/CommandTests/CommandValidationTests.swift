@@ -113,6 +113,11 @@ import Testing
     @Test func swiftPMEvaluatesIfConfigForMacOSOrForLinuxOnLinux() {
         #expect(Run.swiftPMPlatforms(onMacOS: true) == [TargetPlatform(os: "macOS")])
         #expect(Run.swiftPMPlatforms(onMacOS: false) == [TargetPlatform(os: "macOS"), TargetPlatform(os: "Linux")])
+        // A run for Linux is a series of its own in --history; the others keep theirs
+        #expect(Run.historyPlatform(TargetPlatform(os: "Linux")) == ["platform Linux"])
+        #expect(Run.historyPlatform(TargetPlatform(os: "macOS")).isEmpty)
+        #expect(Run.historyPlatform(TargetPlatform(os: "iOS", isSimulator: true)).isEmpty)
+        #expect(Run.historyPlatform(nil).isEmpty)
     }
 
     /// `list --destination` takes the forms that `run` takes; a platform that is not known stops it with the forms.

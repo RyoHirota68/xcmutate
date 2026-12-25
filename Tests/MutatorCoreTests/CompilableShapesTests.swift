@@ -456,6 +456,34 @@ import Testing
         #expect(value("targetEnvironment(macCatalyst)", linux) == false)
     }
 
+    /// Identical branches have keys told apart by order (`#2`). The order counts the branches that the platform does not
+    /// compile too, so that a key names the same branch for every platform, and the keys of `list` without one.
+    @Test func identicalBranchesKeepTheirKeysOnEveryPlatform() {
+        // Declarations, whose place among the members does not go into the key
+        let source = """
+        #if os(macOS)
+        func f(_ n: Int) -> Bool {
+            return n > 1
+        }
+        #else
+        func f(_ n: Int) -> Bool {
+            return n > 1
+        }
+        #endif
+
+        """
+        func keys(_ platform: TargetPlatform?) -> [Int: String] {
+            var options = GeneratorOptions(operators: [.boundary])
+            options.targetPlatform = platform
+            let result = MutantGenerator(options: options).generate(source: source, filePath: "P.swift")
+            return Dictionary(uniqueKeysWithValues: result.mutants.map { ($0.start.line, $0.key) })
+        }
+        let every = keys(nil), mac = keys(TargetPlatform(os: "macOS")), linux = keys(TargetPlatform(os: "Linux"))
+        #expect(every.count == 2 && every[3] != every[7] && every[7]?.hasSuffix("#2") == true)
+        #expect(mac == [3: every[3]!])
+        #expect(linux == [7: every[7]!])
+    }
+
     @Test func thePlatformComesFromTheDestination() {
         #expect(TargetPlatform(destinationPlatform: "macOS") == TargetPlatform(os: "macOS"))
         #expect(TargetPlatform(destinationPlatform: "iOS Simulator") == TargetPlatform(os: "iOS", isSimulator: true))

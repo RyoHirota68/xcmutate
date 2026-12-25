@@ -25,7 +25,8 @@ public enum MutantKeyScheme {
 /// of the declaration before the mutated node changes (a statement added earlier in the same function).
 ///
 /// Two mutants with the same hash input (identical declarations in the two branches of an `#if`, say) are told
-/// apart by order of appearance: the second gets the suffix `#2`.
+/// apart by order of appearance: the second gets the suffix `#2`. The order counts the mutants of the branches of `#if`
+/// that the platform of the run does not compile too, so that a key names the same branch for every platform.
 enum StableKey {
     /// Version of the key scheme (`MutantKeyScheme.version`).
     static let version = MutantKeyScheme.version

@@ -41,7 +41,7 @@ Code that only Linux compiles (`#if os(Linux)`, `#if !os(macOS)`, the `#else` of
 that run, as on macOS. Its mutants are run apart, by the next three commands. `linux-only-keys` lists, with the tool of
 a plan of scripts/self-mutation-queue.py and that plan's selection (files, or --since; no other option), the keys of the
 mutants that `xcmutate list --destination 'platform=Linux'` makes where `--destination 'platform=macOS'` makes none
-(compared by place and replacement: two branches with the same text can have the same key), and writes them
+(compared by place and replacement), and writes them
 with the plan's commit into a JSON file. `run-linux-only` runs them with self-mutation.sh, --runner swiftpm
 --destination 'platform=Linux', the same selection and --only, in <dir> (nothing when there is no key). `classify-linux-only` checks that
 <dir> holds that run, whole, at the plan's commit and with exactly those keys, and decides Killed, Survived and
@@ -383,8 +383,8 @@ def selection_words(arguments):
 
 
 def position(entry):
-    """Where a mutant is, and what it writes: keys cannot tell the branches of an `#if` apart when they hold the same
-    text (the second one's key gets `#2` only among the mutants that are made)."""
+    """Where a mutant is, and what it writes. The listings are compared by these and not by key: a key that both make
+    would be one that names two branches, which the summary then shows (`sameKeyAsMacOS`)."""
     start = entry.get("start") or {}
     return (entry.get("file"), start.get("line"), start.get("column"), entry.get("operator"), entry.get("replacement"))
 
@@ -545,8 +545,8 @@ def print_linux_only(result):
     for entry in result["notDecided"]:
         print(f"- not decided: {entry['linux']} at {entry['file']}:{entry['line']} ({entry['reason']})  {entry['key']}")
     if result["sameKeyAsMacOS"]:
-        print(f"- {len(result['sameKeyAsMacOS'])} of them have the key of a mutant in macOS's branch (the branches hold the"
-              " same text): the verdict here is that of Linux's branch")
+        print(f"- {len(result['sameKeyAsMacOS'])} of them have the key of a mutant in macOS's branch, which should not"
+              " happen (please report it): the verdict here is that of Linux's branch")
 
 
 # --- times -----------------------------------------------------------------------------------------------------------
