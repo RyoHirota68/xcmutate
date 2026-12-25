@@ -1,6 +1,6 @@
 # Mutation operators
 
-An operator is one kind of mechanical change. There are 31; 19 are on by default. Which ones are on follows a rule applied to measurements on public packages ([below](#the-rule)). Turn operators off with `disabledOperators` / `--disable-operator` and the off-by-default ones on with `enabledOperators` / `--enable-operator` ([configuration.md](configuration.md)).
+An operator is one kind of mechanical change. There are 34; 19 are on by default. Which ones are on follows a rule applied to measurements on public packages ([below](#the-rule)). Turn operators off with `disabledOperators` / `--disable-operator` and the off-by-default ones on with `enabledOperators` / `--enable-operator` ([configuration.md](configuration.md)).
 
 ## Operators that are on by default
 
@@ -42,6 +42,9 @@ An operator is one kind of mechanical change. There are 31; 19 are on by default
 | `bitwise` | `&` ↔ `\|`, `<<` ↔ `>>`, `&<<` ↔ `&>>`, and `~x` → `x`. Not made for a shift by a literal zero, when both operands are number literals (a constant such as `1 << 3`), or for a protocol composition in the place of an expression (`(Service & Logging).self`). See [Bit operations](#bit-operations) | New, so it starts off. On real code it made 71 mutants, none failed to compile; of 51 reached, 49 were detected and 2 were equivalent (3.9%) |
 | `bitwise-assignment` | `&=` ↔ `\|=`, `<<=` ↔ `>>=`, `&<<=` ↔ `&>>=`, replaced as a statement (as `compound-assignment` is) | New, so it starts off. On real code it made 20 mutants, none failed to compile; all 15 reached were detected. Fewer than the 20 reached mutants that the rule asks for |
 | `argument-removal` | One labeled argument of a call is removed, so that the parameter's default value is used (`Request(url: u, timeout: 5)` → `Request(url: u)`). Only for calls of functions, initializers and enum cases that the project declares, and only when the parameter has a default value. See [Argument removal](#argument-removal) | New, so it starts off. On real code it made 76 mutants, none failed to compile; of 8 reached, 2 were detected and 6 survived as gaps, none equivalent. Fewer than the 20 reached mutants that the rule asks for |
+| `decode-if-present-nil` | In a hand-written `init(from:)`, the value of `try c.decodeIfPresent(T.self, forKey: .k)` is dropped as `nil` after the call: `c.decodeIfPresent(…).flatMap { _ in T?.none }`. The call is still made once, so a malformed value still throws, and a missing or null field gives `nil` as before. Only where the call is the value of an assignment or a binding. See [Decoding](#decoding) | New, so it starts off. Not yet measured on real code |
+| `decode-wrong-key` | In a hand-written `init(from:)`, the key of a decode call becomes another key that the same container decodes in the initializer with the same method and type (`forKey: .stock` → `forKey: .reserved`). One mutant per call. See [Decoding](#decoding) | New, so it starts off. Not yet measured on real code |
+| `decode-error-to-nil` | In a hand-written `init(from:)`, `try c.decode(T.self, forKey: .k)` becomes `try? …` where the value goes to a destination declared `T?`: a missing key or a value of the wrong type no longer throws. See [Decoding](#decoding) | New, so it starts off. Not yet measured on real code |
 
 ### The rule
 
@@ -148,6 +151,52 @@ The mutant replaces the whole call. When the call is a statement of its own whos
 The survivors on SwiftyJSON are gaps: no test sets the maximal depth of nesting for the output (`maxObjectDepth`, removed in the first call and in the recursion) or checks the writing options that `rawString` passes on. On NetNewsWire, a message of the Feedly account was never checked with more than one status sent (`plural: "statuses"` removed). The earlier revision also made one equivalent mutant there (the interval of a save queue, which the tests cannot observe) and two detected ones on HTTPTypes and Expression that the operator no longer makes. Most of the module's mutants were not reached because its tests exercise the sync services through the suites that were left out.
 
 The same runs tried two wider forms. Calls that the project does not declare: 767 of 871 such mutants on NetNewsWire (88%) and 265 of 369 on the seven packages (72%) did not compile. Without the conditions on the other declarations of the name: 15 of 303 did not compile (5%).
+
+## Decoding
+
+`decode-if-present-nil`, `decode-wrong-key` and `decode-error-to-nil` find tests of a hand-written `init(from:)` that only check that decoding succeeds. Such a test passes when a field's value is lost, read from another key, or when a required field may be missing:
+
+```swift
+init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    stock = try c.decodeIfPresent(Int.self, forKey: .stock)       // decode-if-present-nil, decode-wrong-key (.reserved)
+    reserved = try c.decodeIfPresent(Int.self, forKey: .reserved) // decode-if-present-nil, decode-wrong-key (.stock)
+    count = try c.decode(Int.self, forKey: .count)                // decode-error-to-nil, when `count` is declared `Int?`
+}
+```
+
+A test that decodes `{"stock":12,"reserved":3,"count":1}` and checks each property detects the first four; one that expects an error for a payload without `count` detects the last. Equal values of `stock` and `reserved` in the test's payload hide `decode-wrong-key`.
+
+Each is off by default and turned on by itself, on the command line or in the config file:
+
+```bash
+xcmutate run --since origin/main --enable-operator decode-wrong-key
+```
+
+```yaml
+enabledOperators:
+  - decode-if-present-nil
+  - decode-wrong-key
+  - decode-error-to-nil
+```
+
+The tool takes only this shape:
+
+- an initializer `init(from:)` with that one parameter, which throws;
+- a container that the body binds at its top level with `let c = try decoder.container(keyedBy: K.self)`, from the initializer's own decoder;
+- calls `c.decode(T.self, forKey: .key)` and `c.decodeIfPresent(T.self, forKey: .key)`, with a plain `try`, the type written as a name (`Int`, `Foundation.URL`) and the key as an implicit member (`.key`), in the body itself.
+
+These are left alone: synthesized implementations (they have no source), nested containers (`nestedContainer`, `superDecoder`), unkeyed and single-value containers, calls under `try?` or `try!`, calls in a closure or a local function, a type with generic arguments or an array type (`[Int].self`), a key written as `CodingKeys.key` or held in a variable, and every call of an initializer that declares the decoder's or a container's name again (a local variable, a closure parameter, a pattern).
+
+`decode-if-present-nil` takes a call that is the whole value of an assignment or a binding (`stock = try …`, `let stock = try …`), not one inside a larger expression (`try c.decodeIfPresent(…) ?? 0`).
+
+`decode-wrong-key` takes the key of the next call in the source with the same container, method and type and another key, from the start of the initializer again after the last call. A call without such a call makes no mutant. The other call may be on a line that did not change: with `--since`, only the call on a changed line is mutated. The stable key includes the key put in: when a decode call is added, removed or moved and the next call becomes another one, the mutant is another change with another key, so an `xcmutate accept` entry or a baseline entry for the old change does not carry over to it.
+
+`decode-error-to-nil` needs the type of the destination: a local `let x: T? = try …`; an assigned local declared once, at the top level of the body before the assignment, with `T?` written; or, when the body declares no such name, a stored property declared `T?` or `Optional<T>` by the initializer's type, or for an extension by the type of that name declared at the top level of the same file. A destination of another type is left alone, since `try?` would need a fallback that the code does not have; so is a name that the body declares anywhere else (in a branch, as a parameter), and a property declared in another file, in a superclass or inside `#if`. A call inside a `do` with a `catch` is left alone too: the `catch` may already turn the error into `nil`, and the mutant would change nothing.
+
+With `--since`, the part of the line that counts for the diff is the call (`decode-if-present-nil`), the key (`decode-wrong-key`) and the `try` expression (`decode-error-to-nil`): a call over several lines is mutated when one of its lines changed. Reports never quote a payload; the next step names the inputs to use: a payload with the field set, fields with distinct values, or a payload with the field missing or of the wrong type.
+
+The fixture `Fixtures/Regression/CodableDecoding` checks the verdicts: a test that only decodes lets each change survive, and tests of each value and of the error detect them, with one process per mutant and in a shared process with `--select-tests reach`.
 
 ## Statement removal
 

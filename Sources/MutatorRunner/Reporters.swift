@@ -583,6 +583,9 @@ enum ReportText {
         case .guardRemoval: return "Make the guard fail and check the early exit."
         case .collectionMethod: return "Use input whose ends differ, or that the filter or sort changes, and check the result."
         case .argumentRemoval: return "Pass a value other than the default and check what it changes."
+        case .decodeIfPresentNil: return "Decode a payload with this field set and check the decoded value."
+        case .decodeWrongKey: return "Give the fields distinct values and check each decoded property."
+        case .decodeErrorToNil: return "Decode a payload with this field missing or of the wrong type and expect an error."
         }
     }
 

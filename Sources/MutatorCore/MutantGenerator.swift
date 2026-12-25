@@ -87,10 +87,14 @@ public struct MutantGenerator: Sendable {
         bitwise.walk(foldedFile)
         let argumentRemovals = ArgumentRemovalOperatorCollector(options: options)
         argumentRemovals.walk(foldedFile)
-        let candidates = (collector.candidates + statements.candidates + extra.candidates + conditionsAndOperands.candidates + bodiesAndConditions.candidates
-                          + returnsAndClosures.candidates + collectionMethods.candidates + bitwise.candidates
-                          + argumentRemovals.candidates)
-            .sorted { $0.point.start < $1.point.start }
+        let decoding = DecodingOperatorCollector(options: options)
+        decoding.collect(foldedFile)
+        // One list of lists, not a chain of `+`: each `+` of a long chain is a mutant of `arithmetic`, and their nested
+        // switches made the instrumented file deeper than the parser accepts
+        let collected = [collector.candidates, statements.candidates, extra.candidates, conditionsAndOperands.candidates,
+                         bodiesAndConditions.candidates, returnsAndClosures.candidates, collectionMethods.candidates,
+                         bitwise.candidates, argumentRemovals.candidates, decoding.candidates]
+        let candidates = collected.flatMap { $0 }.sorted { $0.point.start < $1.point.start }
 
         var mutants: [Mutant] = []
         var ignored: [IgnoredMutant] = []

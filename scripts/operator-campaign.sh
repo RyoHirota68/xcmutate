@@ -50,7 +50,7 @@ Files|https://github.com/JohnSundell/Files.git|4.3.0|e85f2b4a8dfa0f242889f45236f
 Version|https://github.com/mxcl/Version.git|2.2.0|67ce582bb9de70e1eb2ee41fd71aad3b5f86d97b|Apache-2.0|Version|Sources||
 '
 # Every operator that is, or was at some point, off by default: the measurement covers all operators
-OFF_BY_DEFAULT="arithmetic compound-assignment guard-removal nil-coalescing-default return-case implicit-return-value closure-statement-removal switch-case-removal try-optional-nil condition-removal collection-method bitwise bitwise-assignment argument-removal"
+OFF_BY_DEFAULT="arithmetic compound-assignment guard-removal nil-coalescing-default return-case implicit-return-value closure-statement-removal switch-case-removal try-optional-nil condition-removal collection-method bitwise bitwise-assignment argument-removal decode-if-present-nil decode-wrong-key decode-error-to-nil"
 
 swift build --product xcmutate >/dev/null || exit 1
 BIN="$ROOT/.build/debug/xcmutate"
