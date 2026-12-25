@@ -52,7 +52,8 @@ Look for a result of the xcmutate action for this pull request before you run an
 A result is evidence for this review only when all of these hold:
 
 - It is of the commit you review: `commit.sha` of `mutation.json` is the head commit, or, in a `pull_request` workflow, GitHub's merge commit of that head (its second parent, `git rev-parse <sha>^2` once fetched, is the head commit). A result of an older commit is stale: say so and do not give its gaps as the current ones.
-- `commit.dirty` is false, and `scope` of `agent.json` is `diff` against the same base.
+- `commit.dirty` is false, and `scope` of `agent.json` is `diff`.
+- It is of the diff against the pull request's base. The reports do not record the ref that `--since` was given: read it from the workflow (the action's input `since`, when empty, is the pull request's base branch; a `since`, an `args` or a profile that names another ref replaces it) or from the command in the job's log. If you cannot tell, the result is not evidence for the whole change.
 - `complete` of `agent.json` is true. When it is false, the result covers part of the change (`incompleteReasons`): use it for what it covers, and say what it does not cover.
 
 When the evidence holds, go to step 4 below with its `agent.json`, and do not run the mutants again. Otherwise go on with step C.
@@ -163,7 +164,7 @@ Read the report of the run (`agent.json`): `interrupted` is true, or `incomplete
 
 ## B. Continue it
 
-Run the same command again, in the same checkout, with `--resume` added. Only the mutants without a result run, and the report then covers all of them. A different `--time-limit`, or none, is allowed. Estimate the rest as `pendingCount` × the time per mutant of the first run, and ask first if it will take more than 15 minutes.
+Run the same command again, in the same checkout, with `--resume` added, and with new names for its reports: `--json-output "$OUT/report-resumed.json"` and `> "$OUT/agent-resumed.json"`. The shell empties a file that `>` names before the tool starts, so a resume that the tool refuses would otherwise leave the first report empty; keep reading the first reports until the resumed run has ended. Only the mutants without a result run, and the new report then covers all of them. A different `--time-limit`, or none, is allowed. Estimate the rest as `pendingCount` × the time per mutant of the first run, and ask first if it will take more than 15 minutes.
 
 The tool refuses to resume (exit code 2) when the tool version, the sources (HEAD, uncommitted changes), the list of mutants, the baseline's test count or an option that decides results changed, and its message says what changed. It also refuses when no unfinished run of this `--root` is found, or when that run finished. Then explain the message to the user. Do not start a new full run in its place without asking: say what it would cover and how long it would take.
 

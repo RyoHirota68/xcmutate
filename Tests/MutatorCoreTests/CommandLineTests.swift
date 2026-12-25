@@ -881,7 +881,7 @@ extension CommandLineTests {
         #expect(review.contains("Do not write the tests"))
         // The evidence of CI: applicable, stale or incomplete; and a diff of tests only
         for phrase in ["`commit.sha` of `mutation.json` is the head commit", "is stale", "`commit.dirty` is false",
-                       "`complete` of `agent.json` is true", "The change has only tests", "test-only-pull-requests: compare",
+                       "`complete` of `agent.json` is true", "The reports do not record the ref that `--since` was given", "The change has only tests", "test-only-pull-requests: compare",
                        "xcmutate list --since <base>", "--max-mutants 50 --time-limit 20m"] {
             #expect(review.contains(phrase), "review lacks: \(phrase)")
         }
@@ -892,7 +892,7 @@ extension CommandLineTests {
             #expect(explain.contains(phrase), "explain lacks: \(phrase)")
         }
         let resume = try #require(AgentTaskIndex.task(named: "resume")).text
-        for phrase in ["with `--resume` added", "only `sampled`, has nothing to continue",
+        for phrase in ["with `--resume` added", "> \"$OUT/agent-resumed.json\"", "only `sampled`, has nothing to continue",
                        "Do not start a new full run in its place without asking"] {
             #expect(resume.contains(phrase), "resume lacks: \(phrase)")
         }
