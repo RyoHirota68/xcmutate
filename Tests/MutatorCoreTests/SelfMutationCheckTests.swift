@@ -322,7 +322,8 @@ func repositoryIsAGitWorkTree() -> Bool {
     /// run_self_mutation of scripts/run-checks.py with the fake tool, on what changed since HEAD~1: its status and result
     /// line (`None`: the log's last line), and whether it kept reports; `|refused` when the line is REFUSED, the value that
     /// main() leaves out of results.jsonl.
-    static func check(_ out: URL, report: [String: Any], base: String = "HEAD~1", scriptStatus: Int? = nil) throws -> String {
+    static func check(_ out: URL, report: [String: Any], base: String = "HEAD~1", scriptStatus: Int? = nil,
+                      runChecks: String = Self.runChecks, environment extra: [String: String] = [:]) throws -> String {
         let fake = out.appendingPathComponent("fake-xcmutate")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         try writeExecutable(fakeTool, to: fake)
@@ -348,6 +349,7 @@ func repositoryIsAGitWorkTree() -> Bool {
         """
         let environment = clean.merging(["XCMUTATE_BIN": fake.path, "FAKE_REPORT": reportPath.path, "FAKE_STATUS": "0",
                                          "FAKE_WAIT": "", "FAKE_CALLS": out.appendingPathComponent("calls.jsonl").path]) { $1 }
+            .merging(extra) { $1 }
         let result = try #require(runProcess("/usr/bin/python3", ["-I", "-c", code, runChecks, out.path, base,
                                                                   scriptStatus.map(String.init) ?? ""], environment: environment))
         return result.output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").last.map(String.init) ?? ""
@@ -459,11 +461,47 @@ func repositoryIsAGitWorkTree() -> Bool {
 
     /// No mutant in what changed: the check runs the fallback file, whose survivors do not fail it.
     @Test func theCheckFallsBackWhenNothingChangedHasAMutant() throws {
-        guard Self.hasParent else { return }
-        try withTemporaryDirectory { out in
+        try withTemporaryDirectory { directory in
+            // A repository of its own, whatever the commit that the tests run on changed: the scripts of the check and
+            // the fallback file in a base commit, then a commit that changes no file of Sources/. Only these files are
+            // copied: other tests write scripts/__pycache__ while they run
+            let repository = directory.appendingPathComponent("repository"), out = directory.appendingPathComponent("out")
+            let files = FileManager.default
+            for folder in ["scripts", "Sources/MutatorCore"] {
+                try files.createDirectory(at: repository.appendingPathComponent(folder), withIntermediateDirectories: true)
+            }
+            for file in ["scripts/run-checks.py", "scripts/self-mutation.sh", "scripts/self-mutation-record.py",
+                         "scripts/checks-for-change.py", "Sources/MutatorCore/DiffFilter.swift"] {
+                try files.copyItem(at: repositoryRoot.appendingPathComponent(file), to: repository.appendingPathComponent(file))
+            }
+            // git, the check and the scripts it runs read this repository, whatever GIT_DIR, GIT_WORK_TREE or
+            // GIT_INDEX_FILE the tests were started with (a git hook, git rebase -x)
+            let isolated = ["GIT_DIR": repository.appendingPathComponent(".git").path, "GIT_WORK_TREE": repository.path,
+                       "GIT_INDEX_FILE": repository.appendingPathComponent(".git/index").path]
+            let identity = isolated.merging(["GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+                                        "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_GLOBAL": "/dev/null",
+                                        "GIT_CONFIG_NOSYSTEM": "1"]) { $1 }
+            func git(_ arguments: [String]) throws -> String {
+                let result = try #require(runProcess("/usr/bin/git", ["-C", repository.path] + arguments, environment: identity))
+                try #require(result.status == 0, "git \(arguments): \(result.output)")
+                return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            _ = try git(["init", "-q"])
+            _ = try git(["add", "-A"])
+            _ = try git(["commit", "-q", "-m", "base"])
+            let base = try git(["rev-parse", "HEAD"])
+            try "A change outside Sources/\n".write(to: repository.appendingPathComponent("NOTES.md"), atomically: true,
+                                                    encoding: .utf8)
+            _ = try git(["add", "-A"])
+            _ = try git(["commit", "-q", "-m", "head"])
             // The fake gives the same report to both runs: first none, so the fallback is run; it too finds none
-            let none = try Self.check(out, report: try Self.report([]))
+            let report = try Self.report([], commit: try git(["rev-parse", "HEAD"]))
+            let none = try Self.check(out, report: report, base: base,
+                                      runChecks: repository.appendingPathComponent("scripts/run-checks.py").path,
+                                      environment: isolated)
             #expect(none.hasPrefix("1|self-mutation: no mutant in Sources/MutatorCore/DiffFilter.swift either"), "\(none)")
+            let calls = try String(contentsOf: out.appendingPathComponent("calls.jsonl"), encoding: .utf8)
+            #expect(calls.split(separator: "\n").count == 2, "\(calls)")
         }
     }
 
