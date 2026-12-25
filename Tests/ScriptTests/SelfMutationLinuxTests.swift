@@ -142,6 +142,12 @@ import Testing
             #expect(agreed.output.contains("only on Linux: 1 key(s)\n  K9"), "\(agreed.output)")
             #expect(agreed.output.contains("macOS wall 90.0 min, tool 90.0 min"), "\(agreed.output)")
             #expect(agreed.output.contains("Linux wall 30.0 min, runner 150.0 min"), "\(agreed.output)")
+            // A record that does not say how the tool was built is compared, and the output says so
+            #expect(agreed.output.contains("does not say that the tool was built from its commit"), "\(agreed.output)")
+            let built = try Self.result(directory, "mac-built", arguments: ["--since", "base"], head: head,
+                                        verdicts: [("K1", "Killed")], record: ["builtFromHead": true])
+            let known = try Self.run(repository, ["compare", built.path, linux.path])
+            #expect(known.status == 0 && !known.output.contains("does not say"), "\(known.output)")
 
             let differs = try Self.result(directory, "mac-differs", arguments: ["--since", "base"], head: head,
                                           verdicts: [("K1", "Survived"), ("K2", "Killed"), ("K3", "NotReached")])

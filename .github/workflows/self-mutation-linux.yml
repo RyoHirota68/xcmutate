@@ -142,14 +142,26 @@ jobs:
           name: ${{ inputs.name }}-plan
           path: ${{ env.QUEUE }}
 
-      # An artifact keeps no file mode
+      # What an earlier attempt of this job kept (a part cut short at its time limit, with its journal): `part`
+      # continues it with --resume, and says that a part that finished is done. Nothing on the first attempt
+      - name: The part as an earlier attempt left it
+        if: ${{ github.run_attempt > 1 }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.name }}-part-${{ matrix.part }}
+          path: ${{ env.QUEUE }}/part-${{ matrix.part }}
+
+      # An artifact keeps no file mode. The part stops 20 minutes before the job's limit, as at Ctrl-C: the tool writes
+      # the report of what finished and the script records its exit status, which the next attempt continues from
       - name: Run part ${{ matrix.part }}
         run: |
           chmod +x "$QUEUE/xcmutate"
-          scripts/self-mutation-queue.py part "$QUEUE" "${{ matrix.part }}"
+          timeout --signal=INT --kill-after=10m 270m scripts/self-mutation-queue.py part "$QUEUE" "${{ matrix.part }}"
 
+      # Also after a failure or the time limit: the journal is what --resume continues from
       - name: Keep the part's result
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
           overwrite: true
@@ -159,6 +171,7 @@ jobs:
             ${{ env.QUEUE }}/part-${{ matrix.part }}/report.json
             ${{ env.QUEUE }}/part-${{ matrix.part }}/report.md
             ${{ env.QUEUE }}/part-${{ matrix.part }}/gaps.json
+            ${{ env.QUEUE }}/part-${{ matrix.part }}/work/journal/
           if-no-files-found: warn
           retention-days: 7
 

@@ -142,6 +142,7 @@ def whole_run(directory, runner):
         raise Refused(f"the run in {directory} was made on a tree with uncommitted changes (sources or config)")
     if record.get("builtFromHead") is False:
         raise Refused(f"the run in {directory} used a tool not built from its commit (XCMUTATE_BIN)")
+    # Nothing to refuse, and nothing that shows the build either: `compare` says so
     return record, report
 
 
@@ -277,6 +278,9 @@ def compare(mac_directory, linux_directory, linux_times=None):
                             parts=mac_record.get("mergedParts") or 1),
                  linux=read_json(linux_times) if linux_times else None)
     return dict(version=VERSION, equal=not differ, macOS=os.path.abspath(mac_directory),
+                # True: the record of the run on macOS says that the tool was built from its commit; None: it does not
+                # say (a record older than the field), which nothing here can check
+                macOSBuiltFromHead=mac_record.get("builtFromHead"),
                 linux=os.path.abspath(linux_directory), heads=dict(macOS=mac_record.get("head"), linux=linux["head"]),
                 selection=linux["selection"], keys=dict(macOS=len(mac), linux=len(on_linux),
                                                         both=len(set(mac) & set(on_linux))),
@@ -293,6 +297,8 @@ def print_comparison(result):
     print(f"macOS {result['macOS']} at {str(result['heads']['macOS'])[:12]}: {result['keys']['macOS']} keys")
     print(f"Linux {result['linux']} at {str(result['heads']['linux'])[:12]}: {result['keys']['linux']} keys")
     print(f"selection: {' '.join(result['selection'])}; keys in both: {result['keys']['both']}")
+    if result["macOSBuiltFromHead"] is not True:
+        print("note: the record of the run on macOS does not say that the tool was built from its commit")
     print("verdicts (macOS / Linux) of the keys in both:")
     for pair, count in sorted(result["pairs"].items(), key=lambda item: -item[1]):
         print(f"  {count:5d}  {pair}")
