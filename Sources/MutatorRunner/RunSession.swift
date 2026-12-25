@@ -1129,7 +1129,8 @@ public final class RunSession {
                           confirmation: config.confirmKills, restore: restore, sharedDestination: sharedDestination,
                           recheckSurvivors: config.recheckSurvivors && selector != nil,
                           sharedSessions: launchDirectly == nil,
-                          earlierKillers: reuseStore?.entries.mapValues { $0.killers.map(\.test) } ?? [:], leftovers: leftovers),
+                          earlierKillers: reuseStore?.entries.mapValues { $0.killers.map(\.test) } ?? [:], leftovers: leftovers,
+                          settledBefore: Array(results.values)),
             workers: workers)
         let mutantPhaseStart = Date()
         RunProgress.begin("mutants", hint: { executor.progressHint() })

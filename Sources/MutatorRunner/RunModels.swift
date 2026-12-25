@@ -736,6 +736,8 @@ public struct RunReport: Codable, Sendable {
     }
 
     static func score(_ results: [MutantResult], reachedOnly: Bool) -> Double? {
+        // The score that the gates judge counts as `--stop-when-gate-decided` does (an accepted mutant is Accepted here)
+        if !reachedOnly { return Gate.Tally(results, accepted: []).score }
         let detected = results.filter { $0.status.isDetected }.count
         let undetected = results.filter { reachedOnly ? $0.status == .survived : $0.status.isUndetected }.count
         return detected + undetected == 0 ? nil : Double(detected) / Double(detected + undetected)
