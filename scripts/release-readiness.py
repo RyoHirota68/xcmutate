@@ -1884,9 +1884,30 @@ DECLARATION_PREFIX = re.compile(r"(?:^|(?<=[\n;{}]))[ \t]*(?:(?:@(?!_exported)\w
                                 r"|weak|unowned|mutating|nonmutating)\b(?:\s*\(\s*set\s*\))?)\s*)+$")
 
 
-# What starts a regex literal (`/…/`, `#/…/#`), which blank_swift does not blank: a slash where an operand starts,
-# not followed by a space (`a / b`, `a/b` divide)
-REGEX_LITERAL = re.compile(r"(?:^|[=(,:\[{;!&|?]|\breturn)[ \t]*#*/(?![\s/*=])", re.M)
+# The words after which a slash starts a regex literal, not a division
+REGEX_AFTER = {"try", "await", "case", "in", "throw", "return", "else", "if", "guard", "while", "where", "repeat", "do",
+               "defer", "some", "any"}
+
+
+def has_regex(text):
+    """Whether a Swift file may hold a regex literal (`/…/`, `#/…/#`), which blank_swift does not read: a slash where
+    an operand starts (not after a name, a literal or a closing bracket, which a division follows), or `#/`. It may
+    take a division for one, never the other way round."""
+    code = blank_swift(text or "")
+    for match in re.finditer(r"/", code):
+        at = match.start()
+        if at > 0 and code[at - 1] == "#":
+            return True
+        # A space before it and none after: not an infix operator, so a regex (a line that starts with one too)
+        if at > 0 and code[at - 1].isspace() and at + 1 < len(code) and not code[at + 1].isspace():
+            return True
+        before = code[:at].rstrip()
+        if not before or before[-1] in "=(,:[{;!&|?<>+-*%^~":
+            return True
+        word = re.search(r"(\w+)$", before)
+        if word and word.group(1) in REGEX_AFTER:
+            return True
+    return False
 
 
 def imported_modules(files):
@@ -1927,7 +1948,7 @@ def tests_reaching(changed, files):
     for texts in changed.values():
         # A change outside any declaration may change what every test runs; in a file with a regex literal, whose
         # brackets are not read, where a declaration ends is not known
-        if len({outside(t) for t in texts}) > 1 or any(REGEX_LITERAL.search(blank_swift(t or "")) for t in texts):
+        if len({outside(t) for t in texts}) > 1 or any(has_regex(t) for t in texts):
             return {"*"}
         for text in texts:
             for d in swift_declarations(text or ""):
@@ -1940,6 +1961,7 @@ def tests_reaching(changed, files):
     if "*" in wide or "*" in found:
         return {"*"}
     parsed = {path: (blank_swift(text), swift_declarations(text)) for path, text in files.items()}
+    regex = {path for path, text in files.items() if has_regex(text)}
     narrow = {path: set() for path in files}
     words = lambda names: re.compile(r"(?<![\w`])(?:" + "|".join(re.escape(n) for n in sorted(names)) + r")(?![\w`])")
     searched_wide, searched = set(), {path: set() for path in files}
@@ -1954,15 +1976,18 @@ def tests_reaching(changed, files):
             searched[path] |= todo[path]
             if not names:
                 continue
-            if REGEX_LITERAL.search(code):
-                # Where its declarations end is not known: a use anywhere in the file reaches all of them
-                if words(names).search(code):
-                    for d in declarations:
-                        if d["kind"] == "func":
-                            found.add(d["name"])
-                        if d["name"] == "*":
-                            return {"*"}
-                        wide.add(d["name"])
+            if path in regex:
+                # Where its declarations end is not known, nor where its strings and comments are: a name anywhere in
+                # the file reaches all of them
+                if words(names).search(files[path]):
+                    # Its declarations read from the text as it is (what blank_swift made of it may hide some)
+                    for match in DECLARATION.finditer(files[path]):
+                        kind, name = match.group(1) or match.group(2), (match.group(3) or "").strip("`")
+                        if not name:
+                            continue
+                        if kind == "func":
+                            found.add(name)
+                        wide.add(name)
                 continue
             own_names = {d["name_at"] for d in declarations}
             for use in words(names).finditer(code):

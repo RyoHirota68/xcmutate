@@ -895,6 +895,15 @@ import Testing
         print(reach({"T.swift": 'struct T {\n    func testX() { _ = helper() }\n}\n'}, {"H.swift": [private, private.replace("1", "2")]}))
         print(reach({}, {"M.swift": ['mode = open\nfunc h() {}\n', 'mode = package\nfunc h() {}\n']}))
         print(reach({}, {"D.swift": ['let x = a / b\nlet y = c/d\nfunc h() { 1 }\n', 'let x = a / b\nlet y = c/d\nfunc h() { 2 }\n']}))
+        # Regex literals after a keyword or at the start of a line are found, and a file with one is read from its text
+        # (a quote or `/*` in it is not a string or a comment)
+        print(json.dumps([m.has_regex(t) for t in ['let a = try /\\(x/', 'case /\\(x/: break', '{ s in /\\(x/ }',
+                                                   'let r = #/ a+ /#', 'foo()\n/x/.firstMatch(in: s)', 'let x = a / b',
+                                                   'let y = c/d', 'let z = (a)/b', 'let p = "a/b"', '// a/b']]))
+        print(reach({"T.swift": 'struct T {\n    let r = /"/\n    func testX() { _ = helper() }\n}\n'},
+                    {"H.swift": [helper, helper.replace("1", "2")]}))
+        print(reach({"T.swift": 'struct T {\n    let r = #/a/*b/#\n    func testX() { _ = helper() }\n}\n'},
+                    {"H.swift": [helper, helper.replace("1", "2")]}))
         # A plain import counts with the imports of its whole test target (test_names_changed compares them)
         print(json.dumps({k: sorted(v) for k, v in sorted(m.imported_modules({
             "r:Tests/X/A.swift": 'import Foundation\n@testable import Y\n// import Z\n',
@@ -919,6 +928,8 @@ import Testing
                                              "[\"*\"]", "[\"*\"]", "[\"*\"]", "[\"*\"]",
                                              "[\"helper\", \"testX\"]", "[\"*\"]", "[\"*\"]",
                                              "[\"helper\", \"testX\"]", "[\"*\"]", "[\"helper\", \"testX\"]", "[\"*\"]", "[\"h\"]",
+                                             "[true, true, true, true, true, false, false, false, false, false]",
+                                             "[\"helper\", \"testX\"]", "[\"helper\", \"testX\"]",
                                              "{\"W\": [\"Ops\"], \"X\": [\"Foundation\", \"Y\"]}",
                                              "[[\"A\", \"passed\"], [\"B\", \"failed\"], [\"C\", \"failed\"]]",
                                              "[[\"A\", \"passed\"], [\"B\", \"failed\"], [\"C\", \"failed\"]]"],
