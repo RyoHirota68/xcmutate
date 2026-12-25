@@ -1422,8 +1422,10 @@ public enum ProjectSetup {
         guard !options.force, !options.dryRun else { return nil }
         let documentation = "The keys: \(ConfigFile.runOptionsDocumentation)"
         let target = options.configFile
+        // A file that does not parse is not refused here: the discovery reads it and names the error
+        guard (try? ConfigFile.object(at: target)) != nil || !FileManager.default.fileExists(atPath: target.path) else { return nil }
         if let old = options.legacyConfig, ConfigFile.format(of: target) == .yaml {
-            let legacy = (try? ConfigFile.object(at: old)) ?? [:]
+            guard let legacy = try? ConfigFile.object(at: old) else { return nil }
             let moved = legacy.keys.filter { $0 != "run" && $0 != "profiles" && !$0.hasPrefix("_") }.sorted()
             let profiles = (legacy["profiles"] as? [String: Any])?.keys.sorted() ?? []
             let replaced = (legacy["run"] != nil ? ["run"] : []) + (profiles.isEmpty ? [] : ["profiles \(profiles.joined(separator: ", "))"])

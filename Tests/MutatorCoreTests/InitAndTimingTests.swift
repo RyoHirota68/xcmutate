@@ -891,6 +891,15 @@ struct InitAndTimingTests {
             said = []
             #expect(try ProjectSetup.perform(options) { said.append($0) } == 1)
             #expect(said == legacy && !FileManager.default.fileExists(atPath: yaml.path))
+            // A file that does not parse is left to the discovery, which names the error: no advice to use --force
+            try #"{"exclude": ["#.write(to: json, atomically: true, encoding: .utf8)
+            #expect(ProjectSetup.refusalBeforeTrials(options) == nil)
+            try #"{"exclude": ["Old/**"], "run": {"scheme": "App"}, "profiles": {"pr": {"since": "main"}}, "_why": {}}"#.write(to: json, atomically: true, encoding: .utf8)
+            #expect(ProjectSetup.refusalBeforeTrials(options) != nil)
+            try "run: [unclosed\n".write(to: yaml, atomically: true, encoding: .utf8)
+            #expect(throws: (any Error).self) { try ConfigFile.object(at: yaml) }
+            #expect(ProjectSetup.refusalBeforeTrials(options) == nil)
+            try FileManager.default.removeItem(at: yaml)
             // --config naming the JSON file writes JSON: its run options are refused as those of a YAML file are
             let named = try ProjectSetup.targets(given: json, root: directory)
             options.configFile = named.target
