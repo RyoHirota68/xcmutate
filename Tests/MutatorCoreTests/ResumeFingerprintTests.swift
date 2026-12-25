@@ -148,6 +148,9 @@ import Testing
         let all = TestSelectionRecord(mode: "impact", onlyTesting: [], fallback: true, mapDigest: "1")
         #expect(TestSelectionRecord.resumeRefusal(earlier: a, now: all, baselineRecorded: true)?.contains("this run fell back") == true)
         #expect(TestSelectionRecord.resumeRefusal(earlier: all, now: a, baselineRecorded: true)?.contains("the run being resumed fell back") == true)
+        // Another way of choosing that came to the same suites is not the same selection
+        let auto = TestSelectionRecord(mode: "auto", onlyTesting: ["App/ATests", "App/BTests"], fallback: false, mapDigest: "1")
+        #expect(TestSelectionRecord.resumeRefusal(earlier: a, now: auto, baselineRecorded: true) == "the way the tests were chosen")
         // The same selection, in another order, is the same
         #expect(TestSelectionRecord.resumeRefusal(earlier: a, now: .init(mode: "impact", onlyTesting: ["App/BTests", "App/ATests"], fallback: false, mapDigest: "1"),
                                                   baselineRecorded: true) == nil)
@@ -157,6 +160,15 @@ import Testing
         #expect(TestSelectionRecord.resumeRefusal(earlier: nil, now: a, baselineRecorded: true) != nil)
         // No path in the message
         #expect(refusal?.contains("/") == false)
+    }
+
+    /// The way of choosing follows the order of `RunSession`: auto first, then an impact map, else all.
+    @Test func theSelectionOfTheIdentityFollowsTheOptions() {
+        let map = URL(fileURLWithPath: "/nonexistent/map.json")
+        #expect(BuildTestIdentity(config: configuration()).selection == .all)
+        #expect(BuildTestIdentity(config: configuration { $0.impactMap = map }).selection == .impact)
+        #expect(BuildTestIdentity(config: configuration { $0.selectTestsAutomatically = true }).selection == .auto)
+        #expect(BuildTestIdentity(config: configuration { $0.selectTestsAutomatically = true; $0.impactMap = map }).selection == .auto)
     }
 
     /// The journal keeps the selection, and a new journal forgets it.
