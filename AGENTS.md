@@ -125,6 +125,9 @@ Several agents or people often work on this repository on one Mac at the same ti
   <SHA> --plan`, run from a checkout of `origin/main`, lists before that the checks the change needs and the evidence
   still missing for that commit; it only reads. With `--run --checkout <clean worktree at SHA>` instead of `--plan`,
   it runs the missing ones there in one slot and plans again; it never merges.
+- When several pull requests wait for the long checks, `scripts/merge-batch.py add <number> --head <SHA>` queues one
+  for a batch that one `scripts/merge-batch.py run` checks once and then merges pull request by pull request
+  ([CONTRIBUTING.md](CONTRIBUTING.md#from-a-branch-to-main), step 7). Do not start a second `run`.
 - Stop only processes that you started (by their task or process id, or filtered by your worktree's path), never all
   processes of a script's name: other work runs the same scripts.
 
