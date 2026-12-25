@@ -570,9 +570,52 @@ public final class RunSession {
             }
             active.removeAll { journal.compileErrors[$0.key] != nil }
         }
+        // The only mutants of lines whose errors were in none of their branches, removed as `.direct` and not confirmed
+        // yet: journaled when the build passes, made collateral when a later build fails on that line again (#406)
+        // With each, what the build that failed held: it is confirmed without a build of its own when the build that
+        // passes differs from that one by this mutant alone (no other mutant removed, the same comparisons)
+        var unconfirmed: [CompileCulprit] = []
+        var unconfirmedBefore: [Int: (active: Int, observing: Set<Int>)] = [:]
+        // What the last build that failed held (set when it fails, before anything is removed or dropped)
+        var failedBuild: (active: Int, observing: Set<Int>) = (0, [])
+        // Builds that check unconfirmed culprits removed with others (`--max-bisect-builds` again, counted apart)
+        var confirmBuilds = 0
+        // The only mutants of lines that were made collateral after all (for the warning)
+        var unconfirmedGivenUp: [Mutant] = []
+        /// A failed check build blames a mutant only for a compile error: a failure without one stops the run, as in
+        /// the main build loop.
+        func compileFailureText(_ log: URL) throws -> String {
+            let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            if let message = Self.untrustedMacroStop(inLog: text) { throw RunError.stage("build", message, log: log.path) }
+            if CompilerDiagnostic.errors(inLog: text).isEmpty {
+                throw RunError.stage("build", Self.buildFailureWithoutCompilerErrors(log: text, destination: config.xcode.destination,
+                                                                                    destinationSource: Self.source(of: "destination", settings: config.settings),
+                                                                                    githubActions: DestinationAdvice.onGitHubActions,
+                                                                                    removedBesidePackage: removedBesidePackage)
+                                     + missingFileHint(inLog: text), log: log.path)
+            }
+            return text
+        }
         func recordCompileError(_ culprit: CompileCulprit) throws {
             record(culprit.mutant, .compileError, detail: culprit.detail, attribution: culprit.attribution)
+            if !culprit.unconfirmedLines.isEmpty {
+                unconfirmed.append(culprit)
+                unconfirmedBefore[culprit.mutant.id] = failedBuild
+                return
+            }
             try journal.record(compileError: culprit.mutant.key, detail: culprit.detail, attribution: culprit.attribution)
+        }
+        /// A failed build that fails again on the line of an unconfirmed culprit: that mutant was not the cause, or not
+        /// the only one; it goes as collateral (not examined).
+        func revisitUnconfirmed(inLog text: String) throws {
+            guard !unconfirmed.isEmpty else { return }
+            let (collateral, kept) = Self.revisit(unconfirmed, failingLines: errorLines(inLog: text))
+            unconfirmed = kept
+            for culprit in collateral {
+                unconfirmedGivenUp.append(culprit.mutant)
+                try recordCompileError(culprit)
+                progress("mutant #\(culprit.mutant.id) is not examined: the build still fails on its line without it")
+            }
         }
         // A simulator that is not booted is booted and shut down by xcodebuild for every test run: a destination that
         // is shut down is booted once, while the build runs, and shut down again when the run ends (also after an
@@ -628,18 +671,109 @@ public final class RunSession {
             let (ok, log) = try build(active, label: label)
             if ok {
                 (xctestrun, otherXctestruns) = xcode.xctestrun(since: firstBuildStart)
-                break
+                // The build without them passes. A culprit whose removal is the only difference from the build that
+                // failed was the cause: confirmed without a build
+                let alone = unconfirmed.filter { Self.confirmedAlone(before: unconfirmedBefore[$0.mutant.id], active: active.count, observing: observing) }
+                for culprit in alone {
+                    try journal.record(compileError: culprit.mutant.key, detail: culprit.detail, attribution: culprit.attribution)
+                }
+                let rest = unconfirmed.filter { culprit in !alone.contains { $0.mutant.id == culprit.mutant.id } }
+                unconfirmed = []
+                guard !rest.isEmpty else { break }
+                // Removed with others: a build with them added back tells. Their comparisons are left out (the build
+                // that passed had none of them), so the mutants are the only difference from that build
+                let restIDs = Set(rest.map(\.mutant.id))
+                let droppedComparisons = observing.intersection(restIDs)
+                observing.subtract(restIDs)
+                observationDropped += droppedComparisons.count
+                var pending = rest
+                var compiling: [Mutant] = []
+                var lastBuilt = false
+                while !pending.isEmpty {
+                    guard confirmBuilds < config.maxBisectBuilds else {
+                        for culprit in pending {
+                            unconfirmedGivenUp.append(culprit.mutant)
+                            try recordCompileError(CompileCulprit(mutant: culprit.mutant, attribution: .line,
+                                                                  detail: "excluded as the only mutant of its line together with other mutants, and not checked without them (the limit of bisect builds, --max-bisect-builds, was reached): \(culprit.detail)"))
+                        }
+                        lastBuilt = false
+                        break
+                    }
+                    confirmBuilds += 1
+                    let (built, checkLog) = try build(active + compiling + pending.map(\.mutant), label: "checking \(pending.count) mutant\(pending.count == 1 ? "" : "s") removed with others for a build error on their line...")
+                    lastBuilt = built
+                    if built {
+                        // They compile: back in the run, and this build is the one to test
+                        compiling += pending.map(\.mutant)
+                        break
+                    }
+                    // It fails with them and built without. With one, it is the cause. With several, those whose own
+                    // lines fail again are the cause of their errors (the mutants removed with them are not in this
+                    // build); when no such line fails, the first is tried alone
+                    let checkText = try compileFailureText(checkLog)
+                    // An error that a comparison may have caused blames no mutant: the check is repeated without them
+                    if !observing.isEmpty, observationErrors(in: checkText, mutants: active + compiling + pending.map(\.mutant)) != nil {
+                        observationDropped += observing.count
+                        observing = []
+                        lastBuilt = false
+                        continue
+                    }
+                    if pending.count == 1 {
+                        try recordCompileError(CompileCulprit(mutant: pending[0].mutant, attribution: .direct, detail: pending[0].detail))
+                        break
+                    }
+                    let failing = errorLines(inLog: checkText)
+                    let own = pending.filter { !$0.unconfirmedLines.isDisjoint(with: failing) }
+                    if !own.isEmpty {
+                        for culprit in own { try recordCompileError(CompileCulprit(mutant: culprit.mutant, attribution: .direct, detail: culprit.detail)) }
+                        pending.removeAll { culprit in own.contains { $0.mutant.id == culprit.mutant.id } }
+                        lastBuilt = false
+                        continue
+                    }
+                    let first = pending.removeFirst()
+                    guard confirmBuilds < config.maxBisectBuilds else {
+                        pending.insert(first, at: 0)
+                        continue
+                    }
+                    confirmBuilds += 1
+                    let (alone, aloneLog) = try build(active + compiling + [first.mutant], label: "checking mutant #\(first.mutant.id), removed with others for a build error on its line...")
+                    lastBuilt = alone
+                    if !alone {
+                        let aloneText = try compileFailureText(aloneLog)
+                        if !observing.isEmpty, observationErrors(in: aloneText, mutants: active + compiling + [first.mutant]) != nil {
+                            observationDropped += observing.count
+                            observing = []
+                            pending.insert(first, at: 0)
+                            continue
+                        }
+                    }
+                    if alone { compiling.append(first.mutant) }
+                    else { try recordCompileError(CompileCulprit(mutant: first.mutant, attribution: .direct, detail: first.detail)) }
+                }
+                for m in compiling { results[m.id] = nil }
+                active += compiling
+                if !compiling.isEmpty { progress("\(compiling.count) mutant\(compiling.count == 1 ? "" : "s") removed with others compile\(compiling.count == 1 ? "s" : ""): back in the run") }
+                if lastBuilt {
+                    (xctestrun, otherXctestruns) = xcode.xctestrun(since: firstBuildStart)
+                    break
+                }
+                // The last build failed and left no product to test: build again
+                continue
             }
             // The comparison that records infection must never cost a mutant: an error that it may have caused (see
             // `observationErrors`) makes those mutants be built without it, and no mutant is blamed for such an error.
             // Errors in mutated branches are handled as always in the same step
             let failedText = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            failedBuild = (active.count, observing)
             // Package macros that xcodebuild was not allowed to use stop every build whatever the mutants: no mutant is
             // blamed for errors in the code that uses them, and no build is spent on finding one
             if let message = Self.untrustedMacroStop(inLog: failedText) {
                 throw RunError.stage("build", message, log: log.path)
             }
-            if !observing.isEmpty, let split = observationErrors(in: failedText, mutants: active) {
+            // Errors that the comparisons may have caused do not count against an unconfirmed culprit
+            let split = observing.isEmpty ? nil : observationErrors(in: failedText, mutants: active)
+            try revisitUnconfirmed(inLog: split?.otherErrors ?? failedText)
+            if let split {
                 // At most two such rounds: then no mutant is compared any more, and the build goes on as without
                 if !split.located { observationRounds += 1 }
                 let drop = observationRounds >= 2 ? observing : split.dropped
@@ -785,6 +919,13 @@ public final class RunSession {
         }
         // Lines given up in the run that is resumed: their mutants come back from the journal as collateral, and the
         // warning with them (its reason is in each mutant's detail)
+        if !unconfirmedGivenUp.isEmpty {
+            var seen: Set<String> = []
+            let places = unconfirmedGivenUp.map { "\($0.file):\($0.regionLines.start)" }.filter { seen.insert($0).inserted }
+            let message = "\(unconfirmedGivenUp.count) mutant\(unconfirmedGivenUp.count == 1 ? "" : "s") alone on lines with build errors in none of their mutated branches \(unconfirmedGivenUp.count == 1 ? "was" : "were") removed without being examined: the build still failed on those lines without them, or the limit of bisect builds (--max-bisect-builds) was reached before they were checked (\(places.prefix(3).joined(separator: ", "))\(places.count > 3 ? ", …" : ""))"
+            progress("warning: " + message)
+            warnings.append(RunWarning(kind: "compileErrorLineUnresolved", message: message))
+        }
         if let warning = Self.resumedLineWarning(resumedLineMutants) {
             progress("warning: " + warning.message)
             warnings.append(warning)
@@ -2090,7 +2231,8 @@ public final class RunSession {
     /// (collateral, not examined). 1, and 2 with the line's only mutant, are `.direct`. 2 with several mutants and none
     /// pinpointed is returned in `lines`: the caller bisects among them (`bisectLines`). (The compiler can put a mutant's own error outside its branch, on the switch
     /// around it, and a statement or case removal has no branch to pinpoint. When a mutation elsewhere made the line
-    /// fail instead, that mutant keeps a CompileError it was not shown to have; the next build fails again without it, #406.)
+    /// fail instead: such a culprit is returned with `unconfirmedLines`, and the caller confirms it or makes it
+    /// collateral with later builds, #406.)
     /// On a line where another error is in a mutant's branch, an error outside the branches removes nothing: it may
     /// follow from that mutant, and the next build decides. A `.direct` attribution replaces a collateral one that
     /// another diagnostic gave the same mutant, so that the order of the errors in the log does not matter. A whole file is never removed at once
@@ -2147,8 +2289,19 @@ public final class RunSession {
                 unpinpointedLines.append(UnpinpointedLine(file: relative, line: diagnostic.line, mutants: covering, description: description))
                 continue
             }
-            for m in (pinpointed.isEmpty ? onLine : pinpointed) where culprits[m.id]?.attribution.isCollateral ?? true {
-                culprits[m.id] = CompileCulprit(mutant: m, attribution: .direct, detail: description)
+            // The line's only mutant, with the error in none of its branches: the compiler often puts a mutant's own
+            // error on the switch around it, but a mutation elsewhere can make this line fail too. It stays unconfirmed
+            // until a build without it (#406). A pinpointed error confirms it
+            let unconfirmed: Set<String> = pinpointed.isEmpty ? ["\(relative):\(diagnostic.line)"] : []
+            for m in (pinpointed.isEmpty ? onLine : pinpointed) {
+                guard let current = culprits[m.id], !current.attribution.isCollateral else {
+                    culprits[m.id] = CompileCulprit(mutant: m, attribution: .direct, detail: description, unconfirmedLines: unconfirmed)
+                    continue
+                }
+                // Already direct: a pinpointed error confirms it; another unconfirmed line is watched too
+                if current.unconfirmedLines.isEmpty { continue }
+                if unconfirmed.isEmpty { culprits[m.id] = CompileCulprit(mutant: m, attribution: .direct, detail: description) }
+                else { culprits[m.id]?.unconfirmedLines.formUnion(unconfirmed) }
             }
         }
         // Lines that share a mutant (one that spans several lines) are one group for bisection, so that each mutant is
@@ -2179,6 +2332,35 @@ public final class RunSession {
             lines.append(UnpinpointedLine(file: first.file, line: first.line, mutants: mutants, description: first.description))
         }
         return (culprits.values.sorted { $0.mutant.id < $1.mutant.id }, suspects.values.sorted { $0.id < $1.id }, lines)
+    }
+
+    /// Whether the build that passes differs from the failed one (`before`: its number of mutants and its comparisons)
+    /// by one removed mutant alone: then that mutant was the cause of the failure.
+    static func confirmedAlone(before: (active: Int, observing: Set<Int>)?, active: Int, observing: Set<Int>) -> Bool {
+        guard let before else { return false }
+        return active == before.active - 1 && observing == before.observing
+    }
+
+    /// Unconfirmed culprits after a build without them failed on `failingLines`: those whose line fails again become
+    /// collateral (`.line`, not examined); the others stay unconfirmed.
+    static func revisit(_ unconfirmed: [CompileCulprit], failingLines: Set<String>) -> (collateral: [CompileCulprit], kept: [CompileCulprit]) {
+        var collateral: [CompileCulprit] = []
+        var kept: [CompileCulprit] = []
+        for culprit in unconfirmed {
+            guard let line = culprit.unconfirmedLines.sorted().first(where: { failingLines.contains($0) }) else { kept.append(culprit); continue }
+            collateral.append(CompileCulprit(mutant: culprit.mutant, attribution: .line,
+                                             detail: "excluded as the only mutant on line \(line), but the build still fails on that line without it (the error may come from another mutant): \(culprit.detail)"))
+        }
+        return (collateral, kept)
+    }
+
+    /// The places ("file:line", relative to the sources) of the errors in a build log.
+    func errorLines(inLog log: String) -> Set<String> {
+        let root = sourceDirectory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        return Set(CompilerDiagnostic.errors(inLog: log).compactMap { diagnostic in
+            let path = URL(fileURLWithPath: diagnostic.path).standardizedFileURL.resolvingSymlinksInPath().path
+            return path.hasPrefix(root) ? "\(path.dropFirst(root.count)):\(diagnostic.line)" : nil
+        })
     }
 
     /// The warning for the mutants of lines given up in the run that is resumed (nil when there are none).

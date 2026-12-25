@@ -1350,6 +1350,48 @@ struct ConfigJournalAndReportTests {
     }
 
     /// A statement removal has no mutated branch to pinpoint: alone on its line it is still its own CompileError.
+    /// The only mutant of a line with an error in none of its branches is removed directly but unconfirmed: a later
+    /// build without it that fails on that line again makes it collateral, whether or not its declaration has other
+    /// mutants; a build that passes keeps it a direct CompileError, with no extra build (#406).
+    @Test func theOnlyMutantOfALineIsConfirmedByTheNextBuild() throws {
+        let (session, mutants) = attributionCase()
+        // Line 8, outside the branch of its only mutant: direct, unconfirmed
+        let single = session.analyzeCompileErrors(in: "/work/src/C.swift:8:5: error: nope\n", mutants: mutants).culprits
+        #expect(single.map(\.attribution) == [.direct] && single.map(\.unconfirmedLines) == [["C.swift:8"]])
+        // In its branch: confirmed at once, also when the other diagnostic comes first
+        let position = try branchPosition(session, 3)
+        for log in ["/work/src/C.swift:8:5: error: nope\n/work/src/C.swift:\(position): error: own\n",
+                    "/work/src/C.swift:\(position): error: own\n/work/src/C.swift:8:5: error: nope\n"] {
+            let pinned = session.analyzeCompileErrors(in: log, mutants: mutants).culprits
+            #expect(pinned.map(\.mutant.id) == [3] && pinned.map(\.unconfirmedLines) == [[]], "\(log)")
+        }
+        // The next build fails on line 8 again: not examined, and a requested gate cannot pass
+        let again = RunSession.revisit(single, failingLines: ["C.swift:8", "C.swift:2"])
+        #expect(again.kept.isEmpty && again.collateral.map(\.attribution) == [.line])
+        #expect(again.collateral.first?.detail.hasPrefix("excluded as the only mutant on line C.swift:8") == true)
+        let gate = try gateAfterResume(again.collateral, mutants: mutants, gate: Gate(failUnder: 50))
+        #expect(gate.exits == [ExitCodes.incomplete] && gate.report.collateralCount == 1)
+        // It fails elsewhere: still unconfirmed (decided when the build passes)
+        let elsewhere = RunSession.revisit(single, failingLines: ["C.swift:4"])
+        #expect(elsewhere.collateral.isEmpty && elsewhere.kept == single)
+        #expect(try gateAfterResume(elsewhere.kept, mutants: mutants, gate: Gate(failUnder: 50)).exits.isEmpty)
+        // Two lines outside its branch, in either order: both are watched
+        for log in ["/work/src/C.swift:8:5: error: a\n/work/src/C.swift:9:1: error: b\n", "/work/src/C.swift:9:1: error: b\n/work/src/C.swift:8:5: error: a\n"] {
+            var spanning = mutants
+            spanning[3].regionLines = LineSpan(start: 8, end: 9)
+            let both = session.analyzeCompileErrors(in: log, mutants: spanning).culprits
+            #expect(both.map(\.unconfirmedLines) == [["C.swift:8", "C.swift:9"]], "\(log)")
+            #expect(RunSession.revisit(both, failingLines: ["C.swift:9"]).collateral.count == 1)
+        }
+        // Confirmed without a build only when the build that passes lacks this mutant alone, with the same comparisons
+        #expect(RunSession.confirmedAlone(before: (active: 10, observing: [1]), active: 9, observing: [1]))
+        #expect(!RunSession.confirmedAlone(before: (active: 10, observing: [1]), active: 8, observing: [1]))
+        #expect(!RunSession.confirmedAlone(before: (active: 10, observing: [1]), active: 9, observing: []))
+        #expect(!RunSession.confirmedAlone(before: nil, active: 9, observing: []))
+        // The places of a log's errors, relative to the sources
+        #expect(session.errorLines(inLog: "/work/src/C.swift:8:5: error: a\n/elsewhere/X.swift:3:1: error: b\n/work/src/C.swift:9:1: warning: c\n") == ["C.swift:8"])
+    }
+
     @Test func aStatementRemovalAloneOnItsLineIsItsOwnError() throws {
         let source = """
         final class D {
