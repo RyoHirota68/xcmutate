@@ -50,8 +50,8 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   with the candidate's tests, and the lines changed after them) when the head has no passing run: it answers a failure
   once a later pull request added the tests. The description's explanations count only when its author can push to
   the repository (it can be edited after the merge). A run on the fallback file never counts. A pull request that changes only
-  tests gets none; one merged by scripts/merge-batch.py was checked on a batch commit, which does not count
-  for it yet (#436).
+  tests gets none. One merged by scripts/merge-batch.py counts with the self-mutation of its batch commit, from
+  batches.jsonl (--batches), when every pull request of the batch was merged (#436).
 - **Tests changed after a pull request (#435)**: for a pull request whose run on its head passed with a record of the
   tests that detected each mutant, the mutants whose test is declared in a Swift file of Tests/ that a commit of main
   after its merge base changed (before or after the change; all of them when another input of the tests changed) are
@@ -1380,7 +1380,70 @@ def github_pull_items(source, listed, target, unread, head=None):
     return [i for i in items if not i.get("run") or i["status"] not in ("passed", "failed") or newest[i["run"]] is i]
 
 
-def pull_items(source, facts, candidate, local, unread):
+def read_batches(paths):
+    """The records of scripts/merge-batch.py's batches.jsonl files (a file, or its directory)."""
+    records = []
+    for path in paths:
+        path = os.path.join(path, "batches.jsonl") if os.path.isdir(path) else path
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.readlines()
+        except OSError as error:
+            raise Failure(f"--batches {path}: {error.strerror}")
+        for text in lines:
+            try:
+                record = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(record, dict):
+                records.append(record)
+    return records
+
+
+def batch_pull_items(batches, target):
+    """Evidence for one pull request from the batches of scripts/merge-batch.py that merged it (#436): the batch commit
+    is `main` with the pull requests of the batch squashed onto it, and its self-mutation (since that `main`) mutated
+    their lines with the tests of all of them. It counts once every pull request of the batch is merged: else tests
+    of one that was not may have killed its mutants."""
+    number = int(target["label"][1:]) if target["label"].startswith("#") else None
+    items = []
+    for record in batches:
+        prs, heads = record.get("prs") or [], record.get("heads") or []
+        if number not in prs or len(heads) != len(prs) or heads[prs.index(number)] != target["head"]:
+            continue
+        merged = record.get("merged") or []
+        run = record.get("selfMutation")
+        if record.get("result") != "passed" or number not in merged or not isinstance(run, dict):
+            continue
+        common = dict(source=f"merge batch {record.get('id')}", commit=record.get("commit"),
+                      inputs={"base": record.get("base"), "since": run.get("since") or run.get("baseCommit")},
+                      at=run.get("ended") or record.get("ended"), toolchain=None, minutes=None)
+        others = [p for p in prs if p not in merged]
+        if record.get("unchecked") or others:
+            items.append(item("self-mutation", "incomplete", "only part of its batch was merged (not "
+                              + ", ".join(f"#{p}" for p in others) + "): tests of those may have killed its mutants",
+                              **common))
+        elif (run.get("since") or run.get("baseCommit")) != record.get("base"):
+            items.append(item("self-mutation", "stale", "the batch's self-mutation was not compared with its base",
+                              **common))
+        elif run.get("dirty") is not False:
+            items.append(item("self-mutation", "stale", "run on a tree with uncommitted changes", **common))
+        elif run.get("builtFromHead") is not True:
+            items.append(item("self-mutation", "incomplete", "the record does not show that the tool was built from"
+                              " the batch commit", **common))
+        elif run.get("fallback"):
+            items.append(item("self-mutation", "incomplete", f"{FALLBACK_REASON}, not on the lines that changed",
+                              **common))
+        elif run.get("result") == "passed":
+            items.append(item("self-mutation", "passed", f"on the batch commit {str(record.get('commit'))[:12]}: "
+                              f"{run.get('line') or 'passed'}", killed=run.get("killed"),
+                              batch={"base": record.get("base"), "prs": merged}, **common))
+        else:
+            items.append(item("self-mutation", "incomplete", f"the batch's self-mutation: {run.get('line')}", **common))
+    return items
+
+
+def pull_items(source, facts, candidate, local, unread, batches=()):
     """One row per commit of main since the base that changed code of Sources/: its self-mutation, decided as a check
     on the candidate is (a failure decides, a pass does not while a job runs), with what decided it."""
     targets = pull_targets(source, facts, candidate)
@@ -1421,6 +1484,7 @@ def pull_items(source, facts, candidate, local, unread):
         truncated = ([item("self-mutation", "incomplete", f"not every run of checks.yml since {start} could be"
                            f" listed ({warning})", source="checks.yml runs", at=None)] if warning else [])
         evidence = (local_pull_items(local, target, explains) + github_pull_items(source, listed, target, unread)
+                    + batch_pull_items(batches, target)
                     + truncated)
         if target["runner"] is not True:
             # Its scripts passed self-mutation whatever survived (or GitHub did not tell whether they do): what they
@@ -1566,7 +1630,10 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         # The killing tests of the newest pass at the head that records them (a newer pass of checks.yml records none)
         passes = [e for e in pull.get("evidence") or [] if e["status"] == "passed" and not e.get("atCandidate")
                   and isinstance(e.get("killed"), dict)]
-        killed = max(passes, key=lambda e: e.get("at") or "")["killed"] if passes else None
+        newest = max(passes, key=lambda e: e.get("at") or "") if passes else {}
+        killed = newest.get("killed")
+        # A run on a batch commit had main at the batch's base and the tests of every pull request of the batch
+        batch = newest.get("batch") or {}
         if killed is None or not pull.get("since"):
             unchecked.append(pull["check"])
             continue
@@ -1576,13 +1643,14 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         # and before the merge), but none of the pull request's own (its merge commit, the commits of a rebase merge,
         # those of the head itself)
         number = int(pull["check"][1:]) if pull["check"].startswith("#") else None
-        since_then = first_parents(source, pull["since"], candidate)
+        own = set(batch.get("prs") or []) | ({number} if number is not None else set())
+        since_then = first_parents(source, batch.get("base") or pull["since"], candidate)
         later = [c for c in since_then or [] if c["commit"] != pull["commit"]
                  and not contains(source, pull["head"], c["commit"])]
         changed = [(c, test_names_changed(source, c["parent"], c["commit"]) if c["parent"] else None) for c in later]
         try:
-            changed = [(c, got) for c, got in changed if not got or number is None
-                       or (merged_as(source, c["commit"], order) or {}).get("number") != number]
+            changed = [(c, got) for c, got in changed if not got or not own
+                       or (merged_as(source, c["commit"], order) or {}).get("number") not in own]
         except Failure as error:
             rows.append(dict(row, status="incomplete", reason=f"GitHub did not tell which pull request merged a"
                              f" commit after it ({error}): make the report again"))
@@ -1807,7 +1875,7 @@ def report(args, source):
     # needs its own run on its head; a candidate whose release checks still list self-mutation runs it on the whole
     # diff instead
     sections["pulls"] = ([] if "self-mutation" in names
-                         else pull_items(source, facts, candidate, args.local, unread))
+                         else pull_items(source, facts, candidate, args.local, unread, read_batches(args.batches)))
     # The mutants of those pull requests whose killing tests a later commit changed: run again at the candidate
     sections["retests"], unchecked = retest_items(source, facts, candidate, sections["pulls"], args.self_mutation_dir,
                                                   unread)
@@ -2070,6 +2138,8 @@ def main():
     parser.add_argument("--local", action="append", default=[], metavar="FILE",
                         help="a results.jsonl of scripts/run-checks.py, or a directory whose *.jsonl files are read"
                              " (repeatable)")
+    parser.add_argument("--batches", action="append", default=[], metavar="FILE",
+                        help="a batches.jsonl of scripts/merge-batch.py, or its directory (repeatable)")
     parser.add_argument("--self-mutation-dir", action="append", default=[], metavar="DIR",
                         help="a directory of scripts/self-mutation.sh to judge against the candidate (repeatable)")
     parser.add_argument("--now", help="the time to measure what is left from (ISO 8601, UTC), e.g. the planned tag")

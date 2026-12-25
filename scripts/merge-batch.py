@@ -69,8 +69,9 @@ checks ran on more code than it brings, and a later pull request of the batch ca
 same code); when that later one is then not merged, `main` holds code that no check ran on, which `run` says and
 batches.jsonl records (`unchecked`). As for a pull request merged on its own (CONTRIBUTING.md, "From a branch to
 `main`"), the release runs its long checks on its commit. Self-mutation is not among them: before a release,
-scripts/release-readiness.py asks for it on the head of each merged pull request, which the run on a batch commit is
-not, or at the candidate since the pull request's merge base. A failure of the tools themselves (no slot, a push or a dispatch refused, no runner
+scripts/release-readiness.py asks for it on the head of each merged pull request, or at the candidate since the pull
+request's merge base; the self-mutation of a batch commit, which batches.jsonl records (`selfMutation`, with the tests
+that killed each mutant), counts for the pull requests of the batch when all of them were merged. A failure of the tools themselves (no slot, a push or a dispatch refused, no runner
 for the regressions after the retries of watch-regressions.py) stops `run` with the reason, and the batch stays
 queued. A pull request is never merged when a check of its batch did not pass, and `run` never uses `--admin`.
 
@@ -472,6 +473,8 @@ class Runner:
         record = {"id": batch_id, "base": base, "commit": commit, "prs": prs,
                   "heads": [e["head"] for e in applied], "started": stamp()}
         outcome = self.check(applied, base, commit, batch_id, record)
+        if outcome.get("selfMutation"):
+            record["selfMutation"] = outcome["selfMutation"]
         record.update(ended=stamp(), result=outcome["result"], checks=outcome["names"],
                       regressions=outcome["regressions"], failed=outcome["failed"])
         if outcome["result"] == "passed" and applied[0].get("gate"):
@@ -529,6 +532,7 @@ class Runner:
     def check(self, applied, base, commit, batch_id, record):
         # `swift test` with every unit test on macOS (the job unit-tests, not required) runs on the batch commit too
         names, regressions, local_regressions = ["swift-test"], False, self.args.regressions == "local"
+        self_mutation = None
         for entry in applied:
             own, needs = selection(base, entry["head"])
             names += [n for n in own if n not in names]
@@ -568,6 +572,8 @@ class Runner:
                                f"{', '.join(unobserved)} on {commit[:12]}")
                 if status != 0 and not failed:
                     raise Stop(f"run-checks.py exited {status} although every check passed")
+                if "self-mutation" in names_here:
+                    self_mutation = self.release_record(commit, base)
             finally:
                 run([script("heavy-slot.py"), "release"])
             if regressions_run and failed:
@@ -588,6 +594,7 @@ class Runner:
             if regressions_run:
                 self.git("push", "-q", "origin", "--delete", branch, check=False)
         return {"result": "failed" if failed else "passed", "names": names, "failed": failed, "lines": lines,
+                "selfMutation": self_mutation,
                 "regressions": "local" if regressions and local_regressions else (
                     "github" if regressions else "not needed")}
 
@@ -614,6 +621,30 @@ class Runner:
     def stream(self, command):
         print(f"$ {' '.join(command)}", flush=True)
         return subprocess.run(command, cwd=self.git.checkout).returncode
+
+    def release_record(self, commit, base):
+        """The line of .build/checks/results.jsonl that run-checks.py wrote for the self-mutation of the batch commit
+        (its result, the commit it compared with, the tests that killed each mutant), for batches.jsonl:
+        scripts/release-readiness.py counts it for the pull requests of the batch once all of them are merged (#436)."""
+        try:
+            with open(os.path.join(self.git.checkout, ".build", "checks", "results.jsonl")) as f:
+                texts = f.readlines()
+        except OSError:
+            say("warning: no .build/checks/results.jsonl in the checkout: batches.jsonl keeps no self-mutation")
+            return None
+        lines = []
+        for text in texts:
+            try:   # a line cut short by an earlier run that was stopped is skipped, not the whole file
+                lines.append(json.loads(text))
+            except ValueError:
+                continue
+        mine = [l for l in lines if isinstance(l, dict) and l.get("check") == "self-mutation" and l.get("head") == commit]
+        if not mine:
+            say(f"warning: results.jsonl has no self-mutation of {commit[:12]}: batches.jsonl keeps none")
+            return None
+        keep = ("result", "line", "since", "baseCommit", "dirty", "builtFromHead", "fallback", "killed", "survived",
+                "started", "ended", "toolchain")
+        return {k: mine[-1][k] for k in keep if k in mine[-1]}
 
     def results(self, commit):
         try:

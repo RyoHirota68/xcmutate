@@ -104,6 +104,13 @@ import Testing
     results = [{"check": n, "commit": head, "result": "failed" if broken else "passed", "line": n + " line",
                 "clean": not dirty} for n in names]
     json.dump({"results": results}, open(".build/checks/results.json", "w"))
+    if "self-mutation" in names:
+        # The fuller record of a release check, with the tests that killed each mutant
+        with open(".build/checks/results.jsonl", "a") as f:
+            f.write(json.dumps({"check": "self-mutation", "head": head, "result": "passed", "since": args[1],
+                                "dirty": False, "builtFromHead": True, "killed": {"Sources/A.swift::f()::op::1": ["T/t()"]},
+                                "line": "self-mutation: 1 mutant: 1 Killed", "ended": "2026-12-30T12:00:00Z",
+                                "other": "left out"}) + "\n")
     sys.exit(1 if broken else 0)
     """#
 
@@ -244,6 +251,26 @@ import Testing
                     "\(comments)")
             for number in [1, 2, 3] { #expect(try world.status(of: number) == "merged") }
             #expect(world.calls("gh").allSatisfy { !$0.contains("--admin") })
+        }
+    }
+
+    /// The self-mutation of a batch is kept in batches.jsonl, so that scripts/release-readiness.py counts it for the
+    /// pull requests of the batch once all of them are merged (#436).
+    @Test func keepsTheSelfMutationOfABatchForTheRelease() throws {
+        try Self.world { world in
+            try world.pullRequest(1, ["one.txt": "1\n", "run-self-mutation": ""])
+            try world.pullRequest(2, ["two.txt": "2\n"])
+            try world.add(1, 2)
+            let result = try world.runOnce()
+            #expect(result.status == 0, "\(result.output)")
+            let text = try String(contentsOf: world.queue.appendingPathComponent("batches.jsonl"), encoding: .utf8)
+            let record = try #require(text.split(separator: "\n").last.flatMap {
+                try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] })
+            let run = try #require(record["selfMutation"] as? [String: Any], "\(record)")
+            #expect(run["since"] as? String == world.base && run["result"] as? String == "passed")
+            #expect(run["killed"] as? [String: [String]] == ["Sources/A.swift::f()::op::1": ["T/t()"]])
+            #expect(run["other"] == nil)
+            #expect(record["merged"] as? [Int] == [1, 2], "\(record)")
         }
     }
 
