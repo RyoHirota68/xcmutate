@@ -111,6 +111,7 @@ public struct MutantResult: Codable, Sendable {
     }
 
     /// Start of the `detail` of a CompileError that removed a whole declaration (`RunSession.analyzeCompileErrors`).
+    /// Wording for people only: whether a mutant was removed with its declaration is `CompileAttribution`, never this text.
     public static let collateralDetailPrefix = "excluded with the other mutants of "
 }
 
@@ -869,6 +870,40 @@ public struct RunReport: Codable, Sendable {
         if unknownKeys > 0 { lines.append("\(unknownKeys) keys given with --only name no mutant") }
         return lines
     }
+}
+
+/// Why a failed build put a mutant down as a CompileError. It is recorded with the mutant (the journal keeps it for
+/// `--resume`), so that what counts as examined never depends on the wording of the detail.
+public enum CompileAttribution: String, Codable, Sendable {
+    /// A diagnostic in the mutant's own branch, or on a line that it rewrites. When the position is in no mutated
+    /// branch, every mutant on the line is attributed so (the rule of `RunSession.analyzeCompileErrors`, step 2),
+    /// though not each of them need be the cause: they count as examined, as they did before this was recorded.
+    case direct
+    /// A diagnostic in the mutant's declaration but on no mutated line: every mutant of the declaration was removed,
+    /// innocent ones among them (`MutantResult.collateral`). They were not examined.
+    case declaration
+    /// Bisection found that the build fails with this mutant and passes without it.
+    case bisection
+
+    /// Removed with its whole declaration, without being shown not to compile itself.
+    public var isCollateral: Bool { self == .declaration }
+}
+
+extension MutantResult {
+    /// The CompileError of a mutant that a failed build removed: `collateral` comes from the attribution alone, in a
+    /// fresh run and in one resumed from the journal alike.
+    static func compileError(_ mutant: Mutant, detail: String?, attribution: CompileAttribution?) -> MutantResult {
+        var result = MutantResult(mutant: mutant, status: .compileError, killedBy: [], durationSeconds: nil, attempts: 0, detail: detail)
+        if attribution?.isCollateral == true { result.collateral = true }
+        return result
+    }
+}
+
+/// A mutant that a failed build removes: why (`attribution`) and the compiler's words for people (`detail`).
+struct CompileCulprit: Equatable {
+    var mutant: Mutant
+    var attribution: CompileAttribution
+    var detail: String
 }
 
 /// `--shard k/n`: which share a mutant belongs to.

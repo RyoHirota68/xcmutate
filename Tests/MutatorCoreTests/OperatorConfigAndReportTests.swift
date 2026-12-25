@@ -573,7 +573,7 @@ struct ConfigJournalAndReportTests {
         #expect(!journal.load())
         try journal.start(fingerprint: "abc")
         try journal.record(baseline: BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0))
-        try journal.record(compileError: "k-compile", detail: "A.swift:1:1: nope")
+        try journal.record(compileError: "k-compile", detail: "A.swift:1:1: nope", attribution: .declaration)
         try journal.record(Self.settled(Self.observation("k1", id: 1, failed: 1)))
         try journal.record(Self.settled(Self.observation("k2", id: 2)))
         journal.close()
@@ -589,7 +589,7 @@ struct ConfigJournalAndReportTests {
         #expect(reloaded.header?.fingerprint == "abc")
         #expect(reloaded.header?.toolVersion == ToolInfo.version)
         #expect(reloaded.baseline == BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0))
-        #expect(reloaded.compileErrors == ["k-compile": "A.swift:1:1: nope"])
+        #expect(reloaded.compileErrors == ["k-compile": .init(key: "k-compile", detail: "A.swift:1:1: nope", attribution: .declaration)])
         #expect(Set(reloaded.settled.keys) == ["k1", "k2"])
         #expect(reloaded.settled["k1"] == Self.settled(Self.observation("k1", id: 1, failed: 1)))
         #expect(!reloaded.hasOlderObservations)
@@ -1024,17 +1024,19 @@ struct ConfigJournalAndReportTests {
                                  extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
         let session = RunSession(config: RunConfiguration(root: URL(fileURLWithPath: "/repo"), files: ["C.swift"], changedLines: nil, onlyKeys: [],
                                                           xcode: xcode, prepareCommand: nil, workDirectory: work))
-        func analyze(_ line: Int) -> (culprits: [Int], suspects: [Int], details: [String]) {
+        func analyze(_ line: Int) -> (culprits: [Int], suspects: [Int], details: [String], attributions: [CompileAttribution]) {
             let result = session.analyzeCompileErrors(in: "/work/src/C.swift:\(line):9: error: nope\n", mutants: mutants)
-            return (result.culprits.map(\.0.id), result.suspects.map(\.id), result.culprits.map(\.1))
+            return (result.culprits.map(\.mutant.id), result.suspects.map(\.id), result.culprits.map(\.detail), result.culprits.map(\.attribution))
         }
         // On a mutated line: the mutants of that line, not the body-wide one that merely covers it.
         #expect(analyze(4).culprits == [1, 2])
+        #expect(analyze(4).attributions == [.direct, .direct])
         // In the same function but not on a mutated line: every mutant of that function (and only of that function).
         let widened = analyze(5)
         #expect(widened.culprits == [0, 1, 2])
         #expect(widened.suspects.isEmpty)
         #expect(widened.details.allSatisfy { $0.contains("excluded with the other mutants of C.f(_:)") })
+        #expect(widened.attributions == [.declaration, .declaration, .declaration])
         // Outside any mutated declaration: left for bisection over the file.
         let elsewhere = analyze(2)
         #expect(elsewhere.culprits.isEmpty)
@@ -1095,5 +1097,143 @@ struct ConfigJournalAndReportTests {
         #expect(inCopy?.located == true && unmutated?.located == false)
         // An error in a file without mutants is not the comparison's doing
         #expect(session.observationErrors(in: "/work/src/Other.swift:4:9: error: nope\n", mutants: mutants) == nil)
+        // A failed comparison and a mutant that does not compile in one build: the comparison goes and blames nobody;
+        // the other error is passed on and attributed as always, a mutant of its own branch directly (#379)
+        let plain = try #require(mutants.map(\.id).first { $0 != observed && branches[$0] != nil })
+        session.observing.remove(plain)
+        let mixed = try #require(session.observationErrors(in: "/work/src/C.swift:\(position(copies[observed]!)): error: nope\n"
+                                                           + "/work/src/C.swift:\(position(branches[plain]!)): error: own\n", mutants: mutants))
+        #expect(mixed.dropped == [observed])
+        let own = session.analyzeCompileErrors(in: mixed.otherErrors, mutants: mutants).culprits
+        #expect(own.map(\.mutant.id) == [plain] && own.map(\.attribution) == [.direct])
+    }
+
+    // MARK: compile-error attribution, from the diagnostics to the gate (#379)
+
+    /// The mutants of `compileErrorsAreNarrowedBeforeBisecting`: in C.f(_:) 0 (empty body), 1 and 2 (line 4); in C.g(_:) 3 (line 8).
+    private func attributionCase() -> (session: RunSession, mutants: [Mutant]) {
+        let source = """
+        final class C {
+            var n = 0
+            func f(_ a: Int) {
+                let x = a > 0 ? 1 : 2
+                n = x
+                print(n)
+            }
+            func g(_ a: Int) -> Bool { a > 1 }
+        }
+
+        """
+        let options = GeneratorOptions(operators: [.boundary, .ternarySwap, .emptyBody])
+        let mutants = FileProcessor(options: options).process(source: source, file: "C.swift", firstID: 0).mutants
+        let xcode = XcodeOptions(container: [], scheme: nil, destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
+                                 extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+        let session = RunSession(config: RunConfiguration(root: URL(fileURLWithPath: "/repo"), files: ["C.swift"], changedLines: nil, onlyKeys: [],
+                                                          xcode: xcode, prepareCommand: nil, workDirectory: URL(fileURLWithPath: "/work")))
+        return (session, mutants)
+    }
+
+    /// The compiler's diagnostics through the analysis, the journal, a reload (as `--resume` reads it) and the gate:
+    /// the culprits recorded, read back, made into results, and the rest Killed.
+    private func gateAfterResume(_ culprits: [CompileCulprit], mutants: [Mutant], survived: Set<Int> = [], gate: Gate) throws -> (report: RunReport, exits: [Int32]) {
+        try withTemporaryDirectory { directory in
+            let url = directory.appendingPathComponent("journal.jsonl")
+            let journal = Journal(url: url)
+            try journal.start(fingerprint: "f")
+            for culprit in culprits { try journal.record(compileError: culprit.mutant.key, detail: culprit.detail, attribution: culprit.attribution) }
+            journal.close()
+            let reloaded = Journal(url: url)
+            #expect(reloaded.load())
+            let results = mutants.map { mutant -> MutantResult in
+                if let failure = reloaded.compileErrors[mutant.key] { return .compileError(mutant, detail: failure.detail, attribution: failure.resumedAttribution) }
+                return MutantResult(mutant: mutant, status: survived.contains(mutant.id) ? .survived : .killed, killedBy: survived.contains(mutant.id) ? [] : ["T/t()"],
+                                    durationSeconds: 1, attempts: 1, detail: nil)
+            }
+            let report = RunReport(scope: "files", root: "/repo", files: ["C.swift"], skippedFiles: [:], baseline: nil, durations: RunDurations(),
+                                   results: results, ignored: [], warnings: [])
+            return (report, gate.evaluate(report).map(\.exitCode))
+        }
+    }
+
+    /// A declaration-wide exclusion keeps an otherwise passing gate incomplete (exit 7); a mutant that the compiler
+    /// rejected directly does not.
+    @Test func aDeclarationWideExclusionKeepsTheGateIncompleteAfterAResume() throws {
+        let (session, mutants) = attributionCase()
+        // An unmutated line of C.f(_:): its three mutants go together
+        let declaration = session.analyzeCompileErrors(in: "/work/src/C.swift:5:9: error: nope\n", mutants: mutants).culprits
+        #expect(declaration.map(\.attribution) == [.declaration, .declaration, .declaration])
+        let removed = try gateAfterResume(declaration, mutants: mutants, gate: Gate(failUnder: 50))
+        #expect(removed.report.collateralCount == 3)
+        #expect(removed.exits == [ExitCodes.incomplete])
+        #expect(AgentReport(report: removed.report).incompleteReasons == ["collateral"])
+        // The line of the mutant of C.g(_:): that mutant alone, which was examined
+        let direct = session.analyzeCompileErrors(in: "/work/src/C.swift:8:34: error: nope\n", mutants: mutants).culprits
+        #expect(direct.map(\.mutant.id) == [3] && direct.map(\.attribution) == [.direct])
+        let rejected = try gateAfterResume(direct, mutants: mutants, gate: Gate(failUnder: 50))
+        #expect(rejected.report.collateralCount == 0)
+        #expect(rejected.exits.isEmpty)
+        #expect(AgentReport(report: rejected.report).incompleteReasons == nil)
+        // Found by bisection: the build fails with the mutant and passes without it; examined
+        let bisected = try gateAfterResume([CompileCulprit(mutant: mutants[3], attribution: .bisection, detail: "found by bisection: x")],
+                                           mutants: mutants, gate: Gate(failUnder: 50))
+        #expect(bisected.exits.isEmpty)
+        // A gate that fails for another reason stays that failure; "incomplete" is not added
+        let failing = try gateAfterResume(declaration, mutants: mutants, survived: [3], gate: Gate(failOnSurvived: true))
+        #expect(failing.exits == [ExitCodes.survived])
+        // Two diagnostics for the same declaration: each mutant once
+        let twice = session.analyzeCompileErrors(in: "/work/src/C.swift:5:9: error: nope\n/work/src/C.swift:6:9: error: again\n", mutants: mutants).culprits
+        #expect(twice.map(\.mutant.id) == [0, 1, 2])
+    }
+
+    /// The detail is for people: other wording on a collateral mutant, or a direct error whose text begins like the
+    /// collateral one, changes neither the attribution, the counts nor the gate.
+    @Test func theDetailsWordingDoesNotDecideTheAttribution() throws {
+        let (session, mutants) = attributionCase()
+        let declaration = session.analyzeCompileErrors(in: "/work/src/C.swift:5:9: error: nope\n", mutants: mutants).culprits
+        let reworded = declaration.map { CompileCulprit(mutant: $0.mutant, attribution: $0.attribution, detail: "removed together: \($0.mutant.scope.id)") }
+        let collateral = try gateAfterResume(reworded, mutants: mutants, gate: Gate(failUnder: 50))
+        #expect(collateral.report.collateralCount == 3)
+        #expect(collateral.exits == [ExitCodes.incomplete])
+        let lookalike = CompileCulprit(mutant: mutants[3], attribution: .direct,
+                                       detail: "\(MutantResult.collateralDetailPrefix)C.g(_:) (the error is in this declaration, not on a mutated line): C.swift:8:34: error: nope")
+        let direct = try gateAfterResume([lookalike], mutants: mutants, gate: Gate(failUnder: 50))
+        #expect(direct.report.collateralCount == 0)
+        #expect(direct.exits.isEmpty)
+        #expect(direct.report.results[3].collateral == nil)
+        // The public JSON flag is unchanged: present and true on a collateral mutant, absent otherwise
+        let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: collateral.report))) as? [String: Any])
+        let results = try #require(json["results"] as? [[String: Any]])
+        #expect(results.filter { $0["collateral"] as? Bool == true }.count == 3)
+        let directJSON = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: direct.report))) as? [String: Any])
+        #expect((directJSON["results"] as? [[String: Any]])?.contains { $0["collateral"] != nil } == false)
+    }
+
+    /// A journal line of a compile error without its attribution (a format before it): the lines after it are still
+    /// read and nothing is cut off, and the record counts as a declaration-wide exclusion, never by its wording.
+    @Test func aCompileErrorWithoutItsAttributionIsReadConservatively() throws {
+        try withTemporaryDirectory { directory in
+            let url = directory.appendingPathComponent("journal.jsonl")
+            let journal = Journal(url: url)
+            try journal.start(fingerprint: "f")
+            journal.close()
+            let old = #"{"compileError":{"key":"k","detail":"A.swift:1:1: error: nope"}}"# + "\n"
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(old.utf8))
+            try handle.close()
+            let later = Journal(url: url)
+            #expect(later.load())
+            try later.record(Self.settled(Self.observation("k1", id: 1, failed: 1)))
+            try later.recordFinished()
+            later.close()
+            let size = try Data(contentsOf: url).count
+            let reloaded = Journal(url: url)
+            #expect(reloaded.load())
+            #expect(try Data(contentsOf: url).count == size)
+            #expect(reloaded.finished)
+            #expect(Set(reloaded.settled.keys) == ["k1"])
+            #expect(reloaded.compileErrors["k"]?.attribution == nil)
+            #expect(reloaded.compileErrors["k"]?.resumedAttribution == .declaration)
+        }
     }
 }
