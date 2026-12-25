@@ -19,9 +19,11 @@ import Testing
         return root
     }
 
-    static func plan(_ root: URL, _ arguments: [String], minutes: [String: Double], in directory: URL) throws -> (status: Int32, document: [String: Any]?, output: String) {
+    static func plan(_ root: URL, _ arguments: [String], minutes: [String: Double], json: String? = nil, in directory: URL) throws -> (status: Int32, document: [String: Any]?, output: String) {
         let file = directory.appendingPathComponent("minutes.json")
-        try JSONSerialization.data(withJSONObject: minutes).write(to: file)
+        if let json { try json.write(to: file, atomically: true, encoding: .utf8) } else {
+            try JSONSerialization.data(withJSONObject: minutes).write(to: file)
+        }
         let out = directory.appendingPathComponent("plan.json")
         let result = try #require(runProcess("/bin/sh", ["-c", "\"$0\" \"$@\" > \"\(out.path)\"", "/usr/bin/python3", script,
                                                          "--root", root.path, "plan", "--minutes", file.path] + arguments))
@@ -47,6 +49,19 @@ import Testing
             // The plan is printed
             #expect(result.output.contains("batch 1: A C D (about 19 min, timeout 58 min)"), "\(result.output)")
             #expect(result.output.contains("not measured, 8 min each: New"), "\(result.output)")
+        }
+    }
+
+    /// Equal minutes go by name, each to the first of the lightest batches, and the same input gives the same plan.
+    @Test func breaksTiesByNameAndPlansTheSameEachTime() throws {
+        try withTemporaryDirectory { directory in
+            let root = try Self.fixtures(["D", "C", "B", "A", "E"], in: directory)
+            // The same minutes, written in two orders
+            let first = try Self.plan(root, ["--batches", "2"], minutes: [:], json: #"{"A": 3, "B": 3, "C": 3, "D": 3, "E": 3}"#, in: directory)
+            #expect(Self.batches(first.document).map { $0["fixtures"] as? String } == ["A C E", "B D"])
+            let second = try Self.plan(root, ["--batches", "2"], minutes: [:], json: #"{"E": 3, "D": 3, "C": 3, "B": 3, "A": 3}"#, in: directory)
+            #expect(first.output == second.output)
+            #expect(NSDictionary(dictionary: first.document ?? [:]) == NSDictionary(dictionary: second.document ?? [:]))
         }
     }
 
