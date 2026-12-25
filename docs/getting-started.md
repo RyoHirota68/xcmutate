@@ -97,7 +97,7 @@ xcmutate 0.22.0: 2 mutants (scope: all)
 Survived / not reached:
   (of 1 Survived, 1 never had a different value in the tests (they need an input), 0 had one that no test checked (they need an assertion))
   Sources/Shop/Price.swift:2:11 [Survived] boundary `>` -> `>=`  (isExpensive(_:))
-    No test input changes this value. Test the exact boundary and assert on the result.
+    No test input changes this value. Try price = 100, where `>` and `>=` differ, and assert on the result.
     key: Sources/Shop/Price.swift::isExpensive(_:)::boundary::3cdaf5b521d8a78f
 ```
 
@@ -254,10 +254,10 @@ Survived / not reached:
     No test input changes this value. Make the guard fail and check the early exit.
     key: Sources/PriceKit/Cart.swift::Cart.add(_:)::guard-removal::ff3c273c99a4d589
   Sources/PriceKit/Cart.swift:8:21 [Survived] boundary `>` -> `>=`  (Cart.add(_:))
-    No test input changes this value. Test the exact boundary and assert on the result.
+    No test input changes this value. Try price = 0, where `>` and `>=` differ, and assert on the result.
     key: Sources/PriceKit/Cart.swift::Cart.add(_:)::boundary::75d7e31db850b6ad
   Sources/PriceKit/Cart.swift:15:16 [Survived] boundary `>=` -> `>`  (Cart.total())
-    No test input changes this value. Test the exact boundary and assert on the result.
+    No test input changes this value. Try sum = 1000, where `>=` and `>` differ, and assert on the result.
     key: Sources/PriceKit/Cart.swift::Cart.total()::boundary::f309fc6b68d464a4
   Sources/PriceKit/Cart.swift:23:9 [NotReached] side-effect-removal remove `record("checkout \(amount)")`  (Cart.checkout())
     Add a test that reaches this code.

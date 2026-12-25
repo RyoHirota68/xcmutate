@@ -93,7 +93,7 @@ xcmutate 0.22.0: 2 mutants (scope: diff)
 Survived / not reached:
   (of 1 Survived, 1 never had a different value in the tests (they need an input), 0 had one that no test checked (they need an assertion))
   Sources/Shop/Price.swift:2:11 [Survived] boundary `>` -> `>=`  (isExpensive(_:))
-    No test input changes this value. Test the exact boundary and assert on the result.
+    No test input changes this value. Try price = 100, where `>` and `>=` differ, and assert on the result.
     key: Sources/Shop/Price.swift::isExpensive(_:)::boundary::3cdaf5b521d8a78f
 ```
 
