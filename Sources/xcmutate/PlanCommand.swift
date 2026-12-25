@@ -478,6 +478,9 @@ struct Planner {
                 questions.append(.init(kind: since != nil && base == nil ? "base" : "options", question: error.message, choices: nil))
             } catch let error as MutantSelection.Unreadable {
                 questions.append(.init(kind: "options", question: error.description, choices: nil))
+            } catch {
+                // A failure of git or of the file system: said, with the plan around it
+                questions.append(.init(kind: "options", question: "the files could not be chosen: \(error)", choices: nil))
             }
         }
 
@@ -507,13 +510,19 @@ struct Planner {
         // 6. The command of the run: what was typed (with --profile, so that the run reads the config file as the plan
         // did), and what the plan found. Checked by the parser of run, with the config file's options, before it is offered
         let arguments = [ToolInfo.name, "run"] + added.flatMap(\.arguments) + typed
-        if questions.isEmpty {
-            do {
-                let parsed = try XCMutate.parseAsRoot(try XCMutate.withProfile(XCMutate.rewrittenArguments(Array(arguments.dropFirst()))))
-                if !(parsed is Run) { questions.append(.init(kind: "options", question: "the command is not a run", choices: nil)) }
-            } catch {
-                questions.append(.init(kind: "options", question: XCMutate.message(for: error).trimmingCharacters(in: .whitespacesAndNewlines), choices: nil))
-            }
+        // The other options are checked also while the container, the scheme or the destination is still asked for
+        // (--max-mutants 0 is a mistake, not "nothing to run"): for this check only, and never in the command offered,
+        // those three stand in for the answers
+        let open = Set(questions.map(\.kind))
+        var standIns: [String] = []
+        if open.contains("container") { standIns += ["--package", "."] }
+        if runner == .xcodebuild, open.contains("container") || open.contains("scheme") { standIns += ["--scheme", "Scheme"] }
+        if runner == .xcodebuild, open.contains("destination") || open.contains("container") && projectOptions.destination.isEmpty { standIns += ["--destination", "platform=macOS"] }
+        do {
+            let parsed = try XCMutate.parseAsRoot(try XCMutate.withProfile(XCMutate.rewrittenArguments(["run"] + standIns + Array(arguments.dropFirst(2)))))
+            if !(parsed is Run) { questions.append(.init(kind: "options", question: "the command is not a run", choices: nil)) }
+        } catch {
+            questions.append(.init(kind: "options", question: XCMutate.message(for: error).trimmingCharacters(in: .whitespacesAndNewlines), choices: nil))
         }
 
         let status: String

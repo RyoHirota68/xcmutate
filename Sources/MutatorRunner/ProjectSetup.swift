@@ -700,12 +700,15 @@ public enum ProjectSetup {
             }
             if bundles.isEmpty { return nil }
         }
-        var names: Set<String> = []
-        for bundle in bundles {
-            let directories = [bundle.appendingPathComponent("xcshareddata/xcschemes"),
-                               bundle.appendingPathComponent("xcuserdata/\(user).xcuserdatad/xcschemes")]
-            let found = directories.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? [] }
+        func schemes(of bundle: URL) -> [String] {
+            [bundle.appendingPathComponent("xcshareddata/xcschemes"), bundle.appendingPathComponent("xcuserdata/\(user).xcuserdatad/xcschemes")]
+                .flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? [] }
                 .filter { $0.hasSuffix(".xcscheme") }.map { String($0.dropLast(".xcscheme".count)) }
+        }
+        // The workspace's own schemes, which it may not have
+        var names = Set(kind == "workspace" ? schemes(of: container) : [])
+        for bundle in bundles {
+            let found = schemes(of: bundle)
             // A project without a scheme of its own: xcodebuild would make some
             if found.isEmpty { return nil }
             names.formUnion(found)

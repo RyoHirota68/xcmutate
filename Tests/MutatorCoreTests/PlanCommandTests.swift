@@ -289,6 +289,12 @@ import Testing
                 let settings = try #require(try xcmutate(["plan", "--json"] + swiftpm + form, in: directory).plan()["settings"] as? [[String: String]])
                 #expect(settings.contains { $0["option"] == "--shared-process" && $0["value"] == value }, "\(form): \(settings)")
             }
+            // Also while the scheme and the destination are still asked for
+            let open = try xcmutate(["plan", "--json", "--since", "HEAD", "--package", ".", "--max-mutants", "0"], in: directory)
+            #expect(open.status == 3, "\(open.stdout)")
+            #expect(try (open.plan()["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?.contains("--max-mutants takes a number of 1 or more") == true } == true)
+            let shard = try xcmutate(["plan", "--json", "--shard", "5/3"] + swiftpm, in: directory)
+            #expect(shard.status == 3, "\(shard.stdout)")
             let zero = try xcmutate(["plan", "--json", "--max-mutants", "0"] + swiftpm, in: directory)
             #expect(zero.status == 3, "\(zero.stdout)")
             #expect(try (zero.plan()["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?.contains("--max-mutants takes a number of 1 or more") == true } == true)
@@ -317,6 +323,9 @@ import Testing
                 return ProjectSetup.schemesInFiles(kind: "workspace", path: "App.xcworkspace", directory: directory, user: "me")
             }
             #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == ["App", "Mine"])
+            // The workspace's own schemes count too
+            try write("<Scheme/>", "App.xcworkspace/xcshareddata/xcschemes/All.xcscheme", in: directory)
+            #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == ["All", "App", "Mine"])
             #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n<FileRef location = \"group:Bare.xcodeproj\"></FileRef>\n") == nil)
             #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n<FileRef location = \"group:Packages/Core\"></FileRef>\n") == nil)
             #expect(try workspace("<Group location = \"container:Modules\"><FileRef location = \"group:Core.xcodeproj\"></FileRef></Group>\n<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == nil)
