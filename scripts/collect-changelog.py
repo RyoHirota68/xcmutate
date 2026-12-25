@@ -131,14 +131,22 @@ def merged(changelog_text, entries):
     return out
 
 
+def holds(section_text, item):
+    """Whether a section holds the item already, all its lines one after another (an entry collected before)."""
+    return re.search(r"(?m)^" + re.escape(item) + r"$", section_text) is not None
+
+
 def collected_again(section_lines, entries):
     """The lines of a version's section (without its heading) with the items of the files added: the section as it
     stands, its prose and headings that are not of Keep a Changelog (0.13.0's "The first public version.", "### What
     it does") included, each item at the end of the items under its heading, and a heading that the section lacks
-    before the first heading that comes after it in KINDS, or at the end of the section when there is none."""
+    before the first heading that comes after it in KINDS, or at the end of the section when there is none. An item
+    that the section holds already is not added again."""
     lines = list(section_lines)
+    held = "\n".join(lines)
     for kind in reversed(KINDS):
-        new = [line for _, items in entries for item in items.get(kind, []) for line in item.split("\n")]
+        new = [line for _, items in entries for item in items.get(kind, []) if not holds(held, item)
+               for line in item.split("\n")]
         if not new:
             continue
         headings = {line[4:].strip(): i for i, line in reversed(list(enumerate(lines))) if line.startswith("### ")}
