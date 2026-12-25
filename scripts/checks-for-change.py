@@ -336,9 +336,12 @@ DEFAULT_ORDER_PATHS = VERDICTS + ["Fixtures/Regression/*", "scripts/verify-regre
                                   ".github/workflows/regressions.yml"]
 
 # Files of the rule above that cannot change a verdict: text generated from the documents, the version
-NOT_A_VERDICT = ["Sources/MutatorRunner/AgentGuideText.swift", "Sources/MutatorRunner/AgentSkillText.swift",
-                 "Sources/MutatorRunner/AgentTaskText.swift",
-                 "Sources/MutatorRunner/ToolInfo.swift"]
+# Documents that scripts/generate-agent-guide.py compiles into the tool as string literals. Their words describe the
+# tool and change nothing it does, so the words of the rows are not looked for in them (the documents they are made
+# from have rows of their own); unit tests and `generate-agent-guide.py --check` compare them with those documents.
+GENERATED_TEXTS = ["Sources/MutatorRunner/AgentGuideText.swift", "Sources/MutatorRunner/AgentSkillText.swift",
+                   "Sources/MutatorRunner/AgentTaskText.swift"]
+NOT_A_VERDICT = GENERATED_TEXTS + ["Sources/MutatorRunner/ToolInfo.swift"]
 
 # Rows of the table whose rule is the general one: a file only they match gets a note
 GENERAL_ROW = "`Sources/`, `Tests/`, `scripts/`"
@@ -569,7 +572,7 @@ def select(paths, changes, contents=lambda path: (None, None)):
     for path in paths:
         rows = []
         message_only, code = False, ""
-        if path.startswith("Sources/") and changes.get(path):
+        if path.startswith("Sources/") and changes.get(path) and not match(path, GENERATED_TEXTS):
             message_only, code = changed_code(changes[path], writes_code=match(path, WRITES_CODE),
                                               inside=tuple(map(literal_lines, contents(path))))
         if message_only:
