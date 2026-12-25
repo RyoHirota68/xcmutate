@@ -317,6 +317,31 @@ struct SimulatorRestoreTests {
         #expect(try value() == "1 0 1")
     }
 
+    /// A calendar of holidays that the system added waits for a run of all the tests: taken into the snapshot after
+    /// one passed, and counted as any difference for the rest of the run after one failed.
+    @Test func aCalendarOfHolidaysWaitsForARunOfAllTheTests() {
+        let directory = Scratch.unique("restore-calendar-pending")
+        let restore = SimulatorRestore(udid: "xcmutate-tests-no-such-simulator", bundleIdentifier: "dev.example.App", directory: directory)
+        #expect(restore.compareCalendar(expected: "3 0 0", now: "3 0 0") == .same)
+        #expect(restore.compareCalendar(expected: "3 0 0", now: "4 0 0") == .differs)
+        #expect(restore.differingCalendars == ["items 3 → 4, calendars of holidays 0 → 0, other subscribed calendars 0 → 0"])
+        #expect(restore.compareCalendar(expected: "3 0 0", now: "3 1 0") == .addedBySystem)
+        #expect(restore.snapshotCalendar == nil)
+        restore.adoptPendingCalendar()
+        #expect(restore.snapshotCalendar == "3 1 0")
+        // Nothing waits any more: a second adoption changes nothing
+        restore.adoptPendingCalendar()
+        #expect(restore.snapshotCalendar == "3 1 0")
+
+        let refused = SimulatorRestore(udid: "xcmutate-tests-no-such-simulator", bundleIdentifier: "dev.example.App", directory: directory)
+        #expect(refused.compareCalendar(expected: "3 0 0", now: "3 1 0") == .addedBySystem)
+        refused.refusePendingCalendar()
+        refused.adoptPendingCalendar()
+        #expect(refused.snapshotCalendar == nil)
+        #expect(refused.compareCalendar(expected: "3 0 0", now: "3 1 0") == .differs)
+        #expect(refused.differingCalendars == ["items 3 → 3, calendars of holidays 0 → 1, other subscribed calendars 0 → 0"])
+    }
+
     /// Only a calendar of holidays that the system added stands for the snapshot; whatever a test can change does not.
     @Test func onlyTheSystemsCalendarOfHolidaysIsAddedToTheSnapshot() {
         #expect(SimulatorRestore.calendarFromTheSystem(expected: "3 0 1", now: "3 1 1"))

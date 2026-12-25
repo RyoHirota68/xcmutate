@@ -15,7 +15,17 @@ import Foundation
 /// run without mutants as with `auto`. Not covered at all: state outside the simulator (a server, a file on
 /// the Mac, another device), and tests that do not give the same result from the same state. Those are the
 /// conditions of the mode, which is why it is not the default.
-final class SimulatorRestore: @unchecked Sendable {
+/// What the runs without mutants of `--confirm-kills restore` use of `SimulatorRestore` (tests give another).
+protocol DestinationRestoring: AnyObject, Sendable {
+    /// Puts the snapshot back; nil when it stands for a run without mutants, otherwise why not.
+    func putBack() -> String?
+    /// A run of all the tests without mutants passed right after a put-back that returned `calendarAddedReason`.
+    func adoptPendingCalendar()
+    /// Tests failed in that run.
+    func refusePendingCalendar()
+}
+
+final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
     let udid: String
     let bundleIdentifier: String
     let snapshot: URL
@@ -241,15 +251,8 @@ final class SimulatorRestore: @unchecked Sendable {
             // it whether the tests run or not, and a test that removes it later is still noticed. The baseline did not
             // pass in that state, so the tests are run instead (the reason says why), and the value is taken into the
             // snapshot only when a run of all of them passes (`adoptPendingCalendar`)
-            var calendarAdded = false
-            if let calendar = now["Calendar"], calendar != expected["Calendar"], !calendarRefused(),
-               Self.calendarFromTheSystem(expected: expected["Calendar"], now: calendar) {
-                setPendingCalendar(calendar)
-                expected["Calendar"] = calendar
-                calendarAdded = true
-            } else if expected["Calendar"] != now["Calendar"] {
-                noteDifferingCalendar(Self.describeCalendar(expected: expected["Calendar"], now: now["Calendar"]))
-            }
+            let calendarAdded = compareCalendar(expected: expected["Calendar"], now: now["Calendar"]) == .addedBySystem
+            if calendarAdded { expected["Calendar"] = now["Calendar"] }
             // A value that could not be read says nothing about the state, so it never counts as unchanged
             let differing = Set(expected.keys).union(now.keys).sorted().filter { key in
                 if key == "pasteboard" {
@@ -364,6 +367,29 @@ final class SimulatorRestore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         pendingCalendar = value
+    }
+
+    /// How the Calendar's value after a put-back compares with the snapshot's.
+    enum CalendarComparison: Equatable { case same, addedBySystem, differs }
+
+    /// Compares the Calendar's value `now` with the snapshot's (`expected`) and keeps what follows from it: a
+    /// calendar of holidays that the system added waits for a run of all the tests (`pendingCalendar`), unless such a
+    /// run failed before in this run (`refusePendingCalendar`); any other difference is noted for the warning.
+    func compareCalendar(expected: String?, now: String?) -> CalendarComparison {
+        guard expected != now else { return .same }
+        if let now, !calendarRefused(), Self.calendarFromTheSystem(expected: expected, now: now) {
+            setPendingCalendar(now)
+            return .addedBySystem
+        }
+        noteDifferingCalendar(Self.describeCalendar(expected: expected, now: now))
+        return .differs
+    }
+
+    /// The Calendar's value in the snapshot.
+    var snapshotCalendar: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return reference["Calendar"]
     }
 
     /// Tests failed in the run right after a `putBack` that returned `calendarAddedReason`: the calendar of holidays

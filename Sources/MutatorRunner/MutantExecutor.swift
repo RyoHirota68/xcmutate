@@ -65,7 +65,7 @@ final class MutantExecutor: @unchecked Sendable {
         /// `--confirm-kills`.
         var confirmation = KillConfirmation.auto
         /// `--confirm-kills restore`: the snapshot of the destination taken before the baseline (one worker only).
-        var restore: SimulatorRestore? = nil
+        var restore: (any DestinationRestoring)? = nil
         /// Several workers run on one destination (a Mac): their test processes can collide with each other.
         var sharedDestination = false
         /// With `--select-tests reach`, unless `--no-recheck-survivors`: a mutant that survives its narrowed tests is
