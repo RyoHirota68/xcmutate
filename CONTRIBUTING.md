@@ -321,7 +321,11 @@ runs `scripts/self-mutation.sh --runner swiftpm … --shard k/n` in the `swift` 
 validates the merged result against its manifest and lists what the run decides. On Linux the tool runs without
 `--shared-process` and `--select-tests reach`, and the tests compiled only for macOS, the suites that
 `scripts/portable-unit-tests.sh` leaves out and tests that skip themselves there do not run, so such a test may detect or
-reach a mutant that every test on Linux lets pass. A run on Linux therefore decides only Killed.
+reach a mutant that every test on Linux lets pass. A run on Linux therefore decides only Killed. Without the reach of
+the tests every mutant runs every test that the run keeps there, so a test that fails now and then counts against
+every mutant it runs with: the tests of the scripts (the test target `ScriptTests`, which runs no code of Sources) are
+left out with either runner, and in a trial at a commit from before they were, one of them made the only two Killed on
+Linux that a run on macOS did not confirm.
 `scripts/self-mutation-linux.py classify` lists every other verdict there (Survived, NotReached, Crash, Timeout,
 CompileError, no verdict) as not examined, with the reason, and writes those keys for `--only` of a run on macOS.
 Without `--destination` the tool evaluates `#if` for macOS on Linux too, so the run makes the mutants of a run on macOS

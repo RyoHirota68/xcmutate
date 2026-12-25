@@ -273,9 +273,12 @@ func repositoryIsAGitWorkTree() -> Bool {
 
     /// The runner decides the options of the run: xcodebuild (the default) gets the scheme, the destination, shared
     /// processes and the reach of the tests; --runner swiftpm, which the record keeps among the arguments, gets none of
-    /// them, and on Linux also leaves out the suites that cannot run there. With nothing but the runner, the default
-    /// files are taken, and --resume runs the recorded runner again.
+    /// them. With nothing but the runner, the run takes the lines the branch changed, as without arguments, and
+    /// --resume runs the recorded runner again.
     @Test func theRunnerDecidesTheOptionsOfTheRun() throws {
+        guard Self.hasParent else { return }
+        let roots = try #require(runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "rev-list", "--max-parents=0", "HEAD"]))
+        let root = try #require(roots.output.split(separator: "\n").first.map(String.init))
         try withTemporaryDirectory { directory in
             let file = "Sources/MutatorCore/DiffFilter.swift"
             let xcodebuild = try Self.selfMutation([file], out: directory.appendingPathComponent("x"),
@@ -285,24 +288,19 @@ func repositoryIsAGitWorkTree() -> Bool {
                 #expect(defaultCall.contains(option), "\(defaultCall)")
             }
             #expect(!defaultCall.contains("--runner"))
-            #expect(!defaultCall.contains("MutatorCoreTests/SimulatorPoolTests"))
+            // The tests of the scripts are left out with either runner
+            #expect(defaultCall.contains("ScriptTests"))
 
             let out = directory.appendingPathComponent("s")
             let interrupted = try Self.report(["Killed"], ["interrupted": true, "pendingKeys": ["k"]])
-            let swiftpm = try Self.selfMutation(["--runner", "swiftpm"], out: out, report: interrupted, status: 130)
+            let swiftpm = try Self.selfMutation(["--runner", "swiftpm"], out: out, report: interrupted, status: 130,
+                                                environment: ["SELF_MUTATION_BASE": root])
             let call = try #require(swiftpm.calls.only)
             for option in ["--scheme", "--destination", "--shared-process", "--select-tests"] {
                 #expect(!call.contains(option), "\(call)")
             }
-            #expect(Array(call.suffix(8)) == ["--runner", "swiftpm", "Sources/MutatorRunner/Judgement.swift",
-                                               file, "Sources/MutatorCore/StableKey.swift",
-                                               "Sources/MutatorRunner/Journal.swift", "Sources/MutatorRunner/Config.swift",
-                                               "Sources/MutatorRunner/ControlLedger.swift"])
-            #if os(macOS)
-            #expect(!call.contains("MutatorCoreTests/SimulatorPoolTests"))
-            #else
-            #expect(call.contains("MutatorCoreTests/SimulatorPoolTests"))
-            #endif
+            #expect(Array(call.suffix(4)) == ["--runner", "swiftpm", "--since", root], "\(call)")
+            #expect(call.contains("ScriptTests"))
             #expect((try Self.record(out)["arguments"] as? [String])?.prefix(2) == ["--runner", "swiftpm"])
             let resumed = try Self.selfMutation(["--resume"], out: out, report: try Self.report(["Killed"]))
             #expect(resumed.status == 0, "\(resumed.output)")
