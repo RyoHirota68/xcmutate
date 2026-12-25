@@ -219,9 +219,14 @@ CHECK="no report (the run failed early): a warning and no call to GitHub"
 check bash -c "[ ! -s '$OUT/gh-noreport.log' ] && grep -q 'the run wrote no report' '$OUT/comment-noreport.out'"
 
 echo "== run.sh: the same gate, stopped as soon as its result is decided"
-run_action decided INPUT_FAIL_ON_SURVIVED=true INPUT_STOP_WHEN_GATE_DECIDED=true INPUT_SINCE=none INPUT_FILES="Sources/Sample/Age.swift"
+# The gap that decides it must be known while mutants are still to run. A Survived of Age.swift is not: a mutant that
+# survives its own tests is run again against every test once nothing else is left, so its verdict always comes last.
+# The mutant of Old Age.swift, which no test reaches, is NotReached before anything runs, and the two of Age.swift
+# are then not run, in any order
+run_action decided INPUT_FAIL_ON_SURVIVED=true INPUT_STOP_WHEN_GATE_DECIDED=true INPUT_SINCE=none INPUT_FILES="Sources/Sample/Old Age.swift
+Sources/Sample/Age.swift"
 CHECK="the gate's exit code (3); the report says that the gate's result was decided and lists what was not run"
-check bash -c "[ '$(output exit-code)' = 3 ] && /usr/bin/python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r[\"gateDecidedEarly\"] and r[\"gateDecision\"].startswith(\"fails: --fail-on-survived\") and any(w[\"kind\"] == \"gateDecided\" for w in r[\"warnings\"]) else 1)' '$OUT/reports-decided/mutation.json'"
+check bash -c "[ '$(output exit-code)' = 3 ] && /usr/bin/python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r.get(\"gateDecidedEarly\") and r[\"gateDecision\"].startswith(\"fails: --fail-on-survived, Sources/Sample/Old Age.swift:1\") and any(w[\"kind\"] == \"gateDecided\" for w in r[\"warnings\"]) and len(r[\"pendingKeys\"]) == 2 and all(k.startswith(\"Sources/Sample/Age.swift::\") for k in r[\"pendingKeys\"]) else 1)' '$OUT/reports-decided/mutation.json'"
 
 echo "== run.sh: a profile without the input destination (the profile's destination is used, no --destination)"
 printf 'profiles:\n  pr:\n    destination: platform=macOS\n    maxMutants: 1\n  bare:\n    maxMutants: 1\n' >"$PROJECT/xcmutate.yml"
