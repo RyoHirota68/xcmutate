@@ -879,6 +879,12 @@ import Testing
         print(reach({}, {"A.swift": ['func h() {}\n', '@testable @_exported import Foo\nfunc h() {}\n']}))
         print(reach({}, {"M.swift": ['func h() {}\nconfigure(.public)\n', 'func h() {}\nconfigure(.private)\n']}))
         print(reach({}, {"M.swift": ['func h() {}\nrun(@MainActor { a() })\n', 'func h() {}\nrun(@Sendable { a() })\n']}))
+        # A regex literal whose bracket a later line closes, and a member access before a declaration
+        helper = 'func helper() -> Int { 1 }\n'
+        print(reach({"T.swift": 'struct T {\n    let r = /\\(/\n    let samples = [helper()]\n    func testX() { _ = samples }\n}\n'},
+                    {"H.swift": [helper, helper.replace("1", "2")]}))
+        print(reach({}, {"M.swift": ['let a = /\\(/\nrunAll()\nlet b = /\\)/\n', 'let a = /\\(/\nrunSome()\nlet b = /\\)/\n']}))
+        print(reach({}, {"M.swift": ['level = .private\nfunc h() {}\n', 'level = .public\nfunc h() {}\n']}))
         # A plain import counts with the imports of its whole test target (test_names_changed compares them)
         print(json.dumps({k: sorted(v) for k, v in sorted(m.imported_modules({
             "r:Tests/X/A.swift": 'import Foundation\n@testable import Y\n// import Z\n',
@@ -901,6 +907,7 @@ import Testing
                                              "[\"helper\", \"testA\"]", "[\"usesSample\"]", "[\"*\"]", "[]",
                                              "[\"a\", \"b\"]", "[\"n\"]", "[\"testX\"]",
                                              "[\"*\"]", "[\"*\"]", "[\"*\"]", "[\"*\"]",
+                                             "[\"helper\", \"testX\"]", "[\"*\"]", "[\"*\"]",
                                              "{\"W\": [\"Ops\"], \"X\": [\"Foundation\", \"Y\"]}",
                                              "[[\"A\", \"passed\"], [\"B\", \"failed\"], [\"C\", \"failed\"]]",
                                              "[[\"A\", \"passed\"], [\"B\", \"failed\"], [\"C\", \"failed\"]]"],

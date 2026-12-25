@@ -1747,6 +1747,10 @@ DECLARATION = re.compile(r"(?<![.\w])(?:(init|subscript)(?=\s*[?!]?\s*[(<])|(fun
                          r"|extension|typealias|case|class(?!\s+" + MEMBER_WORDS + r"\b))\b)"
                          r"(?:\s+(`[^`\n]+`|[A-Za-z_]\w*))?")
 TYPES = ("struct", "class", "enum", "actor", "protocol", "extension")
+# A line that starts a declaration (after its attributes and modifiers)
+DECLARATION_LINE = re.compile(r"[ \t]*(?:@\w+(?:\([^()\n]*\))?\s+|(?:final|public|private|fileprivate|internal|open"
+                              r"|static|override|nonisolated|package|lazy|weak)\s+)*(?:func|var|let|init|subscript|struct"
+                              r"|class|enum|actor|protocol|extension|typealias)\b")
 # What a declaration's body goes to: a brace block for these, the rest of its line (or a brace block opened there)
 BLOCKS = ("func", "init", "subscript") + TYPES
 
@@ -1823,19 +1827,26 @@ def swift_declarations(text):
         if kind not in BLOCKS:
             # A property, a constant or a case: to the end of the line where its brackets close (a literal over
             # several lines, a computed property's block)
-            depth, j = 0, match.end()
+            # Brackets that do not close as they opened (a regex literal, which is not blanked), or a declaration
+            # that starts while only parentheses or square brackets are open: its line only
+            opened, j, mismatched = [], match.end(), False
             while j < len(code):
                 if code[j] in "([{":
-                    depth += 1
+                    opened.append(code[j])
                 elif code[j] in ")]}":
-                    depth -= 1
-                    if depth < 0:
+                    if not opened:
                         break
-                elif code[j] == "\n" and depth == 0:
-                    break
+                    if opened.pop() != {")": "(", "]": "[", "}": "{"}[code[j]]:
+                        mismatched = True
+                        break
+                elif code[j] == "\n":
+                    if not opened:
+                        break
+                    if "{" not in opened and DECLARATION_LINE.match(code, j + 1):
+                        mismatched = True
+                        break
                 j += 1
-            # Brackets that never close (a regex literal, which is not blanked): its line only
-            end, brace = (j if j < len(code) or depth == 0 else line_end), -1
+            end, brace = (line_end if mismatched or (opened and j >= len(code)) else j), -1
         if brace >= 0 and kind in BLOCKS:
             depth, j = 0, brace
             while j < len(code):
@@ -1876,7 +1887,7 @@ def swift_declarations(text):
 
 
 # The attributes and modifiers written before a declaration
-DECLARATION_PREFIX = re.compile(r"(?:(?:@(?!_exported)\w+(?:\([^()\n]*\))?|\b(?:final|public|private|fileprivate|internal"
+DECLARATION_PREFIX = re.compile(r"(?:(?:@(?!_exported)\w+(?:\([^()\n]*\))?|(?<![.\w])(?:final|public|private|fileprivate|internal"
                                 r"|open|static|override|nonisolated|indirect|package|required|convenience|dynamic|lazy"
                                 r"|weak|unowned|mutating|nonmutating)\b(?:\s*\(\s*set\s*\))?)\s*)+$")
 
