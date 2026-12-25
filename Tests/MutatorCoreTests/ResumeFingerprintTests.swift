@@ -91,6 +91,10 @@ import Testing
             #expect(parts(options) != parts { options(&$0); change(&$0) })
             #expect(environment(options) != environment { options(&$0); change(&$0) })
         }
+        // An impact map narrows by reach among its suites only: a Killed confirmed there was not run against every
+        // test, so --reuse does not hand it to a run with reach alone
+        let map = URL(fileURLWithPath: "/nonexistent/map.json")
+        #expect(environment { $0.selectTestsByReach = true; $0.impactMap = map } != environment { $0.selectTestsByReach = true })
         // The toolchain is part of the reuse environment
         #expect(Reuse.environment(config: configuration(options), toolchain: "a") != Reuse.environment(config: configuration(options), toolchain: "b"))
     }
