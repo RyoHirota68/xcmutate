@@ -197,7 +197,7 @@ struct PlanDocument: Encodable {
     }
 
     struct Question: Encodable {
-        /// `container`, `scheme`, `destination`, `base`, `options` or `unsupported`.
+        /// `container`, `scheme`, `destination`, `base`, `files`, `options` or `unsupported`.
         var kind: String
         var question: String
         /// Values to choose from, when they are known.
@@ -453,6 +453,9 @@ struct Planner {
                 if let since {
                     let found = try RunSelection.changedLines(since: since, paths: rootPaths)
                     warnings += found.notes.map(\.message)
+                    for note in found.notes where note.warning?.kind == "sinceUnknownPath" {
+                        questions.append(.init(kind: "files", question: note.message, choices: nil))
+                    }
                     changed = found.lines
                     let mergeBase = (try? GitDiff.git(["-C", rootURL.path, "merge-base", since, "HEAD"]))?.trimmingCharacters(in: .whitespacesAndNewlines)
                     base = .init(ref: since, source: settings.first { $0.option == "--since" }?.source ?? "command line", mergeBase: mergeBase.flatMap { $0.isEmpty ? nil : $0 })
@@ -489,6 +492,10 @@ struct Planner {
                 OperatorDeclarationSources.apply(to: &options, root: rootURL, extraFiles: targetFiles.map { rootURL.appendingPathComponent($0).path })
                 let generated = try MutantSelection.generate(files: targetFiles, root: rootURL, changedLines: changed, options: options)
                 warnings += generated.warnings.map(\.message)
+                // A changed file that cannot be mutated fails every gate of the run, and is never "nothing to run"
+                for file in generated.skipped.keys.sorted() {
+                    questions.append(.init(kind: "files", question: "\(file) cannot be mutated (\(generated.skipped[file] ?? "")): its changes would not be checked, and the run's gates do not pass. Fix the file, or leave it out with --exclude.", choices: nil))
+                }
                 var selected = generated.mutants
                 if let limit = plan.limits.maxMutants, let sample = MutantSelection.sample(selected, limit: limit) { selected = sample.mutants }
                 if let text = plan.limits.shard, let shard = ShardAssignment.parse(text) {
@@ -562,7 +569,7 @@ struct Planner {
         let status: String
         let summary: String
         // Options that the run refuses, and what plan does not cover, come first: they are no "nothing to run"
-        let optionProblems = questions.contains { $0.kind == "options" || $0.kind == "unsupported" }
+        let optionProblems = questions.contains { $0.kind == "options" || $0.kind == "unsupported" || $0.kind == "files" }
         // A share of --shard without mutants is still run: merge needs the report of every share
         if selectionKnown, !optionProblems, let mutants, mutants.candidates == 0 {
             status = PlanDocument.Status.noCandidates

@@ -679,7 +679,7 @@ public enum ProjectSetup {
     /// the files do not tell all the schemes that `xcodebuild` would list: a project without a shared scheme (`xcodebuild`
     /// then makes schemes of its own, one per target, or takes a user's scheme, which a work copy of the repository does
     /// not have when git ignores `xcuserdata`), a project that refers to a local Swift package (whose schemes `xcodebuild`
-    /// lists too), and a workspace whose members are not all projects listed directly in it.
+    /// lists too) or to a folder (which may be one), and a workspace whose members are not all projects listed directly in it.
     /// - Parameter path: the `.xcworkspace` or `.xcodeproj`, relative to `directory`.
     public static func schemesInFiles(kind: String, path: String, directory: URL) -> [String]? {
         let container = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : directory.appendingPathComponent(path)).standardizedFileURL
@@ -710,7 +710,8 @@ public enum ProjectSetup {
             let found = shared(project)
             guard !found.isEmpty,
                   let pbxproj = try? String(contentsOf: project.appendingPathComponent("project.pbxproj"), encoding: .utf8),
-                  !pbxproj.contains("XCLocalSwiftPackageReference") else { return nil }
+                  // A local package, as a package reference or as a folder dragged in (a folder may be one)
+                  !pbxproj.contains("XCLocalSwiftPackageReference"), !pbxproj.contains("lastKnownFileType = folder") else { return nil }
             names.formUnion(found)
         }
         return names.sorted()

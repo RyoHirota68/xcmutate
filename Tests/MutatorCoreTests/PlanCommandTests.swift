@@ -320,6 +320,13 @@ import Testing
                 #expect(try refused.plan()["run"] == nil)
             }
 
+            // A changed file that cannot be mutated is a question, not "nothing to run"
+            try write("func broken( {\n", "Sources/Lib/Broken.swift", in: directory)
+            let broken = try xcmutate(["plan", "--json", "Sources/Lib/Broken.swift", "--package", ".", "--runner", "swiftpm"], in: directory)
+            #expect(broken.status == 3, "\(broken.stdout)")
+            #expect(try (broken.plan()["questions"] as? [[String: Any]])?.contains { $0["kind"] as? String == "files" } == true)
+            try FileManager.default.removeItem(at: directory.appendingPathComponent("Sources/Lib/Broken.swift"))
+
             try write("{ not json", AcceptedFile.defaultName, in: directory)
             let accepted = try xcmutate(["plan", "--json"] + swiftpm, in: directory)
             #expect(accepted.status == 3, "\(accepted.stdout)")
@@ -344,6 +351,9 @@ import Testing
             try write("<Scheme/>", "Local.xcodeproj/xcshareddata/xcschemes/Local.xcscheme", in: directory)
             try write("// !$*UTF8*$!\n{ objects = { 1 /* XCLocalSwiftPackageReference \"Core\" */ = { isa = XCLocalSwiftPackageReference; }; }; }\n", "Local.xcodeproj/project.pbxproj", in: directory)
             #expect(ProjectSetup.schemesInFiles(kind: "project", path: "Local.xcodeproj", directory: directory) == nil)
+            try write("<Scheme/>", "Folder.xcodeproj/xcshareddata/xcschemes/Folder.xcscheme", in: directory)
+            try write("// !$*UTF8*$!\n{ objects = { 1 = { isa = PBXFileReference; lastKnownFileType = folder; path = Core; }; }; }\n", "Folder.xcodeproj/project.pbxproj", in: directory)
+            #expect(ProjectSetup.schemesInFiles(kind: "project", path: "Folder.xcodeproj", directory: directory) == nil)
 
             func workspace(_ refs: String) throws -> [String]? {
                 try write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Workspace version = \"1.0\">\n\(refs)</Workspace>\n", "App.xcworkspace/contents.xcworkspacedata", in: directory)
