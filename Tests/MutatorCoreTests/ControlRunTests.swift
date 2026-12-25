@@ -1081,6 +1081,46 @@ struct ControlRunTests {
         }
     }
 
+    /// What the result of a mutant run alone says about how it ran, which the journal keeps for `--resume`:
+    /// `sharedProcess` false only where shared processes were on with sessions, `directLaunch` true only with
+    /// `--launch-directly` without sessions and a verdict from a process started by the tool.
+    @Test func aRunAloneSaysHowItRan() throws {
+        #expect(MutantExecutor.aloneSharedProcess(sharedProcesses: false, directOnly: false) == nil)
+        #expect(MutantExecutor.aloneSharedProcess(sharedProcesses: true, directOnly: false) == false)
+        #expect(MutantExecutor.aloneSharedProcess(sharedProcesses: true, directOnly: true) == nil)
+        #expect(MutantExecutor.aloneSharedProcess(sharedProcesses: false, directOnly: true) == nil)
+
+        func lastRun(direct: Bool?) -> MutantObservation {
+            var observation = MutantObservation(key: ConfigJournalAndReportTests.mutant(0).key, id: 0, attempt: 1, exitStatus: 0, timedOut: false,
+                                                summary: nil, activated: true, runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60)
+            observation.directLaunch = direct
+            return observation
+        }
+        #expect(MutantExecutor.aloneDirectLaunch(directOnly: true, lastRun: lastRun(direct: true)) == true)
+        // The run under xcodebuild after a run without a verdict in a process started by the tool
+        #expect(MutantExecutor.aloneDirectLaunch(directOnly: true, lastRun: lastRun(direct: false)) == nil)
+        #expect(MutantExecutor.aloneDirectLaunch(directOnly: true, lastRun: lastRun(direct: nil)) == nil)
+        #expect(MutantExecutor.aloneDirectLaunch(directOnly: true, lastRun: nil) == nil)
+        // A first-failure run in a process that a session's launcher started directly, with sessions on
+        #expect(MutantExecutor.aloneDirectLaunch(directOnly: false, lastRun: lastRun(direct: true)) == nil)
+        #expect(MutantExecutor.aloneDirectLaunch(directOnly: false, lastRun: lastRun(direct: nil)) == nil)
+
+        // Without shared processes, a result and the same result taken over by --resume say neither
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.suites = [0: "A", 1: "B"]
+            project.behaviours = [0: .fails, 1: .passes]
+            let whole = try run(project, mutants: 2, in: directory)
+            let resumed = try run(Project(), mutants: 2, resuming: try #require(project.journal), in: directory)
+            #expect(resumed.resumedCount == 2)
+            for executor in [whole, resumed] {
+                #expect((0..<2).map { executor.results[$0]?.status } == [.killed, .survived])
+                #expect((0..<2).map { executor.results[$0]?.sharedProcess } == [nil, nil])
+                #expect((0..<2).map { executor.results[$0]?.directLaunch } == [nil, nil])
+            }
+        }
+    }
+
     /// What `--resume` must give back for a mutant as the run that was not interrupted gave it (the time may differ).
     private func expectSameResults(_ resumed: MutantExecutor, _ whole: MutantExecutor, _ ids: Range<Int>,
                                    sourceLocation: SourceLocation = #_sourceLocation) {

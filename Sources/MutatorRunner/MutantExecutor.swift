@@ -615,6 +615,21 @@ final class MutantExecutor: @unchecked Sendable {
         return (observation, outcome.log)
     }
 
+    /// What the result of a mutant run alone says about shared processes: false where shared processes were on and
+    /// the mutant ran outside them, nil where there were none (no shared processes, or only processes started by the
+    /// tool, `--launch-directly` without sessions, where every run is alone).
+    static func aloneSharedProcess(sharedProcesses: Bool, directOnly: Bool) -> Bool? {
+        !sharedProcesses || directOnly ? nil : false
+    }
+
+    /// Whether the result of a mutant run alone says it came from a process started by the tool: only with
+    /// `--launch-directly` without sessions, and only when the run that gave the verdict was one (not the run under
+    /// xcodebuild that follows a run without a verdict). A first-failure run in a session's process started by the
+    /// tool does not count: there the mutant is reported as run alone.
+    static func aloneDirectLaunch(directOnly: Bool, lastRun: MutantObservation?) -> Bool? {
+        directOnly && lastRun?.directLaunch == true ? true : nil
+    }
+
     /// `--launch-directly`: why a run of a mutant against all selected tests, in a process started by the tool, gives
     /// no verdict and is made again under `xcodebuild`; nil when it gives one. It gives one only when the process
     /// ended by itself after the driver's report, the mutant's switch was recorded as evaluated while active, and
@@ -2585,8 +2600,8 @@ final class MutantExecutor: @unchecked Sendable {
             // Now the runs are the mutant's result: written to the journal together, as one record
             try commit(mutant, observed, evidence: planned.evidence, status: outcome.status, killedBy: outcome.killedBy, detail: outcome.detail,
                        duration: outcome.duration, attempts: attempt, selected: planned.selected,
-                       sharedProcess: inputs.shared == nil || directOnly ? nil : false,
-                       directLaunch: directOnly && observed.last?.directLaunch == true ? true : nil, stoppedAtFirstFailure: stopped ? true : nil)
+                       sharedProcess: Self.aloneSharedProcess(sharedProcesses: inputs.shared != nil, directOnly: directOnly),
+                       directLaunch: Self.aloneDirectLaunch(directOnly: directOnly, lastRun: observed.last), stoppedAtFirstFailure: stopped ? true : nil)
             report(mutant, outcome.status, seconds: outcome.duration,
                    how: (workers.count > 1 && parallelPhase ? "worker \(worker.index + 1)" : directOnly && observed.last?.directLaunch == true ? "started by the tool" : "alone")
                         + (note.map { ": \($0)" } ?? ""),
