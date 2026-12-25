@@ -25,9 +25,10 @@ batches (batches.jsonl) and the checkout the batches are built in.
    commit stays and waits (also when a required job was cancelled, as when no runner took it: run it again); one with
    a failed required check leaves the queue as failed. One that GitHub does not give for a moment waits too.
 2. It takes the ready pull requests in arrival order, up to --max (default 4). A pull request that changes a file which
-   decides whether a change passes for every pull request in a batch (the kinds `expectations`, `checks` and
-   `workflows` of scripts/changed-gates.py: the fixtures' expected results, the check scripts, the workflows) is
-   checked alone, in a batch of its own, at its place in the order; the batch before it ends there. Its own copies of
+   decides whether a change passes for every pull request in a batch (anything under scripts/, and the kinds
+   `expectations`, `checks` and `workflows` of scripts/changed-gates.py: the fixtures' expected results, the
+   workflows), or that weakens a test (the kind `assertions`: an assertion removed or changed, a test skipped, a test
+   file deleted) is checked alone, in a batch of its own, at its place in the order; the batch before it ends there. Its own copies of
    those files run its checks, so it is never merged by the queue: when it passes, a comment says so and that a person
    reviews those changes and merges it with scripts/merge-when-ready.py, and it leaves the queue as `checked`.
 3. It builds the batch in its checkout: `main` of GitHub, then each pull request squashed onto it in that order
@@ -40,12 +41,15 @@ batches (batches.jsonl) and the checkout the batches are built in.
    against where it left `main`): `scripts/run-checks.py --base <main> swift-test <names>` of the batch checkout, as
    each pull request's own checkout would run them, in one slot of scripts/heavy-slot.py (foreground class). A check
    passes only with a result in .build/checks/results.json for the batch commit that says passed and was made on a
-   clean checkout. self-mutation covers the lines that the batch changed. When a pull request needs the regressions, the batch commit is pushed to a temporary branch
+   clean checkout, and fails only with one that says failed; a check without such a result (run-checks.py stopped,
+   the checkout changed) is a failure of the tools, which stops `run`. self-mutation covers the lines that the batch
+   changed. When a pull request needs the regressions, the batch commit is pushed to a temporary branch
    merge-batch/<id>, regressions.yml runs on it on GitHub (started before the slot is taken), and
    scripts/watch-regressions.py waits for it with --retry-unassigned (when a check in the slot failed, the run is
    cancelled instead: the batch failed already); the branch is deleted afterwards. With
    --regressions local, or when a pull request of the batch changes regressions.yml or scripts/regression-batches.py
-   (a run on GitHub would use its copy, which proves nothing), scripts/verify-regressions.sh runs in the slot instead.
+   (a run on GitHub would use its copy, which proves nothing), `run-checks.py regressions`
+   (scripts/verify-regressions.sh) runs in the slot instead, with its result recorded the same way.
 5. When everything passed, it merges the pull requests one by one, in the order of the batch: for each, it first posts
    a comment that names the batch commit, its base, the other pull requests and the checks with their result, then runs
    `scripts/merge-when-ready.py <PR> --head <SHA>` with the head that was queued (each pull request is squash-merged on
@@ -227,7 +231,13 @@ class GitHub:
         return names
 
     def check_runs(self, sha):
-        return self.json("api", f"repos/{self.repo}/commits/{sha}/check-runs?per_page=100").get("check_runs", [])
+        runs, page = [], 1
+        while True:
+            answer = self.json("api", f"repos/{self.repo}/commits/{sha}/check-runs?per_page=100&page={page}")
+            runs += answer.get("check_runs", [])
+            if not answer.get("check_runs") or len(runs) >= answer.get("total_count", 0):
+                return runs
+            page += 1
 
     def comment(self, pr, body):
         return self.call("pr", "comment", str(pr), "--repo", self.repo, "--body", body, check=False).returncode == 0
@@ -315,8 +325,25 @@ def selection(base, head):
 
 
 def is_gate(path):
-    return any(kind in GATE_KINDS and any(changed_gates.fnmatch.fnmatch(path, p) for p in patterns)
-               for kind, _, patterns in changed_gates.KINDS)
+    """A file that decides how every pull request of a batch is judged: anything under scripts/ (the checks and what
+    they run), and the expected results, check scripts and workflows of scripts/changed-gates.py."""
+    return path.startswith("scripts/") or any(
+        kind in GATE_KINDS and any(changed_gates.fnmatch.fnmatch(path, p) for p in patterns)
+        for kind, _, patterns in changed_gates.KINDS)
+
+
+def weakens_tests(git, base, head, path):
+    """A test file that the change deletes, or whose assertions it removes or changes, or that it makes skip tests (the
+    kind `assertions` of scripts/changed-gates.py)."""
+    if not (path.startswith("Tests/") and path.endswith(".swift")):
+        return False
+    merge_base = git("merge-base", base, head).stdout.strip()
+    if git("cat-file", "-e", f"{head}:{path}", check=False).returncode != 0:
+        return True
+    diff = git("diff", "--unified=0", "--no-color", "--no-ext-diff", merge_base, head, "--", path).stdout.splitlines()
+    return any(line.startswith("-") and not line.startswith("---") and changed_gates.ASSERTION.search(line)
+               or line.startswith("+") and not line.startswith("+++") and changed_gates.SKIPPING.search(line)
+               for line in diff)
 
 
 # One run
@@ -405,7 +432,7 @@ class Runner:
                 say(f"#{entry['pr']}: {error}; it waits")
                 continue
             entry["files"] = files
-            entry["gate"] = any(is_gate(f) for f in files)
+            entry["gate"] = any(is_gate(f) or weakens_tests(self.git, base, entry["head"], f) for f in files)
             if entry["gate"]:
                 return batch or [entry]
             batch.append(entry)
@@ -462,18 +489,22 @@ class Runner:
             self.log_batch(record)
             return True
         if outcome["result"] == "passed":
-            merged = self.merge(applied, base, commit, outcome)
-            record["merged"] = merged
-            main = self.git.fetch([])
-            same = (self.git("rev-parse", f"{main}^{{tree}}").stdout.strip()
-                    == self.git("rev-parse", f"{commit}^{{tree}}").stdout.strip())
-            record["mainTree"] = "same as the batch" if same else "differs from the batch"
-            if merged and len(merged) < len(applied):
-                record["unchecked"] = ("main holds " + ", ".join(f"#{p}" for p in merged) + " without "
-                                       + ", ".join(f"#{p}" for p in prs if p not in merged)
-                                       + ": no check ran on that code")
-                say(f"warning: {record['unchecked']}")
-            self.log_batch(record)
+            merged = []
+            try:
+                self.merge(applied, base, commit, outcome, merged)
+                main = self.git.fetch([])
+                same = (self.git("rev-parse", f"{main}^{{tree}}").stdout.strip()
+                        == self.git("rev-parse", f"{commit}^{{tree}}").stdout.strip())
+                record["mainTree"] = "same as the batch" if same else "differs from the batch"
+            finally:
+                # Also when `run` stops during the merges: what reached main is recorded
+                record["merged"] = merged
+                if merged and len(merged) < len(applied):
+                    record["unchecked"] = ("main holds " + ", ".join(f"#{p}" for p in merged) + " without "
+                                           + ", ".join(f"#{p}" for p in prs if p not in merged)
+                                           + ": no check ran on that code")
+                    say(f"warning: {record['unchecked']}")
+                self.log_batch(record)
             return True
         self.log_batch(record)
         if len(applied) == 1:
@@ -508,30 +539,35 @@ class Runner:
             regressions_run = self.start_regressions(branch, commit)
             record["regressionsRun"] = regressions_run
         try:
-            if names or (regressions and local_regressions):
-                label = "merge-batch " + " ".join(f"#{e['pr']}" for e in applied)
-                if run([script("heavy-slot.py"), "acquire", label]).returncode != 0:
-                    raise Stop("no slot of scripts/heavy-slot.py was taken")
-                try:
-                    if regressions and local_regressions:
-                        status = self.stream([os.path.join(self.git.checkout, "scripts", "verify-regressions.sh")])
-                        lines.append(f"`scripts/verify-regressions.sh`: {'passed' if status == 0 else 'FAILED'}")
-                        if status != 0:
-                            failed.append("regressions")
-                    if names:
-                        status = self.stream([os.path.join(self.git.checkout, "scripts", "run-checks.py"),
-                                              "--base", base, *names])
-                        results = self.results(commit)
-                        for name in names:
-                            result = results.get(name, {})
-                            lines.append(f"`{name}`: {result.get('result', 'no result')}"
-                                         + (f" ({result['line']})" if result.get("line") else ""))
-                            if result.get("result") != "passed":
-                                failed.append(name)
-                        if status != 0 and not failed:
-                            failed.append("run-checks.py (exit %d)" % status)
-                finally:
-                    run([script("heavy-slot.py"), "release"])
+            label = "merge-batch " + " ".join(f"#{e['pr']}" for e in applied)
+            if run([script("heavy-slot.py"), "acquire", label]).returncode != 0:
+                raise Stop("no slot of scripts/heavy-slot.py was taken")
+            try:
+                # The regressions on this Mac go through run-checks.py too, which records commit and clean tree
+                names_here = names + (["regressions"] if regressions and local_regressions else [])
+                status = self.stream([os.path.join(self.git.checkout, "scripts", "run-checks.py"),
+                                      "--base", base, *names_here])
+                results = self.results(commit)
+                unobserved = []
+                for name in names_here:
+                    result = results.get(name)
+                    if result is None:
+                        unobserved.append(name)
+                        continue
+                    lines.append(f"`{name}`: {result.get('result')}"
+                                 + (f" ({result['line']})" if result.get("line") else ""))
+                    if result.get("result") == "failed":
+                        failed.append(name)
+                    elif result.get("result") != "passed":
+                        unobserved.append(name)
+                if unobserved:
+                    # Not a verdict on the pull requests: the tool did not record one
+                    raise Stop(f"run-checks.py (exit {status}) recorded no clean result that passed or failed for "
+                               f"{', '.join(unobserved)} on {commit[:12]}")
+                if status != 0 and not failed:
+                    raise Stop(f"run-checks.py exited {status} although every check passed")
+            finally:
+                run([script("heavy-slot.py"), "release"])
             if regressions_run and failed:
                 # The batch failed already: no need to wait for the regressions
                 self.github.call("run", "cancel", str(regressions_run), "--repo", self.github.repo, check=False)
@@ -542,6 +578,10 @@ class Runner:
                 lines.append(f"regressions on GitHub: {'passed' if verdict == 'passed' else 'FAILED'} ({url})")
                 if verdict != "passed":
                     failed.append("regressions")
+        except Stop:
+            if regressions_run:
+                self.github.call("run", "cancel", str(regressions_run), "--repo", self.github.repo, check=False)
+            raise
         finally:
             if regressions_run:
                 self.git("push", "-q", "origin", "--delete", branch, check=False)
@@ -597,8 +637,8 @@ class Runner:
         self.git("push", "-q", "origin", "--delete", branch, check=False)
         raise Stop(f"the run of regressions.yml on {branch} was not found")
 
-    def merge(self, applied, base, commit, outcome):
-        merged = []
+    def merge(self, applied, base, commit, outcome, merged):
+        """Merges `applied` in order, appending each merged one to `merged`."""
         for index, entry in enumerate(applied):
             if not self.queue.is_queued(entry["pr"], entry["head"]):
                 say(f"#{entry['pr']} left the queue while its batch ran (removed or added again): not merged; "

@@ -377,14 +377,37 @@ import Testing
         }
     }
 
-    /// A result that run-checks.py made while the checkout changed is no evidence for the batch commit.
-    @Test func aResultFromACheckoutThatChangedDoesNotPass() throws {
+    /// A result that run-checks.py made while the checkout changed is no evidence for the batch commit, either way:
+    /// `run` stops and the pull request stays queued.
+    @Test func aResultFromACheckoutThatChangedIsNoVerdict() throws {
         try Self.world { world in
             try world.pullRequest(1, ["dirty.txt": "1\n"])
             try world.add(1)
+            let result = try world.runOnce()
+            #expect(result.status == 1, "\(result.output)")
+            #expect(result.output.contains("recorded no clean result"), "\(result.output)")
+            #expect(world.merges.isEmpty && world.comments.isEmpty)
+            #expect(try world.status(of: 1) == "queued")
+        }
+    }
+
+    /// A pull request that removes an assertion of a test is checked alone, like one that changes a check script.
+    @Test func checksAPullRequestThatWeakensATestAlone() throws {
+        try Self.world { world in
+            let test = world.clone.appendingPathComponent("Tests/ATests.swift")
+            try FileManager.default.createDirectory(at: test.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "#expect(a == 1)\n".write(to: test, atomically: true, encoding: .utf8)
+            _ = try world.git(world.clone, ["add", "-A"])
+            _ = try world.git(world.clone, ["commit", "-q", "-m", "a test"])
+            _ = try world.git(world.clone, ["push", "-q", "origin", "main"])
+            world.base = try world.git(world.clone, ["rev-parse", "HEAD"])
+            try world.pullRequest(1, ["one.txt": "1\n"])
+            try world.pullRequest(2, ["Tests/ATests.swift": "// gone\n"])
+            try world.add(1, 2)
             #expect(try world.runOnce().status == 0)
-            #expect(world.merges.isEmpty)
-            #expect(try world.status(of: 1) == "failed")
+            #expect(world.merges == ["1"])
+            #expect(try world.runOnce().status == 0)
+            #expect(try world.status(of: 2) == "checked")
         }
     }
 
@@ -453,7 +476,7 @@ import Testing
             try world.add(1)
             let result = try world.runOnce()
             #expect(result.status == 0, "\(result.output)")
-            #expect(world.calls("verify-regressions.sh").count == 1)
+            #expect(world.checkRuns.only?.last == "regressions", "\(world.checkRuns)")
             #expect(world.calls("gh").allSatisfy { !$0.starts(with: ["gh", "workflow", "run"]) })
             #expect(world.merges.isEmpty)
             #expect(try world.status(of: 1) == "checked")

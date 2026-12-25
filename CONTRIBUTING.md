@@ -527,8 +527,8 @@ commands for an agent.
    `scripts/merge-when-ready.py --head`, after a comment that names the batch commit and the checks. When a check
    failed it checks the halves of the batch, splitting again, until the pull request that fails is found alone; that
    one leaves the queue with a comment, and the others go on. A pull request that changes a file which decides
-   whether every pull request of a batch passes (the expected results of the fixtures, the check scripts, the
-   workflows: the first three kinds of `scripts/changed-gates.py`) is checked alone and never merged by the queue: its
+   whether every pull request of a batch passes (anything under `scripts/`, the expected results of the fixtures, the
+   workflows) or that weakens a test (the kind `assertions` of `scripts/changed-gates.py`) is checked alone and never merged by the queue: its
    own copies of those files judged it, so a person reviews them and merges it with `scripts/merge-when-ready.py`.
    `scripts/merge-batch.py status`
    shows the queue and the batches, and `rate` the pull requests merged per hour. The script's description says the
