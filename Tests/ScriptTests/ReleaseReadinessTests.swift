@@ -778,9 +778,10 @@ import Testing
     }
 
     /// A run at the candidate since a merged pull request's merge base also mutates the lines that later pull requests
-    /// changed: a survivor there is that pull request's to answer, in its own row. The run counts for this pull
-    /// request when every survivor is on such lines (git blame at the candidate); one on its own lines, on a line of a
-    /// commit that no row of the release checks, or where git cannot tell, still fails it (#435).
+    /// changed: a survivor there is that pull request's to answer, in its own row, which fails on it unless its
+    /// description explains it. The run counts for this pull request when every survivor is on such lines (git blame at
+    /// the candidate); one on its own lines, on a line of a commit that no row of the release checks, or where git
+    /// cannot tell, still fails it (#435).
     @Test func aRunAtTheCandidateLeavesToLaterPullRequestsTheSurvivorsOnTheirLines() throws {
         try Self.withTemporaryDirectory { directory in
             let replay = try Self.replayFile("per-pull-survivors-later", in: directory)
@@ -799,12 +800,18 @@ import Testing
                 let path = directory.appendingPathComponent("results.jsonl")
                 try ([Self.pullRecord(result: "failed"), atCandidate].joined(separator: "\n") + "\n")
                     .write(to: path, atomically: true, encoding: .utf8)
-                return try #require(try Self.run(replay, ["--local", path.path]).pulls["#501"])
+                lastPulls = try Self.run(replay, ["--local", path.path]).pulls
+                return try #require(lastPulls["#501"])
             }
-            // On the lines of the candidate's own commit (another row): the run passes for #501
+            var lastPulls: [String: [String: Any]] = [:]
+            // On the lines of the candidate's own commit (another row): the run passes for #501, and the survivor goes
+            // to that row, which fails on it (it has no description to explain it)
             let theirs = try judged(["Sources/A.swift::f()::op::1": (10, 12)])
             #expect(theirs["status"] as? String == "passed", "\(theirs)")
-            #expect((theirs["reason"] as? String)?.contains("a later pull request changed last (5ca1ab1e0000)") == true, "\(theirs)")
+            #expect((theirs["reason"] as? String)?.contains("changed last (5ca1ab1e0000): handed to its row") == true, "\(theirs)")
+            let other = try #require(lastPulls["5ca1ab1e0000"])
+            #expect(other["status"] as? String == "failed", "\(other)")
+            #expect((other["reason"] as? String)?.contains("in the run for #501: Sources/A.swift::f()::op::1") == true, "\(other)")
             // A line not changed since the merge base does not make it the pull request's own
             #expect(try judged(["Sources/A.swift::f()::op::4": (40, 41)])["status"] as? String == "passed")
             // On its own lines, or on a line of a commit that no row checks: it still fails
@@ -843,12 +850,30 @@ import Testing
         init = 'struct Maker {\n    init(_ x: Int) {}\n}\n'
         print(json.dumps(sorted(m.tests_reaching({"Maker.swift": [init, init + "\n"]},
                                                  {"D.swift": 'struct D {\n    func usesMaker() { _ = Maker(1) }\n}\n'}))))
+        # What the review found: an initializer called in an expression, an interpolation, a class function, a helper
+        # inherited from a base class, a property with a private setter, a change outside any declaration
+        sup = {"S.swift": [old, new]}
+        reach = lambda files, changed=sup: json.dumps(sorted(m.tests_reaching(changed, files)))
+        print(reach({"A.swift": 'struct A {\n    func t1() { let v = Foo.init(1); if true { _ = Support.make("x") } }\n}\n'}))
+        print(reach({"C.swift": 'struct C {\n    func t3() { _ = "a\\(Support.make("y"))b" }\n}\n'}))
+        print(json.dumps([d["name"] for d in m.swift_declarations('class H {\n    class func make() -> Int { 1 }\n}\n')]))
+        base = 'class BaseCase {\n    func helper() -> Int { 1 }\n}\n'
+        print(reach({"F.swift": 'class FooTests: BaseCase {\n    func testA() { _ = helper() }\n}\n'},
+                    {"B.swift": [base, base.replace("1", "2")]}))
+        fixtures = 'extension Fixtures {\n    private(set) static var sample = "a"\n}\n'
+        print(reach({"T.swift": 'struct T {\n    func usesSample() { _ = sample }\n}\n'},
+                    {"F.swift": [fixtures, fixtures.replace('"a"', '"b"')]}))
+        print(reach({}, dict(sup, **{"E.swift": ['@_exported import Foo\n', '@_exported import Bar\n']})))
+        print(reach({}, {"E.swift": ['// a\nimport Foo\n', '// b\nimport Foo\n']}))
         """#
         let result = try #require(runProcess("/usr/bin/python3", ["-c", code, Self.script]))
         let lines = result.output.split(separator: "\n").map(String.init)
         #expect(lines.first == "[\"helper\", \"hidden\", \"make\", \"usesHelperOfHelper\", \"usesTheHelper\"]", "\(result.output)")
         #expect(lines.dropFirst().first == "[\"*\"]", "\(result.output)")
         #expect(lines.dropFirst(2).first == "[\"usesMaker\"]", "\(result.output)")
+        #expect(Array(lines.dropFirst(3)) == ["[\"hidden\", \"make\", \"t1\"]", "[\"hidden\", \"make\", \"t3\"]", "[\"H\", \"make\"]",
+                                             "[\"helper\", \"testA\"]", "[\"usesSample\"]", "[\"*\"]", "[]"],
+                "\(result.output)")
     }
 
     /// A line of results.jsonl written by a run-checks.py before #433 records no survivor keys: they are read from
