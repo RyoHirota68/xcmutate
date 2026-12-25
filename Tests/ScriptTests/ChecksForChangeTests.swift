@@ -205,6 +205,20 @@ import Testing
         #expect(!result.output.contains("regressions.yml"), "\(result.output)")
     }
 
+    /// The texts that scripts/generate-agent-guide.py compiles in are documents: words such as "--reuse" or
+    /// "sharedProcess" in a changed line of them ask for no check of what a run does. The same line in code does.
+    @Test(arguments: ["Sources/MutatorRunner/AgentGuideText.swift", "Sources/MutatorRunner/AgentSkillText.swift",
+                      "Sources/MutatorRunner/AgentTaskText.swift"])
+    func theWordsOfAGeneratedTextAskForNoCheck(path: String) throws {
+        let line = "When a run takes minutes, add `--reuse`, `--shared-process` (sharedProcess) and `--time-limit` with `--resume`."
+        let generated = try Self.runOnDiff(Self.diff(path, removed: ["Read the report."], added: [line]), names: true)
+        #expect(generated.status == 0, "\(generated.output)")
+        #expect(generated.output.trimmingCharacters(in: .whitespacesAndNewlines) == "", "\(path): \(generated.output)")
+        let code = try Self.runOnDiff(Self.diff("Sources/MutatorRunner/RunSession.swift", removed: ["        let a = 1"],
+                                                added: ["        let sharedProcess = options.reuse && resume"]), names: true)
+        #expect(code.output.contains("reuse"), "\(code.output)")
+    }
+
     /// The regressions compare reports, which hold no help text and no comment: a change of only those in any folder
     /// that decides a verdict does not ask for them, and one more file with a change of code does.
     @Test(arguments: [

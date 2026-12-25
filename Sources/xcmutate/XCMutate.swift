@@ -445,6 +445,10 @@ struct AgentGuideCommand: ParsableCommand {
         coding agent that is asked to close the gaps in a project's tests. The text is compiled into the tool, so it \
         matches the installed version, and no project is needed.
 
+        --task <task> prints the procedure of one task instead, made from the rules that every task shares and the \
+        sections of the guide that the task needs:
+        \(AgentTaskIndex.list)
+
         With --install it writes the file through which an agent finds the guide by itself, at the root of the git \
         repository that holds the current directory (the current directory outside a repository). It looks at the \
         project to decide what to write:
@@ -461,10 +465,14 @@ struct AgentGuideCommand: ParsableCommand {
 
         Examples:
           \(ToolInfo.name) agent-guide
+          \(ToolInfo.name) agent-guide --task review
           \(ToolInfo.name) agent-guide --install
           \(ToolInfo.name) agent-guide --install-for claude
           \(ToolInfo.name) agent-guide --install-for claude --user
         """)
+
+    @Option(help: ArgumentHelp("Print the procedure of one task instead of the whole guide: \(AgentTasks.all.map(\.name).joined(separator: ", ")).", valueName: "task"))
+    var task: String?
 
     @Flag(help: "Write the file through which an agent finds the guide, chosen from what the project has (.claude/, .agents/, AGENTS.md), instead of printing the guide.")
     var install = false
@@ -483,9 +491,17 @@ struct AgentGuideCommand: ParsableCommand {
             throw ValidationError("--user needs a target: \(ToolInfo.name) agent-guide --install-for claude --user (or codex). --install alone writes only into the project.")
         }
         if force, !install, installFor == nil { throw ValidationError("--force belongs to --install or --install-for <target>.") }
+        if task != nil, install || installFor != nil { throw ValidationError("--task prints a procedure; it does not go with --install or --install-for.") }
+        if let task, AgentTaskIndex.task(named: task) == nil {
+            throw ValidationError("--task \(task): there is no such task. The tasks are:\n\(AgentTaskIndex.list)")
+        }
     }
 
     func run() throws {
+        if let task, let found = AgentTaskIndex.task(named: task) {
+            FileHandle.standardOutput.write(Data(found.text.utf8))
+            return
+        }
         guard install || installFor != nil else {
             FileHandle.standardOutput.write(Data(AgentGuide.text.utf8))
             return

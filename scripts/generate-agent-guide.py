@@ -5,12 +5,16 @@ usage: scripts/generate-agent-guide.py [--check]
 
   docs/agent-guide.md                           -> Sources/MutatorRunner/AgentGuideText.swift  (`xcmutate agent-guide`)
   .claude/skills/mutation-test-loop/SKILL.md    -> Sources/MutatorRunner/AgentSkillText.swift  (`xcmutate agent-guide --install claude`)
+  docs/agent-tasks.md + docs/agent-guide.md     -> Sources/MutatorRunner/AgentTaskText.swift   (`xcmutate agent-guide --task <task>`)
 
+The tasks are composed here, from the parts and tasks of docs/agent-tasks.md and the sections of the guide that they
+name (the format is described at the top of that file), so the executable holds each task's text as it is printed.
 The release is one file, so nothing is looked up at run time. The Markdown files are the originals; run this script
 after every change of one of them. A unit test fails when a Swift file and its original differ. --check: write
 nothing, exit 1 if a Swift file is out of date.
 """
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -54,11 +58,133 @@ def render(source: str, name: str, summary: str, detail: str) -> str:
     )
 
 
+TASKS_SOURCE = "docs/agent-tasks.md"
+TASKS_TARGET = "Sources/MutatorRunner/AgentTaskText.swift"
+GUIDE_SOURCE = "docs/agent-guide.md"
+MARKER = re.compile(r"^<!-- (part|task|use|guide): (.*) -->$")
+HEADING = re.compile(r"^(#{1,6}) (.*)$")
+
+
+def fail(message: str):
+    sys.exit(TASKS_SOURCE + ": " + message)
+
+
+def guide_sections(guide: str):
+    """Each heading of the guide (outside code blocks): its level, title and line index."""
+    lines = guide.split("\n")
+    headings, fenced = [], False
+    for index, line in enumerate(lines):
+        if line.startswith("```"):
+            fenced = not fenced
+        elif not fenced and (match := HEADING.match(line)):
+            headings.append((len(match.group(1)), match.group(2), index))
+    return lines, headings
+
+
+def section(lines, headings, title: str, without=()):
+    """The lines of the section with this title, without the subsections named in `without`."""
+    found = [h for h in headings if h[1] == title]
+    if len(found) != 1:
+        fail("the guide has " + str(len(found)) + " headings \"" + title + "\"; a guide line needs exactly one")
+    def end_of(position):
+        level, _, start = headings[position]
+        later = [h[2] for h in headings[position + 1:] if h[0] <= level]
+        return later[0] if later else len(lines)
+    position = headings.index(found[0])
+    start, end = found[0][2], end_of(position)
+    keep = list(range(start, end))
+    for name in without:
+        inner = [i for i, h in enumerate(headings) if h[1] == name and start < h[2] < end]
+        if len(inner) != 1:
+            fail("\"" + title + "\" has no single subsection \"" + name + "\" to leave out")
+        drop = set(range(headings[inner[0]][2], end_of(inner[0])))
+        keep = [i for i in keep if i not in drop]
+    text = "\n".join(lines[i] for i in keep)
+    return text.strip("\n")
+
+
+def compose_tasks():
+    """[(name, summary, text)] from docs/agent-tasks.md and the guide."""
+    with open(os.path.join(ROOT, TASKS_SOURCE), encoding="utf-8") as handle:
+        source = handle.read()
+    with open(os.path.join(ROOT, GUIDE_SOURCE), encoding="utf-8") as handle:
+        lines, headings = guide_sections(handle.read())
+    parts, tasks, current = {}, [], None
+    for line in source.split("\n"):
+        match = MARKER.match(line)
+        if match and match.group(1) in ("part", "task"):
+            if match.group(1) == "part":
+                current = parts.setdefault(match.group(2).strip(), [])
+            else:
+                name, _, summary = (field.strip() for field in match.group(2).partition("|"))
+                if not name or not summary or any(name == t[0] for t in tasks):
+                    fail("a task line needs a new name and a summary: " + line)
+                current = []
+                tasks.append((name, summary, current))
+        elif current is not None:
+            current.append(line)
+    def expand(body, seen=()):
+        out = []
+        for line in body:
+            match = MARKER.match(line)
+            if match and match.group(1) == "use":
+                name = match.group(2).strip()
+                if name not in parts or name in seen:
+                    fail("no part (or a part that uses itself): " + name)
+                out.append(expand(parts[name], seen + (name,)))
+            elif match and match.group(1) == "guide":
+                title, _, rest = match.group(2).partition("|")
+                rest = rest.strip()
+                if rest and not rest.startswith("without:"):
+                    fail("a guide line takes only \"| without: ...\": " + line)
+                without = [w.strip() for w in rest[len("without:"):].split(";")] if rest else []
+                out.append(section(lines, headings, title.strip(), without))
+            elif match:
+                fail("a " + match.group(1) + " line inside a part or a task: " + line)
+            else:
+                out.append(line)
+        return "\n".join(out).strip("\n")
+    if not tasks:
+        fail("no task")
+    return [(name, summary, expand(body) + "\n") for name, summary, body in tasks]
+
+
+def render_tasks() -> str:
+    entries = []
+    for name, summary, text in compose_tasks():
+        entries.append(
+            "        Task(name: \"" + name + "\",\n"
+            "             summary: \"" + summary.replace("\\", "\\\\").replace("\"", "\\\"") + "\",\n"
+            "             text: " + swift_literal(text) + ' + "\\n"),\n')
+    return (
+        "// Generated by scripts/generate-agent-guide.py from " + TASKS_SOURCE + " and " + GUIDE_SOURCE
+        + ". Do not edit: edit those and run the script.\n"
+        "\n"
+        "/// The procedures that `xcmutate agent-guide --task <task>` prints.\n"
+        "public enum AgentTasks {\n"
+        "    public struct Task: Sendable {\n"
+        "        /// The value of `--task`.\n"
+        "        public let name: String\n"
+        "        /// One line for the list of tasks.\n"
+        "        public let summary: String\n"
+        "        /// The procedure, composed from the task and the sections of the guide that it names.\n"
+        "        public let text: String\n"
+        "    }\n"
+        "\n"
+        "    /// The tasks, in the order of " + TASKS_SOURCE + ".\n"
+        "    public static let all: [Task] = [\n"
+        + "".join(entries) +
+        "    ]\n"
+        "}\n"
+    )
+
+
 def main() -> int:
     check = "--check" in sys.argv[1:]
     stale = []
-    for source, target, name, summary, detail in TEXTS:
-        rendered = render(source, name, summary, detail)
+    outputs = [(target, render(source, name, summary, detail)) for source, target, name, summary, detail in TEXTS]
+    outputs.append((TASKS_TARGET, render_tasks()))
+    for target, rendered in outputs:
         path = os.path.join(ROOT, target)
         if check:
             current = open(path, encoding="utf-8").read() if os.path.exists(path) else ""

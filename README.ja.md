@@ -136,7 +136,7 @@ a mutant as equivalent, or start a run that takes more than 15 minutes.
 xcmutate agent-guide --install
 ```
 
-プロジェクトにあるものに合わせて、`.claude/` には Claude Code のスキルを、`.agents/` には Codex のスキルを書き出し、`AGENTS.md` には短い節を書き足します。どれも無ければ `AGENTS.md` を作ります。その後はエージェントに「ミューテーションテストでテストを確かめて」と頼むだけで足ります（[docs/agent-integration.md](docs/agent-integration.md)）。
+プロジェクトにあるものに合わせて、`.claude/` には Claude Code のスキルを、`.agents/` には Codex のスキルを書き出し、`AGENTS.md` には短い節を書き足します。どれも無ければ `AGENTS.md` を作ります。その後はエージェントに「ミューテーションテストでテストを確かめて」と頼むだけで足ります（[docs/agent-integration.md](docs/agent-integration.md)）。スキルと節は、頼まれた内容に合う手順をエージェントに選ばせます。「このPRのテスト十分？」のような問いにはファイルを変えずに報告する手順（`xcmutate agent-guide --task review`）を、テストを足す依頼には上の流れ（`--task repair`）を使います。
 
 手引きは製品コードを変えないこと、テストを消したりスキップしたり弱めたりしないこと、ミュータントを承認する前と 15 分を超える実行の前に尋ねることを、エージェントに指示しています。これはエージェントへの指示で、ツールが守らせるわけではありません。小さなパッケージでの試行では、このプロンプトだけを渡したエージェントが、最初の実行の抜け 6 個のうち 4 個をテストを足して埋め、残りの 2 個を報告し、コードを直す前に尋ねました（[試行の経過](docs/agent-integration.md#4-an-example-from-a-trial)）。
 
