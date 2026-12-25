@@ -12,7 +12,8 @@
 # that the base made after the branch left it.
 #
 # The tests that compile and run programs with swiftc, and those that run the built executable, are left out:
-# they take most of the time of a test run and exercise the instrumentation, not the code mutated here.
+# they take most of the time of a test run and exercise the instrumentation, not the code mutated here. So are the
+# tests of the repository's scripts (the test target ScriptTests), which cannot run the tool's code.
 # Sources/xcmutate is reached only by the tests of the executable, so its mutants are NotReached here; the
 # decisions at the end of a run are in MutatorRunner for that reason (docs/verification.md, "The tool on its own source").
 # Each mutant is run against the suites whose tests reach it (--select-tests reach with --shared-process); against
@@ -92,11 +93,14 @@ fi
 
 # The tests that run the built executable fail in the baseline when Sources/xcmutate is mutated: the executable
 # inherits the variable that sends a test process's standard error to the record file, so its messages are not seen.
-# PrepareReleaseTests runs only scripts/prepare-release.py, so it cannot detect a mutant, and its replay needs the
-# history of main, which the work copy does not have.
 SLOW=(ExecutionOracleTests CompilableShapesTests EmbeddingTokenTests CommandLineTests FixtureExpectationTests
-      "SwiftPMRunnerTests/unsupportedOptionsAreRefused()" PrepareReleaseTests)
-SKIP=()
+      "SwiftPMRunnerTests/unsupportedOptionsAreRefused()")
+# The test target ScriptTests holds the tests of the repository's scripts. It depends on none of the tool's modules
+# (Package.swift), so its tests cannot evaluate a switch of the instrumented sources; they give the scripts stand-ins for
+# the tool. A run of all selected tests (the recheck of a survivor, a mutant run alone, a run without mutants) spent most
+# of its time in them (#404). PrepareReleaseTests is one of them; its replay also needs the history of main, which the
+# work copy does not have.
+SKIP=(--skip-testing ScriptTests)
 for suite in "${SLOW[@]}"; do SKIP+=(--skip-testing "MutatorCoreTests/$suite"); done
 
 # The scheme of a package with several products is <package>-Package

@@ -97,7 +97,7 @@ WIDE_SCRIPTS = ["scripts/ci-timing.py", "scripts/fixtures/ci-timing/", "scripts/
                 "scripts/verify-agent-report.sh"]
 RULES = {"narrow": NARROW, "wide": NARROW + WIDE_SCRIPTS}
 POLICY = ["scripts/archive-skip-replay.py", "scripts/fixtures/archive-skip/",
-          "Tests/MutatorCoreTests/ArchiveSkipReplayTests.swift"]
+          "Tests/ScriptTests/ArchiveSkipReplayTests.swift"]
 PACKAGING = ["Package.swift", "Package.resolved", "Sources/", "action/", "action.yml", "scripts/make-linux-release.sh",
              "LICENSE", "THIRD_PARTY_NOTICES.md", ".github/workflows/ci.yml", ".github/workflows/release.yml"]
 PR_FIELDS = ["number", "title", "html_url", "created_at", "closed_at", "merged_at", "merge_commit_sha"]

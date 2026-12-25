@@ -35,6 +35,22 @@ import Testing
                          "| CommandLineTests | 72.2 | failed |"], "\(result.output)")
     }
 
+    /// Where each test target runs in a process of its own, each process ends with a line of its own, and every one of
+    /// them is reported, not only the last.
+    @Test func reportsTheRunOfEachProcess() throws {
+        let log = """
+            ✔ Suite SlowSuitesTests passed after 0.2 seconds.
+            ✔ Test run with 351 tests in 27 suites passed after 72.515 seconds.
+            ✔ Suite StableKeyTests passed after 50.0 seconds.
+            ✔ Test run with 790 tests in 78 suites passed after 75.411 seconds.
+
+            """
+        let result = try Self.run(log: log)
+        #expect(result.status == 0, "\(result.output)")
+        #expect(result.output.contains("The runs, one per process: 351 tests in 27 suites, passed after 72.5 s; "
+            + "790 tests in 78 suites, passed after 75.4 s."), "\(result.output)")
+    }
+
     /// A log without Swift Testing's lines (a build that failed) is reported as such, and does not fail the step.
     @Test func aLogWithoutSuitesSaysSo() throws {
         let result = try Self.run(log: "error: compile command failed\n")

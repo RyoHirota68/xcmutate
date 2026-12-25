@@ -6,7 +6,7 @@
 
 It reads the lines of Swift Testing that end a suite (`Suite <name> passed after <s> seconds.`, or `failed`) and the
 one that ends the run (`Test run with <n> tests in <m> suites passed after <s> seconds.`), and prints the run's time
-and the `--top` suites that took longest (default 10). Suites run side by side, so their times overlap and add up to
+(one per process when each test target runs in a process of its own, as with two test targets) and the `--top` suites that took longest (default 10). Suites run side by side, so their times overlap and add up to
 more than the run's. XCTest's lines are not read.
 
 The jobs of .github/workflows/ci.yml that run the unit tests write this to their summary, for reading only: a slow
@@ -35,18 +35,21 @@ def main():
         print(f"slow-suites: cannot read {args.log}: {error}", file=sys.stderr)
         sys.exit(2)
 
-    suites, run = [], None
+    suites, runs = [], []
     for line in lines:
         if m := RUN.search(line):
-            run = m
+            runs.append(m)
         elif m := SUITE.search(line):
             suites.append((float(m["seconds"]), m["quoted"] or m["plain"], m["result"]))
 
     print("#### Slowest test suites")
     print()
-    if run:
-        print(f"The run: {run['tests']} tests in {run['suites']} suites, {run['result']} after {float(run['seconds']):.1f} s. "
-              "Suites run side by side, so their times overlap.")
+    described = [f"{run['tests']} tests in {run['suites']} suites, {run['result']} after {float(run['seconds']):.1f} s"
+                 for run in runs]
+    if len(described) == 1:
+        print(f"The run: {described[0]}. Suites run side by side, so their times overlap.")
+    elif described:
+        print(f"The runs, one per process: {'; '.join(described)}. Suites run side by side, so their times overlap.")
     else:
         print("The log has no line that ends a Swift Testing run.")
     if not suites:
