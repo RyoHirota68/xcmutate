@@ -20,7 +20,8 @@ import Foundation
 /// - Of the whole selection, taken from shard 1: the root, the settings, the generator, the exclusions and the sample.
 /// - Of one run, left out: `scoreChange` (`merge --history` writes its own) and the decision of an early gate.
 /// The baseline is one test population that every shard ran: its counts are kept when they agree, and when they do not
-/// (shards on destinations that run other tests), the merged report has no baseline and a warning says why.
+/// (shards on destinations that run other tests, or `--select-tests auto`, which chose other tests in each shard), the
+/// merged report has no baseline and a warning says why.
 public enum ShardMerge {
     public enum MergeError: Error, CustomStringConvertible, Equatable {
         case noReports
@@ -141,7 +142,7 @@ public enum ShardMerge {
         let macroMutants = results.filter { macroTargetFiles[$0.mutant.file] != nil }.count
             + ordered.flatMap(\.pendingKeys).filter { key in macroTargetFiles[key.components(separatedBy: "::").first ?? ""] != nil }.count
         if let warning = MacroTargets.warning(mutantCount: macroMutants, files: macroTargetFiles) { warnings.append(warning) }
-        let (baseline, baselineWarning) = mergedBaseline(shards)
+        let (baseline, baselineWarning) = mergedBaseline(shards, testsPerShard: testsChosenPerShard(shards))
         if let baselineWarning { warnings.append(baselineWarning) }
         var merged = base.report
         merged.results = results
@@ -252,15 +253,27 @@ public enum ShardMerge {
         return merged
     }
 
+    /// Whether `--select-tests auto` chose other tests in different shards (each for the files of its own mutants):
+    /// then their runs without mutants ran those tests, and are not one test population.
+    static func testsChosenPerShard(_ shards: [Entry]) -> Bool {
+        let chosen = shards.compactMap(\.report.testSelection).filter { $0.mode == "auto" }.map { Set($0.onlyTesting) }
+        return Set(chosen).count > 1
+    }
+
     /// The runs without mutants of the shards as one: each shard ran the same tests, so the counts of tests are those
     /// of one run, not their sum. The switches reached are added up (each shard instruments only its own mutants), and
     /// the duration and the timeout are the longest. When the shards ran different tests, there is no one baseline:
-    /// nil, and a warning with each shard's counts.
-    static func mergedBaseline(_ shards: [Entry]) -> (RunReport.Baseline?, RunWarning?) {
+    /// nil, and a warning with each shard's counts and why.
+    static func mergedBaseline(_ shards: [Entry], testsPerShard: Bool) -> (RunReport.Baseline?, RunWarning?) {
         let present = shards.compactMap { s in s.report.baseline.map { (index: s.shard.index, baseline: $0) } }
         guard let first = present.first?.baseline else { return (nil, nil) }
         func tests(_ b: RunReport.Baseline) -> String {
             "\(b.testCount) tests" + (b.passedTests.map { ", \($0) passed" } ?? "") + (b.skippedTests.map { ", \($0) skipped" } ?? "")
+        }
+        if testsPerShard {
+            let each = present.map { "shard \($0.index): \(tests($0.baseline))" }.joined(separator: "; ")
+            return (nil, RunWarning(kind: "shardBaselinesDiffer",
+                                    message: "--select-tests auto chose the tests of each shard for the files of its own mutants, and each shard's run without mutants ran those tests (\(each)), so the merged report has no baseline. The verdicts of each shard rest on that shard's own baseline"))
         }
         guard present.allSatisfy({ $0.baseline.testCount == first.testCount && $0.baseline.passedTests == first.passedTests && $0.baseline.skippedTests == first.skippedTests }) else {
             let each = present.map { "shard \($0.index): \(tests($0.baseline))" }.joined(separator: "; ")

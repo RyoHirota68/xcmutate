@@ -249,12 +249,26 @@ struct ShardTests {
                                                         matches: [TestSelector.Match(sourceFile: "App/Cart.swift", testFile: "AppTests/CartTests.swift", typeName: "CartTests")])
         auto[1].testSelection = RunReport.TestSelection(mode: "auto", fallback: false, onlyTesting: ["AppTests/PriceTests"],
                                                         matches: [TestSelector.Match(sourceFile: "App/Price.swift", testFile: "AppTests/PriceTests.swift", typeName: "PriceTests")])
+        auto[1].baseline?.testCount = 30
+        auto[1].baseline?.passedTests = 30
         for order in [auto, auto.reversed()] {
             let m = try ShardMerge.merge(Self.named(order))
             #expect(m.testSelection?.onlyTesting == ["AppTests/CartTests", "AppTests/PriceTests"])
             #expect(m.testSelection?.matches.count == 2)
             #expect(m.testSelection?.fallback == false)
+            // Each shard's baseline ran the tests chosen for it: not one population, and the warning says why
+            #expect(m.baseline == nil)
+            #expect(m.warnings.filter { $0.kind == "shardBaselinesDiffer" }.map(\.message)
+                == ["--select-tests auto chose the tests of each shard for the files of its own mutants, and each shard's run without mutants ran those tests (shard 1: 50 tests, 50 passed, 0 skipped; shard 2: 30 tests, 30 passed, 0 skipped), so the merged report has no baseline. The verdicts of each shard rest on that shard's own baseline"])
         }
+        // Equal counts do not make them one population
+        auto[1].baseline?.testCount = 50
+        auto[1].baseline?.passedTests = 50
+        #expect(try ShardMerge.merge(Self.named(auto)).baseline == nil)
+        // The same tests chosen in every shard: one baseline
+        var sameAuto = auto
+        sameAuto[1].testSelection?.onlyTesting = ["AppTests/CartTests"]
+        #expect(try ShardMerge.merge(Self.named(sameAuto)).baseline?.testCount == 50)
         auto[1].testSelection?.onlyTesting = []
         auto[1].testSelection?.fallback = true
         for order in [auto, auto.reversed()] {
