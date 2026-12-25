@@ -198,6 +198,18 @@ import Testing
         #expect(try sample.run(["--version", "0.24.0", "--check"]).status == 1)
     }
 
+    /// `ToolInfo.version` changed by hand first: the fields that still hold the version before it in CHANGELOG.md
+    /// are the ones to change, not stale pins.
+    @Test func aVersionChangedByHandFirstIsPreparedToo() throws {
+        let sample = try Sample(changing: ["Sources/MutatorRunner/ToolInfo.swift": "public enum ToolInfo {\n    public static let version = \"0.23.0\"\n}\n"])
+        defer { sample.remove() }
+        let result = try sample.run(Self.next + ["--write"])
+        #expect(result.status == 0 && !result.output.contains("stale:"), "\(result.output)")
+        #expect(result.output.contains("0.22.0 → 0.23.0"), "\(result.output)")
+        #expect(try sample.read("examples/workflows/nightly.yml") == "      - uses: RyoHirota68/xcmutate@v0.23.0\n")
+        #expect(try sample.run(["--version", "0.23.0", "--check"]).status == 0)
+    }
+
     /// A field that holds neither the current nor the new version is shown by the preview and stops --write.
     @Test func aStalePinStopsTheWrite() throws {
         let sample = try Sample(changing: ["examples/workflows/nightly.yml": "      - uses: RyoHirota68/xcmutate@v0.20.0\n"])

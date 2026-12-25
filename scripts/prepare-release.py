@@ -18,8 +18,9 @@ the files of changelog.d/ that would be removed, the lines for review, and a dra
 in the shape of .github/pull_request_template.md, with the release checks of docs/development/releasing.md (step 2)
 unticked. It writes nothing. --write writes the same changes; it refuses when a file it would change or remove has
 changes that git has not committed, when a field holds a version that is neither the current nor the new one (a stale
-pin), and when the input is not valid (the version must be above the current one, or equal to it to prepare it again;
-the tag v<version> must not exist; the date must be a date, not before that of the latest version in CHANGELOG.md).
+pin), and when the input is not valid (the version must be above the current one, or equal to it to prepare it again,
+when the fields that still hold the version below it in CHANGELOG.md are changed; the tag v<version> must not exist;
+the date must be a date, not before that of the latest version in CHANGELOG.md).
 The changelog is staged in a temporary copy with scripts/collect-changelog.py (--changelog, --fragments): the entries
 of changelog.d/ go into `## [<version>] - <date>`, and when that section exists already (entries of pull requests
 merged after the release pull request) into it, after its items, with an item that it holds already left out. A second
@@ -277,6 +278,11 @@ def plan(root, version, date):
     """Everything a preview prints and --write does, validated; raises Refused."""
     current = current_version(root)
     validate(root, version, date, current)
+    if current == version:
+        # ToolInfo.version holds the new version already (a second run, or a change by hand): the fields to change
+        # are those that still hold the version before it in CHANGELOG.md
+        current = next((s[0] for s in changelog_sections(read(root, "CHANGELOG.md") or "") if key(s[0]) < key(version)),
+                       version)
     known, missing = fields(root)
     stale = [f for f in known if not f.kept and f.version not in (current, version)]
     changes = {}
