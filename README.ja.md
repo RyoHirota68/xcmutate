@@ -78,13 +78,15 @@ xcmutate init --destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 
 `init` は、ワークスペース・プロジェクト・パッケージと、そのスキーム、ユニットテストのターゲットを見つけます。続けて少数のミュータント（既定は 10 個）を、ミュータントごとに1つのテストプロセスで実行する方式と速い方式で試し、`run` と、プロファイル `pr`・`nightly` を `xcmutate.yml` に書きます。速い方式は、ミュータントごとに1つのプロセスで実行したときと同じ判定を出し、ミュータント1個あたりの時間が短かったときだけプロファイルに入ります。そうでないときは、共有プロセスを使わない設定（`sharedProcess: false`）を書きます。大きなアプリでは数分以上かかります。何を書くか、CI では何を変えるか、止まったときのメッセージの意味は [docs/usage.md](docs/usage.md#init) にあります。
 
+この設定はコーディングエージェントと一緒に進めることもできます。リポジトリへの xcmutate の設定を一度頼み、その後は PR ごとに「このPRのテスト十分？」と聞きます（[下](#コーディングエージェントに抜けを埋めさせる)、[docs/agent-integration.md](docs/agent-integration.md#set-up-once-then-review-pull-requests)）。
+
 あとは、ブランチで次を実行します。
 
 ```bash
 xcmutate run --profile pr
 ```
 
-`pr` プロファイルは、既定のブランチ（`init` が見つけた場合。たとえば `origin/main`）から変更した行を対象にします。上のパッケージを追加したブランチでは、レポートの最後は次のようになります。
+`pr` プロファイルは、既定のブランチ（`init` が見つけた場合。たとえば `origin/main`）から変更した行を対象にします。既定のブランチ以外に向けた PR では `--since <base>` を付けます。コマンドラインの指定がプロファイルより優先されます。git が既定のブランチを知らないときは、プロファイルに比較の基準が入らず、`init` がそのことを伝えます。`xcmutate plan --profile pr` は、実行で対象になるファイルとミュータントを、何もビルドせずに表示します。上のパッケージを追加したブランチでは、レポートの最後は次のようになります。
 
 ```
 xcmutate 0.22.0: 2 mutants (scope: diff)
@@ -136,7 +138,7 @@ a mutant as equivalent, or start a run that takes more than 15 minutes.
 xcmutate agent-guide --install
 ```
 
-プロジェクトにあるものに合わせて、`.claude/` には Claude Code のスキルを、`.agents/` には Codex のスキルを書き出し、`AGENTS.md` には短い節を書き足します。どれも無ければ `AGENTS.md` を作ります。その後はエージェントに「ミューテーションテストでテストを確かめて」と頼むだけで足ります（[docs/agent-integration.md](docs/agent-integration.md)）。スキルと節は、頼まれた内容に合う手順をエージェントに選ばせます。「このPRのテスト十分？」のような問いにはファイルを変えずに報告する手順（`xcmutate agent-guide --task review`）を、テストを足す依頼には上の流れ（`--task repair`）を使います。
+プロジェクトにあるものに合わせて、`.claude/` には Claude Code のスキルを、`.agents/` には Codex のスキルを書き出し、`AGENTS.md` には短い節を書き足します。どれも無ければ `AGENTS.md` を作ります。その後はエージェントに「ミューテーションテストでテストを確かめて」と頼むだけで足ります（[docs/agent-integration.md](docs/agent-integration.md)）。スキルと節は、頼まれた内容に合う手順をエージェントに選ばせます。「このPRのテスト十分？」のような問いにはファイルを変えずに報告する手順（`xcmutate agent-guide --task review`）を、テストを足す依頼には上の流れ（`--task repair`）を使います。xcmutate の設定の依頼には `--task setup` を使います。エージェントは `xcmutate plan` で実行の内容を先に確かめ、了承を得て `init` を1回実行し、プロファイル `pr` が PR の差分を対象にすることを確かめます。
 
 手引きは製品コードを変えないこと、テストを消したりスキップしたり弱めたりしないこと、ミュータントを承認する前と 15 分を超える実行の前に尋ねることを、エージェントに指示しています。これはエージェントへの指示で、ツールが守らせるわけではありません。小さなパッケージでの試行では、このプロンプトだけを渡したエージェントが、最初の実行の抜け 6 個のうち 4 個をテストを足して埋め、残りの 2 個を報告し、コードを直す前に尋ねました（[試行の経過](docs/agent-integration.md#4-an-example-from-a-trial)）。
 

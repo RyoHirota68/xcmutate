@@ -177,7 +177,9 @@ Report the command, how many mutants ran now and in all, whether the report is c
 <!-- task: setup | Set up xcmutate for a project, or make its runs faster, with advice before changes -->
 # xcmutate: set up the runs, or make them faster
 
-You are asked to set up xcmutate for a project, or to make its runs shorter. Give advice first, with what you measured, and change files only when the user agrees: the config file (`xcmutate.yml`) is shared by everyone who works on the repository.
+You are asked to set up xcmutate for a project, or to make its runs shorter. Give advice first, with what you measured, and change files only when the user agrees: the config file (`xcmutate.yml`) is shared by everyone who works on the repository. The setup is done once; afterwards a pull request is checked with `xcmutate run --profile pr` (the `review` task).
+
+This task is for a request to set up or speed up the runs. A request to review a change or to explain a report does not set up the project: it uses the options found in step 1, and does not run `xcmutate init`.
 
 <!-- use: header -->
 
@@ -185,19 +187,48 @@ You are asked to set up xcmutate for a project, or to make its runs shorter. Giv
 
 <!-- guide: 1. Find out how to run the project -->
 
-## Advice and changes
+## A. What is there already
 
-- Before `xcmutate init`, tell the user that it builds and runs trial mutants for a few minutes, and that it writes `xcmutate.yml` (it writes nothing when the file already has run options). Run it only when the user agrees.
-- To tune a run, measure first: the full report of a run has `durations` (the build, the baselines, the mutants) and `testSelection`, and its warnings say which faster mode was not used and why. Base each proposal on those numbers, and say which ones you used.
-- The options and keys are those of the installed version: `xcmutate run --help`, https://github.com/RyoHirota68/xcmutate/blob/main/docs/configuration.md and https://github.com/RyoHirota68/xcmutate/blob/main/docs/speed.md. Propose a change of `xcmutate.yml` as a diff, and write it only when the user agrees.
+Before you propose anything, find out:
+
+- The config file at the root: `xcmutate.yml` (or `.yaml`), or `xcmutate.config.json` of a version up to 0.14. Note whether it has `run` or `profiles`, and which keys of the team it holds (`exclude`, gates, other profiles, comments).
+- The base of the pull requests: the branch they are merged into (`gh pr view --json baseRefName` for an open one, or the default branch, `git symbolic-ref refs/remotes/origin/HEAD`). It may be another branch than the default one (`develop`, a release branch).
+- A preview that builds nothing: `xcmutate plan --since <base> --format json` (with `--profile pr` when the file has that profile). Its `questions` are what is still open, with the `choices` when they are known (several schemes, the destination); its `settings` say where each option comes from. Ask the user only the questions that change how the project runs, such as the scheme of the app or the simulator that may be used, and keep what the project's instructions and the file already settle.
+
+## B. A project without run options: `init` once
+
+- `xcmutate init` builds the project, runs trial mutants for a few minutes (on a large app, longer), and writes `xcmutate.yml` with a `run` object and the profiles `pr` and `nightly`. Tell the user that, and the time if you can estimate it. Run it only when the user agrees. It keeps the file's other keys and comments.
+- Run `init` once. `init --dry-run` builds and runs the same trials and only prints the file, so it does not replace `init` as a preview: use `plan` for a preview. When the user wants to see the file before it is written, run `init`, then show the file and `git diff`: nothing is committed, and `git checkout -- xcmutate.yml` (or removing a new file) undoes it.
+- Give `init` what step 1 found: `--scheme`, `--destination` for an app on a simulator, `--runner swiftpm` for a package that the project runs with SwiftPM, `--prepare '<command>'`, and `--skip-testing` only for tests that the user agrees to leave out. When SwiftPM comes from anything other than the project's instructions (Linux, your session, an error of `xcodebuild`), ask before `init` writes `runner: swiftpm` into the shared file, or leave `init` out and pass `--runner swiftpm` in each command.
+- When `init` stops, its message starts with the phase. For `[trial 1 (one process per mutant): baseline]`, the tests fail without mutants: report the failing tests and the next step that the message gives. Do not leave tests out (`--skip-testing`) or change a test to make the baseline pass without the user's agreement.
+
+## C. A project with run options, or with the JSON file of an earlier version
+
+- `init` without `--force` stops before it builds or tries anything and writes nothing. Do not run it again, and do not pass `--force` or move `xcmutate.config.json` to `xcmutate.yml` without asking: the file is the team's. Check the profile that is there with step D instead.
+- When the profile does not fit (another base, a missing option), propose the smallest change of `xcmutate.yml` as a diff, and leave the team's comments, `exclude`, gates and other profiles as they are. Write it only when the user agrees.
+- When the user wants the options measured again, `init --dry-run` shows what `init --force` would write; show the user the difference of `run` and `profiles` before anything is written.
+
+## D. Check the profile against the pull request
+
+After the setup, and for a profile that was there:
+
+1. Run `xcmutate plan --profile pr --format json`.
+2. Read `base`. When it is missing (a question of `kind` `base`: `init` writes `since` only when git knows a default branch) or `base.ref` is not the base of the pull request, run `xcmutate plan --profile pr --since <base> --format json`: the command line wins over the profile. Propose that `--since <base>`, in the command, or in the profile when every pull request has that base.
+3. Compare `files.mutated` with the production Swift files of `git diff --name-only <base>...HEAD`, apart from those that `files.excluded` names with a reason. They must be the same files. A plan without a base is not a plan of the pull request: never describe a run without `--since` (or a profile's `since`) as one of its changes.
+4. Keep everything that belongs to one machine out of the shared profile: a simulator's UDID, `--workers` for this Mac, a local path, a runner that only this environment needs. Give such an option on the command line.
 
 <!-- guide: 2. Estimate before you run -->
 
 <!-- guide: Making a long run shorter -->
 
+## Advice and changes
+
+- To tune a run, measure first: the full report of a run has `durations` (the build, the baselines, the mutants) and `testSelection`, and its warnings say which faster mode was not used and why. Base each proposal on those numbers, and say which ones you used.
+- The options and keys are those of the installed version: `xcmutate run --help`, https://github.com/RyoHirota68/xcmutate/blob/main/docs/configuration.md and https://github.com/RyoHirota68/xcmutate/blob/main/docs/speed.md. Propose a change of `xcmutate.yml` as a diff, and write it only when the user agrees.
+
 ## Report
 
-Report what you found (project, runner, scheme, destination, the step before the build), what you measured, what you propose with the reason for each item, and what you changed with the user's agreement. Do not commit unless the user asked.
+Report what you found (project, runner, scheme, destination, the step before the build, the base of the pull requests), what was written or proposed and why, and the result of step D: the command of the run (`run.commandLine` of the ready plan), where each option comes from (`settings`), the base and the files and mutants it selects, the time if `init` measured it (its estimate) and what is still to be decided. Then tell the user how to check a pull request from now on: ask "Are this PR's tests sufficient?" (the `review` task), which runs the profile `pr` with that pull request's base. Do not commit unless the user asked.
 
 <!-- task: ci | Propose a CI configuration that runs xcmutate, or read what CI produced -->
 # xcmutate: run it in CI

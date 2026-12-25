@@ -76,13 +76,15 @@ xcmutate init --destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 
 `init` finds the workspace, project or package, its scheme and its unit-test targets. It runs a sample of mutants (10 by default) with one test process per mutant and in the faster modes, and writes `xcmutate.yml` with a `run` object and the profiles `pr` and `nightly`. A faster mode goes into a profile only when it gave the same verdicts as one process per mutant and took less time per mutant; otherwise the file turns shared processes off (`sharedProcess: false`). On a large app this takes several minutes or more. [docs/usage.md](docs/usage.md#init) says what it writes, what to change for CI, and what its messages mean when it stops.
 
+A coding agent can do this setup with you: ask it once to set up xcmutate for the repository, then ask "Are this PR's tests sufficient?" for each pull request ([below](#let-a-coding-agent-close-the-gaps), [docs/agent-integration.md](docs/agent-integration.md#set-up-once-then-review-pull-requests)).
+
 Then, on a branch:
 
 ```bash
 xcmutate run --profile pr
 ```
 
-The `pr` profile mutates the lines changed since the default branch (`origin/main`, for example, when `init` found one). On a branch that added the package above, the report ends like this:
+The `pr` profile mutates the lines changed since the default branch (`origin/main`, for example, when `init` found one). For a pull request into another branch, add `--since <base>`, which wins over the profile; when git knows no default branch, the profile has no base and `init` says so. `xcmutate plan --profile pr` shows the files and the mutants that the run would select, without building anything. On a branch that added the package above, the report ends like this:
 
 ```
 xcmutate 0.22.0: 2 mutants (scope: diff)
@@ -134,7 +136,7 @@ If you do not want to paste it every time, run this once in the repository:
 xcmutate agent-guide --install
 ```
 
-It writes a Claude Code skill into `.claude/`, a Codex skill into `.agents/` and a short section into `AGENTS.md`, for whichever of them the project has; with none of them, it creates `AGENTS.md`. After that, asking the agent to check the tests with mutation testing is enough ([docs/agent-integration.md](docs/agent-integration.md)). The skill and the section tell the agent which procedure fits the request: a question such as "are this PR's tests sufficient?" gets a report that edits no file (`xcmutate agent-guide --task review`), and a request to add tests gets the loop above (`--task repair`).
+It writes a Claude Code skill into `.claude/`, a Codex skill into `.agents/` and a short section into `AGENTS.md`, for whichever of them the project has; with none of them, it creates `AGENTS.md`. After that, asking the agent to check the tests with mutation testing is enough ([docs/agent-integration.md](docs/agent-integration.md)). The skill and the section tell the agent which procedure fits the request: a question such as "are this PR's tests sufficient?" gets a report that edits no file (`xcmutate agent-guide --task review`), and a request to add tests gets the loop above (`--task repair`). A request to set up xcmutate gets `--task setup`: the agent previews the run with `xcmutate plan`, runs `init` once with your agreement, and checks that the profile `pr` selects the diff of your pull requests.
 
 The guide tells the agent not to change production code, not to delete, skip or weaken tests, and to ask before it accepts a mutant or starts a run over 15 minutes. These are instructions to the agent; the tool does not enforce them. In a trial on a small package, an agent given only the prompt closed 4 of the 6 gaps of the first run with new tests, reported the other two and asked before it changed code ([the trial](docs/agent-integration.md#4-an-example-from-a-trial)).
 
