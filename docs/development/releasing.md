@@ -89,7 +89,9 @@ calls.
 3. **The regressions and the checks that take hours.** On the merged `main`, before the tag:
    `gh workflow run regressions.yml --ref main`
    (`scripts/verify-regressions.sh` for each fixture on GitHub's runners, in batches; they are not part of CI). Its job
-   `regressions` must pass. Note the commit it checked (`gh run view <id> --json headSha`): the tag goes on that
+   `regressions` must pass. When a macOS job of the run got no runner, `scripts/watch-regressions.py <run id> --head <candidate SHA>
+   --retry-unassigned`, from a clone of `main`, runs its failed jobs again, and stops at anything else or when `main`
+   moved ([CONTRIBUTING.md](../../CONTRIBUTING.md#time-on-githubs-runners)). Note the commit it checked (`gh run view <id> --json headSha`): the tag goes on that
    commit. If it fails, stop the release and find the pull request that broke it: the run's log names the fixture,
    the runs linked from the pull requests merged since the last release say which passed alone, and a run on a
    branch at an older commit of `main` narrows it down. Merge the fix into `main` (its entry goes straight into the

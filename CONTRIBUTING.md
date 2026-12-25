@@ -363,6 +363,35 @@ details. `--record` keeps what it read in a file and `--replay` makes the report
 `scripts/fixtures/ci-timing` has the cases that `CITimingTests` checks, among them the release dry run and the checks
 before the tag of 0.22.0.
 
+A run of `regressions.yml` (all fixtures, started by hand) whose `build` or batch job got no runner fails, and
+`gh run rerun <id> --failed` runs the missing jobs again. `scripts/watch-regressions.py` decides when that is all that
+went wrong, and with `--retry-unassigned` does it without waiting for someone to look. Run it from a clone of `main`
+with your own `gh` login, for the run and the full SHA it must check (the pushed head of a pull request, or the release
+candidate on `main`):
+
+```bash
+scripts/watch-regressions.py <run id> --head <SHA>                     # waits for the attempt to end, shows the decision
+scripts/watch-regressions.py <run id> --head <SHA> --retry-unassigned  # in the background: runs the missing jobs again
+scripts/watch-regressions.py <run id> --head <SHA> --attempt 1         # the decision on a past attempt
+```
+
+It retries only when every job that did not pass is explained by a missing runner: `build` or a batch completed with
+neither a runner nor a step and GitHub's annotation "The job was not acquired by Runner", the batches skipped after
+such a build, and the job `regressions`, whose log must show "no result" only for the fixtures of those jobs. A build
+or test failure, a timeout, a cancellation, missing annotations or logs, a refused input, a run of one fixture, an
+expired artifact that the jobs run again would need, or a branch that moved stops it with the link of the job to look
+at, and so does a branch that changes `regressions.yml` or `scripts/regression-batches.py` (its run decided the job
+`regressions` with its own version, which `scripts/verify-pr.py` does not count either; also when the run passed). Before each retry it waits (`--delays`, default one and five minutes), reads everything again, and runs nothing
+when the head moved or someone else started a new attempt. `--retries` (default 2) counts every attempt after the
+first, so starting it again does not reset the limit, and a lock file stops a second watcher of the same run on the
+Mac. A run passes only when the job `regressions` of its latest attempt checked every planned fixture again; the script
+does not change that. At the end it prints the gap between attempts apart from each macOS job's queue time. Its only
+write is `gh run rerun <id> --failed`; it never checks out or runs anything of the branch. `WatchRegressionsTests`
+replays the recording of the run of #275 (`scripts/fixtures/watch-regressions/pr-275.json`): its build got no runner,
+which the script finds, and its failed jobs ran again by hand 1 h 3 min 13 s after the first attempt ended, apart from
+the about 10 minutes that its batches then waited for runners. Since that branch changed the workflow, the script
+stops on it; the tests make the retries with a fake `gh`.
+
 Every pull request also builds the Linux release archives (the jobs `linux-archive (swift 6.3)` and
 `linux-archive (swift 6.4)`). `scripts/archive-skip-replay.py` measures which pull requests a rule could exempt from
 them, without changing any job: for each run of `ci.yml` on the pull request (also on a commit that a rebase replaced)
@@ -448,7 +477,8 @@ commands for an agent.
    pull request says why each of those changed, and the review reads them first ([REVIEW.md](REVIEW.md)).
 5. **The regressions**, when the script lists `regressions` (a change to what decides a verdict). They must pass before the
    merge, on a pushed commit of the branch: `gh workflow run regressions.yml --ref <branch>`, and the pull request links the
-   run. When no macOS runner is free, `scripts/verify-regressions.sh` (all fixtures, in a slot of
+   run. When a macOS job of the run got no runner, `scripts/watch-regressions.py <run id> --head <SHA>
+   --retry-unassigned` runs its failed jobs again ([Time on GitHub's runners](#time-on-githubs-runners)). When no macOS runner is free, `scripts/verify-regressions.sh` (all fixtures, in a slot of
    `scripts/heavy-slot.py`) on a Mac on the same commit does instead, and the pull request quotes its result. A later
    push that changes what decides a verdict needs a new run. A rebase on a newer `main` alone does not, unless it
    needed a conflict in what decides a verdict to be resolved by hand: the release runs all of them on its commit,
