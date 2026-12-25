@@ -15,8 +15,11 @@ public enum SingleMutation {
         guard mutant.region.start >= 0, mutant.region.start <= mutant.region.end, mutant.region.end <= bytes.count else { return nil }
         let current = String(decoding: bytes[mutant.region.start..<mutant.region.end], as: UTF8.self)
         guard current == mutant.originalExpression else { return nil }
-        let replacement = mutant.operator.replacesStatement || mutant.operator.guardsCase ? mutant.mutatedExpression
-            : mutant.isStatement ? mutant.removedStatementReplacement : "(\(mutant.mutatedExpression))"
+        let replacement = switch mutant.operator.instrumentation {
+        case .statementReplacement, .caseGuard: mutant.mutatedExpression
+        case .statementRemoval: mutant.removedStatementReplacement
+        case .expression: "(\(mutant.mutatedExpression))"
+        }
         // A statement removed without a trailing `break` takes its `;` along: `a(); b()` without `a()` is `; b()`, which
         // does not compile
         var end = mutant.region.end

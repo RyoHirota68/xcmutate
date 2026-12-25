@@ -78,7 +78,8 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
     /// destination declared `T?`. Disabled by default
     case decodeErrorToNil = "decode-error-to-nil"
 
-    /// Operators not used by default (they can be enabled with `--enable-operator` / `enabledOperators` in the config file).
+    /// Operators not used by default (they can be enabled with `--enable-operator` / `enabledOperators` in the config file),
+    /// as `policy` decides them.
     ///
     /// The rule (docs/operators.md): an operator is on by default if, on real code, at most 5% of its
     /// mutants fail to compile and at most 10% of the mutants that the tests reach are equivalent; a default is changed
@@ -99,20 +100,64 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
     /// - `argument-removal`: new; 8 reached mutants on real code so far (docs/operators.md has the measurement)
     /// - `decode-if-present-nil`, `decode-wrong-key`, `decode-error-to-nil`: new, and only for hand-written `init(from:)`
     ///   (docs/operators.md has the measurement)
-    public static let disabledByDefault: Set<MutationOperator> = [.nilCoalescingDefault, .arithmetic, .compoundAssignment,
-                                                                .tryOptionalNil, .conditionRemoval,
-                                                                .returnCase, .implicitReturnValue, .closureStatementRemoval,
-                                                                .collectionMethod, .bitwise, .bitwiseAssignment, .argumentRemoval,
-                                                                .decodeIfPresentNil, .decodeWrongKey, .decodeErrorToNil]
+    public static let disabledByDefault: Set<MutationOperator> = Set(allCases.filter { !$0.policy.enabledByDefault })
+
+    /// Whether the operator is used when the configuration does not name it (`disabledByDefault` holds the others).
+    public var isEnabledByDefault: Bool { policy.enabledByDefault }
+
+    /// How the operator's mutants are embedded in the source.
+    public var instrumentation: InstrumentationStrategy { policy.instrumentation }
+
+    /// The decisions that every operator needs, in one exhaustive switch without a `default`: an operator added to the
+    /// enum does not compile until it says whether it is on by default (docs/operators.md, "The rule": a new operator
+    /// starts off) and how its mutants are embedded. `testObligation` is the third decision, also an exhaustive switch.
+    var policy: OperatorPolicy {
+        switch self {
+        case .equalityFlip: OperatorPolicy(.on, .expression)
+        case .boundary: OperatorPolicy(.on, .expression)
+        case .logicalConnector: OperatorPolicy(.on, .expression)
+        case .negationRemoval: OperatorPolicy(.on, .expression)
+        case .booleanLiteral: OperatorPolicy(.on, .expression)
+        case .ternarySwap: OperatorPolicy(.on, .expression)
+        case .sideEffectRemoval: OperatorPolicy(.on, .statementRemoval)
+        case .returnValue: OperatorPolicy(.on, .expression)
+        case .earlyReturn: OperatorPolicy(.on, .statementReplacement)
+        case .conditionRemoval: OperatorPolicy(.off, .expression)
+        case .loopControl: OperatorPolicy(.on, .statementReplacement)
+        case .normalizationRemoval: OperatorPolicy(.on, .expression)
+        case .conditionNegation: OperatorPolicy(.on, .expression)
+        case .returnNegation: OperatorPolicy(.on, .expression)
+        case .operandRemoval: OperatorPolicy(.on, .expression)
+        case .arithmetic: OperatorPolicy(.off, .expression)
+        case .nilCoalescingDefault: OperatorPolicy(.off, .expression)
+        case .minMax: OperatorPolicy(.on, .expression)
+        case .emptyBody: OperatorPolicy(.on, .statementRemoval)
+        case .compoundAssignment: OperatorPolicy(.off, .statementReplacement)
+        case .switchCaseRemoval: OperatorPolicy(.on, .caseGuard)
+        case .tryOptionalNil: OperatorPolicy(.off, .expression)
+        case .conditionConstant: OperatorPolicy(.on, .expression)
+        case .guardRemoval: OperatorPolicy(.on, .expression)
+        case .returnCase: OperatorPolicy(.off, .expression)
+        case .implicitReturnValue: OperatorPolicy(.off, .expression)
+        case .closureStatementRemoval: OperatorPolicy(.off, .statementRemoval)
+        case .collectionMethod: OperatorPolicy(.off, .expression)
+        case .bitwise: OperatorPolicy(.off, .expression)
+        case .bitwiseAssignment: OperatorPolicy(.off, .statementReplacement)
+        case .argumentRemoval: OperatorPolicy(.off, .expression)
+        case .decodeIfPresentNil: OperatorPolicy(.off, .expression)
+        case .decodeWrongKey: OperatorPolicy(.off, .expression)
+        case .decodeErrorToNil: OperatorPolicy(.off, .expression)
+        }
+    }
 
     /// Operators that replace a statement with another statement (instrumented as `if isOn(ID) { mutated version } else { original statement }`)
-    public var replacesStatement: Bool { self == .earlyReturn || self == .loopControl || self == .compoundAssignment || self == .bitwiseAssignment }
+    public var replacesStatement: Bool { instrumentation == .statementReplacement }
 
     /// Operators that prevent a statement (or a sequence of statements) from running (instrumented as `if !isOn(ID) { original statement }`)
-    public var removesStatement: Bool { self == .sideEffectRemoval || self == .emptyBody || self == .closureStatementRemoval }
+    public var removesStatement: Bool { instrumentation == .statementRemoval }
 
     /// Operators instrumented by adding `where !isOn(ID)` to each pattern of a `case`
-    public var guardsCase: Bool { self == .switchCaseRemoval }
+    public var guardsCase: Bool { instrumentation == .caseGuard }
 
     /// A hint for an AI or a person writing tests: what a test that detects a mutant of this operator must distinguish.
     /// Sentences determined mechanically from the meaning of the operator alone (listed in the report's `obligations`, one per operator used).
@@ -177,6 +222,33 @@ public enum MutationOperator: String, Codable, CaseIterable, Sendable {
         case .guardRemoval:
             "The early exit of the `guard` never happens: add a case where the condition is false and assert on the result of the early exit (it must differ from what the rest of the function produces for that input)."
         }
+    }
+}
+
+/// How the mutants of an operator are embedded in the source (`Instrumenter`), and written as plain code
+/// (`SingleMutation`).
+public enum InstrumentationStrategy: String, Sendable, CaseIterable {
+    /// The expression becomes a switch: `(isOn(ID) ? (mutated version) : (original expression))`. Other mutants of the
+    /// same range share it, and switches nest.
+    case expression
+    /// The statement becomes `if isOn(ID) { mutated version } else { original statement }`.
+    case statementReplacement
+    /// The statement, or the body, becomes `if !isOn(ID) { original }`.
+    case statementRemoval
+    /// Each pattern of a `case` gets ` where !isOn(ID)`, so that values of the case fall through to `default`.
+    case caseGuard
+}
+
+/// Whether an operator is on by default and how its mutants are embedded (`MutationOperator.policy`).
+struct OperatorPolicy: Sendable, Equatable {
+    enum Default: Sendable, Equatable { case on, off }
+
+    var enabledByDefault: Bool
+    var instrumentation: InstrumentationStrategy
+
+    init(_ byDefault: Default, _ instrumentation: InstrumentationStrategy) {
+        enabledByDefault = byDefault == .on
+        self.instrumentation = instrumentation
     }
 }
 
@@ -286,7 +358,7 @@ public struct Mutant: Codable, Hashable, Sendable {
 
     /// Whether this is a statement-level mutant (statement removal, statement replacement, case removal).
     /// It is instrumented in a dedicated form rather than as a ternary expression switch. No other mutant can be stacked on the same range.
-    public var isStatement: Bool { `operator`.removesStatement || `operator`.replacesStatement || `operator`.guardsCase }
+    public var isStatement: Bool { `operator`.instrumentation != .expression }
 
     /// For a mutant that removes a statement: the code that takes its place when the mutant is written as plain code.
     /// `break` for the only statement of a `case` (a `case` must keep a statement), otherwise nothing. `empty-body`'s
