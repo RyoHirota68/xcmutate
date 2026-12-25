@@ -36,6 +36,15 @@ those for other commits stay, and verify-pr.py counts them as stale.
 `regressions` (scripts/verify-regressions.sh, every fixture of Fixtures/Regression) can be given too, for a run on a
 Mac that `scripts/verify-pr.py --run` records; it is not in --list or --plan, as on GitHub regressions.yml runs it.
 
+`swift-test` runs `swift build` and then `swift test` with every unit test (no --filter), on macOS only: the evidence of
+the job `unit-tests` (ci.yml) when no hosted runner ran it. Its log is .build/checks/swift-test.log; its entry in
+results.json also has `platform` ("macOS"), `full` (true: the whole suite), `tests` (the number of tests that ran, from
+the summary lines of Swift Testing and XCTest; null when they cannot be read) and `seconds`. A failed build is a failed
+result, and Ctrl-C an interrupted one. It needs no build of the tool, and is not recorded in results.jsonl: the release
+runs `unit-tests` on GitHub on its commit. Run it before pushing, and `scripts/verify-pr.py` counts it for that head:
+
+    scripts/heavy-slot.py acquire "<branch> swift-test" && { scripts/run-checks.py swift-test; r=$?; scripts/heavy-slot.py release; (exit $r); }
+
 This runs long checks on this Mac: run one at a time, and prefer .github/workflows/checks.yml, which runs the same on
 a GitHub runner.
 """
@@ -101,8 +110,14 @@ CHECKS = {
 }
 # Checks it runs on a Mac only, for scripts/verify-pr.py --run: not for checks.yml (regressions.yml runs them there)
 MAC_ONLY = {
+    "swift-test": dict(command=None, tool=False),
     "regressions": dict(command=["scripts/verify-regressions.sh"]),
 }
+# swift-test: the commands, one after the other; the second runs only when the first passed. No --filter: the result
+# stands for every unit test, as the job unit-tests runs them
+SWIFT_TEST_COMMANDS = (["swift", "build"], ["swift", "test"])
+SWIFT_TESTING_SUMMARY = re.compile(r"Test run with (\d+) tests? in \d+ suites? (passed|failed)")
+XCTEST_SUMMARY = re.compile(r"Executed (\d+) tests?, with (\d+) failures?")
 RESULTS = os.path.join(OUT, "results.json")
 
 # self-mutation mutates what changed since --base. When that makes no mutant (no Swift file of Sources/ changed, or
@@ -517,6 +532,41 @@ def run_logged(name, command, env, log, wait_when_interrupted=False):
             raise
 
 
+def run_swift_test(env, log):
+    """The exit status of `swift build` and then, when it passed, `swift test`, both in `log`: the first that fails
+    decides. Ctrl-C raises KeyboardInterrupt (the command running then is stopped)."""
+    with open(log, "w") as f:
+        for command in SWIFT_TEST_COMMANDS:
+            f.write(f"$ {' '.join(command)}\n")
+            f.flush()
+            status = subprocess.run(command, cwd=REPO, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
+            if status != 0:
+                f.write(f"run-checks: swift-test: `{' '.join(command)}` failed (exit {status})\n")
+                return status
+    return 0
+
+
+def swift_test_summary(log):
+    """(the number of tests that ran, the line of result) of a log of run_swift_test. The number adds the summary of
+    Swift Testing (`Test run with N tests in M suites passed`) and XCTest's last `Executed N tests` (its total); None
+    when neither is in the log (the build failed, or the run was stopped before it ended)."""
+    try:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            lines = [l.strip() for l in f if l.strip()]
+    except OSError:
+        return None, ""
+    testing = next((l for l in reversed(lines) if SWIFT_TESTING_SUMMARY.search(l)), None)
+    xctest = next((l for l in reversed(lines) if XCTEST_SUMMARY.search(l)), None)
+    if testing is None and xctest is None:
+        return None, last_result_line(log)
+    in_testing = int(SWIFT_TESTING_SUMMARY.search(testing).group(1)) if testing else 0
+    in_xctest = int(XCTEST_SUMMARY.search(xctest).group(1)) if xctest else 0
+    # XCTest's line only when it ran tests, or alone: `Executed 0 tests` says nothing next to Swift Testing's
+    parts = [testing] if testing else []
+    parts += [xctest] if xctest and (in_xctest or not testing) else []
+    return in_testing + in_xctest, f"{in_testing + in_xctest} tests: {'; '.join(parts)}"[:200]
+
+
 def muter_status(name, status):
     """verify-muter-fixtures.sh ends with exit 0 whatever happened: a project that ended with another exit code than
     expected is a line with UNEXPECTED in its summary, and the examples a line "examples: exit <n>"."""
@@ -787,7 +837,10 @@ def main():
     if mac_only and (args.plan is not None or os.environ.get("GITHUB_ACTIONS") == "true"):
         print(f"run-checks: {' '.join(mac_only)} run on a Mac only (on GitHub, with its own workflow)", file=sys.stderr)
         return 64
-    # The order of CHECKS (the pairs before compare-reports), then the regressions
+    if "swift-test" in names and sys.platform != "darwin":
+        print("run-checks: swift-test is the evidence of the macOS job unit-tests: run it on a Mac", file=sys.stderr)
+        return 64
+    # The order of CHECKS (the pairs before compare-reports), then swift-test and the regressions
     names = [n for n in list(CHECKS) + list(MAC_ONLY) if n in names]
     minutes = {}
     for item in args.minutes:
@@ -831,17 +884,19 @@ def main():
         return 1
     # Read before the build: the tool is built from the tree as it is now (results.jsonl records it)
     record = run_record(args.base, names, args.resume)
-    print("run-checks: building the tool", flush=True)
-    subprocess.run(["swift", "build", "--product", "xcmutate"], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
-    binary = os.path.join(OUT, "xcmutate")
-    # A new file renamed into place: a run left going (a second Ctrl-C) keeps executing the old one
-    shutil.copy2(os.path.join(REPO, ".build", "debug", "xcmutate"), binary + ".new")
-    os.replace(binary + ".new", binary)
-    env["XCMUTATE_BIN"] = binary
+    spec_of = lambda name: CHECKS[name][0] if name in CHECKS else MAC_ONLY[name]
+    # swift-test builds everything itself: alone, it needs no build of the tool
+    if any(spec_of(n).get("tool", True) for n in names):
+        print("run-checks: building the tool", flush=True)
+        subprocess.run(["swift", "build", "--product", "xcmutate"], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+        binary = os.path.join(OUT, "xcmutate")
+        # A new file renamed into place: a run left going (a second Ctrl-C) keeps executing the old one
+        shutil.copy2(os.path.join(REPO, ".build", "debug", "xcmutate"), binary + ".new")
+        os.replace(binary + ".new", binary)
+        env["XCMUTATE_BIN"] = binary
     if not record["dirty"]:
         # The commit the tool was built from, for self-mutation's record (builtFromHead)
         env["SELF_MUTATION_BUILT_FROM"] = record["head"]
-    spec_of = lambda name: CHECKS[name][0] if name in CHECKS else MAC_ONLY[name]
     if any(spec_of(n).get("xcodegen") for n in names):
         env["XCODEGEN"] = env.get("XCODEGEN") or shutil.which("xcodegen") or "/opt/homebrew/bin/xcodegen"
         if not os.path.exists(env["XCODEGEN"]):
@@ -880,6 +935,11 @@ def main():
                 status = compare_reports(log, ran)
             elif name == "init-fixture":
                 status = init_fixture(udid, env, log)
+            elif name == "swift-test":
+                try:
+                    status = run_swift_test({**env, **spec.get("env", {})}, log)
+                except KeyboardInterrupt:
+                    status, stopped = 130, True
             elif name == "self-mutation":
                 try:
                     status, judged = run_self_mutation(args.base, {**env, **spec.get("env", {})}, log, args.resume)
@@ -889,8 +949,13 @@ def main():
             else:
                 command = [c.format(udid=udid, base=args.base or "origin/main") for c in spec["command"]]
                 status = run_logged(name, command, {**env, **spec.get("env", {})}, log)
-            minutes = (time.time() - start) / 60
+            seconds = time.time() - start
+            minutes = seconds / 60
             line = last_result_line(log)
+            tests = None
+            if name == "swift-test":
+                tests, line = swift_test_summary(log)
+                line = ("interrupted: " if stopped else "") + line
             if name == "self-mutation":
                 line = judged or line
             if name in ("muter", "muter-shared"):
@@ -898,7 +963,9 @@ def main():
                 line = judged or line
             ran.add(name)
             results.append((name, status, minutes, line))
-            if not (name == "self-mutation" and judged is REFUSED):
+            if name == "swift-test":
+                pass   # evidence for a pull request only: the release runs unit-tests on GitHub on its commit
+            elif not (name == "self-mutation" and judged is REFUSED):
                 # A self-mutation refused before it ran has no result for the release record; a failed build or
                 # baseline has
                 write_record(record, name, status, start, minutes, line, before, interrupted=stopped)
@@ -907,8 +974,11 @@ def main():
             # Tracked files only at the end: the checks themselves may leave files that git does not ignore
             clean = clean_at_start and git_head() == commit and worktree_clean(untracked=False)
             result = "interrupted" if stopped else "passed" if status == 0 else "failed"
-            record_result(args.results, {"check": name, "commit": commit, "result": result, "line": line,
-                                         "clean": clean, "minutes": round(minutes)})
+            entry = {"check": name, "commit": commit, "result": result, "line": line, "clean": clean,
+                     "minutes": round(minutes)}
+            if name == "swift-test":
+                entry.update({"platform": "macOS", "full": True, "tests": tests, "seconds": round(seconds)})
+            record_result(args.results, entry)
             if summary:
                 with open(summary, "a") as f:
                     f.write(row(name, status, minutes, line) + "\n")

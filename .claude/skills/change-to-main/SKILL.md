@@ -30,6 +30,11 @@ Work only there. Do not switch branches in the clone that other work uses.
 - After changing `docs/agent-guide.md` or `.claude/skills/mutation-test-loop/SKILL.md`, run
   `scripts/generate-agent-guide.py`.
 - Commit with your own name and address, in English, imperative mood. Do not push yet.
+- On a Mac, once the commit is the one you will push (after the rebase of step 4), record the full unit tests for it
+  in a heavy slot:
+  `scripts/heavy-slot.py acquire "<branch> swift-test" && { scripts/run-checks.py swift-test; r=$?; scripts/heavy-slot.py release; (exit $r); }`.
+  `scripts/verify-pr.py` counts the result for that head when the macOS job `unit-tests` gets no runner; another
+  commit (a rebase, an amend) makes it stale.
 
 ## 3. Choose and run the checks
 
@@ -152,7 +157,8 @@ git push --force-with-lease                     # (step 5 says when the regressi
 # read-only, what evidence is still missing and which rows of the description lack it; from a checkout of
 # origin/main (its rules, not the branch's)
 <checkout of origin/main>/scripts/verify-pr.py <number> --head "$(git rev-parse HEAD)" --plan --audit-body
-# runs what the plan lists as missing on this Mac, in one heavy slot, in this clean worktree at the head; plans again
+# runs what the plan lists as missing on this Mac, in one heavy slot, in this clean worktree at the head (swift-test
+# too, when unit-tests gave no evidence for the head); plans again and prints the verification line to paste
 <checkout of origin/main>/scripts/verify-pr.py <number> --head "$(git rev-parse HEAD)" --run --checkout "$PWD"
 scripts/merge-when-ready.py <number> --head "$(git rev-parse HEAD)"    # in the background, after step 5
 ```
