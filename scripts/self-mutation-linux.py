@@ -212,8 +212,12 @@ def print_classification(result):
         by_verdict.setdefault(entry["linux"], []).append(entry)
     for status, entries in sorted(by_verdict.items(), key=lambda item: str(item[0])):
         print(f"  - {len(entries)} {status} on Linux: {entries[0]['reason']}")
-    print(f"- `#if` evaluated for {result['platform'] or 'macOS (the report does not say)'}: the mutants are those of a"
-          " run on macOS, and the keys left are the rest of the selection")
+    if result["platform"] == "macOS":
+        print("- `#if` evaluated for macOS: the mutants are those of a run on macOS, and the keys left are the rest of"
+              " the selection")
+    else:
+        print("- the report does not say for which platform `#if` was evaluated (a tool older than that record): the"
+              " keys left are not shown to be the rest of the selection; compare a run on macOS with `compare`")
     if result["inactiveOnMacOS"]:
         files = sorted({str(entry["file"]) for entry in result["inactiveOnMacOS"]})
         print(f"- {len(result['inactiveOnMacOS'])} candidates in branches of `#if` that macOS does not compile, in"
