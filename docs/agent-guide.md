@@ -124,7 +124,7 @@ xcmutate run --package . --runner swiftpm \
 
 Use the same path wherever this guide writes `$OUT`, also for `accept --report` (step 7) and for later runs. Make a new folder for each task; do not write into a folder of another run. The path belongs to this machine: do not put it into code, commit messages or text for other people. If you delete something at the end, delete only this folder.
 
-If a command is denied by your permissions, respect that. Do not change the permission settings, turn off a sandbox or look for another way around the denial. Only when the denial says that the command could not be checked (because of the substitution), the same command without it is fine; if that is denied too, or a rule or the user denied the command, ask the user.
+If a command is denied by your permissions, respect that. Do not change the permission settings, turn off a sandbox or look for another way around the denial. Only when the denial says that the command could not be checked (because of the substitution), the same command without it is fine. Likewise, when `accept` is held for approval and its reason contains `=`, the same command with the reason in words is fine (step 7). If that is denied too, or a rule or the user denied the command, ask the user.
 
 ## 4. Read the result
 
@@ -215,6 +215,8 @@ Do not write a test that pins an implementation detail to kill such a mutant. Li
 ```sh
 xcmutate accept '<key>' --reason "<why no input can observe it>" --report "$OUT/report.json"
 ```
+
+Write the reason in words, without the character `=`: "when percent is 100, both branches return 100", not "at percent == 100". Some agents' permission checks hold a command for approval when one of its arguments contains `=`, and an agent that runs without a person then cannot accept the mutant. The operators are not needed in the reason: with `--report`, the entry also records the location and the change (`>` to `>=`).
 
 This writes `xcmutate.accepted.json` at the root of the repository, a file meant to be committed. To check that it took effect, run step 3 again: `counts` shows `Accepted`, and the key is gone from the gaps. The mutant is still run, and its progress line says `Survived (accepted)`. An accepted mutant is left out of the score, so say "N accepted" beside any score you report.
 

@@ -740,7 +740,7 @@ On the free-shipping example, whose tests are `@Test` functions outside a type, 
 Some mutants cannot be detected by any test, because no input tells them apart from the original (equivalent mutants). Record them with a reason instead of writing a test that pins implementation details:
 
 ```bash
-xcmutate accept '<stable key>' --reason "equivalent: when a == b either branch returns the same value" \
+xcmutate accept '<stable key>' --reason "equivalent: when a and b are equal, either branch returns the same value" \
   --report <JSON report of the run>
 ```
 

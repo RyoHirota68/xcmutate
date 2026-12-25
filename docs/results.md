@@ -71,7 +71,7 @@ When the report lists a declaration as *pseudo-tested*, the tests reach it but n
 Some mutants are *equivalent*: no input gives a different result. For example, `>` turned into `>=` where both branches return the same value when the two sides are equal. Do not write a test that pins an implementation detail to detect it. Record it with a reason:
 
 ```bash
-xcmutate accept '<key>' --reason "equivalent: both branches return the same value when a == b"
+xcmutate accept '<key>' --reason "equivalent: both branches return the same value when a and b are equal"
 ```
 
 The key and the reason go into `xcmutate.accepted.json` at the root of the repository. Commit it and review it like code ([usage.md](usage.md#accept)). Before you accept a mutant, try once to find the input that tells it apart: a mutant that looks equivalent is often a missing test.
