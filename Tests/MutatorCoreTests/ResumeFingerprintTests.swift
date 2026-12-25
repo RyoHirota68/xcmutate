@@ -97,12 +97,22 @@ import Testing
 
     /// The toolchain of the runner; nothing when its command cannot be read.
     @Test func theToolchainFollowsTheRunner() {
-        let both: ([String]) -> String? = { $0.first == "swift" ? "Swift 6.4" : "Xcode 27.2" }
-        #expect(BuildTestIdentity.toolchain(runner: .xcodebuild, capture: both) == "xcodebuild: Xcode 27.2")
-        #expect(BuildTestIdentity.toolchain(runner: .swiftpm, capture: both)?.contains("swift: Swift 6.4") == true)
+        let swift = "swift-driver version: 1.148 Apple Swift version 6.4 (swiftlang-6.4.0.1)\nTarget: arm64-apple-macosx27.0"
+        let xcode = "Xcode 27.2\nBuild version 27C100"
+        let both: ([String]) -> String? = { $0.first == "swift" ? swift : xcode }
+        #expect(BuildTestIdentity.toolchain(runner: .xcodebuild, capture: both) == "xcodebuild: " + xcode)
+        #expect(BuildTestIdentity.toolchain(runner: .swiftpm, capture: both)?.contains("swift: " + swift) == true)
         #expect(BuildTestIdentity.toolchain(runner: .xcodebuild, capture: { _ in nil }) == nil)
-        #expect(BuildTestIdentity.toolchain(runner: .swiftpm, capture: { $0.first == "swift" ? nil : "Xcode 27.2" }) == nil)
-        #expect(BuildTestIdentity.toolchain(runner: .swiftpm, capture: { $0.first == "swift" ? "Swift 6.4" : nil }) == "swift: Swift 6.4")
+        #expect(BuildTestIdentity.toolchain(runner: .swiftpm, capture: { $0.first == "swift" ? nil : xcode }) == nil)
+        #if os(macOS)
+        #expect(BuildTestIdentity.toolchain(runner: .swiftpm, capture: { $0.first == "swift" ? swift : nil }) == "swift: " + swift)
+        #endif
+        // Lines on standard error with a time and a process id are not part of it, so two runs give the same text
+        let noisy: (Int) -> ([String]) -> String? = { pid in { _ in "2026-12-25 10:00:00.\(pid) xcodebuild[\(pid):99] Requested but did not find extension point\n" + xcode } }
+        #expect(BuildTestIdentity.toolchain(runner: .xcodebuild, capture: noisy(1)) == BuildTestIdentity.toolchain(runner: .xcodebuild, capture: noisy(2)))
+        #expect(BuildTestIdentity.toolchain(runner: .xcodebuild, capture: noisy(1)) == "xcodebuild: " + xcode)
+        // An output without a version line gives no toolchain
+        #expect(BuildTestIdentity.toolchain(runner: .xcodebuild, capture: { _ in "xcode-select: error: tool 'xcodebuild' requires Xcode" }) == nil)
     }
 
     /// An impact map outside the repository that changes in place: its contents are part of the fingerprint, so the

@@ -79,17 +79,31 @@ struct BuildTestIdentity: Codable, Equatable, Sendable {
     /// - xcodebuild: `xcodebuild -version`.
     /// - swiftpm: `swift --version`, and on macOS also `xcodebuild -version` when there is an Xcode (XCTest and
     ///   Swift Testing come from it); without one, the Swift version alone.
+    ///
+    /// Only the lines that name a version are kept (`versionLines`): the output is read with standard error, where
+    /// `xcodebuild` can write lines with a time and a process id that differ in every run.
     static func toolchain(runner: TestRunner, capture: ([String]) -> String? = Self.capture) -> String? {
+        func xcode() -> String? { capture(["xcodebuild", "-version"]).flatMap { versionLines($0, xcodebuild: true) } }
         switch runner {
         case .xcodebuild:
-            return capture(["xcodebuild", "-version"]).map { "xcodebuild: " + $0 }
+            return xcode().map { "xcodebuild: " + $0 }
         case .swiftpm:
-            guard let swift = capture(["swift", "--version"]) else { return nil }
+            guard let swift = capture(["swift", "--version"]).flatMap({ versionLines($0, xcodebuild: false) }) else { return nil }
             #if os(macOS)
-            if let xcode = capture(["xcodebuild", "-version"]) { return "swift: \(swift)\nxcodebuild: \(xcode)" }
+            if let xcode = xcode() { return "swift: \(swift)\nxcodebuild: \(xcode)" }
             #endif
             return "swift: " + swift
         }
+    }
+
+    /// The lines of a version output that name the version: `Xcode 27.2` and `Build version …` of `xcodebuild -version`;
+    /// the line with `Swift version` and the line `Target: …` of `swift --version`. Nil when there is none.
+    static func versionLines(_ output: String, xcodebuild: Bool) -> String? {
+        let kept = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { line in
+            xcodebuild ? line.hasPrefix("Xcode ") || line.hasPrefix("Build version ") : line.contains("Swift version ") || line.hasPrefix("Target: ")
+        }
+        guard kept.contains(where: { xcodebuild ? $0.hasPrefix("Xcode ") : $0.contains("Swift version ") }) else { return nil }
+        return kept.joined(separator: "\n")
     }
 
     /// The output of a command that ended with status 0 and printed something; nil otherwise.
