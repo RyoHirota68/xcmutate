@@ -92,6 +92,23 @@ import Testing
         #expect(refusal(package + ["--select-tests", "reach", "--no-killer-suites-first"]) == nil)
     }
 
+    /// A destination without `=` is macOS or a simulator's UDID (#448); anything else stops `run` and `init` before
+    /// they build, with the forms that work.
+    @Test func aDestinationWithoutEqualsSignsIsMacOSOrAUDID() {
+        let run = ["run", "--package", ".", "--scheme", "S"]
+        let initCommand = ["init", "--project", "A.xcodeproj", "--scheme", "S"]
+        for command in [run, initCommand] {
+            for given in ["macOS", "AAAAAAAA-0000-0000-0000-0000000000AB", "platform=macOS"] {
+                #expect(refusal(command + ["--destination", given]) == nil, "\(command[0]) \(given)")
+            }
+            for given in ["Phone A", "iOS"] {
+                #expect(refusal(command + ["--destination", given])?
+                    .contains("without `=`, only macOS and a simulator's UDID are understood") == true, "\(command[0]) \(given)")
+            }
+        }
+        #expect(refusal(run + ["--destination", "macOS", "--destination", "Phone A"])?.contains("--destination Phone A") == true)
+    }
+
     /// Each further rule of `run`, given once so that it refuses and once so that it does not: with these tests in the
     /// test process, self-mutation reaches every line of `Run.validate()`, where it found nothing before (#438).
     @Test(arguments: [
