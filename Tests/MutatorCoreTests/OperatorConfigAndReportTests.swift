@@ -555,6 +555,16 @@ struct ConfigJournalAndReportTests {
                           runnerErrorPattern: nil, durationSeconds: 1.5, timeoutSeconds: 60)
     }
 
+    /// A result that rests on `observations` (the last deciding), as the run records it.
+    static func settled(_ observations: MutantObservation..., status: MutantStatus? = nil) -> SettledMutant {
+        let last = observations[observations.count - 1]
+        let evidence = BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0)
+        let judged = Judgement.classify(last, baseline: evidence)
+        return SettledMutant(key: last.key, id: last.id, observations: observations, evidence: evidence, status: status ?? judged.status,
+                             killedBy: judged.killedBy, detail: judged.detail, durationSeconds: last.durationSeconds, attempts: observations.count,
+                             selectedTests: nil)
+    }
+
     @Test func journalSurvivesATruncatedLastLine() throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -564,14 +574,14 @@ struct ConfigJournalAndReportTests {
         try journal.start(fingerprint: "abc")
         try journal.record(baseline: BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0))
         try journal.record(compileError: "k-compile", detail: "A.swift:1:1: nope")
-        try journal.record(Self.observation("k1", id: 1, failed: 1))
-        try journal.record(Self.observation("k2", id: 2))
+        try journal.record(Self.settled(Self.observation("k1", id: 1, failed: 1)))
+        try journal.record(Self.settled(Self.observation("k2", id: 2)))
         journal.close()
 
         // The process died in the middle of writing the next record.
         let handle = try FileHandle(forWritingTo: url)
         try handle.seekToEnd()
-        try handle.write(contentsOf: Data(#"{"observation":{"key":"k3","id":3,"att"#.utf8))
+        try handle.write(contentsOf: Data(#"{"settled":{"key":"k3","id":3,"obs"#.utf8))
         try handle.close()
 
         let reloaded = Journal(url: url)
@@ -580,17 +590,18 @@ struct ConfigJournalAndReportTests {
         #expect(reloaded.header?.toolVersion == ToolInfo.version)
         #expect(reloaded.baseline == BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0))
         #expect(reloaded.compileErrors == ["k-compile": "A.swift:1:1: nope"])
-        #expect(Set(reloaded.observations.keys) == ["k1", "k2"])
-        #expect(reloaded.observations["k1"]?.first == Self.observation("k1", id: 1, failed: 1))
+        #expect(Set(reloaded.settled.keys) == ["k1", "k2"])
+        #expect(reloaded.settled["k1"] == Self.settled(Self.observation("k1", id: 1, failed: 1)))
+        #expect(!reloaded.hasOlderObservations)
         // The damaged tail was cut off, so appending continues with whole lines.
-        try reloaded.record(Self.observation("k3", id: 3))
+        try reloaded.record(Self.settled(Self.observation("k3", id: 3)))
         reloaded.close()
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(text.hasSuffix("\n"))
         #expect(text.split(separator: "\n").count == 6)
         let again = Journal(url: url)
         #expect(again.load())
-        #expect(again.observations.count == 3)
+        #expect(again.settled.count == 3)
 
         // Starting again discards the earlier run.
         try again.start(fingerprint: "def")
@@ -598,7 +609,7 @@ struct ConfigJournalAndReportTests {
         let fresh = Journal(url: url)
         #expect(fresh.load())
         #expect(fresh.header?.fingerprint == "def")
-        #expect(fresh.observations.isEmpty)
+        #expect(fresh.settled.isEmpty)
     }
 
     @Test func fingerprintChangesWithSourcesAndOptions() throws {

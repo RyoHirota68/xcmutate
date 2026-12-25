@@ -493,17 +493,21 @@ public final class RunSession {
                 let changed = RunFingerprint.differences(earlier: header.components, now: fingerprintComponents).map { "What changed: \($0). " } ?? ""
                 throw RunError.stage("resume", "the sources, the options or the tool version changed since the run that was started at \(header.startedAt) (tool \(header.toolVersion)); its results cannot be continued. \(changed)Run without --resume, or with the same options and sources as then", log: nil)
             }
-            progress("resuming the run started at \(header.startedAt): \(journal.observations.count) mutants already observed, \(journal.compileErrors.count) known compile errors")
+            // The fingerprint holds the form of the journal, so this is the second line of defence
+            guard !journal.hasOlderObservations else {
+                throw RunError.stage("resume", "the journal of the run that was started at \(header.startedAt) (tool \(header.toolVersion)) records one observation per line, a form this version does not continue: a line may be half of a mutant's result. Run without --resume to start anew", log: nil)
+            }
+            progress("resuming the run started at \(header.startedAt): \(journal.settled.count) mutants already observed, \(journal.compileErrors.count) known compile errors")
         } else {
             // A run that was stopped before its end left results that --resume would use; starting anew discards them
             let earlier = Journal(url: journal.url)
-            if earlier.load(), let header = earlier.header, !earlier.finished, !earlier.observations.isEmpty {
+            if earlier.load(), let header = earlier.header, !earlier.finished, earlier.recordedCount > 0 {
                 if header.fingerprint == fingerprint {
-                    progress("note: the run started at \(header.startedAt) with the same sources and options did not finish; its \(earlier.observations.count) results are discarded now. --resume would have continued from them")
+                    progress("note: the run started at \(header.startedAt) with the same sources and options did not finish; its \(earlier.recordedCount) results are discarded now. --resume would have continued from them")
                 } else if let root = header.components?["root"], root != fingerprintComponents["root"] {
                     // Without --work-dir this happens only when every default directory of the repository is taken
                     // (`WorkDirectoryInfo.choose` skips those that hold such a run); with --work-dir, when two roots share one
-                    progress("note: this work directory held a run with another --root that started at \(header.startedAt) and did not finish; its \(earlier.observations.count) results are discarded now, and --resume cannot continue it any more")
+                    progress("note: this work directory held a run with another --root that started at \(header.startedAt) and did not finish; its \(earlier.recordedCount) results are discarded now, and --resume cannot continue it any more")
                 }
             }
             // Only now, when the run is past its checks and starts its own record: a run that stops earlier leaves them

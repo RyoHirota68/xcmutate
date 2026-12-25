@@ -516,7 +516,14 @@ def journal_has_observations(directory, index):
     begun = header.get("startedAt")
     if not isinstance(started, str) or not isinstance(begun, str) or begun < started:
         return False
-    return any('"observation"' in line for line in lines[1:])
+    # A mutant's result is one line {"settled": {...}} (journal format 3); a half-written last line does not count
+    def settled(line):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            return False
+        return isinstance(record, dict) and "settled" in record
+    return any(settled(line) for line in lines[1:])
 
 
 def claim(plan, directory, worker):

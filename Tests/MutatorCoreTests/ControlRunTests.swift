@@ -239,12 +239,14 @@ struct ControlRunTests {
 
     private func run(_ project: Project, mutants count: Int, confirmation: KillConfirmation = .auto, resuming earlier: URL? = nil,
                      runner: TestRunner = .xcodebuild, destination: String = "platform=macOS", restore: SimulatorRestore? = nil,
-                     leftovers: WorkCopyLeftovers? = nil, progress: MutantExecutor.ProgressSink = .standard, in directory: URL) throws -> MutantExecutor {
+                     leftovers: WorkCopyLeftovers? = nil, progress: MutantExecutor.ProgressSink = .standard, trustSharedSurvivors: Bool = false,
+                     in directory: URL) throws -> MutantExecutor {
         var xcode = XcodeOptions(container: [], scheme: "S", destination: destination, testPlan: nil, extraBuildArguments: [],
                                  extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
         xcode.runner = runner
         var config = RunConfiguration(root: directory, files: [], changedLines: nil, onlyKeys: [], xcode: xcode, prepareCommand: nil,
                                       workDirectory: directory.appendingPathComponent("work"))
+        config.trustSharedSurvivors = trustSharedSurvivors
         let journal = Journal(url: earlier ?? directory.appendingPathComponent("journal-\(UUID().uuidString).jsonl"))
         if earlier != nil {
             config.resume = true
@@ -1079,6 +1081,254 @@ struct ControlRunTests {
         }
     }
 
+    /// What the result of a mutant run alone says about how it ran, which the journal keeps for `--resume`:
+    /// `sharedProcess` false only where shared processes were on with sessions, `directLaunch` true only with
+    /// `--launch-directly` without sessions and a verdict from a process started by the tool.
+    @Test func aRunAloneSaysHowItRan() throws {
+        #expect(MutantExecutor.aloneSharedProcess(sharedProcesses: false, directOnly: false) == nil)
+        #expect(MutantExecutor.aloneSharedProcess(sharedProcesses: true, directOnly: false) == false)
+        #expect(MutantExecutor.aloneSharedProcess(sharedProcesses: true, directOnly: true) == nil)
+        #expect(MutantExecutor.aloneSharedProcess(sharedProcesses: false, directOnly: true) == nil)
+
+        func lastRun(direct: Bool?) -> MutantObservation {
+            var observation = MutantObservation(key: ConfigJournalAndReportTests.mutant(0).key, id: 0, attempt: 1, exitStatus: 0, timedOut: false,
+                                                summary: nil, activated: true, runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60)
+            observation.directLaunch = direct
+            return observation
+        }
+        #expect(MutantExecutor.aloneDirectLaunch(directOnly: true, lastRun: lastRun(direct: true)) == true)
+        // The run under xcodebuild after a run without a verdict in a process started by the tool
+        #expect(MutantExecutor.aloneDirectLaunch(directOnly: true, lastRun: lastRun(direct: false)) == nil)
+        #expect(MutantExecutor.aloneDirectLaunch(directOnly: true, lastRun: lastRun(direct: nil)) == nil)
+        #expect(MutantExecutor.aloneDirectLaunch(directOnly: true, lastRun: nil) == nil)
+        // A first-failure run in a process that a session's launcher started directly, with sessions on
+        #expect(MutantExecutor.aloneDirectLaunch(directOnly: false, lastRun: lastRun(direct: true)) == nil)
+        #expect(MutantExecutor.aloneDirectLaunch(directOnly: false, lastRun: lastRun(direct: nil)) == nil)
+
+        // Without shared processes, a result and the same result taken over by --resume say neither
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.suites = [0: "A", 1: "B"]
+            project.behaviours = [0: .fails, 1: .passes]
+            let whole = try run(project, mutants: 2, in: directory)
+            let resumed = try run(Project(), mutants: 2, resuming: try #require(project.journal), in: directory)
+            #expect(resumed.resumedCount == 2)
+            for executor in [whole, resumed] {
+                #expect((0..<2).map { executor.results[$0]?.status } == [.killed, .survived])
+                #expect((0..<2).map { executor.results[$0]?.sharedProcess } == [nil, nil])
+                #expect((0..<2).map { executor.results[$0]?.directLaunch } == [nil, nil])
+            }
+        }
+    }
+
+    /// What `--resume` must give back for a mutant as the run that was not interrupted gave it (the time may differ).
+    private func expectSameResults(_ resumed: MutantExecutor, _ whole: MutantExecutor, _ ids: Range<Int>,
+                                   sourceLocation: SourceLocation = #_sourceLocation) {
+        for id in ids {
+            let a = resumed.results[id], b = whole.results[id]
+            #expect(a?.status == b?.status, "#\(id)", sourceLocation: sourceLocation)
+            #expect(a?.killedBy == b?.killedBy, "#\(id)", sourceLocation: sourceLocation)
+            #expect(a?.selectedTests == b?.selectedTests, "#\(id)", sourceLocation: sourceLocation)
+            #expect(a?.narrowedOnly == b?.narrowedOnly, "#\(id)", sourceLocation: sourceLocation)
+            #expect(a?.stoppedAtFirstFailure == b?.stoppedAtFirstFailure, "#\(id)", sourceLocation: sourceLocation)
+            #expect(a?.attempts == b?.attempts, "#\(id)", sourceLocation: sourceLocation)
+            #expect(a?.detail == b?.detail, "#\(id)", sourceLocation: sourceLocation)
+            #expect(a?.sharedProcess == b?.sharedProcess, "#\(id)", sourceLocation: sourceLocation)
+            #expect(a?.directLaunch == b?.directLaunch, "#\(id)", sourceLocation: sourceLocation)
+        }
+    }
+
+    /// The text and JSON reports of a run's results (the parts that come from the results).
+    private func reports(_ executor: MutantExecutor, _ ids: Range<Int>) throws -> (text: String, json: [[String: String]]) {
+        var report = RunReport(scope: "all", root: "/r", files: ["F.swift"], skippedFiles: [:], baseline: nil, durations: RunDurations(),
+                               results: ids.compactMap { executor.results[$0] }, ignored: [], warnings: [])
+        report.durations.executedMutants = ids.count
+        let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: report))) as? [String: Any]
+        let mutants = (object?["mutants"] as? [[String: Any]] ?? []).map { mutant in
+            // The time is not compared: a result taken over keeps it, a run made again has its own
+            mutant.filter { $0.key != "durationSeconds" }.mapValues { "\($0)" }
+        }
+        let text = TextReport.render(report).split(separator: "\n").filter { !$0.contains("s per mutant") && !$0.contains("duration") }.joined(separator: "\n")
+        return (text, mutants)
+    }
+
+    /// A mutant's result is one line of the journal, with every run it rests on. A recheck that fails only in a test
+    /// outside the reach (one that does not always pass) and passes when run again is Survived; `--resume` from the
+    /// whole journal gives the same, and from a journal whose last line was cut off (between the two runs, in the
+    /// middle, or before the line) the mutant is run again and is not taken for Killed by its first failure. The
+    /// result of another mutant that was recorded before stays.
+    @Test func resumeRestoresAMutantFromItsWholeRecordOnly() throws {
+        try withTemporaryDirectory { directory in
+            func project() -> Project {
+                let project = Project()
+                project.recheck = true
+                project.suites = [0: "B", 1: "A"]
+                project.behaviours = [0: .passes, 1: .failsOnceWhenEveryTestRuns]
+                return project
+            }
+            let first = project()
+            let whole = try run(first, mutants: 2, in: directory)
+            #expect((0..<2).map { whole.results[$0]?.status } == [.survived, .survived])
+            #expect(whole.results[1]?.attempts == 2)
+            let url = try #require(first.journal)
+            let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            // The header, then one line per mutant (no line for a run that was not a result: the narrowed passes)
+            #expect(lines.count == 4 && lines[3].isEmpty, "\(lines)")
+            let last = lines[2]
+            let recorded = try JSONDecoder().decode(JournalLine.self, from: Data(last.utf8)).settled
+            #expect(recorded?.key == ConfigJournalAndReportTests.mutant(1).key)
+            #expect(recorded?.observations.map { $0.summary?.failedTests } == [1, 0])
+            #expect(recorded?.attempts == 2)
+
+            // The whole journal: both results are taken over, as they were
+            let again = project()
+            let resumed = try run(again, mutants: 2, resuming: url, in: directory)
+            #expect(again.log == [])
+            #expect(resumed.resumedCount == 2)
+            expectSameResults(resumed, whole, 0..<2)
+            // The warning about the failure that was not repeated is in the report again
+            let unconfirmed = whole.warnings.filter { $0.kind == "unconfirmedKill" }
+            #expect(unconfirmed.map(\.key) == [ConfigJournalAndReportTests.mutant(1).key])
+            #expect(resumed.warnings.filter { $0.kind == "unconfirmedKill" } == unconfirmed)
+            #expect(recorded?.warnings == unconfirmed)
+            let (resumedText, resumedJSON) = try reports(resumed, 0..<2)
+            let (wholeText, wholeJSON) = try reports(whole, 0..<2)
+            #expect(resumedText == wholeText)
+            #expect(resumedJSON == wholeJSON)
+
+            // The last line cut: after the first run of the mutant (before the second begins), in the middle of the
+            // line, and before the line
+            let second = try #require(last.range(of: #"{"activated""#, range: last.range(of: #"{"activated""#)!.upperBound..<last.endIndex))
+            let cuts = [String(last[..<second.lowerBound]), String(last.prefix(last.count / 2)), ""]
+            for cut in cuts {
+                let damaged = directory.appendingPathComponent("damaged-\(UUID().uuidString).jsonl")
+                try (lines[0...1].joined(separator: "\n") + "\n" + cut).write(to: damaged, atomically: true, encoding: .utf8)
+                let reloaded = Journal(url: damaged)
+                #expect(reloaded.load())
+                #expect(Set(reloaded.settled.keys) == [ConfigJournalAndReportTests.mutant(0).key])
+                let rerun = project()
+                let continued = try run(rerun, mutants: 2, resuming: damaged, in: directory)
+                // Mutant 0 is taken over; mutant 1 runs again, from its narrowed tests, and is Survived again
+                #expect(continued.resumedCount == 1)
+                #expect(rerun.log == ["m1", "m1:all", "c", "m1:all"], "\(rerun.log)")
+                expectSameResults(continued, whole, 0..<2)
+                #expect(continued.warnings.filter { $0.kind == "unconfirmedKill" } == unconfirmed)
+            }
+
+            // A journal of the earlier form (one observation per line) holding the first failure alone: no result is
+            // taken from it
+            let older = directory.appendingPathComponent("older.jsonl")
+            let failure = try #require(recorded?.observations.first)
+            let encoder = JSONEncoder()
+            let line = try String(decoding: encoder.encode(JournalLine(observation: failure)), as: UTF8.self)
+            try (lines[0] + "\n" + line + "\n").write(to: older, atomically: true, encoding: .utf8)
+            let reloaded = Journal(url: older)
+            #expect(reloaded.load())
+            #expect(reloaded.hasOlderObservations)
+            #expect(reloaded.settled.isEmpty)
+            // It is still the record of a run that did not finish (`--resume` finds it, and then refuses it with the reason)
+            #expect(reloaded.recordedCount == 1)
+            let fresh = project()
+            let fromOlder = try run(fresh, mutants: 2, resuming: older, in: directory)
+            #expect(fromOlder.resumedCount == 0)
+            #expect(fromOlder.results[1]?.status == .survived)
+        }
+    }
+
+    /// Whole and narrowed runs, a detection confirmed after a run without mutants, a RunnerError that was run again
+    /// and a run that was stopped before its first test and repeated: `--resume` gives each result back with the same
+    /// fields, and the text and JSON reports agree.
+    @Test func resumeGivesBackTheSameResultsAndReports() throws {
+        try withTemporaryDirectory { directory in
+            func project() -> Project {
+                let project = Project()
+                project.suites = [0: "A", 1: "A", 3: "B", 4: "B"]
+                project.everySuite = [2]
+                project.behaviours = [0: .fails, 1: .passes, 2: .fails, 3: .runnerErrorThenControlFails, 4: .startsSlowlyOnce]
+                return project
+            }
+            let first = project()
+            let whole = try run(first, mutants: 5, confirmation: .all, in: directory)
+            #expect(whole.results[0]?.narrowedOnly == true)
+            #expect(whole.results[2]?.selectedTests == nil)
+            #expect(whole.results[3]?.status == .runnerError)
+            #expect(whole.results[3]?.attempts == 2)
+            #expect(whole.results[4]?.attempts == 2)
+            let again = project()
+            let resumed = try run(again, mutants: 5, confirmation: .all, resuming: try #require(first.journal), in: directory)
+            #expect(again.log == [])
+            #expect(resumed.resumedCount == 5)
+            expectSameResults(resumed, whole, 0..<5)
+            let (resumedText, resumedJSON) = try reports(resumed, 0..<5)
+            let (wholeText, wholeJSON) = try reports(whole, 0..<5)
+            #expect(resumedText == wholeText)
+            #expect(resumedJSON == wholeJSON)
+        }
+    }
+
+    /// The fields of a result that `Judgement` does not give are taken from the record: a Killed from a run of all
+    /// selected tests that stopped at its first failing test keeps `stoppedAtFirstFailure` (the report counts such
+    /// results), and a pass in a shared process stays one. A record whose verdict the observations do not give, and
+    /// a pass in a shared process without --trust-shared-survivors, are not taken over.
+    @Test func resumeKeepsWhatTheRecordSaysBesideTheVerdict() throws {
+        try withTemporaryDirectory { directory in
+            let evidence = BaselineEvidence(testCount: 4, passedTests: 4, skippedTests: 0)
+            func observation(_ id: Int, failed: String?) -> MutantObservation {
+                let summary = TestSummary(result: failed == nil ? "Passed" : "Failed", totalTestCount: failed == nil ? 4 : 2, passedTests: failed == nil ? 4 : 1,
+                                          failedTests: failed == nil ? 0 : 1, skippedTests: 0, expectedFailures: 0,
+                                          failures: failed.map { [.init(test: $0, message: "failed")] } ?? [])
+                var observation = MutantObservation(key: ConfigJournalAndReportTests.mutant(id).key, id: id, attempt: 1, exitStatus: failed == nil ? 0 : 65,
+                                                    timedOut: false, summary: summary, activated: true, runnerErrorPattern: nil, durationSeconds: 0.1,
+                                                    timeoutSeconds: 60)
+                observation.expectedTests = 4
+                observation.wholeSelection = true
+                return observation
+            }
+            var stopped = observation(0, failed: "A/one()")
+            stopped.stoppedAtFirstFailure = true
+            stopped.sharedProcess = false
+            var passed = observation(1, failed: nil)
+            passed.sharedProcess = true
+            let url = directory.appendingPathComponent("made.jsonl")
+            func write(_ records: [SettledMutant]) throws {
+                let journal = Journal(url: url)
+                try journal.start(fingerprint: "test")
+                for record in records { try journal.record(record) }
+                journal.close()
+            }
+            let records = [
+                SettledMutant(key: stopped.key, id: 0, observations: [stopped], evidence: evidence, status: .killed, killedBy: ["A/one()"],
+                              detail: nil, durationSeconds: 0.1, attempts: 1, selectedTests: nil, sharedProcess: false, stoppedAtFirstFailure: true),
+                SettledMutant(key: passed.key, id: 1, observations: [passed], evidence: evidence, status: .survived, killedBy: [],
+                              detail: "passed in a shared process; not run again alone (--trust-shared-survivors)", durationSeconds: 0.1, attempts: 1,
+                              selectedTests: nil, sharedProcess: true),
+                // Recorded as Killed, but its observation passed
+                SettledMutant(key: ConfigJournalAndReportTests.mutant(2).key, id: 2, observations: [observation(2, failed: nil)], evidence: evidence,
+                              status: .killed, killedBy: ["A/one()"], detail: nil, durationSeconds: 0.1, attempts: 1, selectedTests: nil),
+            ]
+            try write(records)
+            let trusting = Project()
+            let resumed = try run(trusting, mutants: 3, resuming: url, trustSharedSurvivors: true, in: directory)
+            #expect(resumed.resumedCount == 2)
+            #expect(trusting.log == ["m2"])
+            #expect(resumed.results[0]?.status == .killed)
+            #expect(resumed.results[0]?.stoppedAtFirstFailure == true)
+            #expect(resumed.results[0]?.sharedProcess == false)
+            #expect(resumed.results[1]?.status == .survived)
+            #expect(resumed.results[1]?.sharedProcess == true)
+            #expect(resumed.results[1]?.detail == records[1].detail)
+            #expect(resumed.results[2]?.status == .survived)
+            let text = try reports(resumed, 0..<3).text
+            #expect(text.contains("stopped at the first failing test: 1 Killed"), "\(text)")
+
+            try write(records)
+            let plain = Project()
+            let untrusted = try run(plain, mutants: 3, resuming: url, in: directory)
+            #expect(untrusted.resumedCount == 1)
+            #expect(plain.log == ["m1", "m2"])
+        }
+    }
+
     /// The estimate of the time left counts the runs against every test: those that wait, and the share of the
     /// mutants without a verdict that will survive their narrowed tests if things go on as they have.
     @Test func theEstimateCountsTheRechecks() {
@@ -1531,15 +1781,15 @@ struct ControlRunTests {
             try journal.start(fingerprint: "f")
             let observation = MutantObservation(key: "k", id: 1, attempt: 1, exitStatus: 0, timedOut: false, summary: nil, activated: true,
                                                 runnerErrorPattern: nil, durationSeconds: 1, timeoutSeconds: 60)
-            try journal.record(observation)
-            #expect(journal.observations["k"]?.count == 1)
+            try journal.record(ConfigJournalAndReportTests.settled(observation))
+            #expect(journal.settled["k"]?.observations.count == 1)
             journal.close()
 
             // Stopped before the end: the marker is not there
             let unfinished = Journal(url: url)
             #expect(unfinished.load())
             #expect(!unfinished.finished)
-            #expect(unfinished.observations["k"]?.count == 1)
+            #expect(unfinished.settled["k"]?.observations.count == 1)
 
             // The same run, continued to its end
             let continued = Journal(url: url)
@@ -1558,7 +1808,7 @@ struct ControlRunTests {
             let restarted = Journal(url: url)
             #expect(restarted.load())
             #expect(!restarted.finished)
-            #expect(restarted.observations.isEmpty)
+            #expect(restarted.settled.isEmpty)
         }
     }
 

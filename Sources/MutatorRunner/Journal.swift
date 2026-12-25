@@ -77,11 +77,6 @@ public struct MutantObservation: Codable, Sendable, Equatable {
     /// A test that calls `exit` ends the process this way, and so did a stack overflow on Linux, so this is no
     /// evidence of a crash: only said in the detail.
     public var unfinishedSwiftTesting: [String]?
-
-    /// What the run is compared with when the observation is read again; nil if the observation does not say.
-    var recordedEvidence: BaselineEvidence? {
-        expectedTests.map { BaselineEvidence(testCount: $0, passedTests: $0, skippedTests: 0) }
-    }
 }
 
 /// What the baseline run (all mutants off) showed. Mutant runs are compared against it.
@@ -95,6 +90,58 @@ public struct BaselineEvidence: Codable, Sendable, Equatable {
         self.passedTests = passedTests
         self.skippedTests = skippedTests
     }
+}
+
+/// One mutant's result as the run settled it, written to the journal as one line: the observations it rests on, in
+/// the order they were made, what they were compared with, and what the report says about the mutant beside its
+/// verdict. `--resume` takes the result over from this record only: a run that dies while it writes the record leaves
+/// no part of it (the damaged last line is cut off), so a first failure is never read without the run that followed it.
+///
+/// The verdict is not taken from the record: it is judged again from the last observation and `evidence`, and a record
+/// whose judgement differs from `status` is not taken over (the mutant is run again).
+public struct SettledMutant: Codable, Sendable, Equatable {
+    public var key: String
+    public var id: Int
+    /// Every run of the mutant that the result rests on, the last one deciding (a RunnerError run again, a run that
+    /// was stopped before its first test and repeated, a failure repeated after a passing run without mutants).
+    public var observations: [MutantObservation]
+    /// What the last observation was compared with when the result was given.
+    public var evidence: BaselineEvidence
+    /// The verdict as it was given, and the tests that detected the mutant.
+    public var status: MutantStatus
+    public var killedBy: [String]
+    public var detail: String?
+    public var durationSeconds: Double?
+    public var attempts: Int
+    /// The suites the run that gave the result was narrowed to (nil: the whole selection).
+    public var selectedTests: [String]?
+    public var sharedProcess: Bool?
+    public var directLaunch: Bool?
+    /// The result came from a run of all selected tests that stopped at its first failing test (`MutantResult.stoppedAtFirstFailure`).
+    public var stoppedAtFirstFailure: Bool?
+    /// What the run warned about the mutant's own runs (a failure that the run after it did not repeat), for the report.
+    public var warnings: [RunWarning]?
+
+    public init(key: String, id: Int, observations: [MutantObservation], evidence: BaselineEvidence, status: MutantStatus, killedBy: [String],
+                detail: String?, durationSeconds: Double?, attempts: Int, selectedTests: [String]?, sharedProcess: Bool? = nil,
+                directLaunch: Bool? = nil, stoppedAtFirstFailure: Bool? = nil) {
+        self.key = key
+        self.id = id
+        self.observations = observations
+        self.evidence = evidence
+        self.status = status
+        self.killedBy = killedBy
+        self.detail = detail
+        self.durationSeconds = durationSeconds
+        self.attempts = attempts
+        self.selectedTests = selectedTests
+        self.sharedProcess = sharedProcess
+        self.directLaunch = directLaunch
+        self.stoppedAtFirstFailure = stoppedAtFirstFailure
+    }
+
+    /// The observation that decides the verdict.
+    public var last: MutantObservation? { observations.last }
 }
 
 /// One line of the journal (`<work-dir>/journal/observations.jsonl`).
@@ -117,14 +164,18 @@ struct JournalLine: Codable {
     var header: Header?
     var baseline: BaselineEvidence?
     var compileError: CompileFailure?
+    /// A line of a journal of format 2 or earlier: one observation by itself. Read only to say that such a journal
+    /// cannot be continued (the fingerprint, which holds the format, refuses it before that).
     var observation: MutantObservation?
+    var settled: SettledMutant?
     /// Written after the last mutant of a run that was not interrupted.
     var finished: Bool?
 }
 
 /// Append-only record of a run, written one mutant at a time so that an interrupted run keeps what it has.
 ///
-/// - Each record is one JSON line, appended and fsync'ed.
+/// - Each record is one JSON line, appended and fsync'ed. A mutant's result is one record (`SettledMutant`), however
+///   many runs it took.
 /// - On load, a truncated last line (the process died while writing) is cut off; everything before it is kept.
 /// - `--resume` continues from the journal only if its fingerprint (tool version, repository state, options and
 ///   the list of mutants) equals that of the new run.
@@ -134,12 +185,22 @@ final class Journal {
 
     /// 2: an observation is written when its run is the mutant's result, not
     /// before the checks that decide that; it names the suites it was narrowed to and their number of tests.
-    static let formatVersion = 2
+    /// 3: a mutant's result is one line (`SettledMutant`) with all its observations and the fields of its report:
+    /// with one line per observation, a run that died between two of them left a first failure that read as Killed.
+    static let formatVersion = 3
 
     private(set) var header: JournalLine.Header?
     private(set) var baseline: BaselineEvidence?
     private(set) var compileErrors: [String: String] = [:]
-    private(set) var observations: [String: [MutantObservation]] = [:]
+    /// The results recorded, by key (a later record of a key replaces an earlier one: a mutant that `--resume` ran
+    /// again).
+    private(set) var settled: [String: SettledMutant] = [:]
+    /// The keys of lines of an older format (one observation each): such a journal cannot be continued, but it is
+    /// the record of a run that did not finish, which `--resume` finds and then refuses with the reason.
+    private(set) var olderObservationKeys: Set<String> = []
+    var hasOlderObservations: Bool { !olderObservationKeys.isEmpty }
+    /// The number of mutants the journal records a result for, in either form.
+    var recordedCount: Int { settled.count + olderObservationKeys.subtracting(settled.keys).count }
     /// The run that wrote the journal judged every mutant (it was not interrupted and did not die).
     private(set) var finished = false
 
@@ -162,7 +223,8 @@ final class Journal {
             if let h = line.header { header = h }
             if let b = line.baseline { baseline = b }
             if let c = line.compileError { compileErrors[c.key] = c.detail }
-            if let o = line.observation { observations[o.key, default: []].append(o) }
+            if let o = line.observation { olderObservationKeys.insert(o.key) }
+            if let s = line.settled { settled[s.key] = s }
             if line.finished == true { finished = true }
             offset = newline + 1
             validEnd = offset
@@ -181,7 +243,8 @@ final class Journal {
         header = nil
         baseline = nil
         compileErrors = [:]
-        observations = [:]
+        settled = [:]
+        olderObservationKeys = []
         finished = false
         let h = JournalLine.Header(tool: ToolInfo.name, toolVersion: ToolInfo.version, fingerprint: fingerprint,
                                    startedAt: ISO8601DateFormatter().string(from: Date()), components: components)
@@ -205,9 +268,10 @@ final class Journal {
         try append(JournalLine(finished: true))
     }
 
-    func record(_ observation: MutantObservation) throws {
-        observations[observation.key, default: []].append(observation)
-        try append(JournalLine(observation: observation))
+    /// Records a mutant's result: one line, written and synchronized at once.
+    func record(_ result: SettledMutant) throws {
+        try append(JournalLine(settled: result))
+        settled[result.key] = result
     }
 
     private func append(_ line: JournalLine) throws {

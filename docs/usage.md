@@ -133,7 +133,7 @@ profiles:
 3. It runs `--prepare` (a shell command such as `xcodegen generate`) in the copy, embeds the mutants and verifies the result statically.
 4. It builds once with `xcodebuild build-for-testing`. Mutants that the compiler diagnostics point to are marked CompileError and removed, and the build is repeated ([Mutants that do not compile](#mutants-that-do-not-compile)).
 5. It runs the baseline: the tests with every mutant off. A failing baseline stops the run (exit code 6). The baseline also records which switches were evaluated.
-6. It runs each reached mutant with `xcodebuild test-without-building`, with one mutant switched on through an environment variable. Mutants that the baseline did not reach are not run (NotReached). After each mutant the observation is appended to `<work-dir>/journal/observations.jsonl`.
+6. It runs each reached mutant with `xcodebuild test-without-building`, with one mutant switched on through an environment variable. Mutants that the baseline did not reach are not run (NotReached). When a mutant has its result, the runs it rests on are appended to `<work-dir>/journal/observations.jsonl` as one line.
 7. It runs the baseline once more. If it fails now, state left behind by a mutant or a flaky test may have influenced the results: warning `stateLeak`.
 8. It judges and reports ([reports.md](reports.md)).
 
@@ -567,7 +567,7 @@ The work copy contains what git tracks plus untracked files that are not ignored
 
 ### Interrupting and resuming
 
-- After each mutant the observation (exit code, test summary, activation record, duration) is appended to the journal and synced. Verdicts are recomputed from observations whenever the journal is read.
+- When a mutant has its result, one line is appended to the journal and synced. It holds every run the result rests on (exit code, test summary, activation record, duration), the test count they were compared with, and the fields of the report that the runs do not give (the detail, the narrowed tests, `stoppedAtFirstFailure`, an `unconfirmedKill` warning). `--resume` judges the verdict again from the last run. It takes a result over only from a whole line, and only when that verdict is the one that was recorded. A mutant whose line was cut off when the run stopped is run again, so a first failure is never read without the run that followed it. A journal written by an earlier version of the tool (one line per run) cannot be continued.
 - Ctrl-C, SIGTERM or SIGHUP stops the child processes, writes the reports for what has finished and exits with 130. The report has `interrupted: true` and the keys that were not run in `pendingKeys`. A second Ctrl-C exits at once.
 - `--time-limit <duration>` does the same when the time is up, counted from the start of the run. The report also has `timeLimitReached: true` and a `timeLimit` warning. The exit code is 0 without a gate. With a gate it is the code of a gate that the results so far already fail, and otherwise 7. If the time is up during the build or the baseline, there is no report and the exit code is 2.
 - `--stop-when-gate-decided` does the same when the result of the requested gates can no longer change. The report has `gateDecidedEarly: true`, `gateDecision` and a `gateDecided` warning, and the exit code is the gate's result.

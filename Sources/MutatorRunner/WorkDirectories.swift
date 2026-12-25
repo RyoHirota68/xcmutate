@@ -209,7 +209,7 @@ public enum WorkDirectoryInfo {
         let journal = Journal(url: directory.appendingPathComponent("journal/observations.jsonl"))
         guard journal.load(repair: false), let header = journal.header else { return nil }
         return JournalState(startedAt: header.startedAt, root: header.components?["root"], finished: journal.finished,
-                            observed: journal.observations.count)
+                            observed: journal.recordedCount)
     }
 
     /// How many directories one root may have at the same time (runs side by side).

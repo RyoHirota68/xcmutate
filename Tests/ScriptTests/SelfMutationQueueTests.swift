@@ -476,8 +476,8 @@ import Testing
             // The journal of part 2 is that of an earlier attempt (written before the part's last start): not continued
             let earlier = queue.appendingPathComponent("part-2/work/journal")
             try FileManager.default.createDirectory(at: earlier, withIntermediateDirectories: true)
-            try #"{"header": {"startedAt": "2000-01-01T00:00:00Z"}}\#n{"observation": {"key": "K1"}}\#n"#.write(to: earlier.appendingPathComponent("observations.jsonl"), atomically: true, encoding: .utf8)
-            try #"{"header": {"startedAt": "2999-01-01T00:00:00Z"}}\#n{"observation": {"key": "K0"}}\#n"#.write(to: journal.appendingPathComponent("observations.jsonl"), atomically: true, encoding: .utf8)
+            try #"{"header": {"startedAt": "2000-01-01T00:00:00Z"}}\#n{"settled": {"key": "K1"}}\#n"#.write(to: earlier.appendingPathComponent("observations.jsonl"), atomically: true, encoding: .utf8)
+            try #"{"header": {"startedAt": "2999-01-01T00:00:00Z"}}\#n{"settled": {"key": "K0"}}\#n"#.write(to: journal.appendingPathComponent("observations.jsonl"), atomically: true, encoding: .utf8)
             let again = try Self.run(["run", queue.path], Self.environment(directory, seconds: 0.1))
             #expect(again.status == 0, "\(again.output)")
             let starts = try Self.events(queue).filter { $0["event"] as? String == "start" }
