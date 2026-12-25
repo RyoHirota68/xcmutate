@@ -1654,8 +1654,9 @@ extension Run {
             option("workspace", "--workspace", workspace), option("project", "--project", project), option("package", "--package", package),
             runner == .xcodebuild ? nil : option(nil, "--runner", runner.rawValue),
             option("scheme", "--scheme", scheme),
-            // With --runner swiftpm the destination is implied
-            options("destination", "--destination", projectOptions.destination),
+            // With --runner swiftpm the destination is implied. The forms without `=` are written out, so that an
+            // id=<UDID> gets its placeholder and the shards of one run compare equal
+            options("destination", "--destination", projectOptions.destination.map { SimulatorCheck.expandingShorthand($0) ?? $0 }),
             option("testPlan", "--test-plan", testPlan), options("onlyTestConfiguration", "--only-test-configuration", onlyTestConfiguration),
             options("onlyTesting", "--only-testing", onlyTesting), options("skipTesting", "--skip-testing", skipTesting),
             options("buildArg", "--build-arg", buildArg), options(nil, "--test-arg", testArg), option(nil, "--prepare", prepare),
