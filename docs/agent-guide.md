@@ -22,18 +22,20 @@ Keep these throughout. When a rule and a step seem to conflict, the rule wins.
 Look for instructions first (`CLAUDE.md`, `AGENTS.md`, the README, a CI workflow that calls `xcodebuild` or `xcmutate`) and use what they say. Otherwise find out:
 
 1. What kind of project it is. A `Package.swift` at the root: `--package .`. An `.xcworkspace`: `--workspace <path>`. Only an `.xcodeproj`: `--project <path>`. Exactly one of the three is required.
-   - A Swift package can also be run with `swift test` instead of `xcodebuild`: `--package . --runner swiftpm`, with no `--scheme` and no `--destination` (the tests run on this machine). Use it on Linux, where there is no `xcodebuild`, or when `xcodebuild` cannot test the package. On macOS, keep `xcodebuild` (the default) when it works.
-2. The scheme. Run `xcodebuild -list` (in the package directory, or with `-workspace` / `-project`). For a package it is usually the product's name when the package declares exactly one product, and `<package name>-Package` otherwise. A line `IDERunDestination: Supported platforms for the buildables in the current scheme is empty.` in its output is harmless.
-3. The destination.
+2. The runner, before the scheme and the destination. A Swift package can also be built and tested with `swift test` instead of `xcodebuild`: `--package . --runner swiftpm`, with no `--scheme` and no `--destination` (the tests run on this machine). Start with it when the project's instructions say so, on Linux (there is no `xcodebuild`), or when you are told that `xcodebuild` cannot test this package here: by the user, by the instructions of your session, or by `xcodebuild` itself (the last bullet). Then leave out items 3 and 4, and do not run `xcodebuild -list`.
+   - In every other case keep `xcodebuild`, the default, also when you do not know whether it works on this Mac. A workspace or a project always runs with `xcodebuild`, and so does a package whose tests need iOS (UIKit) or an app.
+   - `xcodebuild` itself tells you so only with an error that keeps it from listing, building or starting the tests, from `xcodebuild -list` or from a run with no test named as failing: `Xcode was not found` or `requires Xcode`, or a refusal by a sandbox or a permission (`Operation not permitted`). The same text in the failure of a named test does not count: that test fails. Such an error decides, whatever the exit code: change a package whose tests do not need iOS or an app to `--runner swiftpm`; if the run with `swift test` then fails because of the environment as well, report it, and do not look for a way around it. For a workspace, a project or another package, report the error without changing the runner. Without such an error in the message or the log, every other stop keeps the runner, and you fix the command or report the problem as step 4 says: a compile error, a wrong option (`Check --scheme`), a package that cannot be fetched, `no tests ran`, a baseline that did not end in time, and a failing test. A failing test is never a reason to change the runner: the tests fail under both.
+3. The scheme. Run `xcodebuild -list` (in the package directory, or with `-workspace` / `-project`). For a package it is usually the product's name when the package declares exactly one product, and `<package name>-Package` otherwise. A line `IDERunDestination: Supported platforms for the buildables in the current scheme is empty.` in its output is harmless.
+4. The destination.
    - Code that does not need iOS (a package, a framework without UIKit): `--destination 'platform=macOS'`.
    - An app, or tests hosted by an app: an iOS simulator, as `--destination 'id=<UDID>'`. Ask the user which simulator to use. When it is shut down, `run` boots it for the run and shuts it down again at the end; a booted one is left running.
-4. The unit-test target. UI tests are not supported. If the scheme has a UI test target, leave it out with `--only-testing <UnitTestTarget>`.
-5. The base of the diff: the branch this work will be merged into, usually `origin/main` or `origin/develop`. If the repository has no remote, use the local branch (`main`).
-6. Whether the project needs a step before it builds (for example `xcodegen generate`). If so, pass it as `--prepare '<command>'`. Files that git ignores are not in the tool's work copy; create them in `--prepare` too.
+5. The unit-test target. UI tests are not supported. If the scheme has a UI test target, leave it out with `--only-testing <UnitTestTarget>`.
+6. The base of the diff: the branch this work will be merged into, usually `origin/main` or `origin/develop`. If the repository has no remote, use the local branch (`main`).
+7. Whether the project needs a step before it builds (for example `xcodegen generate`). If so, pass it as `--prepare '<command>'`. Files that git ignores are not in the tool's work copy; create them in `--prepare` too.
 
 If you cannot decide one of these, ask the user. Do not guess a simulator or a scheme.
 
-If the repository has no config file (`xcmutate.yml`, or `xcmutate.config.json` of an earlier version) with a `run` object or `profiles` yet, and the user agrees to a few minutes of trial runs, run `xcmutate init --yes` once before the first run (with `--destination 'platform=iOS Simulator,name=<device name>'` for an app on a simulator, and `--scheme` if there are several). It builds, tries a sample of mutants in the default and the faster modes, and writes the options it found to be safe and fastest, with the reasons as comments. Then use `--profile pr` in the commands below, and leave out the options that the profile holds. It never writes a gate or an option that makes verdicts weaker. If the file already has run options, or is `xcmutate.config.json` (which `--force` would replace with `xcmutate.yml`), `init` writes nothing and shows what it would write; do not pass `--force` without asking. When `init` stops, its message starts with the phase (`[build]`, `[trial 1 (one process per mutant): baseline]`); read the log it names, and for a file missing in the copy run it again with the `--prepare` command that creates the file.
+If the repository has no config file (`xcmutate.yml`, or `xcmutate.config.json` of an earlier version) with a `run` object or `profiles` yet, and the user agrees to a few minutes of trial runs, run `xcmutate init --yes` once before the first run (with `--destination 'platform=iOS Simulator,name=<device name>'` for an app on a simulator, `--scheme` if there are several, and `--runner swiftpm` for a package that you run with SwiftPM). `init` writes the runner and the faster modes it found into a file that the repository shares: when SwiftPM comes from anything other than the project's instructions (Linux, the user or your session saying that `xcodebuild` cannot test it, or an error of `xcodebuild` as in step 1, item 2), ask the user before you run `init`, or leave it out and pass `--runner swiftpm` in each command. `init` builds, tries a sample of mutants in the default and the faster modes, and writes the options it found to be safe and fastest, with the reasons as comments. Then use `--profile pr` in the commands below, and leave out the options that the profile holds. It never writes a gate or an option that makes verdicts weaker. If the file already has run options, or is `xcmutate.config.json` (which `--force` would replace with `xcmutate.yml`), `init` writes nothing and shows what it would write; do not pass `--force` without asking. When `init` stops, its message starts with the phase (`[build]`, `[trial 1 (one process per mutant): baseline]`); read the log it names, and for a file missing in the copy run it again with the `--prepare` command that creates the file.
 
 ## 2. Estimate before you run
 
@@ -73,6 +75,8 @@ xcmutate run --since <base> \
   > "$OUT/agent.json"
 ```
 
+- `OUT` is a new folder for the reports of this task. `mktemp -d -t xcmutate` is the form of macOS; on Linux, `mktemp` needs a template: `mktemp -d -t xcmutate.XXXXXX`. If your shell does not run the first line, or does not keep `OUT` for the later commands (steps 6 and 7), see [Without a command substitution](#without-a-command-substitution) below.
+- With `--runner swiftpm` (step 1), the line with `--scheme` and the `--destination` line become one line, `--package . --runner swiftpm \`: no `--scheme`, no `--destination`. The same holds for every later command of this guide (steps 6 and 7).
 - `--since <base>` limits the run to the lines changed since the merge base with `<base>`. Uncommitted changes and untracked files count.
 - `--max-mutants 50` and `--time-limit 20m` bound the first run. With more than 50 mutants the tool examines a sample; `sampling` in the report says how many were left out, and `sampling.scoreInterval` the range in which the score of all of them lies (95 %). When the time is up the tool stops and reports what it has; `pendingCount` says how many were not run.
 - `agent.json` is the report you read: the gaps, and the result of every mutant by key (`results[]`). `report.json` is the full report; `accept` reads it in step 7. Progress goes to standard error.
@@ -87,6 +91,35 @@ To make a long run shorter, in this order:
 
 When a run takes minutes, add `--reuse` to it and to the later runs: mutants that were already killed are not run again. Make the last run before your report without it.
 
+### Without a command substitution
+
+Some agents' shells refuse or deny a command substitution such as `"$(mktemp …)"`, or keep no variable from one command to the next. Then make the folder in a command of its own, read the path it prints, and write that path, in single quotes, into each later command in place of `$OUT`. The quotes matter: the path can contain spaces. Each block below is a separate call. The path is an example: use the one that `mktemp` printed. The runs are those of a package with `--runner swiftpm`; under `xcodebuild`, replace `--package . --runner swiftpm` with the options of the command above that name the project, the scheme, the destination and the tests (`--only-testing`), and any `--prepare` or `--profile` that you use.
+
+```sh
+mktemp -d -t xcmutate
+```
+
+(On Linux: `mktemp -d -t xcmutate.XXXXXX`.) It prints a new, empty folder, such as `/tmp/xcmutate.Q1w2E3`. Then:
+
+```sh
+xcmutate run --since <base> --package . --runner swiftpm \
+  --max-mutants 50 --time-limit 20m \
+  --reporter agent --json-output '/tmp/xcmutate.Q1w2E3/report.json' \
+  --progress-file '/tmp/xcmutate.Q1w2E3/progress.jsonl' \
+  > '/tmp/xcmutate.Q1w2E3/agent.json'
+```
+
+Read `/tmp/xcmutate.Q1w2E3/agent.json` (step 4). After you changed a test, check the gaps again (step 6) in the same folder:
+
+```sh
+xcmutate run --package . --runner swiftpm \
+  --reporter agent --only '<key>' > '/tmp/xcmutate.Q1w2E3/recheck.json'
+```
+
+Use the same path wherever this guide writes `$OUT`, also for `accept --report` (step 7) and for later runs. Make a new folder for each task; do not write into a folder of another run. The path belongs to this machine: do not put it into code, commit messages or text for other people. If you delete something at the end, delete only this folder.
+
+If a command is denied by your permissions, respect that. Do not change the permission settings, turn off a sandbox or look for another way around the denial. Only when the denial says that the command could not be checked (because of the substitution), the same command without it is fine; if that is denied too, or a rule or the user denied the command, ask the user.
+
 ## 4. Read the result
 
 Check the exit code first.
@@ -96,7 +129,7 @@ Check the exit code first.
 | 0 | The run completed | Read the report |
 | 2 | The tool or the build failed (`[build]`, `[work-dir]`, `[only]`, …) | Read the message and the log it names. Fix the command, or report the problem |
 | 3, 4, 5 | A gate failed | These appear only if you passed a gate option (`--fail-on-survived`, `--fail-under`, `--baseline-report`) |
-| 6 | The tests fail, or none ran, without any mutant | Stop. Report the failing tests. Do not go on until the tests pass |
+| 6 | The tests fail, or none ran, without any mutant | Stop. Report the failing tests. Do not go on until the tests pass. When no test is named and the log shows that a sandbox or a permission kept `xcodebuild` from starting the tests of a package, see step 1, item 2 |
 | 7 | Some mutants could not be run | Read the `workerDropped` and `runnerError` warnings. This says nothing about the tests. Usually the simulator is the cause; report it |
 | 64 | The options are wrong | Read the message and fix the command |
 | 130 | Interrupted | The report covers what finished. `--resume` with the same options continues |
@@ -157,7 +190,7 @@ xcmutate run <--package … | --workspace … | --project …> --scheme <scheme>
   --reporter agent --only '<key>' --only '<key>' > "$OUT/recheck.json"
 ```
 
-`--since` is not needed here: the keys select the mutants.
+`--since` is not needed here: the keys select the mutants. With `--runner swiftpm`, the first line is `xcmutate run --package . --runner swiftpm \`, as in step 3.
 
 The result of each key is in `results[]` of `recheck.json` (`key`, `status`). A gap is closed when its status is `Killed`, `Crash` or `Timeout`; its key is then gone from `scopes[].gaps[]` as well. Do not match mutants by the `#<number>` of the progress lines: the numbers change from run to run.
 
