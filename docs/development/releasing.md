@@ -181,9 +181,11 @@ calls.
    the run at the candidate.
    If a run on a head fails on survivors, the description of the merged pull request can still
    explain them (its description is read each time, so only when its author can push to the repository), when the
-   line of `results.jsonl` records their keys;
-   a line of a `scripts/run-checks.py` older than that records none
-   ([#434](https://github.com/RyoHirota68/xcmutate/issues/434)). Otherwise stop the release: a new pull request adds
+   line of `results.jsonl` records their keys. A line of a `scripts/run-checks.py` from before #403 records none:
+   then the keys are read from the report that the same run kept in `.build/checks/reports/self-mutation` next to
+   `results.jsonl`, only when it is that run's (made at the head with the same base, a whole run that ended within
+   the line's start and end, with as many Survived mutants as the line counts), so keep that folder with
+   `results.jsonl` ([#434](https://github.com/RyoHirota68/xcmutate/issues/434)). Otherwise stop the release: a new pull request adds
    the tests or accepts the equivalent mutants, and then a pass at the candidate since the failed pull request's
    merge base replaces the failure (the report prints that command). Pull requests merged by
    `scripts/merge-batch.py` were checked on a batch commit, which does not count for them yet

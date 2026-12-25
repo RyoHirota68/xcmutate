@@ -40,7 +40,9 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   commit as BASE, or with the default (origin/main) before the merge or after a squash merge, which leaves the head
   out of main: its merge base with main; a line of results.jsonl (--local) when it is on the head, on a clean tree, with the tool built from
   it and `since` (or, in an older line, its base commit) that commit. A line that failed only on Survived mutants
-  counts as passed when the description of the pull request explains each of them, as scripts/verify-pr.py reads it;
+  counts as passed when the description of the pull request explains each of them, as scripts/verify-pr.py reads it
+  (a line of a run-checks.py before #403 records no keys: they come from the report that the same run kept next to
+  results.jsonl, when it is provably that run's);
   of the local lines on the head, the newest decides, as in results.json. A run that goes on (given the head, or a
   branch now at it) is running. Each is decided as a check on the candidate is, and the commands start only those
   without a run. A head whose run-checks.py passed self-mutation whatever survived (before #226) counts only
@@ -1123,7 +1125,8 @@ def local_pull_items(paths, target, explains, head=None):
                 items.append(item("self-mutation", "passed", line or "passed", **common))
             elif record.get("result") == "interrupted" or "INCOMPLETE" in line or record.get("exit") == 130:
                 items.append(item("self-mutation", "incomplete", f"not finished: {line}", **common))
-            elif survived_explained(record.get("survived"), target["body"], explains):
+            elif survived_explained(record["survived"] if "survived" in record else legacy_survived(path, record),
+                                    target["body"], explains):
                 items.append(item("self-mutation", "passed", f"{line.split(' (Survived:')[0]}; the pull request explains"
                                   " each survivor", **common))
             else:
@@ -1144,6 +1147,48 @@ def branch_head(source, branch):
         return source.api(f"repos/{source.repo}/branches/{branch}", keep)["commit"]["sha"]
     except Failure:
         return None
+
+
+# How a run-checks.py from #226 up to #403 ends the line of a run that failed only because mutants Survived (it
+# recorded no survivor keys in results.jsonl)
+LEGACY_SURVIVED_NOTE = ("(Survived: add a test, or accept an equivalent mutant; see"
+                        " reports/self-mutation/report.md)")
+
+
+def legacy_survived(path, record):
+    """The survivor keys of a line of results.jsonl written before run-checks.py recorded them (#434), from the
+    self-mutation report that the same run kept next to it (reports/self-mutation/report.json and selection.json),
+    or None. They count only when that report is the one of this run: made at its head with its base, a whole run
+    that ended between the line's start and end, with as many Survived mutants as the line counts. A later run in the
+    same folder replaces the report, and then this line has no keys (it stays failed)."""
+    line = record.get("line") or ""
+    if record.get("result") != "failed" or not line.endswith(LEGACY_SURVIVED_NOTE):
+        return None
+    count = re.search(r"\b(\d+) Survived\b", line)
+    folder = os.path.join(os.path.dirname(os.path.abspath(path)), "reports", "self-mutation")
+    try:
+        with open(os.path.join(folder, "report.json"), encoding="utf-8") as f:
+            report = json.load(f)
+        with open(os.path.join(folder, "selection.json"), encoding="utf-8") as f:
+            selection = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(report, dict) or not isinstance(selection, dict) or not count:
+        return None
+    commit = report.get("commit") if isinstance(report.get("commit"), dict) else {}
+    results = report.get("results") if isinstance(report.get("results"), list) else []
+    started, ended = record.get("started"), record.get("ended")
+    if (commit.get("sha") != record.get("head") or commit.get("dirty") is not False
+            or selection.get("head") != record.get("head")
+            or selection.get("sinceCommit") != (record.get("since") or record.get("baseCommit"))
+            or report.get("interrupted") is not False or report.get("unevaluatedCount") != 0 or report.get("pendingKeys")
+            or not all(isinstance(t, str) for t in (started, ended, report.get("startedAt"), report.get("finishedAt")))
+            or not started <= report["startedAt"] <= report["finishedAt"] <= ended):
+        return None
+    survived = [r for r in results if isinstance(r, dict) and r.get("status") == "Survived"]
+    keys = [r["mutant"]["key"] for r in survived
+            if isinstance(r.get("mutant"), dict) and isinstance(r["mutant"].get("key"), str) and r["mutant"]["key"]]
+    return keys if len(keys) == len(survived) == int(count.group(1)) else None
 
 
 def survived_explained(keys, body, explains):
