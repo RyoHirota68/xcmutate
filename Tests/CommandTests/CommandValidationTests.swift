@@ -1,0 +1,158 @@
+import ArgumentParser
+@testable import xcmutate
+import Testing
+
+/// What a command line may say, decided by the commands' `validate()` in Sources/xcmutate: parsed in this process, so
+/// that self-mutation reaches that code (#438). CommandLineTests runs the built executable for what only a whole run
+/// shows (the exit status, what --since selects), and self-mutation.sh leaves it out.
+@Suite struct CommandValidationTests {
+    /// The message of the usage error that parsing `arguments` ends with, or nil when they parse.
+    func refusal(_ arguments: [String]) -> String? {
+        do {
+            // As the executable parses them: `--shared-process auto|off` rewritten first (without the config file)
+            _ = try XCMutate.parseAsRoot(XCMutate.rewrittenArguments(arguments))
+            return nil
+        } catch {
+            return XCMutate.message(for: error)
+        }
+    }
+
+    /// ArgumentParser has no flag with an optional value: `--shared-process auto` and `off` become flags of their own.
+    @Test func sharedProcessModesAreRewrittenToFlags() {
+        #expect(XCMutate.rewrittenArguments(["run", "--shared-process", "auto"]) == ["run", "--shared-process-auto"])
+        #expect(XCMutate.rewrittenArguments(["run", "--shared-process", "off", "x"]) == ["run", "--shared-process-off", "x"])
+        #expect(XCMutate.rewrittenArguments(["run", "--shared-process=auto"]) == ["run", "--shared-process-auto"])
+        #expect(XCMutate.rewrittenArguments(["run", "--shared-process=off"]) == ["run", "--shared-process-off"])
+        #expect(XCMutate.rewrittenArguments(["run", "--shared-process", "A.swift"]) == ["run", "--shared-process", "A.swift"])
+        #expect(XCMutate.rewrittenArguments(["run", "--shared-process"]) == ["run", "--shared-process"])
+        // After `--`, nothing is rewritten
+        #expect(XCMutate.rewrittenArguments(["run", "--", "--shared-process", "off"]) == ["run", "--", "--shared-process", "off"])
+    }
+
+    @Test func agentGuideTakesUserAndForceOnlyWithATarget() {
+        #expect(refusal(["agent-guide"]) == nil)
+        #expect(refusal(["agent-guide", "--user"])?.contains("--user needs a target") == true)
+        #expect(refusal(["agent-guide", "--install", "--user"])?.contains("--user needs a target") == true)
+        #expect(refusal(["agent-guide", "--install-for", "claude", "--user"]) == nil)
+        #expect(refusal(["agent-guide", "--force"])?.contains("--force belongs to --install") == true)
+        #expect(refusal(["agent-guide", "--install", "--force"]) == nil)
+        #expect(refusal(["agent-guide", "--install-for", "codex", "--force"]) == nil)
+    }
+
+    @Test func instrumentTakesOneOutputAndFiles() {
+        #expect(refusal(["instrument", "--in-place", "A.swift"]) == nil)
+        #expect(refusal(["instrument", "--output-dir", "out", "A.swift"]) == nil)
+        #expect(refusal(["instrument", "A.swift"])?.contains("exactly one of --in-place or --output-dir") == true)
+        #expect(refusal(["instrument", "--in-place", "--output-dir", "out", "A.swift"])?
+            .contains("exactly one of --in-place or --output-dir") == true)
+        #expect(refusal(["instrument", "--in-place"])?.contains("Missing expected argument") == true)
+    }
+
+    @Test func mergeTakesReportsAndAPercentage() {
+        #expect(refusal(["merge", "a.json"]) == nil)
+        // (ArgumentParser asks for the reports before validate() does)
+        #expect(refusal(["merge"])?.contains("Missing expected argument") == true)
+        for given in ["0", "100", "50"] { #expect(refusal(["merge", "a.json", "--fail-under", given]) == nil, "\(given)") }
+        for given in ["-1", "101"] {
+            #expect(refusal(["merge", "a.json", "--fail-under=\(given)"])?.contains("between 0 and 100") == true, "\(given)")
+        }
+    }
+
+    @Test func cleanTakesAtMostOneScope() {
+        #expect(refusal(["clean"]) == nil)
+        for one in [["--all"], ["--orphans"], ["--work-dir", "w"], ["--root", "r"]] {
+            #expect(refusal(["clean"] + one) == nil, "\(one)")
+        }
+        for two in [["--all", "--orphans"], ["--all", "--root", "r"], ["--orphans", "--work-dir", "w"],
+                    ["--work-dir", "w", "--root", "r"]] {
+            #expect(refusal(["clean"] + two)?.contains("at most one of") == true, "\(two)")
+        }
+    }
+
+    /// The rules of `run` that tie its options together.
+    @Test func runTiesItsOptionsTogether() {
+        let package = ["run", "--package", ".", "--scheme", "S", "--destination", "platform=macOS"]
+        #expect(refusal(package) == nil)
+        #expect(refusal(["run", "--scheme", "S", "--destination", "platform=macOS"])?.contains("exactly one of --package") == true)
+        #expect(refusal(package + ["--project", "A.xcodeproj"])?.contains("exactly one of --package") == true)
+        #expect(refusal(["run", "--package", ".", "--destination", "platform=macOS"])?.contains("--package needs --scheme") == true)
+        #expect(refusal(["run", "--project", "A.xcodeproj", "--destination", "platform=macOS"])?
+            .contains("--project and --workspace need --scheme") == true)
+        #expect(refusal(["run", "--package", ".", "--scheme", "S"])?.contains("--destination") == true)
+        #expect(refusal(package + ["--workers", "0"])?.contains("1 or more") == true)
+        #expect(refusal(package + ["--workers", "1"]) == nil)
+        #expect(refusal(package + ["--destination", "id=A", "--workers", "1"])?.contains("smaller than the number") == true)
+        #expect(refusal(package + ["--destination", "id=A", "--workers", "2"]) == nil)
+        #expect(refusal(package + ["--runner", "swiftpm", "--destination", "id=A"])?.contains("runs the tests on this Mac") == true)
+        #expect(refusal(["run", "--package", ".", "--runner", "swiftpm"]) == nil)
+        #expect(refusal(["run", "--project", "A.xcodeproj", "--scheme", "S", "--runner", "swiftpm"])?
+            .contains("--runner swiftpm needs --package") == true)
+        #expect(refusal(package + ["--runner", "swiftpm", "--select-tests", "auto"])?.contains("does not support") == true)
+        #expect(refusal(package + ["--no-killer-suites-first"])?.contains("needs --select-tests reach") == true)
+        #expect(refusal(package + ["--select-tests", "reach", "--no-killer-suites-first"]) == nil)
+    }
+
+    /// Each further rule of `run`, given once so that it refuses and once so that it does not: with these tests in the
+    /// test process, self-mutation reaches every line of `Run.validate()`, where it found nothing before (#438).
+    @Test(arguments: [
+        // Shared processes and what needs them
+        (["--shared-process", "off", "--shared-process"], "Give one of --shared-process"),
+        (["--shared-process", "off", "--trust-shared-survivors"], "--trust-shared-survivors needs"),
+        (["--shared-process", "off", "--no-direct-launch"], "--no-direct-launch needs"),
+        (["--shared-process", "--launch-directly"], "--launch-directly is for runs without shared processes"),
+        (["--shared-process", "off", "--launch-directly", "--runner", "swiftpm"], "--launch-directly needs xcodebuild"),
+        (["--shared-process", "off", "--no-stop-at-first-failure"], "--no-stop-at-first-failure needs"),
+        (["--no-narrow-gate"], "--no-narrow-gate needs"),
+        (["--shared-process", "off", "--select-tests", "reach", "--no-narrow-gate"], "--no-narrow-gate needs"),
+        (["--recheck-survivors"], "--recheck-survivors needs --select-tests reach"),
+        // --launch-directly alone leaves shared processes out, and the message says so
+        (["--launch-directly", "--trust-shared-survivors"], "which --launch-directly leaves out"),
+        // Reports
+        (["--reporter", "nothing"], "Unknown reporter: nothing"),
+        (["--report", "json"], "--report takes <format>:<path>"),
+        (["--report", "nothing:a"], "Unknown report format: nothing"),
+        (["--report", "json:"], "the path is empty"),
+        (["--report", "json:-", "--report", "markdown:-"], "can go to stdout"),
+        // Test selection by an impact map
+        (["--select-tests", "impact"], "--select-tests impact needs --impact-map"),
+        (["--impact-map", "m.json"], "--impact-map needs --select-tests impact"),
+        (["--select-tests", "impact", "--impact-map", "m.json", "--only-testing", "T"], "--select-tests impact chooses the tests itself"),
+        (["--write-impact-map", "m.json"], "--write-impact-map needs --select-tests reach"),
+        // Gates, limits and shards
+        (["--stop-when-gate-decided"], "--stop-when-gate-decided needs a gate"),
+        (["--fail-under=101"], "between 0 and 100"),
+        (["--fail-under=-1"], "between 0 and 100"),
+        (["--max-mutants", "0"], "--max-mutants takes a number of 1 or more"),
+        (["--shard", "3/2"], "--shard takes k/n"),
+        (["--shard", "1/2", "--fail-on-survived"], "--shard takes no gate"),
+        (["--shard", "1/2", "--fail-under", "50"], "--shard takes no gate"),
+        (["--shard", "1/2", "--baseline-report", "b.json"], "--shard takes no gate"),
+        (["--retry-unresolved", "r.json", "--max-mutants", "3"], "--retry-unresolved chooses the mutants itself"),
+        (["--retry-unresolved", "r.json", "--shard", "1/2"], "--retry-unresolved chooses the mutants itself"),
+        (["--retry-unresolved", "r.json", "--since", "main"], "--retry-unresolved chooses the mutants itself"),
+        (["--clean-unused-after=-1"], "--clean-unused-after takes a number of days"),
+        (["--time-limit", "soon"], "--time-limit takes a duration"),
+    ] as [([String], String)])
+    func runRefuses(_ options: [String], _ message: String) {
+        let package = ["run", "--package", ".", "--scheme", "S", "--destination", "platform=macOS"]
+        #expect(refusal(package + options)?.contains(message) == true, "\(options): \(refusal(package + options) ?? "accepted")")
+    }
+
+    @Test(arguments: [
+        ["--shared-process"], ["--shared-process", "auto"], ["--shared-process", "off"],
+        ["--shared-process", "--trust-shared-survivors"], ["--shared-process", "--no-direct-launch"],
+        ["--shared-process", "off", "--launch-directly"], ["--shared-process", "--no-stop-at-first-failure"],
+        ["--shared-process", "--select-tests", "reach", "--no-narrow-gate"], ["--select-tests", "reach", "--recheck-survivors"],
+        ["--reporter", "json", "--report", "markdown:m.md"], ["--report", "json:-"], ["--json-output", "r.json"],
+        ["--select-tests", "impact", "--impact-map", "m.json"], ["--select-tests", "reach", "--write-impact-map", "m.json"],
+        ["--stop-when-gate-decided", "--fail-on-survived"], ["--stop-when-gate-decided", "--fail-under", "80"],
+        ["--stop-when-gate-decided", "--baseline-report", "b.json"],
+        ["--launch-directly"], ["--select-tests", "impact", "--impact-map", "m.json", "--no-killer-suites-first"],
+        ["--fail-under", "0"], ["--fail-under", "100"], ["--max-mutants", "1"], ["--shard", "2/2"], ["--shard", "1/1"],
+        ["--retry-unresolved", "r.json"], ["--clean-unused-after", "0"], ["--time-limit", "1h30m"], ["--time-limit", "90"],
+    ] as [[String]])
+    func runAccepts(_ options: [String]) {
+        let package = ["run", "--package", ".", "--scheme", "S", "--destination", "platform=macOS"]
+        #expect(refusal(package + options) == nil, "\(options): \(refusal(package + options) ?? "")")
+    }
+}
