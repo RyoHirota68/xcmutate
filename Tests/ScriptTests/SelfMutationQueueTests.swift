@@ -660,9 +660,9 @@ import Testing
         }
     }
 
-    /// A part cut short is continued; when the record refuses the continuation, the same call starts it again from
-    /// the beginning instead of leaving the run cut short to be continued again. Another failure is the call's.
-    @Test func aPartThatCannotBeContinuedStartsAgain() throws {
+    /// A part cut short is continued. A continuation that fails is the call's failure, and does not throw away what
+    /// the part judged: the next call continues it again.
+    @Test func aContinuationThatFailsIsContinuedAgain() throws {
         try withTemporaryDirectory { directory in
             let queue = directory.appendingPathComponent("queue")
             let cut = directory.appendingPathComponent("cut"), fail = directory.appendingPathComponent("fail")
@@ -672,19 +672,14 @@ import Testing
                                  environment).status == 0)
             let first = try Self.run(["part", queue.path, "1"], environment)
             #expect(first.status == 130, "\(first.output)")
-            // A continuation that fails (exit 1, a build or a baseline) is the call's failure, and is continued later
+            // The continuation fails (as a build would) and leaves the run cut short; the next call continues it
             try "1".write(to: fail, atomically: true, encoding: .utf8)
             let failed = try Self.run(["part", queue.path, "1"], environment)
-            #expect(failed.status == 1 && !failed.output.contains("starting it again"), "\(failed.output)")
-            // The record refuses the continuation (it names another HEAD): started again
-            let path = queue.appendingPathComponent("part-1/selection.json")
-            var record = try Self.json(path)
-            record["head"] = String(repeating: "0", count: 40)
-            record.removeValue(forKey: "exitStatus")
-            try JSONSerialization.data(withJSONObject: record).write(to: path)
+            #expect(failed.status == 1, "\(failed.output)")
             let second = try Self.run(["part", queue.path, "1"], environment)
-            #expect(second.status == 0 && second.output.contains("could not be continued (exit 2); starting it again"),
-                    "\(second.output)")
+            #expect(second.status == 0, "\(second.output)")
+            let record = try Self.json(queue.appendingPathComponent("part-1/selection.json"))
+            #expect((record["resumedAt"] as? [Any])?.count == 2, "\(record)")
             #expect(try Self.json(queue.appendingPathComponent("part-1/selection.json"))["exitStatus"] as? Int == 0)
         }
     }

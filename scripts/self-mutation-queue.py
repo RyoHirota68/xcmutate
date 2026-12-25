@@ -795,16 +795,9 @@ def command_part(options):
     # As a worker runs its part: in a session of its own, with the first signal passed on once, so that the script
     # waits for the tool and records its exit status (a second one would end the tool without its report)
     on_signals()
-    status = wait(subprocess.Popen(command, cwd=REPO, env=environment, start_new_session=True), group=True)
-    # A --resume that scripts/self-mutation-record.py refuses (exit 2: the record cannot be continued) leaves the
-    # report of the run cut short, which would be resumed again on every later call: started again from the beginning
-    # once. Any other failure (a build, a baseline, the network) fails the call, and the next one continues from the
-    # journal
-    if resume and not stopping and status == 2:
-        print(f"self-mutation-queue: part {index} could not be continued (exit {status}); starting it again")
-        status = wait(subprocess.Popen([script] + shard_arguments(plan, index), cwd=REPO, env=environment,
-                                       start_new_session=True), group=True)
-    return status
+    # A continuation that fails (a build, a baseline, the tool refusing the journal) fails the call; the next call
+    # continues from the journal again. One that keeps failing needs a new plan (CONTRIBUTING.md)
+    return wait(subprocess.Popen(command, cwd=REPO, env=environment, start_new_session=True), group=True)
 
 
 def command_merge(options):

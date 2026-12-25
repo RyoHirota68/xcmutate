@@ -330,7 +330,8 @@ Linux that a run on macOS did not confirm.
 CompileError and the rest) as not examined, with the reason, and writes those keys for `--only` of a run on macOS. A
 part with a mutant that could not be run ends with exit 7 and fails, and the merge waits for every part: run the failed
 jobs again (`gh run rerun <run> --failed`). A part stopped at its time limit (270 minutes) continues from its journal
-then; a failed part starts again from the beginning and takes as long as it did. Running all jobs again makes a new
+then, also after a continuation that failed; a failed part starts again from the beginning and takes as long as it did.
+A part that cannot be continued at all needs a new plan: run all jobs again. Running all jobs again makes a new
 plan, which uses none of the earlier parts. A mutant that cannot be run on Linux on any attempt keeps its part failed,
 and the run gives no result: run that selection on macOS. A Killed on Linux rests on the tests compiled there, which
 include the branches of `#if !os(macOS)` and `#else` in Tests; such a branch can detect a mutant that every test on
