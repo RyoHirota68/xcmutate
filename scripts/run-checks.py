@@ -176,6 +176,21 @@ def survived_keys(out=None):
             and isinstance(r.get("mutant"), dict) and isinstance(r["mutant"].get("key"), str)]
 
 
+def survived_lines(out=None):
+    """{stable key: [file, first line, last line]} of the Survived mutants of self-mutation's report: a run at the
+    candidate since a merged pull request's merge base also mutates the lines of later pull requests, and
+    release-readiness.py leaves to them the survivors on their lines (#435)."""
+    report = self_mutation_report(out) or {"results": []}
+    spans = {}
+    for r in report["results"]:
+        mutant = r.get("mutant") if isinstance(r, dict) else None
+        if isinstance(mutant, dict) and r.get("status") == "Survived" and isinstance(mutant.get("key"), str):
+            first, last = (mutant.get(k) if isinstance(mutant.get(k), dict) else {} for k in ("start", "end"))
+            if isinstance(mutant.get("file"), str) and isinstance(first.get("line"), int) and isinstance(last.get("line"), int):
+                spans[mutant["key"]] = [mutant["file"], first["line"], last["line"]]
+    return spans
+
+
 def nothing_to_mutate(out=None):
     """Whether self-mutation's report is that of a whole run that found no mutant in its files (and could mutate all
     of them): then the check goes on to SELF_MUTATION_FALLBACK."""
@@ -929,6 +944,7 @@ def write_record(record, name, status, start, minutes, line, before, interrupted
             entry["fallback"] = True
         if entry["result"] == "failed" and (line or "").endswith(SURVIVED_NOTE):
             entry["survived"] = survived_keys()
+            entry["survivedLines"] = survived_lines()
         if entry["result"] in ("passed", "failed") and not entry.get("fallback"):
             # The tests that killed each mutant: release-readiness.py runs a mutant again at the candidate when a
             # later commit changed the file of a test that killed it (#435); none without a report

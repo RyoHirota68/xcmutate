@@ -760,6 +760,187 @@ import Testing
         }
     }
 
+    /// A pass of checks.yml records its killing tests in the report of its artifact, which GitHub keeps 14 days: read
+    /// when a later commit changed tests, the pull request is checked as a local pass is (#435); once it expired, the
+    /// pull request is named as not checked.
+    @Test func readsTheKillingTestsOfARunOfChecksYmlFromItsArtifact() throws {
+        let first = "Sources/A.swift::f()::op::1"
+        let kept = try Self.run(case: "per-pull-github-tests-changed")
+        let row = try #require(((kept.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]])?.first,
+                               "\(kept.output)")
+        #expect(row["status"] as? String == "missing" && row["keys"] as? [String] == [first], "\(row)")
+        #expect((kept.report["retests_unchecked"] as? [String])?.isEmpty == true)
+        let expired = try Self.run(case: "per-pull-github-tests-changed-expired")
+        #expect(expired.report["retests_unchecked"] as? [String] == ["#501"], "\(expired.output)")
+        #expect(((expired.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]])?.isEmpty != false)
+        // Without a later change of tests, the artifact is not read (the replay has no answer for it)
+        #expect(try Self.run(case: "per-pull-github").pulls["#501"]?["status"] as? String == "passed")
+    }
+
+    /// A run at the candidate since a merged pull request's merge base also mutates the lines that later pull requests
+    /// changed: a survivor there is that pull request's to answer, in its own row, which fails on it unless its
+    /// description explains it. The run counts for this pull request when every survivor is on such lines (git blame at
+    /// the candidate); one on its own lines, on a line of a commit that no row of the release checks, or where git
+    /// cannot tell, still fails it (#435).
+    @Test func aRunAtTheCandidateLeavesToLaterPullRequestsTheSurvivorsOnTheirLines() throws {
+        try Self.withTemporaryDirectory { directory in
+            let replay = try Self.replayFile("per-pull-survivors-later", in: directory)
+            func judged(_ spans: [String: (Int, Int)]) throws -> [String: Any] {
+                let keys = spans.keys.sorted()
+                let line = "self-mutation: \(keys.count) mutants: \(keys.count) Survived (Survived: add a test, accept an"
+                    + " equivalent mutant, or explain it in the pull request: its stable key, then \"Reason:\" and why; see"
+                    + " reports/self-mutation/report.md)"
+                var object = try #require(try JSONSerialization.jsonObject(with: Data(Self.pullRecord(
+                    result: "failed", survived: keys, line: line).utf8)) as? [String: Any])
+                object["head"] = Self.fixture.candidate
+                object["ended"] = "2026-12-30T12:30:00Z"
+                object["survivedLines"] = spans.mapValues { ["Sources/A.swift", $0.0, $0.1] as [Any] }
+                let atCandidate = String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+                                         as: UTF8.self)
+                let path = directory.appendingPathComponent("results.jsonl")
+                try ([Self.pullRecord(result: "failed"), atCandidate].joined(separator: "\n") + "\n")
+                    .write(to: path, atomically: true, encoding: .utf8)
+                lastPulls = try Self.run(replay, ["--local", path.path]).pulls
+                return try #require(lastPulls["#501"])
+            }
+            var lastPulls: [String: [String: Any]] = [:]
+            // On the lines of the candidate's own commit (another row): the run passes for #501, and the survivor goes
+            // to that row, which fails on it (it has no description to explain it)
+            let theirs = try judged(["Sources/A.swift::f()::op::1": (10, 12)])
+            #expect(theirs["status"] as? String == "passed", "\(theirs)")
+            #expect((theirs["reason"] as? String)?.contains("changed last (5ca1ab1e0000): handed to its row") == true, "\(theirs)")
+            let other = try #require(lastPulls["5ca1ab1e0000"])
+            #expect(other["status"] as? String == "failed", "\(other)")
+            #expect((other["reason"] as? String)?.contains("in the run for #501: Sources/A.swift::f()::op::1") == true, "\(other)")
+            // A line not changed since the merge base does not make it the pull request's own
+            #expect(try judged(["Sources/A.swift::f()::op::4": (40, 41)])["status"] as? String == "passed")
+            // On its own lines, or on a line of a commit that no row checks: it still fails
+            #expect(try judged(["Sources/A.swift::f()::op::2": (20, 20)])["status"] as? String == "failed")
+            #expect(try judged(["Sources/A.swift::f()::op::3": (30, 30)])["status"] as? String == "failed")
+            #expect(try judged(["Sources/A.swift::f()::op::1": (10, 12), "Sources/A.swift::f()::op::2": (20, 20)])["status"]
+                    as? String == "failed")
+        }
+    }
+
+    /// A helper of tests changed in another file than the tests that use it reaches them by name: the tests of every
+    /// file that names what the changed file declares, and the tests that name those, and so on. Comments and text do
+    /// not count, and what a file keeps private is looked for only there (#435).
+    @Test func aHelperChangedInAnotherFileReachesTheTestsThatUseIt() throws {
+        let code = #"""
+        import importlib.util, json, sys
+        spec = importlib.util.spec_from_file_location("rr", sys.argv[1])
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        old = 'struct Support {\n    static func make(_ s: String) -> String { "a{" + s }\n    private static func hidden() {}\n}\n'
+        new = old.replace('"a{"', '"b"')
+        files = {
+            "ATests.swift": 'import Testing\n@Suite struct ATests {\n    @Test func usesTheHelper() {\n'
+                            '        let value = Support.make("x") // Other\n        #expect(value == "bx")\n    }\n'
+                            '    @Test func `raw name`() { switch 1 { case let n: _ = n } }\n'
+                            '    @Test func callsHidden() { _ = 1 }\n}\n',
+            "BTests.swift": 'struct BTests {\n    func helper() -> String { Support.make("") }\n'
+                            '    func usesHelperOfHelper() { _ = helper() }\n'
+                            '    func other() { /* Support.make */ _ = "Support.make" }\n}\n',
+            "Support.swift": new,
+        }
+        print(json.dumps(sorted(m.tests_reaching({"Support.swift": [old, new]}, files))))
+        # A name used outside any declaration: any test may use it
+        files["CTests.swift"] = 'let shared = Support.make("")\n_ = shared\n'
+        print(json.dumps(sorted(m.tests_reaching({"Support.swift": [old, new]}, files))))
+        # An initializer is named by its type
+        init = 'struct Maker {\n    init(_ x: Int) {}\n}\n'
+        print(json.dumps(sorted(m.tests_reaching({"Maker.swift": [init, init + "\n"]},
+                                                 {"D.swift": 'struct D {\n    func usesMaker() { _ = Maker(1) }\n}\n'}))))
+        # What the review found: an initializer called in an expression, an interpolation, a class function, a helper
+        # inherited from a base class, a property with a private setter, a change outside any declaration
+        sup = {"S.swift": [old, new]}
+        reach = lambda files, changed=sup: json.dumps(sorted(m.tests_reaching(changed, files)))
+        print(reach({"A.swift": 'struct A {\n    func t1() { let v = Foo.init(1); if true { _ = Support.make("x") } }\n}\n'}))
+        print(reach({"C.swift": 'struct C {\n    func t3() { _ = "a\\(Support.make("y"))b" }\n}\n'}))
+        print(json.dumps([d["name"] for d in m.swift_declarations('class H {\n    class func make() -> Int { 1 }\n}\n')]))
+        base = 'class BaseCase {\n    func helper() -> Int { 1 }\n}\n'
+        print(reach({"F.swift": 'class FooTests: BaseCase {\n    func testA() { _ = helper() }\n}\n'},
+                    {"B.swift": [base, base.replace("1", "2")]}))
+        fixtures = 'extension Fixtures {\n    private(set) static var sample = "a"\n}\n'
+        print(reach({"T.swift": 'struct T {\n    func usesSample() { _ = sample }\n}\n'},
+                    {"F.swift": [fixtures, fixtures.replace('"a"', '"b"')]}))
+        print(reach({}, dict(sup, **{"E.swift": ['@_exported import Foo\n', '@_exported import Bar\n']})))
+        print(reach({}, {"E.swift": ['// a\nimport Foo\n', '// b\nimport Foo\n']}))
+        # Not a change outside the declarations: a file added with its imports, a class added with its attributes
+        # and modifiers, a constant over several lines
+        a = 'import Testing\n@Suite struct A {\n    @Test func a() {}\n}\n'
+        print(reach({}, {"A.swift": [a, a + '@MainActor final class B {\n    func b() {}\n}\n']}))
+        print(reach({}, {"N.swift": [None, 'import Foundation\n@testable import X\nstruct N {\n    func n() {}\n}\n']}))
+        samples = 'let samples = [\n    "a",\n    1,\n]\nstruct T {\n    func testX() { _ = samples }\n}\n'
+        print(reach({"S.swift": samples.replace("1,", "2,")}, {"S.swift": [samples, samples.replace("1,", "2,")]}))
+        # Still a change outside the declarations: after a regex literal whose brackets do not close, an
+        # `@_exported` after another attribute, top-level code that changes a word that is also a modifier or an
+        # attribute
+        print(reach({}, {"R.swift": ['let r = /\\(/\nfunc h() {}\nrunAll()\n', 'let r = /\\(/\nfunc h() {}\nrunSome()\n']}))
+        print(reach({}, {"A.swift": ['func h() {}\n', '@testable @_exported import Foo\nfunc h() {}\n']}))
+        print(reach({}, {"M.swift": ['func h() {}\nconfigure(.public)\n', 'func h() {}\nconfigure(.private)\n']}))
+        print(reach({}, {"M.swift": ['func h() {}\nrun(@MainActor { a() })\n', 'func h() {}\nrun(@Sendable { a() })\n']}))
+        # A regex literal whose bracket a later line closes, and a member access before a declaration
+        helper = 'func helper() -> Int { 1 }\n'
+        print(reach({"T.swift": 'struct T {\n    let r = /\\(/\n    let samples = [helper()]\n    func testX() { _ = samples }\n}\n'},
+                    {"H.swift": [helper, helper.replace("1", "2")]}))
+        print(reach({}, {"M.swift": ['let a = /\\(/\nrunAll()\nlet b = /\\)/\n', 'let a = /\\(/\nrunSome()\nlet b = /\\)/\n']}))
+        print(reach({}, {"M.swift": ['level = .private\nfunc h() {}\n', 'level = .public\nfunc h() {}\n']}))
+        # A regex literal that opens a brace, or one that a statement closes: the file is read as a whole; a member
+        # access or a word spelled like a modifier is not taken for one
+        print(reach({"T.swift": 'struct T {\n    let r = /\\{/\n    let samples = [helper()]\n    func testX() { _ = samples }\n}\n'},
+                    {"H.swift": [helper, helper.replace("1", "2")]}))
+        print(reach({}, {"M.swift": ['let a = /\\(/\nrunAll()\n_ = s.firstMatch(of: /\\)/)\n',
+                                     'let a = /\\(/\nrunSome()\n_ = s.firstMatch(of: /\\)/)\n']}))
+        private = 'let mode = Access.private; func helper() -> Int { 1 }\n'
+        print(reach({"T.swift": 'struct T {\n    func testX() { _ = helper() }\n}\n'}, {"H.swift": [private, private.replace("1", "2")]}))
+        print(reach({}, {"M.swift": ['mode = open\nfunc h() {}\n', 'mode = package\nfunc h() {}\n']}))
+        print(reach({}, {"D.swift": ['let x = a / b\nlet y = c/d\nfunc h() { 1 }\n', 'let x = a / b\nlet y = c/d\nfunc h() { 2 }\n']}))
+        # Regex literals after a keyword or at the start of a line are found, and a file with one is read from its text
+        # (a quote or `/*` in it is not a string or a comment)
+        print(json.dumps([m.has_regex(t) for t in ['let a = try /\\(x/', 'case /\\(x/: break', '{ s in /\\(x/ }',
+                                                   'let r = #/ a+ /#', 'foo()\n/x/.firstMatch(in: s)', 'let x = a / b',
+                                                   'let y = c/d', 'let z = (a)/b', 'let p = "a/b"', '// a/b']]))
+        print(reach({"T.swift": 'struct T {\n    let r = /"/\n    func testX() { _ = helper() }\n}\n'},
+                    {"H.swift": [helper, helper.replace("1", "2")]}))
+        print(reach({"T.swift": 'struct T {\n    let r = #/a/*b/#\n    func testX() { _ = helper() }\n}\n'},
+                    {"H.swift": [helper, helper.replace("1", "2")]}))
+        # An operator in a file with a regex literal: used without its name, so every test may use it
+        print(reach({"O.swift": 'let re = /x/\nfunc +(a: Box, b: Box) -> Int { helper() }\n',
+                     "T.swift": 'struct T {\n    func testY() { _ = Box() + Box() }\n}\n'},
+                    {"H.swift": [helper, helper.replace("1", "2")]}))
+        # A plain import counts with the imports of its whole test target (test_names_changed compares them)
+        print(json.dumps({k: sorted(v) for k, v in sorted(m.imported_modules({
+            "r:Tests/X/A.swift": 'import Foundation\n@testable import Y\n// import Z\n',
+            "r:Tests/W/B.swift": 'import struct Ops.Plus\n'}).items())}))
+        # Survivors handed on are collected before any row changes: the order of the rows does not matter
+        for order in ([0, 1, 2], [1, 0, 2]):
+            rows = [{"check": "A", "status": "passed", "decided_by": {"handed": {"B": ["k1"]}}},
+                    {"check": "B", "status": "passed", "decided_by": {"handed": {"C": ["k2"]}}},
+                    {"check": "C", "status": "passed", "decided_by": {}}]
+            rows = [rows[i] for i in order]
+            m.hand_survivors(rows, [{"label": l, "body": ""} for l in "ABC"], lambda line, key: False)
+            print(json.dumps(sorted((r["check"], r["status"]) for r in rows)))
+        """#
+        let result = try #require(runProcess("/usr/bin/python3", ["-c", code, Self.script]))
+        let lines = result.output.split(separator: "\n").map(String.init)
+        #expect(lines.first == "[\"helper\", \"hidden\", \"make\", \"usesHelperOfHelper\", \"usesTheHelper\"]", "\(result.output)")
+        #expect(lines.dropFirst().first == "[\"*\"]", "\(result.output)")
+        #expect(lines.dropFirst(2).first == "[\"usesMaker\"]", "\(result.output)")
+        #expect(Array(lines.dropFirst(3)) == ["[\"hidden\", \"make\", \"t1\"]", "[\"hidden\", \"make\", \"t3\"]", "[\"H\", \"make\"]",
+                                             "[\"helper\", \"testA\"]", "[\"usesSample\"]", "[\"*\"]", "[]",
+                                             "[\"a\", \"b\"]", "[\"n\"]", "[\"testX\"]",
+                                             "[\"*\"]", "[\"*\"]", "[\"*\"]", "[\"*\"]",
+                                             "[\"helper\", \"testX\"]", "[\"*\"]", "[\"*\"]",
+                                             "[\"helper\", \"testX\"]", "[\"*\"]", "[\"helper\", \"testX\"]", "[\"*\"]", "[\"h\"]",
+                                             "[true, true, true, true, true, false, false, false, false, false]",
+                                             "[\"helper\", \"testX\"]", "[\"helper\", \"testX\"]",
+                                             "[\"*\"]",
+                                             "{\"W\": [\"Ops\"], \"X\": [\"Foundation\", \"Y\"]}",
+                                             "[[\"A\", \"passed\"], [\"B\", \"failed\"], [\"C\", \"failed\"]]",
+                                             "[[\"A\", \"passed\"], [\"B\", \"failed\"], [\"C\", \"failed\"]]"],
+                "\(result.output)")
+    }
+
     /// A line of results.jsonl written by a run-checks.py before #433 records no survivor keys: they are read from
     /// the report that the same run kept next to it, and only when that report is provably this run's (#434).
     @Test func anOlderRecordReadsItsSurvivorsFromTheReportItKept() throws {
@@ -1156,7 +1337,8 @@ import Testing
             m.tree_state = lambda untracked=True: ("a" * 40, False)
             record = {"head": "a" * 40, "dirty": False}
             json.dump({"builtFromHead": True}, open(sys.argv[2] + "/selection.json", "w"))
-            json.dump({"results": [{"status": "Survived", "mutant": {"key": "Sources/A.swift::f()::op::1"}},
+            json.dump({"results": [{"status": "Survived", "mutant": {"key": "Sources/A.swift::f()::op::1",
+                                    "file": "Sources/A.swift", "start": {"line": 3, "column": 1}, "end": {"line": 4, "column": 2}}},
                                    {"status": "Killed", "mutant": {"key": "Sources/A.swift::f()::op::2"},
                                     "killedBy": ["ATests/keepsTheLine()"]},
                                    {"status": "Crash", "mutant": {"key": "Sources/A.swift::f()::op::3"}}],
@@ -1173,6 +1355,7 @@ import Testing
             lines = [json.loads(l) for l in open(m.RELEASE_RESULTS)]
             print(json.dumps([[l.get("since"), l.get("survived")] for l in lines[:2]]), [l.get("fallback") for l in lines])
             print("killed", json.dumps([l.get("killed") for l in lines]))
+            print("lines", json.dumps([l.get("survivedLines") for l in lines]))
             """
             let runChecks = repositoryRoot.appendingPathComponent("scripts/run-checks.py").path
             let result = try #require(runProcess("/usr/bin/python3", ["-c", code, runChecks, directory.path]))
@@ -1186,6 +1369,9 @@ import Testing
             // (a crash of the tests counts: a test reached the mutant, though the report names none)
             let killed = "{\"Sources/A.swift::f()::op::2\": [\"ATests/keepsTheLine()\"], \"Sources/A.swift::f()::op::3\": []}"
             #expect(result.output.contains("killed [\(killed), \(killed), null, null]"), "\(result.output)")
+            // Where each survivor is, for a run at the candidate since a merged pull request's merge base (#435)
+            #expect(result.output.contains("lines [{\"Sources/A.swift::f()::op::1\": [\"Sources/A.swift\", 3, 4]}, null, null, null]"),
+                    "\(result.output)")
         }
     }
 
@@ -1532,11 +1718,12 @@ import Testing
             #expect(result.status == 3)
             #expect(result.output.contains("no answer for"))
         }
-        // Every command it can run reads: `gh api` without a method (GET), `gh repo view`, git show, ls-tree,
-        // rev-parse, diff --name-only, log and merge-base, and checks-for-change.py --release-names
+        // Every command it can run reads: `gh api` without a method (GET; also for an artifact's zip), `gh repo view`,
+        // git show, ls-tree, rev-parse, diff --name-only, log, blame and merge-base, and checks-for-change.py
+        // --release-names
         let source = try String(contentsOfFile: Self.script, encoding: .utf8)
         let allowed = ["[self.gh, \"repo\", \"view\"", "[self.gh, \"api\", \"-H\", \"Accept: application/vnd.github+json\", path]",
-                       "[\"git\", \"-C\", REPO, *args]", "[\"git\", \"-C\", REPO, \"merge-base\", \"--is-ancestor\"",
+                       "[self.gh, \"api\", path]", "[\"git\", \"-C\", REPO, *args]", "[\"git\", \"-C\", REPO, \"merge-base\", \"--is-ancestor\"",
                        "[sys.executable, \"-I\", path, \"--release-names\"]"]
         let calls = source.components(separatedBy: "\n").filter { $0.contains("subprocess.run(") }
         #expect(calls.count == allowed.count)
@@ -1545,6 +1732,6 @@ import Testing
         }
         let gitCalls = source.components(separatedBy: "git(\"").dropFirst().map { $0.prefix { $0 != "\"" } }
         #expect(!gitCalls.isEmpty)
-        #expect(Set(gitCalls).isSubset(of: ["show", "ls-tree", "rev-parse", "diff", "log"]), "\(Set(gitCalls))")
+        #expect(Set(gitCalls).isSubset(of: ["show", "ls-tree", "rev-parse", "diff", "log", "blame"]), "\(Set(gitCalls))")
     }
 }
