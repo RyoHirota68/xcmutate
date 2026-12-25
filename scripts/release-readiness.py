@@ -1983,8 +1983,11 @@ def tests_reaching(changed, files):
                     # Its declarations read from the text as it is (what blank_swift made of it may hide some)
                     for match in DECLARATION.finditer(files[path]):
                         kind, name = match.group(1) or match.group(2), (match.group(3) or "").strip("`")
+                        if kind == "func" and not name:
+                            # An operator, used without its name; whether it is in a type is not known here
+                            return {"*"}
                         if not name:
-                            continue
+                            continue   # an initializer or a subscript: its type's name is among the declarations
                         if kind == "func":
                             found.add(name)
                         wide.add(name)
