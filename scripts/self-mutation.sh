@@ -92,8 +92,10 @@ fi
 
 # The tests that run the built executable fail in the baseline when Sources/xcmutate is mutated: the executable
 # inherits the variable that sends a test process's standard error to the record file, so its messages are not seen.
+# PrepareReleaseTests runs only scripts/prepare-release.py, so it cannot detect a mutant, and its replay needs the
+# history of main, which the work copy does not have.
 SLOW=(ExecutionOracleTests CompilableShapesTests EmbeddingTokenTests CommandLineTests FixtureExpectationTests
-      "SwiftPMRunnerTests/unsupportedOptionsAreRefused()")
+      "SwiftPMRunnerTests/unsupportedOptionsAreRefused()" PrepareReleaseTests)
 SKIP=()
 for suite in "${SLOW[@]}"; do SKIP+=(--skip-testing "MutatorCoreTests/$suite"); done
 

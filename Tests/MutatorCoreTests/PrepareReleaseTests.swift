@@ -386,9 +386,21 @@ import Testing
 
     /// The release pull requests of 0.21.0 and 0.22.0, replayed (scripts/verify-prepare-release.py). It needs the
     /// history of main, which a shallow clone does not have; the job `changelog` of CI runs it with the history.
+    /// Whether this package's directory is the top of a git clone that has the history of the replays: a shallow
+    /// clone does not, and neither does a copy without .git inside another clone (the work copy of self-mutation),
+    /// where git would answer for the enclosing clone.
+    static var hasTheHistoryOfTheReplays: Bool {
+        guard let top = runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "rev-parse", "--show-toplevel"]), top.status == 0,
+              URL(fileURLWithPath: top.output.trimmingCharacters(in: .whitespacesAndNewlines)).resolvingSymlinksInPath().path
+                == repositoryRoot.resolvingSymlinksInPath().path else { return false }
+        return runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "cat-file", "-e", "46b207922f52d9e627b08946f54e7a59593e3f0e^"])?.status == 0
+    }
+
+    /// Returns without a check where the history is missing, as before, and does not skip: scripts/portable-unit-tests.sh
+    /// fails on a skipped test, and the Linux job's clone is shallow. The job `changelog` of ci.yml runs the replay in a
+    /// clone with the history on every pull request.
     @Test func theReleasesOf0210And0220Replay() throws {
-        let history = runProcess("/usr/bin/git", ["-C", repositoryRoot.path, "cat-file", "-e", "46b207922f52d9e627b08946f54e7a59593e3f0e^"])
-        guard history?.status == 0 else { return }   // a shallow clone
+        guard Self.hasTheHistoryOfTheReplays else { return }
         let result = try #require(runProcess("/usr/bin/python3", [repositoryRoot.appendingPathComponent("scripts/verify-prepare-release.py").path]))
         #expect(result.status == 0, "\(result.output)")
     }
