@@ -20,6 +20,12 @@ if [[ -z "${INPUT_DESTINATION:-}" && ( "${DESTINATION_MODE:-}" == "profile" || "
   exit 0
 fi
 DESTINATION="${INPUT_DESTINATION:-platform=macOS}"
+# The forms without "=" that the tool takes too: macOS, and a simulator's UDID alone
+if [[ "$DESTINATION" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]; then
+  DESTINATION="id=$DESTINATION"
+elif [[ "$(echo "$DESTINATION" | tr '[:upper:]' '[:lower:]')" == macos ]]; then
+  DESTINATION="platform=macOS"
+fi
 field() { echo "$DESTINATION" | tr ',' '\n' | sed -n "s/^ *$1=//p" | head -1; }
 UDID="$(field id)"
 NAME="$(field name)"

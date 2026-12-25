@@ -128,6 +128,20 @@ public enum SimulatorCheck {
     /// The platform that a destination builds for, or nil when it cannot be told: `platform=macOS`,
     /// `platform=iOS Simulator,…`, `generic/platform=iOS`, or `id=<UDID>` of a simulator (its runtime says which).
     /// The id of a Mac or of a physical device is not looked up.
+    /// A destination written without `=`, which some agents' permission checks hold for approval: `macOS` for
+    /// `platform=macOS`, and a simulator's UDID for `id=<UDID>`. A destination with `=` is returned as it is; nil for
+    /// any other value without `=`, which `xcodebuild -destination` does not take either.
+    public static func expandingShorthand(_ destination: String) -> String? {
+        if destination.contains("=") { return destination }
+        if destination.caseInsensitiveCompare("macOS") == .orderedSame { return "platform=macOS" }
+        return UUID(uuidString: destination) != nil ? "id=\(destination)" : nil
+    }
+
+    /// Why a destination without `=` that `expandingShorthand` does not know is refused.
+    public static func unknownShorthand(_ destination: String) -> String {
+        "--destination \(destination): a destination is 'key=value' pairs, as for xcodebuild -destination ('platform=macOS', 'id=<UDID>'); without `=`, only macOS and a simulator's UDID are understood (xcrun simctl list devices shows the UDIDs)."
+    }
+
     public static func platform(forDestination destination: String, simctlJSON: () -> Data?) -> TargetPlatform? {
         var fields = fields(ofDestination: destination)
         if let generic = fields["generic/platform"] { fields["platform"] = generic }
