@@ -327,7 +327,9 @@ every mutant it runs with: the tests of the scripts (the test target `ScriptTest
 left out with either runner, and in a trial at a commit from before they were, one of them made the only two Killed on
 Linux that a run on macOS did not confirm.
 `scripts/self-mutation-linux.py classify` lists every other verdict there (Survived, NotReached, Crash, Timeout,
-CompileError, no verdict) as not examined, with the reason, and writes those keys for `--only` of a run on macOS.
+CompileError and the rest) as not examined, with the reason, and writes those keys for `--only` of a run on macOS. A
+part with a mutant that could not be run ends with exit 7 and fails, and the merge waits for every part: run the failed
+jobs again (`gh run rerun <run> --failed`).
 Without `--destination` the tool evaluates `#if` for macOS on Linux too, so the run makes the mutants of a run on macOS
 key for key (code under `#if os(macOS)` gets mutants that no test on Linux reaches, NotReached there) and those keys are
 the whole rest of the selection; `classify` refuses a run whose mutants were made for another platform. None of these

@@ -28,7 +28,7 @@ not such a run.
 
 `compare` checks a run on Linux against a whole run of the same selection on macOS: the arguments of self-mutation.sh
 without --shard, --runner and --since are the same, and so are the commit of --since and the commits of the runs, or
-at least the files that decide the verdicts (INPUTS below; `git diff` in this checkout must know both commits). For
+the files of both (the same tree; `git diff` in this checkout must know both commits). For
 every key in both reports it counts the pair of verdicts, and it lists each key that Linux decides and whose verdict on
 macOS differs, the keys only one platform made, and the times: the wall time of each run and the machine time (the
 tool's own time on macOS; with --linux-times, the runner time of the jobs on Linux). Exit 0: every key that Linux
@@ -60,12 +60,8 @@ REASONS = {
     "Timeout": "the time a test takes depends on the platform and the runner",
     "CompileError": "the mutant did not compile with the Linux toolchain",
 }
+# Accepted, Ignored and the rest. A mutant that could not be run fails its part (exit 7), which is run again
 OTHER_REASON = "no verdict that a run on Linux decides"
-# The files whose contents decide the mutants and the tests that run them
-# What decides the verdicts of a run besides the platform: the code, the tests and the data they read, the mutants
-# accepted, and the options that self-mutation.sh gives the tool
-INPUTS = ["Sources", "Tests", "Fixtures", "Package.swift", "Package.resolved", "xcmutate.accepted.json",
-          "scripts/self-mutation.sh"]
 
 
 class Refused(Exception):
@@ -136,9 +132,16 @@ def whole_run(directory, runner):
     # A file that the tool could not mutate has no keys, so the keys left to macOS would not be the rest of the selection
     if report.get("skippedFiles"):
         raise Refused(f"the run in {directory} did not mutate {', '.join(sorted(report['skippedFiles']))}: run them on macOS")
-    made_at = (report.get("commit") or {}).get("sha") if isinstance(report.get("commit"), dict) else None
+    commit = report.get("commit") if isinstance(report.get("commit"), dict) else {}
+    made_at = commit.get("sha")
     if made_at != record.get("head"):
         raise Refused(f"{directory}/report.json was made at {made_at}, not at {record.get('head')}")
+    # The commit stands for the sources only on a clean tree, with the tool built from it (a record older than the
+    # field builtFromHead does not say)
+    if commit.get("dirty") or commit.get("configChanged"):
+        raise Refused(f"the run in {directory} was made on a tree with uncommitted changes (sources or config)")
+    if record.get("builtFromHead") is False:
+        raise Refused(f"the run in {directory} used a tool not built from its commit (XCMUTATE_BIN)")
     return record, report
 
 
@@ -223,12 +226,13 @@ def git(*arguments):
 
 
 def same_inputs(first, second):
-    """Whether two commits hold the same files that decide the mutants and the tests."""
+    """Whether two commits hold the same files. The tests read more than the code and the tests (fixtures, the
+    documents, action.yml, the accepted mutants, the options of self-mutation.sh), so the whole tree is compared."""
     if first == second:
         return True
     if not first or not second:
         return False
-    done = git("diff", "--quiet", first, second, "--", *INPUTS)
+    done = git("diff", "--quiet", first, second)
     if done.returncode > 1:
         raise Refused(f"git diff cannot compare {first} and {second} here: {done.stderr.strip()}")
     return done.returncode == 0
@@ -250,8 +254,7 @@ def compare(mac_directory, linux_directory, linux_times=None):
         raise Refused(f"the runs are of different selections: {' '.join(selection_of(mac_record['arguments']))!r} and"
                       f" {' '.join(linux['selection'])!r}")
     if not same_inputs(mac_record.get("head"), linux["head"]):
-        raise Refused(f"the runs were made at {mac_record.get('head')} and {linux['head']}, whose"
-                      f" {', '.join(INPUTS)} differ")
+        raise Refused(f"the runs were made at {mac_record.get('head')} and {linux['head']}, whose files differ")
     if mac_record.get("sinceCommit") != linux["sinceCommit"]:
         raise Refused(f"the runs compared with different commits (--since): {mac_record.get('sinceCommit')} and"
                       f" {linux['sinceCommit']}")
