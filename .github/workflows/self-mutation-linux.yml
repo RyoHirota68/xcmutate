@@ -63,6 +63,7 @@ env:
 
 jobs:
   plan:
+    name: ${{ inputs.name }} plan
     runs-on: ubuntu-latest
     container: swift:${{ inputs.swift }}
     timeout-minutes: 30
@@ -121,7 +122,7 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.plan.outputs.parts) }}
-    name: part ${{ matrix.part }}
+    name: ${{ inputs.name }} part ${{ matrix.part }}
     runs-on: ubuntu-latest
     container: swift:${{ inputs.swift }}
     timeout-minutes: 300
@@ -174,6 +175,7 @@ jobs:
   merge:
     needs: [plan, part]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    name: ${{ inputs.name }} merge
     runs-on: ubuntu-latest
     container: swift:${{ inputs.swift }}
     timeout-minutes: 30
@@ -227,13 +229,15 @@ jobs:
             --keys "$QUEUE/left-to-macos.txt" | tee "$QUEUE/summary.txt"
           { echo '```'; cat "$QUEUE/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      # Only the jobs of this call (named with the input name): a caller's run holds its own jobs too
       - name: The times of this run
         if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          NAME: ${{ inputs.name }}
         run: |
           scripts/self-mutation-linux.py times --repository "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" \
-            --attempt "$GITHUB_RUN_ATTEMPT" --json "$QUEUE/times.json" | tee -a "$GITHUB_STEP_SUMMARY" || true
+            --attempt "$GITHUB_RUN_ATTEMPT" --jobs "$NAME" --json "$QUEUE/times.json" | tee -a "$GITHUB_STEP_SUMMARY" || true
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

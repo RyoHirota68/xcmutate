@@ -331,7 +331,10 @@ def parse_time(text):
     return datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
 
 
-def times(repository, run, attempt):
+def times(repository, run, attempt, prefix=None):
+    """The wall and runner time of an attempt. With `prefix`, only the jobs named `<prefix> …` (after the `<calling
+    job> / ` that a workflow called by another gets), from the first of them to start: a caller's run holds its own
+    jobs, and a run that calls the workflow twice holds those of both calls."""
     now = datetime.datetime.now(datetime.timezone.utc)
     started = parse_time(api(f"/repos/{repository}/actions/runs/{run}/attempts/{attempt}")["run_started_at"])
     jobs, page = [], 1
@@ -341,15 +344,19 @@ def times(repository, run, attempt):
         if len(jobs) >= listed.get("total_count", 0) or not listed.get("jobs"):
             break
         page += 1
-    out = []
+    out, first = [], None
     for job in jobs:
         if not job.get("started_at"):
             continue
+        if prefix is not None and not (job.get("name") or "").split(" / ")[-1].startswith(prefix + " "):
+            continue
+        first = min(first or parse_time(job["started_at"]), parse_time(job["started_at"]))
         end = parse_time(job["completed_at"]) if job.get("completed_at") else now
         out.append(dict(name=job.get("name"), conclusion=job.get("conclusion"),
                         seconds=max(0.0, (end - parse_time(job["started_at"])).total_seconds())))
     return dict(version=VERSION, repository=repository, run=run, attempt=attempt,
-                wallSeconds=(now - started).total_seconds(), runnerSeconds=sum(job["seconds"] for job in out), jobs=out)
+                jobsNamed=prefix, wallSeconds=(now - (first or now if prefix is not None else started)).total_seconds(),
+                runnerSeconds=sum(job["seconds"] for job in out), jobs=out)
 
 
 def main():
@@ -368,11 +375,12 @@ def main():
     timed.add_argument("--repository", required=True)
     timed.add_argument("--run", required=True, type=int)
     timed.add_argument("--attempt", type=int, default=1)
+    timed.add_argument("--jobs", help="only the jobs whose names start with this and a space (the workflow's input name)")
     timed.add_argument("--json", required=True)
     options = parser.parse_args()
     try:
         if options.command == "times":
-            result = times(options.repository, options.run, options.attempt)
+            result = times(options.repository, options.run, options.attempt, options.jobs)
             write_json(options.json, result)
             print(f"wall {minutes(result['wallSeconds'])}, runner {minutes(result['runnerSeconds'])}"
                   f" in {len(result['jobs'])} jobs")

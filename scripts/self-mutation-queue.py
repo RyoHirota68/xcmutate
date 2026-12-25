@@ -782,7 +782,10 @@ def command_part(options):
     environment.pop("SELF_MUTATION_BUILT_FROM", None)
     if plan.get("builtFrom"):
         environment["SELF_MUTATION_BUILT_FROM"] = plan["builtFrom"]
-    return subprocess.run(command, cwd=REPO, env=environment).returncode
+    # As a worker runs its part: in a session of its own, with the first signal passed on once, so that the script
+    # waits for the tool and records its exit status (a second one would end the tool without its report)
+    on_signals()
+    return wait(subprocess.Popen(command, cwd=REPO, env=environment, start_new_session=True), group=True)
 
 
 def command_merge(options):
