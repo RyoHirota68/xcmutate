@@ -5644,7 +5644,40 @@
   },
   "per-pull": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -5692,7 +5725,10 @@
     },
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
@@ -5731,13 +5767,52 @@
   },
   "per-pull-fast-forward": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 4ead000000000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+      "merge": false,
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "4ead000000000000000000000000000000000000",
+      "merge": false,
+      "parent": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "4ead000000000000000000000000000000000000"
+     }
+    ],
+    "first parents 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "4ead000000000000000000000000000000000000"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
       "merge": false,
       "parent": "ba5e000000000000000000000000000000000000"
      },
+     {
+      "commit": "4ead000000000000000000000000000000000000",
+      "merge": false,
+      "parent": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "4ead000000000000000000000000000000000000"
+     }
+    ],
+    "first parents c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "4ead000000000000000000000000000000000000",
       "merge": false,
@@ -5785,7 +5860,10 @@
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
     "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
     "sources changed ba5e000000000000000000000000000000000000 c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1": true,
-    "sources changed c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1 4ead000000000000000000000000000000000000": true
+    "sources changed c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1 4ead000000000000000000000000000000000000": true,
+    "test names changed 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1": [],
+    "test names changed c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1 4ead000000000000000000000000000000000000": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
@@ -5846,9 +5924,168 @@
     }
    }
   },
+  "per-pull-fixture-changed": {
+   "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "git v0.22.0 5ca1ab1e00000000000000000000000000000000": {
+     "baseCommit": "ba5e000000000000000000000000000000000000",
+     "baseIsAncestor": true,
+     "baseVersion": "0.22.0",
+     "candidateDate": "2026-12-30T10:00:00+00:00",
+     "candidateFound": true,
+     "changelogEntries": [
+      "README.md"
+     ],
+     "changelogHeadings": [
+      "## [0.23.0] - 2026-12-30",
+      "## [0.22.0] - 2026-12-24"
+     ],
+     "onOriginMain": true,
+     "originMain": "5ca1ab1e00000000000000000000000000000000",
+     "regressionFixtures": [
+      "Alpha",
+      "Beta"
+     ],
+     "releaseNames": [
+      "fixture",
+      "fixture-one-process",
+      "generated-programs",
+      "public-corpus",
+      "muter",
+      "muter-shared",
+      "compare-reports"
+     ],
+     "tagCommit": null,
+     "version": "0.23.0"
+    },
+    "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [
+     "*"
+    ],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
+   },
+   "responses": {
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-24": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/commits/5ca1ab1e00000000000000000000000000000000/pulls": [],
+    "repos/RyoHirota68/xcmutate/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/pulls": [
+     {
+      "author_association": "OWNER",
+      "body": "Fixes a bug.\n\n- `Sources/A.swift::f()::op::1` is equivalent. Reason: the branch returns the same value either way\n",
+      "created_at": "2026-12-20T08:00:00Z",
+      "head": "4ead000000000000000000000000000000000000",
+      "html_url": "https://github.com/RyoHirota68/xcmutate/pull/501",
+      "merge_commit_sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merged_at": "2026-12-26T10:00:00Z",
+      "number": 501
+     }
+    ],
+    "repos/RyoHirota68/xcmutate/commits/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2/pulls": [],
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...4ead000000000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...5ca1ab1e00000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/ba5e000000000000000000000000000000000000...4ead000000000000000000000000000000000000": {
+     "merge_base_commit": {
+      "sha": "3e46e00000000000000000000000000000000000"
+     }
+    }
+   }
+  },
   "per-pull-github": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -5897,7 +6134,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -5984,7 +6224,40 @@
   },
   "per-pull-github-branch-log-gone": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -6033,7 +6306,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/runs/600/jobs?filter=all&per_page=100": {
@@ -6119,7 +6395,40 @@
   },
   "per-pull-github-default-base": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -6168,7 +6477,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: origin/main\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -6255,7 +6567,46 @@
   },
   "per-pull-github-default-base-after-merge": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merge": false,
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -6308,7 +6659,10 @@
     "rev-parse origin/main": "5ca1ab1e00000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: origin/main\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -6395,7 +6749,46 @@
   },
   "per-pull-github-default-base-after-true-merge": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merge": true,
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -6448,7 +6841,10 @@
     "rev-parse origin/main": "5ca1ab1e00000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: origin/main\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -6535,7 +6931,40 @@
   },
   "per-pull-github-fallback": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -6584,7 +7013,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: no mutant in what changed since 3e46e00000000000000000000000000000000000; ran on Sources/MutatorCore/DiffFilter.swift instead, which only shows that the tool runs on its source: 3 mutants: 3 Killed\n",
@@ -6671,7 +7103,40 @@
   },
   "per-pull-github-jobs-gone": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -6720,7 +7185,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -6790,7 +7258,40 @@
   },
   "per-pull-github-log-gone": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -6839,7 +7340,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/runs/600/jobs?filter=latest&per_page=100": {
@@ -6925,7 +7429,40 @@
   },
   "per-pull-github-old-runner": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -6974,7 +7511,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -7061,7 +7601,40 @@
   },
   "per-pull-github-other-base": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -7111,7 +7684,10 @@
     "rev-parse v0.22.0": "ba5e000000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: v0.22.0\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -7198,7 +7774,40 @@
   },
   "per-pull-github-other-branch": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -7247,7 +7856,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -7334,7 +7946,40 @@
   },
   "per-pull-github-rerun-branch": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -7383,7 +8028,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/605/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: origin/main\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:15:00.0000000Z run-checks: self-mutation: FAILED (exit 1), 13 min: self-mutation: the baseline failed\n",
@@ -7484,7 +8132,40 @@
   },
   "per-pull-github-rerun-cut": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -7533,7 +8214,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/605/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: origin/main\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:15:00.0000000Z run-checks: self-mutation: FAILED (exit 1), 13 min: self-mutation: the 1 Survived\n",
@@ -7634,7 +8318,40 @@
   },
   "per-pull-github-rerun-going": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -7683,7 +8400,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: origin/main\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -7775,7 +8495,40 @@
   },
   "per-pull-github-runner-unknown": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -7824,7 +8577,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -7908,7 +8664,40 @@
   },
   "per-pull-github-running-branch": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -7957,7 +8746,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -8062,7 +8854,40 @@
   },
   "per-pull-github-waiting": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -8111,7 +8936,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -8184,7 +9012,40 @@
   },
   "per-pull-github-waiting-after-plan": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -8233,7 +9094,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -8318,7 +9182,46 @@
   },
   "per-pull-github-waiting-after-true-merge": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merge": true,
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -8370,7 +9273,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -8448,7 +9354,40 @@
   },
   "per-pull-github-waiting-at-candidate": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -8497,7 +9436,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -8570,7 +9512,40 @@
   },
   "per-pull-github-waiting-branch": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -8619,7 +9594,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -8697,7 +9675,40 @@
   },
   "per-pull-github-waiting-origin-main": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -8746,7 +9757,10 @@
     "rev-parse 3e46e00000000000000000000000000000000000": "3e46e00000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -8819,7 +9833,40 @@
   },
   "per-pull-github-waiting-other-base": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -8869,7 +9916,10 @@
     "rev-parse 999900000000000000000000000000000000000": "999900000000000000000000000000000000000",
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/jobs/611/logs": "2026-12-26T09:02:00.0000000Z Xcode 26.6\n2026-12-26T09:02:00.0000000Z checking 4ead000000000000000000000000000000000000 Fix\n2026-12-26T09:02:00.0000000Z   CHECKS: self-mutation\n2026-12-26T09:02:00.0000000Z   BASE: 3e46e00000000000000000000000000000000000\n2026-12-26T09:02:00.0000000Z run-checks: self-mutation (log: .build/checks/self-mutation.log)\n2026-12-26T09:45:00.0000000Z run-checks: self-mutation: passed, 40 min: self-mutation: 31 mutants: 31 Killed\n",
@@ -8942,7 +9992,40 @@
   },
   "per-pull-listing-cut": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -8990,7 +10073,10 @@
     },
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
@@ -9029,7 +10115,46 @@
   },
   "per-pull-merge-by-hand": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merge": true,
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -9080,7 +10205,10 @@
     },
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
@@ -9108,7 +10236,46 @@
   },
   "per-pull-merge-by-hand-no-code": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merge": true,
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -9159,7 +10326,10 @@
     },
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
@@ -9187,7 +10357,40 @@
   },
   "per-pull-no-merge-base": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -9235,7 +10438,10 @@
     },
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
@@ -9269,7 +10475,40 @@
   },
   "per-pull-outside-author": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -9317,7 +10556,10 @@
     },
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
@@ -9356,7 +10598,40 @@
   },
   "per-pull-pulls-gone": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -9404,7 +10679,10 @@
     },
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
@@ -9431,7 +10709,69 @@
   },
   "per-pull-rebase-merged": {
    "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+      "merge": false,
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merge": false,
+      "parent": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merge": false,
+      "parent": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merge": false,
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "merge": false,
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
     "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
      {
       "commit": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
@@ -9489,7 +10829,11 @@
     "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
     "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
     "sources changed ba5e000000000000000000000000000000000000 a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0": true,
-    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": [],
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0": []
    },
    "responses": {
     "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
@@ -9535,6 +10879,650 @@
      "merge_base_commit": {
       "sha": "3e46e00000000000000000000000000000000000"
      }
+    },
+    "repos/RyoHirota68/xcmutate/compare/ba5e000000000000000000000000000000000000...4ead000000000000000000000000000000000000": {
+     "merge_base_commit": {
+      "sha": "3e46e00000000000000000000000000000000000"
+     }
+    }
+   }
+  },
+  "per-pull-tests-changed": {
+   "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "git v0.22.0 5ca1ab1e00000000000000000000000000000000": {
+     "baseCommit": "ba5e000000000000000000000000000000000000",
+     "baseIsAncestor": true,
+     "baseVersion": "0.22.0",
+     "candidateDate": "2026-12-30T10:00:00+00:00",
+     "candidateFound": true,
+     "changelogEntries": [
+      "README.md"
+     ],
+     "changelogHeadings": [
+      "## [0.23.0] - 2026-12-30",
+      "## [0.22.0] - 2026-12-24"
+     ],
+     "onOriginMain": true,
+     "originMain": "5ca1ab1e00000000000000000000000000000000",
+     "regressionFixtures": [
+      "Alpha",
+      "Beta"
+     ],
+     "releaseNames": [
+      "fixture",
+      "fixture-one-process",
+      "generated-programs",
+      "public-corpus",
+      "muter",
+      "muter-shared",
+      "compare-reports"
+     ],
+     "tagCommit": null,
+     "version": "0.23.0"
+    },
+    "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [
+     "helper",
+     "keepsTheLine"
+    ],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
+   },
+   "responses": {
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-24": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/commits/5ca1ab1e00000000000000000000000000000000/pulls": [],
+    "repos/RyoHirota68/xcmutate/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/pulls": [
+     {
+      "author_association": "OWNER",
+      "body": "Fixes a bug.\n\n- `Sources/A.swift::f()::op::1` is equivalent. Reason: the branch returns the same value either way\n",
+      "created_at": "2026-12-20T08:00:00Z",
+      "head": "4ead000000000000000000000000000000000000",
+      "html_url": "https://github.com/RyoHirota68/xcmutate/pull/501",
+      "merge_commit_sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merged_at": "2026-12-26T10:00:00Z",
+      "number": 501
+     }
+    ],
+    "repos/RyoHirota68/xcmutate/commits/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2/pulls": [],
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...4ead000000000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...5ca1ab1e00000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/ba5e000000000000000000000000000000000000...4ead000000000000000000000000000000000000": {
+     "merge_base_commit": {
+      "sha": "3e46e00000000000000000000000000000000000"
+     }
+    }
+   }
+  },
+  "per-pull-tests-changed-in-head": {
+   "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": true,
+    "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "git v0.22.0 5ca1ab1e00000000000000000000000000000000": {
+     "baseCommit": "ba5e000000000000000000000000000000000000",
+     "baseIsAncestor": true,
+     "baseVersion": "0.22.0",
+     "candidateDate": "2026-12-30T10:00:00+00:00",
+     "candidateFound": true,
+     "changelogEntries": [
+      "README.md"
+     ],
+     "changelogHeadings": [
+      "## [0.23.0] - 2026-12-30",
+      "## [0.22.0] - 2026-12-24"
+     ],
+     "onOriginMain": true,
+     "originMain": "5ca1ab1e00000000000000000000000000000000",
+     "regressionFixtures": [
+      "Alpha",
+      "Beta"
+     ],
+     "releaseNames": [
+      "fixture",
+      "fixture-one-process",
+      "generated-programs",
+      "public-corpus",
+      "muter",
+      "muter-shared",
+      "compare-reports"
+     ],
+     "tagCommit": null,
+     "version": "0.23.0"
+    },
+    "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [
+     "helper",
+     "keepsTheLine"
+    ],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
+   },
+   "responses": {
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-24": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/commits/5ca1ab1e00000000000000000000000000000000/pulls": [],
+    "repos/RyoHirota68/xcmutate/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/pulls": [
+     {
+      "author_association": "OWNER",
+      "body": "Fixes a bug.\n\n- `Sources/A.swift::f()::op::1` is equivalent. Reason: the branch returns the same value either way\n",
+      "created_at": "2026-12-20T08:00:00Z",
+      "head": "4ead000000000000000000000000000000000000",
+      "html_url": "https://github.com/RyoHirota68/xcmutate/pull/501",
+      "merge_commit_sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merged_at": "2026-12-26T10:00:00Z",
+      "number": 501
+     }
+    ],
+    "repos/RyoHirota68/xcmutate/commits/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2/pulls": [],
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...4ead000000000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...5ca1ab1e00000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/ba5e000000000000000000000000000000000000...4ead000000000000000000000000000000000000": {
+     "merge_base_commit": {
+      "sha": "3e46e00000000000000000000000000000000000"
+     }
+    }
+   }
+  },
+  "per-pull-tests-changed-own": {
+   "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "git v0.22.0 5ca1ab1e00000000000000000000000000000000": {
+     "baseCommit": "ba5e000000000000000000000000000000000000",
+     "baseIsAncestor": true,
+     "baseVersion": "0.22.0",
+     "candidateDate": "2026-12-30T10:00:00+00:00",
+     "candidateFound": true,
+     "changelogEntries": [
+      "README.md"
+     ],
+     "changelogHeadings": [
+      "## [0.23.0] - 2026-12-30",
+      "## [0.22.0] - 2026-12-24"
+     ],
+     "onOriginMain": true,
+     "originMain": "5ca1ab1e00000000000000000000000000000000",
+     "regressionFixtures": [
+      "Alpha",
+      "Beta"
+     ],
+     "releaseNames": [
+      "fixture",
+      "fixture-one-process",
+      "generated-programs",
+      "public-corpus",
+      "muter",
+      "muter-shared",
+      "compare-reports"
+     ],
+     "tagCommit": null,
+     "version": "0.23.0"
+    },
+    "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [
+     "helper",
+     "keepsTheLine"
+    ],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
+   },
+   "responses": {
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-24": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/commits/5ca1ab1e00000000000000000000000000000000/pulls": [],
+    "repos/RyoHirota68/xcmutate/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/pulls": [
+     {
+      "author_association": "OWNER",
+      "body": "Fixes a bug.\n\n- `Sources/A.swift::f()::op::1` is equivalent. Reason: the branch returns the same value either way\n",
+      "created_at": "2026-12-20T08:00:00Z",
+      "head": "4ead000000000000000000000000000000000000",
+      "html_url": "https://github.com/RyoHirota68/xcmutate/pull/501",
+      "merge_commit_sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merged_at": "2026-12-26T10:00:00Z",
+      "number": 501
+     }
+    ],
+    "repos/RyoHirota68/xcmutate/commits/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2/pulls": [
+     {
+      "author_association": "OWNER",
+      "body": "Fixes a bug.\n\n- `Sources/A.swift::f()::op::1` is equivalent. Reason: the branch returns the same value either way\n",
+      "created_at": "2026-12-20T08:00:00Z",
+      "head": "4ead000000000000000000000000000000000000",
+      "html_url": "https://github.com/RyoHirota68/xcmutate/pull/501",
+      "merge_commit_sha": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "merged_at": "2026-12-26T10:00:00Z",
+      "number": 501
+     }
+    ],
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...4ead000000000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...5ca1ab1e00000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/ba5e000000000000000000000000000000000000...4ead000000000000000000000000000000000000": {
+     "merge_base_commit": {
+      "sha": "3e46e00000000000000000000000000000000000"
+     }
+    }
+   }
+  },
+  "per-pull-tests-changed-paren": {
+   "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "git v0.22.0 5ca1ab1e00000000000000000000000000000000": {
+     "baseCommit": "ba5e000000000000000000000000000000000000",
+     "baseIsAncestor": true,
+     "baseVersion": "0.22.0",
+     "candidateDate": "2026-12-30T10:00:00+00:00",
+     "candidateFound": true,
+     "changelogEntries": [
+      "README.md"
+     ],
+     "changelogHeadings": [
+      "## [0.23.0] - 2026-12-30",
+      "## [0.22.0] - 2026-12-24"
+     ],
+     "onOriginMain": true,
+     "originMain": "5ca1ab1e00000000000000000000000000000000",
+     "regressionFixtures": [
+      "Alpha",
+      "Beta"
+     ],
+     "releaseNames": [
+      "fixture",
+      "fixture-one-process",
+      "generated-programs",
+      "public-corpus",
+      "muter",
+      "muter-shared",
+      "compare-reports"
+     ],
+     "tagCommit": null,
+     "version": "0.23.0"
+    },
+    "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [
+     "parses f(x) / y"
+    ],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
+   },
+   "responses": {
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-24": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/commits/5ca1ab1e00000000000000000000000000000000/pulls": [],
+    "repos/RyoHirota68/xcmutate/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/pulls": [
+     {
+      "author_association": "OWNER",
+      "body": "Fixes a bug.\n\n- `Sources/A.swift::f()::op::1` is equivalent. Reason: the branch returns the same value either way\n",
+      "created_at": "2026-12-20T08:00:00Z",
+      "head": "4ead000000000000000000000000000000000000",
+      "html_url": "https://github.com/RyoHirota68/xcmutate/pull/501",
+      "merge_commit_sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merged_at": "2026-12-26T10:00:00Z",
+      "number": 501
+     }
+    ],
+    "repos/RyoHirota68/xcmutate/commits/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2/pulls": [],
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...4ead000000000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...5ca1ab1e00000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/ba5e000000000000000000000000000000000000...4ead000000000000000000000000000000000000": {
+     "merge_base_commit": {
+      "sha": "3e46e00000000000000000000000000000000000"
+     }
+    }
+   }
+  },
+  "per-pull-tests-changed-raw": {
+   "facts": {
+    "contains 4ead000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": false,
+    "contains 4ead000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": false,
+    "contains 4ead000000000000000000000000000000000000 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "date ba5e000000000000000000000000000000000000": "2026-12-24T10:00:00+00:00",
+    "first parents 3e46e00000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "first parents ba5e000000000000000000000000000000000000 5ca1ab1e00000000000000000000000000000000": [
+     {
+      "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "parent": "ba5e000000000000000000000000000000000000"
+     },
+     {
+      "commit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "parent": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+     },
+     {
+      "commit": "5ca1ab1e00000000000000000000000000000000",
+      "parent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+     }
+    ],
+    "git v0.22.0 5ca1ab1e00000000000000000000000000000000": {
+     "baseCommit": "ba5e000000000000000000000000000000000000",
+     "baseIsAncestor": true,
+     "baseVersion": "0.22.0",
+     "candidateDate": "2026-12-30T10:00:00+00:00",
+     "candidateFound": true,
+     "changelogEntries": [
+      "README.md"
+     ],
+     "changelogHeadings": [
+      "## [0.23.0] - 2026-12-30",
+      "## [0.22.0] - 2026-12-24"
+     ],
+     "onOriginMain": true,
+     "originMain": "5ca1ab1e00000000000000000000000000000000",
+     "regressionFixtures": [
+      "Alpha",
+      "Beta"
+     ],
+     "releaseNames": [
+      "fixture",
+      "fixture-one-process",
+      "generated-programs",
+      "public-corpus",
+      "muter",
+      "muter-shared",
+      "compare-reports"
+     ],
+     "tagCommit": null,
+     "version": "0.23.0"
+    },
+    "sources changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": false,
+    "sources changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": true,
+    "sources changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": true,
+    "test names changed a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": [
+     "parses an empty file"
+    ],
+    "test names changed b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 5ca1ab1e00000000000000000000000000000000": [],
+    "test names changed ba5e000000000000000000000000000000000000 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": []
+   },
+   "responses": {
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-20": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/actions/workflows/checks.yml/runs?per_page=100&event=workflow_dispatch&created=%3E%3D2026-11-24": {
+     "total_count": 0,
+     "workflow_runs": []
+    },
+    "repos/RyoHirota68/xcmutate/commits/5ca1ab1e00000000000000000000000000000000/pulls": [],
+    "repos/RyoHirota68/xcmutate/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/pulls": [
+     {
+      "author_association": "OWNER",
+      "body": "Fixes a bug.\n\n- `Sources/A.swift::f()::op::1` is equivalent. Reason: the branch returns the same value either way\n",
+      "created_at": "2026-12-20T08:00:00Z",
+      "head": "4ead000000000000000000000000000000000000",
+      "html_url": "https://github.com/RyoHirota68/xcmutate/pull/501",
+      "merge_commit_sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "merged_at": "2026-12-26T10:00:00Z",
+      "number": 501
+     }
+    ],
+    "repos/RyoHirota68/xcmutate/commits/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2/pulls": [],
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...4ead000000000000000000000000000000000000": {
+     "status": "ahead"
+    },
+    "repos/RyoHirota68/xcmutate/compare/4dffaf741c4934ddf5e05de591dc251b84b4bdc8...5ca1ab1e00000000000000000000000000000000": {
+     "status": "ahead"
     },
     "repos/RyoHirota68/xcmutate/compare/ba5e000000000000000000000000000000000000...4ead000000000000000000000000000000000000": {
      "merge_base_commit": {

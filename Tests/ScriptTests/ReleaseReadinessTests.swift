@@ -596,6 +596,120 @@ import Testing
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// A mutant that a pull request's tests killed on its head is run again at the candidate when a later commit changed
+    /// the file of a test that killed it (#435): the run on the head proves nothing about the candidate's tests then.
+    @Test func aMutantWhoseKillingTestChangedLaterRunsAgainAtTheCandidate() throws {
+        try Self.withTemporaryDirectory { directory in
+            let first = "Sources/A.swift::f()::op::1", second = "Sources/A.swift::f()::op::2"
+            let record = Self.pullRecord().replacingOccurrences(of: "\"exit\"", with: "\"killed\":{\"\(first)\":"
+                + "[\"ATests/keepsTheLine()\"],\"\(second)\":[\"BTests/other()\"]},\"exit\"")
+            let path = directory.appendingPathComponent("results.jsonl")
+            try (record + "\n").write(to: path, atomically: true, encoding: .utf8)
+            func judged(_ name: String, rerun: [String: Any]? = nil, selection: [String: Any] = [:],
+                        then: [String: Any]? = nil) throws -> Result {
+                var extra = ["--local", path.path]
+                for rerun in [rerun, then.map { $0.merging(["finishedAt": "2026-12-30T12:20:00Z"]) { $1 } }].compactMap({ $0 }) {
+                    let folder = directory.appendingPathComponent(UUID().uuidString)
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    var report: [String: Any] = [
+                        "commit": ["sha": Self.fixture.candidate, "dirty": false], "interrupted": false,
+                        "unevaluatedCount": 0, "pendingKeys": [String](), "startedAt": "2026-12-30T12:00:00Z",
+                        "finishedAt": "2026-12-30T12:10:00Z", "results": [[String: Any]]()]
+                    report.merge(rerun) { $1 }
+                    var chosen: [String: Any] = ["head": Self.fixture.candidate, "builtFromHead": true, "exitStatus": 0,
+                                                 "arguments": ["--only", first]]
+                    chosen.merge(selection) { $1 }
+                    try JSONSerialization.data(withJSONObject: report).write(to: folder.appendingPathComponent("report.json"))
+                    try JSONSerialization.data(withJSONObject: chosen).write(to: folder.appendingPathComponent("selection.json"))
+                    extra += ["--self-mutation-dir", folder.path]
+                }
+                return try Self.run(Self.replayFile(name, in: directory), extra)
+            }
+            func retest(_ result: Result) -> [String: Any]? {
+                ((result.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]])?.first
+            }
+            // Nothing in Tests/ changed after it: nothing to run again
+            #expect(retest(try judged("per-pull")) == nil)
+            // The file of the test that killed the first changed: that one, not the second
+            let changed = try judged("per-pull-tests-changed")
+            let row = try #require(retest(changed), "\(changed.output)")
+            #expect(row["status"] as? String == "missing" && row["keys"] as? [String] == [first], "\(row)")
+            #expect(changed.report["ready"] as? Bool == false)
+            #expect((changed.report["commands"] as? [String])?.contains { $0.hasPrefix("scripts/self-mutation.sh --only '\(first)'") } == true,
+                    "\(changed.report["commands"] ?? "")")
+            // A file of Tests/ that is not Swift (a fixture): every mutant that the pull request's tests killed
+            #expect(retest(try judged("per-pull-fixture-changed"))?["keys"] as? [String] == [first, second])
+            // The run again at the candidate decides
+            let killed = ["mutant": ["key": first], "status": "Killed"] as [String: Any]
+            #expect(retest(try judged("per-pull-tests-changed", rerun: ["results": [killed]]))?["status"] as? String == "passed")
+            let survived = ["mutant": ["key": first], "status": "Survived"] as [String: Any]
+            #expect(retest(try judged("per-pull-tests-changed", rerun: ["results": [survived]]))?["status"] as? String == "failed")
+            // A survivor at the candidate is not hidden by a later run there that detected it
+            #expect(retest(try judged("per-pull-tests-changed", rerun: ["results": [survived]],
+                                      then: ["results": [killed]]))?["status"] as? String == "failed")
+            // A mutant that no longer compiles there is no answer: the run since the merge base is printed
+            let compileError = ["mutant": ["key": first], "status": "CompileError"] as [String: Any]
+            let notCompiled = try judged("per-pull-tests-changed", rerun: ["results": [compileError]])
+            #expect(retest(notCompiled)?["status"] as? String == "incomplete")
+            #expect((notCompiled.report["commands"] as? [String])?.contains { $0.contains("base=\(Self.pullSince)") } == true)
+            // A key that names no mutant at the candidate (its code, file or declaration changed) proves nothing: the
+            // run at the candidate since the merge base answers it
+            let goneRun = try judged("per-pull-tests-changed", rerun: [:])
+            #expect(retest(goneRun)?["status"] as? String == "incomplete", "\(retest(goneRun) ?? [:])")
+            #expect((goneRun.report["commands"] as? [String])?.contains { $0.contains("base=\(Self.pullSince)") } == true)
+            let atCandidate = Self.pullRecord().replacingOccurrences(of: Self.pullHead, with: Self.fixture.candidate)
+                .replacingOccurrences(of: "2026-12-30T11:30:00Z", with: "2026-12-30T12:30:00Z")
+            try ([record, atCandidate].joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
+            #expect(retest(try judged("per-pull-tests-changed")) == nil)
+            try (record + "\n").write(to: path, atomically: true, encoding: .utf8)
+            // One command runs the mutants of every row again (each run replaces the reports of the one before)
+            #expect((changed.report["commands"] as? [String])?.filter { $0.hasPrefix("scripts/self-mutation.sh") }.count == 1)
+            // A run with a changed config is not the candidate's
+            #expect(retest(try judged("per-pull-tests-changed", rerun: [
+                "results": [killed], "commit": ["sha": Self.fixture.candidate, "dirty": false, "configChanged": true]]))?["status"]
+                    as? String == "missing")
+            // Not a run that counts: other keys, another commit, an unfinished run, a tool not built from it
+            for (rerun, selection) in [([String: Any](), ["arguments": ["--only", second]] as [String: Any]),
+                                       (["commit": ["sha": Self.pullHead, "dirty": false]], [:]),
+                                       ([:], ["exitStatus": NSNull()]), ([:], ["builtFromHead": false]),
+                                       (["interrupted": true], [:])] {
+                #expect(retest(try judged("per-pull-tests-changed", rerun: rerun, selection: selection))?["status"]
+                        as? String == "missing", "\(rerun) \(selection)")
+            }
+            // A commit that the head had, or one of the pull request's own (a rebase merge), is not a later change
+            #expect(retest(try judged("per-pull-tests-changed-own")) == nil)
+            #expect(retest(try judged("per-pull-tests-changed-in-head")) == nil)
+            // A test named as a raw identifier
+            let rawRecord = record.replacingOccurrences(of: "ATests/keepsTheLine()", with: "S/`parses an empty file`()")
+            try (rawRecord + "\n").write(to: path, atomically: true, encoding: .utf8)
+            #expect(retest(try judged("per-pull-tests-changed-raw"))?["keys"] as? [String] == [first])
+            let parenthesized = record.replacingOccurrences(of: "ATests/keepsTheLine()", with: "S/`parses f(x) / y`()")
+            try (parenthesized + "\n").write(to: path, atomically: true, encoding: .utf8)
+            #expect(retest(try judged("per-pull-tests-changed-paren"))?["keys"] as? [String] == [first])
+            // The killing tests of an older pass at the head count when a newer pass records none
+            let newer = Self.pullRecord().replacingOccurrences(of: "2026-12-30T11:30:00Z", with: "2026-12-30T11:50:00Z")
+            try ([record, newer].joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
+            #expect(retest(try judged("per-pull-tests-changed"))?["keys"] as? [String] == [first])
+            try (record + "\n").write(to: path, atomically: true, encoding: .utf8)
+            // A run again that ended without a report (the tool refuses --only when no key names a mutant any more)
+            let refused = directory.appendingPathComponent("refused")
+            try FileManager.default.createDirectory(at: refused, withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: ["head": Self.fixture.candidate, "exitStatus": 1,
+                                                        "arguments": ["--only", first]] as [String: Any])
+                .write(to: refused.appendingPathComponent("selection.json"))
+            let stopped = try Self.run(Self.replayFile("per-pull-tests-changed", in: directory),
+                                       ["--local", path.path, "--self-mutation-dir", refused.path])
+            #expect(retest(stopped)?["status"] as? String == "incomplete", "\(retest(stopped) ?? [:])")
+            #expect((stopped.report["commands"] as? [String])?.contains { $0.contains("base=\(Self.pullSince)") } == true)
+            // A run that records no killing tests cannot be checked: it is named, and does not stop the release
+            let plain = directory.appendingPathComponent("plain.jsonl")
+            try (Self.pullRecord() + "\n").write(to: plain, atomically: true, encoding: .utf8)
+            let unchecked = try Self.run(Self.replayFile("per-pull-tests-changed", in: directory), ["--local", plain.path])
+            #expect(unchecked.report["retests_unchecked"] as? [String] == ["#501"], "\(unchecked.report["retests_unchecked"] ?? "")")
+            #expect(retest(unchecked) == nil)
+        }
+    }
+
     /// A line of results.jsonl written by a run-checks.py before #433 records no survivor keys: they are read from
     /// the report that the same run kept next to it, and only when that report is provably this run's (#434).
     @Test func anOlderRecordReadsItsSurvivorsFromTheReportItKept() throws {
@@ -993,15 +1107,22 @@ import Testing
             record = {"head": "a" * 40, "dirty": False}
             json.dump({"builtFromHead": True}, open(sys.argv[2] + "/selection.json", "w"))
             json.dump({"results": [{"status": "Survived", "mutant": {"key": "Sources/A.swift::f()::op::1"}},
-                                   {"status": "Killed", "mutant": {"key": "Sources/A.swift::f()::op::2"}}],
+                                   {"status": "Killed", "mutant": {"key": "Sources/A.swift::f()::op::2"},
+                                    "killedBy": ["ATests/keepsTheLine()"]},
+                                   {"status": "Crash", "mutant": {"key": "Sources/A.swift::f()::op::3"}}],
                        "commit": {"sha": "a" * 40}}, open(sys.argv[2] + "/report.json", "w"))
             m.LAST_SINCE = "c" * 40
             m.write_record(record, "self-mutation", 1, 0, 1, "self-mutation: 2 mutants " + m.SURVIVED_NOTE, ("a" * 40, False))
             m.write_record(record, "self-mutation", 1, 0, 1, "self-mutation: 2 mutants (exit 3)", ("a" * 40, False))
             json.dump({"builtFromHead": True, "note": "a note"}, open(sys.argv[2] + "/selection.json", "w"))
             m.write_record(record, "self-mutation", 0, 0, 1, "self-mutation: on the fallback file", ("a" * 40, False))
+            # Without a report, the killing tests are not known (not "none")
+            import os; os.remove(sys.argv[2] + "/report.json")
+            json.dump({"builtFromHead": True}, open(sys.argv[2] + "/selection.json", "w"))
+            m.write_record(record, "self-mutation", 0, 0, 1, "self-mutation: passed", ("a" * 40, False))
             lines = [json.loads(l) for l in open(m.RELEASE_RESULTS)]
             print(json.dumps([[l.get("since"), l.get("survived")] for l in lines[:2]]), [l.get("fallback") for l in lines])
+            print("killed", json.dumps([l.get("killed") for l in lines]))
             """
             let runChecks = repositoryRoot.appendingPathComponent("scripts/run-checks.py").path
             let result = try #require(runProcess("/usr/bin/python3", ["-c", code, runChecks, directory.path]))
@@ -1009,7 +1130,12 @@ import Testing
             #expect(result.output.contains("[[\"\(since)\", [\"Sources/A.swift::f()::op::1\"]], [\"\(since)\", null]]"),
                     "\(result.output)")
             // The run on the fallback file says so
-            #expect(result.output.contains("[None, None, True]"), "\(result.output)")
+            #expect(result.output.contains("[None, None, True, None]"), "\(result.output)")
+            // The tests that killed each mutant, for a run again at the candidate when they change later (#435); none
+            // for the fallback file
+            // (a crash of the tests counts: a test reached the mutant, though the report names none)
+            let killed = "{\"Sources/A.swift::f()::op::2\": [\"ATests/keepsTheLine()\"], \"Sources/A.swift::f()::op::3\": []}"
+            #expect(result.output.contains("killed [\(killed), \(killed), null, null]"), "\(result.output)")
         }
     }
 

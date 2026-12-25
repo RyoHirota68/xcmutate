@@ -158,9 +158,21 @@ calls.
    that commit as `base` counts, and so does a line of `.build/checks/results.jsonl` given with `--local`, on a clean
    tree with the tool built from the head; a run that failed only on Survived mutants counts as passed when the
    description of the pull request explains each of them; of the local lines at one head, the newest decides. A pull
-   request that changes only tests gets no row, and no pull request's run mutates the lines of earlier ones again: a
-   later pull request that rewrites or removes a test that killed an earlier mutant is not caught here
-   ([#435](https://github.com/RyoHirota68/xcmutate/issues/435)). The
+   request that changes only tests gets no row, and no pull request's run mutates the lines of earlier ones again.
+   A later commit that rewrites or removes a test that killed one of those mutants is caught only in part
+   ([#435](https://github.com/RyoHirota68/xcmutate/issues/435)): `scripts/run-checks.py` records the tests that
+   detected each mutant (`killed` in `results.jsonl`: Killed, Crash or Timeout), and the report lists, per pull
+   request, the mutants whose test is declared in a Swift file of `Tests/` that a commit of `main` after the pull
+   request's merge base changed (not one of its own, nor one its head had) (all of them when another input of the tests changed: a file of `Tests/` that is not
+   Swift, `Fixtures/`, `scripts/fixtures/`, `Package.swift`, `Package.resolved`), with one `scripts/self-mutation.sh --only` command that
+   runs them all again in a worktree at the candidate. Give that worktree's `.build/self-mutation` with
+   `--self-mutation-dir`: a row passes when each of its mutants is detected there, and fails on one that Survived or
+   is NotReached. A key that names no mutant at the candidate (its code, file or declaration changed) leaves the row
+   incomplete, and so does a run again that ended without a report (the tool refuses `--only` when none of the keys
+   names a mutant any more); a run of self-mutation at the candidate since the pull request's merge base answers it,
+   and the report prints that command. A pull request whose run records no killing tests (a run of `checks.yml`, or a record older than this)
+   is listed as not checked, and does not stop the release; neither is a helper of the tests changed in another file
+   seen. The
    report prints, for each pull request without such a
    run, the command that runs only that one (`gh workflow run checks.yml -f ref=<head> -f base=<merge base> -f
    checks=self-mutation`, or `scripts/run-checks.py --base <merge base> self-mutation` in a worktree at the head).

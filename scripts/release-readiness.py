@@ -50,8 +50,15 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   with the candidate's tests, and the lines changed after them) when the head has no passing run: it answers a failure
   once a later pull request added the tests. The description's explanations count only when its author can push to
   the repository (it can be edited after the merge). A run on the fallback file never counts. A pull request that changes only
-  tests gets none (#435); one merged by scripts/merge-batch.py was checked on a batch commit, which does not count
+  tests gets none; one merged by scripts/merge-batch.py was checked on a batch commit, which does not count
   for it yet (#436).
+- **Tests changed after a pull request (#435)**: for a pull request whose run on its head passed with a record of the
+  tests that detected each mutant, the mutants whose test is declared in a Swift file of Tests/ that a commit of main
+  after its merge base changed (before or after the change; all of them when another input of the tests changed) are
+  run again at the candidate with one scripts/self-mutation.sh --only, read from --self-mutation-dir: a row each,
+  passed when every one is detected there, failed on one that Survived or is NotReached, incomplete on a key that
+  names no mutant there (a run at the candidate since its merge base answers that, and any of these rows). A pull
+  request whose run records no killing tests is named as not checked, and does not stop the release.
 - **Local records**: `--local` (a file, or a directory whose *.jsonl files are read: the results.jsonl of each
   worktree, kept under a name of its own before the worktree was removed) reads the lines that scripts/run-checks.py
   appends to .build/checks/results.jsonl
@@ -93,6 +100,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -1122,13 +1130,14 @@ def local_pull_items(paths, target, explains, head=None):
                 items.append(item("self-mutation", "incomplete", f"{FALLBACK_REASON}, not on the lines that changed"
                                   " (that run's scripts found no change of code)", **common))
             elif record.get("result") == "passed":
-                items.append(item("self-mutation", "passed", line or "passed", **common))
+                items.append(item("self-mutation", "passed", line or "passed", killed=killed_by(path, record),
+                                  **common))
             elif record.get("result") == "interrupted" or "INCOMPLETE" in line or record.get("exit") == 130:
                 items.append(item("self-mutation", "incomplete", f"not finished: {line}", **common))
             elif survived_explained(record["survived"] if "survived" in record else legacy_survived(path, record),
                                     target["body"], explains):
                 items.append(item("self-mutation", "passed", f"{line.split(' (Survived:')[0]}; the pull request explains"
-                                  " each survivor", **common))
+                                  " each survivor", killed=killed_by(path, record), **common))
             else:
                 items.append(item("self-mutation", "failed", line or "failed", **common))
     # As scripts/verify-pr.py reads results.json (the newest result of a check for a commit): of the runs on the head
@@ -1137,6 +1146,11 @@ def local_pull_items(paths, target, explains, head=None):
     # A later line that proves nothing (Ctrl-C, a fallback run, a tool not built from the head) replaces nothing
     counted = [i for i in items if i["status"] in ("passed", "failed")]
     newest = max(counted, key=lambda i: i.get("at") or "", default=None)
+    if newest and newest["status"] == "passed" and newest.get("killed") is None:
+        # A pass that records no killing tests keeps those of an earlier pass of the same run's head and base (#435)
+        earlier = [i for i in counted if i["status"] == "passed" and isinstance(i.get("killed"), dict)]
+        if earlier:
+            newest["killed"] = max(earlier, key=lambda i: i.get("at") or "")["killed"]
     return [i for i in items if i not in counted or i is newest]
 
 
@@ -1165,7 +1179,17 @@ def legacy_survived(path, record):
     if record.get("result") != "failed" or not line.endswith(LEGACY_SURVIVED_NOTE):
         return None
     count = re.search(r"\b(\d+) Survived\b", line)
-    folder = os.path.join(os.path.dirname(os.path.abspath(path)), "reports", "self-mutation")
+    results = kept_results(path, record)
+    if results is None or not count:
+        return None
+    survived = [r for r in results if isinstance(r, dict) and r.get("status") == "Survived"]
+    keys = [r["mutant"]["key"] for r in survived
+            if isinstance(r.get("mutant"), dict) and isinstance(r["mutant"].get("key"), str) and r["mutant"]["key"]]
+    return keys if len(keys) == len(survived) == int(count.group(1)) else None
+
+
+def read_report_folder(folder):
+    """(report.json, selection.json) of a folder of self-mutation's reports, or None."""
     try:
         with open(os.path.join(folder, "report.json"), encoding="utf-8") as f:
             report = json.load(f)
@@ -1173,22 +1197,49 @@ def legacy_survived(path, record):
             selection = json.load(f)
     except (OSError, ValueError):
         return None
-    if not isinstance(report, dict) or not isinstance(selection, dict) or not count:
+    if not isinstance(report, dict) or not isinstance(selection, dict) or not isinstance(report.get("results"), list):
         return None
+    return report, selection
+
+
+def whole_run_at(report, selection, head):
+    """Whether a report and its selection are of a whole run at `head`, on a clean tree, that recorded its end."""
     commit = report.get("commit") if isinstance(report.get("commit"), dict) else {}
-    results = report.get("results") if isinstance(report.get("results"), list) else []
+    return (commit.get("sha") == head and commit.get("dirty") is False and not commit.get("configChanged")
+            and selection.get("head") == head
+            and report.get("interrupted") is False and report.get("unevaluatedCount") == 0
+            and not report.get("pendingKeys") and isinstance(report.get("startedAt"), str)
+            and isinstance(report.get("finishedAt"), str))
+
+
+def kept_results(path, record):
+    """The results of the self-mutation report that the run of a line of results.jsonl kept next to it
+    (reports/self-mutation), or None when that report is not provably this run's: made at its head with its base, a
+    whole run that ended between the line's start and end."""
+    kept = read_report_folder(os.path.join(os.path.dirname(os.path.abspath(path)), "reports", "self-mutation"))
+    if not kept:
+        return None
+    report, selection = kept
     started, ended = record.get("started"), record.get("ended")
-    if (commit.get("sha") != record.get("head") or commit.get("dirty") is not False
-            or selection.get("head") != record.get("head")
+    if (not whole_run_at(report, selection, record.get("head"))
             or selection.get("sinceCommit") != (record.get("since") or record.get("baseCommit"))
-            or report.get("interrupted") is not False or report.get("unevaluatedCount") != 0 or report.get("pendingKeys")
-            or not all(isinstance(t, str) for t in (started, ended, report.get("startedAt"), report.get("finishedAt")))
+            or not isinstance(started, str) or not isinstance(ended, str)
             or not started <= report["startedAt"] <= report["finishedAt"] <= ended):
         return None
-    survived = [r for r in results if isinstance(r, dict) and r.get("status") == "Survived"]
-    keys = [r["mutant"]["key"] for r in survived
-            if isinstance(r.get("mutant"), dict) and isinstance(r["mutant"].get("key"), str) and r["mutant"]["key"]]
-    return keys if len(keys) == len(survived) == int(count.group(1)) else None
+    return report["results"]
+
+
+def killed_by(path, record):
+    """{stable key: the tests that killed it} of a line of results.jsonl: its own record (#435), else the report its
+    run kept; None when neither tells."""
+    if isinstance(record.get("killed"), dict):
+        return record["killed"]
+    results = kept_results(path, record)
+    if results is None:
+        return None
+    return {r["mutant"]["key"]: [t for t in r.get("killedBy") or [] if isinstance(t, str)] for r in results
+            if isinstance(r, dict) and r.get("status") in ("Killed", "Crash", "Timeout") and isinstance(r.get("mutant"), dict)
+            and isinstance(r["mutant"].get("key"), str)}
 
 
 def survived_explained(keys, body, explains):
@@ -1390,13 +1441,14 @@ def pull_items(source, facts, candidate, local, unread):
         # accepted the equivalent mutants, and stands for a run on the head that is missing or did not finish; it never
         # overrides a head that passed, as it also fails on the survivors of later pull requests. Its survivors may be in
         # lines of later pull requests, so this description does not explain them
-        later = [] if target["head"] == candidate or status == "passed" else [
+        # (also read over a head that passed: it then decides nothing here, and answers the tests changed later)
+        later = [] if target["head"] == candidate else [
             dict(e, atCandidate=True) for e in local_pull_items(local, target, lambda line, key: False, candidate)
             + github_pull_items(source, listed, target, unread, candidate)]
         at_candidate = decide("self-mutation", later, []) if later else None
         # A failure there decides only over a head that failed too: it may be a later pull request's survivor, and a
         # head without a run still gets its own command
-        if at_candidate and (at_candidate[0] == "passed" or (at_candidate[0] == "failed" and status == "failed")
+        if at_candidate and status != "passed" and (at_candidate[0] == "passed" or (at_candidate[0] == "failed" and status == "failed")
                              or (at_candidate[0] == "running" and status != "passed")):
             status, reason, decided = (at_candidate[0], f"at the candidate since {target['since_is']}"
                                        f" {target['since'][:12]}: {at_candidate[1]}", at_candidate[2])
@@ -1404,6 +1456,197 @@ def pull_items(source, facts, candidate, local, unread):
                      "head": target["head"], "since": target["since"], "commit": target["commit"], "url": target["url"],
                      "evidence": sorted(evidence + later, key=lambda e: e.get("at") or "")})
     return rows
+
+
+# --- tests changed after a pull request (#435) ---------------------------------------------------------------------
+
+# What the unit tests are made of and read: a change of any but their Swift files may change what any test checks
+TEST_INPUTS = ("Tests/", "Fixtures/", "scripts/fixtures/", "Package.swift", "Package.resolved")
+# A function declared in a Swift file (a test, or a helper of tests)
+TEST_FUNCTION = re.compile(r"\bfunc\s+(?:`([^`\n]+)`|(\w+))\s*[(<]")
+# The results of a mutant that the tests still detect at the candidate (Accepted: recorded as equivalent)
+DETECTED = ("Killed", "Crash", "Timeout", "Accepted")
+
+
+def test_names_changed(source, parent, commit):
+    """The names of the functions declared in the Swift files of Tests/ that a commit changed, before or after it (a
+    test removed counts; a renamed file is read at both paths), with "*" when it changed another input of the tests
+    (a file of Tests/ that is not Swift, the fixtures, Package.swift, Package.resolved); None when git cannot tell."""
+    def compute():
+        names = git("diff", "--name-only", "--no-renames", parent, commit, "--", *TEST_INPUTS)
+        if names is None:
+            return None
+        found = set()
+        for file in (n for n in names.splitlines() if n.strip()):
+            if not (file.startswith("Tests/") and file.endswith(".swift")):
+                found.add("*")
+                continue
+            declared = set()
+            for revision in (parent, commit):
+                text = git("show", f"{revision}:{file}")   # None where the file is not (added or removed)
+                declared |= {a or b for a, b in TEST_FUNCTION.findall(text or "")}
+            # A file whose functions cannot be read: any test may have changed
+            found |= declared or {"*"}
+        return sorted(found)
+    return source.fact(f"test names changed {parent} {commit}", compute)
+
+
+def contains(source, head, commit):
+    """Whether `commit` is in the history of `head` (the head had it)."""
+    return source.fact(f"contains {head} {commit}", lambda: is_ancestor(commit, head))
+
+
+def test_function(name):
+    """The function of a test as killedBy names it (`Suite/test()` or `Suite/test(_:)`), or None when it shows none."""
+    raw = re.findall(r"`([^`\n]+)`\s*\(", name)
+    if raw:
+        # A raw identifier, which may hold "/" and "(" itself
+        return raw[-1]
+    last = name.rsplit("/", 1)[-1]
+    return last.split("(", 1)[0].strip() or None if "(" in last else None
+
+
+def only_keys(arguments):
+    """The stable keys given with --only in the arguments of a run of scripts/self-mutation.sh."""
+    keys, arguments = [], [a for a in arguments or [] if isinstance(a, str)]
+    for i, argument in enumerate(arguments):
+        if argument == "--only" and i + 1 < len(arguments):
+            keys.append(arguments[i + 1])
+        elif argument.startswith("--only="):
+            keys.append(argument[len("--only="):])
+    return keys
+
+
+def reruns_at(directories, candidate):
+    """[(report, selection, directory)] of the runs of scripts/self-mutation.sh at the candidate given with
+    --self-mutation-dir that ran chosen mutants (--only) whole, on a clean tree, with the tool built from it."""
+    found = []
+    for directory in directories:
+        kept = read_report_folder(os.path.abspath(directory))
+        if not kept:
+            # A run that ended without a report (the tool refuses --only when none of the keys names a mutant any
+            # more, or the build or the baseline failed): its selection, with no results
+            try:
+                with open(os.path.join(os.path.abspath(directory), "selection.json"), encoding="utf-8") as f:
+                    selection = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if (isinstance(selection, dict) and selection.get("head") == candidate
+                    and isinstance(selection.get("exitStatus"), int) and selection["exitStatus"] != 0
+                    and only_keys(selection.get("arguments"))
+                    and not os.path.exists(os.path.join(os.path.abspath(directory), "report.json"))):
+                found.append((None, selection, directory))
+            continue
+        report, selection = kept
+        if (whole_run_at(report, selection, candidate) and selection.get("builtFromHead") is True
+                and isinstance(selection.get("exitStatus"), int) and only_keys(selection.get("arguments"))):
+            found.append((report, selection, directory))
+    return found
+
+
+def retest_items(source, facts, candidate, pulls, directories, unread):
+    """(rows, unchecked): for each pull request whose self-mutation passed on its head, the mutants that its tests
+    killed there and whose killing tests a later commit of main changed (the file of the test, before or after it):
+    they need a run again at the candidate (--only), which shows whether the tests of the candidate still detect
+    them. A row decided at the candidate already ran with its tests. `unchecked`: the pull requests whose run records
+    no killing tests (a run of checks.yml, or a record older than #435), which this cannot check."""
+    rows, unchecked = [], []
+    if not any(p["status"] == "passed" for p in pulls):
+        return rows, unchecked
+    commits = first_parents(source, facts["baseCommit"], candidate) or []
+    order = {c["commit"]: i for i, c in enumerate(commits)}
+    reruns = reruns_at(directories, candidate)
+    for pull in pulls:
+        decided = pull.get("decided_by") or {}
+        # A run at the candidate since its merge base mutated its lines with the candidate's tests: nothing to run again
+        at_candidate = [e for e in pull.get("evidence") or [] if e.get("atCandidate") and e["status"] in ("passed", "failed")]
+        if pull["status"] != "passed" or decided.get("atCandidate") or (
+                at_candidate and max(at_candidate, key=lambda e: e.get("at") or "")["status"] == "passed"):
+            continue
+        # The killing tests of the newest pass at the head that records them (a newer pass of checks.yml records none)
+        passes = [e for e in pull.get("evidence") or [] if e["status"] == "passed" and not e.get("atCandidate")
+                  and isinstance(e.get("killed"), dict)]
+        killed = max(passes, key=lambda e: e.get("at") or "")["killed"] if passes else None
+        if killed is None or not pull.get("since"):
+            unchecked.append(pull["check"])
+            continue
+        row = {"check": pull["check"], "url": pull.get("url"), "head": pull["head"], "keys": [], "evidence": [],
+               "decided_by": None}
+        # Every commit of main that the head did not have: after its merge base (also before the base of the release,
+        # and before the merge), but none of the pull request's own (its merge commit, the commits of a rebase merge,
+        # those of the head itself)
+        number = int(pull["check"][1:]) if pull["check"].startswith("#") else None
+        since_then = first_parents(source, pull["since"], candidate)
+        later = [c for c in since_then or [] if c["commit"] != pull["commit"]
+                 and not contains(source, pull["head"], c["commit"])]
+        changed = [(c, test_names_changed(source, c["parent"], c["commit"]) if c["parent"] else None) for c in later]
+        try:
+            changed = [(c, got) for c, got in changed if not got or number is None
+                       or (merged_as(source, c["commit"], order) or {}).get("number") != number]
+        except Failure as error:
+            rows.append(dict(row, status="incomplete", reason=f"GitHub did not tell which pull request merged a"
+                             f" commit after it ({error}): make the report again"))
+            continue
+        if since_then is None or any(names is None for _, names in changed):
+            rows.append(dict(row, status="incomplete", reason="git could not tell which tests the commits after it"
+                             " changed: make the report again"))
+            continue
+        names = {n for _, got in changed for n in got}
+        if not names:
+            continue
+        # A mutant whose killing tests are not named (or not as a function) is run again whenever a test changed
+        keys = sorted(k for k, tests in killed.items() if "*" in names or not tests
+                      or any(test_function(t) is None or test_function(t) in names for t in tests))
+        if not keys:
+            continue
+        by = sorted(c["commit"][:12] for c, got in changed if got and ("*" in got or any(
+            test_function(t) in got for k in keys for t in killed[k] or [])))
+        row["keys"] = keys
+        covering = sorted((r for r in reruns if set(keys) <= set(only_keys(r[1].get("arguments")))),
+                          key=lambda r: (r[0] or {}).get("finishedAt") or r[1].get("finishedAt") or "")
+        if not covering:
+            rows.append(dict(row, status="missing", reason=f"{len(keys)} mutant{'s' if len(keys) != 1 else ''} that"
+                             f" its tests killed, whose tests changed later ({', '.join(by) or 'a fixture of Tests/'}):"
+                             " run them again at the candidate"))
+            continue
+        # A mutant that a run at the candidate did not detect stays so: a later run at the same commit does not hide it
+        def weak_of(run):
+            got = {r["mutant"]["key"]: r.get("status") for r in (run[0] or {}).get("results") or []
+                   if isinstance(r, dict) and isinstance(r.get("mutant"), dict)}
+            return [(k, got[k]) for k in keys if got.get(k) in ("Survived", "NotReached")]
+        failing = [r for r in covering if weak_of(r)]
+        report, selection, directory = (failing or covering)[-1]
+        if report is None:
+            reason = (f"the run again at the candidate ended without a report (exit {selection['exitStatus']}; its"
+                      " log says why). When none of its keys names a mutant any more: run self-mutation at the"
+                      f" candidate since its merge base {str(pull.get('since'))[:12]}, which answers it when it"
+                      " passes (a survivor of a later pull request fails it too: #435)")
+            rows.append(dict(row, status="incomplete", reason=reason))
+            continue
+        results = {r["mutant"]["key"]: r.get("status") for r in report["results"]
+                   if isinstance(r, dict) and isinstance(r.get("mutant"), dict)}
+        evidence = item("retest", "passed", "", source=f"self-mutation directory {os.path.basename(directory)}",
+                        commit=candidate, at=report["finishedAt"])
+        gone = [k for k in keys if k not in results]
+        weak = [k for k in keys if results.get(k) in ("Survived", "NotReached")]
+        odd = [k for k in keys if k in results and results[k] not in DETECTED + ("Survived", "NotReached")]
+        if weak:
+            status, reason = "failed", (f"{len(weak)} of its mutants are no longer detected at the candidate"
+                                        f" ({', '.join(f'{k}: {results[k]}' for k in weak)}): add a test or accept them")
+        elif odd or gone:
+            # A key also changes when its file moves or its declaration is renamed, which no later row mutates; a
+            # mutant that no longer compiles there, or was not judged, is no answer either
+            status, reason = "incomplete", ("; ".join(
+                ([f"{len(gone)} of its keys name no mutant at the candidate (their code, file or declaration"
+                  " changed)"] if gone else [])
+                + ([f"not judged at the candidate: {', '.join(f'{k}: {results[k]}' for k in odd)}"] if odd else []))
+                + f": run self-mutation at the candidate since its merge base {str(pull.get('since'))[:12]},"
+                  " which answers it when it passes (a survivor of a later pull request fails it too: #435)")
+        else:
+            status, reason = "passed", f"{len(keys)} detected again at the candidate"
+        evidence = dict(evidence, status=status, reason=reason)
+        rows.append(dict(row, status=status, reason=reason, decided_by=evidence, evidence=[evidence]))
+    return rows, unchecked
 
 
 # --- the decision ------------------------------------------------------------------------------------------------
@@ -1565,6 +1808,9 @@ def report(args, source):
     # diff instead
     sections["pulls"] = ([] if "self-mutation" in names
                          else pull_items(source, facts, candidate, args.local, unread))
+    # The mutants of those pull requests whose killing tests a later commit changed: run again at the candidate
+    sections["retests"], unchecked = retest_items(source, facts, candidate, sections["pulls"], args.self_mutation_dir,
+                                                  unread)
     warnings += unread
 
     statuses = {c["check"]: c["status"] for c in checks}
@@ -1620,13 +1866,13 @@ def report(args, source):
         "pulls_to_run": [r["check"] for r in pulls_to_run],
     }
     commands = next_commands(remote_main, sections, start, base, candidate, checks, now)
-    every = [i for k in ("version", "ci", "regressions", "pulls") for i in sections[k]] + checks
+    every = [i for k in ("version", "ci", "regressions", "pulls", "retests") for i in sections[k]] + checks
     # A listing of runs that could not be read whole may hide a failure on the candidate
     ready = all(i["status"] == "passed" for i in every) and not unread
     return {
         "candidate": candidate, "base": base, "base_commit": facts["baseCommit"], "version": facts["version"],
         "repository": source.repo, "release_names": names, "ready": ready, "sections": sections, "timing": timing,
-        "commands": commands, "warnings": warnings,
+        "commands": commands, "warnings": warnings, "retests_unchecked": unchecked,
         "counts": {s: sum(1 for i in every if i["status"] == s) for s in STATUSES},
     }
 
@@ -1702,6 +1948,22 @@ def next_commands(remote_main, sections, start, base, candidate, checks, now=Non
         commands += [f'gh workflow run checks.yml -f ref={candidate} -f base={r["since"]} -f checks="self-mutation"'
                      f'   # {r["check"]}; or on a Mac, in a worktree at the candidate: scripts/run-checks.py'
                      f' --base {r["since"]} self-mutation' for r in pulls if r["status"] == "failed"]
+    retests = [r for r in sections.get("retests") or [] if r["status"] in ("missing", "failed") and r["keys"]]
+    if retests:
+        commands.append(f"# the mutants whose killing tests changed after their pull request, again at the candidate:"
+                        f" in a worktree at {candidate[:12]}, on a Mac (a slot of scripts/heavy-slot.py), then give"
+                        " that worktree's .build/self-mutation with --self-mutation-dir:")
+        # One run for all of them: each run of the script replaces the reports of the one before in .build/self-mutation
+        keys = sorted({k for r in retests for k in r["keys"]})
+        commands.append(f"scripts/self-mutation.sh {' '.join(f'--only {shlex.quote(k)}' for k in keys)}"
+                        f"   # {', '.join(r['check'] for r in retests)}")
+    gone = [r for r in sections.get("retests") or [] if r["status"] == "incomplete" and "since its merge base" in r["reason"]]
+    for r in gone:
+        pull = next((p for p in pulls if p["check"] == r["check"]), None)
+        if pull and pull.get("since"):
+            commands.append(f'gh workflow run checks.yml -f ref={candidate} -f base={pull["since"]} -f checks="self-mutation"'
+                            f'   # {r["check"]}: its mutants whose keys changed; or on a Mac, in a worktree at the'
+                            f' candidate: scripts/run-checks.py --base {pull["since"]} self-mutation')
     to_run = [r for r in pulls if r["status"] not in ("passed", "running", "failed") and r["since"]]
     if to_run:
         commands.append("# self-mutation of each merged pull request without evidence, on its head since its merge base"
@@ -1760,8 +2022,9 @@ def markdown(result):
                   " were not counted (all of them are in --json).", ""]
     if result["sections"].get("pulls"):
         lines.extend(["## Self-mutation of each pull request since the base", "",
-                      "Each run mutated the lines of its own pull request with the tests of its head: a later change"
-                      " that rewrote or removed a test that killed one of those mutants is not caught here (#435).", "",
+                      "Each run mutated the lines of its own pull request with the tests of its head. A mutant whose"
+                      " killing test is in a file of Tests/ that a later commit changed is run again at the candidate"
+                      " (below); a change of a helper in another file is not seen (#435).", "",
                       "| Pull request | Status | Decided by | Head | Since |", "|---|---|---|---|---|"])
         for r in result["sections"]["pulls"]:
             d = r["decided_by"] or {}
@@ -1771,6 +2034,11 @@ def markdown(result):
             lines.append(f"| {label} | {r['status']}: {r['reason'].replace('|', '/')} | {link} | {r['head'][:12]} |"
                          f" {str(r['since'] or '-')[:12]} |")
         lines.append("")
+    if result["sections"].get("retests"):
+        table("Mutants whose killing tests changed later, again at the candidate", result["sections"]["retests"])
+    if result.get("retests_unchecked"):
+        lines += [f"Not checked for later changes of their tests (their run records no killing tests: a run of"
+                  f" checks.yml, or a record older than #435): {', '.join(result['retests_unchecked'])}.", ""]
     t = result["timing"]
     lines += ["## Time", ""]
     if t["to_start"]:
