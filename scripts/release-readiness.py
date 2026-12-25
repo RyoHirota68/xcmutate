@@ -1747,10 +1747,6 @@ DECLARATION = re.compile(r"(?<![.\w])(?:(init|subscript)(?=\s*[?!]?\s*[(<])|(fun
                          r"|extension|typealias|case|class(?!\s+" + MEMBER_WORDS + r"\b))\b)"
                          r"(?:\s+(`[^`\n]+`|[A-Za-z_]\w*))?")
 TYPES = ("struct", "class", "enum", "actor", "protocol", "extension")
-# A line that starts a declaration (after its attributes and modifiers)
-DECLARATION_LINE = re.compile(r"[ \t]*(?:@\w+(?:\([^()\n]*\))?\s+|(?:final|public|private|fileprivate|internal|open"
-                              r"|static|override|nonisolated|package|lazy|weak)\s+)*(?:func|var|let|init|subscript|struct"
-                              r"|class|enum|actor|protocol|extension|typealias)\b")
 # What a declaration's body goes to: a brace block for these, the rest of its line (or a brace block opened there)
 BLOCKS = ("func", "init", "subscript") + TYPES
 
@@ -1827,8 +1823,8 @@ def swift_declarations(text):
         if kind not in BLOCKS:
             # A property, a constant or a case: to the end of the line where its brackets close (a literal over
             # several lines, a computed property's block)
-            # Brackets that do not close as they opened (a regex literal, which is not blanked), or a declaration
-            # that starts while only parentheses or square brackets are open: its line only
+            # Brackets that do not close as they opened, or never (a regex literal, which is not blanked; a file with
+            # one is read as a whole in tests_reaching): its line only
             opened, j, mismatched = [], match.end(), False
             while j < len(code):
                 if code[j] in "([{":
@@ -1839,12 +1835,8 @@ def swift_declarations(text):
                     if opened.pop() != {")": "(", "]": "[", "}": "{"}[code[j]]:
                         mismatched = True
                         break
-                elif code[j] == "\n":
-                    if not opened:
-                        break
-                    if "{" not in opened and DECLARATION_LINE.match(code, j + 1):
-                        mismatched = True
-                        break
+                elif code[j] == "\n" and not opened:
+                    break
                 j += 1
             end, brace = (line_end if mismatched or (opened and j >= len(code)) else j), -1
         if brace >= 0 and kind in BLOCKS:
@@ -1859,7 +1851,7 @@ def swift_declarations(text):
                 j += 1
             end = j
         # (`private(set)` keeps only the setter to the file)
-        private = bool(re.search(r"\b(private|fileprivate)\b(?!\s*\(\s*set\s*\))", code[line_start:at]))
+        private = bool(re.search(r"(?<![.\w])(private|fileprivate)\b(?!\s*\(\s*set\s*\))", code[line_start:at]))
         found.append({"name": name if kind not in ("init", "subscript") else "", "kind": kind, "start": at,
                       "end": end, "private": private, "name_at": match.start(3)})
     def inside(start, kinds=None):
@@ -1887,9 +1879,14 @@ def swift_declarations(text):
 
 
 # The attributes and modifiers written before a declaration
-DECLARATION_PREFIX = re.compile(r"(?:(?:@(?!_exported)\w+(?:\([^()\n]*\))?|(?<![.\w])(?:final|public|private|fileprivate|internal"
+DECLARATION_PREFIX = re.compile(r"(?:^|(?<=[\n;{}]))[ \t]*(?:(?:@(?!_exported)\w+(?:\([^()\n]*\))?|(?<![.\w])(?:final|public|private|fileprivate|internal"
                                 r"|open|static|override|nonisolated|indirect|package|required|convenience|dynamic|lazy"
                                 r"|weak|unowned|mutating|nonmutating)\b(?:\s*\(\s*set\s*\))?)\s*)+$")
+
+
+# What starts a regex literal (`/…/`, `#/…/#`), which blank_swift does not blank: a slash where an operand starts,
+# not followed by a space (`a / b`, `a/b` divide)
+REGEX_LITERAL = re.compile(r"(?:^|[=(,:\[{;!&|?]|\breturn)[ \t]*#*/(?![\s/*=])", re.M)
 
 
 def imported_modules(files):
@@ -1928,8 +1925,9 @@ def tests_reaching(changed, files):
         rest = re.sub(r"^(?![^\n]*@_exported)\s*(?:@\w+\s+)*import\s+[^\n]*$", "", "".join(kept), flags=re.M)
         return re.sub(r"\s+", "", rest)
     for texts in changed.values():
-        # A change outside any declaration may change what every test runs
-        if len({outside(t) for t in texts}) > 1:
+        # A change outside any declaration may change what every test runs; in a file with a regex literal, whose
+        # brackets are not read, where a declaration ends is not known
+        if len({outside(t) for t in texts}) > 1 or any(REGEX_LITERAL.search(blank_swift(t or "")) for t in texts):
             return {"*"}
         for text in texts:
             for d in swift_declarations(text or ""):
@@ -1955,6 +1953,16 @@ def tests_reaching(changed, files):
             names = todo_wide | todo[path]
             searched[path] |= todo[path]
             if not names:
+                continue
+            if REGEX_LITERAL.search(code):
+                # Where its declarations end is not known: a use anywhere in the file reaches all of them
+                if words(names).search(code):
+                    for d in declarations:
+                        if d["kind"] == "func":
+                            found.add(d["name"])
+                        if d["name"] == "*":
+                            return {"*"}
+                        wide.add(d["name"])
                 continue
             own_names = {d["name_at"] for d in declarations}
             for use in words(names).finditer(code):
