@@ -541,7 +541,9 @@ public final class RunSession {
         var observationDropped = 0
         var observationRounds = 0
         // Those known from the previous record not to compile are removed from the start
+        var resumedLineMutants: [Mutant] = []
         if config.resume {
+            resumedLineMutants = selected.filter { journal.compileErrors[$0.key]?.attribution == .line }
             for mutant in selected {
                 if let failure = journal.compileErrors[mutant.key] { record(mutant, .compileError, detail: failure.detail, attribution: failure.resumedAttribution) }
             }
@@ -564,6 +566,26 @@ public final class RunSession {
         let firstBuildStart = Date()
         var buildIndex = 0
         var rebuilds = 0
+        // The bisect builds of lines whose errors are in none of their mutants' branches (`--max-bisect-builds` again,
+        // counted apart from those of the suspects)
+        var lineBisectBuilds = 0
+        // Lines whose bisection could not be finished, and why (one warning after the builds)
+        var unresolvedLines: [(line: UnpinpointedLine, count: Int)] = []
+        var unresolvedReasons: [String] = []
+        // Removes lines that could not be bisected as collateral, each mutant with the line's reason
+        func giveUp(_ unresolved: [(line: UnpinpointedLine, mutants: [Mutant])], reason: String) throws {
+            for (line, mutants) in unresolved {
+                for m in mutants {
+                    try recordCompileError(CompileCulprit(mutant: m, attribution: .line,
+                                                          detail: "excluded with the other mutants on line \(line.line) (the error is on this line but in none of their mutated branches; \(reason)): \(line.description)"))
+                }
+                let removed = Set(mutants.map(\.id))
+                active.removeAll { removed.contains($0.id) }
+                unresolvedLines.append((line, mutants.count))
+                progress("excluded \(mutants.count) mutants of \(line.file):\(line.line) without examining them: \(reason)")
+            }
+            if !unresolved.isEmpty, !unresolvedReasons.contains(reason) { unresolvedReasons.append(reason) }
+        }
         var bisectBuilds = 0
         /// Instruments only the specified mutants and builds.
         func build(_ mutants: [Mutant], label: String) throws -> (ok: Bool, log: URL) {
@@ -630,16 +652,94 @@ public final class RunSession {
                                                                                     removedBesidePackage: removedBesidePackage)
                                      + missingFileHint(inLog: text), log: log.path)
             }
-            // The diagnostics point neither at a mutant's line nor at a declaration containing a mutant (inside a macro expansion, another file, etc.): bisect to find them one by one
+            // Errors on lines with several mutants, in none of their branches (and nothing else to go by): bisect among
+            // the mutants of those lines. When the limit of bisect builds is reached, the rest of a line goes as
+            // collateral instead of stopping the run
+            // Every line built without the suspects: that build is the base of the suspects' bisection, made already
+            var baseBuilt = false
+            // Lines that could not be bisected and wait for the suspects' bisection in this pass
+            var pendingLines: (lines: [(line: UnpinpointedLine, mutants: [Mutant])], reason: String) = ([], "")
+            if !analysis.lines.isEmpty {
+                let lineIDs = Set(analysis.lines.flatMap { $0.mutants.map(\.id) })
+                let suspectIDs = Set(analysis.suspects.map(\.id))
+                let base = active.filter { !lineIDs.contains($0.id) && !suspectIDs.contains($0.id) }
+                progress("build errors are on lines with several mutants but in none of their mutated branches; bisecting the mutants of \(analysis.lines.count) line\(analysis.lines.count == 1 ? "" : "s")...")
+                // The comparisons of the infection check are left out of these builds: a comparison never costs a
+                // mutant, and an error of its own is found when the build is repeated with it. The build that failed
+                // had them, so the last line is not known to fail without them: it is built too
+                let comparisons = observing
+                observing = []
+                // A budget of its own: lines never take the bisect builds of the suspects, whose limit stops the run
+                let outcome = try Self.bisectLines(base: base, lines: analysis.lines, budget: max(config.maxBisectBuilds - lineBisectBuilds, 0),
+                                                   othersLeftOut: !suspectIDs.isEmpty || !comparisons.isEmpty) { candidate in
+                    lineBisectBuilds += 1
+                    return try build(candidate, label: "bisect: \(candidate.count - base.count) mutants of lines with errors...").ok
+                }
+                observing = comparisons
+                if let culprit = outcome.culprit {
+                    try recordCompileError(CompileCulprit(mutant: culprit.mutant, attribution: .bisection,
+                                                          detail: "found by bisection among the mutants of line \(culprit.line.line): \(culprit.line.description)"))
+                    active.removeAll { $0.id == culprit.mutant.id }
+                    progress("excluded mutant #\(culprit.mutant.id) found by bisection")
+                }
+                // A line that could not be built without the comparisons while the build that failed had them: the
+                // comparisons go first (they may be the cause, and a comparison never costs a mutant); the next build
+                // shows what is left. A line that failed without them is not helped by that
+                // A line never built without the suspects while there are suspects: they may be its cause, and their
+                // bisection (a limit of its own) goes first, with the lines in the build
+                let suspectsFirst = outcome.unresolvedUnbuilt && comparisons.isEmpty && !suspectIDs.isEmpty
+                if outcome.unresolvedUnbuilt, !comparisons.isEmpty {
+                    if outcome.builds > 0 { rebuilds -= 1 }
+                    observing = []
+                    observationDropped += comparisons.count
+                    progress("rebuilding without the infection check of \(comparisons.count) mutants before giving up lines with errors that could not be bisected...")
+                    continue
+                }
+                if suspectsFirst { pendingLines = (outcome.unresolved, outcome.reason ?? "") }
+                else { try giveUp(outcome.unresolved, reason: outcome.reason ?? "") }
+                if !suspectsFirst, outcome.culprit != nil || !outcome.unresolved.isEmpty {
+                    // Not a rebuild of `--max-rebuilds` when it made bisect builds, which have their own limit; a pass
+                    // without one (none left) counts
+                    if outcome.builds > 0 { rebuilds -= 1 }
+                    continue
+                }
+                // Every line builds without the comparisons and without the suspects (or the suspects go first). With comparisons, they may have
+                // failed the build: they go, and no mutant is blamed (the next build, without them, shows what is left)
+                if !comparisons.isEmpty {
+                    observing = []
+                    observationDropped += comparisons.count
+                    progress("rebuilding without the infection check of \(comparisons.count) mutants (the build fails with it, and every line with errors builds without it)...")
+                    continue
+                }
+                // The cause is among the suspects (or may be), bisected below with the lines in the build
+                baseBuilt = outcome.allBuilt
+            }
+            // The diagnostics point neither at a mutant's line nor at a declaration containing a mutant (inside a macro expansion, another file, etc.): bisect to find them one by one.
+            // Lines whose errors are in none of their mutants' branches wait for the next build
             let suspects = analysis.suspects.isEmpty ? active : analysis.suspects
             let suspectIDs = Set(suspects.map(\.id))
             let base = active.filter { !suspectIDs.contains($0.id) }
             progress("build errors do not point to a mutant; bisecting \(suspects.count) mutants...")
-            guard bisectBuilds < config.maxBisectBuilds else {
+            guard baseBuilt || bisectBuilds < config.maxBisectBuilds else {
+                // Lines waiting for this bisection go as collateral instead of stopping the run
+                if !pendingLines.lines.isEmpty {
+                    try giveUp(pendingLines.lines, reason: pendingLines.reason)
+                    continue
+                }
                 throw RunError.stage("build", "bisect build limit reached", log: log.path)
             }
-            bisectBuilds += 1
-            let (baseOK, baseLog) = try build(base, label: "bisect: building without the \(suspects.count) suspects...")
+            let (baseOK, baseLog): (Bool, URL)
+            if baseBuilt { (baseOK, baseLog) = (true, log) }
+            else {
+                bisectBuilds += 1
+                (baseOK, baseLog) = try build(base, label: "bisect: building without the \(suspects.count) suspects...")
+            }
+            // Without the suspects the build still fails with lines that could not be bisected: the lines go as
+            // collateral (their mutants were never built without the suspects, and the project's own build is not in doubt yet)
+            if !baseOK, !pendingLines.lines.isEmpty {
+                try giveUp(pendingLines.lines, reason: pendingLines.reason)
+                continue
+            }
             guard baseOK else {
                 let baseText = (try? String(contentsOf: baseLog, encoding: .utf8)) ?? ""
                 // The compiler's own words first: with no mutant in the build, these are errors of the project
@@ -653,12 +753,27 @@ public final class RunSession {
                 return try build(candidate, label: "bisect: \(candidate.count - base.count) of \(suspects.count) suspects...").ok
             }
             guard !limitReached, let culprit else {
+                // The base built with the lines waiting for this bisection, so they are not the cause: their mutants
+                // stay, and the limit of the suspects' bisection stops the run as it always did
                 throw RunError.stage("build", "bisect build limit (\(config.maxBisectBuilds)) reached", log: log.path)
             }
             let first = CompilerDiagnostic.errors(inLog: text).first.map { "\($0.path):\($0.line): \($0.message)" } ?? "build failed"
             try recordCompileError(CompileCulprit(mutant: culprit, attribution: .bisection, detail: "found by bisection: \(first)"))
             active.removeAll { $0.id == culprit.id }
             progress("excluded mutant #\(culprit.id) found by bisection")
+        }
+        // Lines given up in the run that is resumed: their mutants come back from the journal as collateral, and the
+        // warning with them (its reason is in each mutant's detail)
+        if let warning = Self.resumedLineWarning(resumedLineMutants) {
+            progress("warning: " + warning.message)
+            warnings.append(warning)
+        }
+        if !unresolvedLines.isEmpty {
+            let count = unresolvedLines.reduce(0) { $0 + $1.count }
+            let places = unresolvedLines.map { "\($0.line.file):\($0.line.line)" }
+            let message = "\(count) mutants on \(unresolvedLines.count) line\(unresolvedLines.count == 1 ? "" : "s") with build errors in none of their mutated branches were removed without being examined: \(unresolvedReasons.joined(separator: "; ")) (\(places.prefix(3).joined(separator: ", "))\(places.count > 3 ? ", …" : ""))"
+            progress("warning: " + message)
+            warnings.append(RunWarning(kind: "compileErrorLineUnresolved", message: message))
         }
         if observationDropped > 0 {
             warnings.append(RunWarning(kind: "infectionCheckDropped", message: "The build failed with the infection check of \(observationDropped) mutants and was repeated without it; Survived among them are reported without telling whether the tests changed the mutated value."))
@@ -1942,7 +2057,8 @@ public final class RunSession {
                 if !inCopies.isEmpty { dropped.formUnion(inCopies); continue }
             }
             // An error that the usual analysis puts on a mutant without a comparison is that mutant's
-            let culprits = analyzeCompileErrors(in: line, mutants: mutants).culprits.map(\.mutant.id)
+            let analyzed = analyzeCompileErrors(in: line, mutants: mutants)
+            let culprits = analyzed.culprits.map(\.mutant.id) + analyzed.lines.flatMap { $0.mutants.map(\.id) }
             if !culprits.isEmpty, culprits.allSatisfy({ !observing.contains($0) }) { other += line; continue }
             located = false
             let onLine = observedHere.filter { $0.regionLines.contains(diagnostic.line) }
@@ -1969,14 +2085,24 @@ public final class RunSession {
     /// 3. All mutants in the declaration (function, etc.) containing the diagnostic's line (e.g. when a mutation changes a variable's type and a later line fails)
     /// 4. An error in a target file that matches none of these → the mutants of that file become suspects (`suspects`) and the caller bisects
     ///
-    /// 2 and 3 may remove innocent mutants as collateral, so the reason (detail) says so; 3 is attributed as `.declaration`
-    /// (collateral, not examined), 1 and 2 as `.direct`. A whole file is never removed at once
+    /// 3 may remove innocent mutants as collateral, so the reason (detail) says so: it is attributed as `.declaration`
+    /// (collateral, not examined). 1, and 2 with the line's only mutant, are `.direct`. 2 with several mutants and none
+    /// pinpointed is returned in `lines`: the caller bisects among them (`bisectLines`). (The compiler can put a mutant's own error outside its branch, on the switch
+    /// around it, and a statement or case removal has no branch to pinpoint. When a mutation elsewhere made the line
+    /// fail instead, that mutant keeps a CompileError it was not shown to have; the next build fails again without it, #406.)
+    /// On a line where another error is in a mutant's branch, an error outside the branches removes nothing: it may
+    /// follow from that mutant, and the next build decides. A `.direct` attribution replaces a collateral one that
+    /// another diagnostic gave the same mutant, so that the order of the errors in the log does not matter. A whole file is never removed at once
     /// (with dozens to hundreds of mutants per file, removing too many would thin out the results).
-    func analyzeCompileErrors(in log: String, mutants: [Mutant]) -> (culprits: [CompileCulprit], suspects: [Mutant]) {
+    func analyzeCompileErrors(in log: String, mutants: [Mutant]) -> (culprits: [CompileCulprit], suspects: [Mutant], lines: [UnpinpointedLine]) {
         let root = sourceDirectory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
         let byFile = Dictionary(grouping: mutants, by: \.file)
         var culprits: [Int: CompileCulprit] = [:]
         var suspects: [Int: Mutant] = [:]
+        // Lines with several mutants and an error in none of their branches, and the lines where an error was in a
+        // mutant's branch: the former are decided after every diagnostic was read (below)
+        var unpinpointedLines: [UnpinpointedLine] = []
+        var pinpointedLines: Set<String> = []
         for diagnostic in CompilerDiagnostic.errors(inLog: log) {
             let path = URL(fileURLWithPath: diagnostic.path).standardizedFileURL.resolvingSymlinksInPath().path
             guard path.hasPrefix(root) else { continue }
@@ -2013,11 +2139,145 @@ public final class RunSession {
                     pinpointed = [shortest]
                 }
             }
-            for m in (pinpointed.isEmpty ? onLine : pinpointed) where culprits[m.id] == nil {
+            if !pinpointed.isEmpty { pinpointedLines.insert("\(relative):\(diagnostic.line)") }
+            // None pinpointed and several mutants on the line: which of them fails is not known. Every mutant on the
+            // line is a candidate, a statement removal too (it has no branch to pinpoint)
+            if pinpointed.isEmpty, covering.count > 1 {
+                unpinpointedLines.append(UnpinpointedLine(file: relative, line: diagnostic.line, mutants: covering, description: description))
+                continue
+            }
+            for m in (pinpointed.isEmpty ? onLine : pinpointed) where culprits[m.id]?.attribution.isCollateral ?? true {
                 culprits[m.id] = CompileCulprit(mutant: m, attribution: .direct, detail: description)
             }
         }
-        return (culprits.values.sorted { $0.mutant.id < $1.mutant.id }, suspects.values.sorted { $0.id < $1.id })
+        // Lines that share a mutant (one that spans several lines) are one group for bisection, so that each mutant is
+        // in one group. A group with a line where another error was in a mutant's branch, or with a mutant that is a
+        // culprit already, waits for the next build: its error may follow from that mutant, and the next build,
+        // without it, shows whether the line still fails. The caller bisects among the rest (`bisectLines`); their
+        // mutants are no suspects (the suspects are left out of that bisection, and bisected after it when every line builds)
+        var groups: [(lines: [UnpinpointedLine], ids: Set<Int>)] = []
+        for entry in unpinpointedLines {
+            let ids = Set(entry.mutants.map(\.id))
+            let joined = groups.indices.filter { !groups[$0].ids.isDisjoint(with: ids) }
+            var merged = (lines: [entry], ids: ids)
+            for index in joined.reversed() {
+                merged.lines = groups[index].lines + merged.lines
+                merged.ids.formUnion(groups[index].ids)
+                groups.remove(at: index)
+            }
+            groups.append(merged)
+        }
+        var lines: [UnpinpointedLine] = []
+        for group in groups {
+            guard !group.lines.contains(where: { pinpointedLines.contains("\($0.file):\($0.line)") }),
+                  !group.ids.contains(where: { culprits[$0] != nil }) else { continue }
+            for id in group.ids { suspects[id] = nil }
+            var seen: Set<Int> = []
+            let mutants = group.lines.flatMap(\.mutants).filter { seen.insert($0.id).inserted }.sorted { $0.id < $1.id }
+            let first = group.lines.min { ($0.file, $0.line) < ($1.file, $1.line) } ?? group.lines[0]
+            lines.append(UnpinpointedLine(file: first.file, line: first.line, mutants: mutants, description: first.description))
+        }
+        return (culprits.values.sorted { $0.mutant.id < $1.mutant.id }, suspects.values.sorted { $0.id < $1.id }, lines)
+    }
+
+    /// The warning for the mutants of lines given up in the run that is resumed (nil when there are none).
+    static func resumedLineWarning(_ mutants: [Mutant]) -> RunWarning? {
+        guard !mutants.isEmpty else { return nil }
+        var seen: Set<String> = []
+        let places = mutants.map { "\($0.file):\($0.regionLines.start)" }.filter { seen.insert($0).inserted }
+        return RunWarning(kind: "compileErrorLineUnresolved",
+                          message: "\(mutants.count) mutants with build errors in none of their mutated branches were removed without being examined in the run that is resumed; each mutant's detail says why (\(places.prefix(3).joined(separator: ", "))\(places.count > 3 ? ", …" : ""))")
+    }
+
+    /// A line with several mutants and a build error in none of their mutated branches.
+    struct UnpinpointedLine: Equatable {
+        var file: String
+        var line: Int
+        var mutants: [Mutant]
+        /// The diagnostic, for the detail.
+        var description: String
+    }
+
+    /// What `bisectLines` found.
+    struct LineBisection {
+        /// The mutant whose line fails with it and builds without it, with its line.
+        var culprit: (mutant: Mutant, line: UnpinpointedLine)?
+        /// Mutants of lines that could not be bisected, by line: they go as collateral (not examined).
+        var unresolved: [(line: UnpinpointedLine, mutants: [Mutant])] = []
+        /// Why `unresolved` is not empty.
+        var reason: String?
+        /// Builds made.
+        var builds = 0
+        /// Every line built (with `othersLeftOut`): the cause is not among their mutants.
+        var allBuilt = false
+        /// `unresolved` holds a line that was never built without the others (no build was left for it): what the
+        /// caller left out (comparisons, suspects) may be its cause, and goes first (the line stays in the build).
+        var unresolvedUnbuilt = false
+    }
+
+    /// Bisects among the mutants of lines whose build errors are in none of their branches: first the build without
+    /// every such mutant (it must pass, or the errors come from elsewhere), then, line after line, whether the line's
+    /// mutants fail the build, and if so which one. One culprit is enough: the caller builds again, and a line that
+    /// still fails comes back. Lines without a culprit stay in the build. With `budget` builds used up, the mutants of
+    /// the line being bisected that are not shown to build are `unresolved`, and the other lines stay in the build: the
+    /// next build shows whether they still fail. With no build left at the start, every line is `unresolved`. When the
+    /// build without every such mutant fails, all of them are `unresolved`: the errors may come from elsewhere (which
+    /// line's error does is not told apart, so the lines that hold their own cause go with them; conservative).
+    ///
+    /// Builds for a line of n mutants, the only line: 1 (without them) + ⌈log₂ n⌉; each further line adds 1 (with it).
+    ///
+    /// `othersLeftOut`: mutants besides the lines' are left out of `base` (suspects of the same build). Then the last
+    /// line is not known to fail either and is built like the others; when every line builds, no line holds the cause
+    /// (`allBuilt`), and the caller goes on with the others, the lines in the build.
+    static func bisectLines(base: [Mutant], lines: [UnpinpointedLine], budget: Int, othersLeftOut: Bool = false,
+                            builds: ([Mutant]) throws -> Bool) rethrows -> LineBisection {
+        var outcome = LineBisection()
+        func build(_ mutants: [Mutant]) throws -> Bool? {
+            guard outcome.builds < budget else { return nil }
+            outcome.builds += 1
+            return try builds(mutants)
+        }
+        let limit = "the limit of bisect builds (--max-bisect-builds) was reached"
+        guard let baseBuilds = try build(base) else {
+            // No build left: nothing can be learned about any line, so all of them go at once (one rebuild, not one per line)
+            outcome.unresolved = lines.map { ($0, $0.mutants) }
+            outcome.unresolvedUnbuilt = true
+            outcome.reason = limit
+            return outcome
+        }
+        guard baseBuilds else {
+            outcome.unresolved = lines.map { ($0, $0.mutants) }
+            outcome.reason = "the build fails without them as well, so the errors may come from mutants elsewhere"
+            return outcome
+        }
+        var known = base
+        for (index, line) in lines.enumerated() {
+            // The last line, after every other line built: the whole build is known to fail with it (unless others
+            // were left out)
+            if index < lines.count - 1 || othersLeftOut {
+                guard let builds = try build(known + line.mutants) else {
+                    outcome.unresolved = [(line, line.mutants)]
+                    outcome.unresolvedUnbuilt = true
+                    outcome.reason = limit
+                    return outcome
+                }
+                if builds { known += line.mutants; continue }
+            }
+            var remaining = line.mutants
+            while remaining.count > 1 {
+                let half = Array(remaining.prefix(remaining.count / 2))
+                guard let builds = try build(known + half) else {
+                    outcome.unresolved = [(line, remaining)]
+                    outcome.reason = limit
+                    return outcome
+                }
+                if builds { known += half; remaining.removeFirst(half.count) } else { remaining = half }
+            }
+            if let culprit = remaining.first { outcome.culprit = (culprit, line) }
+            return outcome
+        }
+        outcome.allBuilt = true
+        return outcome
     }
 
     /// The byte offset of a (1-based) line/column (UTF-8 bytes) position in the text.
