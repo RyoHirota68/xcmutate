@@ -91,6 +91,21 @@ struct LikelyKillersTests {
         #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 8, stopsAtFirstFailure: true))
         #expect(three.worthRunningFirst(["AppTests/B"], startupSeconds: 10, stopsAtFirstFailure: true, controlDue: true))
         #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 20, stopsAtFirstFailure: true, controlDue: true))
+        // Just below, at and above the threshold in each case: stopping at the first failure with a run without
+        // mutants due (10 + 30 s saved against twice the start and 2 s), a run of every test (30 s against the start
+        // and 2 s), and a run of every test with a run without mutants due (30 + 30 s against twice the start and 2 s)
+        #expect(three.worthRunningFirst(["AppTests/B"], startupSeconds: 17.9, stopsAtFirstFailure: true, controlDue: true))
+        #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 18, stopsAtFirstFailure: true, controlDue: true))
+        #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 18.1, stopsAtFirstFailure: true, controlDue: true))
+        #expect(three.worthRunningFirst(["AppTests/B"], startupSeconds: 27.9, stopsAtFirstFailure: false))
+        #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 28, stopsAtFirstFailure: false))
+        #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 28.1, stopsAtFirstFailure: false))
+        #expect(three.worthRunningFirst(["AppTests/B"], startupSeconds: 27.9, stopsAtFirstFailure: false, controlDue: true))
+        #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 28, stopsAtFirstFailure: false, controlDue: true))
+        #expect(!three.worthRunningFirst(["AppTests/B"], startupSeconds: 28.1, stopsAtFirstFailure: false, controlDue: true))
+        // A negative start counts as none: the slow suite, which comes first, saves nothing, and a negative start
+        // must not make its run look cheaper than that
+        #expect(!Self.catalog.worthRunningFirst(["AppTests/ASlowTests"], startupSeconds: -100, stopsAtFirstFailure: true))
         // A suite whose time is not known
         let unknown = LikelyKillers(suites: [Self.suite("A", tests: 1, seconds: nil), Self.suite("B", tests: 1, seconds: 1)], totalTestCount: 2)!
         #expect(!unknown.worthRunningFirst(["AppTests/B"], startupSeconds: 0, stopsAtFirstFailure: true))
