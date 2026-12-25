@@ -1309,6 +1309,35 @@ public struct Gate: Sendable {
         public var message: String
     }
 
+    /// What the gates count of the results that are in: the mutants that a test detected, and the undetected ones
+    /// (Survived, NotReached) whose keys are not accepted. Every other result (CompileError, RunnerError,
+    /// NotActivated, Accepted) is outside the score. The early decision (`decided`) and the final score
+    /// (`RunReport.score`) count with this, so that both judge the same mutants.
+    public struct Tally: Sendable {
+        public private(set) var detected = 0
+        /// In the order they were added.
+        public private(set) var undetected: [MutantResult] = []
+
+        public init() {}
+
+        /// Each mutant once (by its id): a later result of the same mutant replaces nothing that was counted.
+        public init<S: Sequence>(_ results: S, accepted: Set<String>) where S.Element == MutantResult {
+            var seen: Set<Int> = []
+            for result in results where seen.insert(result.mutant.id).inserted { add(result, accepted: accepted) }
+        }
+
+        public mutating func add(_ result: MutantResult, accepted: Set<String>) {
+            if result.status.isDetected {
+                detected += 1
+            } else if result.status.isUndetected, !accepted.contains(result.mutant.key) {
+                undetected.append(result)
+            }
+        }
+
+        /// detected / (detected + undetected); nil when neither has a mutant.
+        public var score: Double? { detected + undetected.count == 0 ? nil : Double(detected) / Double(detected + undetected.count) }
+    }
+
     /// Whether the gates' result is decided whatever the mutants without a result turn out to be (`--stop-when-gate-decided`):
     /// "fails: …" as soon as one gate fails in every case, "passes: …" when every requested gate passes in every case
     /// (only `--fail-under` can be decided so; `--fail-on-survived` and `--baseline-report` can fail with any mutant
@@ -1318,7 +1347,14 @@ public struct Gate: Sendable {
     ///   - results: the results so far (an undetected mutant whose key is accepted does not count).
     ///   - pending: mutants that will still get a result.
     public func decided(results: [MutantResult], pending: Int, accepted: Set<String>) -> String? {
-        let undetected = results.filter { $0.status.isUndetected && !accepted.contains($0.mutant.key) }
+        decided(tally: Tally(results, accepted: accepted), pending: pending)
+    }
+
+    /// `decided(results:pending:accepted:)` from a tally of every result of the run so far: those of the executor and
+    /// those that were in before it started (`--reuse`, `--resume`). `pending` counts the mutants that will still get
+    /// a result, none of them in the tally.
+    public func decided(tally: Tally, pending: Int) -> String? {
+        let undetected = tally.undetected
         if failOnSurvived, let first = undetected.first {
             return "fails: --fail-on-survived, \(first.mutant.file):\(first.mutant.start.line) \(first.mutant.operator.rawValue) is \(first.status.rawValue)"
         }
@@ -1327,7 +1363,7 @@ public struct Gate: Sendable {
             return "fails: --baseline-report, \(new.mutant.file):\(new.mutant.start.line) \(new.mutant.operator.rawValue) is \(new.status.rawValue) and was not undetected in the earlier report"
         }
         guard let failUnder else { return nil }
-        let detected = Double(results.filter { $0.status.isDetected }.count)
+        let detected = Double(tally.detected)
         let missed = Double(undetected.count)
         let open = Double(pending)
         guard detected + missed + open > 0 else { return nil }

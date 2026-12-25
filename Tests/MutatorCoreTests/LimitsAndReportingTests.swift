@@ -498,6 +498,26 @@ struct LimitsAndReportingTests {
         #expect(baseline.decided(results: results, pending: 5, accepted: []) == nil)
     }
 
+    /// The tally counts each mutant once, by its id, and leaves out what the score leaves out.
+    @Test func theTallyCountsEachMutantOnce() {
+        let killed = MutantResult(mutant: ConfigJournalAndReportTests.mutant(0), status: .killed, killedBy: ["T/t()"], durationSeconds: nil, attempts: 0, detail: nil)
+        let survived = MutantResult(mutant: ConfigJournalAndReportTests.mutant(1), status: .survived, killedBy: [], durationSeconds: nil, attempts: 1, detail: nil)
+        var again = killed
+        again.status = .survived
+        let tally = Gate.Tally([killed, again, survived] + [MutantStatus.runnerError, .notActivated, .compileError, .accepted].enumerated().map {
+            MutantResult(mutant: ConfigJournalAndReportTests.mutant(2 + $0.offset), status: $0.element, killedBy: [], durationSeconds: nil, attempts: 0, detail: nil)
+        }, accepted: [])
+        #expect(tally.detected == 1)
+        #expect(tally.undetected.map(\.mutant.id) == [1])
+        #expect(tally.score == 0.5)
+        #expect(Gate.Tally([survived], accepted: [survived.mutant.key]).score == nil)
+        // The final score counts the same way, and the gate decides from either form alike
+        let report = ConfigJournalAndReportTests.report([(.killed, "A.swift"), (.survived, "A.swift"), (.notReached, "B.swift"), (.runnerError, "B.swift")])
+        #expect(report.score == Gate.Tally(report.results, accepted: []).score)
+        #expect(Gate(failUnder: 50).decided(tally: Gate.Tally(report.results, accepted: []), pending: 1)
+                == Gate(failUnder: 50).decided(results: report.results, pending: 1, accepted: []))
+    }
+
     /// The time of the mutant phase by its parts, largest first (a user asked where four hours had gone).
     @Test func theBreakdownSaysWhereTheTimeWent() {
         let breakdown = RunDurations.Breakdown(

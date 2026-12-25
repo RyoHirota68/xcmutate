@@ -673,6 +673,21 @@ struct ConfigJournalAndReportTests {
                       start: SourcePosition(line: 2, column: 5), original: "<", replacement: "<=", reason: reason)
     }
 
+    /// The score that the gates judge counts each mutant once, as the tally of `--stop-when-gate-decided` does: a mutant
+    /// listed twice (a Killed and a later Survived) counts with its first result. The score among reached mutants is
+    /// left as it was.
+    @Test func theScoreCountsEachMutantOnceAsTheEarlyGateDoes() {
+        func result(_ id: Int, _ status: MutantStatus) -> MutantResult {
+            MutantResult(mutant: Self.mutant(id), status: status, killedBy: status == .killed ? ["T/t()"] : [], durationSeconds: nil, attempts: 1, detail: nil)
+        }
+        let results = [result(0, .killed), result(0, .survived), result(1, .killed), result(2, .notReached)]
+        #expect(RunReport.score(results, reachedOnly: false) == Gate.Tally(results, accepted: []).score)
+        #expect(RunReport.score(results, reachedOnly: false) == 2.0 / 3.0)
+        #expect(RunReport.score(results, reachedOnly: true) == 2.0 / 3.0)
+        #expect(RunReport.score([result(0, .notReached)], reachedOnly: false) == 0)
+        #expect(RunReport.score([result(0, .notReached)], reachedOnly: true) == nil)
+    }
+
     /// Every candidate ignored: the reports say that nothing was evaluated, the leading reasons and where to look.
     @Test func aRunWhoseCandidatesWereAllIgnoredSaysWhy() {
         var report = Self.report([])

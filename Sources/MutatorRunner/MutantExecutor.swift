@@ -85,6 +85,15 @@ final class MutantExecutor: @unchecked Sendable {
         /// `warnStateLeft`, `warnPossibleStateLeft`). The tool prints them with `progress`; the tool's tests give each
         /// executor a recorder of its own, because `progress` is shared by the whole process and silent in tests.
         var cleanupProgress = ProgressSink.standard
+        /// The results that were in before the executor started and that it does not run (`--reuse`: Killed taken
+        /// over from an earlier run). They count for `--stop-when-gate-decided` as the final report counts them; the
+        /// progress, the workers and the times are of the mutants that run.
+        var settledBefore: [MutantResult] = []
+        /// What a decided gate does: cuts the run short. The tool's tests record the decision instead, because
+        /// `InterruptState` is shared by the whole process.
+        var decideGate: @Sendable (String) -> Bool = { InterruptState.decideGate($0) }
+        /// Where the line about a decided gate goes: printed with `progress` by the tool, recorded by its tests.
+        var gateProgress = ProgressSink.standard
     }
 
     /// Where some of the executor's progress lines go.
@@ -868,13 +877,28 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Call with the lock held. `--stop-when-gate-decided`: once the gates' result cannot change, the run is cut
     /// short as by the time limit (the report covers what has a result; `--resume` can go on).
+    /// The results from before the executor (`Inputs.settledBefore`) count as well, from a tally made once in `run`.
+    /// Once no mutant is left to run, nothing is decided here: there is nothing to save, and a decision would cut short
+    /// what follows the last mutant (the final run without mutants) and mark a whole run as stopped early. The final
+    /// report's gate decides.
     private func checkGate() {
-        guard let gate = inputs.config.stopWhenGateDecided, InterruptState.gateDecision == nil, !InterruptState.isInterrupted else { return }
-        guard let reason = gate.decided(results: Array(results.values), pending: max(total - executedCount, 0), accepted: acceptedKeys) else { return }
-        if InterruptState.decideGate(reason) {
-            progress("the gate's result is decided (\(reason)); stopping child processes and writing the results so far (--stop-when-gate-decided)")
+        guard let gate = inputs.config.stopWhenGateDecided, gateDecision == nil, InterruptState.gateDecision == nil, !InterruptState.isInterrupted else { return }
+        let pending = max(total - executedCount, 0)
+        guard pending > 0 else { return }
+        var tally = settledTally
+        for result in results.values { tally.add(result, accepted: acceptedKeys) }
+        guard let reason = gate.decided(tally: tally, pending: pending) else { return }
+        gateDecision = reason
+        if inputs.decideGate(reason) {
+            inputs.gateProgress.emit { "the gate's result is decided (\(reason)); stopping child processes and writing the results so far (--stop-when-gate-decided)" }
         }
     }
+
+    /// Call with the lock held. `--stop-when-gate-decided`: how the gate was decided in this run; nil while it is open.
+    private(set) var gateDecision: String?
+
+    /// The results of `Inputs.settledBefore` that are not among the mutants given to `run`, each mutant once.
+    private var settledTally = Gate.Tally()
 
     /// Call with the lock held.
     private lazy var acceptedKeys: Set<String> = inputs.config.accepted.keys
@@ -947,7 +971,11 @@ final class MutantExecutor: @unchecked Sendable {
         }
         total = toRun.count
         started = Date()
-        locked { checkGate() }
+        let given = Set(active.map(\.id))
+        locked {
+            settledTally = Gate.Tally(inputs.settledBefore.filter { !given.contains($0.mutant.id) }, accepted: acceptedKeys)
+            checkGate()
+        }
         if inputs.shared != nil, inputs.sharedSessions { sharedQueue = toRun } else { aloneQueue = toRun.map { ($0, nil) } }
 
         #if DEBUG

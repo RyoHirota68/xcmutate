@@ -431,4 +431,200 @@ import Testing
             #expect(executor.pending.isEmpty)
         }
     }
+
+    // MARK: --stop-when-gate-decided with results from before the executor (#373)
+
+    /// What one run with `--stop-when-gate-decided` gave: the gate's decision as the executor took it, the runs that had
+    /// been made by then, and the report and exit code that the run ends with.
+    struct GateRun {
+        var decision: String?
+        /// The model's log when the gate was decided: what had run by then.
+        var ranBeforeDecision: [String]?
+        var report: RunReport
+        var failures: [Gate.Failure]
+        var log: [String]
+        /// The executor's line about the decided gate, as it printed it.
+        var progress: [String]
+    }
+
+    /// Mutants 0 ..< `count`: those in `settled` are in before the executor starts (as `--reuse` or a CompileError leaves
+    /// them), the rest is given to the executor; of those, the ones in `resumed` take their verdict from the journal of
+    /// the run being resumed (true: a test failed), and the others in `reached` run with `behaviours`. With `stop`, the
+    /// gate is decided as the run goes; the decision is recorded and does not cut the run short, so that the report of
+    /// the whole run is there to compare with. The report and the gates are made as `RunSession` and `run` make them
+    /// for a run that the decision cut short: the mutants that had not run are left out.
+    private func gateRun(_ gate: Gate, count: Int, settled: [Int: MutantStatus], reached: Set<Int>, behaviours: [Int: Model.Behaviour],
+                         resumed: [Int: Bool] = [:], accepted: Set<Int> = [], stop: Bool = true, interruptedAlready: Bool = false,
+                         in directory: URL) throws -> GateRun {
+        let model = Model()
+        model.behaviours = behaviours
+        let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
+                                 extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+        var config = RunConfiguration(root: directory, files: [], changedLines: nil, onlyKeys: [], xcode: xcode, prepareCommand: nil,
+                                      workDirectory: directory.appendingPathComponent("work"))
+        config.stopWhenGateDecided = stop ? gate : nil
+        config.resume = !resumed.isEmpty
+        let mutants = (0..<count).map { ConfigJournalAndReportTests.mutant($0) }
+        config.accepted = AcceptedFile(accepted: accepted.sorted().map { AcceptedFile.Entry(key: mutants[$0].key, reason: "known", location: nil, acceptedAt: "2026-12-01") })
+        let before = settled.sorted { $0.key < $1.key }.map { id, status -> MutantResult in
+            var result = MutantResult(mutant: mutants[id], status: status, killedBy: status == .killed ? ["T/t()"] : [], durationSeconds: nil, attempts: 0, detail: nil)
+            if status == .killed { result.reused = true }
+            return result
+        }
+        final class Decisions: @unchecked Sendable {
+            let lock = NSLock()
+            var first: (reason: String, log: [String])?
+            var progress: [String] = []
+        }
+        let decisions = Decisions()
+        let journal = Journal(url: directory.appendingPathComponent("journal-\(UUID().uuidString).jsonl"))
+        try journal.start(fingerprint: "test")
+        for (id, failed) in resumed.sorted(by: { $0.key < $1.key }) {
+            let summary = TestSummary(result: failed ? "Failed" : "Passed", totalTestCount: 3, passedTests: failed ? 2 : 3, failedTests: failed ? 1 : 0,
+                                      skippedTests: 0, expectedFailures: 0, failures: failed ? [.init(test: "T/t()", message: "failed")] : [])
+            try journal.record(MutantObservation(key: mutants[id].key, id: id, attempt: 1, exitStatus: failed ? 65 : 0, timedOut: false, summary: summary,
+                                                 activated: true, runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60))
+        }
+        let invocation = Xcode(options: xcode, derivedData: directory)
+        let executor = MutantExecutor(
+            inputs: .init(session: RunSession(config: config), config: config, journal: journal, xctestrun: directory.appendingPathComponent("none.xctestrun"),
+                          xcode: invocation, evidence: BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0), selector: nil, timeout: 60,
+                          baselineTimeout: 60, shared: nil, switchCount: count, confirmation: .auto, sharedDestination: false, runner: model,
+                          settledBefore: before,
+                          decideGate: { [model] reason in
+                              model.lock.lock()
+                              let log = model.log
+                              model.lock.unlock()
+                              decisions.lock.lock()
+                              defer { decisions.lock.unlock() }
+                              if decisions.first == nil { decisions.first = (reason, log) }
+                              // An interrupt that came first keeps the run's reason, as `InterruptState.decideGate` does
+                              return !interruptedAlready
+                          },
+                          gateProgress: MutantExecutor.ProgressSink { message in
+                              decisions.lock.lock()
+                              defer { decisions.lock.unlock() }
+                              decisions.progress.append(message())
+                          }),
+            workers: [MutantExecutor.Worker(index: 0, xcode: invocation)])
+        let settledIDs = Set(settled.keys)
+        try executor.run(active: mutants.filter { !settledIDs.contains($0.id) }, reached: reached)
+        journal.close()
+        // The results as `RunSession` puts them together; with a decision, only those that were in when it was taken
+        var results: [Int: MutantResult] = Dictionary(uniqueKeysWithValues: before.map { ($0.mutant.id, $0) })
+        func ran(_ log: [String]) -> Set<Int> { Set(log.compactMap { $0.hasPrefix("m") ? Int($0.dropFirst()) : nil }) }
+        let ranThen = decisions.first.map { ran($0.log) }
+        let ranEver = ran(model.log)
+        // What did not run (NotReached, resumed) was in before the decision
+        for (id, result) in executor.results where ranThen == nil || !ranEver.contains(id) || ranThen?.contains(id) == true {
+            results[id] = result
+        }
+        // Accepted gaps are reported as Accepted at the end
+        for id in accepted where results[id]?.status.isUndetected == true { results[id]?.status = .accepted }
+        var report = RunReport(scope: "files", root: directory.path, files: ["App/Cart.swift"], skippedFiles: [:], baseline: nil,
+                               durations: RunDurations(), results: mutants.compactMap { results[$0.id] }, ignored: [], warnings: [])
+        report.interrupted = decisions.first != nil && results.count < count
+        report.pendingKeys = mutants.filter { results[$0.id] == nil }.map(\.key)
+        report.resumedCount = executor.resumedCount
+        return GateRun(decision: executor.gateDecision, ranBeforeDecision: decisions.first?.log, report: report,
+                       failures: gate.evaluate(report), log: model.log, progress: decisions.progress)
+    }
+
+    /// Three Killed taken over from an earlier run, one NotReached, one to run: the score lies between 3/5 and 4/5, so
+    /// `--fail-under 70` is open until the last mutant has run. The executor alone (1 NotReached, 1 to come) would have
+    /// taken it for a failure before that run, and the report of the three reused and the NotReached would have passed.
+    @Test func reusedKillsCountBeforeTheGateIsDecidedEarly() throws {
+        for (behaviour, passes) in [(Model.Behaviour.passes, false), (.fails, true)] {
+            try withTemporaryDirectory { directory in
+                let reused: [Int: MutantStatus] = [0: .killed, 1: .killed, 2: .killed]
+                let early = try gateRun(Gate(failUnder: 70), count: 5, settled: reused, reached: [4], behaviours: [4: behaviour], in: directory)
+                let whole = try gateRun(Gate(failUnder: 70), count: 5, settled: reused, reached: [4], behaviours: [4: behaviour], stop: false, in: directory)
+                // Not decided before mutant 4 ran: nothing is left to stop, so the gate is left to the end of the run
+                #expect(early.ranBeforeDecision == nil, "\(behaviour): \(early.decision ?? "")")
+                #expect(early.decision == nil)
+                #expect(early.log.filter { $0.hasPrefix("m") } == ["m4"])
+                // The same report and exit code as the run without early stopping
+                #expect(early.report.pendingKeys.isEmpty && whole.report.pendingKeys.isEmpty)
+                #expect(early.report.score == whole.report.score)
+                #expect(early.report.score == (passes ? 0.8 : 0.6))
+                #expect(early.failures == whole.failures)
+                #expect(Gate.exit(of: early.failures)?.code == (passes ? nil : ExitCodes.belowThreshold))
+            }
+        }
+    }
+
+    /// The same population when the gate is decided while mutants are still to come: the reused Killed count, each once.
+    @Test func aGateDecidedEarlyCountsWhatWasInBeforeTheExecutor() throws {
+        try withTemporaryDirectory { directory in
+            // 3 reused Killed, 3 to run (the first two survive). After two Survived: at most 4/6 = 66.7% < 70: decided as
+            // failing, with mutant 5 not run. The executor alone would have decided after the first Survived (at most 2/3)
+            let failing = try gateRun(Gate(failUnder: 70), count: 6, settled: [0: .killed, 1: .killed, 2: .killed], reached: [3, 4, 5],
+                                      behaviours: [3: .passes, 4: .passes, 5: .fails], in: directory)
+            #expect(failing.decision?.hasPrefix("fails: --fail-under, the score cannot reach 70.0% (at most 66.7% with 1 mutants still to come)") == true, "\(failing.decision ?? "")")
+            #expect(failing.ranBeforeDecision == ["m3", "m4"])
+            #expect(failing.report.pendingKeys == [ConfigJournalAndReportTests.mutant(5).key])
+            #expect(failing.report.score == 0.6)
+            #expect(Gate.exit(of: failing.failures)?.code == ExitCodes.belowThreshold)
+            // A pass: 3 reused Killed and a Killed of the executor, 2 to come: at least 4/6 = 66.7% >= 60
+            let passing = try gateRun(Gate(failUnder: 60), count: 6, settled: [0: .killed, 1: .killed, 2: .killed], reached: [3, 4, 5],
+                                      behaviours: [3: .fails, 4: .passes, 5: .passes], in: directory)
+            #expect(passing.decision?.hasPrefix("passes: --fail-under, the score stays at 60.0% or more (at least 66.7% with 2 mutants still to come)") == true, "\(passing.decision ?? "")")
+            #expect(passing.ranBeforeDecision == ["m3"])
+            #expect(passing.report.score == 1)
+            #expect(passing.failures.isEmpty)
+            // An exact threshold: 3 reused Killed, 1 Survived, 1 to come. At least 3/5 = 60%: passes at 60 at once
+            let exact = try gateRun(Gate(failUnder: 60), count: 5, settled: [0: .killed, 1: .killed, 2: .killed, 3: .survived], reached: [4],
+                                    behaviours: [4: .passes], in: directory)
+            #expect(exact.decision?.hasPrefix("passes: --fail-under, the score stays at 60.0% or more (at least 60.0% with 1 mutants still to come)") == true, "\(exact.decision ?? "")")
+            #expect(exact.ranBeforeDecision == [])
+            // An accepted gap (here a NotReached) does not count: 3 of at most 4
+            let accepted = try gateRun(Gate(failUnder: 75), count: 5, settled: [0: .killed, 1: .killed, 2: .killed], reached: [4],
+                                       behaviours: [4: .passes], accepted: [3], in: directory)
+            #expect(accepted.decision?.hasPrefix("passes: --fail-under, the score stays at 75.0% or more (at least 75.0% with 1 mutants still to come)") == true, "\(accepted.decision ?? "")")
+            // Resumed and reused together: 2 reused Killed, from the journal 1 Killed and 1 Survived, 2 to run. Open at
+            // first (at least 3/6, at most 5/6); after a Killed at least 4/6 = 66.7% >= 60, with 1 still to come.
+            // Without the reused Killed it would still be open (at least 2/4)
+            let resumed = try gateRun(Gate(failUnder: 60), count: 6, settled: [0: .killed, 1: .killed], reached: [2, 3, 4, 5],
+                                      behaviours: [4: .fails, 5: .passes], resumed: [2: true, 3: false], in: directory)
+            #expect(resumed.decision?.hasPrefix("passes: --fail-under, the score stays at 60.0% or more (at least 66.7% with 1 mutants still to come)") == true, "\(resumed.decision ?? "")")
+            #expect(resumed.ranBeforeDecision == ["m4"])
+            #expect(resumed.report.resumedCount == 2)
+            #expect(resumed.report.results.map(\.mutant.id) == [0, 1, 2, 3, 4])
+            #expect(resumed.report.score == 0.8)
+            #expect(resumed.failures.isEmpty)
+            // --fail-on-survived: a gap that was in before the executor decides it before anything runs
+            let survived = try gateRun(Gate(failOnSurvived: true), count: 3, settled: [0: .killed, 1: .survived], reached: [2],
+                                       behaviours: [2: .fails], in: directory)
+            #expect(survived.decision?.hasPrefix("fails: --fail-on-survived, App/Cart.swift:3 boundary is Survived") == true, "\(survived.decision ?? "")")
+            #expect(survived.ranBeforeDecision == [])
+        }
+    }
+
+    /// The line about a decided gate is printed once, by the executor that cut the run short; when the run was being
+    /// interrupted already, the gate is decided all the same and the interrupt's line stands alone.
+    @Test func theLineAboutADecidedGateComesFromTheRunItCutShort() throws {
+        try withTemporaryDirectory { directory in
+            for interrupted in [false, true] {
+                let run = try gateRun(Gate(failUnder: 70), count: 6, settled: [0: .killed, 1: .killed, 2: .killed], reached: [3, 4, 5],
+                                      behaviours: [3: .passes, 4: .passes, 5: .fails], interruptedAlready: interrupted, in: directory)
+                let reason = try #require(run.decision)
+                #expect(reason.hasPrefix("fails: --fail-under"))
+                #expect(run.progress == (interrupted ? [] : [
+                    "the gate's result is decided (\(reason)); stopping child processes and writing the results so far (--stop-when-gate-decided)",
+                ]))
+            }
+        }
+    }
+
+    /// Everything was in before the executor (every reached mutant reused): nothing is left to run, so nothing is cut
+    /// short, and the gate is the final report's.
+    @Test func whenEverythingWasReusedTheGateIsLeftToTheEnd() throws {
+        try withTemporaryDirectory { directory in
+            let run = try gateRun(Gate(failUnder: 70), count: 4, settled: [0: .killed, 1: .killed, 2: .killed], reached: [], behaviours: [:], in: directory)
+            #expect(run.decision == nil)
+            #expect(run.log.isEmpty)
+            #expect(run.report.score == 0.75)
+            #expect(run.failures.isEmpty)
+        }
+    }
 }
