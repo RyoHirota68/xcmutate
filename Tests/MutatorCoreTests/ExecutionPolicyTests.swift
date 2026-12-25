@@ -129,6 +129,7 @@ import Testing
             ("killerSuitesFirst = false", { $0.killerSuitesFirst = false }),
             ("trustSharedSurvivors needs shared processes", { $0.trustSharedSurvivors = true }),
             ("directLaunch = false", { $0.directLaunch = false }),
+            ("directLaunch = false", { $0.directLaunch = false; $0.launchDirectly = true }),
             ("stopAtFirstFailure = false", { $0.stopAtFirstFailure = false }),
             ("narrowGate = false", { $0.sharedProcess = true; $0.narrowGate = false }),
         ]
@@ -144,7 +145,7 @@ import Testing
             { $0.sharedProcessAuto = true; $0.sharedProcessByDefault = true },
             { $0.sharedProcess = true; $0.launchDirectly = true },
             { $0.launchDirectly = true },
-            { $0.launchDirectly = true; $0.stopAtFirstFailure = false; $0.directLaunch = false },
+            { $0.launchDirectly = true; $0.stopAtFirstFailure = false },
             { $0.impactMap = Self.map },
             { $0.selectTestsAutomatically = true; $0.selectTestsByReach = true; $0.recheckSurvivors = true },
             { $0.selectTestsByReach = true; $0.impactMap = Self.map; $0.recheckSurvivors = true },

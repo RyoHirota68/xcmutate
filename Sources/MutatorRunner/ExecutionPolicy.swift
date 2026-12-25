@@ -53,9 +53,10 @@ public struct ExecutionPolicy: Equatable, Sendable {
     public var narrowsByReach: Bool
     /// `--launch-directly`, as requested: without shared processes, the tool starts each mutant's test process itself.
     /// The run says when it could not (shared processes were used, or the project does not allow it) and uses
-    /// `xcodebuild`; a separate thing from `sharedDirectLaunch`.
+    /// `xcodebuild`. Its prerequisites and fallback differ from those of `sharedDirectLaunch`.
     public var launchDirectly: Bool
-    /// With shared processes: the tool starts the test host itself (`--no-direct-launch`: false).
+    /// The tool may start test hosts itself: for shared processes, and for `launchDirectly` (`--no-direct-launch`:
+    /// false, only with shared processes).
     public var sharedDirectLaunch: Bool
     /// With shared processes: a pass in one is a verdict (`--trust-shared-survivors`).
     public var trustSharedSurvivors: Bool
@@ -140,10 +141,12 @@ public struct ExecutionPolicy: Equatable, Sendable {
         if config.trustSharedSurvivors, !sharing {
             problems.append("trustSharedSurvivors needs shared processes (sharedProcess or sharedProcessAuto).")
         }
-        // `launchDirectly` prepares the tool's driver as shared processes do and reads these two as well
-        if !config.directLaunch, !sharing, !config.launchDirectly {
-            problems.append("directLaunch = false needs shared processes (sharedProcess or sharedProcessAuto) or launchDirectly.")
+        // Without shared processes, the tool starts test hosts only for `launchDirectly`, which `directLaunch = false`
+        // forbids: the two contradict each other there
+        if !config.directLaunch, !sharing {
+            problems.append("directLaunch = false needs shared processes (sharedProcess or sharedProcessAuto); with launchDirectly it would keep the tool from starting the test hosts that launchDirectly asks for.")
         }
+        // `launchDirectly` runs mutants with the tool's driver, which stops at the first failing test unless told not to
         if !config.stopAtFirstFailure, !sharing, !config.launchDirectly {
             problems.append("stopAtFirstFailure = false needs shared processes (sharedProcess or sharedProcessAuto) or launchDirectly.")
         }
