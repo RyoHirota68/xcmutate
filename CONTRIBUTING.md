@@ -329,7 +329,9 @@ Linux that a run on macOS did not confirm.
 `scripts/self-mutation-linux.py classify` lists every other verdict there (Survived, NotReached, Crash, Timeout,
 CompileError and the rest) as not examined, with the reason, and writes those keys for `--only` of a run on macOS. A
 part with a mutant that could not be run ends with exit 7 and fails, and the merge waits for every part: run the failed
-jobs again (`gh run rerun <run> --failed`).
+jobs again (`gh run rerun <run> --failed`). A part stopped at its time limit (270 minutes) continues from its journal
+then; a failed part starts again from the beginning and takes as long as it did. Running all jobs again makes a new
+plan, which uses none of the earlier parts.
 Without `--destination` the tool evaluates `#if` for macOS on Linux too, so the run makes the mutants of a run on macOS
 key for key (code under `#if os(macOS)` gets mutants that no test on Linux reaches, NotReached there) and those keys are
 the whole rest of the selection; `classify` refuses a run whose mutants were made for another platform. None of these

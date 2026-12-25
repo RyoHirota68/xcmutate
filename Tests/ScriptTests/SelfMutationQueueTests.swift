@@ -659,6 +659,27 @@ import Testing
             #expect(valid.status == 0, "\(valid.output)")
         }
     }
+
+    /// A part cut short is continued; when the continuation is refused (the journal does not match), the same call
+    /// starts it again from the beginning instead of leaving the run cut short to be continued again.
+    @Test func aPartThatCannotBeContinuedStartsAgain() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let cut = directory.appendingPathComponent("cut"), fail = directory.appendingPathComponent("fail")
+            try "1".write(to: cut, atomically: true, encoding: .utf8)
+            let environment = Self.environment(directory, seconds: 0.1, extra: ["FAKE_CUT": cut.path, "FAKE_FAIL": fail.path])
+            #expect(try Self.run(["plan", queue.path, "--parts", "1", "--", "--runner", "swiftpm", "Sources/A.swift"],
+                                 environment).status == 0)
+            let first = try Self.run(["part", queue.path, "1"], environment)
+            #expect(first.status == 130, "\(first.output)")
+            // The continuation fails once without a report of its own
+            try "1".write(to: fail, atomically: true, encoding: .utf8)
+            let second = try Self.run(["part", queue.path, "1"], environment)
+            #expect(second.status == 0 && second.output.contains("could not be continued (exit 1); starting it again"),
+                    "\(second.output)")
+            #expect(try Self.json(queue.appendingPathComponent("part-1/selection.json"))["exitStatus"] as? Int == 0)
+        }
+    }
 }
 
 /// scripts/self-mutation-split-replay.py: one selection split into n parts on the slots of heavy-slot.py.
