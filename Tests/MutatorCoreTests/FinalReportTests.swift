@@ -39,6 +39,8 @@ import Testing
         #expect(first.finishedAt == "2027-01-15T08:00:42Z")
         #expect(first.results.map(\.status) == [.killed, .survived])
         #expect(first.macroTargetFiles == nil)
+        // Reports of this version hold the bodies of `@inlinable` functions among their mutants
+        #expect(first.inlinableBodies == true)
     }
 
     @Test func theStateOfAnInterruptedRunIsReportedOnlyWhenItWasInterrupted() {
@@ -47,6 +49,9 @@ import Testing
         let cut = Self.inputs { $0.interrupted = true; $0.timeLimitReached = true; $0.gateDecision = "decided"; $0.pendingKeys = ["k"] }.build()
         #expect(cut.interrupted == true && cut.timeLimitReached == true && cut.gateDecidedEarly == true && cut.gateDecision == "decided")
         #expect(cut.pendingKeys == ["k"])
+        // Interrupted otherwise (Ctrl-C): neither the time limit nor a decided gate is claimed
+        let stopped = Self.inputs { $0.interrupted = true }.build()
+        #expect(stopped.interrupted == true && stopped.timeLimitReached == nil && stopped.gateDecidedEarly == nil && stopped.gateDecision == nil)
     }
 
     @Test func oneWarningForTheMutantsWithoutAnActivationRecord() {
