@@ -863,12 +863,13 @@ public struct RunReport: Codable, Sendable {
 /// Why a failed build put a mutant down as a CompileError. It is recorded with the mutant (the journal keeps it for
 /// `--resume`), so that what counts as examined never depends on the wording of the detail.
 public enum CompileAttribution: String, Codable, Sendable {
-    /// A diagnostic in the mutant's own mutated branch, or on a line where it is the only mutant: the mutant itself
-    /// does not compile.
+    /// A diagnostic in the mutant's own mutated branch, or on a line where it is the only mutant and the build without
+    /// it no longer fails there: the mutant itself does not compile.
     case direct
     /// A diagnostic on a line with several mutants but in none of their mutated branches, and the bisection among
     /// them could not be finished (`--max-bisect-builds`, or the build failed without them): the rest of the line was
-    /// removed, innocent ones possibly among them, so they were not examined (`MutantResult.collateral`).
+    /// removed, innocent ones possibly among them, so they were not examined (`MutantResult.collateral`). Also the only
+    /// mutant of a line whose error was in none of its branches, when the build without it failed on that line again.
     case line
     /// A diagnostic in the mutant's declaration but on no mutated line: every mutant of the declaration was removed,
     /// innocent ones among them (`MutantResult.collateral`). They were not examined.
@@ -895,6 +896,10 @@ struct CompileCulprit: Equatable {
     var mutant: Mutant
     var attribution: CompileAttribution
     var detail: String
+    /// A `.direct` culprit that is the only mutant on the lines of errors in none of its branches ("file:line"): it is
+    /// not shown to be the cause until a build without it, and with nothing else changed, passes (#406). Empty when
+    /// confirmed.
+    var unconfirmedLines: Set<String> = []
 }
 
 /// `--shard k/n`: which share a mutant belongs to.
