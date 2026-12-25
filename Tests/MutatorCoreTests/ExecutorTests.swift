@@ -482,8 +482,9 @@ import Testing
         for (id, failed) in resumed.sorted(by: { $0.key < $1.key }) {
             let summary = TestSummary(result: failed ? "Failed" : "Passed", totalTestCount: 3, passedTests: failed ? 2 : 3, failedTests: failed ? 1 : 0,
                                       skippedTests: 0, expectedFailures: 0, failures: failed ? [.init(test: "T/t()", message: "failed")] : [])
-            try journal.record(MutantObservation(key: mutants[id].key, id: id, attempt: 1, exitStatus: failed ? 65 : 0, timedOut: false, summary: summary,
-                                                 activated: true, runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60))
+            try journal.record(ConfigJournalAndReportTests.settled(MutantObservation(key: mutants[id].key, id: id, attempt: 1, exitStatus: failed ? 65 : 0,
+                                                                                    timedOut: false, summary: summary, activated: true, runnerErrorPattern: nil,
+                                                                                    durationSeconds: 0.1, timeoutSeconds: 60)))
         }
         let invocation = Xcode(options: xcode, derivedData: directory)
         let executor = MutantExecutor(
