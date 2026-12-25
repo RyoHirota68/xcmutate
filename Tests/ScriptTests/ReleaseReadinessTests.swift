@@ -872,6 +872,17 @@ import Testing
         print(reach({}, {"N.swift": [None, 'import Foundation\n@testable import X\nstruct N {\n    func n() {}\n}\n']}))
         samples = 'let samples = [\n    "a",\n    1,\n]\nstruct T {\n    func testX() { _ = samples }\n}\n'
         print(reach({"S.swift": samples.replace("1,", "2,")}, {"S.swift": [samples, samples.replace("1,", "2,")]}))
+        # Still a change outside the declarations: after a regex literal whose brackets do not close, an
+        # `@_exported` after another attribute, top-level code that changes a word that is also a modifier or an
+        # attribute
+        print(reach({}, {"R.swift": ['let r = /\\(/\nfunc h() {}\nrunAll()\n', 'let r = /\\(/\nfunc h() {}\nrunSome()\n']}))
+        print(reach({}, {"A.swift": ['func h() {}\n', '@testable @_exported import Foo\nfunc h() {}\n']}))
+        print(reach({}, {"M.swift": ['func h() {}\nconfigure(.public)\n', 'func h() {}\nconfigure(.private)\n']}))
+        print(reach({}, {"M.swift": ['func h() {}\nrun(@MainActor { a() })\n', 'func h() {}\nrun(@Sendable { a() })\n']}))
+        # A plain import counts with the imports of its whole test target (test_names_changed compares them)
+        print(json.dumps({k: sorted(v) for k, v in sorted(m.imported_modules({
+            "r:Tests/X/A.swift": 'import Foundation\n@testable import Y\n// import Z\n',
+            "r:Tests/W/B.swift": 'import struct Ops.Plus\n'}).items())}))
         # Survivors handed on are collected before any row changes: the order of the rows does not matter
         for order in ([0, 1, 2], [1, 0, 2]):
             rows = [{"check": "A", "status": "passed", "decided_by": {"handed": {"B": ["k1"]}}},
@@ -889,6 +900,8 @@ import Testing
         #expect(Array(lines.dropFirst(3)) == ["[\"hidden\", \"make\", \"t1\"]", "[\"hidden\", \"make\", \"t3\"]", "[\"H\", \"make\"]",
                                              "[\"helper\", \"testA\"]", "[\"usesSample\"]", "[\"*\"]", "[]",
                                              "[\"a\", \"b\"]", "[\"n\"]", "[\"testX\"]",
+                                             "[\"*\"]", "[\"*\"]", "[\"*\"]", "[\"*\"]",
+                                             "{\"W\": [\"Ops\"], \"X\": [\"Foundation\", \"Y\"]}",
                                              "[[\"A\", \"passed\"], [\"B\", \"failed\"], [\"C\", \"failed\"]]",
                                              "[[\"A\", \"passed\"], [\"B\", \"failed\"], [\"C\", \"failed\"]]"],
                 "\(result.output)")

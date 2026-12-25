@@ -1834,7 +1834,8 @@ def swift_declarations(text):
                 elif code[j] == "\n" and depth == 0:
                     break
                 j += 1
-            end, brace = j, -1
+            # Brackets that never close (a regex literal, which is not blanked): its line only
+            end, brace = (j if j < len(code) or depth == 0 else line_end), -1
         if brace >= 0 and kind in BLOCKS:
             depth, j = 0, brace
             while j < len(code):
@@ -1874,6 +1875,26 @@ def swift_declarations(text):
     return kept
 
 
+# The attributes and modifiers written before a declaration
+DECLARATION_PREFIX = re.compile(r"(?:(?:@(?!_exported)\w+(?:\([^()\n]*\))?|\b(?:final|public|private|fileprivate|internal"
+                                r"|open|static|override|nonisolated|indirect|package|required|convenience|dynamic|lazy"
+                                r"|weak|unowned|mutating|nonmutating)\b(?:\s*\(\s*set\s*\))?)\s*)+$")
+
+
+def imported_modules(files):
+    """{test target: the modules that its Swift files import} of `files` ({path: text}, paths under Tests/<target>/,
+    each maybe after "<revision>:"). Without MemberImportVisibility, a module imported in one file of a target makes
+    its extension members and operators visible in every file of it."""
+    found = {}
+    for path, text in files.items():
+        parts = path.split(":", 1)[-1].split("/")
+        target = parts[1] if len(parts) > 2 and parts[0] == "Tests" else ""
+        for match in re.finditer(r"^\s*(?:@\w+\s+)*import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?"
+                                 r"([\w.]+)", blank_swift(text or ""), flags=re.M):
+            found.setdefault(target, set()).add(match.group(1).split(".")[0])
+    return found
+
+
 def tests_reaching(changed, files):
     """The names of the functions of the test files `files` ({path: text}) that may run what the changed files
     (`changed`, {path: [text before, text after]}) declare: every function declared in a changed file, and every
@@ -1888,13 +1909,12 @@ def tests_reaching(changed, files):
         code, top = blank_swift(text or ""), [d for d in swift_declarations(text or "") if d["outer"] is None]
         kept = list(code)
         for d in top:
-            kept[d["start"]:d["end"] + 1] = [" "] * (d["end"] + 1 - d["start"])
-        rest = "".join(kept)
-        # An import is the file's own (but `@_exported`); attributes and modifiers of a declaration are not code
-        rest = re.sub(r"^\s*(?!@_exported)(?:@\w+\s+)*import\s+[^\n]*$", "", rest, flags=re.M)
-        rest = re.sub(r"@(?!_exported)\w+(?:\([^)\n]*\))?", "", rest)
-        rest = re.sub(r"\b(?:final|public|private|fileprivate|internal|open|static|override|nonisolated|indirect"
-                      r"|package|required|convenience|dynamic|lazy|weak|unowned|mutating|nonmutating)\b", "", rest)
+            # With the attributes and modifiers written before it
+            before = DECLARATION_PREFIX.search(code[:d["start"]])
+            start = before.start() if before else d["start"]
+            kept[start:d["end"] + 1] = [" "] * (d["end"] + 1 - start)
+        # A plain import counts with the imports of the whole target (imported_modules); `@_exported` here
+        rest = re.sub(r"^(?![^\n]*@_exported)\s*(?:@\w+\s+)*import\s+[^\n]*$", "", "".join(kept), flags=re.M)
         return re.sub(r"\s+", "", rest)
     for texts in changed.values():
         # A change outside any declaration may change what every test runs
@@ -1983,6 +2003,11 @@ def test_names_changed(source, parent, commit):
                     if text is None:
                         return None
                     files[f"{revision}:{file}"] = text
+            # A module that a target imports now, or no longer, in any of its files
+            imports = {revision: imported_modules({k: v for k, v in files.items() if k.startswith(f"{revision}:")})
+                       for revision in (parent, commit)}
+            if imports[parent] != imports[commit]:
+                return ["*"]
             reached = tests_reaching(changed, files)
             # A file whose functions cannot be read: any test may have changed
             found |= reached or {"*"}
