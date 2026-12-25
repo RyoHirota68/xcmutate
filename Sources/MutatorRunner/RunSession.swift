@@ -1199,8 +1199,10 @@ public final class RunSession {
             progress("tests selected by reach for \(narrowedCount) mutants; \(unnarrowedCount) were run against the whole selection\(allSuites)")
             testSelection?.recheckSurvivors = config.recheckSurvivors
             let narrowedOnly = executor.results.values.filter { $0.narrowedOnly == true && $0.status == .survived }.count
-            testSelection?.detectedNarrowedOnly = executor.results.values.filter { $0.narrowedOnly == true && $0.status.isDetected }.count
-            testSelection?.detectedNarrowedOnlyShared = executor.results.values.filter { $0.narrowedOnly == true && $0.status.isDetected && $0.sharedProcess == true }.count
+            // A Killed taken over by --reuse keeps the mark of its run: counted with the detections of this run
+            let detections = Array(executor.results.values) + results.values.filter { $0.reused == true }
+            testSelection?.detectedNarrowedOnly = detections.filter { $0.narrowedOnly == true && $0.status.isDetected }.count
+            testSelection?.detectedNarrowedOnlyShared = detections.filter { $0.narrowedOnly == true && $0.status.isDetected && $0.sharedProcess == true }.count
             testSelection?.survivedNarrowedOnly = narrowedOnly
             if narrowedOnly > 0 {
                 let message = "\(narrowedOnly) mutants are reported as Survived after passing only the tests that reach them; they were not run against the other tests (--no-recheck-survivors). A test that reads state left by a test that runs the mutated code (a singleton that one suite configures and another reads) could still detect them. They are marked `narrowedOnly` in the reports; run without --no-recheck-survivors to have them run against every test."
