@@ -154,6 +154,21 @@ def self_mutation_report(out=None):
     return report if report is not None and isinstance(report.get("results"), list) else None
 
 
+# The results of a mutant that a test detected (a crash or a hang of the tests counts: a test reached it)
+DETECTED_BY_TESTS = ("Killed", "Crash", "Timeout")
+
+
+def killed_tests(out=None):
+    """{stable key: the tests that detected it} of the mutants of self-mutation's report that tests detected (an empty
+    list when the report names none), or None without a report."""
+    report = self_mutation_report(out)
+    if report is None:
+        return None
+    return {r["mutant"]["key"]: [t for t in r.get("killedBy") or [] if isinstance(t, str)]
+            for r in report["results"] if isinstance(r, dict) and r.get("status") in DETECTED_BY_TESTS
+            and isinstance(r.get("mutant"), dict) and isinstance(r["mutant"].get("key"), str)}
+
+
 def survived_keys(out=None):
     """The stable keys of the Survived mutants of self-mutation's report, in its order (empty without a report)."""
     report = self_mutation_report(out) or {"results": []}
@@ -898,6 +913,12 @@ def write_record(record, name, status, start, minutes, line, before, interrupted
             entry["fallback"] = True
         if entry["result"] == "failed" and (line or "").endswith(SURVIVED_NOTE):
             entry["survived"] = survived_keys()
+        if entry["result"] in ("passed", "failed") and not entry.get("fallback"):
+            # The tests that killed each mutant: release-readiness.py runs a mutant again at the candidate when a
+            # later commit changed the file of a test that killed it (#435); none without a report
+            killed = killed_tests()
+            if killed is not None:
+                entry["killed"] = killed
     os.makedirs(OUT, exist_ok=True)
     with open(RELEASE_RESULTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, sort_keys=True) + "\n")
