@@ -11,9 +11,10 @@ import Foundation
 /// their shard index, and each field is combined by what it describes.
 /// - The same in every shard, or the merge is refused: the tool version, the scope, the commit, the candidates, the
 ///   reason for each skipped file, and the tests that the mutants were run against (`testSelection.mode`,
-///   `onlyTesting`, `skipTesting`, `recheckSurvivors`).
+///   `onlyTesting` except with `--select-tests auto`, `skipTesting`, `recheckSurvivors`).
 /// - Joined: the results, the mutants not run, the files, the skipped files, the ignored mutants, the warnings, the
-///   files of macro targets, the accepted mutants found Killed or stale, and the suites matched by `auto`.
+///   files of macro targets, the accepted mutants found Killed or stale, and the tests and suites chosen by `auto`
+///   (each shard chose them for the files of its own mutants).
 /// - Added up: the counts of `testSelection` that count mutants, the switches reached in the baselines (each shard
 ///   instruments only its own mutants), the resumed and reused results, and the durations (machine time).
 /// - Of the whole selection, taken from shard 1: the root, the settings, the generator, the exclusions and the sample.
@@ -205,7 +206,9 @@ public enum ShardMerge {
     }
 
     /// The tests that the shards ran their mutants against. A shard without mutants has none, and does not count. The
-    /// selection itself must be the same in every shard; the counts of mutants are added up.
+    /// selection must be the same in every shard, except the tests that `--select-tests auto` chose: each shard chose
+    /// them for the files of its own mutants, so they are joined (all tests, when a shard ran all of them), and a
+    /// mutant was run against those of its shard. The counts of mutants are added up.
     static func mergedTestSelection(_ shards: [Entry]) throws -> RunReport.TestSelection? {
         let present = shards.compactMap { s in s.report.testSelection.map { (name: s.name, selection: $0) } }
         guard let first = present.first else { return nil }
@@ -219,7 +222,8 @@ public enum ShardMerge {
         for other in present.dropFirst() {
             let (a, b) = (first.selection, other.selection)
             let recheckDiffers = a.recheckSurvivors != nil && b.recheckSurvivors != nil && a.recheckSurvivors != b.recheckSurvivors
-            if a.mode != b.mode || Set(a.onlyTesting) != Set(b.onlyTesting) || Set(a.skipTesting ?? []) != Set(b.skipTesting ?? []) || recheckDiffers {
+            let testsDiffer = a.mode != "auto" && Set(a.onlyTesting) != Set(b.onlyTesting)
+            if a.mode != b.mode || testsDiffer || Set(a.skipTesting ?? []) != Set(b.skipTesting ?? []) || recheckDiffers {
                 throw MergeError.different("\(first.name) ran its mutants against \(describe(a)), \(other.name) against \(describe(b))")
             }
         }
@@ -235,6 +239,9 @@ public enum ShardMerge {
         merged.survivedNarrowedOnly = total(\.survivedNarrowedOnly)
         merged.detectedNarrowedOnly = total(\.detectedNarrowedOnly)
         merged.detectedNarrowedOnlyShared = total(\.detectedNarrowedOnlyShared)
+        if merged.mode == "auto" {
+            merged.onlyTesting = all.contains { $0.onlyTesting.isEmpty } ? [] : Set(all.flatMap(\.onlyTesting)).sorted()
+        }
         merged.recheckSurvivors = all.compactMap(\.recheckSurvivors).first
         merged.fallback = all.contains { $0.fallback }
         merged.matches = joined(all.map(\.matches))

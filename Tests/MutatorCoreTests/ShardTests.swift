@@ -242,6 +242,28 @@ struct ShardTests {
         for order in [differentSelection, differentSelection.reversed()] {
             #expect(throws: ShardMerge.MergeError.self) { try ShardMerge.merge(Self.named(order)) }
         }
+        // --select-tests auto chooses the tests for each shard's own files: they are joined, in every order, and a
+        // shard that ran all tests makes the merged report say all tests
+        var auto = shards
+        auto[0].testSelection = RunReport.TestSelection(mode: "auto", fallback: false, onlyTesting: ["AppTests/CartTests"],
+                                                        matches: [TestSelector.Match(sourceFile: "App/Cart.swift", testFile: "AppTests/CartTests.swift", typeName: "CartTests")])
+        auto[1].testSelection = RunReport.TestSelection(mode: "auto", fallback: false, onlyTesting: ["AppTests/PriceTests"],
+                                                        matches: [TestSelector.Match(sourceFile: "App/Price.swift", testFile: "AppTests/PriceTests.swift", typeName: "PriceTests")])
+        for order in [auto, auto.reversed()] {
+            let m = try ShardMerge.merge(Self.named(order))
+            #expect(m.testSelection?.onlyTesting == ["AppTests/CartTests", "AppTests/PriceTests"])
+            #expect(m.testSelection?.matches.count == 2)
+            #expect(m.testSelection?.fallback == false)
+        }
+        auto[1].testSelection?.onlyTesting = []
+        auto[1].testSelection?.fallback = true
+        for order in [auto, auto.reversed()] {
+            let m = try ShardMerge.merge(Self.named(order))
+            #expect(m.testSelection?.onlyTesting == [])
+            #expect(m.testSelection?.fallback == true)
+        }
+        auto[1].testSelection?.skipTesting = ["AppTests/SlowTests"]
+        #expect(throws: ShardMerge.MergeError.self) { try ShardMerge.merge(Self.named(auto)) }
     }
 
     /// Reports of other sources, a key in the wrong shard, or a shard that lost mutants cannot make a complete report.
