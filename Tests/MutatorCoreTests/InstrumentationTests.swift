@@ -133,6 +133,12 @@ struct DiffFilterTests {
         #expect(DiffFilter.headerPath(Substring(prepended)) == decoded)
         // Not a quoted name after all (no closing quote): as it is, up to a tab
         #expect(DiffFilter.headerPath("\"b/odd.swift\tx") == "\"b/odd.swift")
+        // A name that does not start with a quote is not read as a quoted one, even with a quote inside
+        #expect(DiffFilter.headerPath("b/in\"side.swift\t") == "b/in\"side.swift")
+        // The first byte after the opening quote is read too: an escaped quote there does not end the name (a name
+        // without a prefix, as with `--no-prefix`), and a closing quote there ends it
+        #expect(DiffFilter.headerPath(#""\"lead.swift""# + "\t") == "\"lead.swift")
+        #expect(DiffFilter.headerPath(#""""# + "\t") == "")
     }
 
     /// The headers as git 2.55 prints them for such names (`--unified=0`, `core.quotePath=false`).
