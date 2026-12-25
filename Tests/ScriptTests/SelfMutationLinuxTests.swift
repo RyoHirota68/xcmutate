@@ -207,4 +207,154 @@ import Testing
             #expect(refused.status == 2 && refused.output.contains("differ"), "\(refused.output)")
         }
     }
+
+    /// Stands for `xcmutate list --format json --destination …`: the keys of FAKE_LINUX or FAKE_MACOS (comma-separated),
+    /// and its arguments appended to FAKE_CALLS.
+    static let fakeList = #"""
+    #!/usr/bin/python3
+    import json, os, sys
+    args = sys.argv[1:]
+    with open(os.environ["FAKE_CALLS"], "a") as f:
+        f.write(json.dumps(args) + "\n")
+    platform = args[args.index("--destination") + 1]
+    keys = os.environ["FAKE_LINUX" if platform == "platform=Linux" else "FAKE_MACOS"].split(",")
+    print(json.dumps({"files": [{"file": "Sources/A.swift", "mutants": [{"key": k} for k in keys if k]}]}))
+    """#
+
+    /// The keys that `#if` evaluated for Linux makes and for macOS does not, listed with the plan's tool and selection;
+    /// a selection with another option of `run` is not listed, and a checkout at another commit is refused.
+    @Test func listsTheKeysOfCodeThatOnlyLinuxCompiles() throws {
+        try withTemporaryDirectory { directory in
+            let (repository, head) = try Self.repository(directory)
+            let queue = directory.appendingPathComponent("queue")
+            try FileManager.default.createDirectory(at: queue, withIntermediateDirectories: true)
+            let tool = queue.appendingPathComponent("xcmutate")
+            try writeExecutable(Self.fakeList, to: tool)
+            let calls = directory.appendingPathComponent("calls.jsonl")
+            let environment = ["FAKE_CALLS": calls.path, "FAKE_LINUX": "K1,K2,L1,L2", "FAKE_MACOS": "K1,K2,M1"]
+            func plan(_ arguments: [String], head: String) throws {
+                try JSONSerialization.data(withJSONObject: ["arguments": arguments, "tool": tool.path, "head": head,
+                                                            "builtFrom": head]).write(to: queue.appendingPathComponent("plan.json"))
+            }
+            func list() throws -> (status: Int32, output: String, json: [String: Any]?) {
+                let json = queue.appendingPathComponent("linux-only-plan.json")
+                try? FileManager.default.removeItem(at: json)
+                let done = try #require(runProcess("/usr/bin/python3", [repository.appendingPathComponent("scripts/self-mutation-linux.py").path,
+                                                                        "linux-only-keys", queue.path, "--json", json.path],
+                                                   environment: environment))
+                return (done.status, done.output, (try? Data(contentsOf: json)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+            }
+            try plan(["--runner", "swiftpm", "--since", "abc"], head: head)
+            let listed = try list()
+            #expect(listed.status == 0 && listed.output.contains("2 mutants; only macOS: 1"), "\(listed.output)")
+            #expect(listed.json?["keys"] as? [String] == ["L1", "L2"])
+            #expect(listed.json?["head"] as? String == head && listed.json?["builtFrom"] as? String == head)
+            let made = ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+            #expect(made == [#"["list", "--format", "json", "--destination", "platform=Linux", "--since", "abc", "--"]"#,
+                             #"["list", "--format", "json", "--destination", "platform=macOS", "--since", "abc", "--"]"#])
+            try? FileManager.default.removeItem(at: calls)
+            try plan(["--runner=swiftpm", "Sources/A.swift"], head: head)
+            #expect(try list().json?["keys"] as? [String] == ["L1", "L2"])
+            #expect(((try? String(contentsOf: calls, encoding: .utf8)) ?? "").contains(#""--", "Sources/A.swift"]"#))
+            // Another option of run could make other mutants than the list: not listed, and the parts go on
+            try plan(["--runner", "swiftpm", "--since", "abc", "--operators", "boundary"], head: head)
+            let other = try list()
+            #expect(other.status == 0 && other.output.contains("not listed, the selection holds --operators"), "\(other.output)")
+            #expect(other.json?["keys"] as? [String] == [] && other.json?["notListed"] is String)
+            try plan(["--runner", "swiftpm", "--since", "abc"], head: String(repeating: "0", count: 40))
+            let elsewhere = try list()
+            #expect(elsewhere.status == 2 && elsewhere.output.contains("not at the plan's commit"), "\(elsewhere.output)")
+        }
+    }
+
+    /// The keys run with self-mutation.sh, --runner swiftpm, `#if` evaluated for Linux and --only, with the plan's tool;
+    /// no key, no run.
+    @Test func runsTheKeysOfCodeThatOnlyLinuxCompiles() throws {
+        try withTemporaryDirectory { directory in
+            let (repository, head) = try Self.repository(directory)
+            let calls = directory.appendingPathComponent("calls.jsonl")
+            try writeExecutable(#"""
+            #!/usr/bin/python3
+            import json, os, sys
+            with open(os.environ["FAKE_CALLS"], "a") as f:
+                f.write(json.dumps([sys.argv[1:], os.environ["XCMUTATE_BIN"], os.environ.get("SELF_MUTATION_BUILT_FROM"),
+                                    os.environ["SELF_MUTATION_OUT"]]) + "\n")
+            sys.exit(3)
+            """#, to: repository.appendingPathComponent("scripts/self-mutation.sh"))
+            let plan = directory.appendingPathComponent("linux-only-plan.json")
+            let out = directory.appendingPathComponent("out")
+            func run(_ keys: [String]) throws -> (status: Int32, output: String) {
+                try JSONSerialization.data(withJSONObject: ["keys": keys, "head": head, "tool": "/t/xcmutate", "builtFrom": head])
+                    .write(to: plan)
+                return try #require(runProcess("/usr/bin/python3", [repository.appendingPathComponent("scripts/self-mutation-linux.py").path,
+                                                                    "run-linux-only", plan.path, out.path],
+                                               environment: ["FAKE_CALLS": calls.path, "SELF_MUTATION_BUILT_FROM": "stale"]))
+            }
+            let none = try run([])
+            #expect(none.status == 0 && none.output.contains("nothing to run"), "\(none.output)")
+            #expect(!FileManager.default.fileExists(atPath: calls.path))
+            let two = try run(["L1", "L2"])
+            #expect(two.status == 3, "\(two.output)")
+            let call = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: calls)) as? [Any])
+            #expect(call[0] as? [String] == ["--runner", "swiftpm", "--destination", "platform=Linux", "--only", "L1", "--only", "L2"])
+            #expect(call[1] as? String == "/t/xcmutate" && call[2] as? String == head)
+            #expect((call[3] as? String).map { URL(fileURLWithPath: $0).lastPathComponent } == "out")
+        }
+    }
+
+    /// Killed, Survived and NotReached of code that only Linux compiles are decided on Linux; the other verdicts are
+    /// listed. Only a whole run with `#if` evaluated for Linux, at the commit of the keys and with exactly those keys
+    /// is classified.
+    @Test func decidesTheCodeThatOnlyLinuxCompiles() throws {
+        try withTemporaryDirectory { directory in
+            let (repository, head) = try Self.repository(directory)
+            let plan = directory.appendingPathComponent("linux-only-plan.json")
+            func write(_ keys: [String], notListed: String? = nil) throws {
+                var body: [String: Any] = ["keys": keys, "head": head, "tool": "/t/xcmutate", "onlyMacOS": 4]
+                if let notListed { body["notListed"] = notListed }
+                try JSONSerialization.data(withJSONObject: body).write(to: plan)
+            }
+            let arguments = ["--runner", "swiftpm", "--destination", "platform=Linux", "--only", "L1"]
+            let linux: [String: Any] = ["generator": ["platform Linux"]]
+            let verdicts = [("L1", "Killed"), ("L2", "Survived"), ("L3", "NotReached"), ("L4", "Crash")]
+            try write(verdicts.map(\.0))
+            let out = try Self.result(directory, "linux-only", arguments: arguments, head: head, verdicts: verdicts, report: linux)
+            let json = directory.appendingPathComponent("linux-only.json")
+            let decided = try Self.run(repository, ["classify-linux-only", plan.path, out.path, "--json", json.path])
+            #expect(decided.status == 0, "\(decided.output)")
+            #expect(decided.output.contains(": 4 mutants (and 4 in code that only macOS compiles, left to macOS)"), "\(decided.output)")
+            #expect(decided.output.contains("- 1 Killed, decided on Linux\n- 1 Survived, decided on Linux\n  - Sources/A.swift:1  L2\n- 1 NotReached"),
+                    "\(decided.output)")
+            #expect(decided.output.contains("- not decided: Crash at Sources/A.swift:1"), "\(decided.output)")
+            let written = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: json)) as? [String: Any])
+            #expect((written["decided"] as? [String: Any])?.keys.sorted() == ["Killed", "NotReached", "Survived"])
+            #expect((written["notDecided"] as? [Any])?.count == 1)
+
+            let cases: [(String, [String: Any], [String: Any], [(String, String)], String)] = [
+                ("mac", [:], ["generator": ["platform macOS"]], verdicts, "for the platform macOS, not for Linux"),
+                ("elsewhere", ["head": "other"], linux.merging(["commit": ["sha": "other"]]) { $1 }, verdicts,
+                 "was made at other, and the keys at"),
+                ("fewer", [:], linux, Array(verdicts.dropLast()), "1 missing, 0 not listed; first: L4"),
+                ("more", [:], linux, verdicts + [("L5", "Killed")], "0 missing, 1 not listed; first: L5"),
+                ("failed", ["exitStatus": 1], linux, verdicts, "ended with exit 1"),
+            ]
+            for (name, record, report, verdicts, expected) in cases {
+                let out = try Self.result(directory, name, arguments: arguments, head: head, verdicts: verdicts,
+                                          record: record, report: report)
+                let refused = try Self.run(repository, ["classify-linux-only", plan.path, out.path])
+                #expect(refused.status == 2 && refused.output.contains(expected), "\(name): \(refused.output)")
+            }
+            // No such code in the selection, or a selection that was not listed: nothing to read
+            try write([])
+            let none = try Self.run(repository, ["classify-linux-only", plan.path, directory.appendingPathComponent("missing").path])
+            #expect(none.status == 0 && none.output.contains(": 0 mutants"), "\(none.output)")
+            try write([], notListed: "the selection holds --operators")
+            let unlisted = try Self.run(repository, ["classify-linux-only", plan.path, directory.appendingPathComponent("missing").path])
+            #expect(unlisted.status == 0 && unlisted.output.contains("not run, the selection holds --operators"), "\(unlisted.output)")
+            // Keys were listed, and the run gave nothing
+            try write(["L1"])
+            let missing = try Self.run(repository, ["classify-linux-only", plan.path, directory.appendingPathComponent("missing").path])
+            #expect(missing.status == 2 && missing.output.contains("no readable"), "\(missing.output)")
+        }
+    }
 }

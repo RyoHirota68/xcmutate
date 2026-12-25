@@ -225,7 +225,7 @@ A candidate at one of these positions is not turned into a mutant. It is kept in
 | Reason | Position |
 |--------|----------|
 | `if-config-condition` | The condition of `#if` |
-| `inactive-if-config` | A branch of `#if` that the destination of the run does not compile (`#if os(iOS)` in a run on macOS). Decided for `os(…)`, `targetEnvironment(simulator)` / `(macCatalyst)` and `canImport(UIKit)` / `(AppKit)`, combined with `!`, `&&` and `||`; a branch that depends on anything else (`DEBUG`, `arch`, versions) is mutated as before. Only `run` knows a destination; `list` and `instrument` mutate every branch |
+| `inactive-if-config` | A branch of `#if` that the destination of the run does not compile (`#if os(iOS)` in a run on macOS). Decided for `os(…)`, `targetEnvironment(simulator)` / `(macCatalyst)` and `canImport(UIKit)` / `(AppKit)`, combined with `!`, `&&` and `||`; a branch that depends on anything else (`DEBUG`, `arch`, versions, `canImport` of other modules) is mutated as before. `run` takes the platform from `--destination` (with `--runner swiftpm` on Linux, `platform=Linux` for Linux, [usage.md](usage.md#running-the-tests-with-swift-test)), and so does `list --destination`; without one, `list` and `instrument` mutate every branch |
 | `macro-expansion` | Arguments and bodies of freestanding macros (`#Predicate`, `#Preview`, `#expect` …) |
 | `attribute-argument` | Arguments of attributes (`@Clamped(max: …)`, `@Test(.enabled(if: …))`) |
 | `type-context` | Generic `where` clauses, type constraints, inheritance clauses |

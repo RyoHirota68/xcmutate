@@ -5,6 +5,9 @@ a run of the same selection on macOS.
     scripts/self-mutation-linux.py classify <dir> [--json FILE] [--keys FILE]
     scripts/self-mutation-linux.py compare <macOS dir> <Linux dir> [--linux-times FILE] [--json FILE]
     scripts/self-mutation-linux.py times --repository OWNER/NAME --run ID [--attempt N] --json FILE
+    scripts/self-mutation-linux.py linux-only-keys <queue dir> --json FILE
+    scripts/self-mutation-linux.py run-linux-only <plan JSON> <dir>
+    scripts/self-mutation-linux.py classify-linux-only <plan JSON> <dir> [--json FILE]
 
 Each directory holds selection.json and report.json: a directory of scripts/self-mutation.sh, or <queue>/merged of
 scripts/self-mutation-queue.py (the job `merge` of .github/workflows/self-mutation-linux.yml writes one).
@@ -33,6 +36,17 @@ every key in both reports it counts the pair of verdicts, and it lists each key 
 macOS differs, the keys only one platform made, and the times: the wall time of each run and the machine time (the
 tool's own time on macOS; with --linux-times, the runner time of the jobs on Linux). Exit 0: every key that Linux
 decides and macOS made too has the same verdict on macOS; 1: some differ; 2: the results cannot be compared.
+
+Code that only Linux compiles (`#if os(Linux)`, `#if !os(macOS)`, the `#else` of `#if os(macOS)`) gets no mutant in
+that run, as on macOS. Its mutants are run apart, by the next three commands. `linux-only-keys` lists, with the tool of
+a plan of scripts/self-mutation-queue.py and that plan's selection (files, or --since; no other option), the keys that
+`xcmutate list --destination 'platform=Linux'` makes and `--destination 'platform=macOS'` does not, and writes them
+with the plan's commit into a JSON file. `run-linux-only` runs them with self-mutation.sh, --runner swiftpm
+--destination 'platform=Linux' and --only, in <dir> (nothing when there is no key). `classify-linux-only` checks that
+<dir> holds that run, whole, at the plan's commit and with exactly those keys, and decides Killed, Survived and
+NotReached there: no test on macOS can run code that macOS does not compile, so the tests on Linux are all the tests
+that can reach it, under the same selection of suites as a run on macOS. Crash, Timeout, CompileError and the rest are
+listed as not decided. No check counts these verdicts yet; a Survived among them is a gap of the tool's tests on Linux.
 
 `times` reads, through the GitHub API (GITHUB_TOKEN), the jobs of one attempt of a workflow run: its wall time from the
 start of the attempt until now and the runner time of its jobs (each from its start to its end, or until now).
@@ -221,7 +235,8 @@ def print_classification(result):
     if result["inactiveOnMacOS"]:
         files = sorted({str(entry["file"]) for entry in result["inactiveOnMacOS"]})
         print(f"- {len(result['inactiveOnMacOS'])} candidates in branches of `#if` that macOS does not compile, in"
-              f" {len(files)} file(s), got no mutant, as in a run on macOS")
+              f" {len(files)} file(s), got no mutant here, as in a run on macOS; the run of code that only Linux"
+              " compiles (`run-linux-only`) makes and decides those that Linux compiles")
 
 
 # --- compare ---------------------------------------------------------------------------------------------------------
@@ -330,6 +345,152 @@ def print_comparison(result):
               f" {minutes(times['linux'].get('runnerSeconds'))} ({len(times['linux'].get('jobs') or [])} jobs)")
 
 
+# --- code that only Linux compiles -----------------------------------------------------------------------------------
+
+# The verdicts that a run on Linux decides for code that only Linux compiles, and why the others are not decided
+DECIDED_LINUX_ONLY = ("Killed", "Survived", "NotReached")
+LINUX_ONLY_REASONS = {
+    "Crash": "a test process ended without a result; read the run's log",
+    "Timeout": "the tests did not end in time; the time a test takes depends on the runner",
+    "CompileError": "the mutant did not compile",
+}
+
+
+def selection_words(arguments):
+    """(the files, the ref of --since) of a plan's arguments, or Refused for any other option: `xcmutate list` takes
+    only those, and other options of `run` (operators, a config file) could make other mutants than the run's."""
+    files, since, position = [], None, 0
+    while position < len(arguments):
+        word = arguments[position]
+        if word in ("--runner", "--since"):
+            if position + 1 >= len(arguments):
+                raise Refused(f"the selection ends with {word} and no value")
+            if word == "--since":
+                since = arguments[position + 1]
+            position += 2
+            continue
+        if word.startswith("--since="):
+            since = word[len("--since="):]
+        elif word.startswith("-") and not word.startswith("--runner="):
+            raise Refused(f"the selection holds {word}: only files and --since are listed for code that only Linux"
+                          " compiles")
+        elif not word.startswith("--runner="):
+            files.append(word)
+        position += 1
+    return files, since
+
+
+def listed_keys(tool, platform, files, since):
+    """The keys of `xcmutate list --destination 'platform=<platform>'` for the selection."""
+    command = [tool, "list", "--format", "json", "--destination", f"platform={platform}"]
+    command += (["--since", since] if since else []) + ["--"] + files
+    done = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise Refused(f"xcmutate list for {platform} ended with exit {done.returncode}: {done.stderr.strip()[-500:]}")
+    try:
+        listed = json.loads(done.stdout)
+    except ValueError:
+        raise Refused(f"xcmutate list for {platform} printed no JSON")
+    keys = []
+    for entry in listed.get("files") or []:
+        if entry.get("skippedReason"):
+            # A file that could not be read for one platform cannot be compared
+            raise Refused(f"xcmutate list skipped {entry.get('file')} ({entry.get('skippedReason')})")
+        keys += [mutant["key"] for mutant in entry.get("mutants") or []]
+    if len(set(keys)) != len(keys):
+        raise Refused(f"xcmutate list for {platform} gave a key twice")
+    return set(keys)
+
+
+def linux_only_keys(queue):
+    plan = read_json(os.path.join(queue, "plan.json"))
+    if not isinstance(plan, dict) or not isinstance(plan.get("arguments"), list) or not plan.get("tool"):
+        raise Refused(f"no readable plan in {queue}/plan.json")
+    head = git("rev-parse", "HEAD").stdout.strip()
+    if head != plan.get("head"):
+        raise Refused(f"the checkout is at {head}, not at the plan's commit {plan.get('head')}")
+    result = dict(version=VERSION, head=plan["head"], tool=plan["tool"], builtFrom=plan.get("builtFrom"),
+                  arguments=plan["arguments"], keys=[], onlyMacOS=None, both=None, notListed=None)
+    try:
+        files, since = selection_words(plan["arguments"])
+    except Refused as refusal:
+        # The run of the parts goes on; the summary says why this code was not run
+        result["notListed"] = str(refusal)
+        return result
+    linux = listed_keys(plan["tool"], "Linux", files, since)
+    mac = listed_keys(plan["tool"], "macOS", files, since)
+    result.update(keys=sorted(linux - mac), onlyMacOS=len(mac - linux), both=len(linux & mac))
+    return result
+
+
+def read_linux_only_plan(path):
+    plan = read_json(path)
+    if not isinstance(plan, dict) or not isinstance(plan.get("keys"), list) or not plan.get("head"):
+        raise Refused(f"no readable list of the keys of code that only Linux compiles in {path}")
+    return plan
+
+
+def run_linux_only(plan_path, directory):
+    """Runs the keys with self-mutation.sh in `directory`; its exit status, or 0 when there is no key."""
+    plan = read_linux_only_plan(plan_path)
+    if not plan["keys"]:
+        print("self-mutation-linux: no mutant in code that only Linux compiles; nothing to run")
+        return 0
+    environment = dict(os.environ, SELF_MUTATION_OUT=os.path.abspath(directory), XCMUTATE_BIN=plan["tool"])
+    environment.pop("SELF_MUTATION_BUILT_FROM", None)
+    if plan.get("builtFrom"):
+        environment["SELF_MUTATION_BUILT_FROM"] = plan["builtFrom"]
+    arguments = ["--runner", "swiftpm", "--destination", "platform=Linux"]
+    for key in plan["keys"]:
+        arguments += ["--only", key]
+    return subprocess.run([os.path.join(HERE, "self-mutation.sh")] + arguments, cwd=REPO, env=environment).returncode
+
+
+def classify_linux_only(plan_path, directory):
+    plan = read_linux_only_plan(plan_path)
+    result = dict(version=VERSION, head=plan["head"], planned=len(plan["keys"]), onlyMacOS=plan.get("onlyMacOS"),
+                  notListed=plan.get("notListed"), decided={}, notDecided=[])
+    if not plan["keys"]:
+        return result
+    record, report = whole_run(directory, "swiftpm")
+    if platform_of(report) != "Linux":
+        raise Refused(f"the run in {directory} made its mutants for the platform {platform_of(report)}, not for Linux")
+    if record.get("head") != plan["head"]:
+        raise Refused(f"the run in {directory} was made at {record.get('head')}, and the keys at {plan['head']}")
+    results = verdicts(report)
+    if set(results) != set(plan["keys"]):
+        missing, other = sorted(set(plan["keys"]) - set(results)), sorted(set(results) - set(plan["keys"]))
+        raise Refused(f"the run in {directory} has results for other keys than those listed ({len(missing)} missing,"
+                      f" {len(other)} not listed; first: {(missing + other)[0]})")
+    for key in sorted(results):
+        status = results[key].get("status")
+        file, line = place(results[key])
+        if status in DECIDED_LINUX_ONLY:
+            result["decided"].setdefault(status, []).append(dict(key=key, file=file, line=line))
+        else:
+            result["notDecided"].append(dict(key=key, file=file, line=line, linux=status,
+                                             reason=LINUX_ONLY_REASONS.get(status, "no verdict that a run decides")))
+    return result
+
+
+def print_linux_only(result):
+    if result.get("notListed"):
+        print(f"Code that only Linux compiles, at {str(result['head'])[:12]}: not run, {result['notListed']}")
+        return
+    print(f"Code that only Linux compiles, at {str(result['head'])[:12]}: {result['planned']} mutants"
+          f" (and {result['onlyMacOS']} in code that only macOS compiles, left to macOS)")
+    if not result["planned"]:
+        return
+    for status in DECIDED_LINUX_ONLY:
+        entries = result["decided"].get(status, [])
+        print(f"- {len(entries)} {status}, decided on Linux")
+        if status != "Killed":
+            for entry in entries:
+                print(f"  - {entry['file']}:{entry['line']}  {entry['key']}")
+    for entry in result["notDecided"]:
+        print(f"- not decided: {entry['linux']} at {entry['file']}:{entry['line']} ({entry['reason']})  {entry['key']}")
+
+
 # --- times -----------------------------------------------------------------------------------------------------------
 
 def api(path):
@@ -392,6 +553,16 @@ def main():
     two.add_argument("linux")
     two.add_argument("--linux-times", help="the JSON file of `times` for the run on Linux")
     two.add_argument("--json")
+    keys = commands.add_parser("linux-only-keys", help="the keys of code that only Linux compiles, in a plan's selection")
+    keys.add_argument("queue")
+    keys.add_argument("--json", required=True)
+    running = commands.add_parser("run-linux-only", help="run the keys of linux-only-keys with self-mutation.sh")
+    running.add_argument("plan")
+    running.add_argument("directory")
+    decided = commands.add_parser("classify-linux-only", help="what that run decides")
+    decided.add_argument("plan")
+    decided.add_argument("directory")
+    decided.add_argument("--json")
     timed = commands.add_parser("times", help="the wall and runner time of a workflow run's attempt")
     timed.add_argument("--repository", required=True)
     timed.add_argument("--run", required=True, type=int)
@@ -406,7 +577,18 @@ def main():
             print(f"wall {minutes(result['wallSeconds'])}, runner {minutes(result['runnerSeconds'])}"
                   f" in {len(result['jobs'])} jobs")
             return 0
-        if options.command == "classify":
+        if options.command == "linux-only-keys":
+            result = linux_only_keys(options.queue)
+            write_json(options.json, result)
+            print(f"code that only Linux compiles: not listed, {result['notListed']}" if result["notListed"] else
+                  f"code that only Linux compiles: {len(result['keys'])} mutants; only macOS: {result['onlyMacOS']}")
+            return 0
+        if options.command == "run-linux-only":
+            return run_linux_only(options.plan, options.directory)
+        if options.command == "classify-linux-only":
+            result = classify_linux_only(options.plan, options.directory)
+            print_linux_only(result)
+        elif options.command == "classify":
             result = classify(options.directory)
             print_classification(result)
             if options.keys:
