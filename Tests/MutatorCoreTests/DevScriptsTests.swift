@@ -246,7 +246,9 @@ import Testing
             #expect(pullRequest.status == 0 && pullRequest.output == prefix.path + "4\n", "\(pullRequest.output)")
             let status = try Self.run(prefix, ["status"], slots: 4)
             #expect(status.output.contains("at most 3 for background checks"), "\(status.output)")
-            #expect(status.output.contains("background, 0 min") && status.output.contains("foreground, 0 min"), "\(status.output)")
+            // Minutes since each slot was taken: 0 on an idle Mac, more when a loaded one ran the calls above slowly; a
+            // single digit, as an age not taken from `since` (from 1970, say) would have many
+            #expect(status.output.contains(/background, \d min/) && status.output.contains(/foreground, \d min/), "\(status.output)")
 
             // A foreground slot opening does not let a background job in; a background one does
             let waiter = try Self.start(prefix, ["acquire", "part 4", "--class", "background", "--interval", "0.1",
@@ -390,7 +392,7 @@ import Testing
             let status = try Self.run(prefix, ["status"], slots: 1)
             #expect(status.output.contains("queue: 3 waiting"), "\(status.output)")
             #expect(status.output.contains("1. waiter 0 ") && status.output.contains("3. waiter 2 "), "\(status.output)")
-            #expect(status.output.contains("foreground, 0 min)"), "\(status.output)")
+            #expect(status.output.contains(/foreground, \d min\)/), "\(status.output)")
 
             var releasing = holder
             for (index, waiter) in waiters.enumerated() {
@@ -402,8 +404,22 @@ import Testing
                 #expect(Self.tickets(prefix).count == waiters.count - index - 1)
                 releasing = owners[index]
             }
-            let log = try String(contentsOfFile: prefix.path + ".log", encoding: .utf8)
-            #expect(log.contains(#""queue""#), "\(log)")
+            // The log records the slot going to them in the same order. Whether a later waiter was refused for the
+            // queue in between depends on when each one looked, so the refusal is checked where a ticket stands still
+            // (olderLiveTicketsGoFirstAndDeadOnesAreDropped)
+            let events = try Self.events(prefix)
+            let labels = Dictionary(events.filter { $0["event"] as? String == "request" }.compactMap { event in
+                (event["id"] as? String).map { ($0, event["label"] as? String ?? "") }
+            }) { first, _ in first }
+            let acquired = events.filter { $0["event"] as? String == "acquire" }.map { labels[$0["id"] as? String ?? ""] }
+            #expect(acquired == ["holder", "waiter 0", "waiter 1", "waiter 2"], "\(events)")
+        }
+    }
+
+    /// The events of the log, in the order they were written.
+    static func events(_ prefix: URL) throws -> [[String: Any]] {
+        try String(contentsOfFile: prefix.path + ".log", encoding: .utf8).split(separator: "\n").map {
+            try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
         }
     }
 
@@ -418,9 +434,12 @@ import Testing
             let refused = try Self.run(prefix, ["acquire", "PR 350", "--no-wait", "--pid", "\(a.processIdentifier)"], slots: 1)
             #expect(refused.status == 1 && refused.output.contains("asked earlier"), "\(refused.output)")
             #expect(!FileManager.default.fileExists(atPath: prefix.path))
+            let busy = try Self.events(prefix).filter { $0["event"] as? String == "busy" }
+            #expect(busy.map { $0["reason"] as? String } == ["queue"], "\(busy)")
             let status = try Self.run(prefix, ["status"], slots: 1)
-            #expect(status.output.contains("1. PR 344 checks 2026-12-25 01:00:00 JST (pid \(waiter.processIdentifier), foreground, 0 min)"),
-                    "\(status.output)")
+            let first = status.output.split(separator: "\n").first { $0.contains("1. PR 344 checks") } ?? ""
+            #expect(first.contains("1. PR 344 checks 2026-12-25 01:00:00 JST (pid \(waiter.processIdentifier), foreground, ")
+                    && first.contains(/, \d min\)$/), "\(status.output)")
 
             // The waiter ended: its ticket is dropped and the slot is taken
             Self.stop(waiter)
@@ -569,9 +588,7 @@ import Testing
             let clock = ["XCMUTATE_HEAVY_TEST_NOW": "1000"]
             _ = try Self.run(prefix, ["acquire", "PR 4 checks", "--no-wait", "--pid", "\(a.processIdentifier)"], environment: clock)
             _ = try Self.run(prefix, ["release", "--pid", "\(a.processIdentifier)"], environment: clock)
-            let events = try String(contentsOfFile: prefix.path + ".log", encoding: .utf8).split(separator: "\n").map {
-                try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
-            }
+            let events = try Self.events(prefix)
             #expect(events.map { $0["event"] as? String } == ["request", "acquire", "release"])
             #expect(events.allSatisfy { $0["time"] as? Double == 1000 && $0["class"] as? String == "foreground" })
             #expect(events[0]["label"] as? String == "PR 4 checks" && Set(events.compactMap { $0["id"] as? String }).count == 1)
