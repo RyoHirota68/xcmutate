@@ -403,6 +403,20 @@ import Testing
                 let refused = try Self.run(repository, ["classify-linux-only", plan.path, out.path])
                 #expect(refused.status == 2 && refused.output.contains(expected), "\(name): \(refused.output)")
             }
+            // Exit 7 of a mutant that could not be run: the others are decided, and it is listed
+            let unjudged = verdicts.dropLast() + [("L4", "RunnerError")]
+            let seven = try Self.result(directory, "seven", arguments: arguments, head: head, verdicts: Array(unjudged),
+                                        record: ["exitStatus": 7], report: linux)
+            let taken = try Self.run(repository, ["classify-linux-only", plan.path, seven.path])
+            #expect(taken.status == 0 && taken.output.contains("- 1 Survived, decided on Linux")
+                    && taken.output.contains("- not decided: RunnerError at Sources/A.swift:1 (the mutant could not be run"),
+                    "\(taken.output)")
+            // Exit 7 without such a mutant (something else was missing)
+            let other = try Self.result(directory, "seven-other", arguments: arguments, head: head, verdicts: verdicts,
+                                        record: ["exitStatus": 7], report: linux)
+            let refusedSeven = try Self.run(repository, ["classify-linux-only", plan.path, other.path])
+            #expect(refusedSeven.status == 2 && refusedSeven.output.contains("exit 7 and no mutant that could not be run"),
+                    "\(refusedSeven.output)")
             // No such code in the selection, or a selection that was not listed: nothing to read
             try write([])
             let none = try Self.run(repository, ["classify-linux-only", plan.path, directory.appendingPathComponent("missing").path])

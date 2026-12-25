@@ -352,7 +352,9 @@ an option other than files and `--since` is not listed, and the summary says so)
 result only when it is whole, made at the plan's commit, with `#if` evaluated for Linux and with exactly the listed keys,
 and decides Killed, Survived and NotReached there: no test on macOS can run code that macOS does not compile, so the
 tests that run on Linux are all the tests that can reach it, with the suites that self-mutation leaves out on either
-platform. Crash, Timeout, CompileError and the other verdicts are listed as not decided. No check counts these
+platform. Crash, Timeout, CompileError and the other verdicts are listed as not decided; a run that ended with exit 7 because a
+mutant could not be run (RunnerError, NotActivated) is taken too, with those mutants among them. A job `linux-only`
+that failed is red itself, and the merge job's summary says that it gave no result. No check counts these
 verdicts yet; a Survived there is a gap of the tool's tests, handled as one on macOS is.
 `scripts/self-mutation-split-replay.py` replays a selection (the reports of earlier runs, or a made-up
 one with slow outliers) split into 3, 4, 6, 12 and 24 parts on the slots and compares the wall time, the machine time

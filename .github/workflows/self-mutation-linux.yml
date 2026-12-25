@@ -302,20 +302,32 @@ jobs:
           { echo '```'; cat "$QUEUE/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       # The run of code that only Linux compiles: no artifact when the selection has no such mutant (the job was
-      # skipped) or the job gave none; the next step then says so or refuses
+      # skipped) or the job gave none; the next step then says so
       - uses: actions/download-artifact@v8
         if: ${{ !cancelled() && needs.linux-only.result != 'skipped' }}
+        continue-on-error: true
         with:
           name: ${{ inputs.name }}-plan${{ needs.plan.outputs.attempt }}-linux-only
           path: ${{ env.QUEUE }}/linux-only
 
+      # No check counts these verdicts yet: a job `linux-only` that failed (it is red itself) is said here and does not
+      # fail the merge of the parts. A result of a job that passed and that classify refuses does
       - name: What the run of code that only Linux compiles decides
         if: ${{ !cancelled() }}
         shell: bash
+        env:
+          LINUX_ONLY: ${{ needs.linux-only.result }}
         run: |
+          status=0
           scripts/self-mutation-linux.py classify-linux-only "$QUEUE/linux-only-plan.json" "$QUEUE/linux-only" \
-            --json "$QUEUE/linux-only.json" | tee "$QUEUE/linux-only-summary.txt"
+            --json "$QUEUE/linux-only.json" > "$QUEUE/linux-only-summary.txt" 2>&1 || status=$?
+          if [ "$status" -ne 0 ] && [ "$LINUX_ONLY" != success ]; then
+            echo "Code that only Linux compiles: no result, the job linux-only ended with $LINUX_ONLY" >> "$QUEUE/linux-only-summary.txt"
+            status=0
+          fi
+          cat "$QUEUE/linux-only-summary.txt"
           { echo '```'; cat "$QUEUE/linux-only-summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       # Only the jobs of this call (named with the input name): a caller's run holds its own jobs too
       - name: The times of this run

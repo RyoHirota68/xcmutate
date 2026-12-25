@@ -125,8 +125,8 @@ def selection_of(arguments):
     return out
 
 
-def whole_run(directory, runner):
-    """(selection.json, report.json) of a whole run with this runner, or Refused."""
+def whole_run(directory, runner, statuses=(0,)):
+    """(selection.json, report.json) of a whole run with this runner that ended with one of `statuses`, or Refused."""
     record = read_json(os.path.join(directory, "selection.json"))
     report = read_json(os.path.join(directory, "report.json"))
     if not isinstance(record, dict) or not isinstance(record.get("arguments"), list):
@@ -135,7 +135,7 @@ def whole_run(directory, runner):
         raise Refused(f"no readable report with results in {directory}/report.json")
     if runner_of(record["arguments"]) != runner:
         raise Refused(f"{directory} holds a run with {runner_of(record['arguments'])}, not with {runner}")
-    if record.get("exitStatus") != 0:
+    if record.get("exitStatus") not in statuses:
         raise Refused(f"the run in {directory} ended with exit {record.get('exitStatus')}")
     short = [what for what, flag in (("interrupted", report.get("interrupted")),
                                      ("stopped at its time limit", report.get("timeLimitReached")),
@@ -355,7 +355,12 @@ LINUX_ONLY_REASONS = {
     "Crash": "a test process ended without a result; read the run's log",
     "Timeout": "the tests did not end in time; the time a test takes depends on the runner",
     "CompileError": "the mutant did not compile",
+    "RunnerError": "the mutant could not be run; run the job again",
+    "NotActivated": "the mutant's switch was not seen to be on; run the job again",
 }
+# Exit 7 of a run without a gate: mutants that could not be run (RunnerError, NotActivated), listed as not decided
+UNJUDGED_EXIT = 7
+UNJUDGED = ("RunnerError", "NotActivated")
 
 
 def selection_words(arguments):
@@ -503,7 +508,7 @@ def classify_linux_only(plan_path, directory):
                   notDecided=[])
     if not plan["keys"]:
         return result
-    record, report = whole_run(directory, "swiftpm")
+    record, report = whole_run(directory, "swiftpm", statuses=(0, UNJUDGED_EXIT))
     if platform_of(report) != "Linux":
         raise Refused(f"the run in {directory} made its mutants for the platform {platform_of(report)}, not for Linux")
     if record.get("head") != plan["head"]:
@@ -517,6 +522,9 @@ def classify_linux_only(plan_path, directory):
         missing, other = sorted(set(plan["keys"]) - set(results)), sorted(set(results) - set(plan["keys"]))
         raise Refused(f"the run in {directory} has results for other keys than those listed ({len(missing)} missing,"
                       f" {len(other)} not listed; first: {(missing + other)[0]})")
+    if record.get("exitStatus") == UNJUDGED_EXIT and not any(result.get("status") in UNJUDGED for result in results.values()):
+        # Exit 7 for another reason than a mutant that could not be run
+        raise Refused(f"the run in {directory} ended with exit 7 and no mutant that could not be run")
     for key in sorted(results):
         status = results[key].get("status")
         file, line = place(results[key])
