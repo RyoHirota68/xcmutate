@@ -860,6 +860,10 @@ def self_mutation_dir_items(directories, facts, candidate, base, source):
         unfinished = record and record.get("exitStatus") is None
         if not record:
             items.append(item("self-mutation", "incomplete", line, **common))
+        elif run_checks.self_mutation_runner(record.get("arguments")) == "swiftpm":
+            # A run on Linux decides only Killed; its Survived would be counted as a verdict it does not make
+            items.append(item("self-mutation", "incomplete", f"{line}; the release counts runs of xcodebuild on macOS",
+                              **common))
         elif record.get("head") != candidate:
             items.append(item("self-mutation", "stale", f"run at {str(record.get('head'))[:12]}, not the candidate",
                               **common))
@@ -1521,7 +1525,16 @@ def reruns_at(directories, candidate):
     """[(report, selection, directory)] of the runs of scripts/self-mutation.sh at the candidate given with
     --self-mutation-dir that ran chosen mutants (--only) whole, on a clean tree, with the tool built from it."""
     found = []
+    run_checks = load("run-checks") if directories else None
     for directory in directories:
+        # A run with --runner swiftpm (Linux) decides only Killed: its Survived is no result of a run again
+        try:
+            with open(os.path.join(os.path.abspath(directory), "selection.json"), encoding="utf-8") as f:
+                arguments = (json.load(f) or {}).get("arguments")
+        except (OSError, ValueError, AttributeError):
+            arguments = None
+        if run_checks.self_mutation_runner(arguments) == "swiftpm":
+            continue
         kept = read_report_folder(os.path.abspath(directory))
         if not kept:
             # A run that ended without a report (the tool refuses --only when none of the keys names a mutant any

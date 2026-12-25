@@ -275,6 +275,17 @@ def fallback_note(base):
             " only shows that the tool runs on its source")
 
 
+def self_mutation_runner(arguments):
+    """The value of --runner among self-mutation.sh's arguments (`--runner X` or `--runner=X`); xcodebuild without."""
+    runner = "xcodebuild"
+    for previous, word in zip([None] + list(arguments or []), arguments or []):
+        if isinstance(word, str) and word.startswith("--runner="):
+            runner = word[len("--runner="):]
+        elif previous == "--runner":
+            runner = word
+    return runner
+
+
 def judge_self_mutation(out=None, head=None):
     """(status, result line) of the self-mutation run whose reports and selection.json are in `out`. It passes only
     for a whole run of the recorded selection at HEAD (or at `head`, the commit that scripts/release-readiness.py
@@ -288,6 +299,11 @@ def judge_self_mutation(out=None, head=None):
         return 1, f"self-mutation: no {where}/selection.json, so no record of what the run was given"
     note = record.get("note")
     prefix = note or "self-mutation"
+    if self_mutation_runner(record.get("arguments")) == "swiftpm":
+        # Without the tests that run only on macOS and the reach of the tests, such a run decides only Killed
+        # (CONTRIBUTING.md); its Survived and the rest are left to a run on macOS
+        return 1, (f"{prefix}: a run with --runner swiftpm is not this check; scripts/self-mutation-linux.py classify"
+                   " says what it decides")
     exit_status = record.get("exitStatus")
     ended = (" (the run has not ended, or was stopped before it could record its exit status)" if exit_status is None
              else f" (xcmutate run ended with exit {exit_status}; see the log)" if exit_status != 0 else "")

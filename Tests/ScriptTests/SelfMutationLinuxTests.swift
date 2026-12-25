@@ -96,6 +96,9 @@ import Testing
                 ("elsewhere", Self.linuxArguments, [:], ["commit": ["sha": "other"]], [("K1", "Killed")], "was made at other"),
                 ("platform", Self.linuxArguments, [:], ["generator": ["platform linux"]], [("K1", "Killed")],
                  "for the platform linux, not for macOS"),
+                // A file the tool could not mutate has no keys among those left to macOS
+                ("skipped", Self.linuxArguments, [:], ["skippedFiles": ["Sources/B.swift": "parse"]], [("K1", "Killed")],
+                 "did not mutate Sources/B.swift"),
             ]
             for (name, arguments, record, report, verdicts, expected) in cases {
                 let out = try Self.result(directory, name, arguments: arguments, head: head, verdicts: verdicts,
@@ -156,6 +159,10 @@ import Testing
             let mac = try Self.result(directory, "mac", arguments: ["--since", "base"], head: first, verdicts: verdicts)
             let same = try Self.result(directory, "same", arguments: Self.linuxArguments, head: scriptsOnly, verdicts: verdicts)
             #expect(try Self.run(repository, ["compare", mac.path, same.path]).status == 0)
+            // The workflow gives the parts --since as a full SHA: the commit decides, not the name it was given by
+            let sha = try Self.result(directory, "sha", arguments: ["--runner", "swiftpm", "--since", String(repeating: "b", count: 40)],
+                                      head: scriptsOnly, verdicts: verdicts)
+            #expect(try Self.run(repository, ["compare", mac.path, sha.path]).status == 0)
             let cases: [(String, [String], String, [String: Any], String)] = [
                 ("files", ["--runner", "swiftpm", "Sources/A.swift"], first, [:], "different selections"),
                 ("since", Self.linuxArguments, first, ["sinceCommit": "C"], "different commits (--since)"),

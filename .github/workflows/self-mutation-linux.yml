@@ -4,7 +4,7 @@
 #
 # A run on Linux decides only Killed. Its other verdicts, and code that Linux does not compile, are left to a run on
 # macOS (scripts/self-mutation-linux.py says why and lists the keys). The job summary shows both, and the artifact
-# `self-mutation-linux` holds the merged result, the keys left to macOS and the times of this run.
+# `self-mutation-linux` (the input `name`) holds the merged result, the keys left to macOS and the times of this run.
 #
 # Started by hand (`gh workflow run self-mutation-linux.yml -f arguments="--since <sha>"`) or by another workflow
 # (`uses: ./.github/workflows/self-mutation-linux.yml`), such as a pull request's run of its changed lines (#394).
@@ -29,6 +29,10 @@ on:
         description: "The toolchain, the tag of the swift container"
         type: string
         default: "6.3"
+      name:
+        description: "The prefix of the artifacts' names; give each call of one run its own"
+        type: string
+        default: self-mutation-linux
   workflow_call:
     inputs:
       arguments:
@@ -43,11 +47,15 @@ on:
       swift:
         type: string
         default: "6.3"
+      # The prefix of the artifacts' names. Artifacts belong to the caller's run: two calls in one run give two names
+      name:
+        type: string
+        default: self-mutation-linux
 
+# A called workflow gets at most its caller's permissions, and this repository's workflows grant only contents: read.
+# The times of the run's jobs (scripts/self-mutation-linux.py times) are read without the token when it may not.
 permissions:
   contents: read
-  # The times of the run's jobs (scripts/self-mutation-linux.py times)
-  actions: read
 
 env:
   # Inside the checkout, below .build/ (ignored by git), at the same path in every job's container
@@ -100,7 +108,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           overwrite: true
-          name: self-mutation-linux-plan
+          name: ${{ inputs.name }}-plan
           path: |
             ${{ env.QUEUE }}/plan.json
             ${{ env.QUEUE }}/xcmutate
@@ -130,7 +138,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: self-mutation-linux-plan
+          name: ${{ inputs.name }}-plan
           path: ${{ env.QUEUE }}
 
       # An artifact keeps no file mode
@@ -144,7 +152,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           overwrite: true
-          name: self-mutation-linux-part-${{ matrix.part }}
+          name: ${{ inputs.name }}-part-${{ matrix.part }}
           path: |
             ${{ env.QUEUE }}/part-${{ matrix.part }}/selection.json
             ${{ env.QUEUE }}/part-${{ matrix.part }}/report.json
@@ -158,7 +166,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           overwrite: true
-          name: self-mutation-linux-part-${{ matrix.part }}-logs-attempt-${{ github.run_attempt }}
+          name: ${{ inputs.name }}-part-${{ matrix.part }}-logs-attempt-${{ github.run_attempt }}
           path: ${{ env.QUEUE }}/part-${{ matrix.part }}/work/logs/
           if-no-files-found: ignore
           retention-days: 7
@@ -182,12 +190,12 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: self-mutation-linux-plan
+          name: ${{ inputs.name }}-plan
           path: ${{ env.QUEUE }}
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: self-mutation-linux-part-*
+          pattern: ${{ inputs.name }}-part-*
           path: ${{ env.QUEUE }}
 
       # Each part's artifact unpacks into a directory of the artifact's name; the queue reads part-<k>. The logs of a
@@ -195,14 +203,16 @@ jobs:
       - name: Merge the parts
         id: merge
         shell: bash
+        env:
+          NAME: ${{ inputs.name }}
         run: |
           chmod +x "$QUEUE/xcmutate"
-          rm -rf "$QUEUE"/self-mutation-linux-part-*-logs-attempt-*
-          for directory in "$QUEUE"/self-mutation-linux-part-*; do
+          rm -rf "$QUEUE/$NAME"-part-*-logs-attempt-*
+          for directory in "$QUEUE/$NAME"-part-*; do
             [ -d "$directory" ] && mv "$directory" "$QUEUE/part-${directory##*-part-}"
           done
-          # Exit 2: a part is missing or not whole. Otherwise the run's judgement as a check of macOS (1 with a
-          # Survived), which does not apply to a run on Linux: the next steps say what it decides
+          # Exit 2: a part is missing or not whole. Otherwise 1: a run with --runner swiftpm is not the check of
+          # macOS (scripts/run-checks.py --judge-self-mutation); the next steps say what it decides
           status=0
           scripts/self-mutation-queue.py merge "$QUEUE" || status=$?
           if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then exit "$status"; fi
@@ -229,7 +239,7 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           overwrite: true
-          name: self-mutation-linux
+          name: ${{ inputs.name }}
           path: |
             ${{ env.QUEUE }}/plan.json
             ${{ env.QUEUE }}/merged/

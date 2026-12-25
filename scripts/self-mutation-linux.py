@@ -44,6 +44,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -95,14 +96,16 @@ def runner_of(arguments):
 
 
 def selection_of(arguments):
-    """self-mutation.sh's arguments without --shard and --runner: the mutants that a run selects."""
+    """self-mutation.sh's arguments without --shard, --runner and --since: the mutants that a run selects. The commit
+    of --since is compared as selection.json's sinceCommit, which holds it whatever name it was given by (the workflow
+    gives the parts a full SHA)."""
     out, skip = [], False
     for word in arguments:
         if skip:
             skip = False
-        elif word in ("--shard", "--runner"):
+        elif word in ("--shard", "--runner", "--since"):
             skip = True
-        elif not word.startswith(("--shard=", "--runner=")):
+        elif not word.startswith(("--shard=", "--runner=", "--since=")):
             out.append(word)
     return out
 
@@ -127,6 +130,9 @@ def whole_run(directory, runner):
                                      ("keys left to run", report.get("pendingKeys"))) if flag]
     if short:
         raise Refused(f"the run in {directory} is not whole: {', '.join(short)}")
+    # A file that the tool could not mutate has no keys, so the keys left to macOS would not be the rest of the selection
+    if report.get("skippedFiles"):
+        raise Refused(f"the run in {directory} did not mutate {', '.join(sorted(report['skippedFiles']))}: run them on macOS")
     made_at = (report.get("commit") or {}).get("sha") if isinstance(report.get("commit"), dict) else None
     if made_at != record.get("head"):
         raise Refused(f"{directory}/report.json was made at {made_at}, not at {record.get('head')}")
@@ -306,11 +312,19 @@ def print_comparison(result):
 # --- times -----------------------------------------------------------------------------------------------------------
 
 def api(path):
-    request = urllib.request.Request("https://api.github.com" + path, headers={
-        "Accept": "application/vnd.github+json", "Authorization": "Bearer " + os.environ.get("GITHUB_TOKEN", ""),
-        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "xcmutate-self-mutation-linux"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.load(response)
+    """GET of the GitHub API. A token without `actions: read` (a workflow that calls this one may not grant it) is
+    refused; the jobs of a public repository's runs are read without the token then."""
+    headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+               "User-Agent": "xcmutate-self-mutation-linux"}
+    token = os.environ.get("GITHUB_TOKEN", "")
+    for authorization in ([{"Authorization": "Bearer " + token}] if token else []) + [{}]:
+        try:
+            request = urllib.request.Request("https://api.github.com" + path, headers={**headers, **authorization})
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if not authorization or error.code not in (401, 403):
+                raise
 
 
 def parse_time(text):

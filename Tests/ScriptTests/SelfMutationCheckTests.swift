@@ -309,6 +309,9 @@ func repositoryIsAGitWorkTree() -> Bool {
             let equals = try Self.selfMutation(["--runner=swiftpm", file], out: directory.appendingPathComponent("e"),
                                                report: try Self.report(["Killed"]))
             #expect(!(try #require(equals.calls.only)).contains("--scheme"))
+            // Such a run decides only Killed (scripts/self-mutation-linux.py): it never passes as the check of macOS
+            let judged = try Self.judge(directory.appendingPathComponent("e"))
+            #expect(judged.status == 1 && judged.output.contains("--runner swiftpm is not this check"), "\(judged.output)")
         }
     }
 

@@ -331,7 +331,8 @@ CompileError, no verdict) as not examined, with the reason, and writes those key
 Without `--destination` the tool evaluates `#if` for macOS on Linux too, so the run makes the mutants of a run on macOS
 key for key (code under `#if os(macOS)` gets mutants that no test on Linux reaches, NotReached there) and those keys are
 the whole rest of the selection; `classify` refuses a run whose mutants were made for another platform. None of these
-keys is counted as Killed or Survived from Linux. `scripts/self-mutation-linux.py compare <run on macOS> <run on Linux>`
+keys is counted as Killed or Survived from Linux, and `scripts/run-checks.py --judge-self-mutation` and
+`scripts/release-readiness.py` do not take a run with `--runner swiftpm` for the check of macOS. `scripts/self-mutation-linux.py compare <run on macOS> <run on Linux>`
 checks the Linux decisions against a run of the same selection and sources on macOS, key by key, with the times of
 both.
 `scripts/self-mutation-split-replay.py` replays a selection (the reports of earlier runs, or a made-up

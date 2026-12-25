@@ -627,8 +627,10 @@ import Testing
             #expect(outside.status == 2 && outside.output.contains("not one of the plan's parts"), "\(outside.output)")
             let renumbered = try Self.run(["plan", queue.path, "--parts", "4"], environment)
             #expect(renumbered.status == 2 && renumbered.output.contains("never renumbered"), "\(renumbered.output)")
+            // The parts are merged, but a run with --runner swiftpm is not the check of macOS (exit 1, which the
+            // workflow lets through to classify)
             let merged = try Self.run(["merge", queue.path], environment)
-            #expect(merged.status == 0, "\(merged.output)")
+            #expect(merged.status == 1 && merged.output.contains("--runner swiftpm is not this check"), "\(merged.output)")
             #expect(Set(try Self.mergedKeys(queue)) == Self.keys)
             let valid = try Self.evidence(["validate", queue.appendingPathComponent("merged").path])
             #expect(valid.status == 0, "\(valid.output)")
