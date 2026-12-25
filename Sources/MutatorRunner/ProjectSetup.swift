@@ -674,13 +674,6 @@ public enum ProjectSetup {
                         hasPackage: items.contains("Package.swift"))
     }
 
-    /// The shared schemes (`xcshareddata/xcschemes`) of a workspace or project, read from its files without running
-    /// `xcodebuild -list` (which resolves the packages); for a workspace also those of the projects it lists. Nil when
-    /// the files do not tell all the schemes that `xcodebuild` would list: a project without a shared scheme (`xcodebuild`
-    /// then makes schemes of its own, one per target, or takes a user's scheme, which a work copy of the repository does
-    /// not have when git ignores `xcuserdata`), a project that refers to a local Swift package (whose schemes `xcodebuild`
-    /// lists too) or to a folder (which may be one), and a workspace whose members are not all projects listed directly in it.
-    /// - Parameter path: the `.xcworkspace` or `.xcodeproj`, relative to `directory`.
     /// The files and folders that a workspace lists (`<FileRef location = "group:Pods/Pods.xcodeproj">`), relative to
     /// its directory; locations of other kinds and those nested in groups are left out. Nil when the workspace cannot
     /// be read.
@@ -692,6 +685,13 @@ public enum ProjectSetup {
         }
     }
 
+    /// The shared schemes (`xcshareddata/xcschemes`) of a workspace or project, read from its files without running
+    /// `xcodebuild -list` (which resolves the packages); for a workspace also those of the projects it lists. Nil when
+    /// the files do not tell all the schemes that `xcodebuild` would list: a project without a shared scheme (`xcodebuild`
+    /// then makes schemes of its own, one per target, or takes a user's scheme, which a work copy of the repository does
+    /// not have when git ignores `xcuserdata`), a project that refers to a local Swift package (whose schemes `xcodebuild`
+    /// lists too) or to a folder (which may be one), and a workspace whose members are not all projects listed directly in it.
+    /// - Parameter path: the `.xcworkspace` or `.xcodeproj`, relative to `directory`.
     public static func schemesInFiles(kind: String, path: String, directory: URL) -> [String]? {
         let container = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : directory.appendingPathComponent(path)).standardizedFileURL
         var projects = [container]

@@ -118,7 +118,7 @@ fi
 
 # The tests that run the built executable fail in the baseline when Sources/xcmutate is mutated: the executable
 # inherits the variable that sends a test process's standard error to the record file, so its messages are not seen.
-SLOW=(ExecutionOracleTests CompilableShapesTests EmbeddingTokenTests CommandLineTests FixtureExpectationTests
+SLOW=(ExecutionOracleTests CompilableShapesTests EmbeddingTokenTests CommandLineTests PlanCommandTests FixtureExpectationTests
       "SwiftPMRunnerTests/unsupportedOptionsAreRefused()")
 # The test target ScriptTests holds the tests of the repository's scripts. It depends on none of the tool's modules
 # (Package.swift), so its tests cannot evaluate a switch of the instrumented sources; they give the scripts stand-ins for

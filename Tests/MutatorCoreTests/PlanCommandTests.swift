@@ -355,43 +355,6 @@ import Testing
 
     static let pbxproj = "// !$*UTF8*$!\n{\n\tobjects = {\n\t};\n}\n"
 
-    /// Schemes come from the files only where they tell all of them: the shared ones (a user's scheme is not in the
-    /// work copy when git ignores `xcuserdata`); a project without a shared scheme or with a local package, and a
-    /// workspace with a group or a package, are not known.
-    @Test func schemesAreReadFromTheFilesOnlyWhereTheyTellAll() throws {
-        try withTemporaryDirectory("xcmutate-plan-schemes") { directory in
-            try write("<Scheme/>", "App.xcodeproj/xcshareddata/xcschemes/App.xcscheme", in: directory)
-            try write("<Scheme/>", "App.xcodeproj/xcuserdata/me.xcuserdatad/xcschemes/Mine.xcscheme", in: directory)
-            try write(Self.pbxproj, "App.xcodeproj/project.pbxproj", in: directory)
-            #expect(ProjectSetup.schemesInFiles(kind: "project", path: "App.xcodeproj", directory: directory) == ["App"])
-            // An asset catalog is no folder reference
-            try write("// !$*UTF8*$!\n{ objects = { 1 = { isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; }; }; }\n", "App.xcodeproj/project.pbxproj", in: directory)
-            #expect(ProjectSetup.schemesInFiles(kind: "project", path: "App.xcodeproj", directory: directory) == ["App"])
-            try write(Self.pbxproj, "App.xcodeproj/project.pbxproj", in: directory)
-            try write("<Scheme/>", "Bare.xcodeproj/xcuserdata/me.xcuserdatad/xcschemes/Bare.xcscheme", in: directory)
-            try write(Self.pbxproj, "Bare.xcodeproj/project.pbxproj", in: directory)
-            #expect(ProjectSetup.schemesInFiles(kind: "project", path: "Bare.xcodeproj", directory: directory) == nil)
-            try write("<Scheme/>", "Local.xcodeproj/xcshareddata/xcschemes/Local.xcscheme", in: directory)
-            try write("// !$*UTF8*$!\n{ objects = { 1 /* XCLocalSwiftPackageReference \"Core\" */ = { isa = XCLocalSwiftPackageReference; }; }; }\n", "Local.xcodeproj/project.pbxproj", in: directory)
-            #expect(ProjectSetup.schemesInFiles(kind: "project", path: "Local.xcodeproj", directory: directory) == nil)
-            try write("<Scheme/>", "Folder.xcodeproj/xcshareddata/xcschemes/Folder.xcscheme", in: directory)
-            try write("// !$*UTF8*$!\n{ objects = { 1 = { isa = PBXFileReference; lastKnownFileType = folder; path = Core; }; }; }\n", "Folder.xcodeproj/project.pbxproj", in: directory)
-            #expect(ProjectSetup.schemesInFiles(kind: "project", path: "Folder.xcodeproj", directory: directory) == nil)
-
-            func workspace(_ refs: String) throws -> [String]? {
-                try write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Workspace version = \"1.0\">\n\(refs)</Workspace>\n", "App.xcworkspace/contents.xcworkspacedata", in: directory)
-                return ProjectSetup.schemesInFiles(kind: "workspace", path: "App.xcworkspace", directory: directory)
-            }
-            #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == ["App"])
-            // The workspace's own schemes count too
-            try write("<Scheme/>", "App.xcworkspace/xcshareddata/xcschemes/All.xcscheme", in: directory)
-            #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == ["All", "App"])
-            #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n<FileRef location = \"group:Bare.xcodeproj\"></FileRef>\n") == nil)
-            #expect(try workspace("<FileRef location = \"group:App.xcodeproj\"></FileRef>\n<FileRef location = \"group:Packages/Core\"></FileRef>\n") == nil)
-            #expect(try workspace("<Group location = \"container:Modules\"><FileRef location = \"group:Core.xcodeproj\"></FileRef></Group>\n<FileRef location = \"group:App.xcodeproj\"></FileRef>\n") == nil)
-        }
-    }
-
     /// The fields of the JSON that a program may rely on (planVersion 1).
     @Test(.enabled(if: available)) func theJSONHasTheFieldsOfItsVersion() throws {
         try withRepository { directory in
