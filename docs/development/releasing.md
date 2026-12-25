@@ -70,19 +70,54 @@ calls.
 
 ## Steps
 
-1. **A release pull request.** On a branch from `main`:
-   - `ToolInfo.version` in `Sources/MutatorRunner/ToolInfo.swift`;
-   - `scripts/collect-changelog.py --version <version> --date <date of the tag>`: it puts the entries of
-     `changelog.d/`, after the items of a `## [Unreleased]` section if `CHANGELOG.md` still has one, into
-     `## [<version>] - <date>` under their headings, and removes the files (`scripts/collect-changelog.py` alone
-     prints the section without changing anything). Read the section and edit its wording in `CHANGELOG.md` if
-     needed;
-   - (a pull request merged after this one adds its file to `changelog.d/` too: step 4 collects it);
-   - the places that name the version a user types or sees: `git grep -n '<previous version>' -- . ':!CHANGELOG.md'`
-     (the examples that pin the action in `action.yml`, `docs/ci.md` and `examples/workflows/`, `docs/install.md`, the
-     note at the top of both READMEs, sample output in the READMEs and `docs/getting-started.md`). Measurements made
-     with an earlier version keep their version.
-2. **Checks.** `swift build && swift test`, `scripts/verify-action.sh`,
+1. **A release pull request.** On a branch from `main`, with no uncommitted change in the files below:
+
+   ```bash
+   scripts/prepare-release.py --version <version> --date <date of the tag>           # preview: changes nothing
+   scripts/prepare-release.py --version <version> --date <date of the tag> --write   # writes the files
+   scripts/prepare-release.py --version <version> --date <date of the tag> --check   # checks the result
+   ```
+
+   The preview prints a unified diff of every file that `--write` would change, the files of `changelog.d/` that it
+   would remove, the lines left for review and a draft title and body of the pull request (`--draft <file>` saves
+   them); it writes nothing. It reads the current version from `ToolInfo.version` in
+   `Sources/MutatorRunner/ToolInfo.swift` and changes only the places that name the version a user types or sees,
+   each found by the text around it: `ToolInfo.version`, the note at the top of both READMEs, sample output in the
+   READMEs and `docs/getting-started.md`, the pins of the action and the examples of the input `version` in
+   `action.yml`, `docs/ci.md`, `docs/getting-started.md` and `examples/workflows/`, `VERSION=` in `docs/install.md`,
+   and the release to install in `examples/ci.sh` and `examples/ci-services/`. The changelog goes through
+   `scripts/collect-changelog.py` on a temporary copy: the entries of `changelog.d/`, after the items of a
+   `## [Unreleased]` section if `CHANGELOG.md` still has one, go into `## [<version>] - <date>` under their headings,
+   and `--write` removes the files (`scripts/collect-changelog.py` alone prints the section without changing
+   anything).
+
+   It refuses before writing anything when the version is below the current one (the same version prepares it
+   again), when the tag `v<version>` exists, when the date is not a date or is before that of the latest version in
+   `CHANGELOG.md`, when an entry of `changelog.d/` is malformed, when a file it would change or remove has uncommitted
+   changes, and when a field holds a version that is neither the current nor the new one (a pin that an earlier
+   release missed: fix it by hand). A second run with the same arguments changes nothing. It never commits, pushes, tags, opens the pull request or
+   publishes anything.
+
+   What stays for a person, listed by the preview and in the draft:
+   - **Historical text.** Every other line that names the current version (`CHANGELOG.md`, `changelog.d/`, `Tests/`,
+     `Fixtures/` and `scripts/fixtures/` left out) is listed as `review: <path>:<line>` and not changed: a
+     measurement made with an earlier version keeps its version, and so does a compatibility note ("a map of <version>
+     or earlier"). Two statements of `docs/install.md` about the releases up to a version ("Releases since … also
+     carry", "Releases up to … are not immutable") are listed as `kept`; when the release changes what they say,
+     edit them by hand. A field that the script no longer finds in its file is listed as `missing`; a new kind of
+     place that names the version is added to `FIELDS` in the script.
+   - **The changelog's wording.** Read the section and edit its wording, order and headings in `CHANGELOG.md` if
+     needed: the draft shows it as collected.
+   - **The pull request.** The draft follows the template, lists the files and fields changed, and leaves the checks
+     of step 2 unticked until their results for the pull request's commit are there.
+
+   `scripts/verify-prepare-release.py` replays two release pull requests that were made by hand,
+   [#123](https://github.com/RyoHirota68/xcmutate/pull/123) and [#253](https://github.com/RyoHirota68/xcmutate/pull/253),
+   from history (CI's job `changelog` runs it): the script changes the same lines of the same files, and what it
+   leaves to a person is the two statements of `docs/install.md` in #253 and the wording and order of both changelog
+   sections. A pull request merged after this one adds its file to `changelog.d/` too: step 4 collects it.
+2. **Checks.** `scripts/prepare-release.py --version <version> --date <date of the tag> --check`,
+   `swift build && swift test`, `scripts/verify-action.sh`,
    `scripts/verify-time-limit.sh`, `scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process` on a
    simulator of your own (every expectation, N of N), and `scripts/make-release.sh`. Put the result lines in the pull
    request; merge it when CI has passed. The checks that take hours come in the next step, on the merged commit.
@@ -163,8 +198,10 @@ calls.
    record that it can read: the regressions count only from `regressions.yml`. The tag waits until every line passed.
 4. **The tag.** On the commit of step 3, the merged `main`. `changelog.d/` must hold only its README there: an entry
    of a pull request merged after the release pull request is collected into the same section with
-   `scripts/collect-changelog.py --version <version> --date <the same date>` in a small pull request, and step 3 runs
-   on its merge.
+   `scripts/prepare-release.py --version <version> --date <the same date> --write` in a small pull request (it adds
+   the new items after those of the section, keeps the wording edited by hand and leaves out an item that the section
+   holds already), and step 3 runs on its merge. `scripts/prepare-release.py --version <version> --check` on the
+   commit of the tag fails while an entry is left, or while a field does not hold the version.
 
 
    ```bash

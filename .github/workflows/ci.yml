@@ -45,6 +45,9 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 scripts/collect-changelog.py --check --base "$BASE_SHA"
+      # Needs the history of main: it replays the release pull requests #123 and #253 from their commits
+      - name: scripts/prepare-release.py does what the last release pull requests did by hand
+        run: python3 scripts/verify-prepare-release.py
 
   repository-checks:
     # What a contributor's or an agent's machine checks before a push, again here: the pre-push hook runs only in a
