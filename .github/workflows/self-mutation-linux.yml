@@ -1,0 +1,227 @@
+# Self-mutation of the tool on Linux runners, split into parts (#396): scripts/self-mutation.sh --runner swiftpm with
+# --shard k/n in one job per part, then one job that merges the parts (scripts/self-mutation-queue.py merge, with the
+# manifest that scripts/self-mutation-evidence.py validates) and says what the run decides.
+#
+# A run on Linux decides only Killed. Its other verdicts, and code that Linux does not compile, are left to a run on
+# macOS (scripts/self-mutation-linux.py says why and lists the keys). The job summary shows both, and the artifact
+# `self-mutation-linux` holds the merged result, the keys left to macOS and the times of this run.
+#
+# Started by hand (`gh workflow run self-mutation-linux.yml -f arguments="--since <sha>"`) or by another workflow
+# (`uses: ./.github/workflows/self-mutation-linux.yml`), such as a pull request's run of its changed lines (#394).
+name: Self-mutation on Linux
+
+on:
+  workflow_dispatch:
+    inputs:
+      arguments:
+        description: "The arguments of scripts/self-mutation.sh, separated by spaces: files, or --since <ref> (no --runner, --shard or gate)"
+        type: string
+        required: true
+      parts:
+        description: "The number of parts, one job each (1 to 64)"
+        type: number
+        default: 16
+      ref:
+        description: "The commit to mutate (empty: the commit of the event); it must hold these scripts"
+        type: string
+        default: ""
+      swift:
+        description: "The toolchain, the tag of the swift container"
+        type: string
+        default: "6.3"
+  workflow_call:
+    inputs:
+      arguments:
+        type: string
+        required: true
+      parts:
+        type: number
+        default: 16
+      ref:
+        type: string
+        default: ""
+      swift:
+        type: string
+        default: "6.3"
+
+permissions:
+  contents: read
+  # The times of the run's jobs (scripts/self-mutation-linux.py times)
+  actions: read
+
+env:
+  # Inside the checkout, below .build/ (ignored by git), at the same path in every job's container
+  QUEUE: .build/self-mutation-linux
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    container: swift:${{ inputs.swift }}
+    timeout-minutes: 30
+    outputs:
+      head: ${{ steps.plan.outputs.head }}
+      parts: ${{ steps.plan.outputs.parts }}
+    env:
+      ARGUMENTS: ${{ inputs.arguments }}
+      PARTS: ${{ inputs.parts }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          # --since compares with another commit
+          fetch-depth: 0
+
+      - name: Install python3, and let git trust the clone
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends python3
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Plan the parts and build the tool
+        id: plan
+        shell: bash
+        run: |
+          case "$PARTS" in ''|*[!0-9]*) echo "::error::parts must be a number from 1 to 64"; exit 1 ;; esac
+          if [ "$PARTS" -lt 1 ] || [ "$PARTS" -gt 64 ]; then echo "::error::parts must be from 1 to 64"; exit 1; fi
+          read -ra words <<< "$ARGUMENTS"
+          scripts/self-mutation-queue.py plan "$QUEUE" --parts "$PARTS" -- --runner swiftpm "${words[@]}"
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "parts=$(python3 -c "import json; print(json.dumps(list(range(1, $PARTS + 1))))")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: self-mutation-linux-plan
+          path: |
+            ${{ env.QUEUE }}/plan.json
+            ${{ env.QUEUE }}/xcmutate
+          if-no-files-found: error
+          retention-days: 7
+
+  part:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    name: part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    container: swift:${{ inputs.swift }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.head }}
+          fetch-depth: 0
+
+      - name: Install python3, and let git trust the clone
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends python3
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: self-mutation-linux-plan
+          path: ${{ env.QUEUE }}
+
+      # An artifact keeps no file mode
+      - name: Run part ${{ matrix.part }}
+        run: |
+          chmod +x "$QUEUE/xcmutate"
+          scripts/self-mutation-queue.py part "$QUEUE" "${{ matrix.part }}"
+
+      - name: Keep the part's result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: self-mutation-linux-part-${{ matrix.part }}
+          path: |
+            ${{ env.QUEUE }}/part-${{ matrix.part }}/selection.json
+            ${{ env.QUEUE }}/part-${{ matrix.part }}/report.json
+            ${{ env.QUEUE }}/part-${{ matrix.part }}/report.md
+            ${{ env.QUEUE }}/part-${{ matrix.part }}/gaps.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Keep the logs of a failed part
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: self-mutation-linux-part-${{ matrix.part }}-logs-attempt-${{ github.run_attempt }}
+          path: ${{ env.QUEUE }}/part-${{ matrix.part }}/work/logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  merge:
+    needs: [plan, part]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    container: swift:${{ inputs.swift }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.head }}
+          fetch-depth: 0
+
+      - name: Install python3, and let git trust the clone
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends python3
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: self-mutation-linux-plan
+          path: ${{ env.QUEUE }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: self-mutation-linux-part-*
+          path: ${{ env.QUEUE }}
+
+      # Each part's artifact unpacks into a directory of the artifact's name; the queue reads part-<k>. The logs of a
+      # failed part are not a part
+      - name: Merge the parts
+        id: merge
+        shell: bash
+        run: |
+          chmod +x "$QUEUE/xcmutate"
+          rm -rf "$QUEUE"/self-mutation-linux-part-*-logs-attempt-*
+          for directory in "$QUEUE"/self-mutation-linux-part-*; do
+            [ -d "$directory" ] && mv "$directory" "$QUEUE/part-${directory##*-part-}"
+          done
+          # Exit 2: a part is missing or not whole. Otherwise the run's judgement as a check of macOS (1 with a
+          # Survived), which does not apply to a run on Linux: the next steps say what it decides
+          scripts/self-mutation-queue.py merge "$QUEUE"; status=$?
+          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then exit "$status"; fi
+          scripts/self-mutation-evidence.py validate "$QUEUE/merged" --json "$QUEUE/validation.json"
+
+      - name: What the run decides
+        if: ${{ !cancelled() && steps.merge.outcome == 'success' }}
+        run: |
+          scripts/self-mutation-linux.py classify "$QUEUE/merged" --json "$QUEUE/linux.json" \
+            --keys "$QUEUE/left-to-macos.txt" | tee "$QUEUE/summary.txt"
+          { echo '```'; cat "$QUEUE/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The times of this run
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          scripts/self-mutation-linux.py times --repository "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" \
+            --attempt "$GITHUB_RUN_ATTEMPT" --json "$QUEUE/times.json" | tee -a "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: self-mutation-linux
+          path: |
+            ${{ env.QUEUE }}/plan.json
+            ${{ env.QUEUE }}/merged/
+            ${{ env.QUEUE }}/part-*/selection.json
+            ${{ env.QUEUE }}/part-*/report.json
+            ${{ env.QUEUE }}/validation.json
+            ${{ env.QUEUE }}/linux.json
+            ${{ env.QUEUE }}/left-to-macos.txt
+            ${{ env.QUEUE }}/summary.txt
+            ${{ env.QUEUE }}/times.json
+          if-no-files-found: warn
+          retention-days: 30

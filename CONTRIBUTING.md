@@ -311,6 +311,23 @@ judges a run; it also writes `merged/manifest.json`, which binds the plan, each 
 merged result against that manifest without running anything (every part once, unchanged since the merge, whole, and
 together the merged report), and `scripts/self-mutation-evidence.py compare <whole run> <dir>/merged` compares two
 results of one selection key by key and refuses results of different commits or selections.
+On machines that each run one part, such as the jobs of a CI matrix, `plan <dir> --parts n -- <arguments>` records the
+split without starting workers and `part <dir> k` runs part k in the foreground without a slot.
+
+The workflow `self-mutation-linux.yml` runs a selection that way on GitHub's Linux runners, which are free far more
+often than its macOS runners and this Mac: `gh workflow run self-mutation-linux.yml -f arguments="--since <sha>" -f
+parts=16 --ref <branch>` (another workflow can call it, `uses: ./.github/workflows/self-mutation-linux.yml`). Each part
+runs `scripts/self-mutation.sh --runner swiftpm … --shard k/n` in the `swift` container, and a last job merges the parts,
+validates the merged result against its manifest and lists what the run decides. On Linux the tool runs without
+`--shared-process` and `--select-tests reach`, and the tests compiled only for macOS, the suites that
+`scripts/portable-unit-tests.sh` leaves out and tests that skip themselves there do not run, so such a test may detect or
+reach a mutant that every test on Linux lets pass. A run on Linux therefore decides only Killed.
+`scripts/self-mutation-linux.py classify` lists every other verdict there (Survived, NotReached, Crash, Timeout,
+CompileError, no verdict) as not examined, with the reason, and writes those keys for `--only` of a run on macOS; code
+in a branch of `#if` that Linux does not compile gets no mutant there, and the run on macOS makes its own. None of these
+keys is counted as Killed or Survived from Linux. `scripts/self-mutation-linux.py compare <run on macOS> <run on Linux>`
+checks the Linux decisions against a run of the same selection and sources on macOS, key by key, with the times of
+both.
 `scripts/self-mutation-split-replay.py` replays a selection (the reports of earlier runs, or a made-up
 one with slow outliers) split into 3, 4, 6, 12 and 24 parts on the slots and compares the wall time, the machine time
 and the slot-minutes left idle at the end. Both scripts describe the details.

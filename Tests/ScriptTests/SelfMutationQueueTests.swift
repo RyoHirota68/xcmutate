@@ -593,6 +593,45 @@ import Testing
             // self-mutation.sh takes its default files only without arguments, and each part gets --shard
             let defaults = try Self.run(["run", queue.path, "--parts", "2"], Self.environment(directory))
             #expect(defaults.status == 2 && defaults.output.contains("give the files or --since"), "\(defaults.output)")
+            let runnerOnly = try Self.run(["plan", queue.path, "--parts", "2", "--", "--runner", "swiftpm"],
+                                          Self.environment(directory))
+            #expect(runnerOnly.status == 2 && runnerOnly.output.contains("give the files or --since"), "\(runnerOnly.output)")
+        }
+    }
+
+    /// `plan` and `part`, as the jobs of a CI matrix use them: a plan without workers, then each part run on its own
+    /// in the foreground (no slot, no claim), and the merge of a worker's parts, which validates. A part that is done
+    /// is not run again, a part outside the plan is refused, and a plan is not made again with another number of
+    /// parts.
+    @Test func planAndPartRunASplitOneMachinePerPart() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let environment = Self.environment(directory, seconds: 0.1)
+            let planned = try Self.run(["plan", queue.path, "--parts", "3", "--", "--runner", "swiftpm", "Sources/A.swift"],
+                                       environment)
+            #expect(planned.status == 0, "\(planned.output)")
+            #expect(planned.output.contains("planned 3 parts of --runner swiftpm Sources/A.swift"), "\(planned.output)")
+            #expect(try Self.states(queue, environment).values.allSatisfy { $0 == "pending" })
+            for index in 1...3 {
+                let part = try Self.run(["part", queue.path, "\(index)"], environment)
+                #expect(part.status == 0, "\(part.output)")
+                let record = try Self.json(queue.appendingPathComponent("part-\(index)/selection.json"))
+                #expect(record["arguments"] as? [String] == ["--runner", "swiftpm", "Sources/A.swift", "--shard", "\(index)/3"])
+            }
+            // No slot was taken and no worker claimed a part
+            #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("slot.log").path))
+            #expect(!FileManager.default.fileExists(atPath: queue.appendingPathComponent("part-1/claim.json").path))
+            let again = try Self.run(["part", queue.path, "2"], environment)
+            #expect(again.status == 0 && again.output.contains("part 2 is done already"), "\(again.output)")
+            let outside = try Self.run(["part", queue.path, "4"], environment)
+            #expect(outside.status == 2 && outside.output.contains("not one of the plan's parts"), "\(outside.output)")
+            let renumbered = try Self.run(["plan", queue.path, "--parts", "4"], environment)
+            #expect(renumbered.status == 2 && renumbered.output.contains("never renumbered"), "\(renumbered.output)")
+            let merged = try Self.run(["merge", queue.path], environment)
+            #expect(merged.status == 0, "\(merged.output)")
+            #expect(Set(try Self.mergedKeys(queue)) == Self.keys)
+            let valid = try Self.evidence(["validate", queue.appendingPathComponent("merged").path])
+            #expect(valid.status == 0, "\(valid.output)")
         }
     }
 }

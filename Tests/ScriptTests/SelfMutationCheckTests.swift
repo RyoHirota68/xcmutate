@@ -271,6 +271,49 @@ func repositoryIsAGitWorkTree() -> Bool {
         }
     }
 
+    /// The runner decides the options of the run: xcodebuild (the default) gets the scheme, the destination, shared
+    /// processes and the reach of the tests; --runner swiftpm, which the record keeps among the arguments, gets none of
+    /// them, and on Linux also leaves out the suites that cannot run there. With nothing but the runner, the default
+    /// files are taken, and --resume runs the recorded runner again.
+    @Test func theRunnerDecidesTheOptionsOfTheRun() throws {
+        try withTemporaryDirectory { directory in
+            let file = "Sources/MutatorCore/DiffFilter.swift"
+            let xcodebuild = try Self.selfMutation([file], out: directory.appendingPathComponent("x"),
+                                                   report: try Self.report(["Killed"]))
+            let defaultCall = try #require(xcodebuild.calls.only)
+            for option in ["--scheme", "--destination", "--shared-process", "--select-tests"] {
+                #expect(defaultCall.contains(option), "\(defaultCall)")
+            }
+            #expect(!defaultCall.contains("--runner"))
+            #expect(!defaultCall.contains("MutatorCoreTests/SimulatorPoolTests"))
+
+            let out = directory.appendingPathComponent("s")
+            let interrupted = try Self.report(["Killed"], ["interrupted": true, "pendingKeys": ["k"]])
+            let swiftpm = try Self.selfMutation(["--runner", "swiftpm"], out: out, report: interrupted, status: 130)
+            let call = try #require(swiftpm.calls.only)
+            for option in ["--scheme", "--destination", "--shared-process", "--select-tests"] {
+                #expect(!call.contains(option), "\(call)")
+            }
+            #expect(Array(call.suffix(8)) == ["--runner", "swiftpm", "Sources/MutatorRunner/Judgement.swift",
+                                               file, "Sources/MutatorCore/StableKey.swift",
+                                               "Sources/MutatorRunner/Journal.swift", "Sources/MutatorRunner/Config.swift",
+                                               "Sources/MutatorRunner/ControlLedger.swift"])
+            #if os(macOS)
+            #expect(!call.contains("MutatorCoreTests/SimulatorPoolTests"))
+            #else
+            #expect(call.contains("MutatorCoreTests/SimulatorPoolTests"))
+            #endif
+            #expect((try Self.record(out)["arguments"] as? [String])?.prefix(2) == ["--runner", "swiftpm"])
+            let resumed = try Self.selfMutation(["--resume"], out: out, report: try Self.report(["Killed"]))
+            #expect(resumed.status == 0, "\(resumed.output)")
+            #expect(try #require(resumed.calls.only).filter { $0 != "--resume" } == call)
+
+            let equals = try Self.selfMutation(["--runner=swiftpm", file], out: directory.appendingPathComponent("e"),
+                                               report: try Self.report(["Killed"]))
+            #expect(!(try #require(equals.calls.only)).contains("--scheme"))
+        }
+    }
+
     /// One run at a time in a directory: a second one is refused before it touches the reports or the record, and
     /// goes ahead once the first has ended.
     @Test func aSecondRunInTheSameDirectoryIsRefused() throws {
