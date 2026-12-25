@@ -501,13 +501,13 @@ public final class RunSession {
         } else {
             // A run that was stopped before its end left results that --resume would use; starting anew discards them
             let earlier = Journal(url: journal.url)
-            if earlier.load(), let header = earlier.header, !earlier.finished, !(earlier.settled.isEmpty && !earlier.hasOlderObservations) {
+            if earlier.load(), let header = earlier.header, !earlier.finished, earlier.recordedCount > 0 {
                 if header.fingerprint == fingerprint {
-                    progress("note: the run started at \(header.startedAt) with the same sources and options did not finish; its \(earlier.settled.count) results are discarded now. --resume would have continued from them")
+                    progress("note: the run started at \(header.startedAt) with the same sources and options did not finish; its \(earlier.recordedCount) results are discarded now. --resume would have continued from them")
                 } else if let root = header.components?["root"], root != fingerprintComponents["root"] {
                     // Without --work-dir this happens only when every default directory of the repository is taken
                     // (`WorkDirectoryInfo.choose` skips those that hold such a run); with --work-dir, when two roots share one
-                    progress("note: this work directory held a run with another --root that started at \(header.startedAt) and did not finish; its \(earlier.settled.count) results are discarded now, and --resume cannot continue it any more")
+                    progress("note: this work directory held a run with another --root that started at \(header.startedAt) and did not finish; its \(earlier.recordedCount) results are discarded now, and --resume cannot continue it any more")
                 }
             }
             // Only now, when the run is past its checks and starts its own record: a run that stops earlier leaves them

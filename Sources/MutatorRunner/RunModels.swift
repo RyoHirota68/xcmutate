@@ -114,7 +114,7 @@ public struct MutantResult: Codable, Sendable {
     public static let collateralDetailPrefix = "excluded with the other mutants of "
 }
 
-public struct RunWarning: Codable, Sendable {
+public struct RunWarning: Codable, Sendable, Equatable {
     public var kind: String
     public var message: String
     public var key: String?

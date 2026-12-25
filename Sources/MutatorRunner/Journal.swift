@@ -119,6 +119,8 @@ public struct SettledMutant: Codable, Sendable, Equatable {
     public var directLaunch: Bool?
     /// The result came from a run of all selected tests that stopped at its first failing test (`MutantResult.stoppedAtFirstFailure`).
     public var stoppedAtFirstFailure: Bool?
+    /// What the run warned about the mutant's own runs (a failure that the run after it did not repeat), for the report.
+    public var warnings: [RunWarning]?
 
     public init(key: String, id: Int, observations: [MutantObservation], evidence: BaselineEvidence, status: MutantStatus, killedBy: [String],
                 detail: String?, durationSeconds: Double?, attempts: Int, selectedTests: [String]?, sharedProcess: Bool? = nil,
@@ -193,8 +195,12 @@ final class Journal {
     /// The results recorded, by key (a later record of a key replaces an earlier one: a mutant that `--resume` ran
     /// again).
     private(set) var settled: [String: SettledMutant] = [:]
-    /// Lines of an older format (one observation each) were read: the journal cannot be continued.
-    private(set) var hasOlderObservations = false
+    /// The keys of lines of an older format (one observation each): such a journal cannot be continued, but it is
+    /// the record of a run that did not finish, which `--resume` finds and then refuses with the reason.
+    private(set) var olderObservationKeys: Set<String> = []
+    var hasOlderObservations: Bool { !olderObservationKeys.isEmpty }
+    /// The number of mutants the journal records a result for, in either form.
+    var recordedCount: Int { settled.count + olderObservationKeys.subtracting(settled.keys).count }
     /// The run that wrote the journal judged every mutant (it was not interrupted and did not die).
     private(set) var finished = false
 
@@ -217,7 +223,7 @@ final class Journal {
             if let h = line.header { header = h }
             if let b = line.baseline { baseline = b }
             if let c = line.compileError { compileErrors[c.key] = c.detail }
-            if line.observation != nil { hasOlderObservations = true }
+            if let o = line.observation { olderObservationKeys.insert(o.key) }
             if let s = line.settled { settled[s.key] = s }
             if line.finished == true { finished = true }
             offset = newline + 1
@@ -238,7 +244,7 @@ final class Journal {
         baseline = nil
         compileErrors = [:]
         settled = [:]
-        hasOlderObservations = false
+        olderObservationKeys = []
         finished = false
         let h = JournalLine.Header(tool: ToolInfo.name, toolVersion: ToolInfo.version, fingerprint: fingerprint,
                                    startedAt: ISO8601DateFormatter().string(from: Date()), components: components)

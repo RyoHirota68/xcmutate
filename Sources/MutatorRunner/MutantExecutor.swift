@@ -364,6 +364,15 @@ final class MutantExecutor: @unchecked Sendable {
     /// Mutants run a second time right after the tests passed without mutants, and how many passed then.
     private(set) var confirmationRuns = 0
     private(set) var unconfirmedKills = 0
+    /// Warnings about a mutant's own runs that are not yet in its record: written with its result, so that `--resume`
+    /// gives them back. Call with the lock held.
+    private var mutantWarnings: [Int: [RunWarning]] = [:]
+
+    /// Call with the lock held. A warning about the runs of one mutant: kept for its record too.
+    private func warn(about mutant: Mutant, _ warning: RunWarning) {
+        warnings.append(warning)
+        mutantWarnings[mutant.id, default: []].append(warning)
+    }
     /// Detected mutants that were run again alone because workers ran side by side.
     private(set) var serialConfirmations = 0
     private var busy = 0
@@ -855,10 +864,12 @@ final class MutantExecutor: @unchecked Sendable {
     private func commit(_ mutant: Mutant, _ observations: [MutantObservation], evidence: BaselineEvidence, status: MutantStatus, killedBy: [String] = [],
                         detail: String?, duration: Double?, attempts: Int, selected: [String]?, sharedProcess: Bool? = nil, directLaunch: Bool? = nil,
                         stoppedAtFirstFailure: Bool? = nil) throws {
-        let record = SettledMutant(key: mutant.key, id: mutant.id, observations: observations, evidence: evidence, status: status, killedBy: killedBy,
+        var record = SettledMutant(key: mutant.key, id: mutant.id, observations: observations, evidence: evidence, status: status, killedBy: killedBy,
                                    detail: detail, durationSeconds: duration, attempts: attempts, selectedTests: selected, sharedProcess: sharedProcess,
                                    directLaunch: directLaunch, stoppedAtFirstFailure: stoppedAtFirstFailure)
+        record.warnings = mutantWarnings[mutant.id]
         try inputs.journal.record(record)
+        mutantWarnings[mutant.id] = nil
         store(mutant, record)
     }
 
@@ -979,6 +990,8 @@ final class MutantExecutor: @unchecked Sendable {
             }
             if let earlier = settled(mutant) {
                 store(mutant, earlier)
+                // The warnings that the earlier run gave about the mutant's runs (they are in its report, not in its result)
+                warnings.append(contentsOf: earlier.warnings ?? [])
                 resumedCount += 1
                 continue
             }
@@ -2490,12 +2503,12 @@ final class MutantExecutor: @unchecked Sendable {
                         let clean = inputs.restore != nil ? "the tests had passed without mutants or the destination had been put back (--confirm-kills restore)"
                             : "the tests had passed without mutants"
                         outcome?.detail = "passed the tests that reach it; against the whole selection, only tests of suites that do not reach it failed (\(tests); \(first.detail ?? first.status.rawValue)), and the run right after \(clean) passed: the failure was not the mutant's doing"
-                        warnings.append(RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) passed the tests that reach it, and in its run against the whole selection only tests of suites that do not reach it failed (\(tests)). Run again right after \(clean), it passed. It is reported as Survived; the failure came from a test that does not always pass, or from state that an earlier run left behind.", key: mutant.key))
+                        warn(about: mutant, RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) passed the tests that reach it, and in its run against the whole selection only tests of suites that do not reach it failed (\(tests)). Run again right after \(clean), it passed. It is reported as Survived; the failure came from a test that does not always pass, or from state that an earlier run left behind.", key: mutant.key))
                     } else if second.status == .survived, firstSuites(of: mutant.id).map({ planned.selected == $0.suites }) != true {
                         // (After a run of the suites run first, the mutant goes on to the run of all tests, which decides)
                         unconfirmedKills += 1
                         outcome?.detail = "the first run failed (\(first.detail ?? first.status.rawValue)), the run right after the tests had passed without mutants passed: the first failure came from state left by an earlier run"
-                        warnings.append(RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(first.killedBy.prefix(3).joined(separator: ", "))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from state that an earlier run left behind.", key: mutant.key))
+                        warn(about: mutant, RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(first.killedBy.prefix(3).joined(separator: ", "))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from state that an earlier run left behind.", key: mutant.key))
                     }
                 }
             }

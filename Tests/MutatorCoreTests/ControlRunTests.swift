@@ -1146,6 +1146,11 @@ struct ControlRunTests {
             #expect(again.log == [])
             #expect(resumed.resumedCount == 2)
             expectSameResults(resumed, whole, 0..<2)
+            // The warning about the failure that was not repeated is in the report again
+            let unconfirmed = whole.warnings.filter { $0.kind == "unconfirmedKill" }
+            #expect(unconfirmed.map(\.key) == [ConfigJournalAndReportTests.mutant(1).key])
+            #expect(resumed.warnings.filter { $0.kind == "unconfirmedKill" } == unconfirmed)
+            #expect(recorded?.warnings == unconfirmed)
             let (resumedText, resumedJSON) = try reports(resumed, 0..<2)
             let (wholeText, wholeJSON) = try reports(whole, 0..<2)
             #expect(resumedText == wholeText)
@@ -1167,6 +1172,7 @@ struct ControlRunTests {
                 #expect(continued.resumedCount == 1)
                 #expect(rerun.log == ["m1", "m1:all", "c", "m1:all"], "\(rerun.log)")
                 expectSameResults(continued, whole, 0..<2)
+                #expect(continued.warnings.filter { $0.kind == "unconfirmedKill" } == unconfirmed)
             }
 
             // A journal of the earlier form (one observation per line) holding the first failure alone: no result is
@@ -1180,6 +1186,8 @@ struct ControlRunTests {
             #expect(reloaded.load())
             #expect(reloaded.hasOlderObservations)
             #expect(reloaded.settled.isEmpty)
+            // It is still the record of a run that did not finish (`--resume` finds it, and then refuses it with the reason)
+            #expect(reloaded.recordedCount == 1)
             let fresh = project()
             let fromOlder = try run(fresh, mutants: 2, resuming: older, in: directory)
             #expect(fromOlder.resumedCount == 0)
