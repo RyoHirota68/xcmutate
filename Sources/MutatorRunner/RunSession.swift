@@ -587,9 +587,14 @@ public final class RunSession {
             if !config.keepResultBundles { try? FileManager.default.removeItem(at: bundle) }
             return (outcome.status == 0, log)
         }
+        // A build that failed already with exactly the mutants of the next pass and no comparison (the build without the
+        // lines' mutants, once they are given up): its log is read again instead of building the same again
+        var failedBuild: (ids: Set<Int>, log: URL)?
         while true {
             let label = rebuilds == 0 ? "build-for-testing..." : "rebuilding without \(selected.count - active.count) mutants (attempt \(rebuilds))..."
-            let (ok, log) = try build(active, label: label)
+            let known = failedBuild.flatMap { $0.ids == Set(active.map(\.id)) && observing.isEmpty ? $0.log : nil }
+            failedBuild = nil
+            let (ok, log) = try known.map { (false, $0) } ?? build(active, label: label)
             if ok {
                 (xctestrun, otherXctestruns) = xcode.xctestrun(since: firstBuildStart)
                 break
@@ -709,7 +714,10 @@ public final class RunSession {
                     continue
                 }
                 if suspectsFirst { pendingLines = (outcome.unresolved, unresolvedReason) }
-                else { try giveUp(outcome.unresolved, reason: unresolvedReason) }
+                else {
+                    try giveUp(outcome.unresolved, reason: unresolvedReason)
+                    if outcome.baseFailed, let baseLog { failedBuild = (Set(base.map(\.id)), baseLog) }
+                }
                 if !suspectsFirst, outcome.culprit != nil || !outcome.unresolved.isEmpty {
                     // Not a rebuild of `--max-rebuilds` when it made bisect builds, which have their own limit; a pass
                     // without one (none left) counts
