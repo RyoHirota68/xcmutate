@@ -1144,15 +1144,19 @@ public enum ProjectSetup {
             let paths = String(decoding: (try? Data(contentsOf: output)) ?? Data(), as: UTF8.self).split(separator: "\0").map(String.init)
             let included = FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }
                 .narrowed(to: directory).included
-            // A name that is not UTF-8 decodes to a path that is not on disk: it is left out and counted, never given
-            // to a trial or counted as a file to mutate
-            let unnamed = included.filter { $0.contains("\u{FFFD}") || !FileManager.default.fileExists(atPath: options.root.appendingPathComponent($0).path) }
-            unnamedCount = unnamed.count
-            return included.filter { !unnamed.contains($0) }
+            // A name that is not UTF-8 decodes to a path that is not on disk, and a file that git knows may be gone
+            // from the disk (deleted without git rm, a broken link): such files are left out and counted, never given
+            // to a trial or counted as files to mutate
+            notUTF8 = included.filter { $0.contains("\u{FFFD}") }
+            missing = included.filter { !$0.contains("\u{FFFD}") && !FileManager.default.fileExists(atPath: options.root.appendingPathComponent($0).path) }
+            return included.filter { !notUTF8.contains($0) && !missing.contains($0) }
         }
-        var unnamedCount = 0
-        func unnamedNote() -> String {
-            unnamedCount == 0 ? "" : "; \(unnamedCount) Swift file\(unnamedCount == 1 ? "" : "s") whose name is not UTF-8 left out (init cannot name them to a run)"
+        var notUTF8: [String] = []
+        var missing: [String] = []
+        func plural(_ count: Int) -> String { "\(count) Swift file\(count == 1 ? "" : "s")" }
+        func leftOutNote() -> String {
+            (notUTF8.isEmpty ? "" : "; \(plural(notUTF8.count)) whose name is not UTF-8 left out (init cannot name them to a run)")
+                + (missing.isEmpty ? "" : "; \(plural(missing.count)) that git lists but that \(missing.count == 1 ? "is" : "are") not on disk left out (\(missing.prefix(3).joined(separator: ", "))\(missing.count > 3 ? ", ..." : ""))")
         }
         func outsideNote(_ package: String) -> String {
             "outside the package \(package), which the trials build and test: they are mutated only if they are built with it, and reached only if its tests use them"
@@ -1181,8 +1185,11 @@ public enum ProjectSetup {
             }
             // The trials take the package's files themselves, so init cannot leave such a file out of them: a run
             // with --package would stop on it as well
-            guard unnamedCount == 0 else {
-                throw Failure(phase: "discovery", "the package \(packageDirectory) has \(unnamedCount) Swift file\(unnamedCount == 1 ? "" : "s") whose name is not UTF-8, which a run with --package takes and cannot read. Rename \(unnamedCount == 1 ? "it" : "them"), add \(unnamedCount == 1 ? "it" : "them") to exclude, or give files or --path <directory>")
+            guard notUTF8.isEmpty else {
+                throw Failure(phase: "discovery", "the package \(packageDirectory) has \(plural(notUTF8.count)) whose name is not UTF-8, which a run with --package takes and cannot read. Rename \(notUTF8.count == 1 ? "it" : "them"), add \(notUTF8.count == 1 ? "it" : "them") to exclude, or give files or --path <directory>")
+            }
+            guard missing.isEmpty else {
+                throw Failure(phase: "discovery", "the package \(packageDirectory) has \(plural(missing.count)) that git lists but that \(missing.count == 1 ? "is" : "are") not on disk (\(missing.prefix(3).joined(separator: ", "))\(missing.count > 3 ? ", ..." : "")), which a run with --package takes and cannot read. Restore them, or remove them with git rm, or give files or --path <directory>")
             }
             return Sample(files: [], scope: "the \(files.count) Swift files of the package \(packageDirectory), as a run with --package from the root takes them", narrowedToPackage: true)
         } else {
@@ -1194,7 +1201,7 @@ public enum ProjectSetup {
             throw Failure(phase: "discovery", "\(directory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out); give files or another --path")
         }
         let outside = packageDirectory.map { package in directory == package || directory.hasPrefix(package + "/") ? 0 : files.filter { !$0.hasPrefix(package + "/") }.count } ?? 0
-        return Sample(files: files, scope: "the \(files.count) Swift files below \(directory)" + (outside == 0 ? "" : "; \(outside) of them " + outsideNote(packageDirectory!)) + unnamedNote())
+        return Sample(files: files, scope: "the \(files.count) Swift files below \(directory)" + (outside == 0 ? "" : "; \(outside) of them " + outsideNote(packageDirectory!)) + leftOutNote())
     }
 
     /// The arguments of a trial that choose what it mutates: the root, unless the sample is narrowed to the package

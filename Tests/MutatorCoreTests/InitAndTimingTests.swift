@@ -255,6 +255,20 @@ struct InitAndTimingTests {
                 _ = bytes.withUnsafeBufferPointer { buffer in buffer.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buffer.count) { unlink($0) } }
             }
 
+            // A file that git knows but that is gone from the disk: left out of the files given and named; the
+            // package, whose files the trials take themselves, stops init with what to do about it
+            let gone = root.appendingPathComponent("App/Cart/Gone.swift")
+            try "func gone() -> Int { 1 }".write(to: gone, atomically: true, encoding: .utf8)
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+            try fm.removeItem(at: gone)
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "App/Cart"), exclude: []).scope == "the 2 Swift files below App/Cart; 1 Swift file that git lists but that is not on disk left out (App/Cart/Gone.swift)")
+            #expect {
+                try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart")
+            } throws: { error in
+                "\(error)".contains("1 Swift file that git lists but that is not on disk (App/Cart/Gone.swift)") && !"\(error)".contains("UTF-8")
+            }
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+
             // A directory whose name holds a pattern character is a literal path for git
             for (path, text) in [("Kits/Kit[v2]/Sources/Kit/Kit.swift", "func kit() -> Int { 1 }")] {
                 let url = root.appendingPathComponent(path)
