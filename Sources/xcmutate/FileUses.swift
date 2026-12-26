@@ -127,7 +127,7 @@ enum FileUses {
 extension Run {
     /// The files of this run that the options name. The reports at their default paths, under the work directory,
     /// are included only with `workURL`; the config file and the accepted file at their default paths only with
-    /// `rootURL` (`validate()` knows neither for sure, the run knows both before it builds).
+    /// `rootURL` (`plan` knows the root only, the run knows both before it builds).
     /// `sources`: where the value of a run option came from, when the config file gave it (by default, as this
     /// invocation's profile says).
     func fileUses(cwd: URL, rootURL: URL?, workURL: URL?, sources: [String: String]? = nil) throws -> [FileUse] {

@@ -1152,10 +1152,6 @@ struct Run: ParsableCommand {
         if speed.noNarrowGate, !sharedProcess || !selectTests.narrowsByReach { throw ValidationError("--no-narrow-gate needs \(notOff) and --select-tests reach.") }
         if let recheckSurvivors, !selectTests.narrowsByReach { throw ValidationError("--\(recheckSurvivors ? "" : "no-")recheck-survivors needs --select-tests reach.") }
         _ = try reportOutputs(workURL: URL(fileURLWithPath: "/"), cwd: URL(fileURLWithPath: "/"))
-        // The progress file at the file of another option (#477), as far as the command line tells: refused before it
-        // is opened. The other conflicts are refused by `run()` once it is open, so that it ends with them; `plan`
-        // checks them all
-        try checkFileUses(rootURL: nil, involving: "--progress-file")
         if selectTests == .impact, reports.impactMap == nil { throw ValidationError("--select-tests impact needs --impact-map <file> (written by an earlier run with --write-impact-map).") }
         if reports.impactMap != nil, selectTests != .impact { throw ValidationError("--impact-map needs --select-tests impact.") }
         if selectTests == .impact, !onlyTesting.isEmpty { throw ValidationError("--select-tests impact chooses the tests itself; leave out --only-testing (use --skip-testing to leave tests out).") }

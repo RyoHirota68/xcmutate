@@ -285,8 +285,9 @@ import Testing
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let base = ["run", "--package", ".", "--scheme", "S", "--destination", "platform=macOS"]
-        /// The refusal of `validate()`, which refuses the conflicts of the progress file, or else that of the check of
-        /// `run()` (and `plan`), which refuses the others once the progress file is open
+        /// The refusal of the check of `run()` (and `plan`): `run()` makes it for the progress file before it opens it,
+        /// and for the others once it is open (`validate()` makes none: the parser runs it before the command has the
+        /// profile that says where a value came from)
         func conflict(_ arguments: [String]) throws -> String? {
             if let refused = refusal(base + arguments) { return refused }
             let run = try #require(try XCMutate.parseAsRoot(XCMutate.rewrittenArguments(base + arguments)) as? Run)
@@ -324,9 +325,8 @@ import Testing
             #expect(message?.contains("\(first) and \(second) name the same file") == true, "\(given): \(message ?? "")")
             #expect(message?.contains("only one of them would be left; give one of them another path") == true, "\(given): \(message ?? "")")
         }
-        // validate() refuses only the progress file's conflicts: the others are left to the run, whose progress file
-        // then ends with them
-        #expect(refusal(base + ["--baseline-report", baseline, "--progress-file", baseline]) != nil)
+        // validate() refuses none of them
+        #expect(refusal(base + ["--baseline-report", baseline, "--progress-file", baseline]) == nil)
         #expect(refusal(base + ["--history", out, "--report", "markdown:\(out)"]) == nil)
         // The earlier report of --retry-unresolved, as before: neither the progress file nor a report replaces it
         #expect(try conflict(["--retry-unresolved", baseline, "--progress-file", baseline])?
