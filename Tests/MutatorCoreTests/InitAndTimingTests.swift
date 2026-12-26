@@ -859,6 +859,11 @@ struct InitAndTimingTests {
             let refusal = try #require(ProjectSetup.refusalBeforeTrials(options))
             #expect(refusal[0] == "\(yaml.path) already has run options (run; profiles nightly, pr), so init built, tried and wrote nothing.")
             #expect(refusal[1].hasPrefix("To check what the profile pr selects, without building: xcmutate plan --profile pr (add --since <base> when the pull request's base is not the profile's). To measure again and replace them: copy the file aside to compare with it, then init --force (the other keys of the file and its comments are kept). init --dry-run runs the same trials and only prints the file, so running it before --force measures twice."))
+            // The --prepare command given to init is in the plan it suggests: without it plan asks for it
+            options.prepare = "xcodegen generate"
+            let prepared = try #require(ProjectSetup.refusalBeforeTrials(options))
+            #expect(prepared[1].hasPrefix("To check what the profile pr selects, without building: xcmutate plan --profile pr --prepare 'xcodegen generate' (add --since"))
+            options.prepare = nil
             // perform says it and returns 1 without building or trying: the executable for the trials does not exist,
             // and no work directory is made
             var said: [String] = []

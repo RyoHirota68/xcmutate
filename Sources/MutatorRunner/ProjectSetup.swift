@@ -1438,7 +1438,7 @@ public enum ProjectSetup {
         let profiles = (existing["profiles"] as? [String: Any])?.keys.sorted() ?? []
         let held = (existing["run"] != nil ? ["run"] : []) + (profiles.isEmpty ? [] : ["profiles \(profiles.joined(separator: ", "))"])
         let check = profiles.contains("pr")
-            ? "To check what the profile pr selects, without building: \(ToolInfo.name) plan --profile pr (add --since <base> when the pull request's base is not the profile's). "
+            ? "To check what the profile pr selects, without building: \(ToolInfo.name) plan --profile pr\(options.prepare.map { " " + Self.prepareArguments($0) } ?? "") (add --since <base> when the pull request's base is not the profile's). "
             : ""
         return [
             "\(target.path) already has run options (\(held.joined(separator: "; "))), so init built, tried and wrote nothing.",
@@ -1742,9 +1742,10 @@ public enum ProjectSetup {
             }
             if output.commentsLost { say("the comments of \(output.file.lastPathComponent) could not be kept: it was written anew from its values") }
             let prepare = options.prepare.map { " " + Self.prepareArguments($0) } ?? ""
-            let base = (recommendation.profiles["pr"]?["since"] as? String).map { "the profile pr compares with \($0); for a pull request with another base, add --since <base>" }
+            let since = recommendation.profiles["pr"]?["since"] as? String
+            let base = since.map { "the profile pr compares with \($0); for a pull request with another base, add --since <base>" }
                 ?? "the profile pr has no base (git knows no default branch): add --since <base of the pull request>, or the run mutates every file"
-            say("written: \(output.file.path). Run: \(ToolInfo.name) run --profile pr\(prepare) (or --profile nightly\(prepare)); \(base). To check what it selects first, without building: \(ToolInfo.name) plan --profile pr. \(documentation)")
+            say("written: \(output.file.path). Run: \(ToolInfo.name) run --profile pr\(prepare) (or --profile nightly\(prepare)); \(base). To check what it selects first, without building: \(ToolInfo.name) plan --profile pr\(since == nil ? " --since <base of the pull request>" : "")\(prepare). \(documentation)")
             return 0
         } catch {
             sayTimings()
