@@ -1298,7 +1298,7 @@ struct ConfigJournalAndReportTests {
             #expect(both.map(\.mutant.id) == [1] && both.map(\.attribution) == [.direct], "\(log)")
             #expect(try gateAfterResume(both, mutants: mutants, gate: Gate(failUnder: 50)).exits.isEmpty)
         }
-        // A declaration-wide exclusion is replaced the same way by a pinpointed error of the same mutant
+        // A pinpointed error of a mutant on an earlier line than a declaration-wide one: the mutant stays direct
         let declarationFirst = session.analyzeCompileErrors(in: "/work/src/C.swift:5:9: error: nope\n" + inside, mutants: mutants).culprits
         #expect(declarationFirst.map(\.attribution) == [.declaration, .direct, .declaration])
         // The rule of the only mutant on its line does not replace it: that error may come from the same cause
@@ -1317,6 +1317,11 @@ struct ConfigJournalAndReportTests {
                 && !hMutants.contains { $0.operator != .emptyBody && $0.regionLines.contains(3) })
         let onlyAfterDeclaration = hSession.analyzeCompileErrors(in: "/work/src/C.swift:3:9: error: first\n/work/src/C.swift:4:9: error: nope\n", mutants: hMutants).culprits
         #expect(!onlyAfterDeclaration.isEmpty && onlyAfterDeclaration.allSatisfy { $0.attribution.isCollateral }, "\(onlyAfterDeclaration.map(\.attribution))")
+        // (The diagnostics are read in the order of their lines, so here the error in the mutant's own branch comes
+        // after the one that removed it with h: it is replaced, and the mutant counts as examined)
+        let hLine4 = try #require(hMutants.first { $0.operator != .emptyBody && $0.regionLines.contains(4) })
+        let pinpointedAfter = hSession.analyzeCompileErrors(in: "/work/src/C.swift:3:9: error: first\n/work/src/C.swift:\(try branchPosition(hSession, hLine4.id)): error: own\n", mutants: hMutants).culprits
+        #expect(pinpointedAfter.first { $0.mutant.id == hLine4.id }?.attribution == .direct, "\(pinpointedAfter.map(\.attribution))")
     }
 
     /// Bisection among the mutants of lines whose errors are in none of their branches (#401): the builds it makes for
@@ -1474,16 +1479,18 @@ struct ConfigJournalAndReportTests {
         var m = ConfigJournalAndReportTests.mutant(0, file: "C.swift", line: 4)
         m.regionLines = LineSpan(start: 4, end: 4)
         let line = RunSession.UnpinpointedLine(file: "C.swift", line: 4, mutants: [m], description: "C.swift:4:9: x")
-        let log = ["note", "/work/src/C.swift:4:9: error: on the line", "/work/./src/C.swift:4:13: error: on the line again",
+        // (A path outside the root as long as the root, "/out/wxyz/", is no file of the root, though without its first
+        // characters it reads as one; an empty line of the log stays)
+        let log = ["note", "", "/out/wxyz/C.swift:4:9: error: outside too", "/work/src/C.swift:4:9: error: on the line", "/work/./src/C.swift:4:13: error: on the line again",
                    "/work/src/C.swift:7:9: error: elsewhere", "/work/src/D.swift:4:9: error: another file", "/other/C.swift:4:9: error: outside"]
             .joined(separator: "\n")
         let kept = RunSession.withoutDiagnostics(on: [line], in: log, root: URL(fileURLWithPath: "/work/src"))
-        #expect(kept.components(separatedBy: "\n") == ["note", "/work/src/C.swift:7:9: error: elsewhere", "/work/src/D.swift:4:9: error: another file",
+        #expect(kept.components(separatedBy: "\n") == ["note", "", "/out/wxyz/C.swift:4:9: error: outside too", "/work/src/C.swift:7:9: error: elsewhere", "/work/src/D.swift:4:9: error: another file",
                                                        "/other/C.swift:4:9: error: outside"])
         // Every line of a group of lines that share a mutant
         let group = RunSession.UnpinpointedLine(file: "C.swift", line: 4, mutants: [m], description: "C.swift:4:9: x", places: ["C.swift:4", "C.swift:7"])
         #expect(RunSession.withoutDiagnostics(on: [group], in: log, root: URL(fileURLWithPath: "/work/src")).components(separatedBy: "\n")
-            == ["note", "/work/src/D.swift:4:9: error: another file", "/other/C.swift:4:9: error: outside"])
+            == ["note", "", "/out/wxyz/C.swift:4:9: error: outside too", "/work/src/D.swift:4:9: error: another file", "/other/C.swift:4:9: error: outside"])
     }
 
     /// What a failed build without the lines' mutants pins goes as collateral, never as an examined CompileError: that
