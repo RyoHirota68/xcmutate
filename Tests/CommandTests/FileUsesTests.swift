@@ -71,6 +71,12 @@ import Testing
         #expect(FileUses.conflict(among: [use("A", x, .read), use("B", x, .read), use("C", x, .write)], involving: "A") != nil)
         #expect(FileUses.conflict(among: [use("A", x, .write, format: "json"), use("B", x, .write, format: "json"), use("C", x, .write)],
                                   involving: "A") != nil)
+        // A pair in conflict that does not involve the role is left out, whichever of the two comes first; one that
+        // involves it, as its first or its second use, is not
+        #expect(FileUses.conflict(among: [use("A", x, .write), use("B", x, .read)], involving: "C") == nil)
+        #expect(FileUses.conflict(among: [use("A", x, .write), use("B", x, .read)]) != nil)
+        #expect(FileUses.conflict(among: [use("C", x, .write), use("B", x, .read)], involving: "C") != nil)
+        #expect(FileUses.conflict(among: [use("A", x, .write), use("C", x, .read)], involving: "C") != nil)
         // The input after the output: still the output is the one to move
         let message = FileUses.conflict(among: [use("--report json", x, .write), use("--baseline-report", x, .read)])
         #expect(message?.contains("the run would write over its input; give --report json another path") == true, "\(message ?? "")")
