@@ -411,14 +411,7 @@ public final class RunSession {
         /// The last report, made once on each way out of the run that returns one. Before it is built, what the
         /// infection run observed is written into the survivors' results (after acceptance, which may make a
         /// survivor Accepted), and the warning about NotActivated is added from the selected results.
-        #if os(macOS)
-        let onLinux = false
-        #else
-        let onLinux = true
-        #endif
-        let nextStepRequested = NextStep.Requested(runner: config.xcode.runner.rawValue, onLinux: onLinux,
-                                                   selectionGiven: config.selectTestsGiven || config.settings?.fromFile["selectTests"] != nil,
-                                                   profile: config.settings?.profile)
+        let nextStepRequested = NextStep.Requested(config: config)
         func finalize(baseline: RunReport.Baseline?) -> RunReport {
             if config.recordInfection, baseline != nil {
                 for (id, result) in results where result.status == .survived {

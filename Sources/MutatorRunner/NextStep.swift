@@ -82,6 +82,19 @@ public struct NextStep: Codable, Sendable, Equatable {
             self.selectionGiven = selectionGiven
             self.profile = profile
         }
+
+        /// What the run of `config` asked for. `onLinux` is where this tool runs.
+        public init(config: RunConfiguration, onLinux: Bool = Requested.runsOnLinux) {
+            self.init(runner: config.xcode.runner.rawValue, onLinux: onLinux,
+                      selectionGiven: config.selectTestsGiven || config.settings?.fromFile["selectTests"] != nil,
+                      profile: config.settings?.profile)
+        }
+
+        #if os(macOS)
+        public static let runsOnLinux = false
+        #else
+        public static let runsOnLinux = true
+        #endif
     }
 
     /// Runs shorter than this give no next step: their parts are too short to act on.

@@ -282,6 +282,60 @@ import Testing
         }
     }
 
+    @Test func theBoundariesOfTheRulesAndOfTheirWording() {
+        // A run of exactly the minimum is long enough
+        #expect(NextStep.decide(Self.report(total: 120, build: 20, phase: 80, whole: 70, wholeMutants: 40, reasons: ["selection": 40]), Self.macOS)?.rule == "selection")
+        // One worker is not said
+        var one = Self.report(total: 240, whole: 180, wholeMutants: 40, reasons: ["selection": 40], workers: 1)
+        Self.shared(&one)
+        #expect(NextStep.decide(one, Self.macOS)?.evidence == "Mutants run alone against all selected tests took 3m00s of the run's 4m00s (40 mutants). No test selection was requested.")
+        // A report that says reach was not there, read on macOS
+        var unavailable = Self.report(total: 240, whole: 180, wholeMutants: 40, reasons: ["selection": 40])
+        unavailable.testSelection?.reachUnavailable = true
+        #expect(NextStep.decide(unavailable, Self.macOS)?.rule == "reachUnavailable")
+        // The comment above a profile is pointed to only when a profile chose
+        let report = Self.report(total: 240, whole: 180, wholeMutants: 40, reasons: ["selection": 40])
+        #expect(NextStep.decide(report, NextStep.Requested(runner: "xcodebuild", onLinux: false, selectionGiven: false, profile: "pr"))?.step
+            == "No other selection is suggested over it; the comment that `init` wrote above the profile says why it was chosen.")
+        #expect(NextStep.decide(report, NextStep.Requested(runner: "xcodebuild", onLinux: false, selectionGiven: true, profile: nil))?.step
+            == "No other selection is suggested over it.")
+        // The first line of what was not examined starts the evidence as a sentence
+        var unsettled = report
+        unsettled.checksNotRepeated = ["iPhone"]
+        #expect(NextStep.decide(unsettled, Self.macOS)?.evidence.hasPrefix("The check for state left by earlier runs on iPhone") == true)
+    }
+
+    @Test func durationsAreWrittenInTheLargestUnitThatFits() {
+        #expect(NextStep.duration(59.4) == "59s")
+        #expect(NextStep.duration(60) == "1m00s")
+        #expect(NextStep.duration(3599) == "59m59s")
+        #expect(NextStep.duration(3600) == "1h00m")
+        #expect(NextStep.duration(7384) == "2h03m")
+    }
+
+    @Test func theRequestIsReadFromTheConfiguration() {
+        let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
+                                 extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+        var config = RunConfiguration(root: URL(fileURLWithPath: "/repo"), files: [], changedLines: nil, onlyKeys: [], xcode: xcode, prepareCommand: nil,
+                                      workDirectory: URL(fileURLWithPath: "/repo/work"))
+        // Nothing given
+        #expect(NextStep.Requested(config: config) == NextStep.Requested(runner: "xcodebuild", onLinux: NextStep.Requested.runsOnLinux, selectionGiven: false, profile: nil))
+        #if os(macOS)
+        #expect(NextStep.Requested.runsOnLinux == false)
+        #else
+        #expect(NextStep.Requested.runsOnLinux == true)
+        #endif
+        // On the command line
+        config.selectTestsGiven = true
+        #expect(NextStep.Requested(config: config).selectionGiven)
+        // In the config file, with a profile that sets something else
+        config.selectTestsGiven = false
+        config.settings = RunReport.Settings(file: "xcmutate.yml", profile: "pr", fromFile: ["scheme": .init(value: "S", source: "profile pr")], overriddenByCommandLine: [])
+        #expect(NextStep.Requested(config: config) == NextStep.Requested(runner: "xcodebuild", onLinux: NextStep.Requested.runsOnLinux, selectionGiven: false, profile: "pr"))
+        config.settings?.fromFile["selectTests"] = .init(value: "none", source: "config")
+        #expect(NextStep.Requested(config: config).selectionGiven)
+    }
+
     // MARK: Reports
 
     @Test func theTextReportAndTheJobSummaryShowTheSameStep() throws {
@@ -291,7 +345,7 @@ import Testing
         let text = TextReport.render(report)
         let markdown = MarkdownReport.render(report)
         #expect(text.contains("  next step: \(step.evidence) \(step.step) (docs/speed.md#3-run-only-the-tests-that-matter)"))
-        #expect(markdown.contains("**Next step:** \(step.evidence) \(step.step) ([speed.md#3-run-only-the-tests-that-matter](https://github.com/RyoHirota68/xcmutate/blob/main/docs/speed.md#3-run-only-the-tests-that-matter))"))
+        #expect(markdown.contains("\n\n**Next step:** \(step.evidence) \(step.step) ([speed.md#3-run-only-the-tests-that-matter](https://github.com/RyoHirota68/xcmutate/blob/main/docs/speed.md#3-run-only-the-tests-that-matter))"))
         // The pull-request comment stays with the findings
         #expect(!CommentReport.render(report).contains(step.step))
         // Without a step, neither says anything about one
