@@ -1309,7 +1309,8 @@ struct ConfigJournalAndReportTests {
             RunSession.UnpinpointedLine(file: "C.swift", line: number, mutants: ids.map { ConfigJournalAndReportTests.mutant($0) }, description: "C.swift:\(number):9: error: nope")
         }
         let base = [ConfigJournalAndReportTests.mutant(100)]
-        // Every position of the culprit in lines of 2, 4 and 8 mutants: 1 build without them + log2(n)
+        // Every position of the culprit in lines of 2, 4 and 8 mutants: 1 build without them + log2(n), and 1 more that
+        // builds it with the base alone when it was shown to fail only with others in the build (all but the first)
         for (count, builds) in [(2, 2), (4, 3), (8, 4)] {
             for culprit in 0..<count {
                 var made: [[Int]] = []
@@ -1318,13 +1319,25 @@ struct ConfigJournalAndReportTests {
                     return !mutants.contains { $0.id == culprit }
                 }
                 #expect(outcome.culprit?.mutant.id == culprit && outcome.unresolved.isEmpty, "\(count) \(culprit)")
-                #expect(outcome.builds == builds && made.count == builds, "\(count) \(culprit): \(made)")
+                let confirmed = culprit == 0 ? 0 : 1
+                #expect(outcome.builds == builds + confirmed && made.count == builds + confirmed, "\(count) \(culprit): \(made)")
+                if culprit > 0 { #expect(made.last == [100, culprit]) }
                 #expect(made.first == [100])
             }
         }
         // Two lines, the second fails: 1 + 1 (the first line builds) + 1 (log2 2)
         let two = RunSession.bisectLines(base: base, lines: [line(0..<2), line(2..<4, at: 6)], budget: 16) { mutants in !mutants.contains { $0.id == 3 } }
-        #expect(two.culprit?.mutant.id == 3 && two.culprit?.line.line == 6 && two.builds == 3)
+        #expect(two.culprit?.mutant.id == 3 && two.culprit?.line.line == 6 && two.builds == 4)
+        // A failure that needs two mutants together: the one that the bisection comes to builds alone, so it goes as
+        // collateral, not as its own CompileError
+        let together = RunSession.bisectLines(base: base, lines: [line(0..<2)], budget: 16, othersLeftOut: true) { mutants in
+            !(mutants.contains { $0.id == 0 } && mutants.contains { $0.id == 1 })
+        }
+        #expect(together.culprit == nil && together.unresolved.map { $0.mutants.map(\.id) } == [[1]])
+        #expect(together.reason?.contains("builds without the others") == true)
+        // No build left for that: unresolved too
+        let noneLeft = RunSession.bisectLines(base: base, lines: [line(0..<2)], budget: 3, othersLeftOut: true) { mutants in !mutants.contains { $0.id == 1 } }
+        #expect(noneLeft.culprit == nil && noneLeft.unresolved.map { $0.mutants.map(\.id) } == [[1]] && noneLeft.builds == 3)
         // The limit with two lines: the build without them, the first line with them fails; no build is left to
         // bisect it, so that line is unresolved, and the other line stays in the build
         let limited = RunSession.bisectLines(base: base, lines: [line(0..<8), line(8..<10, at: 6)], budget: 2) { mutants in !mutants.contains { $0.id == 6 } }
@@ -1351,7 +1364,7 @@ struct ConfigJournalAndReportTests {
         }
         #expect(innocent.culprit == nil && innocent.unresolved.isEmpty && innocent.allBuilt && lastBuilt == [[100], [100, 0, 1]])
         let guilty = RunSession.bisectLines(base: base, lines: [line(0..<2)], budget: 16, othersLeftOut: true) { mutants in !mutants.contains { $0.id == 1 } }
-        #expect(guilty.culprit?.mutant.id == 1 && !guilty.allBuilt && guilty.builds == 3)
+        #expect(guilty.culprit?.mutant.id == 1 && !guilty.allBuilt && guilty.builds == 4)
         // The build fails without the lines' mutants: the errors may come from elsewhere, nothing is blamed by bisection
         let elsewhere = RunSession.bisectLines(base: base, lines: [line(0..<4)], budget: 16) { _ in false }
         #expect(elsewhere.culprit == nil && elsewhere.unresolved.map { $0.mutants.count } == [4] && elsewhere.builds == 1)

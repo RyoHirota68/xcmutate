@@ -676,12 +676,12 @@ public final class RunSession {
                 // the lines. Without such a cause the lines go as collateral (below)
                 var unresolvedReason = outcome.reason ?? ""
                 if outcome.baseFailed, let baseLog {
-                    // (The errors on the lines themselves are left out: without their mutants nothing of `base` covers
-                    // them, and they would blame every other mutant of their declaration)
-                    let baseText = Self.withoutDiagnostics(on: analysis.lines, in: (try? String(contentsOf: baseLog, encoding: .utf8)) ?? "", root: sourceDirectory)
-                    let elsewhere = analyzeCompileErrors(in: baseText, mutants: base)
-                    let outside = elsewhere.culprits
-                    if outside.isEmpty, let first = CompilerDiagnostic.errors(inLog: baseText).first {
+                    let baseText = (try? String(contentsOf: baseLog, encoding: .utf8)) ?? ""
+                    // Not a compiler error (a crash of the build, a full disk, a failed script phase): the lines are
+                    // not given up for it; the next pass builds again (and stops as any build without compiler errors)
+                    if CompilerDiagnostic.errors(inLog: baseText).isEmpty { continue }
+                    let outside = Self.pinnedOutside(in: baseText, base: base, lines: analysis.lines, root: sourceDirectory) { analyzeCompileErrors(in: $0, mutants: base).culprits }
+                    if outside.isEmpty, let first = CompilerDiagnostic.errors(inLog: Self.withoutDiagnostics(on: analysis.lines, in: baseText, root: sourceDirectory)).first {
                         // A cause that the log does not pin on a mutant: the lines go, and the warning says where
                         unresolvedReason += " (it fails at \(URL(fileURLWithPath: first.path).lastPathComponent):\(first.line): \(first.message))"
                     }
@@ -758,6 +758,16 @@ public final class RunSession {
             // Without the suspects the build still fails with lines that could not be bisected: the lines go as
             // collateral (their mutants were never built without the suspects, and the project's own build is not in doubt yet)
             if !baseOK, !pendingLines.lines.isEmpty {
+                // What the build without the suspects pins among its own mutants goes first, and the lines stay
+                let baseText = (try? String(contentsOf: baseLog, encoding: .utf8)) ?? ""
+                let pinned = Self.pinnedOutside(in: baseText, base: base, lines: pendingLines.lines.map(\.line), root: sourceDirectory) { analyzeCompileErrors(in: $0, mutants: base).culprits }
+                if !pinned.isEmpty {
+                    for culprit in pinned { try recordCompileError(culprit) }
+                    let removed = Set(pinned.map(\.mutant.id))
+                    active.removeAll { removed.contains($0.id) }
+                    progress("excluded \(pinned.count) mutants that do not compile (found in the build without the suspects)")
+                    continue
+                }
                 try giveUp(pendingLines.lines, reason: pendingLines.reason)
                 continue
             }
@@ -2295,6 +2305,16 @@ public final class RunSession {
         return (culprits.values.sorted { $0.mutant.id < $1.mutant.id }, suspects.values.sorted { $0.id < $1.id }, lines)
     }
 
+    /// The mutants of `base` that the log of a failed build of `base` pins (`analyze`, as `analyzeCompileErrors` reads a
+    /// log): first without the errors on `lines`, whose own mutants are not in that build, so that nothing of `base`
+    /// covers them; when that pins none, with them (a mutant of their declaration that changes what they use; removed
+    /// with its declaration, so not counted as examined, and the lines stay in the build).
+    static func pinnedOutside(in log: String, base: [Mutant], lines: [UnpinpointedLine], root: URL,
+                              analyze: (String) -> [CompileCulprit]) -> [CompileCulprit] {
+        let outside = analyze(withoutDiagnostics(on: lines, in: log, root: root))
+        return outside.isEmpty ? analyze(log) : outside
+    }
+
     /// The build log without the error lines of a diagnostic on one of `lines` (every line of each group, the path read
     /// as `analyzeCompileErrors` reads it).
     static func withoutDiagnostics(on lines: [UnpinpointedLine], in log: String, root: URL) -> String {
@@ -2365,7 +2385,8 @@ public final class RunSession {
     /// build without every such mutant fails, all of them are `unresolved`: the errors may come from elsewhere (which
     /// line's error does is not told apart, so the lines that hold their own cause go with them; conservative).
     ///
-    /// Builds for a line of n mutants, the only line: 1 (without them) + ⌈log₂ n⌉; each further line adds 1 (with it).
+    /// Builds for a line of n mutants, the only line: 1 (without them) + ⌈log₂ n⌉, and 1 more to build the culprit with
+    /// the base alone when it was shown to fail only with other mutants in the build; each further line adds 1 (with it).
     ///
     /// `othersLeftOut`: mutants besides the lines' are left out of `base` (suspects of the same build). Then the last
     /// line is not known to fail either and is built like the others; when every line builds, no line holds the cause
@@ -2415,7 +2436,23 @@ public final class RunSession {
                 }
                 if builds { known += half; remaining.removeFirst(half.count) } else { remaining = half }
             }
-            if let culprit = remaining.first { outcome.culprit = (culprit, line) }
+            guard let culprit = remaining.first else { return outcome }
+            // Shown to fail only with other mutants in the build (of lines that built, or of its own line): built with
+            // the base alone, so that a failure that needs them together (the type checker's time limit, say) is not
+            // put on one of them. A mutant that builds alone goes as collateral
+            if known.count > base.count {
+                guard let alone = try build(base + [culprit]) else {
+                    outcome.unresolved = [(line, [culprit])]
+                    outcome.reason = limit
+                    return outcome
+                }
+                if alone {
+                    outcome.unresolved = [(line, [culprit])]
+                    outcome.reason = "the mutant that the bisection came to builds without the others, so the error needs several of them together"
+                    return outcome
+                }
+            }
+            outcome.culprit = (culprit, line)
             return outcome
         }
         outcome.allBuilt = true
