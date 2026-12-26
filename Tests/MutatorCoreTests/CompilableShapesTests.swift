@@ -482,6 +482,21 @@ import Testing
         #expect(every.count == 2 && every[3] != every[7] && every[7]?.hasSuffix("#2") == true)
         #expect(mac == [3: every[3]!])
         #expect(linux == [7: every[7]!])
+        // The same input twice is no collision of the hash: no warning
+        #expect(MutantGenerator(options: GeneratorOptions(operators: [.boundary])).generate(source: source, filePath: "P.swift").warnings.isEmpty)
+
+        // A third identical one gets #3, on every platform and in a branch that is not compiled
+        let three = source.replacingOccurrences(of: "#endif", with: "#endif\n#if os(iOS)\nfunc f(_ n: Int) -> Bool {\n    return n > 1\n}\n#endif")
+        for platform in [nil, TargetPlatform(os: "iOS"), TargetPlatform(os: "macOS")] {
+            var options = GeneratorOptions(operators: [.boundary])
+            options.targetPlatform = platform
+            let result = MutantGenerator(options: options).generate(source: three, filePath: "P.swift")
+            let expected = [3: every[3]!, 7: every[7]!, 12: every[3]! + "#3"].filter { line, _ in
+                platform == nil || (platform?.os == "macOS" ? line == 3 : line != 3)
+            }
+            #expect(Dictionary(uniqueKeysWithValues: result.mutants.map { ($0.start.line, $0.key) }) == expected, "\(String(describing: platform))")
+            #expect(result.warnings.isEmpty)
+        }
     }
 
     @Test func thePlatformComesFromTheDestination() {
