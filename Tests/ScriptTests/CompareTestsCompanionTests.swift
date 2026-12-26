@@ -367,19 +367,25 @@ import Testing
             #expect(text.contains("""
                 - `Sources/Price.swift::Price.minimum::boundary::1`
                   - `Sources/Price.swift:42` · `>=` → `>`
-                  - Before, `PriceTests/test_min*[x]()`, `A/b()`, `C/d()` and 1 more in comparison.json failed on this mutation. After, no test detected it (Survived).
+                  - Before, `PriceTests/test_min*[x]()`, `A/b()`, `C/d()` and 1 more in comparison.json failed on this mutation. After, the tests that ran passed with it (Survived).
                   - Test the exact boundary and assert on the result: for example min\\_price = 5\\_000, where `>=` and `>` differ.
                 - `k2`
                   - `S.swift:1` · `x()` → (nothing)
-                  - Before, the run detected it (Timeout) without naming a failing test. After, no test detected it (Survived).
+                  - Before, the run detected it (Timeout) without naming a failing test. After, the tests that ran passed with it (Survived).
                 - `k4`
                   - `S.swift:3`
 
                 """), "\(text)")
             #expect(text.contains("- `k3`\n  - `S.swift:2`\n  - Now `T/'odd'()` failed on this mutation.\n"), "\(text)")
             #expect(text.contains("That does not show which edit lost the detection"), "\(text)")
-            #expect(text.contains("- `k5`\n  - `S.swift:4` · `\(String(repeating: "x", count: 117))...` → (nothing)\n  - Before, the test process crashed in `CartTests/testC()` (Crash) (taken over from an earlier run by `--reuse`: this run did not run the mutation). After, no test detected it (Survived).\n"), "\(text)")
+            #expect(text.contains("- `k5`\n  - `S.swift:4` · `\(String(repeating: "x", count: 117))...` → (nothing)\n  - Before, the test process crashed in `CartTests/testC()` (Crash) (taken over from an earlier run by `--reuse`: this run did not run the mutation). After, the tests that ran passed with it (Survived).\n"), "\(text)")
             #expect(text.contains("**Detected before, not now: 4**") && text.contains("**Detected now, not before: 1**"), "\(text)")
+            // NotReached after the change: not run, which is not a run in which the tests passed
+            let notReached = try Self.python("""
+                print(module.evidence({"key": "k", "file": "a.swift", "line": 1, "outcome": "lost", "before": "Killed",
+                                       "after": "NotReached", "beforeKilledBy": ["T/t()"]})[1])
+                """, in: directory)
+            #expect(notReached.output == "Before, `T/t()` failed on this mutation. After, no test reached it (NotReached), so it was not run.\n", "\(notReached.output)")
             let markdown = try Self.python("print(module.markdown('a*b_c [d](e) <f> | `x*y` odd ` tick'))", in: directory)
             #expect(markdown.output.trimmingCharacters(in: .newlines) == #"a\*b\_c \[d\](e) \<f\> \| 'x\*y' odd ' tick"#, "\(markdown.output)")
         }

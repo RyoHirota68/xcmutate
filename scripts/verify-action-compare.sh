@@ -158,7 +158,7 @@ import json
 assert entry["killedBy"] == [] and any("testDiscount" in name for name in entry["beforeKilledBy"]), entry
 assert entry["original"] and entry["operator"] == "ternary-swap", entry
 PY
-grep -qE '^  - Before, `[^`]*testDiscount[^`]*` failed on this mutation\. After, no test detected it \(Survived\)\.$' mutation-report/comment.md \
+grep -qE '^  - Before, `[^`]*testDiscount[^`]*` failed on this mutation\. After, the tests that ran passed with it \(Survived\)\.$' mutation-report/comment.md \
   || fail "lost: the comment does not name the test that failed on it before: $(cat mutation-report/comment.md)"
 not_dirty lost
 echo "  ok: $(outcome lost | tr '\n' ';') (lost); $(grep 'Detected\|Undetected' mutation-report/comment.md | tr '\n' ' ')"

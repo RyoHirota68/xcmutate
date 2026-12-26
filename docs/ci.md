@@ -261,7 +261,7 @@ The tests named failed on the mutation in the run with the tests of the base bra
 
 - `Sources/Shop/Price.swift::Price.discounted(_:)::ternary-swap::9fba05e2abd6e66f`
   - `Sources/Shop/Price.swift:3` · `? total - 10 : total` → `? total : total - 10`
-  - Before, `PriceTests/testDiscount()` failed on this mutation. After, no test detected it (Survived).
+  - Before, `PriceTests/testDiscount()` failed on this mutation. After, the tests that ran passed with it (Survived).
 ```
 
 Companions are the files besides tests that a compared pull request may change. They are given by their paths from the top of the repository, and each has to be a regular file at both ends (not a symbolic link):

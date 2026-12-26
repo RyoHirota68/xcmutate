@@ -203,6 +203,16 @@ def detected(status, names, reused):
     return text
 
 
+def undetected(status):
+    """What the run after observed of a mutant that it did not detect: a NotReached mutant was not run, and a Survived
+    one passed the tests that ran (with --select-tests reach, possibly only those that reach it)."""
+    if status == "NotReached":
+        return "no test reached it (NotReached), so it was not run"
+    if status == "Survived":
+        return "the tests that ran passed with it (Survived)"
+    return f"its status is {markdown(status or '-')}"
+
+
 def evidence(entry):
     """The lines under the key of an added or lost detection (#487): where the mutation is, what it changes, and the
     tests that failed on it in the run that detected it, as that run's report names them. A report written before the
@@ -216,7 +226,7 @@ def evidence(entry):
         lines.append(code(where))
     if entry["outcome"] == "lost" and entry.get("beforeKilledBy") is not None:
         lines.append(f"Before, {detected(entry.get('before'), entry['beforeKilledBy'], entry.get('beforeReused'))}. "
-                     f"After, no test detected it ({markdown(entry.get('after') or '-')}).")
+                     f"After, {undetected(entry.get('after'))}.")
     elif entry["outcome"] == "added":
         lines.append(f"Now {detected(entry.get('after'), entry.get('killedBy') or [], entry.get('reused'))}.")
     if entry["outcome"] == "lost" and entry.get("hint"):
