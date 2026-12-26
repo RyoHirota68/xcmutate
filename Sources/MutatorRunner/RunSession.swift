@@ -590,6 +590,14 @@ public final class RunSession {
         // A build that failed already with exactly the mutants of the next pass and no comparison (the build without the
         // lines' mutants, once they are given up): its log is read again instead of building the same again
         var failedBuild: (ids: Set<Int>, log: URL)?
+        /// The error for a build that failed without compiler errors: not caused by a mutant.
+        func noCompilerErrors(_ text: String, log: URL) -> Error {
+            RunError.stage("build", Self.buildFailureWithoutCompilerErrors(log: text, destination: config.xcode.destination,
+                                                                          destinationSource: Self.source(of: "destination", settings: config.settings),
+                                                                          githubActions: DestinationAdvice.onGitHubActions,
+                                                                          removedBesidePackage: removedBesidePackage)
+                           + missingFileHint(inLog: text), log: log.path)
+        }
         while true {
             let label = rebuilds == 0 ? "build-for-testing..." : "rebuilding without \(selected.count - active.count) mutants (attempt \(rebuilds))..."
             let known = failedBuild.flatMap { $0.ids == Set(active.map(\.id)) && observing.isEmpty ? $0.log : nil }
@@ -635,13 +643,7 @@ public final class RunSession {
                 continue
             }
             // No compiler error at all (a failure in a script phase, linking, signing, etc.): not caused by a mutant
-            if CompilerDiagnostic.errors(inLog: text).isEmpty {
-                throw RunError.stage("build", Self.buildFailureWithoutCompilerErrors(log: text, destination: config.xcode.destination,
-                                                                                    destinationSource: Self.source(of: "destination", settings: config.settings),
-                                                                                    githubActions: DestinationAdvice.onGitHubActions,
-                                                                                    removedBesidePackage: removedBesidePackage)
-                                     + missingFileHint(inLog: text), log: log.path)
-            }
+            if CompilerDiagnostic.errors(inLog: text).isEmpty { throw noCompilerErrors(text, log: log) }
             // Errors on lines with several mutants, in none of their branches (and nothing else to go by): bisect among
             // the mutants of those lines. When the limit of bisect builds is reached, the rest of a line goes as
             // collateral instead of stopping the run
@@ -667,6 +669,12 @@ public final class RunSession {
                     lineBisectBuilds += 1
                     let built = try build(candidate, label: "bisect: \(candidate.count - base.count) mutants of lines with errors...")
                     if baseLog == nil { baseLog = built.log }
+                    // A failure without compiler errors (a crash of the compiler, a full disk, a failed script phase) says
+                    // nothing about the mutants in the build: the run stops, as for any such build
+                    if !built.ok {
+                        let builtText = (try? String(contentsOf: built.log, encoding: .utf8)) ?? ""
+                        if CompilerDiagnostic.errors(inLog: builtText).isEmpty { throw noCompilerErrors(builtText, log: built.log) }
+                    }
                     return built.ok
                 }
                 observing = comparisons
@@ -679,13 +687,7 @@ public final class RunSession {
                     let baseText = (try? String(contentsOf: baseLog, encoding: .utf8)) ?? ""
                     // Not a compiler error (a crash of the compiler, a full disk, a failed script phase): the lines are
                     // not given up for it, and the run stops as for any build that fails without compiler errors
-                    if CompilerDiagnostic.errors(inLog: baseText).isEmpty {
-                        throw RunError.stage("build", Self.buildFailureWithoutCompilerErrors(log: baseText, destination: config.xcode.destination,
-                                                                                            destinationSource: Self.source(of: "destination", settings: config.settings),
-                                                                                            githubActions: DestinationAdvice.onGitHubActions,
-                                                                                            removedBesidePackage: removedBesidePackage)
-                                             + missingFileHint(inLog: baseText), log: baseLog.path)
-                    }
+                    if CompilerDiagnostic.errors(inLog: baseText).isEmpty { throw noCompilerErrors(baseText, log: baseLog) }
                     let outside = Self.pinnedOutside(in: baseText, base: base, lines: analysis.lines, root: sourceDirectory) { analyzeCompileErrors(in: $0, mutants: base).culprits }
                     if outside.isEmpty, let first = CompilerDiagnostic.errors(inLog: Self.withoutDiagnostics(on: analysis.lines, in: baseText, root: sourceDirectory)).first {
                         // A cause that the log does not pin on a mutant: the lines go, and the warning says where
@@ -2276,7 +2278,9 @@ public final class RunSession {
                 unpinpointedLines.append(UnpinpointedLine(file: relative, line: diagnostic.line, mutants: covering, description: description))
                 continue
             }
-            for m in (pinpointed.isEmpty ? onLine : pinpointed) where culprits[m.id]?.attribution.isCollateral ?? true {
+            // (A pinpointed error replaces a collateral attribution of the same mutant: the error is in its own branch. The
+            // rule of the only mutant on the line does not: the error may come from what removed the others)
+            for m in (pinpointed.isEmpty ? onLine : pinpointed) where culprits[m.id] == nil || (!pinpointed.isEmpty && culprits[m.id]?.attribution.isCollateral == true) {
                 culprits[m.id] = CompileCulprit(mutant: m, attribution: .direct, detail: description)
             }
         }

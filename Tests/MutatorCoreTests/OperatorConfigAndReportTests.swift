@@ -1146,7 +1146,8 @@ struct ConfigJournalAndReportTests {
 
         """
 
-    private func attributionCase() -> (session: RunSession, mutants: [Mutant]) {
+    private func attributionCase(source: String? = nil) -> (session: RunSession, mutants: [Mutant]) {
+        let attributionSource = source ?? self.attributionSource
         let options = GeneratorOptions(operators: [.boundary, .ternarySwap, .emptyBody])
         let mutants = FileProcessor(options: options).process(source: attributionSource, file: "C.swift", firstID: 0).mutants
         let xcode = XcodeOptions(container: [], scheme: nil, destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
@@ -1300,6 +1301,22 @@ struct ConfigJournalAndReportTests {
         // A declaration-wide exclusion is replaced the same way by a pinpointed error of the same mutant
         let declarationFirst = session.analyzeCompileErrors(in: "/work/src/C.swift:5:9: error: nope\n" + inside, mutants: mutants).culprits
         #expect(declarationFirst.map(\.attribution) == [.declaration, .direct, .declaration])
+        // The rule of the only mutant on its line does not replace it: that error may come from the same cause
+        // (h: line 3 has no mutant, line 4 has only one; an error on 3 removes h's mutants with their declaration, and
+        // one on 4 outside that mutant's branch then leaves it so)
+        let (hSession, hMutants) = attributionCase(source: """
+            final class C {
+                func h(_ a: Int) -> Bool {
+                    let y = 1
+                    return a > y
+                }
+            }
+
+            """)
+        #expect(hMutants.filter { $0.operator != .emptyBody && $0.regionLines.contains(4) }.count == 1
+                && !hMutants.contains { $0.operator != .emptyBody && $0.regionLines.contains(3) })
+        let onlyAfterDeclaration = hSession.analyzeCompileErrors(in: "/work/src/C.swift:3:9: error: first\n/work/src/C.swift:4:9: error: nope\n", mutants: hMutants).culprits
+        #expect(!onlyAfterDeclaration.isEmpty && onlyAfterDeclaration.allSatisfy { $0.attribution.isCollateral }, "\(onlyAfterDeclaration.map(\.attribution))")
     }
 
     /// Bisection among the mutants of lines whose errors are in none of their branches (#401): the builds it makes for
