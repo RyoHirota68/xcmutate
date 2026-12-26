@@ -228,9 +228,10 @@ import Testing
         // What may be: two inputs at one file, distinct outputs, several reports at their default paths, the history and
         // the progress file of a resumed run alone
         #expect(refusal(base + ["--baseline-report", baseline, "--retry-unresolved", path("link.json")]) == nil)
-        // A report that refreshes the baseline report it was compared with: read before the run, replaced at its end.
-        // Not the history, which appends to it, nor the progress file (above), written from the start
-        #expect(refusal(base + ["--baseline-report", baseline, "--report", "json:\(dotted)"]) == nil)
+        // Not even a report that would refresh the baseline report at the end: an interrupted run would leave a report
+        // of part of its mutants there, whose mutants without a result the next run takes as known gaps
+        #expect(refusal(base + ["--baseline-report", baseline, "--report", "json:\(dotted)"])?
+            .contains("--report json and --baseline-report name the same file") == true)
         #expect(refusal(base + ["--baseline-report", baseline, "--history", baseline])?
             .contains("--history and --baseline-report name the same file") == true)
         #expect(refusal(base + ["--baseline-report", baseline, "--progress-file", path("progress.jsonl"), "--history", path("history.jsonl"),
