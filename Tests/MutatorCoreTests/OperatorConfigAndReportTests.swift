@@ -1399,6 +1399,16 @@ struct ConfigJournalAndReportTests {
         let waiting = session.analyzeCompileErrors(in: errors([5, 4, 6]), mutants: mixed)
         #expect(waiting.culprits.map(\.mutant.id) == [4])
         #expect(waiting.lines.map { $0.mutants.map(\.id) } == [[0, 1]])
+        // The diagnostics are sorted by their path as written, so one file named two ways is read out of line order:
+        // line 5 {1, 2}, then line 4 {0, 1}, then line 6 {2, 3}, which joins through mutant 2 of the first
+        let spelled = [mutant(0, lines: 4...4), mutant(1, lines: 4...5), mutant(2, lines: 5...6), mutant(3, lines: 6...6)]
+        let outOfOrder = session.analyzeCompileErrors(in: "/work/./src/C.swift:5:9: error: at 5\n" + errors([4, 6]), mutants: spelled)
+        #expect(outOfOrder.lines.map { $0.mutants.map(\.id) } == [[0, 1, 2, 3]])
+        // A group that waits comes before one that is bisected: line 4 {0, 1} waits (mutant 1 is alone on line 5)
+        let first = [mutant(0, lines: 4...4), mutant(1, lines: 4...5), mutant(2, lines: 6...6), mutant(3, lines: 6...6)]
+        let waitingFirst = session.analyzeCompileErrors(in: errors([4, 5, 6]), mutants: first)
+        #expect(waitingFirst.culprits.map(\.mutant.id) == [1])
+        #expect(waitingFirst.lines.map { $0.mutants.map(\.id) } == [[2, 3]])
         // Two errors on one line: the first describes it
         let twice = session.analyzeCompileErrors(in: "/work/src/C.swift:4:9: error: first\n/work/src/C.swift:4:13: error: second\n",
                                                  mutants: [mutant(0, lines: 4...4), mutant(1, lines: 4...4)])
