@@ -575,6 +575,7 @@ struct Planner {
                 // The files of its options with the config file and the accepted file at their default paths, which
                 // `validate()` leaves out (#477); the reports at their default paths count only with --work-dir
                 try run.checkFileUses(rootURL: rootURL)
+                try run.checkProgressFileAgainstDefaultReports(cwd: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
             } else {
                 questions.append(.init(kind: "options", question: "the command is not a run", choices: nil))
             }

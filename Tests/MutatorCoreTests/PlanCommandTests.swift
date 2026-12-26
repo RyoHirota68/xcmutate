@@ -108,6 +108,12 @@ import Testing
             #expect(questions.contains { $0["kind"] as? String == "options"
                 && ($0["question"] as? String)?.contains("--progress-file and --baseline-report name the same file") == true }, "\(questions)")
             #expect(try String(contentsOf: directory.appendingPathComponent("baseline.json"), encoding: .utf8) == "{}\n")
+            // A conflict that validate() leaves to the run (not the progress file's): the plan refuses it as well
+            let history = try xcmutate(["plan", "--format", "json", "--since", "HEAD", "--package", ".", "--runner", "swiftpm",
+                                        "--history", "h.md", "--report", "markdown:./h.md"], in: directory).plan()
+            #expect(history["run"] == nil)
+            #expect((history["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?
+                .contains("--history and --report markdown name the same file") == true } == true, "\(history)")
             // The accepted file at its default path, which the plan knows from the root
             let accepted = try xcmutate(["plan", "--format", "json", "--since", "HEAD", "--package", ".", "--runner", "swiftpm",
                                          "--progress-file", "xcmutate.accepted.json"], in: directory).plan()

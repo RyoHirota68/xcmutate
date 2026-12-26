@@ -133,9 +133,11 @@ extension Run {
     /// `rootURL` (`validate()` knows neither for sure, the run knows both before it builds).
     func fileUses(cwd: URL, rootURL: URL?, workURL: URL?) throws -> [FileUse] {
         func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: cwd) }
+        // The options that the run opens through `standardizedFileURL`, which drops `..` by its text: checked as opened
+        func standardized(_ path: String) -> URL { url(path).standardizedFileURL }
         var uses: [FileUse] = []
         if let config {
-            uses.append(FileUse(role: "--config", url: url(config), access: .read))
+            uses.append(FileUse(role: "--config", url: standardized(config), access: .read))
         } else if let rootURL, let located = try? configFile(given: nil, root: rootURL, cwd: cwd),
                   FileManager.default.fileExists(atPath: located.path) {
             uses.append(FileUse(role: "the config file", url: located, access: .read, source: "default"))
@@ -152,16 +154,16 @@ extension Run {
             uses.append(FileUse(role: "--retry-unresolved", url: url(retryUnresolved), access: .read))
         }
         if let impactMap = reports.impactMap {
-            uses.append(FileUse(role: "--impact-map", url: url(impactMap), access: .read, source: source(ofKey: "impactMap")))
+            uses.append(FileUse(role: "--impact-map", url: standardized(impactMap), access: .read, source: source(ofKey: "impactMap")))
         }
         if let history = reports.history {
-            uses.append(FileUse(role: "--history", url: url(history), access: .append, source: source(ofKey: "history")))
+            uses.append(FileUse(role: "--history", url: standardized(history), access: .append, source: source(ofKey: "history")))
         }
         if let progressFile = reports.progressFile {
             uses.append(FileUse(role: "--progress-file", url: url(progressFile), access: resume ? .append : .replace))
         }
         if let writeImpactMap = reports.writeImpactMap {
-            uses.append(FileUse(role: "--write-impact-map", url: url(writeImpactMap), access: .replace, source: source(ofKey: "writeImpactMap")))
+            uses.append(FileUse(role: "--write-impact-map", url: standardized(writeImpactMap), access: .replace, source: source(ofKey: "writeImpactMap")))
         }
         // The reports at their default paths are under the work directory: without it, a placeholder stands in and
         // they are left out
