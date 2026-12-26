@@ -861,8 +861,8 @@ struct InitAndTimingTests {
             // A gate uncommented under it belongs to the profile
             try output.text.replacingOccurrences(of: "    # failOnSurvived: true", with: "    failOnSurvived: true").write(to: file, atomically: true, encoding: .utf8)
             #expect(try RunProfile.expand(configAt: file, profile: "pr", given: []).arguments.contains("--fail-on-survived"))
-            #expect(ProjectSetup.emptyProfiles(["profiles": ["pr": NSNull(), "nightly": ["timeLimit": "3h"]]]) as? NSDictionary
-                    == ["profiles": ["pr": [String: Any](), "nightly": ["timeLimit": "3h"]]] as NSDictionary)
+            #expect(ProjectSetup.sameValue(ProjectSetup.emptyProfiles(["profiles": ["pr": NSNull(), "nightly": ["timeLimit": "3h"]]]),
+                                           ["profiles": ["pr": [String: Any](), "nightly": ["timeLimit": "3h"]]]))
         }
     }
 
