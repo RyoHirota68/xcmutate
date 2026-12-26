@@ -1133,7 +1133,12 @@ public final class RunSession {
                 var leaks: [RunWarning] = []
                 for warning in warnings + executor.warnings where warning.kind == "stateLeak" && !leaks.contains(warning) { leaks.append(warning) }
                 let kept = Self.keepingLogs(of: leaks, in: journal.url.deletingLastPathComponent().appendingPathComponent("stopped-logs"))
-                try journal.record(checksStarted: executor.liveWorkers.sorted(), stateLeaks: kept)
+                // The recorded results that this run holds: a record of an earlier part that it did not use (a mutant
+                // that it found not reached) is not checked by these checks (#491)
+                let standing = Set(journal.settled.compactMap { key, record in
+                    results[record.id].map { $0.mutant.key == key && $0.status == record.status } == true ? key : nil
+                })
+                try journal.record(checksStarted: executor.liveWorkers.sorted(), stateLeaks: kept, standing: standing)
             } catch {
                 let message = "The start of the last checks could not be written to the journal (\(journal.url.path)): \(error)."
                 progress("warning: " + message)

@@ -585,6 +585,13 @@ struct ConfigJournalAndReportTests {
         let reloaded = Journal(url: url)
         #expect(reloaded.load())
         #expect(reloaded.settledBeforeChecks == ["k1"])
+        // Checks that stand only for the results that their run held: a record that it did not use is left out
+        try journal.record(checksStarted: [0], standing: ["k1", "k3", "gone"])
+        #expect(journal.settledBeforeChecks == ["k1", "k3"])
+        journal.close()
+        let again = Journal(url: url)
+        #expect(again.load())
+        #expect(again.settledBeforeChecks == ["k1", "k3"])
         try reloaded.start(fingerprint: "def")
         #expect(reloaded.settledBeforeChecks.isEmpty)
         reloaded.close()

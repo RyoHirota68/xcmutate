@@ -196,6 +196,10 @@ struct JournalLine: Codable {
         /// The warnings `stateLeak` that the run had given by then: a resumed run cannot see that state again, so it
         /// reports them as they were.
         var stateLeaks: [RunWarning]? = nil
+        /// The keys whose recorded result the run held when its checks started (it wrote the result, or took it over):
+        /// the results that those checks stand for (#491). A record that the run did not use (a mutant that it found
+        /// not reached, say) is not among them. Absent: every recorded result.
+        var standing: [String]? = nil
     }
 }
 
@@ -271,7 +275,7 @@ final class Journal {
             if let o = line.observation { olderObservationKeys.insert(o.key) }
             if let s = line.settled { settled[s.key] = s; settledBeforeChecks.remove(s.key) }
             if line.finished == true { finished = true; openChecks = nil }
-            if let started = line.checksStarted { closeOpenChecks(); openChecks = started; settledBeforeChecks = Set(settled.keys) }
+            if let started = line.checksStarted { closeOpenChecks(); openChecks = started; settledBeforeChecks = Self.standing(started, settled: settled) }
             if let c = line.stoppedCheck { closedChecks.append(c); openChecks = nil }
             offset = newline + 1
             validEnd = offset
@@ -331,12 +335,14 @@ final class Journal {
 
     /// Records that every mutant has a result and the checks of these workers start now, with the warnings
     /// `stateLeak` given so far.
-    func record(checksStarted workers: [Int], stateLeaks: [RunWarning] = []) throws {
-        let started = JournalLine.StoppedCheck(phase: nil, workers: workers, stateLeaks: stateLeaks.isEmpty ? nil : stateLeaks)
+    /// - Parameter standing: the keys whose recorded result the run holds (`StoppedCheck.standing`); nil for all.
+    func record(checksStarted workers: [Int], stateLeaks: [RunWarning] = [], standing: Set<String>? = nil) throws {
+        let started = JournalLine.StoppedCheck(phase: nil, workers: workers, stateLeaks: stateLeaks.isEmpty ? nil : stateLeaks,
+                                               standing: standing.map { $0.sorted() })
         try append(JournalLine(checksStarted: started))
         closeOpenChecks()
         openChecks = started
-        settledBeforeChecks = Set(settled.keys)
+        settledBeforeChecks = Self.standing(started, settled: settled)
     }
 
     /// Checks that were started and never ended (the run died) stay unchecked when a later run of the journal (one that
@@ -354,6 +360,12 @@ final class Journal {
     }
 
     /// Records a mutant's result: one line, written and synchronized at once.
+    /// The recorded results that checks started with `started` stand for.
+    private static func standing(_ started: JournalLine.StoppedCheck, settled: [String: SettledMutant]) -> Set<String> {
+        guard let standing = started.standing else { return Set(settled.keys) }
+        return Set(standing).intersection(settled.keys)
+    }
+
     func record(_ result: SettledMutant) throws {
         try append(JournalLine(settled: result))
         settled[result.key] = result
