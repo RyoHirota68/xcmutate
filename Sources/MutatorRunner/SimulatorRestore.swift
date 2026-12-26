@@ -73,11 +73,10 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
     /// would write it back over the copy); launchd starts them again on demand.
     private func quiesce() throws {
         _ = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "terminate", udid, bundleIdentifier], timeout: 60, interruptedBy: nil)
-        let list = try Subprocess.capture(["/bin/ps", "-axo", "pid=,ppid=,command="], timeout: 30, interruptedBy: nil)
-        let rows = list.output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let launchd = rows.first(where: { $0.contains("launchd_sim") && $0.contains("Devices/\(udid)/") })?.split(separator: " ").first.flatMap({ Int32($0) }) else {
-            throw Failure("the launchd of simulator \(udid) was not found (is it booted?)")
-        }
+        // On a loaded Mac `ps` may not answer in time; the processes are listed once more before giving up
+        var listing = try listProcesses()
+        if case .failure = listing { listing = try listProcesses() }
+        let (launchd, rows) = try listing.get()
         for row in rows {
             let fields = row.split(separator: " ", maxSplits: 2).map(String.init)
             guard fields.count == 3, Int32(fields[1]) == launchd, let pid = Int32(fields[0]),
@@ -92,6 +91,29 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
             // The reason names the daemon, not its pid, so that the warning `restoreFellBack` counts such cases together
             if !Self.waitForExit(pid, seconds: 20) { throw Failure("a daemon of the simulator (\(daemon)) did not stop") }
         }
+    }
+
+    /// The time limit of one listing of the processes by `ps`.
+    static let processListTimeout: TimeInterval = 30
+
+    private func listProcesses() throws -> Result<(launchd: Int32, rows: [String]), Failure> {
+        let list = try Subprocess.captureOutcome(["/bin/ps", "-axo", "pid=,ppid=,command="], timeout: Self.processListTimeout, interruptedBy: nil)
+        return Self.simulatorLaunchd(udid, status: list.outcome.status, timedOut: list.outcome.timedOut, output: list.output,
+                                     timeout: Self.processListTimeout)
+    }
+
+    /// The pid of the simulator's launchd_sim and the rows of a listing by `ps`, or why the listing does not give them.
+    /// A listing that `ps` did not finish (it was stopped at its time limit, or ended with an error) is not read: it may
+    /// lack rows, a daemon's among them, and the reason then names `ps` instead of the simulator.
+    static func simulatorLaunchd(_ udid: String, status: Int32, timedOut: Bool, output: String,
+                                 timeout: TimeInterval) -> Result<(launchd: Int32, rows: [String]), Failure> {
+        if timedOut { return .failure(Failure("the process list (ps) did not answer within \(Int(timeout)) seconds")) }
+        guard status == 0 else { return .failure(Failure("the process list (ps) ended with status \(status)")) }
+        let rows = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let launchd = rows.first(where: { $0.contains("launchd_sim") && $0.contains("Devices/\(udid)/") })?.split(separator: " ").first.flatMap({ Int32($0) }) else {
+            return .failure(Failure("the launchd of simulator \(udid) was not found (is it booted?)"))
+        }
+        return .success((launchd, rows))
     }
 
     /// Waits until a process has ended: it is gone, or a zombie that only waits for launchd_sim to reap it (it writes

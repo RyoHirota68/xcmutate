@@ -425,11 +425,18 @@ enum Subprocess {
     /// Returns the output as a string (for short commands).
     static func capture(_ arguments: [String], cwd: String? = nil, environment: [String: String] = [:], timeout: TimeInterval? = 120,
                         interruptedBy runStop: RunStop?) throws -> (status: Int32, output: String) {
+        let captured = try captureOutcome(arguments, cwd: cwd, environment: environment, timeout: timeout, interruptedBy: runStop)
+        return (captured.outcome.status, captured.output)
+    }
+
+    /// `capture` with the whole outcome, which also tells whether the command was stopped at its time limit.
+    static func captureOutcome(_ arguments: [String], cwd: String? = nil, environment: [String: String] = [:], timeout: TimeInterval? = 120,
+                               interruptedBy runStop: RunStop?) throws -> (outcome: ProcessOutcome, output: String) {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-\(UUID().uuidString).log").path
         defer { try? FileManager.default.removeItem(atPath: log) }
         let outcome = try run(arguments, cwd: cwd, environment: environment, logPath: log, timeout: timeout, interruptedBy: runStop)
         let output = (try? String(contentsOfFile: log, encoding: .utf8)) ?? ""
-        return (outcome.status, output)
+        return (outcome, output)
     }
 }
 
