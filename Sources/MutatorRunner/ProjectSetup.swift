@@ -1121,10 +1121,20 @@ public enum ProjectSetup {
             if path == root { return "" }
             return path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : nil
         }
-        func eligible(below directory: String) -> [String] {
-            let listed = capture(["git", "-C", root, "ls-files", "-z", "-co", "--exclude-standard", "--", "\(directory)/*.swift"], timeout: 120, interruptedBy: options.stop)
-            let paths = listed.output.split(separator: "\0").map(String.init).filter { $0.hasSuffix(".swift") }
+        // The files below `directory` that a run would mutate. The directory is a literal path for git (a name with
+        // `[` or `*` is not a pattern); a listing that git did not give stops init instead of reading as no file
+        func eligible(below directory: String) throws -> [String] {
+            let listed = capture(["git", "-C", root, "ls-files", "-z", "-co", "--exclude-standard", "--", ":(literal)\(directory)"], timeout: 120, interruptedBy: options.stop)
+            if options.stop?.isStopped == true { throw Failure(phase: "discovery", "interrupted while listing the files below \(directory)") }
+            guard listed.status == 0, !listed.timedOut, listed.launchError == nil else {
+                let why = listed.launchError ?? (listed.timedOut ? "it did not answer within 120 s" : "it ended with status \(listed.status)")
+                throw Failure(phase: "discovery", "git ls-files could not list the files below \(directory) (\(why)), so the sample of the trials is unknown. \(listed.output.trimmingCharacters(in: .whitespacesAndNewlines))")
+            }
+            let paths = listed.output.split(separator: "\0").map(String.init).filter { $0.hasSuffix(".swift") && $0.hasPrefix(directory + "/") }
             return FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }.included
+        }
+        func outsideNote(_ package: String) -> String {
+            "outside the package \(package), which the trials build and test: they are mutated only if they are built with it, and reached only if its tests use them"
         }
         let packageDirectory = package.flatMap { relative(Self.packageDirectory($0, root: options.root)) }.flatMap { $0.isEmpty ? nil : $0 }
         if !options.files.isEmpty {
@@ -1133,7 +1143,7 @@ public enum ProjectSetup {
                 return path
             }
             let outside = packageDirectory.map { directory in files.filter { !$0.hasPrefix(directory + "/") } } ?? []
-            return Sample(files: files, scope: "the files given (\(files.count))" + (outside.isEmpty ? "" : "; \(outside.count) of them outside the package \(packageDirectory!), which the trials build and test, so their mutants are not reached by its tests"))
+            return Sample(files: files, scope: "the files given (\(files.count))" + (outside.isEmpty ? "" : "; \(outside.count) of them " + outsideNote(packageDirectory!)))
         }
         let directory: String
         if let path = options.path {
@@ -1142,7 +1152,7 @@ public enum ProjectSetup {
         } else if let found = relative(options.cwd), !found.isEmpty {
             directory = found
         } else if let packageDirectory, rootIsImplied(options.root, from: options.root, stop: options.stop) {
-            let files = eligible(below: packageDirectory)
+            let files = try eligible(below: packageDirectory)
             guard !files.isEmpty else {
                 throw Failure(phase: "discovery", "the package \(packageDirectory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out), so there is nothing to sample; the trials do not take the other packages of the repository instead. Give files or --path <directory>")
             }
@@ -1151,12 +1161,12 @@ public enum ProjectSetup {
             return Sample(files: [], scope: "the whole repository (give Swift files or --path <directory> to take it from the code you work on)")
         }
         guard !directory.isEmpty else { return Sample(files: [], scope: "the whole repository") }
-        let files = eligible(below: directory)
+        let files = try eligible(below: directory)
         guard !files.isEmpty else {
             throw Failure(phase: "discovery", "\(directory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out); give files or another --path")
         }
         let outside = packageDirectory.map { package in directory == package || directory.hasPrefix(package + "/") ? 0 : files.filter { !$0.hasPrefix(package + "/") }.count } ?? 0
-        return Sample(files: files, scope: "the \(files.count) Swift files below \(directory)" + (outside == 0 ? "" : "; \(outside) of them outside the package \(packageDirectory!), which the trials build and test, so their mutants are not reached by its tests"))
+        return Sample(files: files, scope: "the \(files.count) Swift files below \(directory)" + (outside == 0 ? "" : "; \(outside) of them " + outsideNote(packageDirectory!)))
     }
 
     /// The arguments of a trial that choose what it mutates: the root, unless the sample is narrowed to the package
