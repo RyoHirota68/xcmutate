@@ -1179,7 +1179,12 @@ public enum ProjectSetup {
             guard !files.isEmpty else {
                 throw Failure(phase: "discovery", "the package \(packageDirectory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out), so there is nothing to sample; the trials do not take the other packages of the repository instead. Give files or --path <directory>")
             }
-            return Sample(files: [], scope: "the \(files.count) Swift files of the package \(packageDirectory), as a run with --package from the root takes them" + unnamedNote(), narrowedToPackage: true)
+            // The trials take the package's files themselves, so init cannot leave such a file out of them: a run
+            // with --package would stop on it as well
+            guard unnamedCount == 0 else {
+                throw Failure(phase: "discovery", "the package \(packageDirectory) has \(unnamedCount) Swift file\(unnamedCount == 1 ? "" : "s") whose name is not UTF-8, which a run with --package takes and cannot read. Rename \(unnamedCount == 1 ? "it" : "them"), add \(unnamedCount == 1 ? "it" : "them") to exclude, or give files or --path <directory>")
+            }
+            return Sample(files: [], scope: "the \(files.count) Swift files of the package \(packageDirectory), as a run with --package from the root takes them", narrowedToPackage: true)
         } else {
             return Sample(files: [], scope: "the whole repository (give Swift files or --path <directory> to take it from the code you work on)")
         }

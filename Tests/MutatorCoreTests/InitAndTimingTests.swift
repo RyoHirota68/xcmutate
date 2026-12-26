@@ -229,7 +229,8 @@ struct InitAndTimingTests {
                 #expect(try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "Integration/Mock").scope.hasPrefix("the \(runTakes.count) Swift files"))
             }
 
-            // A file name that is not UTF-8 does not empty the listing, and is left out of the sample and counted (where the file
+            // A file name that is not UTF-8 does not empty the listing: the files given to the trials leave it out and
+            // count it; the package, whose files the trials take themselves, stops init (where the file
             // system takes such a name: APFS refuses it, ext4 takes it)
             try fm.createDirectory(atPath: root.path + "/Legacy", withIntermediateDirectories: true)
             let prefix: [UInt8] = Array((root.path + "/App/Cart/Caf").utf8)
@@ -244,8 +245,12 @@ struct InitAndTimingTests {
             if made >= 0 {
                 close(made)
                 _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
-                let package = try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart")
-                #expect(package.scope.hasPrefix("the 2 Swift files of the package App/Cart") && package.scope.hasSuffix("; 1 Swift file whose name is not UTF-8 left out (init cannot name them to a run)"))
+                #expect {
+                    try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart")
+                } throws: { error in
+                    "\(error)".contains("the package App/Cart has 1 Swift file whose name is not UTF-8")
+                }
+                #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "App/Cart"), exclude: []).scope.hasSuffix("; 1 Swift file whose name is not UTF-8 left out (init cannot name them to a run)"))
                 #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "App/Cart"), exclude: []).files == ["App/Cart/Cart.swift", "App/Cart/Price.swift"])
                 _ = bytes.withUnsafeBufferPointer { buffer in buffer.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buffer.count) { unlink($0) } }
             }
