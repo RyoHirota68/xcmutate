@@ -357,6 +357,35 @@ final class MutantExecutor: @unchecked Sendable {
         return true
     }
 
+    /// What a run means for the mutant, decided once for every driver (#384, step 3): the shared processes, the runs
+    /// alone, and the serial runs at the end.
+    enum Next: Equatable {
+        /// The run is the mutant's result: the driver settles it (`settleResult`).
+        case settle
+        /// Seen while workers ran side by side: one more run alone at the end decides (`Schedule.provisional`).
+        case deferred
+        /// A run against the whole selection decides, or the run is being cut short (`queueRecheck`,
+        /// `queueFullConfirmation`).
+        case queued
+    }
+
+    /// Call with the lock held. A run gave the mutant `status`, with the tests `selected` (nil: the whole selection).
+    /// `provisional`: workers ran side by side; `note` goes with a deferred mutant to its run alone at the end.
+    private func conclude(_ mutant: Mutant, status: MutantStatus, selected: [String]?, provisional: Bool, note: String?) -> Next {
+        if deferIfProvisional(mutant, status: status, provisional: provisional, note: note) { return .deferred }
+        if status == .survived { return queueRecheck(mutant, selected: selected) ? .queued : .settle }
+        if status.isDetected { return queueFullConfirmation(mutant, selected: selected) ? .queued : .settle }
+        return .settle
+    }
+
+    /// Call with the lock held. `ConfirmationPolicy.defersUntilSerial`: true when the mutant was deferred.
+    private func deferIfProvisional(_ mutant: Mutant, status: MutantStatus, provisional: Bool, note: String?) -> Bool {
+        guard ConfirmationPolicy.defersUntilSerial(provisional: provisional, status: status, confirmsSerially: confirmsSerially) else { return false }
+        if status != .timeout { serialConfirmations += 1 }
+        schedule.deferUntilSerial(mutant, note: note)
+        return true
+    }
+
     /// Shared processes that were started without the two runs without mutants.
     private(set) var ungatedSessions = 0
     /// Mutants that a shared process reported as Timeout.
@@ -1914,13 +1943,11 @@ final class MutantExecutor: @unchecked Sendable {
                     settled.insert(mutant.id)
                     remaining.throughShared += 1
                     canaryDone = true
-                    if workers.count > 1, parallelPhase {
-                        // A destination that shares the CPU with others is slower: decided by one more run alone at the end
-                        schedule.deferUntilSerial(mutant, note: "did not finish in time in a shared process while \(workers.count) workers were running")
-                        continue
-                    }
                     let planned = plan(mutant)
-                    if queueFullConfirmation(mutant, selected: planned.selected) { continue }
+                    // A destination that shares the CPU with others is slower: with workers side by side, decided by
+                    // one more run alone at the end
+                    guard conclude(mutant, status: .timeout, selected: planned.selected, provisional: workers.count > 1 && parallelPhase,
+                                   note: "did not finish in time in a shared process while \(workers.count) workers were running") == .settle else { continue }
                     sharedTimeouts += 1
                     mutantSeconds += hung.seconds
                     var observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: 1, exitStatus: -1, timedOut: true, summary: nil,
@@ -1963,18 +1990,18 @@ final class MutantExecutor: @unchecked Sendable {
                 canaryDone = true
                 let planned = plan(mutant)
                 let tests = planned.evidence.testCount
-                if killed, confirmsSerially {
-                    // Workers share the destination, or every detection is to be confirmed alone: not final here.
-                    // A unit sent it back, so what reaches it is not known for certain: that run is against all tests
-                    if !sentBackHere.isEmpty { markUnnarrowed(mutant.id) }
-                    serialConfirmations += 1
-                    schedule.deferUntilSerial(mutant, note: "failed in a shared process while \(workers.count) workers were running")
-                    continue
-                }
                 if killed {
+                    let next = conclude(mutant, status: .killed, selected: planned.selected, provisional: workers.count > 1 && parallelPhase,
+                                        note: "failed in a shared process while \(workers.count) workers were running")
+                    if next == .deferred {
+                        // Workers share the destination, or every detection is to be confirmed alone: not final here.
+                        // A unit sent it back, so what reaches it is not known for certain: that run is against all tests
+                        if !sentBackHere.isEmpty { markUnnarrowed(mutant.id) }
+                        continue
+                    }
                     sharedKilled += 1
                     note(gain: true)
-                    if queueFullConfirmation(mutant, selected: planned.selected) { continue }
+                    if next == .queued { continue }
                     mutantSeconds += seconds
                     let summary = TestSummary(result: "Failed", totalTestCount: tests, passedTests: max(tests - failed.count, 0), failedTests: max(failed.count, 1),
                                               skippedTests: 0, expectedFailures: 0,
@@ -2003,7 +2030,7 @@ final class MutantExecutor: @unchecked Sendable {
                 }
                 sharedSurvived += 1
                 // Passed its narrowed tests: the run against every test is also the run in a new process
-                if queueRecheck(mutant, selected: planned.selected) { continue }
+                if conclude(mutant, status: .survived, selected: planned.selected, provisional: false, note: nil) != .settle { continue }
                 guard inputs.config.trustSharedSurvivors else {
                     if directAllowed, directUnusable == nil {
                         remaining.sharedThenConfirm += 1
@@ -2452,13 +2479,9 @@ final class MutantExecutor: @unchecked Sendable {
                 // choosing the suites of the next run without mutants (a name without its suite chooses none)
                 let suspects = judged.status == .crash ? observation.summary?.runningAtCrash ?? [] : []
                 locked { noteRun(worker, passed: judged.status == .survived || judged.status == .notActivated, mutant: mutant, failed: judged.killedBy + suspects) }
-                if ConfirmationPolicy.defersUntilSerial(provisional: provisional, status: judged.status, confirmsSerially: confirmsSerially) {
+                if locked({ deferIfProvisional(mutant, status: judged.status, provisional: provisional, note: note) }) {
                     let why = judged.status == .timeout ? "timed out" : "was detected (\(judged.status.rawValue))"
                     progress("#\(mutant.id) \(why) while \(workers.count) workers were running; it will be run again alone at the end")
-                    locked {
-                        if judged.status != .timeout { serialConfirmations += 1 }
-                        schedule.deferUntilSerial(mutant, note: note)
-                    }
                     return false
                 }
                 // Not written to the journal yet: whether this run is the mutant's result is decided further down (do
@@ -2572,8 +2595,8 @@ final class MutantExecutor: @unchecked Sendable {
             } else {
                 remaining.alone.add(Date().timeIntervalSince(aloneStart))
             }
-            if outcome.status == .survived, queueRecheck(mutant, selected: planned.selected) { return }
-            if outcome.status.isDetected, queueFullConfirmation(mutant, selected: planned.selected) { return }
+            // (Not deferred here: a provisional run was deferred as soon as it was judged)
+            guard conclude(mutant, status: outcome.status, selected: planned.selected, provisional: false, note: note) == .settle else { return }
             var outcome = outcome
             if schedule.isConfirmingAgainstAll(mutant.id), planned.selected == nil, outcome.status != .runnerError {
                 detectionsRunAgainstAll += 1
