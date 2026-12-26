@@ -37,6 +37,8 @@ struct FinalReport {
     var excluded: RunReport.Excluded
     var macroTargetFiles: [String: String]
     var filesGiven: Bool
+    /// What was asked of the run beyond what the report records, for its next step (`NextStep`); nil: none is given.
+    var requested: NextStep.Requested? = nil
 
     /// The report. Pure: the same values give the same report.
     func build() -> RunReport {
@@ -65,6 +67,8 @@ struct FinalReport {
         report.excluded = excluded
         report.macroTargetFiles = macroTargetFiles.isEmpty ? nil : macroTargetFiles
         report.filesGiven = filesGiven
+        // From the report as it stands: the step reads only what the report says
+        report.nextStep = requested.flatMap { NextStep.decide(report, $0) }
         return report
     }
 
