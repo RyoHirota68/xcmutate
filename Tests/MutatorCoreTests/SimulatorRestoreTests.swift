@@ -385,10 +385,10 @@ struct SimulatorRestoreTests {
             insert into Store values (1, 'Default', 0), (4, 'Subscribed Calendars', 4);
             insert into Calendar values (1, 1, 'Default'), (10, 4, 'Holidays');
             insert into CalendarItem (calendar_id) values (1), (10), (10);
-            """], timeout: 30)
-        let first = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQuery], timeout: 30)
+            """], timeout: 30, interruptedBy: nil)
+        let first = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQuery], timeout: 30, interruptedBy: nil)
         #expect(first.status != 0)
-        let second = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQueryWithoutExternalID], timeout: 30)
+        let second = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQueryWithoutExternalID], timeout: 30, interruptedBy: nil)
         #expect(second.status == 0)
         #expect(second.output.trimmingCharacters(in: .whitespacesAndNewlines) == "1 1")
     }
@@ -405,7 +405,7 @@ struct SimulatorRestoreTests {
         _ = try Subprocess.capture([sqlite, database, "create table CalendarItem (ROWID integer primary key, calendar_id integer)"], timeout: 30, interruptedBy: nil)
         let outcome = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQuery], timeout: 30, interruptedBy: nil)
         #expect(outcome.status != 0)
-        let older = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQueryWithoutExternalID], timeout: 30)
+        let older = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQueryWithoutExternalID], timeout: 30, interruptedBy: nil)
         #expect(older.status != 0)
     }
 
