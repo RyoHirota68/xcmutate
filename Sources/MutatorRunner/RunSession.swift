@@ -39,6 +39,10 @@ public struct RunConfiguration: Sendable {
     /// `--select-tests reach`: records per-test reach in the baseline and, for each mutant, runs only the suites of
     /// the tests that reached it.
     public var selectTestsByReach: Bool = false
+    /// `--select-tests` was typed on the command line (any mode, `none` included). With the config file's
+    /// `selectTests` and the profile in `settings`, it tells a selection that was chosen from one that was left to the
+    /// default: the run's next step (`NextStep`) suggests none over a chosen one.
+    public var selectTestsGiven = false
     /// Accepted mutants (xcmutate.accepted.json).
     public var accepted: AcceptedFile = AcceptedFile()
     /// SPM package cache (a `SourcePackages` directory). Cloned if DerivedData does not have one.
@@ -407,6 +411,14 @@ public final class RunSession {
         /// The last report, made once on each way out of the run that returns one. Before it is built, what the
         /// infection run observed is written into the survivors' results (after acceptance, which may make a
         /// survivor Accepted), and the warning about NotActivated is added from the selected results.
+        #if os(macOS)
+        let onLinux = false
+        #else
+        let onLinux = true
+        #endif
+        let nextStepRequested = NextStep.Requested(runner: config.xcode.runner.rawValue, onLinux: onLinux,
+                                                   selectionGiven: config.selectTestsGiven || config.settings?.fromFile["selectTests"] != nil,
+                                                   profile: config.settings?.profile)
         func finalize(baseline: RunReport.Baseline?) -> RunReport {
             if config.recordInfection, baseline != nil {
                 for (id, result) in results where result.status == .survived {
@@ -428,7 +440,7 @@ public final class RunSession {
                 timeLimitReached: stop.timeLimitReached, gateDecision: stop.gateDecision, stoppedCheck: stoppedCheck, checksNotRepeated: checksNotRepeated,
                 sampling: sampling, shard: shardInfo, pendingKeys: pending, resumedCount: resumedCount, reuse: reuseSummary,
                 settings: config.settings, reproduction: config.reproduction, excluded: config.excluded,
-                macroTargetFiles: macroTargetFiles, filesGiven: config.filesWereGiven).build()
+                macroTargetFiles: macroTargetFiles, filesGiven: config.filesWereGiven, requested: nextStepRequested).build()
         }
 
         if selected.isEmpty {
