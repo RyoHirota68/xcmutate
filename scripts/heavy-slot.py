@@ -39,8 +39,8 @@ only the first line works alongside this script: such a slot counts as taken unt
   counted from that number. Such a lane makes short reruns start at once but leaves its slot idle between them, which
   on a busy day costs the whole checks more than the reruns gain (scripts/heavy-slot-replay.py --short-lane on
   scripts/fixtures/heavy-slot/short-reruns.txt). A short owner that holds its slot longer than
-  XCMUTATE_HEAVY_SHORT_MINUTES (default 30) is logged (`overrun`) when it releases the slot or the slot is reclaimed,
-  `status` marks it, and `summary` counts such owners, so that the class is not used for long checks unnoticed. An
+  XCMUTATE_HEAVY_SHORT_MINUTES (default 30) is logged (`overrun`) when it releases the slot (not when the slot of an
+  owner that ended is reclaimed: when it ended is not known), `status` marks it while it runs, and `summary` counts such owners, so that the class is not used for long checks unnoticed. An
   earlier version of this script serves short waiters in the order of arrival and keeps no lane.
 - Waiting callers are served in the order they arrived. Each `acquire` puts a ticket in a queue directory (the first
   slot's path with `.queue`) and takes a slot only when the callers whose tickets are older and still wait are not
@@ -709,7 +709,6 @@ def try_take(count, reserve, options, request, ticket=None, place=None, limit=fl
                     shutil.rmtree(path, ignore_errors=True)
                     if not os.path.isdir(path):    # another user's slot may resist: then it is still in use
                         record("reclaim", id=info.request, **{"class": info.kind})
-                        note_overrun(info)
                         info = None
                 else:
                     continue    # beyond the slots in use: left in place, as before, but holds nothing
@@ -717,7 +716,10 @@ def try_take(count, reserve, options, request, ticket=None, place=None, limit=fl
         used = {int(re.fullmatch(re.escape(PREFIX) + r"(\d*)", path).group(1) or 1)
                 for path, info in owners.items() if info is not None}
         background = sum(1 for info in owners.values() if info is not None and info.kind == BACKGROUND)
-        short = sum(1 for info in owners.values() if info is not None and info.kind == SHORT)
+        # Counted over the same slots as those in use (`queued_refusal`): every slot with the config file, else only
+        # those up to the caller's number
+        short = sum(1 for path, info in owners.items() if info is not None and info.kind == SHORT
+                    and (adaptive or path in slots))
         def its_limits(info):
             """The number of slots, reservation, load limit and `every` of a waiter: the caller's own when both follow
             the config file (or the ticket names none), else those it was started with."""
@@ -779,7 +781,8 @@ def overran(info, at=None):
 
 
 def note_overrun(info):
-    """Logs a short owner that held its slot too long (on its release or reclaim)."""
+    """Logs a short owner that held its slot too long, on its release (a reclaimed slot is not logged: its owner may
+    have ended long before)."""
     minutes = overran(info)
     if minutes is not None:
         record("overrun", id=info.request, minutes=round(minutes, 1), **{"class": SHORT})
@@ -915,7 +918,7 @@ def status(count, limit, reserve):
         else:
             held = f", {max(0, time.time() - info.since) / 60:.0f} min" if info.since else ""
             kind = info.kind or "no class: counts as foreground"
-            if overran(info) is not None:
+            if not stale(info) and overran(info) is not None:
                 kind += f", over the {short_seconds() / 60:g} minutes of a short rerun"
             state = f"{'free (owner ended)' if stale(info) else 'taken'}: {info.label} (pid {info.pid}, {kind}{held})"
         print(f"{path}: {state}")

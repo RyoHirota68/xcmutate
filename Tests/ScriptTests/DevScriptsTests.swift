@@ -354,21 +354,52 @@ import Testing
             _ = try Self.run(prefix, ["release", "--pid", "\(owners[0].processIdentifier)"], slots: 4, environment: lane)
             #expect(try take(5, "short").output == prefix.path + "\n")
 
-            // A short owner that held its slot longer than XCMUTATE_HEAVY_SHORT_MINUTES is marked and logged
-            let path = prefix.path + "4/owner"
-            let text = try String(contentsOfFile: path, encoding: .utf8)
-            let hourAgo = Int(Date().timeIntervalSince1970) - 3600
-            try text.replacingOccurrences(of: #"since \d+"#, with: "since \(hourAgo)", options: .regularExpression)
-                .write(toFile: path, atomically: true, encoding: .utf8)
-            let late = try Self.run(prefix, ["status"], slots: 4, environment: lane)
-            #expect(late.output.contains("short, over the 30 minutes of a short rerun"), "\(late.output)")
-            let released = try Self.run(prefix, ["release", "--pid", "\(owners[4].processIdentifier)"], slots: 4, environment: lane)
-            #expect(released.output.contains("held \(prefix.path)4 for 60 minutes, longer than the 30"), "\(released.output)")
+            // A short owner that holds its slot longer than XCMUTATE_HEAVY_SHORT_MINUTES (here 0.6 seconds) is marked
+            // and logged
+            let brief = lane.merging(["XCMUTATE_HEAVY_SHORT_MINUTES": "0.01"]) { $1 }
+            usleep(1_200_000)
+            let late = try Self.run(prefix, ["status"], slots: 4, environment: brief)
+            #expect(late.output.contains("short, over the 0.01 minutes of a short rerun"), "\(late.output)")
+            let released = try Self.run(prefix, ["release", "--pid", "\(owners[4].processIdentifier)"], slots: 4, environment: brief)
+            #expect(released.output.contains("held \(prefix.path)4 for 0 minutes, longer than the 0.01"), "\(released.output)")
             let summary = try Self.run(prefix, ["summary"], slots: 4, environment: lane)
             #expect(summary.output.contains("short: 3 requests, 2 acquired"), "\(summary.output)")
             #expect(summary.output.contains("1 held the slot longer than a short rerun may"), "\(summary.output)")
-            // The refused caller, and the waiter, which on a loaded Mac may look first only once every slot is taken
-            #expect(summary.output.contains(/waited or refused because of: (slots 1, lane [12]|lane 2)\n/), "\(summary.output)")
+            // The refused caller, and the waiter, which on a loaded Mac may look first only once every slot is taken, or
+            // once a slot is free again
+            #expect(summary.output.contains(/waited or refused because of: (slots 1, )?lane [12]\n/), "\(summary.output)")
+
+            // A short owner that ended is not marked, and its reclaimed slot is not logged as an overrun: when it ended
+            // is not known
+            let ended = try Self.owner()
+            try FileManager.default.createDirectory(atPath: prefix.path + "4", withIntermediateDirectories: false)
+            try "short 9 2026-12-25 01:00:00 JST\npid \(ended.processIdentifier)\nsince \(Int(Date().timeIntervalSince1970) - 3600)\nclass short\nrequest r9\n"
+                .write(toFile: prefix.path + "4/owner", atomically: true, encoding: .utf8)
+            Self.stop(ended)
+            let gone = try Self.run(prefix, ["status"], slots: 4, environment: lane)
+            #expect(gone.output.contains("free (owner ended)") && !gone.output.contains("over the"), "\(gone.output)")
+            #expect(try take(6, "short").output == prefix.path + "4\n")
+            #expect(try String(contentsOfFile: prefix.path + ".log", encoding: .utf8).components(separatedBy: "\"overrun\"").count == 2)
+        }
+    }
+
+    /// A short owner of a slot beyond the caller's number (taken by a caller with more slots) does not count against
+    /// the slots up to that number: the lane stays free for short reruns.
+    @Test func aShortOwnerBeyondTheSlotsDoesNotOpenTheLane() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let lane = ["XCMUTATE_HEAVY_SHORT_LANE": "1"]
+            let owners = try (0..<5).map { _ in try Self.owner() }
+            defer { owners.forEach { Self.stop($0) } }
+            for index in 0..<3 {
+                #expect(try Self.run(prefix, ["acquire", "PR \(index)", "--no-wait", "--pid", "\(owners[index].processIdentifier)"],
+                                     slots: 4, environment: lane).status == 0)
+            }
+            try FileManager.default.createDirectory(atPath: prefix.path + "5", withIntermediateDirectories: false)
+            try "short beyond 2026-12-25 01:00:00 JST\npid \(owners[3].processIdentifier)\nsince \(Int(Date().timeIntervalSince1970))\nclass short\nrequest r5\n"
+                .write(toFile: prefix.path + "5/owner", atomically: true, encoding: .utf8)
+            let kept = try Self.run(prefix, ["acquire", "PR 4", "--no-wait", "--pid", "\(owners[4].processIdentifier)"], slots: 4, environment: lane)
+            #expect(kept.status == 1 && kept.output.contains("kept for short reruns"), "\(kept.output)")
         }
     }
 
