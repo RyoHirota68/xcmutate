@@ -49,6 +49,8 @@ import Testing
         let equality = try #require(operators["equality-flip"])
         #expect(Self.number(equality["reused"]) == 1 && Self.number(equality["seconds"]) == 4 && Self.number(equality["unresolved"]) == 1)
         #expect(Self.number(equality["not_reached"]) == 1)
+        // A reused verdict took no time here: the own time of the operator's mutants is a lower bound
+        #expect(equality["seconds_per_gap_is_lower_bound"] as? Bool == true)
     }
 
     /// Two survivors of one missing check are one gap; an actionable survivor without a gap is a gap of its own; the
