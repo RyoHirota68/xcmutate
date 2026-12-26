@@ -549,10 +549,13 @@ struct Planner {
         }
         let configHasRunOptions = ((try? ConfigFile.object(at: configURL)) ?? nil).map { $0["run"] != nil || $0["profiles"] != nil } ?? false
         if plan.speed.selectTests == .none, kind == "project" || kind == "workspace" {
-            if configHasRunOptions {
-                // init leaves the selection out when its trials showed other verdicts or no time saved with it: plan
-                // cannot see that, so it points to the file instead of offering the selection again
-                deferred.append(.init(setting: "--select-tests", reason: "the run options of \(configURL.lastPathComponent) select no tests by reach; init writes selectTests: reach only when its trials gave the same verdicts in less time, and the comment in the file says why it did not. Keep it out unless the comment says otherwise"))
+            // A profile of a file that init wrote, without selectTests: init left the selection out because its trials
+            // showed other verdicts or no time saved with it. plan cannot see that, so it points to the file's reason
+            // instead of offering the selection again
+            let writtenByInit = profileExpansion.profile != nil
+                && ((try? String(contentsOf: configURL, encoding: .utf8))?.contains("# Written by \(ToolInfo.name) init ") ?? false)
+            if configHasRunOptions, writtenByInit, let profile = profileExpansion.profile {
+                deferred.append(.init(setting: "--select-tests", reason: "the profile \(profile) of \(configURL.lastPathComponent), written by init, selects no tests by reach; init writes selectTests: reach only when its trials gave the same verdicts in less time, and the comment in the file says why it did not. Keep it out unless the comment says otherwise"))
             } else {
                 recommendations.append(.init(option: "--select-tests reach", reason: "runs only the suites that execute a mutant; worth it when one run of all tests takes more than a few seconds, which the baseline measures"))
             }
