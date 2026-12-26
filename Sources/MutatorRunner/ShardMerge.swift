@@ -151,6 +151,8 @@ public enum ShardMerge {
         let (baseline, baselineWarning) = try mergedBaseline(shards, testsPerShard: testsChosenPerShard(shards))
         if let baselineWarning { warnings.append(baselineWarning) }
         var merged = base.report
+        // Its times add up those of the shards: no next step is read from them
+        merged.nextStep = nil
         merged.results = results
         merged.macroTargetFiles = macroTargetFiles.isEmpty ? nil : macroTargetFiles
         merged.shard = nil

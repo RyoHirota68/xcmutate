@@ -572,6 +572,9 @@ public struct RunReport: Codable, Sendable {
     /// excluded declarations and switches per expression, from the command line and the config file together, and the
     /// platform of the destination.
     public var generator: [String]? = nil
+    /// At most one next step about the run's time, from what it measured (`NextStep`). Absent when the run gives no
+    /// evidence worth acting on, and in reports of `merge` and of earlier versions.
+    public var nextStep: NextStep?
 
     public struct TestSelection: Codable, Sendable {
         /// `auto` (searched for the tests corresponding to the changed files) / `reach` (ran, for each mutant, only the suites of the

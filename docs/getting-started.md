@@ -376,6 +376,31 @@ Two more things can stop a first run on an app:
 
 `init` meets the same two. Give it the same `--prepare`: it runs the command in a copy of the project before each of its builds. The config file cannot hold a command, so give later runs the same `--prepare` too. Its trials run on a new simulator made like the booted one, with that simulator's permissions for the app. When `init` stops, the message starts with the phase in brackets (`[build]`, `[trial 1 (one process per mutant): baseline]`) and names the log to read ([usage.md](usage.md#when-init-stops)).
 
+### When the first run is slow
+
+The text report ends its summary with a `next step:` line when most of a run of two minutes or more went into one part. For example, on an app with 40 mutants in shared processes and no test selection:
+
+```
+  next step: Mutants run alone against all selected tests took 3m00s of the run's 4m00s (40 mutants). No test selection was requested. Try `--select-tests reach` on this same command, and keep it only when its report has the same mutant keys with the same verdicts as this one and took less time. (docs/speed.md#3-run-only-the-tests-that-matter)
+```
+
+Try such an option on the same change, and keep it only when the verdicts are the same and the run was shorter. It is not always shorter: on the fixture app with one process per mutant (`--shared-process off`), 31 mutants took 199 s without a selection and 232 s with `--select-tests reach`, because without shared processes a mutant that only one test reaches is not narrowed. Write a JSON report of each run, and compare their keys and verdicts (`jq` comes with macOS):
+
+```bash
+xcmutate run --since origin/main --workspace App.xcworkspace --scheme App \
+  --destination 'platform=iOS Simulator,name=iPhone 17 Pro' --only-testing AppTests \
+  --report json:before.json
+xcmutate run --since origin/main --workspace App.xcworkspace --scheme App \
+  --destination 'platform=iOS Simulator,name=iPhone 17 Pro' --only-testing AppTests \
+  --select-tests reach --report json:after.json
+
+for f in before after; do jq -r '.results[] | "\(.mutant.key) \(.status)"' $f.json | sort > $f.txt; done
+diff before.txt after.txt && echo "same keys, same verdicts"
+jq '.durations.totalSeconds' before.json after.json
+```
+
+When `diff` prints nothing, both runs judged the same mutants the same way, and the last command shows the two times. When a verdict differs, keep the first command and look at the mutant (`xcmutate show '<key>'`). The line never changes your config file or your command; [speed.md](speed.md#the-next-step-at-the-end-of-a-run) lists what it can say.
+
 ### The same run on GitHub Actions
 
 The action boots the simulator that `destination` names and runs the same command on the lines that the pull request changes. Start without a gate: the job reports the undetected mutants as warnings on their lines and in the job summary, and passes.

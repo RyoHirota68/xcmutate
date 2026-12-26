@@ -1498,6 +1498,7 @@ struct Run: ParsableCommand {
         config.resume = resume
         config.giveUpUnfinished = workChoice?.ownUnfinishedElsewhere ?? []
         config.settings = RunProfile.settings(of: invocation.expansion)
+        config.selectTestsGiven = invocation.typed.prefix { $0 != "--" }.contains { $0 == "--select-tests" || $0.hasPrefix("--select-tests=") }
         config.reproduction = reproduction(cwd: cwd, rootURL: rootURL)
         config.narrowGate = !speed.noNarrowGate
         config.stopAtFirstFailure = !speed.noStopAtFirstFailure
