@@ -149,18 +149,61 @@ import Testing
         #expect(schedule.dropped == [0, 1])
     }
 
-    @Test func aProvisionalResultIsPutBackThreeTimesAtMost() {
+    /// The serial runs take the provisional results first, then what their runs queue (#466): a run again first,
+    /// a recheck last. A mutant run alone again without a result more than `serialPutBackLimit` times is given up.
+    @Test func theSerialRunsTakeWhatTheirRunsQueue() {
         var schedule = Schedule()
         schedule.deferUntilSerial(m(0), note: "p")
-        var taken = 0
-        for _ in 0..<5 {
-            schedule.runAgain(m(0), note: "p", interrupted: false)
-            if schedule.takeBackForSerialRun(0, settled: false) != nil { taken += 1 }
+        schedule.deferUntilSerial(m(1), note: "q")
+        schedule.beginSerialPhase()
+        #expect(schedule.waiting.alone == 2)
+        #expect(schedule.next(Self.open) == .alone(m(0), note: "p"))
+        // Its narrowed tests passed: the recheck waits until the other provisional result has run
+        schedule.beginRecheck(m(0))
+        schedule.finish()
+        #expect(schedule.next(Self.open) == .alone(m(1), note: "q"))
+        schedule.finish()
+        // 1 gets no result four times in a row: the fourth run again is one too many
+        for _ in 0..<Schedule.serialPutBackLimit {
+            schedule.runAgain(m(1), note: "q", interrupted: false)
+            #expect(schedule.next(Self.open) == .alone(m(1), note: "q"))
+            schedule.finish()
         }
-        #expect(taken == Schedule.serialPutBackLimit)
-        // A settled mutant, or one that was not put back, is not taken
-        #expect(schedule.takeBackForSerialRun(0, settled: true) == nil)
-        #expect(schedule.takeBackForSerialRun(9, settled: false) == nil)
+        schedule.runAgain(m(1), note: "q", interrupted: false)
+        #expect(schedule.next(Self.open) == .recheck(m(0), direct: true))
+        schedule.finish()
+        #expect(schedule.next(Self.open) == nil)
+        #expect(schedule.exhausted.map(\.id) == [1])
+        let rest = schedule.close(interrupted: false) { $0 == 0 }
+        #expect(rest.map(\.mutant.id) == [1])
+        #expect(rest.map(\.why) == [.putBackLimit])
+    }
+
+    /// In the serial runs, a step on (the run of all tests after the suites run first, a run against the whole
+    /// selection) is not counted as a run again.
+    @Test func stepsOnAreNotCountedAsRunsAgain() {
+        var schedule = Schedule()
+        schedule.deferUntilSerial(m(0), note: nil)
+        schedule.beginSerialPhase()
+        for _ in 0..<(Schedule.serialPutBackLimit + 2) {
+            #expect(schedule.next(Self.open) == .alone(m(0), note: nil))
+            schedule.finish()
+            schedule.runNext(m(0), note: nil, interrupted: false)
+        }
+        schedule.beginFullConfirmation(m(0), note: "full")
+        #expect(schedule.exhausted.isEmpty)
+        #expect(drain(&schedule) == ["alone:0", "alone:0(full)"])
+    }
+
+    /// Before the serial runs, a run again is not limited.
+    @Test func runsAgainAreNotLimitedWhileWorkersRunSideBySide() {
+        var schedule = Schedule()
+        for _ in 0..<(Schedule.serialPutBackLimit + 3) {
+            schedule.runAgain(m(0), note: nil, interrupted: false)
+            #expect(schedule.next(Self.open) == .alone(m(0), note: nil))
+            schedule.finish()
+        }
+        #expect(schedule.exhausted.isEmpty)
     }
 
     /// At the end of the phase every mutant has one result or one pending key: interrupted, what waits is pending;
@@ -183,11 +226,12 @@ import Testing
             #expect(rest.isEmpty)
             #expect(schedule.pending == expected.map { m($0).key })
         } else {
-            #expect(rest.map(\.id) == expected)
+            #expect(rest.map(\.mutant.id) == expected)
+            #expect(rest.allSatisfy { $0.why == .noDestination })
             #expect(schedule.pending.isEmpty)
             #expect(schedule.shared.isEmpty && schedule.confirm.isEmpty && schedule.alone.isEmpty && schedule.recheck.isEmpty)
         }
-        let ended = Set(rest.map(\.key) + schedule.pending) .union(settled.map { m($0).key })
+        let ended = Set(rest.map(\.mutant.key) + schedule.pending).union(settled.map { m($0).key })
         #expect(ended == Set((0...7).map { m($0).key }))
         #expect(rest.count + schedule.pending.count + settled.count == 8)
     }
@@ -197,7 +241,23 @@ import Testing
         var schedule = Schedule()
         schedule.deferUntilSerial(m(0), note: nil)
         schedule.beginRecheck(m(0))
-        #expect(schedule.close(interrupted: false) { _ in false }.map(\.id) == [0])
+        #expect(schedule.close(interrupted: false) { _ in false }.map(\.mutant.id) == [0])
+    }
+
+    /// Interrupted, each key is pending once: also a provisional result that its serial run left pending already, or
+    /// that waits in two places, and one that was given up after too many runs again.
+    @Test func interruptedEachKeyIsPendingOnce() {
+        var schedule = Schedule()
+        schedule.deferUntilSerial(m(0), note: nil)
+        schedule.deferUntilSerial(m(1), note: nil)
+        schedule.deferUntilSerial(m(2), note: nil)
+        schedule.beginSerialPhase()
+        _ = schedule.next(Self.open)
+        schedule.runAgain(m(0), note: nil, interrupted: true)
+        schedule.finish()
+        schedule.beginRecheck(m(1))
+        #expect(schedule.close(interrupted: true) { _ in false }.isEmpty)
+        #expect(schedule.pending == [m(0).key, m(1).key, m(2).key])
     }
 
     @Test func theEstimateCountsWhatWaitsByTheRunItNeeds() {
