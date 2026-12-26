@@ -988,7 +988,8 @@ enum SwiftPMResults {
         let messages = failureMessages(inLog: log)
         failures += all.compactMap { c in
             c.failure.map { fallback in
-                TestSummary.Failure(test: c.identifier, message: messages.xctest[c.identifier] ?? messages.swiftTesting[c.name] ?? fallback)
+                TestSummary.Failure(test: c.identifier, message: messages.xctest[c.identifier] ?? messages.swiftTesting[c.name] ?? fallback,
+                                    target: c.classname.isEmpty ? nil : c.module)
             }
         }
         let skipped = all.filter(\.skipped).count

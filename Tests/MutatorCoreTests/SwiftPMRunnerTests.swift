@@ -57,8 +57,9 @@ struct SwiftPMRunnerTests {
         let summary = try #require(SwiftPMResults.summary(xunit: xunit, log: log))
         #expect(summary.failedTests == 2)
         #expect(summary.totalTestCount == 3)
-        #expect(summary.failures.contains(.init(test: "SubtotalTests/testTaxCountsTaxableLinesOnly()", message: "XCTAssertEqual failed: (\"0\") is not equal to (\"30\")")))
-        #expect(summary.failures.contains(.init(test: "DiscountTests/discountSteps(subtotal:expected:)", message: "Expectation failed: Pricing.discount(for: subtotal) == expected")))
+        // With the test target, the module of the test's class name (#519)
+        #expect(summary.failures.contains(.init(test: "SubtotalTests/testTaxCountsTaxableLinesOnly()", message: "XCTAssertEqual failed: (\"0\") is not equal to (\"30\")", target: "LogicKitTests")))
+        #expect(summary.failures.contains(.init(test: "DiscountTests/discountSteps(subtotal:expected:)", message: "Expectation failed: Pricing.discount(for: subtotal) == expected", target: "LogicKitTests")))
         #expect(!summary.hasCrash)
     }
 

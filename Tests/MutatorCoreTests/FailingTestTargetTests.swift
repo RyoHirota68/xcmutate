@@ -1,0 +1,63 @@
+import Foundation
+@testable import MutatorCore
+@testable import MutatorRunner
+import Testing
+
+/// The test target of a failing test, recorded next to `killedBy` (#519): `killedBy` names a test without its target,
+/// and two targets can hold a suite of the same name.
+@Suite struct FailingTestTargetTests {
+    @Test func aResultBundleNamesTheTargetOfEachFailure() {
+        let summary = TestSummary.summary(resultBundle: [
+            "result": "Failed", "totalTestCount": 3, "passedTests": 0, "failedTests": 3,
+            "testFailures": [
+                ["testIdentifierString": "PricingTests/testShipsFree()", "targetName": "AppUnitATests", "failureText": "XCTAssertTrue failed"],
+                ["testIdentifierString": "PricingTests/discounted(price:)", "targetName": "", "failureText": "Expectation failed"],
+                ["testName": "fee()", "failureText": "failed"],
+            ],
+        ])
+        #expect(summary.failures == [
+            .init(test: "PricingTests/testShipsFree()", message: "XCTAssertTrue failed", target: "AppUnitATests"),
+            .init(test: "PricingTests/discounted(price:)", message: "Expectation failed"),
+            .init(test: "fee()", message: "failed"),
+        ])
+        #expect(summary.failedTests == 3 && summary.totalTestCount == 3)
+    }
+
+    @Test func aSummaryWrittenBeforeTheTargetDecodesWithoutIt() throws {
+        let failure = try JSONDecoder().decode(TestSummary.Failure.self, from: Data(#"{"test": "A/b()", "message": "m"}"#.utf8))
+        #expect(failure.target == nil && failure.test == "A/b()")
+    }
+
+    @Test func aTestThatFailedInTwoUnitsOfASharedProcessHasNoSingleTarget() {
+        var targets: [String: String?] = [:]
+        MutantExecutor.note("PricingTests/a()", failedIn: "AppUnitATests", in: &targets)
+        MutantExecutor.note("PricingTests/b()", failedIn: "AppUnitATests", in: &targets)
+        MutantExecutor.note("PricingTests/b()", failedIn: "AppUnitATests", in: &targets)
+        MutantExecutor.note("PricingTests/c()", failedIn: "AppUnitATests", in: &targets)
+        MutantExecutor.note("PricingTests/c()", failedIn: "AppUnitBTests", in: &targets)
+        MutantExecutor.note("PricingTests/c()", failedIn: "AppUnitATests", in: &targets)
+        let expected: [String: String?] = ["PricingTests/a()": "AppUnitATests", "PricingTests/b()": "AppUnitATests", "PricingTests/c()": String?.none]
+        #expect(targets == expected)
+    }
+
+    static func observation(_ failures: [TestSummary.Failure]) -> MutantObservation {
+        let summary = TestSummary(result: "Failed", totalTestCount: 2, passedTests: 0, failedTests: failures.count, skippedTests: 0, expectedFailures: 0, failures: failures)
+        return MutantObservation(key: "k", id: 1, attempt: 1, exitStatus: 65, timedOut: false, summary: summary, activated: true,
+                                 runnerErrorPattern: nil, durationSeconds: 1, timeoutSeconds: 60)
+    }
+
+    @Test func killedByIsNamedInItsTargetsOnlyWhenEveryFailureOfEachTestNamesOne() {
+        let a = TestSummary.Failure(test: "PricingTests/a()", message: "m", target: "AppUnitATests")
+        let b = TestSummary.Failure(test: "PricingTests/b()", message: "m", target: "AppUnitBTests")
+        #expect(MutantExecutor.inTargets(["PricingTests/a()", "PricingTests/b()"], [Self.observation([a, b])])
+                == ["AppUnitATests/PricingTests/a()", "AppUnitBTests/PricingTests/b()"])
+        // The same test named by two runs of the mutant, in one target
+        #expect(MutantExecutor.inTargets(["PricingTests/a()"], [Self.observation([a]), Self.observation([a])]) == ["AppUnitATests/PricingTests/a()"])
+        // A failure of that name without a target, or in another target, in another run: not known
+        #expect(MutantExecutor.inTargets(["PricingTests/a()"], [Self.observation([a]), Self.observation([.init(test: "PricingTests/a()", message: "m")])]) == nil)
+        #expect(MutantExecutor.inTargets(["PricingTests/a()"], [Self.observation([a, .init(test: "PricingTests/a()", message: "m", target: "AppUnitBTests")])]) == nil)
+        // A test of killedBy that no failure names (a crash that the log named), and an empty killedBy
+        #expect(MutantExecutor.inTargets(["PricingTests/a()", "PricingTests/c()"], [Self.observation([a])]) == nil)
+        #expect(MutantExecutor.inTargets([], [Self.observation([a])]) == nil)
+    }
+}
