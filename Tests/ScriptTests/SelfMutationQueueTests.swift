@@ -127,11 +127,22 @@ import Testing
     @Test func workersThatClaimAtOnceRunEveryPartOnce() throws {
         try withTemporaryDirectory { directory in
             let queue = directory.appendingPathComponent("queue")
-            let environment = Self.environment(directory, slots: 6, seconds: 0.5)
+            // The parts run until the extra workers have started and more than one worker holds a part (#507): on a
+            // loaded Mac, one worker could otherwise run every part before the others start
+            let hold = directory.appendingPathComponent("hold")
+            try Data().write(to: hold)
+            let environment = Self.environment(directory, slots: 6, seconds: 0.1, extra: ["FAKE_HOLD": hold.path])
             let log = directory.appendingPathComponent("run.log")
             let runner = try Self.start(["run", queue.path, "--parts", "6", "--workers", "3", "--", "Sources/A.swift"], environment, output: log)
             #expect(Self.waitUntil(30) { FileManager.default.fileExists(atPath: queue.appendingPathComponent("plan.json").path) })
             let extra = try (0..<2).map { _ in try Self.start(["work", queue.path], environment) }
+            // Parts of more than one worker hold their slots (a part's shell takes its slot after the queue logs its
+            // start); of 6 slots, background parts may hold 5
+            let taken = { (1...6).filter { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0 == 1 ? "slot" : "slot\($0)").path) }.count }
+            #expect(Self.waitUntil(60) {
+                taken() >= 2 && Set(((try? Self.events(queue)) ?? []).filter { $0["event"] as? String == "start" }.compactMap { $0["worker"] as? String }).count > 1
+            })
+            try FileManager.default.removeItem(at: hold)
             for process in [runner] + extra {
                 process.waitUntilExit()
             }
@@ -412,8 +423,12 @@ import Testing
     @Test func moreSlotsAddWorkersButNeverRenumberTheSplit() throws {
         try withTemporaryDirectory { directory in
             let queue = directory.appendingPathComponent("queue")
-            // Two slots: one for background parts
-            let runner = try Self.start(["run", queue.path, "--parts", "4", "--", "Sources/A.swift"], Self.environment(directory, slots: 2, seconds: 2))
+            // Two slots: one for background parts. The parts run until the added worker holds one too (#507): on a loaded
+            // Mac, the first worker could otherwise run every part before the second starts
+            let hold = directory.appendingPathComponent("hold")
+            try Data().write(to: hold)
+            let runner = try Self.start(["run", queue.path, "--parts", "4", "--", "Sources/A.swift"],
+                                        Self.environment(directory, slots: 2, seconds: 0.1, extra: ["FAKE_HOLD": hold.path]))
             #expect(Self.waitUntil(30) {
                 (try? Self.events(queue).filter { $0["event"] as? String == "start" }.count) == 1
             })
@@ -422,8 +437,13 @@ import Testing
             let other = try Self.run(["run", queue.path, "--", "Sources/B.swift"], Self.environment(directory))
             #expect(other.status == 2 && other.output.contains("give no arguments to continue it"), "\(other.output)")
             // Three slots: a second background part may run
-            let added = try Self.run(["work", queue.path], Self.environment(directory, slots: 3, seconds: 1))
-            #expect(added.status == 0, "\(added.output)")
+            let added = try Self.start(["work", queue.path], Self.environment(directory, slots: 3, seconds: 0.1, extra: ["FAKE_HOLD": hold.path]))
+            // Both parts hold their slots (a part's shell takes its slot after the queue logs its start)
+            let taken = { ["slot", "slot2", "slot3"].filter { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }.count }
+            #expect(Self.waitUntil(60) { taken() == 2 })
+            try FileManager.default.removeItem(at: hold)
+            added.waitUntilExit()
+            #expect(added.terminationStatus == 0)
             runner.waitUntilExit()
             let events = try Self.events(queue)
             // The times parts held slots: from the acquisition to the end
@@ -570,7 +590,10 @@ import Testing
     @Test func aPartOutlivesItsKilledWorkerAndKeepsItsSlot() throws {
         try withTemporaryDirectory { directory in
             let queue = directory.appendingPathComponent("queue")
-            let environment = Self.environment(directory, seconds: 3)
+            // The part runs until the test has seen it outlive its worker (#507)
+            let hold = directory.appendingPathComponent("hold")
+            try Data().write(to: hold)
+            let environment = Self.environment(directory, seconds: 0.1, extra: ["FAKE_HOLD": hold.path])
             let planned = try Self.run(["run", queue.path, "--parts", "2", "--workers", "1", "--", "Sources/A.swift"],
                                        Self.environment(directory, seconds: 0.1, extra: ["SELF_MUTATION_QUEUE_COMMAND": "/usr/bin/false"]))
             // A command that ends without starting the part: the part fails after two such ends, not in a loop
@@ -589,7 +612,8 @@ import Testing
             worker.waitUntilExit()
             #expect(FileManager.default.fileExists(atPath: slot))
             #expect(try Self.states(queue, environment)["1"] == "running")
-            #expect(Self.waitUntil(30) { !FileManager.default.fileExists(atPath: slot) })
+            try FileManager.default.removeItem(at: hold)
+            #expect(Self.waitUntil(60) { !FileManager.default.fileExists(atPath: slot) })
             let rest = try Self.run(["run", queue.path, "--workers", "1"], Self.environment(directory, seconds: 0.1))
             #expect(rest.status == 0, "\(rest.output)")
             #expect(try Self.states(queue, environment).values.allSatisfy { $0 == "done" })
