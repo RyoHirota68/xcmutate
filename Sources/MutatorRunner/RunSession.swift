@@ -2281,16 +2281,17 @@ public final class RunSession {
             var seen: Set<Int> = []
             let mutants = group.lines.flatMap(\.mutants).filter { seen.insert($0.id).inserted }.sorted { $0.id < $1.id }
             let first = group.lines.min { ($0.file, $0.line) < ($1.file, $1.line) } ?? group.lines[0]
-            lines.append(UnpinpointedLine(file: first.file, line: first.line, mutants: mutants, description: first.description))
+            lines.append(UnpinpointedLine(file: first.file, line: first.line, mutants: mutants, description: first.description,
+                                          places: Set(group.lines.flatMap(\.places))))
         }
         return (culprits.values.sorted { $0.mutant.id < $1.mutant.id }, suspects.values.sorted { $0.id < $1.id }, lines)
     }
 
-    /// The build log without the error lines of a diagnostic on one of `lines` (their file and line, the path read as
-    /// `analyzeCompileErrors` reads it).
+    /// The build log without the error lines of a diagnostic on one of `lines` (every line of each group, the path read
+    /// as `analyzeCompileErrors` reads it).
     static func withoutDiagnostics(on lines: [UnpinpointedLine], in log: String, root: URL) -> String {
         let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path + "/"
-        let places = Set(lines.map { "\($0.file):\($0.line)" })
+        let places = Set(lines.flatMap(\.places))
         return log.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
             guard let diagnostic = CompilerDiagnostic.errors(inLog: String(line)).first else { return true }
             let path = URL(fileURLWithPath: diagnostic.path).standardizedFileURL.resolvingSymlinksInPath().path
@@ -2315,6 +2316,16 @@ public final class RunSession {
         var mutants: [Mutant]
         /// The diagnostic, for the detail.
         var description: String
+        /// Every line of the group (`file:line`), for lines that share a mutant: `line` is the first of them.
+        var places: Set<String>
+
+        init(file: String, line: Int, mutants: [Mutant], description: String, places: Set<String>? = nil) {
+            self.file = file
+            self.line = line
+            self.mutants = mutants
+            self.description = description
+            self.places = places ?? ["\(file):\(line)"]
+        }
     }
 
     /// What `bisectLines` found.

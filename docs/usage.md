@@ -555,7 +555,7 @@ The remaining time in each progress line is an estimate. While fewer than three 
 Mutation is syntactic, so some mutants do not type-check. When the build fails, the tool finds the mutants responsible, marks them CompileError and rebuilds without them. It widens the search step by step:
 
 1. the mutated branch that contains the diagnostic's line and column: that mutant only;
-2. the switches on the diagnostic's line: that mutant when it is the only one; when there are several and the error is in none of their branches, bisection among them finds the one that fails (the others stay in the run). If the bisect builds run out (`--max-bisect-builds`) or the build fails without all of them and its errors point at no other mutant (one that they point at, as in 1 to 3, is removed first, and the line stays in the build), the rest of the line is removed with `collateral: true` and the warning `compileErrorLineUnresolved` says why;
+2. the switches on the diagnostic's line: that mutant when it is the only one; when there are several and the error is in none of their branches, bisection among them finds the one that fails (the others stay in the run). If the bisect builds run out (`--max-bisect-builds`) or the build fails without all of them and its errors pin no other mutant as in 1 to 3 (a mutant that they pin is removed first, and the line stays in the build; a cause that would need its own bisection is not followed), the rest of the line is removed with `collateral: true` and the warning `compileErrorLineUnresolved` says why;
 3. the declaration containing the line: all its mutants, with `collateral: true` in the JSON report;
 4. no match (inside a macro expansion, another file): bisection, up to `--max-bisect-builds` builds.
 

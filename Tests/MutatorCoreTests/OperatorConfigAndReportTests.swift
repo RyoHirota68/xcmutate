@@ -1416,6 +1416,7 @@ struct ConfigJournalAndReportTests {
         let joined = session.analyzeCompileErrors(in: errors([4, 6, 5, 7]), mutants: chain)
         #expect(joined.lines.map { $0.mutants.map(\.id) } == [[0, 1, 2, 3, 4]])
         #expect(joined.lines.first?.line == 4)
+        #expect(joined.lines.first?.places == ["C.swift:4", "C.swift:5", "C.swift:6", "C.swift:7"])
         // Line 5 {2, 4} waits (mutant 4 is alone on line 6, a culprit); line 4 {0, 1} after it is bisected
         let mixed = [mutant(0, lines: 4...4), mutant(1, lines: 4...4), mutant(2, lines: 5...5), mutant(4, lines: 5...6)]
         let waiting = session.analyzeCompileErrors(in: errors([5, 4, 6]), mutants: mixed)
@@ -1449,6 +1450,10 @@ struct ConfigJournalAndReportTests {
         let kept = RunSession.withoutDiagnostics(on: [line], in: log, root: URL(fileURLWithPath: "/work/src"))
         #expect(kept.components(separatedBy: "\n") == ["note", "/work/src/C.swift:7:9: error: elsewhere", "/work/src/D.swift:4:9: error: another file",
                                                        "/other/C.swift:4:9: error: outside"])
+        // Every line of a group of lines that share a mutant
+        let group = RunSession.UnpinpointedLine(file: "C.swift", line: 4, mutants: [m], description: "C.swift:4:9: x", places: ["C.swift:4", "C.swift:7"])
+        #expect(RunSession.withoutDiagnostics(on: [group], in: log, root: URL(fileURLWithPath: "/work/src")).components(separatedBy: "\n")
+            == ["note", "/work/src/D.swift:4:9: error: another file", "/other/C.swift:4:9: error: outside"])
     }
 
     /// The lists in the messages of collateral exclusions stop after three places, with an ellipsis only when more follow.
