@@ -92,10 +92,16 @@ public enum RunProfile {
     /// to use when neither the command line nor the config file names one. Not a public option.
     public static let actionDefaultDestinationVariable = ToolNaming.environmentPrefix + "ACTION_DEFAULT_DESTINATION"
 
+    /// The options of a command line: the arguments before the first standalone `--`. What follows it are files,
+    /// whatever they are named (`--since=Example.swift`), and never replace a value of the file.
+    public static func optionTokens<C: Collection<String>>(_ arguments: C) -> C.SubSequence {
+        arguments.prefix { $0 != "--" }
+    }
+
     /// `expansion` with the Action's default destination added, when the command line `given` and the file name none.
     public static func withActionDefaultDestination(_ expansion: Expansion, given: [String], environment: [String: String]) -> Expansion {
         guard let value = environment[actionDefaultDestinationVariable], !value.isEmpty, expansion.values["destination"] == nil,
-              !given.contains(where: { $0 == "--destination" || $0.hasPrefix("--destination=") }) else { return expansion }
+              !optionTokens(given).contains(where: { $0 == "--destination" || $0.hasPrefix("--destination=") }) else { return expansion }
         var result = expansion
         result.arguments += ["--destination", value]
         result.values["destination"] = value
@@ -183,7 +189,7 @@ public enum RunProfile {
     }
 
     /// The arguments for the `run` options of the config file at `url` (common `run` and profile `profile`) that the
-    /// command line `given` does not set itself. Errors and warnings end with where the keys are documented.
+    /// command line `given` does not set itself (in its options before a standalone `--`). Errors and warnings end with where the keys are documented.
     public static func expand(configAt url: URL, profile: String?, given: [String]) throws -> Expansion {
         let link = "see \(ConfigFile.runOptionsDocumentation)"
         do {
@@ -196,6 +202,7 @@ public enum RunProfile {
     }
 
     static func expandUnlinked(configAt url: URL, profile: String?, given: [String]) throws -> Expansion {
+        let given = optionTokens(given)
         var result = Expansion()
         result.profile = profile
         guard FileManager.default.fileExists(atPath: url.path) else {

@@ -212,6 +212,38 @@ import Testing
         }
     }
 
+    /// Files named like options after `--` are files (#478): the config file's base and gate stay, the mutants are
+    /// those of the changed lines only, and the command offered keeps the files byte for byte. The same option before
+    /// the separator still replaces the file's value.
+    @Test(.enabled(if: available)) func filesNamedLikeOptionsAfterTheSeparatorKeepTheConfiguredSettings() throws {
+        let files = ["--since=Example.swift", "--fail-under=Example.swift"]
+        let config = "run:\n  package: .\n  runner: swiftpm\n  since: HEAD\n  failUnder: 80\n"
+        try withRepository(extra: ["xcmutate.yml": config, files[0]: Self.function, files[1]: Self.function]) { directory in
+            for file in files { try append(Self.added, to: file, in: directory) }
+            let result = try xcmutate(["plan", "--json", "--"] + files, in: directory)
+            #expect(result.status == 0, "\(result.stdout)\(result.stderr)")
+            let plan = try result.plan()
+            let base = try #require(plan["base"] as? [String: Any])
+            #expect(base["ref"] as? String == "HEAD" && base["source"] as? String == "config")
+            let settings = try #require(plan["settings"] as? [[String: String]])
+            #expect(settings.contains { $0["option"] == "--fail-under" && $0["value"] == "80" && $0["source"] == "config" })
+            #expect(settings.contains { $0["option"] == "--since" && $0["value"] == "HEAD" && $0["source"] == "config" })
+            // Only the added functions, as `list` selects the changed lines of the same files
+            let keys = try #require((plan["mutants"] as? [String: Any])?["selectedKeys"] as? [String])
+            #expect(!keys.isEmpty && keys.allSatisfy { $0.contains("added(_:)") })
+            #expect(keys.sorted() == (try listedKeys(["--since", "HEAD", "--"] + files, in: directory)).sorted())
+            let run = try #require(plan["run"] as? [String: Any])
+            #expect(run["arguments"] as? [String] == ["xcmutate", "run", "--"] + files)
+            // The text plan offers the same command
+            let text = try xcmutate(["plan", "--"] + files, in: directory)
+            #expect(text.stdout.contains("\n  " + (run["commandLine"] as? String ?? "?") + "\n"), "\(text.stdout)")
+            // Before the separator, the command line wins
+            let typed = try xcmutate(["plan", "--json", "--fail-under", "90", "--"] + files, in: directory).plan()
+            #expect((typed["settings"] as? [[String: String]])?.contains { $0["option"] == "--fail-under" && $0["value"] == "90" && $0["source"] == "command line" } == true)
+            #expect((typed["base"] as? [String: Any])?["source"] as? String == "config")
+        }
+    }
+
     /// Nothing is built, tested, prepared or written: fake `swift`, `xcodebuild` and `xcrun` on the path record any
     /// call, `--prepare` would create a file, and the checkout, the home directory and the temporary directory are
     /// compared before and after.

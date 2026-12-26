@@ -26,10 +26,8 @@ struct XCMutate: ParsableCommand {
     /// the options themselves (found while parsing and in `validate`) is still followed by the usage.
     static func main() {
         var command: ParsableCommand
-        let arguments = Array(CommandLine.arguments.dropFirst())
-        if arguments.first == "plan" { planCommandLine = Array(arguments.dropFirst()) }
         do {
-            command = try parseAsRoot(try withProfile(rewrittenArguments(arguments)))
+            command = try parse(Array(CommandLine.arguments.dropFirst()))
         } catch {
             exit(withError: error)
         }
@@ -44,43 +42,7 @@ struct XCMutate: ParsableCommand {
     }
 }
 
-/// The run options that came from the config file (`RunProfile`), for the record of the run.
-nonisolated(unsafe) var profileExpansion = RunProfile.Expansion()
-
 extension XCMutate {
-    /// `run` and `plan`: the run options of the config file (its `run` object and the profile named by `--profile`) put
-    /// in front of the command line's, which therefore win. Other commands are left as they are.
-    static func withProfile(_ arguments: [String]) throws -> [String] {
-        // The help is shown whatever the config file holds
-        guard let command = arguments.first, command == "run" || command == "plan", !arguments.contains("--help"), !arguments.contains("-h") else { return arguments }
-        func value(of option: String) -> String? {
-            for (index, argument) in arguments.enumerated() {
-                if argument == "--" { break }
-                if argument == option, index + 1 < arguments.count { return arguments[index + 1] }
-                if argument.hasPrefix(option + "=") { return String(argument.dropFirst(option.count + 1)) }
-            }
-            return nil
-        }
-        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        let root: URL
-        if let given = value(of: "--root") {
-            root = URL(fileURLWithPath: given, relativeTo: cwd).standardizedFileURL
-        } else if let top = try? GitDiff.git(["rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines), !top.isEmpty {
-            root = URL(fileURLWithPath: top)
-        } else {
-            root = cwd
-        }
-        let config = try configFile(given: value(of: "--config"), root: root, cwd: cwd)
-        do {
-            profileExpansion = try RunProfile.expand(configAt: config, profile: value(of: "--profile"), given: arguments)
-            // The GitHub Action passes no destination with a profile: platform=macOS when the file has none either
-            profileExpansion = RunProfile.withActionDefaultDestination(profileExpansion, given: arguments, environment: ProcessInfo.processInfo.environment)
-        } catch let failure as RunProfile.Failure {
-            throw ValidationError(failure.description)
-        }
-        return [command] + profileExpansion.arguments + arguments.dropFirst()
-    }
-
     /// `--shared-process auto` and `--shared-process=auto` become `--shared-process-auto`, and `--shared-process off`
     /// and `--shared-process=off` become `--shared-process-off`: a flag cannot take a value, and `--shared-process`
     /// alone keeps its meaning.
@@ -993,6 +955,9 @@ struct OtherOptions: ParsableArguments {
 }
 
 struct Run: ParsableCommand {
+    /// What this invocation was given, with the config file's run options (`XCMutate.parse`).
+    @InvocationContext var invocation: Invocation
+
     /// Days without use after which `run` removes a default work directory.
     static let defaultCleanUnusedAfter = 14
 
@@ -1320,8 +1285,8 @@ struct Run: ParsableCommand {
 
         let configURL = try configFile(given: config, root: rootURL, cwd: cwd)
         let mutatorConfig = try loadConfig(configURL)
-        var initialWarnings = (mutatorConfig.loadWarnings + profileExpansion.warnings).map { RunWarning(kind: "config", message: $0) }
-        if let summary = RunProfile.summary(of: profileExpansion) {
+        var initialWarnings = (mutatorConfig.loadWarnings + invocation.expansion.warnings).map { RunWarning(kind: "config", message: $0) }
+        if let summary = RunProfile.summary(of: invocation.expansion) {
             FileHandle.standardError.write(Data("\(ToolInfo.name): \(summary)\n".utf8))
         }
         var excluded = RunReport.Excluded()
@@ -1535,7 +1500,7 @@ struct Run: ParsableCommand {
         config.progressFile = reports.progressFile.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL }
         config.resume = resume
         config.giveUpUnfinished = workChoice?.ownUnfinishedElsewhere ?? []
-        config.settings = RunProfile.settings(of: profileExpansion)
+        config.settings = RunProfile.settings(of: invocation.expansion)
         config.reproduction = reproduction(cwd: cwd, rootURL: rootURL)
         config.narrowGate = !speed.noNarrowGate
         config.stopAtFirstFailure = !speed.noStopAtFirstFailure
@@ -1636,7 +1601,7 @@ extension Run {
             options(nil, "--enable-operator", enableOperator), options(nil, "--disable-operator", disableOperator),
             options(nil, "--arid", arid), option(nil, "--max-switches-per-expression", maxSwitchesPerExpression.map(String.init)),
         ]
-        let sources = RunProfile.settings(of: profileExpansion)?.fromFile.mapValues(\.source) ?? [:]
+        let sources = RunProfile.settings(of: invocation.expansion)?.fromFile.mapValues(\.source) ?? [:]
         let top = Paths.canonical(rootURL), here = Paths.canonical(cwd)
         let directory: String? = here == top ? "" : here.hasPrefix(top + "/") ? String(here.dropFirst(top.count + 1)) : nil
         return .make(project: project.compactMap { $0 }, mutant: mutant.compactMap { $0 }, sources: sources, directory: directory)
