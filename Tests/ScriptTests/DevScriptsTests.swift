@@ -427,9 +427,12 @@ import Testing
                                    short=set(), lane=0)[0],
               heavy.queued_refusal(heavy.FOREGROUND, {1, 2}, 0, [(heavy.FOREGROUND, 4, 1, inf, False, 0)], 4, 1, 0,
                                    short=set(), lane=1)[0])
+        # The lane takes no slot that the reservation keeps: of 2 slots with a background owner, a pull request still
+        # gets the second, which a second background job does not
+        print(heavy.refusal(heavy.FOREGROUND, 1, 1, 2, 1, 0, 1), heavy.refusal(heavy.BACKGROUND, 1, 1, 2, 1, 0, 1))
         """
         let result = try #require(runProcess("/usr/bin/python3", ["-I", "-c", code, Self.script]))
-        #expect(result.output == "None\n(None, {1, 2, 5})\nNone queue\n", "\(result.output)")
+        #expect(result.output == "None\n(None, {1, 2, 5})\nNone queue\nNone reserved\n", "\(result.output)")
     }
 
     /// Callers that try at the same moment never hold more than the slots, nor background owners more than their share.

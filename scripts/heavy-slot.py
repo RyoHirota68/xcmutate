@@ -35,8 +35,9 @@ only the first line works alongside this script: such a slot counts as taken unt
   served before the others, oldest first, so that a short rerun waits for the next slot that is freed and not for
   every whole check that asked before it; among the others the order of arrival stays. A short caller is never held
   back by the reservation. XCMUTATE_HEAVY_SHORT_LANE (default 0) also keeps slots for short owners: with N slots, the
-  owners that are not short hold at most N - XCMUTATE_HEAVY_SHORT_LANE (at least one), and the background limit is
-  counted from that number. Such a lane makes short reruns start at once but leaves its slot idle between them, which
+  owners that are not short hold at most N - XCMUTATE_HEAVY_SHORT_LANE, and the background limit is counted from that
+  number; the lane takes no slot that the reservation keeps (it is at most N - 1 - XCMUTATE_HEAVY_RESERVE), so that a
+  pull request still finds a slot while background jobs run. Such a lane makes short reruns start at once but leaves its slot idle between them, which
   on a busy day costs the whole checks more than the reruns gain (scripts/heavy-slot-replay.py --short-lane on
   scripts/fixtures/heavy-slot/short-reruns.txt). A short owner that holds its slot longer than
   XCMUTATE_HEAVY_SHORT_MINUTES (default 30) is logged (`overrun`) when it releases the slot (not when the slot of an
@@ -240,9 +241,13 @@ def background_limit(count, reserve):
     return count - min(max(reserve, 0), count - 1)
 
 
-def long_limit(count, lane):
-    """How many owners that are not short may hold slots at once: all but `lane` of `count`, and at least one."""
-    return background_limit(count, lane)
+def long_limit(count, lane, reserve=0):
+    """How many owners that are not short may hold slots at once: all but `lane` of `count`, and at least one more
+    than the reservation leaves to background owners, so that the lane never takes the slots that the reservation
+    keeps for pull requests."""
+    if count <= 1:
+        return count
+    return count - min(max(lane, 0), max(count - 1 - max(reserve, 0), 0))
 
 
 def refusal(kind, taken, background, count, reserve, short=0, lane=0):
@@ -255,7 +260,7 @@ def refusal(kind, taken, background, count, reserve, short=0, lane=0):
         return "slots"
     if kind == SHORT:
         return None
-    longs = long_limit(count, lane)
+    longs = long_limit(count, lane, reserve)
     if taken - short >= longs:
         return "lane"
     if kind == BACKGROUND and background >= background_limit(longs, reserve):
@@ -806,12 +811,12 @@ def explain(reason, count, reserve, load, limit, why=None):
             return f"the limit is {count} slots now and as many are taken ({why})"
         return f"all {count} slots are taken"
     if reason == "lane":
-        held = long_limit(count, short_lane())
+        held = long_limit(count, short_lane(), reserve)
         rest = count - held
         return (f"checks that are not short reruns hold {held} of the {count} slots, as many as they may; the other "
                 f"{rest} {'is' if rest == 1 else 'are'} kept for short reruns (--class short, XCMUTATE_HEAVY_SHORT_LANE)")
     if reason == "reserved":
-        count = long_limit(count, short_lane())
+        count = long_limit(count, short_lane(), reserve)
         held = background_limit(count, reserve)
         rest = count - held
         return (f"background checks hold {held} of the {count} slots, as many as they may; the other {rest} "
@@ -916,7 +921,7 @@ def release(options, count):
 def status(count, limit, reserve):
     load, five = load_averages()
     count, limit, reserve, adaptive, why = current_limits(count, limit, reserve, five)
-    longs = long_limit(count, short_lane())
+    longs = long_limit(count, short_lane(), reserve)
     print(f"load {load:.1f} (limit {limit:g}), {count} slots, {count - longs} kept for short reruns, "
           f"at most {background_limit(longs, reserve)} for background checks")
     print(f"limit: {why}")
