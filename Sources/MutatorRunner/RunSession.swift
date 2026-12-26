@@ -2314,7 +2314,8 @@ public final class RunSession {
     /// the line being bisected that are not shown to build are `unresolved`, and the other lines stay in the build: the
     /// next build shows whether they still fail. With no build left at the start, every line is `unresolved`. When the
     /// build without every such mutant fails, all of them are `unresolved` and `baseFailed`: the errors come at least
-    /// partly from elsewhere, and the caller looks for that cause first, with the lines in the build.
+    /// partly from elsewhere, and the caller looks for that cause first, with the lines in the build (they are never
+    /// given up for it).
     ///
     /// Builds for a line of n mutants, the only line: 1 (without them) + ⌈log₂ n⌉; each further line adds 1 (with it).
     ///
@@ -2340,7 +2341,6 @@ public final class RunSession {
         guard baseBuilds else {
             outcome.unresolved = lines.map { ($0, $0.mutants) }
             outcome.baseFailed = true
-            outcome.reason = "the build fails without them as well, so the errors may come from mutants elsewhere"
             return outcome
         }
         var known = base

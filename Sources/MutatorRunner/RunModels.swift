@@ -896,7 +896,7 @@ public enum CompileAttribution: String, Codable, Sendable {
     /// does not compile.
     case direct
     /// A diagnostic on a line with several mutants but in none of their mutated branches, and the bisection among
-    /// them could not be finished (`--max-bisect-builds`, or the build failed without them): the rest of the line was
+    /// them could not be finished (`--max-bisect-builds`): the rest of the line was
     /// removed, innocent ones possibly among them, so they were not examined (`MutantResult.collateral`).
     case line
     /// A diagnostic in the mutant's declaration but on no mutated line: every mutant of the declaration was removed,

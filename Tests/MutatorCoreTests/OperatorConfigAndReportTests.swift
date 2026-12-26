@@ -1335,7 +1335,6 @@ struct ConfigJournalAndReportTests {
         // bisection, and the caller looks for that cause among every mutant first
         let elsewhere = RunSession.bisectLines(base: base, lines: [line(0..<4)], budget: 16) { _ in false }
         #expect(elsewhere.culprit == nil && elsewhere.unresolved.map { $0.mutants.count } == [4] && elsewhere.builds == 1)
-        #expect(elsewhere.reason?.contains("the build fails without them as well") == true)
         #expect(!elsewhere.unresolvedUnbuilt && elsewhere.baseFailed)
         #expect(!innocent.baseFailed && !guilty.baseFailed)
         #expect(RunSession.bisectLines(base: base, lines: [line(0..<2)], budget: 0) { _ in true }.unresolvedUnbuilt)
