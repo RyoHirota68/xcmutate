@@ -104,4 +104,9 @@ for name in shared reversed full; do
   echo "== compare reference with $name"
   python3 scripts/compare-reports.py "$OUT/reference.json" "$OUT/$name.json" || STATUS=1
 done
+if [[ $STATUS -eq 0 ]]; then
+  echo "unit order: the runs of both target orders and with --confirm-kills full agree with one process per mutant, and stopped at a detection before the last target"
+else
+  echo "unit order: FAILED (see above)"
+fi
 exit $STATUS
