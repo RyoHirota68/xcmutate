@@ -1291,7 +1291,7 @@ struct LimitsAndReportingTests {
     }
 
     /// A run that the time limit cut short: a gate that the results already fail still fails with its own code; a
-    /// gate that they do not fail cannot be confirmed (exit code 7), because mutants were not run.
+    /// gate that they do not fail, whatever the mutants not run turn out to be, cannot be confirmed (exit code 7).
     @Test func aGateIsNotConfirmedByARunThatTheTimeLimitCutShort() {
         var report = ConfigJournalAndReportTests.report([(.killed, "App/Cart.swift"), (.killed, "App/Cart.swift")])
         report.interrupted = true
@@ -1308,6 +1308,21 @@ struct LimitsAndReportingTests {
         failing.timeLimitReached = true
         failing.pendingKeys = report.pendingKeys
         #expect(gate.evaluate(failing).map(\.exitCode) == [ExitCodes.survived])
+        // --fail-under: the score so far (1 of 2) fails only when the mutants not run could not lift it to the
+        // threshold even if each were detected (3 of 4 at most): a resumed run runs the earlier detections again (#491)
+        #expect(Gate(failUnder: 70).evaluate(failing).map(\.exitCode) == [ExitCodes.incomplete])
+        #expect(Gate(failUnder: 75).evaluate(failing).map(\.exitCode) == [ExitCodes.incomplete])
+        #expect(Gate(failUnder: 80).evaluate(failing).map(\.exitCode) == [ExitCodes.belowThreshold])
+        // Not for a run that a decided gate cut short, whose decision rests on the score so far
+        var decided = failing
+        decided.timeLimitReached = nil
+        decided.gateDecidedEarly = true
+        #expect(Gate(failUnder: 70).evaluate(decided).map(\.exitCode) == [ExitCodes.belowThreshold])
+        var finished = failing
+        finished.interrupted = false
+        finished.timeLimitReached = nil
+        finished.pendingKeys = []
+        #expect(Gate(failUnder: 70).evaluate(finished).map(\.exitCode) == [ExitCodes.belowThreshold])
 
         #expect(TextReport.render(report).contains("TIME LIMIT REACHED, 2 not run"))
         #expect(MarkdownReport.render(report).contains("> **Time limit reached**: 2 mutants were not run."))
