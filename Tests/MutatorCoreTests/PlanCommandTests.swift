@@ -300,6 +300,25 @@ import Testing
             let configured = try xcmutate(["plan", "--json", "--since", "HEAD"], in: directory)
             #expect(configured.status == 0, "\(configured.stdout)\(configured.stderr)")
             #expect((try configured.plan()["run"] as? [String: Any])?["arguments"] as? [String] == ["xcmutate", "run", "--since", "HEAD"])
+            // A hand-written file: the selection is still offered
+            let configuredPlan = try configured.plan()
+            #expect(((configuredPlan["recommendations"] as? [[String: Any]]) ?? []).contains { $0["option"] as? String == "--select-tests reach" }, "\(configuredPlan)")
+            // A profile that init wrote without selectTests: init left it out on purpose, so plan does not offer it
+            // again and points to the file's reason (#482); without --profile, or with selectTests in the profile, it
+            // does not say so
+            try write("# Written by xcmutate init 0.0.0. Each choice has its reason above it.\nrun:\n  project: App.xcodeproj\n  scheme: App\n  destination: platform=macOS\nprofiles:\n  pr:\n    sharedProcess: auto\n  nightly:\n    selectTests: reach\n", "xcmutate.yml", in: directory)
+            func lists(_ arguments: [String]) throws -> (recommended: Bool, deferred: Bool) {
+                let plan = try xcmutate(["plan", "--json", "--since", "HEAD"] + arguments, in: directory).plan()
+                return (((plan["recommendations"] as? [[String: Any]]) ?? []).contains { $0["option"] as? String == "--select-tests reach" },
+                        ((plan["deferred"] as? [[String: Any]]) ?? []).contains { $0["setting"] as? String == "--select-tests" })
+            }
+            let pr = try lists(["--profile", "pr"])
+            #expect(!pr.recommended && pr.deferred)
+            let nightly = try lists(["--profile", "nightly"])
+            #expect(!nightly.recommended && !nightly.deferred)
+            let none = try lists([])
+            #expect(none.recommended && !none.deferred)
+            try write("run:\n  project: App.xcodeproj\n  scheme: App\n  destination: platform=macOS\n", "xcmutate.yml", in: directory)
 
             // A workspace that does not exist, and that no --prepare would make
             let missing = try xcmutate(["plan", "--json", "--since", "HEAD", "--workspace", "Missing.xcworkspace", "--scheme", "App", "--destination", "platform=macOS"], in: directory)
@@ -329,6 +348,7 @@ import Testing
             try FileManager.default.removeItem(at: directory.appendingPathComponent("xcmutate.yml"))
             let one = try xcmutate(["plan", "--json", "--since", "HEAD", "--destination", "platform=macOS"], in: directory).plan()
             #expect(one["status"] as? String == "ready", "\(one)")
+            #expect(((one["recommendations"] as? [[String: Any]]) ?? []).contains { $0["option"] as? String == "--select-tests reach" }, "\(one)")
             #expect((one["run"] as? [String: Any])?["arguments"] as? [String]
                     == ["xcmutate", "run", "--project", "App.xcodeproj", "--scheme", "App", "--since", "HEAD", "--destination", "platform=macOS"])
         }

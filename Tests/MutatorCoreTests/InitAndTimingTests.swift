@@ -15,9 +15,13 @@ struct InitAndTimingTests {
         return facts
     }
 
-    static func trial(seconds: Double, startup: Double = 0, executed: Int = 10, mutants: Int = 10, baseline: Double = 60) -> ProjectSetup.Trial {
+    /// A trial that judged `mutants` mutants, `executed` of them Killed and the others NotReached. `processes`: the
+    /// shared processes it started (trial 2 shows with them that shared processes ran).
+    static func trial(seconds: Double, startup: Double = 0, executed: Int = 10, mutants: Int = 10, baseline: Double = 60, processes: Int = 1) -> ProjectSetup.Trial {
         var trial = ProjectSetup.Trial(exitCode: 0)
         for index in 0..<mutants { trial.statuses["k\(index)"] = index < executed ? "Killed" : "NotReached" }
+        trial.results = trial.statuses
+        trial.sharedProcesses = processes
         trial.testCount = 100
         trial.baselineSeconds = baseline
         trial.finalBaselineSeconds = baseline
@@ -90,28 +94,31 @@ struct InitAndTimingTests {
         #expect(ProjectSetup.estimate(plain: Self.trial(seconds: 0, executed: 0), fast: nil, mutants: 50, measuredWith: "").hasPrefix("no estimate"))
     }
 
-    /// The estimate comes from a trial that ran as the written pr profile: trial 2 when the faster modes are written,
-    /// else trial 3 (one process per mutant with --select-tests reach). Before, it came from trial 1, every mutant
-    /// against all tests: on a project with about 1,500 tests it was twice the time that the written profile took.
-    /// Without trial 3 it says that it was measured against all tests, which the profiles do not do.
+    /// The estimate comes from the trial that ran as the written pr profile: trial 2 when the faster modes are
+    /// written, trial 3 (one process per mutant with --select-tests reach) when its selection is kept, and trial 1
+    /// when every mutant runs all tests. Before, it came from trial 1 while the profiles selected by reach: on a project
+    /// with about 1,500 tests it was twice the time that the written profile took.
     @Test func theEstimateComesFromATrialThatRunsAsTheWrittenProfile() {
         #expect(ProjectSetup.reachOptions == ["--select-tests", "reach", "--shared-process", "off"])
         var differing = Self.trial(seconds: 50)
         differing.statuses["k0"] = "Survived"
+        differing.results["k0"] = "Survived"
         let plain = Self.trial(seconds: 400, baseline: 70)
         // Not written (other verdicts): from trial 3, its baseline included
         let reach = Self.trial(seconds: 200, baseline: 60)
         let notWritten = ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: differing, fastOptions: Self.fastOptions, reach: reach)
         #expect(notWritten.run["sharedProcess"] as? Bool == false && notWritten.profiles["pr"]?["selectTests"] as? String == "reach")
         #expect(notWritten.estimate.contains("(measured in the trial with --select-tests reach --shared-process off, as the profiles run. In it 10 of 10 mutants were run, 20.0 s each; 120 s do not depend"))
-        // The verdicts of trial 3 decide nothing
-        var otherVerdicts = reach
-        otherVerdicts.statuses["k1"] = "Survived"
-        #expect(ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: differing, fastOptions: Self.fastOptions, reach: otherVerdicts).reasons == notWritten.reasons)
-        // Trial 3 did not complete, or there was none: trial 1's, said to be against all tests
+        // Trial 3 did not complete, or there was none: every mutant runs all tests, and the estimate is trial 1's
         let failed = ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: differing, fastOptions: Self.fastOptions, reach: ProjectSetup.Trial(exitCode: 1))
-        #expect(failed.estimate.contains("(measured in the trial with --shared-process off, every mutant against all tests, not as the profiles run: trial 3 with --select-tests reach --shared-process off did not complete (exit code 1); their selectTests: reach runs the suites that reached each mutant, which usually takes less. In it 10 of 10 mutants were run, 40.0 s each;"))
-        #expect(ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: differing, fastOptions: Self.fastOptions).estimate.contains("not as the profiles run: there was no trial with --select-tests reach"))
+        #expect(failed.profiles["pr"]?["selectTests"] == nil)
+        #expect(failed.estimate.contains("(measured in the trial with --shared-process off, every mutant against all tests, as the profiles run. In it 10 of 10 mutants were run, 40.0 s each;"))
+        #expect(ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: differing, fastOptions: Self.fastOptions).choice.hasSuffix("--select-tests reach is not used: there was no trial with --select-tests reach and one process per mutant"))
+        // Without a trial 3 because trial 1 ran no mutant, or gave no time per mutant: said as such
+        #expect(ProjectSetup.reachChoice(plain: Self.trial(seconds: 0, executed: 0), reach: nil).reason == "no mutant of trial 1 was run, so there was no trial with --select-tests reach and one process per mutant")
+        var untimed = plain
+        untimed.secondsPerMutant = nil
+        #expect(ProjectSetup.reachChoice(plain: untimed, reach: nil).reason == "trial 1 gave no time per mutant, so there was no trial with --select-tests reach and one process per mutant")
         // Written: trial 2's, whatever trial 3 gave
         let written = ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: Self.trial(seconds: 50), fastOptions: Self.fastOptions, reach: reach)
         #expect(written.profiles["pr"]?["sharedProcess"] as? String == "auto")
@@ -121,6 +128,158 @@ struct InitAndTimingTests {
         linuxFacts.onLinux = true
         let linux = ProjectSetup.recommend(facts: linuxFacts, plain: plain, fast: nil, fastOptions: [])
         #expect(linux.profiles["pr"]?["selectTests"] == nil && linux.estimate.contains("(measured in the trial with --shared-process off, as the profiles run on Linux. In it"))
+    }
+
+    /// Two trials are compared on the whole sample (#482): before, only the keys that both judged were compared, so a
+    /// mutant that became CompileError in trial 2 dropped out and the rest could still "agree".
+    @Test func twoTrialsAreComparedOnTheWholeSample() {
+        typealias C = ProjectSetup.Comparison
+        func trial(_ results: [String: String], tests: Int = 100, exit: Int32 = 0) -> ProjectSetup.Trial {
+            var trial = ProjectSetup.Trial(exitCode: exit)
+            trial.results = results
+            trial.statuses = results.filter { !ProjectSetup.unjudged.contains($0.value) }
+            trial.testCount = tests
+            return trial
+        }
+        func compare(_ a: ProjectSetup.Trial, _ b: ProjectSetup.Trial) -> C { ProjectSetup.compare(reference: a, candidate: b, name: "the trial with X") }
+        let reference = trial(["a": "Killed", "b": "Survived", "c": "NotReached"])
+        // Identical keys and results
+        #expect(compare(reference, reference) == .agreed(compared: 3, run: 2))
+        // Disjoint sets, and one key missing
+        #expect(compare(reference, trial(["x": "Killed", "y": "Killed", "z": "Killed"])) == .rejected("the trial with X did not have the same sample: 3 mutants of trial 1 are not in its report and 3 of its report are not in trial 1's (first: a)"))
+        #expect(compare(reference, trial(["a": "Killed", "b": "Survived"])) == .rejected("the trial with X did not have the same sample: 1 mutant of trial 1 is not in its report and 0 of its report are not in trial 1's (first: c)"))
+        // One key became CompileError: a difference, not a key to leave out
+        #expect(compare(reference, trial(["a": "Killed", "b": "CompileError", "c": "NotReached"])) == .rejected("the trial with X gave other results than one process per mutant for 1 of 3 mutants (first: b, CompileError against Survived)"))
+        // The same unjudged results in both are left out of the count, not out of the comparison
+        let withIgnored = trial(["a": "Killed", "b": "Survived", "c": "NotReached", "d": "Ignored", "e": "CompileError"])
+        #expect(compare(withIgnored, withIgnored) == .agreed(compared: 3, run: 2))
+        #expect(compare(withIgnored, trial(["a": "Killed", "b": "Survived", "c": "NotReached", "d": "Ignored", "e": "RunnerError"])) == .rejected("the trial with X gave other results than one process per mutant for 1 of 5 mutants (first: e, RunnerError against CompileError)"))
+        // Another number of tests in the baseline
+        #expect(compare(reference, trial(["a": "Killed", "b": "Survived", "c": "NotReached"], tests: 90)) == .rejected("the baseline of the trial with X ran 90 tests against 100 in trial 1"))
+        // One changed verdict
+        #expect(compare(reference, trial(["a": "Survived", "b": "Survived", "c": "NotReached"])) == .rejected("the trial with X gave other results than one process per mutant for 1 of 3 mutants (first: a, Survived against Killed)"))
+        // No mutant run: nothing to compare
+        let unreached = trial(["a": "NotReached", "b": "Ignored"])
+        #expect(compare(unreached, unreached) == .rejected("no mutant of the sample was run in the trials (1 judged, all NotReached; 1 not judged), so no verdict could be compared"))
+        // A trial that did not complete, ran no test, or has a report that cannot be trusted
+        #expect(compare(reference, trial([:], exit: 1)) == .rejected("the trial with X did not complete (exit code 1)"))
+        #expect(compare(trial([:], tests: 0), reference) == .rejected("trial 1 (one process per mutant) ran no test in its baseline"))
+        var duplicated = reference
+        duplicated.duplicateKeys = ["a"]
+        #expect(compare(reference, duplicated) == .rejected("the report of the trial with X lists 1 mutant more than once (first: a)"))
+        var unreadable = reference
+        unreadable.unreadableResults = 2
+        #expect(compare(unreadable, reference) == .rejected("the report of trial 1 (one process per mutant) has 2 results without a key or a status"))
+    }
+
+    /// A trial cut short by Ctrl-C decides nothing: init stops before it chooses or writes (#482), instead of writing
+    /// the slower settings that an incomplete trial would leave.
+    @Test func anInterruptedTrialStopsInitBeforeItWrites() throws {
+        try ProjectSetup.notStopped(nil, after: "trial 3")
+        let stop = RunStop()
+        try ProjectSetup.notStopped(stop, after: "trial 3")
+        stop.stop(.interrupted)
+        #expect(throws: ProjectSetup.Failure.self) { try ProjectSetup.notStopped(stop, after: "trial 3") }
+        do {
+            try ProjectSetup.notStopped(stop, after: "trial 2")
+        } catch {
+            #expect("\(error)" == "[trial 2] interrupted; nothing was written")
+        }
+    }
+
+    /// --confirm-kills restore is written only when the trial put the simulator back and never fell back to a run
+    /// without mutants: a trial that never needed to put it back shows nothing (#482).
+    @Test func restoreIsWrittenOnlyWhenTheTrialPutTheSimulatorBack() {
+        var facts = Self.facts()
+        facts.appHosted = true
+        let options = Self.fastOptions + ["--confirm-kills", "restore"]
+        func written(restored: Int?, fallbacks: Int?, unavailable: Bool = false) -> ProjectSetup.Recommendation {
+            var fast = Self.trial(seconds: 50)
+            fast.restoredStates = restored
+            fast.restoreFallbacks = fallbacks
+            if unavailable { fast.warnings["restoreUnavailable"] = "no snapshot" }
+            return ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 100), fast: fast, fastOptions: options)
+        }
+        let success = written(restored: 4, fallbacks: 0)
+        #expect(success.profiles["pr"]?["confirmKills"] as? String == "restore")
+        #expect(success.reasons.contains { $0.hasPrefix("pr.confirmKills: the simulator is put back instead of a run without mutants after a detection; the trial put it back 4 times and never fell back") })
+        #expect(success.choice.hasPrefix("--select-tests reach with shared processes and --confirm-kills restore, as in trial 2: the same verdicts as trial 1 for the 10 judged mutants of the sample (10 of them run); the times are trial 2's"))
+        for (restored, fallbacks, unavailable, reason) in [
+            (0, 0, false, "the trial did not put the simulator back once (no detection needed it), so it was not shown to work here"),
+            (nil, nil, false, "the report of the trial has no count of states put back, so putting the simulator back was not shown to work here"),
+            (3, 1, false, "the trial ran 1 run without mutants instead of putting the simulator back"),
+            (3, 0, true, "putting the simulator back was not available in the trial: no snapshot"),
+        ] as [(Int?, Int?, Bool, String)] {
+            let other = written(restored: restored, fallbacks: fallbacks, unavailable: unavailable)
+            if let restored, restored > 0 {
+                // Its time came partly from putting the simulator back, which the profiles would not do: shared
+                // processes are not shown to be faster without it
+                #expect(other.profiles["pr"]?["confirmKills"] == nil && other.run["sharedProcess"] as? Bool == false, "\(reason)")
+                #expect(other.reasons.contains("sharedProcess: one process per mutant (--shared-process off): the trial with --select-tests reach --shared-process --confirm-kills restore was faster with \(restored) states put back instead of runs without mutants, but restore is not used (\(reason)), so its time does not show shared processes to be faster without it"), "\(reason)")
+                continue
+            }
+            // No state put back: the time is that of shared processes alone, which stay
+            #expect(other.profiles["pr"]?["confirmKills"] == nil && other.profiles["pr"]?["sharedProcess"] as? String == "auto", "\(reason)")
+            #expect(other.reasons.contains { $0 == "pr.confirmKills: the default (auto): putting the simulator back could not be shown to stand for a run without mutants in the trial (\(reason))" }, "\(reason)")
+            #expect(other.choice.hasSuffix("; --confirm-kills restore is not used: \(reason)"), "\(reason)")
+        }
+        // A trial 2 that started no shared process does not show them to work
+        let none = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 100), fast: Self.trial(seconds: 50, processes: 0), fastOptions: options)
+        #expect(none.run["sharedProcess"] as? Bool == false && none.reasons.contains { $0.contains("started no shared process, so it did not show them to work here") })
+    }
+
+    /// When trial 2 is not used, trial 3 decides whether the profiles keep --select-tests reach (#482): kept when it
+    /// gave the same verdicts as trial 1 in less time per mutant; otherwise every mutant runs all tests, as in trial 1,
+    /// and no impact map is written. The file, the estimate and the reason say the same.
+    @Test func trialThreeDecidesTheSelectionWhenTrialTwoIsNotUsed() throws {
+        var facts = Self.facts()
+        facts.defaultBranch = "origin/main"
+        let plain = Self.trial(seconds: 400)
+        var rejected = Self.trial(seconds: 50)
+        rejected.statuses["k0"] = "Survived"
+        rejected.results["k0"] = "Survived"
+        var otherVerdict = Self.trial(seconds: 200)
+        otherVerdict.statuses["k1"] = "Survived"
+        otherVerdict.results["k1"] = "Survived"
+        let firstRejection = "the trial with --select-tests reach --shared-process gave other results than one process per mutant for 1 of 10 mutants (first: k0, Survived against Killed)"
+        let cases: [(name: String, reach: ProjectSetup.Trial, kept: Bool, estimate: String, reason: String)] = [
+            ("faster", Self.trial(seconds: 200), true, "the trial with --select-tests reach --shared-process off, as the profiles run. In it 10 of 10 mutants were run, 20.0 s each",
+             "the same verdicts as trial 1 for the 10 judged mutants of the sample (10 of them run), and 20.0 s per mutant against 40.0 s against all tests"),
+            ("slower", Self.trial(seconds: 500), false, "the trial with --shared-process off, every mutant against all tests, as the profiles run. In it 10 of 10 mutants were run, 40.0 s each",
+             "the trial with --select-tests reach --shared-process off gave the same verdicts but was not faster: 50.0 s per mutant against 40.0 s against all tests"),
+            ("other verdict", otherVerdict, false, "the trial with --shared-process off, every mutant against all tests, as the profiles run",
+             "the trial with --select-tests reach --shared-process off gave other results than one process per mutant for 1 of 10 mutants (first: k1, Survived against Killed)"),
+            ("failed", ProjectSetup.Trial(exitCode: 65), false, "the trial with --shared-process off, every mutant against all tests, as the profiles run",
+             "the trial with --select-tests reach --shared-process off did not complete (exit code 65)"),
+        ]
+        for c in cases {
+            let recommendation = ProjectSetup.recommend(facts: facts, plain: plain, fast: rejected, fastOptions: Self.fastOptions, reach: c.reach)
+            let pr = recommendation.profiles["pr"] ?? [:], nightly = recommendation.profiles["nightly"] ?? [:]
+            #expect(recommendation.run["sharedProcess"] as? Bool == false && pr["sharedProcess"] == nil, "\(c.name)")
+            #expect(recommendation.estimate.contains("(measured in \(c.estimate)"), "\(c.name): \(recommendation.estimate)")
+            if c.kept {
+                #expect(pr["selectTests"] as? String == "reach" && nightly["selectTests"] as? String == "reach" && nightly["writeImpactMap"] as? String == ".build/xcmutate/impact.json", "\(c.name)")
+                #expect(recommendation.reasons.contains { $0.hasPrefix("pr.selectTests: each mutant runs the suites that reached it") && $0.hasSuffix("; trial 3 with --select-tests reach --shared-process off showed it here: \(c.reason)") }, "\(c.name)")
+                #expect(recommendation.choice == "--select-tests reach with one process per mutant, as in trial 3: the same verdicts as trial 1 for the 10 judged mutants of the sample (10 of them run); the times are trial 3's. Trial 2 is not used: \(firstRejection)")
+            } else {
+                #expect(pr["selectTests"] == nil && nightly["selectTests"] == nil && nightly["writeImpactMap"] == nil, "\(c.name)")
+                #expect(recommendation.reasons.contains("pr.tests: every mutant runs all tests, as in trial 1 (one process per mutant): --select-tests reach is not used, because \(c.reason)"), "\(c.name)")
+                #expect(recommendation.reasons.contains { $0.hasPrefix("nightly.writeImpactMap: not written: the map comes from a run with selectTests reach") }, "\(c.name)")
+                #expect(recommendation.choice == "every mutant against all tests with one process per mutant, as in trial 1; the times are trial 1's. Trial 2 is not used: \(firstRejection). --select-tests reach is not used: \(c.reason)", "\(c.name)")
+            }
+            // The file says the choice and reads back as the values; the JSON file holds the same
+            try withTemporaryDirectory { directory in
+                let yaml = directory.appendingPathComponent("xcmutate.yml")
+                let text = try ProjectSetup.output(recommendation, target: yaml, legacy: nil).text
+                #expect(text.contains("Chosen:") && text.contains("Estimate: a pull request with 50 mutants"), "\(c.name)")
+                let read = try ConfigFile.yamlValue(text) as? [String: Any] ?? [:]
+                #expect(ProjectSetup.sameValue(read["profiles"] ?? [:], ProjectSetup.withoutExplanations(recommendation.profiles)), "\(c.name)")
+                let json = try ProjectSetup.output(recommendation, target: directory.appendingPathComponent("xcmutate.json"), legacy: nil).text
+                let object = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] ?? [:]
+                let jsonPR = (object["profiles"] as? [String: Any])?["pr"] as? [String: Any] ?? [:]
+                #expect((jsonPR["selectTests"] as? String == "reach") == c.kept, "\(c.name)")
+            }
+        }
     }
 
     /// The trial's numbers come from its JSON report: the runs at the start of shared processes are taken out of the
@@ -134,6 +293,16 @@ struct InitAndTimingTests {
         let trial = ProjectSetup.read(report: report, into: ProjectSetup.Trial(exitCode: 0))
         #expect(trial.secondsPerMutant == 20 && trial.startupSeconds == 60 && trial.executed == 2 && trial.mutants == 3 && trial.finalBaselineSeconds == 31)
         #expect(trial.statuses == ["a": "Killed", "b": "NotReached"])
+        // Every result is kept for the comparison, the unjudged ones too; no shared process in this report
+        #expect(trial.results == ["a": "Killed", "b": "NotReached", "c": "RunnerError"] && trial.sharedProcesses == 0)
+        #expect(trial.duplicateKeys.isEmpty && trial.unreadableResults == 0)
+        // A key listed twice has no one verdict; a result without a key or a status is counted
+        let doubtful: [String: Any] = [
+            "results": [["mutant": ["key": "a"], "status": "Killed"], ["mutant": ["key": "a"], "status": "Survived"], ["mutant": ["key": "b"]], ["status": "Killed"]],
+            "durations": ["mutantPhaseSeconds": 10.0, "executedMutants": 1, "sharedProcess": ["processes": 2]],
+        ]
+        let read = ProjectSetup.read(report: doubtful, into: ProjectSetup.Trial(exitCode: 0))
+        #expect(read.duplicateKeys == ["a"] && read.statuses.isEmpty && read.unreadableResults == 2 && read.sharedProcesses == 2)
     }
 
     /// A value of --only-testing or --skip-testing that matched no test of trial 1 is shown, each one, because init
@@ -328,7 +497,7 @@ struct InitAndTimingTests {
         let home = ProjectSetup.impactMapPath(root: root) { _ in false }.path
         #expect(home.hasPrefix("~/Library/Caches/xcmutate/impact-App-") && home.hasSuffix(".json"))
         #expect(home != ProjectSetup.impactMapPath(root: URL(fileURLWithPath: "/other/App")) { _ in false }.path)
-        let nightly = ProjectSetup.recommend(facts: Self.facts(), plain: Self.trial(seconds: 10), fast: nil, fastOptions: []).profiles["nightly"]
+        let nightly = ProjectSetup.recommend(facts: Self.facts(), plain: Self.trial(seconds: 10), fast: nil, fastOptions: [], reach: Self.trial(seconds: 5)).profiles["nightly"]
         #expect(nightly?["writeImpactMap"] as? String == ".build/xcmutate/impact.json")
     }
 
@@ -747,7 +916,7 @@ struct InitAndTimingTests {
         #expect(recommendation.run["skipTesting"] as? [String] == ["AppTests/XCTUnwrapTests"] && recommendation.reasons.contains { $0.hasPrefix("skipTesting: given to init") })
         facts.onlyTesting = ["AppTests/CartTests"]
         #expect(facts.testsToRun == ["AppTests/CartTests"])
-        recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
+        recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [], reach: Self.trial(seconds: 5))
         #expect(recommendation.run["onlyTesting"] as? [String] == ["AppTests/CartTests"] && recommendation.reasons.contains { $0.hasPrefix("onlyTesting: given to init") })
         // What the options name is read against the targets of the build
         var named = Self.facts()
@@ -779,16 +948,16 @@ struct InitAndTimingTests {
         var skipped = Self.facts()
         skipped.unitTargets = ["AppTests"]
         skipped.uiTargets = ["AppUITests"]
-        #expect(ProjectSetup.recommend(facts: skipped, plain: Self.trial(seconds: 10), fast: nil, fastOptions: []).reasons.contains { $0.contains("init --skip-testing with each UI test target") })
+        #expect(ProjectSetup.recommend(facts: skipped, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [], reach: Self.trial(seconds: 5)).reasons.contains { $0.contains("init --skip-testing with each UI test target") })
         skipped.skipTesting = ["AppUITests"]
         #expect(skipped.testsToRun.isEmpty)
-        let withoutOnly = ProjectSetup.recommend(facts: skipped, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
+        let withoutOnly = ProjectSetup.recommend(facts: skipped, plain: Self.trial(seconds: 10), fast: nil, fastOptions: [], reach: Self.trial(seconds: 5))
         #expect(withoutOnly.run["onlyTesting"] == nil && withoutOnly.run["skipTesting"] as? [String] == ["AppUITests"])
         #expect(!withoutOnly.reasons.contains { $0.contains("is refused with onlyTesting") })
         // run refuses selectTests "impact" with onlyTesting: the comment of the pr profile does not offer it alone
         #expect(recommendation.reasons.contains { $0.contains("is refused with onlyTesting in `run`: to use it, leave tests out with skipTesting instead") })
         // Without them, nothing is written
-        let plain = ProjectSetup.recommend(facts: Self.facts(), plain: Self.trial(seconds: 10), fast: nil, fastOptions: [])
+        let plain = ProjectSetup.recommend(facts: Self.facts(), plain: Self.trial(seconds: 10), fast: nil, fastOptions: [], reach: Self.trial(seconds: 5))
         #expect(plain.run["onlyTesting"] == nil && plain.run["skipTesting"] == nil)
         #expect(!plain.reasons.contains { $0.contains("is refused with onlyTesting") } && plain.reasons.contains { $0.contains("makes the selection smaller; see docs/usage.md") })
         try withTemporaryDirectory { directory in
