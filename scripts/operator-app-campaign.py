@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Summarizes runs of xcmutate on app diffs per project, diff and operator, and exports one row per mutant.
+
+    scripts/operator-app-campaign.py <campaign directory> [--json <file>|-] [--rows <file>] [--validation-rows <file>]
+
+The campaign directory holds:
+
+- runs.tsv: one run per line, tab-separated, with a header line: run, project, diff, purpose (`selection` or
+  `validation`), repository, base, head, tool_version, test_settings, exclusions. Empty fields are missing.
+- reports/<run>.json: the JSON report of the run (`--report-json`).
+- journals/<run>.jsonl, optional: the run's journal (the `journal/observations.jsonl` of its work directory), for
+  the order in which its mutants were settled. Without it, the order is missing.
+- review.tsv, optional: one reviewed survivor per line, tab-separated, with a header line: project, key, label
+  (`actionable`, `equivalent` or `uncertain`), gap, reason, input. Mutants with the same gap in a project are one gap:
+  one missing check that several mutants expose. An actionable survivor without a gap is a gap of its own.
+
+The summary (Markdown on standard output) counts, per project, diff and operator, the mutants made, those that did
+not compile (named by the compiler or found by bisection, and those removed with them, separately), reached,
+detected (Killed, Crash, Timeout), survived (Accepted included), not reached and unresolved (RunnerError,
+NotActivated, anything else). It separates the setup of each run (copy, builds, baseline) from the time of the
+mutants that ran in it; reused verdicts take no time and are left out of the timing. The review of the survivors of
+the selection runs is counted per operator, with the distinct actionable gaps and the time per gap, and compared
+with the rule of docs/operators.md: at most 5% of the mutants fail to compile, at most 10% of the reached ones are
+equivalent, and a default changes only on at least 20 reached mutants. Validation runs are counted, but their review
+labels are kept out of the summary and of the rows: they are for checking an order chosen from the selection runs.
+
+--json writes the summary as JSON. --rows writes one JSON line per mutant of the selection runs and the validation
+runs (the labels of the latter withheld); --validation-rows writes the rows of the validation runs with their labels.
+A value that the inputs do not hold is null, and each row lists such fields in `missing`.
+"""
+import argparse
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+DETECTED = {"Killed", "Crash", "Timeout"}
+SURVIVED = {"Survived", "Accepted"}
+LABELS = ("actionable", "equivalent", "uncertain")
+RUN_FIELDS = ("run", "project", "diff", "purpose", "repository", "base", "head", "tool_version", "test_settings", "exclusions")
+REVIEW_FIELDS = ("project", "key", "label", "gap", "reason", "input")
+# The rule of docs/operators.md
+MAX_COMPILE_FAILURES = 0.05
+MAX_EQUIVALENT = 0.10
+MIN_REACHED = 20
+
+
+class InputError(Exception):
+    pass
+
+
+def read_tsv(path, fields):
+    """The lines of a tab-separated file with a header line, as dictionaries; empty fields are None."""
+    # With the number of each line in the file, comments and empty lines counted
+    lines = [(number, line) for number, line in enumerate(path.read_text().splitlines(), start=1) if line.strip() and not line.startswith("#")]
+    if not lines:
+        return []
+    header = lines[0][1].split("\t")
+    missing = [field for field in fields if field not in header]
+    if missing:
+        raise InputError(f"{path.name}: the header has no column {', '.join(missing)}")
+    rows = []
+    for number, line in lines[1:]:
+        values = line.split("\t")
+        row = {name: (values[index].strip() or None) if index < len(values) else None for index, name in enumerate(header)}
+        row["_line"] = number
+        rows.append(row)
+    return rows
+
+
+def category(result):
+    """One of: compile-direct, compile-collateral, detected, survived, not-reached, unresolved."""
+    status = result.get("status")
+    if status == "CompileError":
+        return "compile-collateral" if result.get("collateral") else "compile-direct"
+    if status in DETECTED:
+        return "detected"
+    if status in SURVIVED:
+        return "survived"
+    if status == "NotReached":
+        return "not-reached"
+    return "unresolved"
+
+
+def journal_order(path):
+    """The place of each key in the order in which the journal settled the mutants (from 0), or None without one."""
+    if not path.exists():
+        return None
+    order = {}
+    for line in path.read_text().splitlines():
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue  # a truncated last line
+        settled = record.get("settled") if isinstance(record, dict) else None
+        if isinstance(settled, dict) and settled.get("key") and settled["key"] not in order:
+            order[settled["key"]] = len(order)
+    return order
+
+
+def new_counts():
+    return {"generated": 0, "compile_direct": 0, "compile_collateral": 0, "reached": 0, "detected": 0, "survived": 0,
+            "not_reached": 0, "unresolved": 0, "seconds": 0.0, "timed": 0, "untimed": 0, "reused": 0}
+
+
+def add(counts, kind, result):
+    counts["generated"] += 1
+    field = {"compile-direct": "compile_direct", "compile-collateral": "compile_collateral", "detected": "detected",
+             "survived": "survived", "not-reached": "not_reached", "unresolved": "unresolved"}[kind]
+    counts[field] += 1
+    if kind in ("detected", "survived"):
+        counts["reached"] += 1
+    if result.get("reused"):
+        counts["reused"] += 1
+    elif kind in ("detected", "survived", "unresolved"):
+        # Only mutants that ran have a time of their own; a reused verdict took none in this run
+        duration = result.get("durationSeconds")
+        if isinstance(duration, (int, float)):
+            counts["seconds"] += duration
+            counts["timed"] += 1
+        else:
+            counts["untimed"] += 1
+
+
+def share(part, whole):
+    return None if whole == 0 else part / whole
+
+
+def percent(value):
+    if value is None:
+        return "–"
+    value *= 100
+    return f"{value:.0f}%" if value == 0 or value >= 10 else f"{value:.1f}%"
+
+
+def seconds(value):
+    return "–" if value is None else f"{value:.0f} s"
+
+
+def judge(operator_counts, review):
+    """The rule of docs/operators.md for one operator over the selection runs, with what the review leaves open."""
+    reached = operator_counts["reached"]
+    compile_share = share(operator_counts["compile_direct"], operator_counts["generated"])
+    # A survivor that was not reviewed, or could not be settled, does not count as equivalent; unreviewed ones could
+    # still be, so they bound the share from above
+    equivalent_low = share(review["equivalent"], reached)
+    equivalent_high = share(review["equivalent"] + review["unreviewed"], reached)
+    if reached < MIN_REACHED:
+        verdict = f"too few observations ({reached} reached, the rule needs {MIN_REACHED})"
+    elif compile_share is not None and compile_share > MAX_COMPILE_FAILURES:
+        verdict = f"revisit: {percent(compile_share)} do not compile (at most {percent(MAX_COMPILE_FAILURES)})"
+    elif equivalent_low is not None and equivalent_low > MAX_EQUIVALENT:
+        verdict = f"revisit: {percent(equivalent_low)} of the reached are equivalent (at most {percent(MAX_EQUIVALENT)})"
+    elif equivalent_high is not None and equivalent_high > MAX_EQUIVALENT:
+        verdict = f"review incomplete: {review['unreviewed']} unreviewed survivors could put the equivalent share above {percent(MAX_EQUIVALENT)}"
+    else:
+        verdict = "meets the rule"
+    return {"compile_share": compile_share, "equivalent_low": equivalent_low, "equivalent_high": equivalent_high, "verdict": verdict}
+
+
+def summarize(campaign):
+    runs = read_tsv(campaign / "runs.tsv", RUN_FIELDS)
+    if not runs:
+        raise InputError("runs.tsv lists no run")
+    for run in runs:
+        if run["purpose"] not in ("selection", "validation"):
+            raise InputError(f"runs.tsv line {run['_line']}: purpose is `selection` or `validation`, not {run['purpose']!r}")
+    review_path = campaign / "review.tsv"
+    reviews = {}
+    for row in read_tsv(review_path, REVIEW_FIELDS) if review_path.exists() else []:
+        if row["label"] not in LABELS:
+            raise InputError(f"review.tsv line {row['_line']}: label is one of {', '.join(LABELS)}, not {row['label']!r}")
+        reviews[(row["project"], row["key"])] = row
+
+    by_cell = defaultdict(new_counts)  # (project, diff, operator)
+    by_operator = defaultdict(new_counts)  # selection runs only
+    review_counts = defaultdict(lambda: {label: 0 for label in LABELS} | {"unreviewed": 0})
+    gaps_by_operator = defaultdict(set)
+    all_gaps = set()
+    run_costs = []
+    rows, validation_rows = [], []
+    used_reviews = set()
+
+    for run in runs:
+        report_path = campaign / "reports" / f"{run['run']}.json"
+        if not report_path.exists():
+            raise InputError(f"runs.tsv line {run['_line']}: no report {report_path.relative_to(campaign)}")
+        report = json.loads(report_path.read_text())
+        order = journal_order(campaign / "journals" / f"{run['run']}.jsonl")
+        durations = report.get("durations") or {}
+        setup_parts = {name: durations.get(name) for name in ("copySeconds", "buildSeconds", "baselineSeconds")}
+        known_parts = [value for value in setup_parts.values() if isinstance(value, (int, float))]
+        run_counts = new_counts()
+        selection = run["purpose"] == "selection"
+        for result in report.get("results", []):
+            mutant = result.get("mutant") or {}
+            key, operator = mutant.get("key"), mutant.get("operator") or "unknown"
+            kind = category(result)
+            add(run_counts, kind, result)
+            add(by_cell[(run["project"], run["diff"], operator)], kind, result)
+            review = reviews.get((run["project"], key))
+            if review:
+                used_reviews.add((run["project"], key))
+            label = None
+            gap = None
+            if kind == "survived":
+                label = review["label"] if review else "unreviewed"
+                if review and review["label"] == "actionable":
+                    gap = (run["project"], review["gap"] or f"key:{key}")
+            if selection:
+                add(by_operator[operator], kind, result)
+                if kind == "survived":
+                    review_counts[operator][label] += 1
+                    if gap:
+                        gaps_by_operator[operator].add(gap)
+                        all_gaps.add(gap)
+            duration = result.get("durationSeconds")
+            row = {
+                "project": run["project"], "diff": run["diff"], "purpose": run["purpose"],
+                "repository": run["repository"], "base": run["base"], "head": run["head"], "tool_version": run["tool_version"],
+                "key": key, "operator": operator, "file": mutant.get("file"), "status": result.get("status"),
+                "duration_seconds": None if result.get("reused") or not isinstance(duration, (int, float)) else duration,
+                "reused": bool(result.get("reused")), "collateral": bool(result.get("collateral")),
+                "review_label": label if kind == "survived" else "not a survivor",
+                "gap": gap[1] if gap else None,
+                "execution_order": None if order is None else order.get(key),
+            }
+            # A mutant that did not run in this run (it did not compile, was not reached, or took over an earlier verdict)
+            # has no time and no place in the order: those are not missing
+            ran = kind in ("detected", "survived", "unresolved") and not row["reused"]
+            row["missing"] = [name for name in ("repository", "base", "head", "tool_version", "key", "file", "duration_seconds", "execution_order")
+                              if row[name] is None and (ran or name not in ("duration_seconds", "execution_order"))]
+            if selection:
+                rows.append(row)
+            else:
+                validation_rows.append(dict(row))
+                rows.append(row | {"review_label": "withheld" if kind == "survived" else row["review_label"], "gap": None})
+        setup = sum(known_parts) if known_parts else None
+        run_costs.append({
+            "run": run["run"], "project": run["project"], "diff": run["diff"], "purpose": run["purpose"],
+            "setup_seconds": setup, "setup_missing": [name for name, value in setup_parts.items() if not isinstance(value, (int, float))],
+            "builds": durations.get("buildCount"), "mutant_seconds": run_counts["seconds"], "timed": run_counts["timed"],
+            "untimed": run_counts["untimed"], "reused": run_counts["reused"], "generated": run_counts["generated"],
+            "order_observed": order is not None,
+        })
+
+    operators = {}
+    for operator, counts in sorted(by_operator.items()):
+        review = review_counts[operator]
+        gaps = len(gaps_by_operator[operator])
+        operators[operator] = counts | {"review": dict(review), "distinct_gaps": gaps,
+                                        "seconds_per_gap": counts["seconds"] / gaps if gaps else None} | judge(counts, review)
+    selection_runs = [cost for cost in run_costs if cost["purpose"] == "selection"]
+    setup_total = sum(cost["setup_seconds"] or 0 for cost in selection_runs)
+    mutant_total = sum(cost["mutant_seconds"] for cost in selection_runs)
+    return {
+        "cells": [{"project": project, "diff": diff, "operator": operator} | counts
+                  for (project, diff, operator), counts in sorted(by_cell.items())],
+        "operators": operators,
+        "runs": run_costs,
+        "gaps": {"distinct": len(all_gaps), "setup_seconds": setup_total, "mutant_seconds": mutant_total,
+                 "seconds_per_gap": (setup_total + mutant_total) / len(all_gaps) if all_gaps else None},
+        "reviews_not_found": sorted(f"{project}\t{key}" for project, key in set(reviews) - used_reviews),
+    }, rows, validation_rows
+
+
+def markdown(summary):
+    out = ["# Operators on app diffs", ""]
+    out += ["## Runs", "", "| Run | Project | Diff | Purpose | Setup | Builds | Mutants | Mutant time (timed / untimed / reused) | Order |",
+            "|---|---|---|---|---:|---:|---:|---|---|"]
+    for cost in summary["runs"]:
+        setup = seconds(cost["setup_seconds"]) + (f" (no {', '.join(cost['setup_missing'])})" if cost["setup_missing"] else "")
+        out.append(f"| {cost['run']} | {cost['project']} | {cost['diff']} | {cost['purpose']} | {setup} | {cost['builds'] if cost['builds'] is not None else '–'} "
+                   f"| {cost['generated']} | {seconds(cost['mutant_seconds'])} ({cost['timed']} / {cost['untimed']} / {cost['reused']}) | {'observed' if cost['order_observed'] else 'missing'} |")
+    out += ["", "## Per project, diff and operator", "",
+            "| Project | Diff | Operator | Made | CompileError (own / removed with it) | Reached | Detected | Survived | NotReached | Unresolved |",
+            "|---|---|---|---:|---|---:|---:|---:|---:|---:|"]
+    for cell in summary["cells"]:
+        out.append(f"| {cell['project']} | {cell['diff']} | {cell['operator']} | {cell['generated']} | {cell['compile_direct']} / {cell['compile_collateral']} "
+                   f"| {cell['reached']} | {cell['detected']} | {cell['survived']} | {cell['not_reached']} | {cell['unresolved']} |")
+    out += ["", "## Per operator, selection runs", "",
+            "| Operator | Made | Own CompileError | Reached | Survived: actionable / equivalent / uncertain / unreviewed | Distinct gaps | Time per gap | Equivalent of reached | Rule |",
+            "|---|---:|---:|---:|---|---:|---:|---|---|"]
+    for operator, data in summary["operators"].items():
+        review = data["review"]
+        equivalent = percent(data["equivalent_low"]) if data["equivalent_low"] == data["equivalent_high"] else f"{percent(data['equivalent_low'])} to {percent(data['equivalent_high'])}"
+        out.append(f"| {operator} | {data['generated']} | {data['compile_direct']} ({percent(data['compile_share'])}) | {data['reached']} "
+                   f"| {review['actionable']} / {review['equivalent']} / {review['uncertain']} / {review['unreviewed']} | {data['distinct_gaps']} "
+                   f"| {seconds(data['seconds_per_gap'])} | {equivalent} | {data['verdict']} |")
+    gaps = summary["gaps"]
+    out += ["", f"Distinct actionable gaps in the selection runs: {gaps['distinct']}; setup {seconds(gaps['setup_seconds'])}, mutants "
+            f"{seconds(gaps['mutant_seconds'])}, {seconds(gaps['seconds_per_gap'])} per gap."]
+    if summary["reviews_not_found"]:
+        out += ["", f"Review lines that name no survivor of the runs: {len(summary['reviews_not_found'])}."]
+    return "\n".join(out) + "\n"
+
+
+def write_rows(path, rows):
+    with open(path, "w") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, sort_keys=True) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("campaign", type=Path)
+    parser.add_argument("--json")
+    parser.add_argument("--rows")
+    parser.add_argument("--validation-rows")
+    arguments = parser.parse_args()
+    try:
+        summary, rows, validation_rows = summarize(arguments.campaign)
+    except (InputError, OSError, json.JSONDecodeError) as error:
+        print(f"operator-app-campaign: {error}", file=sys.stderr)
+        return 1
+    if arguments.rows:
+        write_rows(arguments.rows, rows)
+    if arguments.validation_rows:
+        write_rows(arguments.validation_rows, validation_rows)
+    if arguments.json == "-":
+        print(json.dumps(summary, indent=2, sort_keys=True))
+        return 0
+    if arguments.json:
+        Path(arguments.json).write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
+    print(markdown(summary), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

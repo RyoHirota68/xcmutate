@@ -1,0 +1,110 @@
+import Foundation
+import Testing
+
+/// scripts/operator-app-campaign.py on the runs of scripts/fixtures/operator-app-campaign: two selection runs of one
+/// project, with a mutant without a time, a reused verdict, compile errors of both kinds, two survivors of one gap and
+/// operators with too few observations, and a validation run of another project.
+@Suite struct OperatorAppCampaignTests {
+    static let script = repositoryRoot.appendingPathComponent("scripts/operator-app-campaign.py").path
+    static let fixtures = repositoryRoot.appendingPathComponent("scripts/fixtures/operator-app-campaign")
+
+    static func run(_ arguments: [String], campaign: URL = fixtures) throws -> (status: Int32, output: String) {
+        try #require(runProcess("/usr/bin/python3", [script, campaign.path] + arguments))
+    }
+
+    static func summary() throws -> [String: Any] {
+        let result = try run(["--json", "-"])
+        #expect(result.status == 0, "\(result.output)")
+        return try #require(try JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
+    }
+
+    static func operators() throws -> [String: [String: Any]] {
+        try #require(try summary()["operators"] as? [String: [String: Any]])
+    }
+
+    static func rows(_ option: String) throws -> [[String: Any]] {
+        try withTemporaryDirectory { directory in
+            let file = directory.appendingPathComponent("rows.jsonl")
+            let result = try run([option, file.path])
+            #expect(result.status == 0, "\(result.output)")
+            return try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map {
+                try #require(try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
+            }
+        }
+    }
+
+    static func number(_ value: Any?) -> Double? { (value as? NSNumber)?.doubleValue }
+
+    /// The counts of one operator over the selection runs: own and collateral compile errors apart, a reused verdict
+    /// and a mutant without a time left out of the time, the validation run left out.
+    @Test func countsEachOperatorOverTheSelectionRuns() throws {
+        let operators = try Self.operators()
+        let boundary = try #require(operators["boundary"])
+        #expect(Self.number(boundary["generated"]) == 6 && Self.number(boundary["reached"]) == 6 && Self.number(boundary["survived"]) == 4)
+        // 10 + 12 + 8 + 6 + 20 seconds, the survivor without a time counted apart
+        #expect(Self.number(boundary["seconds"]) == 56 && Self.number(boundary["untimed"]) == 1)
+        let guardRemoval = try #require(operators["guard-removal"])
+        #expect(Self.number(guardRemoval["compile_direct"]) == 1 && Self.number(guardRemoval["compile_collateral"]) == 1)
+        let equality = try #require(operators["equality-flip"])
+        #expect(Self.number(equality["reused"]) == 1 && Self.number(equality["seconds"]) == 4 && Self.number(equality["unresolved"]) == 1)
+        #expect(Self.number(equality["not_reached"]) == 1)
+    }
+
+    /// Two survivors of one missing check are one gap; an actionable survivor without a gap is a gap of its own; the
+    /// gaps of the validation run are not counted.
+    @Test func survivorsOfOneMissingCheckAreOneGap() throws {
+        let summary = try Self.summary()
+        let boundary = try #require((summary["operators"] as? [String: [String: Any]])?["boundary"])
+        #expect(Self.number(boundary["distinct_gaps"]) == 2 && Self.number(boundary["seconds_per_gap"]) == 28)
+        let review = try #require(boundary["review"] as? [String: Any])
+        #expect(Self.number(review["actionable"]) == 3 && Self.number(review["unreviewed"]) == 1)
+        let gaps = try #require(summary["gaps"] as? [String: Any])
+        // Setup 135 + 84 s (the second run has no baseline time), mutants 39 + 87 s
+        #expect(Self.number(gaps["distinct"]) == 2 && Self.number(gaps["setup_seconds"]) == 219 && Self.number(gaps["mutant_seconds"]) == 126)
+        #expect(summary["reviews_not_found"] as? [String] == ["AppA\tSources/App/Cart.swift::gone()::boundary::0000"])
+    }
+
+    /// The rule of docs/operators.md: too few reached mutants decide nothing; a share of equivalent mutants above 10%
+    /// asks for a revisit; unreviewed survivors that could cross it leave the review incomplete.
+    @Test func comparesEachOperatorWithTheRule() throws {
+        let operators = try Self.operators()
+        func verdict(_ name: String) -> String { operators[name]?["verdict"] as? String ?? "" }
+        #expect(verdict("boundary") == "too few observations (6 reached, the rule needs 20)")
+        #expect(verdict("logical-connector") == "meets the rule")
+        #expect(verdict("return-value") == "revisit: 15% of the reached are equivalent (at most 10%)")
+        #expect(verdict("negation-removal").hasPrefix("review incomplete: 2 unreviewed survivors"))
+        #expect(Self.number(operators["logical-connector"]?["compile_share"]).map { abs($0 - 1.0 / 21) < 1e-9 } == true)
+    }
+
+    /// One row per mutant; a value that the inputs do not hold is null and named in `missing`, except the time and the
+    /// order of a mutant that did not run. The labels of the validation run stay out of these rows.
+    @Test func exportsARowPerMutantWithWhatIsMissing() throws {
+        let rows = try Self.rows("--rows")
+        #expect(rows.count == 76)
+        func row(_ name: String) -> [String: Any]? { rows.first { ($0["key"] as? String)?.contains("::\(name)::") == true } }
+        let first = try #require(row("discountLimit()"))
+        #expect(Self.number(first["execution_order"]) == 0 && first["gap"] as? String == "G1" && first["review_label"] as? String == "actionable")
+        let untimed = try #require(row("rounding()"))
+        #expect(untimed["missing"] as? [String] == ["duration_seconds", "execution_order"] && untimed["review_label"] as? String == "unreviewed")
+        let reused = try #require(row("contains()"))
+        #expect(reused["duration_seconds"] is NSNull && reused["missing"] as? [String] == [])
+        let noVersion = try #require(row("tax()"))
+        #expect(noVersion["missing"] as? [String] == ["tool_version", "execution_order"] && noVersion["gap"] as? String == "key:Sources/App/Cart.swift::tax()::boundary::0000")
+        let validation = try #require(row("price()"))
+        #expect(validation["purpose"] as? String == "validation" && validation["review_label"] as? String == "withheld" && validation["gap"] is NSNull)
+        let withLabels = try Self.rows("--validation-rows")
+        #expect(withLabels.count == 2 && withLabels.first?["review_label"] as? String == "actionable" && withLabels.first?["gap"] as? String == "V1")
+    }
+
+    @Test func refusesAReviewLabelOutsideTheThree() throws {
+        try withTemporaryDirectory { directory in
+            let campaign = directory.appendingPathComponent("campaign")
+            try FileManager.default.copyItem(at: Self.fixtures, to: campaign)
+            let review = campaign.appendingPathComponent("review.tsv")
+            // After a comment line: the number is the line's in the file
+            try (String(contentsOf: review, encoding: .utf8) + "# reviewed later\nAppA\tkey\tgap\t\t\t\n").write(to: review, atomically: true, encoding: .utf8)
+            let result = try Self.run([], campaign: campaign)
+            #expect(result.status == 1 && result.output.contains("review.tsv line 13: label is one of actionable, equivalent, uncertain, not 'gap'"), "\(result.output)")
+        }
+    }
+}
