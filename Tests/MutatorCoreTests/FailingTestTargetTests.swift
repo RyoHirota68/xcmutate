@@ -39,6 +39,16 @@ import Testing
         #expect(fee.target == "LogicKitTests" && fee.targetInTest == true)
     }
 
+    @Test func anXCTestClassNamedWithoutItsModuleHasNoTarget() throws {
+        // XCTest's console on Linux: `Test Case 'PricingTests.testA'`, read as the class PricingTests without a module
+        let failing = SwiftPMResults.Case(classname: "PricingTests", name: "testA", failure: "failed", skipped: false)
+        try withTemporaryDirectory { directory in
+            let summary = try #require(SwiftPMResults.summary(xctest: [failing], crashedXCTests: [], testing: directory.appendingPathComponent("none.xml"), log: ""))
+            #expect(summary.failures.map(\.test) == ["PricingTests/testA()"])
+            #expect(summary.failures.map(\.target) == [nil] && summary.failures.map(\.targetInTest) == [nil])
+        }
+    }
+
     @Test func aCrashedTestHasTheModuleThatNamesItNotThatOfATestOfTheSameNameElsewhere() throws {
         let line = { (name: String) in "error: Process '/Xcode/usr/bin/xctest -XCTest \(name) /work/All.xctest' exited with unexpected signal code 5" }
         #expect(SwiftPMResults.crashedXCTestModules(inLog: line("BTests.PricingTests/testA")) == ["PricingTests/testA()": "BTests"])

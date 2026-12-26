@@ -1023,10 +1023,14 @@ enum SwiftPMResults {
             failures.append(TestSummary.Failure(test: "?", message: "crashed: a test process exited with an unexpected signal"))
         }
         let messages = failureMessages(inLog: log)
+        // Only Swift Testing's result file names a function outside a suite by its module alone (`Module/function()`);
+        // a class name without a module (XCTest's console on Linux, an `@objc` name) says nothing of the target
+        let functionsOutsideSuites = Set((testing ?? []).filter { !$0.classname.isEmpty && !$0.classname.contains(".") }.map { "\($0.classname)/\($0.name)" })
         failures += all.compactMap { c in
             c.failure.map { fallback in
-                TestSummary.Failure(test: c.identifier, message: messages.xctest[c.identifier] ?? messages.swiftTesting[c.name] ?? fallback,
-                                    target: c.target ?? (c.classname.isEmpty ? nil : c.module), targetInTest: c.target == nil && !c.classname.isEmpty ? true : nil)
+                let outside = functionsOutsideSuites.contains("\(c.classname)/\(c.name)")
+                return TestSummary.Failure(test: c.identifier, message: messages.xctest[c.identifier] ?? messages.swiftTesting[c.name] ?? fallback,
+                                           target: outside ? c.module : c.target, targetInTest: outside ? true : nil)
             }
         }
         let skipped = all.filter(\.skipped).count
