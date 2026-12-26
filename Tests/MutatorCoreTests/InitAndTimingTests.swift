@@ -301,6 +301,11 @@ struct InitAndTimingTests {
             let made = bytes.withUnsafeMutableBufferPointer { buffer in
                 buffer.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buffer.count) { creat($0, 0o644) }
             }
+            #if os(Linux)
+            // Linux file systems take any bytes but "/" and NUL in a name: the branch below must run there, since
+            // macOS cannot reach it
+            #expect(made >= 0)
+            #endif
             if made >= 0 {
                 close(made)
                 _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
