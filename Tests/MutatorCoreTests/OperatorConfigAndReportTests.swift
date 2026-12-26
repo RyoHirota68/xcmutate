@@ -1437,6 +1437,20 @@ struct ConfigJournalAndReportTests {
         #expect(twice.lines.map(\.description) == ["C.swift:4:9: first"])
     }
 
+    /// The build without the lines' mutants is read without the errors on those lines: nothing of the base covers them,
+    /// and they would blame every other mutant of their declaration. Other errors, other files and other text stay.
+    @Test func theBuildWithoutTheLinesIsReadWithoutTheirErrors() {
+        var m = ConfigJournalAndReportTests.mutant(0, file: "C.swift", line: 4)
+        m.regionLines = LineSpan(start: 4, end: 4)
+        let line = RunSession.UnpinpointedLine(file: "C.swift", line: 4, mutants: [m], description: "C.swift:4:9: x")
+        let log = ["note", "/work/src/C.swift:4:9: error: on the line", "/work/./src/C.swift:4:13: error: on the line again",
+                   "/work/src/C.swift:7:9: error: elsewhere", "/work/src/D.swift:4:9: error: another file", "/other/C.swift:4:9: error: outside"]
+            .joined(separator: "\n")
+        let kept = RunSession.withoutDiagnostics(on: [line], in: log, root: URL(fileURLWithPath: "/work/src"))
+        #expect(kept.components(separatedBy: "\n") == ["note", "/work/src/C.swift:7:9: error: elsewhere", "/work/src/D.swift:4:9: error: another file",
+                                                       "/other/C.swift:4:9: error: outside"])
+    }
+
     /// The lists in the messages of collateral exclusions stop after three places, with an ellipsis only when more follow.
     @Test func theListsOfExcludedPlacesStopAfterThree() {
         func mutants(_ count: Int) -> [Mutant] {

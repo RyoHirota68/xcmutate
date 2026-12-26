@@ -669,8 +669,17 @@ public final class RunSession {
                 // the cause elsewhere (a mutant that changes what the line uses). Those mutants go, the lines stay in the
                 // build, and the next build shows whether a line still fails. That build is not counted as a bisection of
                 // the lines. Without such a cause the lines go as collateral (below)
+                var unresolvedReason = outcome.reason ?? ""
                 if outcome.baseFailed, let baseLog {
-                    let outside = analyzeCompileErrors(in: (try? String(contentsOf: baseLog, encoding: .utf8)) ?? "", mutants: base).culprits
+                    // (The errors on the lines themselves are left out: without their mutants nothing of `base` covers
+                    // them, and they would blame every other mutant of their declaration)
+                    let baseText = Self.withoutDiagnostics(on: analysis.lines, in: (try? String(contentsOf: baseLog, encoding: .utf8)) ?? "", root: sourceDirectory)
+                    let elsewhere = analyzeCompileErrors(in: baseText, mutants: base)
+                    let outside = elsewhere.culprits
+                    if outside.isEmpty, let first = CompilerDiagnostic.errors(inLog: baseText).first {
+                        // A cause that the log does not pin on a mutant: the lines go, and the warning says where
+                        unresolvedReason += " (it fails at \(URL(fileURLWithPath: first.path).lastPathComponent):\(first.line): \(first.message))"
+                    }
                     if !outside.isEmpty {
                         lineBisectBuilds -= outcome.builds
                         for culprit in outside { try recordCompileError(culprit) }
@@ -699,8 +708,8 @@ public final class RunSession {
                     progress("rebuilding without the infection check of \(comparisons.count) mutants before giving up lines with errors that could not be bisected...")
                     continue
                 }
-                if suspectsFirst { pendingLines = (outcome.unresolved, outcome.reason ?? "") }
-                else { try giveUp(outcome.unresolved, reason: outcome.reason ?? "") }
+                if suspectsFirst { pendingLines = (outcome.unresolved, unresolvedReason) }
+                else { try giveUp(outcome.unresolved, reason: unresolvedReason) }
                 if !suspectsFirst, outcome.culprit != nil || !outcome.unresolved.isEmpty {
                     // Not a rebuild of `--max-rebuilds` when it made bisect builds, which have their own limit; a pass
                     // without one (none left) counts
@@ -2275,6 +2284,19 @@ public final class RunSession {
             lines.append(UnpinpointedLine(file: first.file, line: first.line, mutants: mutants, description: first.description))
         }
         return (culprits.values.sorted { $0.mutant.id < $1.mutant.id }, suspects.values.sorted { $0.id < $1.id }, lines)
+    }
+
+    /// The build log without the error lines of a diagnostic on one of `lines` (their file and line, the path read as
+    /// `analyzeCompileErrors` reads it).
+    static func withoutDiagnostics(on lines: [UnpinpointedLine], in log: String, root: URL) -> String {
+        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        let places = Set(lines.map { "\($0.file):\($0.line)" })
+        return log.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
+            guard let diagnostic = CompilerDiagnostic.errors(inLog: String(line)).first else { return true }
+            let path = URL(fileURLWithPath: diagnostic.path).standardizedFileURL.resolvingSymlinksInPath().path
+            guard path.hasPrefix(rootPath) else { return true }
+            return !places.contains("\(path.dropFirst(rootPath.count)):\(diagnostic.line)")
+        }.joined(separator: "\n")
     }
 
     /// The warning for the mutants of lines given up in the run that is resumed (nil when there are none).
