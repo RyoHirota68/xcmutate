@@ -88,7 +88,9 @@ import Testing
             #expect(common.arguments == ["--skip-testing", "AppUITests"])
             let run = try #require(RunProfile.requiredBaseMessage(common, command: "run"))
             #expect(run.contains("`since` of `run` in xcmutate.yml is null") && run.contains("so nothing was run.") && !run.contains("proposes"))
-            #expect(run.contains("xcmutate run --since origin/<branch>") && run.contains("run without these options"))
+            #expect(run.contains("xcmutate run --since origin/<branch>"))
+            // Leaving out a profile would not help: the common options apply to every run
+            #expect(run.contains("name the files, or take `since: null` out of `run`") && !run.contains("run without"))
             let plan = try #require(RunProfile.requiredBaseMessage(common, command: "plan"))
             #expect(plan.contains("so plan proposes no run.") && !plan.contains("nothing was run"))
             #expect(plan.contains("xcmutate plan --since origin/<branch>"))
