@@ -687,7 +687,7 @@ struct Planner {
                 // Right after `run`, never after a `--` of the typed arguments; checked by the parser of run as the
                 // command of the plan is
                 let arguments = Array(run.arguments.prefix(2)) + ["--max-mutants", String(bounded.maxMutants)] + run.arguments.dropFirst(2)
-                if let parsed = try? XCMutate.parseAsRoot(try XCMutate.withProfile(XCMutate.rewrittenArguments(Array(arguments.dropFirst())))),
+                if let parsed = try? XCMutate.parse(Array(arguments.dropFirst())),
                    let parsedRun = parsed as? Run, parsedRun.limits.maxMutants == bounded.maxMutants {
                     bounded.arguments = arguments
                     bounded.commandLine = arguments.map(GitOwnership.shellQuoted).joined(separator: " ")
