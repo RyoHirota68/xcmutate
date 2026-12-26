@@ -134,6 +134,18 @@ public enum RunProfile {
         return line
     }
 
+    /// Why a run of `expansion` stops before it starts when its file has `since: null` and the command line gives
+    /// neither `--since` nor what else chooses the mutants (files, `--only`, `--retry-unresolved`): how to give the
+    /// base, how to keep it in the file, and how to mutate every file on purpose. nil when the file names no such key.
+    public static func requiredBaseMessage(_ expansion: Expansion, command: String) -> String? {
+        guard let source = expansion.requiredBase else { return nil }
+        let file = URL(fileURLWithPath: expansion.file ?? MutatorConfig.defaultName).lastPathComponent
+        let profile = expansion.profile.map { " --profile \($0)" } ?? ""
+        let place = source == "config" ? "`run`" : "`profiles.\(expansion.profile ?? "")`"
+        let keep = ConfigFile.format(of: URL(fileURLWithPath: file)) == .json ? "\"since\": \"origin/<branch>\"" : "since: origin/<branch>"
+        return "`since` of \(place) in \(file) is null: these options mutate the lines changed since a base that the file does not name (init writes null when it finds no default branch), so \(command == "run" ? "nothing was run" : "\(command) proposes no run"). Give the branch that the change will be merged into: \(ToolInfo.name) \(command)\(profile) --since origin/<branch> (the GitHub Action gives the pull request's base by itself). To keep it, write it in \(place) of \(file) in place of null (\(keep)). To mutate every file on purpose, \(source == "config" ? "name the files, or take `since: null` out of `run` (it applies to every run, with a profile or without)" : "run without\(profile), or name the files")."
+    }
+
     /// The arguments for one value: `--option value`, or `--option=value` when the value starts with `-` (the
     /// parser would take `-quiet` for an option of its own; the help of `--build-arg` asks for this form).
     static func arguments(_ option: String, _ value: String) -> [String] {
@@ -180,6 +192,10 @@ public enum RunProfile {
         public var warnings: [String] = []
         public var profile: String?
         public var file: String?
+        /// Where `since: null` came from ("profile <name>" or "config"), when the command line gives no `--since`:
+        /// the file asks for a base that it does not name (`init` writes it so when it found no default branch).
+        /// `run` and `plan` then ask for the base instead of mutating every file (`requiredBaseMessage`).
+        public var requiredBase: String?
 
         public init() {}
     }
@@ -261,6 +277,11 @@ public enum RunProfile {
             let flags = key.kind == .sharedProcess ? ["--shared-process", "--shared-process=auto", "--shared-process-auto", "--shared-process=off", "--shared-process-off"] : [key.option]
             if given.contains(where: { argument in flags.contains { argument == $0 || argument.hasPrefix($0 + "=") } }) {
                 result.overridden.append(name)
+                continue
+            }
+            // `since: null` asks for a base: the run needs `--since` (or files, `--only`, `--retry-unresolved`)
+            if name == "since", value is NSNull {
+                result.requiredBase = source
                 continue
             }
             let place = "\(url.lastPathComponent): `\(name)` (\(source))"

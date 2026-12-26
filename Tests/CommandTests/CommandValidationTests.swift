@@ -32,6 +32,52 @@ import Testing
         #expect(XCMutate.rewrittenArguments(["run", "--", "--shared-process", "off"]) == ["run", "--", "--shared-process", "off"])
     }
 
+    /// `since: null` in the config file asks for a base; `--since`, files, `--only` and `--retry-unresolved` each answer it.
+    @Test func aRunWhoseFileAsksForABaseNeedsOneOrItsOwnSelection() {
+        var asking = RunProfile.Expansion()
+        asking.requiredBase = "profile pr"
+        asking.profile = "pr"
+        func missing(since: String? = nil, files: [String] = [], only: [String] = [], retry: String? = nil, _ expansion: RunProfile.Expansion) -> String? {
+            Run.missingBase(since: since, files: files, only: only, retryUnresolved: retry, expansion: expansion)
+        }
+        #expect(missing(asking) == RunProfile.requiredBaseMessage(asking, command: "run"))
+        #expect(missing(asking)?.contains("nothing was run") == true)
+        #expect(missing(since: "origin/main", asking) == nil)
+        #expect(missing(files: ["A.swift"], asking) == nil)
+        #expect(missing(only: ["A.swift::f()::boundary::0"], asking) == nil)
+        #expect(missing(retry: "report.json", asking) == nil)
+        // A file that does not ask for a base: nothing to say
+        #expect(missing(RunProfile.Expansion()) == nil)
+    }
+
+    /// The refusal comes from the parse of the command line, with the config file read: `validate` runs inside the
+    /// parser, before the file's options are known, so a check there would never see `since: null`.
+    @Test func parsingARunRefusesItWhenItsFileAsksForABase() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-required-base-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "run:\n  package: .\n  runner: swiftpm\n  scheme: Lib\nprofiles:\n  pr: {since: null}\n"
+            .write(to: root.appendingPathComponent("xcmutate.yml"), atomically: true, encoding: .utf8)
+        func refusal(_ arguments: [String]) -> String? {
+            do {
+                _ = try XCMutate.parse(["run", "--root", root.path] + arguments)
+                return nil
+            } catch let error as ValidationError {
+                return error.message
+            } catch {
+                return "\(error)"
+            }
+        }
+        let refused = try #require(refusal(["--profile", "pr"]))
+        #expect(refused.contains("nothing was run") && refused.contains("profile pr"))
+        #expect(refusal(["--profile", "pr", "--since", "origin/main"]) == nil)
+        #expect(refusal(["--profile", "pr", "--", "A.swift"]) == nil)
+        #expect(refusal(["--profile", "pr", "--only", "A.swift::f()::boundary::0"]) == nil)
+        #expect(refusal(["--profile", "pr", "--retry-unresolved", "report.json"]) == nil)
+        // Without the profile the file asks for nothing
+        #expect(refusal([]) == nil)
+    }
+
     @Test func agentGuideTakesUserAndForceOnlyWithATarget() {
         #expect(refusal(["agent-guide"]) == nil)
         #expect(refusal(["agent-guide", "--user"])?.contains("--user needs a target") == true)

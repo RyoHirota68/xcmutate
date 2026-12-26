@@ -629,6 +629,9 @@ enum GitDiff {
         var lines: [String: [ClosedRange<Int>]] = [:]
         /// Files that count as changed in every line for a reason other than being new, with the reason.
         var wholeFiles: [String: String] = [:]
+        /// `<ref>` and HEAD have no common commit in the clone (a shallow clone, or unrelated histories): the diff is
+        /// against `<ref>` itself, so it also holds what changed on `<ref>` after the branch left it.
+        var noMergeBase = false
     }
 
     /// Options that make the output of git the same whatever the user's configuration: `diff.mnemonicPrefix`,
@@ -653,13 +656,15 @@ enum GitDiff {
         guard (try? git(["rev-parse", "--verify", "--quiet", ref + "^{commit}"], cwd: top)) != nil else {
             throw ValidationError("--since \(ref): git knows no commit of that name in \(top) (a branch that was not fetched, or a typing error; `git branch -a` lists the branches).")
         }
-        let base = (try? git(["merge-base", ref, "HEAD"], cwd: top).trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? ref
+        let mergeBase = (try? git(["merge-base", ref, "HEAD"], cwd: top).trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+        let base = mergeBase ?? ref
         // --text: a file that `.gitattributes` marks `-diff` (binary) is compared as text all the same.
         // --inter-hunk-context=0: `diff.interHunkContext` would otherwise join nearby hunks into one that holds the
         // unchanged lines between them, and those lines would count as changed
         let diff = try git(stableOutput + ["diff", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-relative",
                                            "--src-prefix=a/", "--dst-prefix=b/", base, "--", "*.swift"], cwd: top)
         var result = Changes()
+        result.noMergeBase = mergeBase == nil
         func absolute(_ path: String) -> String {
             URL(fileURLWithPath: top).appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath().path
         }
@@ -1101,6 +1106,13 @@ struct Run: ParsableCommand {
     var maxBisectBuilds: Int { other.maxBisectBuilds }
     var keepResults: Bool { other.keepResults }
     var noCaffeinate: Bool { other.noCaffeinate }
+
+    /// Why a run stops when its config file asks for a base (`since: null`) and the command line names neither
+    /// `--since` nor what else chooses the mutants (files, `--only`, `--retry-unresolved`); nil when it may go on.
+    static func missingBase(since: String?, files: [String], only: [String], retryUnresolved: String?, expansion: RunProfile.Expansion) -> String? {
+        guard since == nil, files.isEmpty, only.isEmpty, retryUnresolved == nil else { return nil }
+        return RunProfile.requiredBaseMessage(expansion, command: "run")
+    }
 
     func validate() throws {
         if [project, workspace, package].compactMap({ $0 }).count != 1 {

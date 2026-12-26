@@ -58,13 +58,18 @@ enum RunSelection {
         }
     }
 
-    /// The changed lines of `--since`, per path relative to the root, with the notes for files that count as changed
-    /// in every line and for paths of the diff that do not exist.
+    /// The changed lines of `--since`, per path relative to the root, with the notes for a base without a common commit,
+    /// for files that count as changed in every line and for paths of the diff that do not exist.
     static func changedLines(since: String, paths: RootPaths) throws -> (lines: [String: [ClosedRange<Int>]], notes: [Note]) {
         var map: [String: [ClosedRange<Int>]] = [:]
         var notes: [Note] = []
         let rootPath = paths.resolvedRoot
         let changes = try GitDiff.changes(since: since, root: paths.root)
+        // Without a fork point the selection may hold more than the branch changed: said, not guessed around
+        if changes.noMergeBase {
+            let message = "--since \(since): \(since) and HEAD have no common commit in this clone (a shallow clone, or unrelated histories), so the diff is taken against \(since) itself and also holds what changed on \(since) after the branch left it. Fetch the history (`git fetch --unshallow`; with actions/checkout: `fetch-depth: 0`)"
+            notes.append(Note(message: message, warning: RunWarning(kind: "sinceNoMergeBase", message: message)))
+        }
         for (absolute, ranges) in changes.lines {
             let resolved = URL(fileURLWithPath: absolute).resolvingSymlinksInPath().path
             guard resolved.hasPrefix(rootPath) else { continue }

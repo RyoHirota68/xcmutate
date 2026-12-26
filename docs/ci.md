@@ -386,6 +386,7 @@ A profile of `xcmutate.yml` holds run options. `xcmutate init` writes the destin
 - `--destination` in `args` counts as a destination given: no warning, and the action boots nothing.
 - Without `profile` and `destination`, the destination is `platform=macOS`.
 - `xcrun simctl list devices available`, as a step of the job, lists the simulators of the runner.
+- A profile with `since: null`, which `init` writes when it finds no default branch, [asks for a base](usage.md#a-profile-that-asks-for-a-base). In a `pull_request` event the action gives it the base branch of the pull request. In other events, and with `since: none`, the run stops with exit code 64 instead of mutating every file: set `since` to a ref, or use another profile for whole files.
 - The other options of the profile apply as written. `workers` in a nightly profile is the value for the Mac where `init` ran; set it for the runner. A standard GitHub macOS runner (three cores, seven GB) carries one simulator: two workers there finished fewer mutants in the same time than one ([speed.md](speed.md#two-workers-on-a-small-machine)).
 
 ```yaml

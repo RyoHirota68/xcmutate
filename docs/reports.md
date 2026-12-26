@@ -295,6 +295,7 @@ Warnings appear on stderr, in the text report and in `warnings` of the JSON repo
 | `excludedChangedFile` | A file in the diff was excluded from mutation |
 | `excludedTestCode` | A file outside the test directories imports a test framework and was excluded as test code |
 | `sinceWholeFile` / `sinceUnknownPath` / `sinceNothingMutated` | `--since`: a file whose changes git hides counts as changed in every line / the diff names a path that does not exist / Swift files changed and none is mutated, with the reason |
+| `sinceNoMergeBase` | `--since`: the base and HEAD have no common commit in the clone (a shallow clone, or unrelated histories), so the diff is against the base itself and also holds what changed on the base after the branch left it |
 | `skippedFile` | A file was not mutated because the tool's parser rejects it (the message says what that means). Shown on stderr and in every report. Keeps a gate from passing |
 | `disableComment` | A disable comment names an unknown directive or operator, or a known directive does not start its comment ([configuration.md](configuration.md#disable-comments)). Such a directive disables nothing. Also printed before the run |
 | `config` | The config file has an unknown key |

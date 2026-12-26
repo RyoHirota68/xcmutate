@@ -841,16 +841,19 @@ struct InitAndTimingTests {
         }
     }
 
-    /// On Linux without a default branch the profile pr holds nothing but reasons: it is a key followed only by
-    /// comments, which reads as null and is taken as an empty profile (as `RunProfile` takes it), so the file is
-    /// written; a key uncommented under it then belongs to the profile.
+    /// A profile that holds nothing but reasons (on Linux the profile pr has no key but `since`; here it is taken out)
+    /// is a key followed only by comments, which reads as null and is taken as an empty profile (as `RunProfile` takes
+    /// it), so the file is written; a key uncommented under it then belongs to the profile.
     @Test func aProfileWithoutKeysReadsBackAsAnEmptyProfile() throws {
         try withTemporaryDirectory { directory in
             var facts = ProjectSetup.Facts(container: ("package", "."), scheme: "", destination: "platform=macOS", isSimulator: false)
             facts.runner = .swiftpm
             facts.onLinux = true
             facts.impactMap = (".build/xcmutate/impact.json", "in .build, which git ignores")
-            let recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 20), fast: nil, fastOptions: Self.fastOptions)
+            var recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 20), fast: nil, fastOptions: Self.fastOptions)
+            // Without a default branch, `since: null` is the profile's only key (RequiredBaseTests)
+            #expect(recommendation.profiles["pr"]?["since"] is NSNull)
+            recommendation.profiles["pr"]?["since"] = nil
             #expect(recommendation.profiles["pr"].map { $0.keys.allSatisfy { $0.hasPrefix("_") } } == true)
             let output = try ProjectSetup.output(recommendation, target: directory.appendingPathComponent("xcmutate.yml"), legacy: nil)
             #expect(output.text.contains("\n  pr:\n    # "), "\(output.text)")
@@ -936,6 +939,9 @@ struct InitAndTimingTests {
             try "profiles:\n  pr:\n    selectTests: reach\n".write(to: yaml, atomically: true, encoding: .utf8)
             let noBase = try #require(ProjectSetup.refusalBeforeTrials(options))
             #expect(noBase[1].hasPrefix("To check what the profile pr selects, without building: xcmutate plan --profile pr --since <base of the pull request> (the profile has no base). "))
+            // since: null, which init writes without a default branch, names no base either
+            try "profiles:\n  pr:\n    since: null\n".write(to: yaml, atomically: true, encoding: .utf8)
+            #expect(try #require(ProjectSetup.refusalBeforeTrials(options))[1] == noBase[1])
             // A file without the profile pr has no plan to suggest
             try "run:\n  runner: swiftpm\n".write(to: yaml, atomically: true, encoding: .utf8)
             let noProfile = try #require(ProjectSetup.refusalBeforeTrials(options))
@@ -976,14 +982,14 @@ struct InitAndTimingTests {
         }
     }
 
-    /// Without a default branch the profile pr has no base, and a run of it would mutate every file: init says so
-    /// instead of leaving the key out silently.
+    /// Without a default branch a profile pr without a base would mutate every file: init writes `since: null`, which
+    /// asks for the base (RequiredBaseTests), and says so instead of leaving the key out silently.
     @Test func aProfileWithoutADefaultBranchSaysThatItHasNoBase() {
         var facts = Self.facts()
         facts.defaultBranch = nil
         let none = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 100), fast: Self.trial(seconds: 40), fastOptions: Self.fastOptions)
-        #expect(none.profiles["pr"]?["since"] == nil)
-        #expect(none.reasons.contains("pr.since: not written: git knows no default branch (origin/HEAD, origin/main, origin/master, main or master); give --since <base of the pull request> to each run, or add since to this profile"))
+        #expect(none.profiles["pr"]?["since"] is NSNull)
+        #expect(none.reasons.contains { $0.hasPrefix("pr.since: no default branch was found (no origin/HEAD, origin/main, origin/master, main or master), so `run --profile pr` and `plan --profile pr` stop and ask for --since") })
         facts.defaultBranch = "origin/main"
         let found = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 100), fast: Self.trial(seconds: 40), fastOptions: Self.fastOptions)
         #expect(found.profiles["pr"]?["since"] as? String == "origin/main")
