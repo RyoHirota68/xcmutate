@@ -146,7 +146,8 @@ import Testing
         // The Accepted mutant that never ran is settled with the setup, not a mutant without a time
         #expect(c2["ran"] as? Int == 4 && c2["settled_at_setup"] as? Int == 2)
         // The actionable Accepted mutant (G9) and the reused survivor (G10), which is found when the setup ends
-        #expect(c2["gaps_in_run"] as? Int == 2 && Self.first(c2, "today") == 10)
+        // ... and stands after the final baseline: setup 15 s, of which a final baseline of 5 s
+        #expect(c2["gaps_in_run"] as? Int == 2 && Self.first(c2, "today") == 15)
         #expect(Self.budget(c2, "today", 150)["found"] as? [String] == ["AppC:G10", "AppC:G9"])
         // G9 is found in c1 and c2: once in the totals of the selection runs (G1, the key gap of a2, G9, G10, G11,
         // G12); H1 of the validation run is counted apart
@@ -156,7 +157,7 @@ import Testing
         #expect(held?["gaps"] as? Int == 1 && held?["complete"] as? Int == 2)
         // Without their labels, the validation runs have no totals
         #expect(try Self.replay([], validation: false)["validation_totals"] is NSNull)
-        // Kills confirmed with --confirm-kills full are no recheck of survivors
+        // A run that did not recheck survivors (null) waits for no recheck, whatever its test settings
         #expect(Self.run(summary, "c17")["waiting_queue"] is NSNull)
     }
 

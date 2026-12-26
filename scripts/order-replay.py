@@ -22,7 +22,8 @@ another, each taking its measured time, and a verdict
 stands once the final baseline has passed after it (a time limit covers the final baseline). The starts of the later shared processes (a lost process, another test unit)
 come between mutants at times the reports do not give: their time is spread evenly over the mutants that ran
 before the waiting queue, an approximation. Mutants that did not run (not reached, not compiled, a verdict taken over
-by --reuse) are settled when the setup ends, and a reused survivor is found then. A mutant is complete when its time has passed within the budget; the
+by --reuse) are settled when the setup ends, and a reused survivor is found then; like every verdict, these stand
+once the final baseline has passed too. A mutant is complete when its time has passed within the budget; the
 others are pending, and a pending mutant is neither examined nor counted as a finding. A finding is a survivor
 reviewed `actionable` (--gaps reviewed; Accepted counts as a survivor, as in the campaign); its gap is the review's
 gap ID, or its key. A gap that several diffs of a project find counts once in the totals. --gaps survivors counts every
@@ -37,7 +38,7 @@ to come from one), and in it to every mutant whose verdict did not come from a s
 false: confirmed or run alone, whatever the verdict; without the field, every mutant not detected). A verdict that
 came from a shared process (a kill there, or a survivor with --trust-shared-survivors) keeps its place, and so does
 every verdict of a run without shared processes. In a run without them that rechecked survivors (`rechecked_survivors`
-above 0, or without that field `reach` in its `test_settings`), every mutant not detected waits in the same way, as
+above 0, or, in a summary without that field, `reach` in its `test_settings`), every mutant not detected waits in the same way, as
 for its recheck against all selected tests: an upper bound, as a report does not mark which survivors were rechecked
 (a survivor whose tests reach every suite ran against them all at its place), nor the kills that a recheck found. The waiting verdicts follow one another in the order being
 replayed, which approximates the tool: it empties three queues in turn (confirmations, mutants run alone, rechecks with
@@ -203,9 +204,11 @@ def queue(rows, run):
     if shared(rows):
         return "shared"
     # The survivors rechecked; `recheck_mutants` also counts kills confirmed with --confirm-kills full
-    rechecks = (run or {}).get("rechecked_survivors")
-    if isinstance(rechecks, int):
-        return "recheck" if rechecks > 0 else None
+    # null: the run did not recheck survivors (--no-recheck-survivors, or no narrowed tests); a summary without the key
+    # says nothing, and its test settings tell
+    if "rechecked_survivors" in (run or {}):
+        rechecks = run["rechecked_survivors"]
+        return "recheck" if isinstance(rechecks, int) and rechecks > 0 else None
     return "recheck" if "reach" in ((run or {}).get("test_settings") or "") else None
 
 
@@ -306,14 +309,14 @@ def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode, key
     for name in ORDERS:
         # A verdict of a mutant that ran stands once the final baseline after the mutants has passed too
         events = [(row, at + final) for row, at in timeline(order(running, name, median, rate), start, scale, confirm, mode, later)]
-        first = start if found_at_setup else next((at for row, at in events if finding(row, gaps)), None)
+        first = start + final if found_at_setup else next((at for row, at in events if finding(row, gaps)), None)
         per_budget = {}
         for budget in budgets:
             done = [(row, at) for row, at in events if at <= budget]
-            found = {finding(row, gaps) for row, _ in done if finding(row, gaps)} | (found_at_setup if start <= budget else set())
-            complete = len(done) + (settled_at_setup if start <= budget else 0)
+            found = {finding(row, gaps) for row, _ in done if finding(row, gaps)} | (found_at_setup if start + final <= budget else set())
+            complete = len(done) + (settled_at_setup if start + final <= budget else 0)
             per_budget[str(budget)] = {"gaps": len(found), "found": sorted(found), "complete": complete, "pending": len(rows) - complete,
-                                       "setup_over_budget": start > budget}
+                                       "setup_over_budget": start + final > budget}
         result["orders"][name] = {"first_finding_seconds": first, "total_seconds": events[-1][1] if events else start + final,
                                   "verdict_order": [row["key"] for row, _ in events],
                                   "budgets": per_budget}
