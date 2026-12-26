@@ -192,6 +192,12 @@
       "reason" : "Equivalent: planned.selected is nil whenever rechecking holds the mutant. A recheck marks the mutant unnarrowed (queueRecheck), so plan gives no narrowed selection, and chooseFirstSuites gives none to a mutant that is being rechecked."
     },
     {
+      "acceptedAt" : "2026-12-25T23:08:00Z",
+      "key" : "Sources/MutatorRunner/MutantSelection.swift::MutantSelection.generate(files:root:changedLines:options:)::condition-constant::b08d2eb6d5514feb",
+      "location" : "Sources/MutatorRunner/MutantSelection.swift:54:16 lines == nil -> false",
+      "reason" : "Equivalent: without changed lines, FileProcessor.process generates the file with changedLines nil, the same call as the else branch's generator.generate(source:filePath:), so both branches put the same keys into allKeys; the mutant only generates the file a second time."
+    },
+    {
       "acceptedAt" : "2026-12-24T08:01:43Z",
       "key" : "Sources/MutatorRunner/RunModels.swift::MutantSample.inRunOrder(_:ranks:)::boundary::84d78aaf3dd1245f",
       "location" : "Sources/MutatorRunner/RunModels.swift:913:69 < -> <=",

@@ -322,48 +322,25 @@ public final class RunSession {
 
         // 1. Generation (only reads the sources in the user's working tree; does not rewrite them)
         var start = Date()
-        let processor = FileProcessor(options: config.generatorOptions)
-        var sources: [String: String] = [:]
-        var allMutants: [Mutant] = []
-        var ignored: [IgnoredMutant] = []
-        var skipped: [String: String] = [:]
-        var allKeys: Set<String> = []
+        let generated: MutantSelection.Generated
+        do {
+            generated = try MutantSelection.generate(files: config.files, root: config.root, changedLines: config.changedLines, options: config.generatorOptions)
+        } catch let error as MutantSelection.Unreadable {
+            throw RunError.stage("read", error.description, log: nil)
+        }
+        let sources = generated.sources
+        let allMutants = generated.mutants
+        let ignored = generated.ignored
+        let skipped = generated.skipped
+        let allKeys = generated.allKeys
+        /// The number of switches: the mutants are numbered from 0 across the files
+        let nextID = allMutants.count
+        for warning in generated.warnings {
+            progress("warning: " + warning.message)
+            warnings.append(warning)
+        }
         var testSelection: RunReport.TestSelection?
         var acceptance: RunReport.Acceptance?
-        var nextID = 0
-        for file in config.files {
-            let source: String
-            do {
-                source = try SourceText.read(config.root.appendingPathComponent(file))
-            } catch let error as SourceText.NotUTF8 {
-                throw RunError.stage("read", error.description, log: nil)
-            } catch {
-                throw RunError.stage("read", "\(file) cannot be read: \(error.localizedDescription)", log: nil)
-            }
-            sources[file] = source
-            let lines = config.changedLines.map { $0[file] ?? [] }
-            let result = processor.process(source: source, file: file, firstID: nextID, changedLines: lines)
-            if let reason = result.skippedReason {
-                skipped[file] = reason
-                // Never dropped silently: the file is named on standard error and in every report, and a gate does not pass
-                let message = "\(file) was not mutated: \(Self.skipExplanation(reason))"
-                progress("warning: " + message)
-                warnings.append(RunWarning(kind: "skippedFile", message: message, file: file))
-            }
-            for warning in result.warnings {
-                // On standard error too: a comment that disables nothing is something to see before the run, not after it
-                progress("warning: \(file):\(warning.line): \(warning.message)")
-                warnings.append(RunWarning(kind: "disableComment", message: "\(file):\(warning.line): \(warning.message)", file: file))
-            }
-            if lines == nil {
-                allKeys.formUnion(result.mutants.map(\.key))
-            } else {
-                allKeys.formUnion(processor.generator.generate(source: source, filePath: file).mutants.map(\.key))
-            }
-            nextID += result.mutants.count
-            allMutants += result.mutants
-            ignored += result.ignored
-        }
         var selected = allMutants
         // --retry-unresolved with no gaps selects nothing (an empty --only selects everything)
         if !config.onlyKeys.isEmpty || config.retryingGaps {
@@ -386,15 +363,13 @@ public final class RunSession {
         var sampling: RunReport.Sampling?
         /// The place of each sampled key in the order in which a sampled run runs its mutants (`MutantSample.ordered`)
         var sampleRanks: [String: Int]?
-        if let limit = config.maxMutants, selected.count > limit {
+        if let limit = config.maxMutants, let sample = MutantSelection.sample(selected, limit: limit) {
             // Which mutants: decided by their stable keys alone, so that the same sources give the same sample on every
             // machine and a change elsewhere in the code moves few mutants in or out of it
-            let order = MutantSample.ordered(selected.map(\.key), limit: limit)
-            let chosen = Set(order)
-            sampleRanks = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-            sampling = RunReport.Sampling(limit: limit, candidates: selected.count, omittedKeys: selected.map(\.key).filter { !chosen.contains($0) })
-            let message = "--max-mutants \(limit): \(limit) of \(selected.count) mutants are examined, chosen by their stable keys; the other \(selected.count - limit) are not in this report. The score is that of the sample, and a gate that passes says nothing about the mutants that were left out."
-            selected = selected.filter { chosen.contains($0.key) }
+            sampleRanks = sample.ranks
+            sampling = sample.sampling
+            let message = MutantSelection.samplingMessage(sample.sampling)
+            selected = sample.mutants
             progress(message)
             warnings.append(RunWarning(kind: "sampled", message: message))
         }
@@ -402,10 +377,10 @@ public final class RunSession {
         if let shard = config.shard {
             // After --only and --max-mutants, so that the shards together hold what one run would (--max-mutants 100
             // gives 100 mutants over all shards)
-            let keys = selected.map(\.key)
-            shardInfo = RunReport.Shard(index: shard.index, count: shard.count, candidates: keys.count, candidatesDigest: ShardAssignment.digest(keys))
-            selected = selected.filter { ShardAssignment.share(of: $0.key, count: shard.count) == shard.index - 1 }
-            progress("--shard \(shard.index)/\(shard.count): \(selected.count) of \(keys.count) mutants")
+            let share = MutantSelection.shard(selected, index: shard.index, count: shard.count)
+            shardInfo = share.shard
+            selected = share.mutants
+            progress("--shard \(shard.index)/\(shard.count): \(selected.count) of \(share.shard.candidates) mutants")
         }
         // Files of macro targets: their mutants take effect only in macro-expansion tests, which every report says
         let macroTargetFiles = MacroTargets.locate(files: Array(Set(selected.map(\.file))).sorted(), root: config.root)

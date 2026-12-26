@@ -58,7 +58,7 @@ public enum GitOwnership {
     }
 
     /// The path as one word of a shell command: in single quotes when it holds anything but plain characters.
-    static func shellQuoted(_ path: String) -> String {
+    public static func shellQuoted(_ path: String) -> String {
         let plain = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/._-+@%:,="))
         if !path.isEmpty, path.unicodeScalars.allSatisfy({ plain.contains($0) }) { return path }
         return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"

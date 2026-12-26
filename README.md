@@ -179,7 +179,7 @@ Muter is the better choice if you want a tool with a longer history, need UI tes
 | [Getting started](docs/getting-started.md) | A first run, reading the report, closing a gap |
 | [Results](docs/results.md) | What each result means and what to do about it |
 | [Recipes](docs/recipes.md) | Which options to use for which task |
-| [Usage reference](docs/usage.md) | Every subcommand (`run`, `merge`, `init`, `accept`, `clean`, `list`, `show`, `apply`, `agent-guide`, `instrument`, and the experimental `test-scope` and `compare`) and all options, with a glossary; the keys of the config file |
+| [Usage reference](docs/usage.md) | Every subcommand (`run`, `plan`, `merge`, `init`, `accept`, `clean`, `list`, `show`, `apply`, `agent-guide`, `instrument`, and the experimental `test-scope` and `compare`) and all options, with a glossary; the keys of the config file |
 | [Limitations](docs/limitations.md) | What is not supported, what has not been verified yet, and known issues |
 | [Reports](docs/reports.md) | Result kinds, scores, report formats, warnings, gates and exit codes |
 | [Configuration](docs/configuration.md) | The config file (`xcmutate.yml`), which files are mutated, disable comments |
