@@ -448,6 +448,42 @@ extension CommandLineTests {
         }
     }
 
+    /// A profile with `since: null` (what init writes without a default branch) asks for the base: `run` stops with
+    /// usage error 64 before it writes a progress file or a work directory, and `plan` asks one question and offers no
+    /// command, from a process that knows nothing of the setup. A base, files or `--only` answer it.
+    @Test(.enabled(if: available)) func aProfileThatAsksForABaseStopsWithoutOne() throws {
+        try withRepository { directory in
+            try "run:\n  package: .\n  runner: swiftpm\nprofiles:\n  pr:\n    since: null\n".write(to: directory.appendingPathComponent("xcmutate.yml"), atomically: true, encoding: .utf8)
+            let refused = try run(["run", "--profile", "pr", "--progress-file", "progress.json", "--work-dir", "work"], in: directory)
+            #expect(refused.status == 64, "\(refused.output)")
+            #expect(refused.output.contains("`since` of `profiles.pr` in xcmutate.yml is null"))
+            #expect(refused.output.contains("run --profile pr --since origin/<branch>"))
+            for left in ["progress.json", "work", ".build"] {
+                #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(left).path), "\(left)")
+            }
+            let plan = try run(["plan", "--profile", "pr", "--format", "json"], in: directory)
+            #expect(plan.status == 3, "\(plan.output)")
+            let document = try #require(try JSONSerialization.jsonObject(with: Data(plan.output.utf8)) as? [String: Any])
+            #expect(document["status"] as? String == "needsInput")
+            let questions = try #require(document["questions"] as? [[String: Any]])
+            #expect(questions.map { $0["kind"] as? String } == ["base"])
+            #expect((questions.first?["question"] as? String)?.contains("plan --profile pr --since origin/<branch>") == true)
+            #expect(document["run"] == nil || document["run"] is NSNull)
+            // With a base, the plan goes on to the files (none changed since HEAD: nothing to run, not every file)
+            let based = try run(["plan", "--profile", "pr", "--since", "HEAD", "--format", "json"], in: directory)
+            let basedDocument = try #require(try JSONSerialization.jsonObject(with: Data(based.output.utf8)) as? [String: Any])
+            #expect(basedDocument["status"] as? String == "noCandidates", "\(based.output)")
+            #expect((basedDocument["mutants"] as? [String: Any])?["selected"] as? Int == 0)
+            // Files or --only choose the mutants themselves: the run goes on to its other checks (here the
+            // destination that a package with the xcodebuild runner needs)
+            try "run:\n  package: .\nprofiles:\n  pr:\n    since: null\n".write(to: directory.appendingPathComponent("xcmutate.yml"), atomically: true, encoding: .utf8)
+            for extra in [["Sources/A.swift"], ["--only", "Sources/A.swift::keep(_:)::boundary::0"]] {
+                let other = try run(["run", "--profile", "pr"] + extra, in: directory)
+                #expect(other.status == 64 && !other.output.contains("is null"), "\(extra): \(other.output)")
+            }
+        }
+    }
+
     /// Every key of the config file's run options stands for an option that `run` has (`RunProfile.keys` is the one
     /// table that ties them together), and a file's value reaches the run unless the command line sets it.
     @Test(.enabled(if: available)) func everyRunOptionOfTheConfigFileIsAnOptionOfRun() throws {

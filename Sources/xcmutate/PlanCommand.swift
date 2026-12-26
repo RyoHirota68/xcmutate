@@ -472,7 +472,10 @@ struct Planner {
             // Never the whole repository in place of a base that was not given
             let suggestion = (try? GitDiff.git(["-C", rootURL.path, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]))?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            questions.append(.init(kind: "base", question: "Which branch will the change be merged into? Give --since <ref> (for example origin/main), or name the files to mutate. Without either, a run mutates the whole repository, which plan does not propose.",
+            // With `since: null` in the file, the run stops without a base too: the question says how to keep the answer
+            let question = target.only.isEmpty && target.retryUnresolved == nil
+                ? RunProfile.requiredBaseMessage(profileExpansion, command: "plan") : nil
+            questions.append(.init(kind: "base", question: question ?? "Which branch will the change be merged into? Give --since <ref> (for example origin/main), or name the files to mutate. Without either, a run mutates the whole repository, which plan does not propose.",
                                    choices: suggestion.flatMap { $0.isEmpty ? nil : [$0] }))
         } else if target.only.isEmpty, target.retryUnresolved == nil {
             do {
@@ -594,6 +597,8 @@ struct Planner {
         if open.contains("container") { standIns += ["--package", "."] }
         if runner == .xcodebuild, open.contains("container") || open.contains("scheme") { standIns += ["--scheme", "Scheme"] }
         if runner == .xcodebuild, open.contains("destination") || open.contains("container") && projectOptions.destination.isEmpty { standIns += ["--destination", "platform=macOS"] }
+        // The base is asked for once: the run's own refusal of `since: null` without a base is that question again
+        if open.contains("base"), target.since == nil, target.retryUnresolved == nil, profileExpansion.requiredBase != nil { standIns += ["--since", "HEAD"] }
         do {
             let parsed = try XCMutate.parse(["run"] + standIns + Array(arguments.dropFirst(2)))
             if !(parsed is Run) { questions.append(.init(kind: "options", question: "the command is not a run", choices: nil)) }

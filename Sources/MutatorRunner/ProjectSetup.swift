@@ -342,8 +342,9 @@ public enum ProjectSetup {
             pr["since"] = branch
             prWhy["since"] = "the lines changed since the default branch; for a pull request with another base, give --since <base> to run"
         } else {
-            // Without a base a run of the profile mutates every file: it is not a run of a pull request's changes
-            prWhy["since"] = "not written: git knows no default branch (origin/HEAD, origin/main, origin/master, main or master); give --since <base of the pull request> to each run, or add since to this profile"
+            // Not left out: without `since` the profile would mutate every file. null asks for the base instead
+            pr["since"] = NSNull()
+            prWhy["since"] = "no default branch was found (no origin/HEAD, origin/main, origin/master, main or master), so `run --profile pr` and `plan --profile pr` stop and ask for --since <branch the change merges into> instead of mutating every file. Write that branch here in place of null (origin/develop, say); preview the first run with `\(ToolInfo.name) plan --profile pr --since <branch>`"
         }
         if shared {
             pr["sharedProcess"] = "auto"
@@ -1471,7 +1472,7 @@ public enum ProjectSetup {
         let held = (existing["run"] != nil ? ["run"] : []) + (profiles.isEmpty ? [] : ["profiles \(profiles.joined(separator: ", "))"])
         let pr = (existing["profiles"] as? [String: Any])?["pr"] as? [String: Any]
         let check = profiles.contains("pr")
-            ? (pr?["since"] == nil
+            ? (!(pr?["since"] is String)
                 ? "To check what the profile pr selects, without building: \(ToolInfo.name) plan --profile pr --since <base of the pull request>\(suggestedArguments(options)) (the profile has no base). "
                 : "To check what the profile pr selects, without building: \(ToolInfo.name) plan --profile pr\(suggestedArguments(options)) (add --since <base> when the pull request's base is not the profile's). ")
             : ""
@@ -1777,10 +1778,13 @@ public enum ProjectSetup {
             }
             if output.commentsLost { say("the comments of \(output.file.lastPathComponent) could not be kept: it was written anew from its values") }
             let arguments = Self.suggestedArguments(options)
-            let since = recommendation.profiles["pr"]?["since"] as? String
-            let base = since.map { "the profile pr compares with \($0); for a pull request with another base, add --since <base>" }
-                ?? "the profile pr has no base (git knows no default branch): add --since <base of the pull request>, or the run mutates every file"
-            say("written: \(output.file.path). Run: \(ToolInfo.name) run --profile pr\(arguments) (or --profile nightly\(arguments)); \(base). To check what it selects first, without building: \(ToolInfo.name) plan --profile pr\(since == nil ? " --since <base of the pull request>" : "")\(arguments). \(documentation)")
+            if facts.defaultBranch == nil {
+                // The profile asks for the base (`since: null`): the first command names it, and the file can keep it
+                say("written: \(output.file.path). No default branch was found, so the pr profile has since: null and asks for the branch that a change merges into. Preview the first run with: \(ToolInfo.name) plan --profile pr --since <branch>\(arguments); then run it with the same --since, or write the branch into profiles.pr.since. For a nightly run: \(ToolInfo.name) run --profile nightly\(arguments). \(documentation)")
+            } else {
+                let since = recommendation.profiles["pr"]?["since"] as? String ?? ""
+                say("written: \(output.file.path). Run: \(ToolInfo.name) run --profile pr\(arguments) (or --profile nightly\(arguments)); the profile pr compares with \(since); for a pull request with another base, add --since <base>. To check what it selects first, without building: \(ToolInfo.name) plan --profile pr\(arguments). \(documentation)")
+            }
             return 0
         } catch {
             sayTimings()

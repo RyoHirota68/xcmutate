@@ -1103,6 +1103,12 @@ struct Run: ParsableCommand {
     var noCaffeinate: Bool { other.noCaffeinate }
 
     func validate() throws {
+        // `since: null` in the config file asks for a base: never every file in place of a base that was not given.
+        // Checked first, before anything is opened, locked or built
+        if since == nil, files.isEmpty, only.isEmpty, retryUnresolved == nil,
+           let message = RunProfile.requiredBaseMessage(profileExpansion, command: "run") {
+            throw ValidationError(message)
+        }
         if [project, workspace, package].compactMap({ $0 }).count != 1 {
             throw ValidationError("Say what to build with exactly one of --package, --project or --workspace. For a Swift package in the current directory: \(ToolInfo.name) run --package . --scheme <scheme> --destination 'platform=macOS'")
         }
