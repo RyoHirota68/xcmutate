@@ -32,6 +32,24 @@ import Testing
         #expect(XCMutate.rewrittenArguments(["run", "--", "--shared-process", "off"]) == ["run", "--", "--shared-process", "off"])
     }
 
+    /// `since: null` in the config file asks for a base; `--since`, files, `--only` and `--retry-unresolved` each answer it.
+    @Test func aRunWhoseFileAsksForABaseNeedsOneOrItsOwnSelection() {
+        var asking = RunProfile.Expansion()
+        asking.requiredBase = "profile pr"
+        asking.profile = "pr"
+        func missing(since: String? = nil, files: [String] = [], only: [String] = [], retry: String? = nil, _ expansion: RunProfile.Expansion) -> String? {
+            Run.missingBase(since: since, files: files, only: only, retryUnresolved: retry, expansion: expansion)
+        }
+        #expect(missing(asking) == RunProfile.requiredBaseMessage(asking, command: "run"))
+        #expect(missing(asking)?.contains("nothing was run") == true)
+        #expect(missing(since: "origin/main", asking) == nil)
+        #expect(missing(files: ["A.swift"], asking) == nil)
+        #expect(missing(only: ["A.swift::f()::boundary::0"], asking) == nil)
+        #expect(missing(retry: "report.json", asking) == nil)
+        // A file that does not ask for a base: nothing to say
+        #expect(missing(RunProfile.Expansion()) == nil)
+    }
+
     @Test func agentGuideTakesUserAndForceOnlyWithATarget() {
         #expect(refusal(["agent-guide"]) == nil)
         #expect(refusal(["agent-guide", "--user"])?.contains("--user needs a target") == true)

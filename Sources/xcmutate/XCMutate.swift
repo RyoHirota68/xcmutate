@@ -1102,11 +1102,17 @@ struct Run: ParsableCommand {
     var keepResults: Bool { other.keepResults }
     var noCaffeinate: Bool { other.noCaffeinate }
 
+    /// Why a run stops when its config file asks for a base (`since: null`) and the command line names neither
+    /// `--since` nor what else chooses the mutants (files, `--only`, `--retry-unresolved`); nil when it may go on.
+    static func missingBase(since: String?, files: [String], only: [String], retryUnresolved: String?, expansion: RunProfile.Expansion) -> String? {
+        guard since == nil, files.isEmpty, only.isEmpty, retryUnresolved == nil else { return nil }
+        return RunProfile.requiredBaseMessage(expansion, command: "run")
+    }
+
     func validate() throws {
         // `since: null` in the config file asks for a base: never every file in place of a base that was not given.
         // Checked first, before anything is opened, locked or built
-        if since == nil, files.isEmpty, only.isEmpty, retryUnresolved == nil,
-           let message = RunProfile.requiredBaseMessage(profileExpansion, command: "run") {
+        if let message = Self.missingBase(since: since, files: files, only: only, retryUnresolved: retryUnresolved, expansion: profileExpansion) {
             throw ValidationError(message)
         }
         if [project, workspace, package].compactMap({ $0 }).count != 1 {

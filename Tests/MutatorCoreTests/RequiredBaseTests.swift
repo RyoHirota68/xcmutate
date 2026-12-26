@@ -81,10 +81,17 @@ import Testing
     @Test func aNullBaseInTheCommonOptionsIsLeftOutByARetry() throws {
         try withTemporaryDirectory { directory in
             let file = directory.appendingPathComponent("xcmutate.yml")
-            try "run:\n  since: null\n".write(to: file, atomically: true, encoding: .utf8)
+            try "run:\n  since: null\n  skipTesting: AppUITests\n".write(to: file, atomically: true, encoding: .utf8)
             let common = try RunProfile.expand(configAt: file, profile: nil, given: ["run"])
             #expect(common.requiredBase == "config")
-            #expect(RunProfile.requiredBaseMessage(common, command: "run")?.contains("`since` of `run` in xcmutate.yml is null") == true)
+            // The keys after `since` are still read
+            #expect(common.arguments == ["--skip-testing", "AppUITests"])
+            let run = try #require(RunProfile.requiredBaseMessage(common, command: "run"))
+            #expect(run.contains("`since` of `run` in xcmutate.yml is null") && run.contains("so nothing was run.") && !run.contains("proposes"))
+            #expect(run.contains("xcmutate run --since origin/<branch>") && run.contains("run without these options"))
+            let plan = try #require(RunProfile.requiredBaseMessage(common, command: "plan"))
+            #expect(plan.contains("so plan proposes no run.") && !plan.contains("nothing was run"))
+            #expect(plan.contains("xcmutate plan --since origin/<branch>"))
             let retry = try RunProfile.expand(configAt: file, profile: nil, given: ["run", "--retry-unresolved", "report.json"])
             #expect(retry.requiredBase == nil && retry.overridden == ["since"])
         }
