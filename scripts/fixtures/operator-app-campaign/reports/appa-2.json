@@ -1069,5 +1069,12 @@
  "resumedCount": 5,
  "skippedFiles": {
   "Sources/App/Generated.swift": "parseError"
- }
+ },
+ "tool": {
+  "name": "xcmutate",
+  "version": "0.22.0"
+ },
+ "scope": "diff",
+ "startedAt": "2026-12-27T00:00:00Z",
+ "finishedAt": "2026-12-27T00:10:00Z"
 }

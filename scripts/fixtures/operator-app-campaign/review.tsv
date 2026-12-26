@@ -1,7 +1,7 @@
 project	diff	key	label	gap	reason	input
 AppA	cart-discounts	Sources/App/Cart.swift::discount()::boundary::0000	actionable	G1	no test at the discount limit	discount(100)
 AppA	cart-discounts	Sources/App/Cart.swift::discountLimit()::boundary::0000	actionable	G1	the same missing check	
-AppA	cart-discounts	Sources/App/Cart.swift::load()::guard-removal::0000	equivalent		the guard only skips work already done	
+AppA	cart-discounts	Sources/App/Cart.swift::load()::guard-removal::0000	equivalent		the guard only skips work already done	
 AppA	checkout-rules	Sources/App/Cart.swift::tax()::boundary::0000	actionable		no test of a zero tax	tax(0)
 AppA	checkout-rules	Sources/App/Cart.swift::flagSame()::negation-removal::0000	equivalent		both branches return the same value	
 AppA	checkout-rules	Sources/App/Cart.swift::flagOpen1()::negation-removal::0000	uncertain		depends on the order of the notifications	

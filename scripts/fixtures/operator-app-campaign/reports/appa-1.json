@@ -133,5 +133,12 @@
    "attempts": 1,
    "durationSeconds": 4
   }
- ]
+ ],
+ "tool": {
+  "name": "xcmutate",
+  "version": "0.22.0"
+ },
+ "scope": "diff",
+ "startedAt": "2026-12-27T00:00:00Z",
+ "finishedAt": "2026-12-27T00:10:00Z"
 }

@@ -24,9 +24,11 @@ mutants that ran in it; reused verdicts take no time and are left out of the tim
 part of its selection (the reasons of `incompleteReasons` in agent.json) is marked, and so is every verdict of the
 rule that rests on it. A run continued with --resume holds the results of its earlier part without that part's setup:
 it is marked. What the selection runs cost per gap comes from their wall-clock time (`totalSeconds`), a lower bound
-when a run lacks it or was resumed. Each diff of a project has one run: a diff listed twice is refused. The review of the survivors of
+when a run lacks it, was resumed or reused verdicts, and summed over shards for a merge of shards. A report of
+`--only` or `--retry-unresolved` is refused. A journal whose header names another tool version, or a start after the
+report's end, belongs to another run and gives no order. Each diff of a project has one run: a diff listed twice is refused. The review of the survivors of
 the selection runs is counted per operator, with the distinct actionable gaps and the own time of the operator's
-mutants per gap (a lower bound when some that ran have no time), and compared
+mutants per gap (a lower bound when some that ran have no time), and compared, over all projects and per project,
 with the rule of docs/operators.md: at most 5% of the mutants fail to compile (a mutant removed with another one was
 not built alone, so it may not compile either), at most 10% of the reached ones are equivalent (unreviewed survivors
 may be), and a default changes only on at least 20 reached mutants. Validation runs are counted, but their review
@@ -38,7 +40,9 @@ A value that the inputs do not hold is null, and each row lists such fields in `
 """
 import argparse
 import json
+import re
 import sys
+from datetime import datetime
 from collections import defaultdict
 from pathlib import Path
 
@@ -60,7 +64,8 @@ class InputError(Exception):
 def read_tsv(path, fields):
     """The lines of a tab-separated file with a header line, as dictionaries; empty fields are None."""
     # With the number of each line in the file, comments and empty lines counted
-    lines = [(number, line) for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1) if line.strip() and not line.startswith("#")]
+    # Split on line feeds only, as the tool writes them: other line separators may stand inside a field
+    lines = [(number, line.rstrip("\r")) for number, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1) if line.strip() and not line.startswith("#")]
     if not lines:
         return []
     header = lines[0][1].split("\t")
@@ -93,21 +98,43 @@ def category(result):
     return "unresolved"
 
 
-def journal_order(path):
-    """The place of each key in the order in which the journal settled the mutants (from 0), or None without one."""
+def instant(text):
+    """A time of the reports and journals (ISO 8601, `Z` or an offset, with or without fractions), or None."""
+    if not isinstance(text, str):
+        return None
+    try:
+        return datetime.fromisoformat(re.sub(r"\.\d+", "", text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def journal_order(path, report):
+    """The place of each key in the order in which the journal settled the mutants (from 0), or None without a
+    journal of this run. Read as the tool reads it (`Journal.load`): line by line up to the first line that does not
+    decode, a later record of a key taking the place of an earlier one (a resumed run that ran a mutant again)."""
     if not path.exists():
         return None
-    order = {}
-    # A journal of a run that was stopped may end in the middle of a line, and of a character
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    # A journal cut in the middle of a character is read up to there
+    lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
+    records = []
+    for line in lines:
+        if not line.strip():
+            continue
         try:
-            record = json.loads(line)
+            records.append(json.loads(line))
         except json.JSONDecodeError:
-            continue  # a truncated last line
-        settled = record.get("settled") if isinstance(record, dict) else None
-        if isinstance(settled, dict) and settled.get("key") and settled["key"] not in order:
-            order[settled["key"]] = len(order)
-    return order
+            break
+    header = next((record.get("header") for record in records if isinstance(record, dict) and record.get("header")), None)
+    # A journal of another run in the same work directory (a later run starts a new one) says nothing about this one
+    if not isinstance(header, dict) or header.get("toolVersion") != (report.get("tool") or {}).get("version"):
+        return None
+    started, finished = instant(header.get("startedAt")), instant(report.get("finishedAt"))
+    if started is None or finished is None or started > finished:
+        return None
+    settled = [record["settled"]["key"] for record in records
+               if isinstance(record, dict) and isinstance(record.get("settled"), dict) and record["settled"].get("key")]
+    last = {key: index for index, key in enumerate(settled)}
+    return {key: place for place, key in enumerate(sorted(last, key=last.get))}
 
 
 def incomplete_reasons(report):
@@ -239,7 +266,7 @@ def summarize(campaign):
         reviews[entry] = row
 
     by_cell = defaultdict(new_counts)  # (project, diff, operator)
-    by_operator = defaultdict(new_counts)  # selection runs only
+    by_operator = defaultdict(new_counts)  # selection runs only; also by (project, operator)
     review_counts = defaultdict(lambda: {label: 0 for label in LABELS} | {"unreviewed": 0})
     gaps_by_operator = defaultdict(set)
     all_gaps = set()
@@ -252,7 +279,10 @@ def summarize(campaign):
         if not report_path.exists():
             raise InputError(f"runs.tsv line {run['_line']}: no report {report_path.relative_to(campaign)}")
         report = json.loads(report_path.read_text(encoding="utf-8"))
-        order = journal_order(campaign / "journals" / f"{run['run']}.jsonl")
+        # A run of some keys only (`--only`, `--retry-unresolved`) is not a run of the diff
+        if report.get("scope") in ("only", "retry"):
+            raise InputError(f"{report_path.relative_to(campaign)}: a report of scope {report['scope']} holds only the mutants it was given; give the run of the whole diff")
+        order = journal_order(campaign / "journals" / f"{run['run']}.jsonl", report)
         durations = report.get("durations") or {}
         # What the run spent outside the time of each mutant: the parts every report has (missing when absent), and
         # those that only some runs have (the final baseline, the runs without mutants that start shared processes)
@@ -281,16 +311,18 @@ def summarize(campaign):
                 if review and review["label"] == "actionable":
                     gap = (run["project"], review["gap"] or f"key:{key}")
             if selection:
-                add(by_operator[operator], kind, result)
-                if kind == "survived":
-                    review_counts[operator][label] += 1
-                    if gap:
-                        gaps_by_operator[operator].add(gap)
-                        all_gaps.add(gap)
+                for group in (operator, (run["project"], operator)):
+                    add(by_operator[group], kind, result)
+                    if kind == "survived":
+                        review_counts[group][label] += 1
+                        if gap:
+                            gaps_by_operator[group].add(gap)
+                if gap:
+                    all_gaps.add(gap)
             duration = result.get("durationSeconds")
             row = {
                 "run": run["run"], "project": run["project"], "diff": run["diff"], "purpose": run["purpose"],
-                "test_settings": run["test_settings"],
+                "test_settings": run["test_settings"], "exclusions": run["exclusions"],
                 "repository": run["repository"], "base": run["base"], "head": run["head"], "tool_version": run["tool_version"],
                 "key": key, "operator": operator, "file": mutant.get("file"), "status": result.get("status"),
                 "duration_seconds": None if result.get("reused") or not isinstance(duration, (int, float)) else duration,
@@ -302,7 +334,7 @@ def summarize(campaign):
             # A mutant that did not run in this run (it did not compile, was not reached, or took over an earlier verdict)
             # has no time and no place in the order: those are not missing
             ran = kind in ("detected", "survived", "unresolved") and not row["reused"]
-            row["missing"] = [name for name in ("repository", "base", "head", "tool_version", "key", "file", "duration_seconds", "execution_order")
+            row["missing"] = [name for name in ("repository", "base", "head", "tool_version", "test_settings", "exclusions", "key", "file", "duration_seconds", "execution_order")
                               if row[name] is None and (ran or name not in ("duration_seconds", "execution_order"))]
             if selection:
                 rows.append(row)
@@ -312,6 +344,8 @@ def summarize(campaign):
         setup = sum(known_parts) if known_parts else None
         run_costs.append({
             "run": run["run"], "project": run["project"], "diff": run["diff"], "purpose": run["purpose"],
+            "test_settings": run["test_settings"], "exclusions": run["exclusions"],
+            "merged_shards": report.get("mergedShards"),
             "total_seconds": durations.get("totalSeconds") if isinstance(durations.get("totalSeconds"), (int, float)) else None,
             "setup_seconds": setup, "setup_missing": [name for name, value in setup_parts.items() if not isinstance(value, (int, float))],
             "builds": durations.get("buildCount"), "mutant_seconds": run_counts["seconds"], "timed": run_counts["timed"],
@@ -319,15 +353,21 @@ def summarize(campaign):
             "order_observed": order is not None, "incomplete": incomplete, "resumed": resumed,
         })
 
-    incomplete_runs = [f"{cost['run']} ({', '.join(cost['incomplete'])})" for cost in run_costs if cost["purpose"] == "selection" and cost["incomplete"]]
-    operators = {}
-    for operator, counts in sorted(by_operator.items()):
-        review = review_counts[operator]
-        gaps = len(gaps_by_operator[operator])
+    def incomplete_runs(project=None):
+        return [f"{cost['run']} ({', '.join(cost['incomplete'])})" for cost in run_costs
+                if cost["purpose"] == "selection" and cost["incomplete"] and project in (None, cost["project"])]
+    operators, by_project = {}, []
+    for group, counts in sorted(by_operator.items(), key=lambda item: (isinstance(item[0], tuple), item[0])):
+        review = review_counts[group]
+        gaps = len(gaps_by_operator[group])
         # From the mutants' own times: a lower bound when some that ran have none
-        operators[operator] = counts | {"review": dict(review), "distinct_gaps": gaps,
-                                        "seconds_per_gap": counts["seconds"] / gaps if gaps else None,
-                                        "seconds_per_gap_is_lower_bound": counts["untimed"] > 0} | judge(counts, review, incomplete_runs)
+        data = counts | {"review": dict(review), "distinct_gaps": gaps,
+                         "seconds_per_gap": counts["seconds"] / gaps if gaps else None,
+                         "seconds_per_gap_is_lower_bound": counts["untimed"] > 0}
+        if isinstance(group, tuple):
+            by_project.append({"project": group[0], "operator": group[1]} | data | judge(counts, review, incomplete_runs(group[0])))
+        else:
+            operators[group] = data | judge(counts, review, incomplete_runs())
     selection_runs = [cost for cost in run_costs if cost["purpose"] == "selection"]
     setup_total = sum(cost["setup_seconds"] or 0 for cost in selection_runs)
     mutant_total = sum(cost["mutant_seconds"] for cost in selection_runs)
@@ -335,14 +375,18 @@ def summarize(campaign):
     # them, the start of shared processes and the earlier runs of a rechecked mutant, and with several workers they
     # add up worker time
     wall_total = sum(cost["total_seconds"] or 0 for cost in selection_runs)
-    wall_partial = any(cost["total_seconds"] is None or cost["resumed"] for cost in selection_runs)
+    # Lower: a run without its time, a resumed one, one that reused verdicts instead of running them. Higher: a merge of
+    # shards, whose times are added up over shards that ran side by side
+    wall_partial = any(cost["total_seconds"] is None or cost["resumed"] or cost["reused"] for cost in selection_runs)
+    wall_summed = any(cost["merged_shards"] for cost in selection_runs)
     return {
         "cells": [{"project": project, "diff": diff, "operator": operator} | counts
                   for (project, diff, operator), counts in sorted(by_cell.items())],
         "operators": operators,
+        "operators_by_project": by_project,
         "runs": run_costs,
         "gaps": {"distinct": len(all_gaps), "setup_seconds": setup_total, "mutant_seconds": mutant_total,
-                 "total_seconds": wall_total, "total_partial": wall_partial,
+                 "total_seconds": wall_total, "total_partial": wall_partial, "total_summed_over_shards": wall_summed,
                  "seconds_per_gap": wall_total / len(all_gaps) if all_gaps else None},
         "reviews_not_found": sorted("\t".join(entry) for entry in set(reviews) - used_reviews),
     }, rows, validation_rows
@@ -354,7 +398,8 @@ def markdown(summary):
             "|---|---|---|---|---:|---:|---:|---:|---|---|---|"]
     for cost in summary["runs"]:
         notes = ([f"no {', '.join(cost['setup_missing'])}"] if cost["setup_missing"] else []) \
-            + ([f"without the earlier part of {cost['resumed']} resumed mutants"] if cost["resumed"] else [])
+            + ([f"without the earlier part of {cost['resumed']} resumed mutants"] if cost["resumed"] else []) \
+            + ([f"summed over {cost['merged_shards']} shards"] if cost["merged_shards"] else [])
         setup = seconds(cost["setup_seconds"]) + (f" ({'; '.join(notes)})" if notes else "")
         out.append(f"| {cost['run']} | {cost['project']} | {cost['diff']} | {cost['purpose']} | {seconds(cost['total_seconds'])} | {setup} | {cost['builds'] if cost['builds'] is not None else '–'} "
                    f"| {cost['generated']} | {seconds(cost['mutant_seconds'])} ({cost['timed']} / {cost['untimed']} / {cost['reused']}) | {'observed' if cost['order_observed'] else 'missing'} | {', '.join(cost['incomplete']) or 'no'} |")
@@ -374,11 +419,21 @@ def markdown(summary):
         out.append(f"| {operator} | {data['generated']} | {data['compile_direct']} ({compiled}) | {data['reached']} "
                    f"| {review['actionable']} / {review['equivalent']} / {review['uncertain']} / {review['unreviewed']} | {data['distinct_gaps']} "
                    f"| {('≥ ' if data['seconds_per_gap_is_lower_bound'] and data['seconds_per_gap'] is not None else '') + seconds(data['seconds_per_gap'])} | {equivalent} | {data['verdict']} |")
+    out += ["", "## Per project and operator, selection runs", "",
+            "| Project | Operator | Reached | Survived: actionable / equivalent / uncertain / unreviewed | Distinct gaps | Equivalent of reached | Rule |",
+            "|---|---|---:|---|---:|---|---|"]
+    for data in summary["operators_by_project"]:
+        review = data["review"]
+        equivalent = percent(data["equivalent_low"]) if data["equivalent_low"] == data["equivalent_high"] else f"{percent(data['equivalent_low'])} to {percent(data['equivalent_high'])}"
+        out.append(f"| {data['project']} | {data['operator']} | {data['reached']} | {review['actionable']} / {review['equivalent']} / {review['uncertain']} / {review['unreviewed']} "
+                   f"| {data['distinct_gaps']} | {equivalent} | {data['verdict']} |")
     gaps = summary["gaps"]
-    partial = [cost["run"] for cost in summary["runs"] if cost["purpose"] == "selection" and (cost["total_seconds"] is None or cost["resumed"])]
+    partial = [cost["run"] for cost in summary["runs"] if cost["purpose"] == "selection" and (cost["total_seconds"] is None or cost["resumed"] or cost["reused"])]
+    summed = [cost["run"] for cost in summary["runs"] if cost["purpose"] == "selection" and cost["merged_shards"]]
     out += ["", f"Distinct actionable gaps in the selection runs: {gaps['distinct']}; the runs took {seconds(gaps['total_seconds'])} "
             f"(setup {seconds(gaps['setup_seconds'])}, mutants' own time {seconds(gaps['mutant_seconds'])}), {seconds(gaps['seconds_per_gap'])} per gap"
-            + (f" (a lower bound: the time of {', '.join(partial)} is not all in its report)." if partial else ".")]
+            + (f" (a lower bound: {', '.join(partial)} did not time all of its mutants here: missing time, resumed or reused)" if partial else "")
+            + (f" (with the times of the shards of {', '.join(summed)} added up, though they ran side by side)" if summed else "") + "."]
     if summary["reviews_not_found"]:
         out += ["", f"Review lines that name no survivor of the runs: {len(summary['reviews_not_found'])}."]
     return "\n".join(out) + "\n"
