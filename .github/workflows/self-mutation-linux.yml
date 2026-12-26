@@ -165,6 +165,9 @@ jobs:
           chmod +x "$QUEUE/xcmutate"
           scripts/self-mutation-queue.py part "$QUEUE" "${{ matrix.part }}"
 
+      # An artifact holds its files below the deepest directory that all of them share. plan.json (the same file in
+      # every part, downloaded above) keeps that directory the queue's, so that the artifact holds part-<k>/ and the
+      # merge finds the part in part-<k> however many parts there are (#461)
       - name: Keep the part's result
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -172,6 +175,7 @@ jobs:
           overwrite: true
           name: ${{ inputs.name }}-plan${{ needs.plan.outputs.attempt }}-part-${{ matrix.part }}
           path: |
+            ${{ env.QUEUE }}/plan.json
             ${{ env.QUEUE }}/part-${{ matrix.part }}/selection.json
             ${{ env.QUEUE }}/part-${{ matrix.part }}/report.json
             ${{ env.QUEUE }}/part-${{ matrix.part }}/report.md
@@ -184,7 +188,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           overwrite: true
-          name: ${{ inputs.name }}-plan${{ needs.plan.outputs.attempt }}-part-${{ matrix.part }}-logs-attempt-${{ github.run_attempt }}
+          name: ${{ inputs.name }}-plan${{ needs.plan.outputs.attempt }}-logs-part-${{ matrix.part }}-attempt-${{ github.run_attempt }}
           path: ${{ env.QUEUE }}/part-${{ matrix.part }}/work/logs/
           if-no-files-found: ignore
           retention-days: 7
@@ -266,24 +270,23 @@ jobs:
           name: ${{ inputs.name }}-plan
           path: ${{ env.QUEUE }}
 
+      # The parts of this plan only: a rerun of all jobs makes a new plan, whose parts have names of their own. Each
+      # artifact holds plan.json and part-<k>/; unpacked into one directory, as a pattern that matches one artifact
+      # does anyway (without a directory of the artifact's name), and then moved beside the plan
       - uses: actions/download-artifact@v8
         with:
           pattern: ${{ inputs.name }}-plan${{ needs.plan.outputs.attempt }}-part-*
-          path: ${{ env.QUEUE }}
+          merge-multiple: true
+          path: ${{ env.QUEUE }}/parts
 
-      # Each part's artifact unpacks into a directory of the artifact's name; the queue reads part-<k>. The logs of a
-      # failed part are not a part
+      # The logs of a failed part have a name that the pattern of the parts does not match
       - name: Merge the parts
         id: merge
         shell: bash
-        env:
-          # The parts of this plan only: a rerun of all jobs makes a new plan, whose parts have names of their own
-          PARTS_OF: ${{ inputs.name }}-plan${{ needs.plan.outputs.attempt }}
         run: |
           chmod +x "$QUEUE/xcmutate"
-          rm -rf "$QUEUE/$PARTS_OF"-part-*-logs-attempt-*
-          for directory in "$QUEUE/$PARTS_OF"-part-*; do
-            [ -d "$directory" ] && mv "$directory" "$QUEUE/part-${directory##*-part-}"
+          for directory in "$QUEUE"/parts/part-*; do
+            [ -d "$directory" ] && mv "$directory" "$QUEUE/"
           done
           # Exit 2: a part is missing or not whole. Otherwise 1: a run with --runner swiftpm is not the check of
           # macOS (scripts/run-checks.py --judge-self-mutation); the next steps say what it decides
