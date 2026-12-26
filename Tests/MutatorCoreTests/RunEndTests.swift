@@ -70,6 +70,24 @@ import Testing
         }
     }
 
+    /// The calls of `RunProgress` that callers of the library used before `ProgressRecorder` act on
+    /// `ProgressRecorder.process`. Other tests' sessions may write lines into the same recorder meanwhile; only the end
+    /// is checked.
+    @Test func theCallsOfRunProgressActOnTheProcessRecorder() throws {
+        try withTemporaryDirectory { directory in
+            let url = directory.appendingPathComponent("progress.jsonl")
+            try RunProgress.open(url, append: false)
+            RunProgress.exitReason = "--fail-on-survived: 1 mutants were not detected"
+            #expect(ProgressRecorder.process.exitReason == "--fail-on-survived: 1 mutants were not detected")
+            RunProgress.finish(exitCode: ExitCodes.survived)
+            #expect(RunProgress.exitReason == nil)
+            let ends = try ProgressRecorderTests.events(url).filter { $0["event"] as? String == "runEnd" }
+            #expect(ends.count == 1)
+            #expect(ends.first?["exitCode"] as? Int == Int(ExitCodes.survived))
+            #expect(ends.first?["message"] as? String == "--fail-on-survived: 1 mutants were not detected")
+        }
+    }
+
     /// What the command line throws, as `runEnd` gives it: the code of a failed gate, an error of the options, any
     /// other error.
     struct GateFailed: Error { let code: Int32 }
