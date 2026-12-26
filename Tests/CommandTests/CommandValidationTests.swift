@@ -255,4 +255,23 @@ import Testing
             #expect(reproduction(plain, second) == ["--package", ".", "--runner", "swiftpm"])
         }
     }
+
+    /// The options that find the config file are read in both spellings (`--root dir` and `--root=dir`), and an
+    /// option left without its value at the end of the options is no value at all (the parser then reports it).
+    @Test func theConfigOptionsAreReadInBothSpellingsAndWithoutAValue() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-prepare-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "profiles:\n  pr: {package: ., runner: swiftpm, scheme: Lib, maxMutants: 5}\n"
+            .write(to: root.appendingPathComponent("xcmutate.yml"), atomically: true, encoding: .utf8)
+
+        let joined = try XCMutate.prepare(["run", "--root=\(root.path)", "--profile=pr"])
+        #expect(joined.expansion.profile == "pr" && joined.expansion.values["maxMutants"] == "5")
+        // `--profile` last: no profile is chosen, and nothing is read past the options
+        let bare = try XCMutate.prepare(["plan", "--root", root.path, "--profile"])
+        #expect(bare.expansion.profile == nil && bare.expansion.arguments.isEmpty)
+        let beforeFiles = try XCMutate.prepare(["plan", "--root", root.path, "--profile", "--", "pr"])
+        #expect(beforeFiles.expansion.profile == nil)
+        #expect(throws: (any Error).self) { try XCMutate.parse(["plan", "--root", root.path, "--profile"]) }
+    }
 }

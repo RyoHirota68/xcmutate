@@ -346,6 +346,9 @@ struct ConfigFileTests {
         fromFile.sources["destination"] = "profile pr"
         #expect(RunProfile.withActionDefaultDestination(fromFile, given: ["run"], environment: environment) == fromFile)
         #expect(RunProfile.withActionDefaultDestination(bare, given: ["run", "--destination=id=B"], environment: environment) == bare)
+        #expect(RunProfile.withActionDefaultDestination(bare, given: ["run", "--destination", "id=B"], environment: environment) == bare)
+        // A file named like the option after `--` is no destination
+        #expect(RunProfile.withActionDefaultDestination(bare, given: ["run", "--", "--destination=id=B"], environment: environment) == added)
         #expect(RunProfile.withActionDefaultDestination(bare, given: ["run"], environment: [:]) == bare)
         let settings = RunReport.Settings(file: "/r/xcmutate.yml", profile: "bare", fromFile: [:], overriddenByCommandLine: [],
                                           defaults: ["destination": .init(value: "platform=macOS", source: RunProfile.actionDefaultSource)])
