@@ -534,8 +534,10 @@ struct ShardTests {
                 #expect(merged.results.count == keys.count - merged.pendingKeys.count, "\(ends)")
                 let stopped = merged.warnings.filter { $0.kind == "shardStopped" }
                 #expect(stopped.map(\.message).map { $0.components(separatedBy: " ")[1] } == warned.map(String.init), "\(ends): \(stopped)")
+                // The cause is named by the first shard (by index) that ended as the merged run did
+                let cause = (ends.firstIndex(of: expected) ?? 0) + 1
                 for warning in stopped {
-                    #expect(warning.message.contains("reached its time limit (--time-limit) with 1 mutant not run; the merged run counts as interrupted because shard"), "\(warning.message)")
+                    #expect(warning.message.hasSuffix("reached its time limit (--time-limit) with 1 mutant not run; the merged run counts as interrupted because shard \(cause) was interrupted"), "\(warning.message)")
                 }
                 // The text, the agent report and the time limit's line of the gate say the same cause
                 let header = TextReport.render(merged).split(separator: "\n").first.map(String.init) ?? ""
@@ -567,11 +569,13 @@ struct ShardTests {
         gate.gateDecision = "fails: a mutant survived"
         var decisionOnly = Self.shard(2, of: 2)
         decisionOnly.gateDecision = "passes"
+        var decidedOnly = Self.shard(2, of: 2, pending: Set(pending))
+        decidedOnly.gateDecidedEarly = true
         var limitOnly = Self.shard(2, of: 2)
         limitOnly.timeLimitReached = true
         var pendingButComplete = Self.shard(2, of: 2, pending: Set(pending))
         pendingButComplete.interrupted = false
-        for (report, detail) in [(gate, "--stop-when-gate-decided"), (decisionOnly, "--stop-when-gate-decided"),
+        for (report, detail) in [(gate, "--stop-when-gate-decided"), (decisionOnly, "--stop-when-gate-decided"), (decidedOnly, "--stop-when-gate-decided"),
                                  (limitOnly, "the time limit was reached and that the run was not cut short"),
                                  (pendingButComplete, "lists 1 mutant as not run and says that the run was not cut short")] {
             for order in Self.permutations([Self.shard(1, of: 2), report]) {
@@ -583,6 +587,14 @@ struct ShardTests {
                     #expect(message.contains(detail), "\(message)")
                 }
             }
+        }
+        // Checked before the rest of the merge: the report is named even when a shard is also missing
+        do {
+            _ = try ShardMerge.merge(Self.named([limitOnly]))
+            Issue.record("merged without shard 1")
+        } catch let ShardMerge.MergeError.invalidShard(name, message) {
+            #expect(name == "shard-2.json")
+            #expect(message.contains("the time limit was reached"), "\(message)")
         }
         // An earlier version wrote no timeLimitReached: a stop with pending keys is an interrupt
         var older = Self.shard(2, of: 2, pending: Set(pending))

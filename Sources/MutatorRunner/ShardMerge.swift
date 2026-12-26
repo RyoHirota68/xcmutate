@@ -203,10 +203,9 @@ public enum ShardMerge {
     /// its shards' ends. A signal (an interrupt by the user, a job that was cancelled) comes first, because it asks the
     /// merged run to end as interrupted (exit code 130) whatever the other shards did; then the time limit, a budget
     /// that leaves mutants not run; then a run that finished.
-    enum End: Int, Comparable {
+    /// (`Comparable` is synthesized from the order of the cases.)
+    enum End: Comparable {
         case completed, timeLimit, signal
-
-        static func < (a: End, b: End) -> Bool { a.rawValue < b.rawValue }
 
         var described: String {
             switch self {
