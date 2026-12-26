@@ -33,6 +33,12 @@ extension XCMutate {
         let command = try parseAsRoot(invocation.parserArguments)
         if var run = command as? Run {
             run.invocation = invocation
+            // `since: null` in the config file asks for a base: never every file in place of a base that was not
+            // given. Checked here, where the config file's options are known (`validate` runs inside the parser,
+            // before they are), and before anything is opened, locked or built
+            if let message = Run.missingBase(since: run.since, files: run.files, only: run.only, retryUnresolved: run.retryUnresolved, expansion: invocation.expansion) {
+                throw ValidationError(message)
+            }
             return run
         }
         if var plan = command as? Plan {

@@ -50,6 +50,34 @@ import Testing
         #expect(missing(RunProfile.Expansion()) == nil)
     }
 
+    /// The refusal comes from the parse of the command line, with the config file read: `validate` runs inside the
+    /// parser, before the file's options are known, so a check there would never see `since: null`.
+    @Test func parsingARunRefusesItWhenItsFileAsksForABase() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-required-base-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "run:\n  package: .\n  runner: swiftpm\n  scheme: Lib\nprofiles:\n  pr: {since: null}\n"
+            .write(to: root.appendingPathComponent("xcmutate.yml"), atomically: true, encoding: .utf8)
+        func refusal(_ arguments: [String]) -> String? {
+            do {
+                _ = try XCMutate.parse(["run", "--root", root.path] + arguments)
+                return nil
+            } catch let error as ValidationError {
+                return error.message
+            } catch {
+                return "\(error)"
+            }
+        }
+        let refused = try #require(refusal(["--profile", "pr"]))
+        #expect(refused.contains("nothing was run") && refused.contains("profile pr"))
+        #expect(refusal(["--profile", "pr", "--since", "origin/main"]) == nil)
+        #expect(refusal(["--profile", "pr", "--", "A.swift"]) == nil)
+        #expect(refusal(["--profile", "pr", "--only", "A.swift::f()::boundary::0"]) == nil)
+        #expect(refusal(["--profile", "pr", "--retry-unresolved", "report.json"]) == nil)
+        // Without the profile the file asks for nothing
+        #expect(refusal([]) == nil)
+    }
+
     @Test func agentGuideTakesUserAndForceOnlyWithATarget() {
         #expect(refusal(["agent-guide"]) == nil)
         #expect(refusal(["agent-guide", "--user"])?.contains("--user needs a target") == true)
