@@ -587,10 +587,12 @@ final class MutantExecutor: @unchecked Sendable {
     /// the baseline), or tests failed with the switch evaluated as active. nil: run it under xcodebuild instead.
     /// `lost`: with `--launch-directly`, why the process ended without a result (a crash or a hang); whether that
     /// counts against the destination is decided by the run under xcodebuild that follows (`settleLostLaunch`).
+    /// `noResult`: a process that the tool started ended without a result (it did not launch, crashed or hung), so a
+    /// run without mutants in such a process may not work either.
     private func runToFirstFailure(_ mutant: Mutant, worker: Worker, planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?),
-                                   attempt: Int, lost: inout String?) throws -> (MutantObservation, log: String)? {
+                                   attempt: Int, lost: inout String?, noResult: inout Bool) throws -> (MutantObservation, log: String)? {
         guard let setup = inputs.shared else { return nil }
-        if setup.units.count > 1 { return try runUnitsToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt) }
+        if setup.units.count > 1 { return try runUnitsToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt, noResult: &noResult) }
         let launcher = directOnly ? .direct : locked { sessionLauncher }
         let directory = inputs.session.sessionsDirectory.appendingPathComponent("first-failure-w\(worker.index)")
         let trace = inputs.session.tracesDirectory.appendingPathComponent("\(mutant.id)-first-failure.trace")
@@ -606,6 +608,7 @@ final class MutantExecutor: @unchecked Sendable {
         if runStop.isStopped { return nil }
         let activated = Trace.read(trace).activated.contains(mutant.id)
         if launcher == .direct { giveUpAfterBackground(outcome, worker: worker, directory: directory, name: "direct-launch-first-failure-\(mutant.id)") }
+        if launcher == .direct, outcome.unusable != nil || outcome.ending != .done || outcome.events.single == nil { noResult = true }
         let expected = planned.evidence.testCount
         // --launch-directly: what the run showed, and why a run that gives no verdict is made again under xcodebuild
         if directOnly {
@@ -670,7 +673,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// switch evaluated there (`UnitFirstFailure`). nil: run it under xcodebuild instead (a crash, a hang, another
     /// count, a failure without the record of the switch in that unit, an interruption).
     private func runUnitsToFirstFailure(_ mutant: Mutant, worker: Worker, planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?),
-                                        attempt: Int) throws -> (MutantObservation, log: String)? {
+                                        attempt: Int, noResult: inout Bool) throws -> (MutantObservation, log: String)? {
         guard let setup = inputs.shared, let expected = unitCounts(planned: planned) else { return nil }
         let launcher = locked { sessionLauncher }
         let limit = timeout(for: nil)
@@ -694,6 +697,7 @@ final class MutantExecutor: @unchecked Sendable {
                                                  tests: single?.tests ?? 0, failed: single?.failed ?? [], activated: Trace.read(trace).activated.contains(mutant.id),
                                                  seconds: seconds))
             if case .next = UnitFirstFailure.step(runs[runs.count - 1], expected: expected[unit]) { continue }
+            if launcher == .direct, !runs[runs.count - 1].finished { noResult = true }
             break
         }
         let verdict = UnitFirstFailure.result(runs, expected: expected, total: planned.evidence.testCount)
@@ -2583,9 +2587,15 @@ final class MutantExecutor: @unchecked Sendable {
                 var lost: String?
                 var early: (MutantObservation, log: String)?
                 if stopEarly {
-                    early = try runToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt, lost: &lost)
+                    var noResult = false
+                    early = try runToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt, lost: &lost, noResult: &noResult)
                     if early == nil {
                         stopEarly = false
+                        // Interrupted, or the time limit was reached: nothing more runs for this mutant
+                        if runStop.isStopped {
+                            locked { schedule.leavePending(mutant) }
+                            return false
+                        }
                         // That run gave no answer; when its process crashed, what its tests left in the work copy
                         // would fail the run under xcodebuild that follows, without the mutant
                         _ = removeLeftovers()
@@ -2593,11 +2603,12 @@ final class MutantExecutor: @unchecked Sendable {
                         // another count), and may have left state there: the tests pass again without mutants before
                         // the run under xcodebuild, whatever --confirm-kills says, so that a failure there is the
                         // mutant's and comes directly after such a run
-                        // --launch-directly, a process that ended without a result: the destination may not take
-                        // processes started by the tool any more, and the run without mutants would be one of them; the
-                        // run under xcodebuild settles that first (`settleLostLaunch`), as before
+                        // A process started by the tool that ended without a result: the destination may not take
+                        // such processes any more, and the run without mutants would be one of them; the run under
+                        // xcodebuild comes first, as before (with --launch-directly it settles that, `settleLostLaunch`;
+                        // with shared processes the next one finds out)
                         locked { noteRun(worker, passed: false, mutant: mutant) }
-                        if lost == nil {
+                        if lost == nil, !noResult {
                             guard ensureClean(worker, scope: scope) else {
                                 locked { setBack(mutant, note: note, worker: worker) }
                                 return false
