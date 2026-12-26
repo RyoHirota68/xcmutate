@@ -110,12 +110,45 @@ import Testing
         #expect((Self.order(wall, "today")["total_seconds"] as? NSNumber)?.doubleValue.rounded() == 300)
     }
 
+    /// A row without a key or an operator is left out and counted; one without a status cannot be replayed at all.
     @Test func badRowsAreRefused() throws {
         try withTemporaryDirectory { directory in
             let bad = directory.appendingPathComponent("rows.jsonl")
-            try #"{"run": "a1", "diff": "d1", "key": "", "operator": "boundary", "status": "Killed"}"#.write(to: bad, atomically: true, encoding: .utf8)
+            try #"{"run": "a1", "diff": "d1", "key": "k", "operator": "boundary", "status": ""}"#.write(to: bad, atomically: true, encoding: .utf8)
             let result = try #require(runProcess("/usr/bin/python3", [Self.script, "--rows", bad.path, "--runs", Self.runs]))
-            #expect(result.status == 1 && result.output.contains("line 1: no key"), "\(result.output)")
+            #expect(result.status == 1 && result.output.contains("line 1: no status"), "\(result.output)")
         }
+        #expect(try Self.replay([])["rows_without_key_or_operator"] as? Int == 1)
+    }
+
+    @Test func aRunWithoutSharedProcessesGivesEachVerdictInItsPlace() throws {
+        let summary = try Self.replay(["--confirm", "today"])
+        let c1 = Self.run(summary, "c1")
+        // Setup 10 s, the killed mutant 10 s, then the survivor 20 s: no queue of confirmations moves it to the end
+        #expect(c1["shared_process"] as? Bool == false && Self.first(c1, "today") == 40)
+        // In a run with shared processes, the Accepted mutant waits for its confirmation like a survivor
+        #expect(Self.hashes(Self.run(summary, "c2"), "today") == ["94", "91"])
+    }
+
+    @Test func acceptedAndReusedSurvivorsAreFindingsAndAGapOfTwoDiffsCountsOnce() throws {
+        let summary = try Self.replay(["--confirm", "inline"])
+        let c2 = Self.run(summary, "c2")
+        // The Accepted mutant that never ran is settled with the setup, not a mutant without a time
+        #expect(c2["ran"] as? Int == 2 && c2["settled_at_setup"] as? Int == 2)
+        // The actionable Accepted mutant (G9) and the reused survivor (G10), which is found when the setup ends
+        #expect(c2["gaps_in_run"] as? Int == 2 && Self.first(c2, "today") == 10)
+        #expect(Self.budget(c2, "today", 150)["found"] as? [String] == ["AppC:G10", "AppC:G9"])
+        // G9 is found in c1 and c2: once in the totals (G1, the key gap of a2, H1, G9, G10)
+        let totals = ((summary["totals"] as? [String: Any])?["today"] as? [String: Any])?["600"] as? [String: Any]
+        #expect(totals?["gaps"] as? Int == 5)
+    }
+
+    @Test func runsWhoseTimingIsNotOneWholeRunAreNotReplayed() throws {
+        let summary = try Self.replay([])
+        #expect(Self.run(summary, "c3")["skipped"] as? String == "timing not that of one whole run: covers part of its selection")
+        #expect(Self.run(summary, "c4")["skipped"] as? String == "timing not that of one whole run: continued with --resume, a merge of shards")
+        // With nothing to scale, a run without mutant time is still replayed under --time wall
+        let a3 = Self.run(try Self.replay(["--time", "wall"]), "a3")
+        #expect(a3["skipped"] == nil && Self.budget(a3, "today", 150)["setup_over_budget"] as? Bool == false)
     }
 }

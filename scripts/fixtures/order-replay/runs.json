@@ -55,6 +55,41 @@
    "purpose": "validation",
    "setup_seconds": 20,
    "total_seconds": 30
+  },
+  {
+   "run": "c1",
+   "project": "AppC",
+   "diff": "c1",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100
+  },
+  {
+   "run": "c2",
+   "project": "AppC",
+   "diff": "c2",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100
+  },
+  {
+   "run": "c3",
+   "project": "AppC",
+   "diff": "c3",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "incomplete": true
+  },
+  {
+   "run": "c4",
+   "project": "AppC",
+   "diff": "c4",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "resumed": 3,
+   "merged_shards": 2
   }
  ]
 }
