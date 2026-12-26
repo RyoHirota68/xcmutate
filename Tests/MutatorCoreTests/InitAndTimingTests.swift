@@ -196,7 +196,14 @@ struct InitAndTimingTests {
             (3, 0, true, "putting the simulator back was not available in the trial: no snapshot"),
         ] as [(Int?, Int?, Bool, String)] {
             let other = written(restored: restored, fallbacks: fallbacks, unavailable: unavailable)
-            // Shared processes stay: they were shown to give the same verdicts faster
+            if let restored, restored > 0 {
+                // Its time came partly from putting the simulator back, which the profiles would not do: shared
+                // processes are not shown to be faster without it
+                #expect(other.profiles["pr"]?["confirmKills"] == nil && other.run["sharedProcess"] as? Bool == false, "\(reason)")
+                #expect(other.reasons.contains("sharedProcess: one process per mutant (--shared-process off): the trial with --select-tests reach --shared-process --confirm-kills restore was faster with \(restored) states put back instead of runs without mutants, but restore is not used (\(reason)), so its time does not show shared processes to be faster without it"), "\(reason)")
+                continue
+            }
+            // No state put back: the time is that of shared processes alone, which stay
             #expect(other.profiles["pr"]?["confirmKills"] == nil && other.profiles["pr"]?["sharedProcess"] as? String == "auto", "\(reason)")
             #expect(other.reasons.contains { $0 == "pr.confirmKills: the default (auto): putting the simulator back could not be shown to stand for a run without mutants in the trial (\(reason))" }, "\(reason)")
             #expect(other.choice.hasSuffix("; --confirm-kills restore is not used: \(reason)"), "\(reason)")

@@ -317,6 +317,8 @@ import Testing
         arguments.firstIndex(of: option).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
     }
 
+    // On Linux `run` refuses --select-tests reach and the simulator destinations that these profiles hold
+    #if os(macOS)
     @Test func everyChoiceOfInitParsesAsARun() throws {
         var facts = ProjectSetup.Facts(container: ("project", "App.xcodeproj"), scheme: "App", destination: "id=0000-AAAA", isSimulator: true)
         facts.cores = 4
@@ -362,4 +364,5 @@ import Testing
             }
         }
     }
+    #endif
 }

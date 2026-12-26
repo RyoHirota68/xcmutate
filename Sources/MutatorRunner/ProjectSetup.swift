@@ -322,6 +322,10 @@ public enum ProjectSetup {
                     fastReason = "\(fastName) started no shared process, so it did not show them to work here"
                 } else if let slower = slowerReason(plain: plain, fast: fast, fastOptions: fastOptions) {
                     fastReason = slower
+                } else if fastOptions.contains("restore"), let rejection = Self.restoreRejection(fast), let restored = fast.restoredStates, restored > 0 {
+                    // Its time per mutant has runs without mutants replaced by putting the simulator back, which the
+                    // profiles would not do: it does not show shared processes to be faster without restore
+                    fastReason = "\(fastName) was faster with \(restored) state\(restored == 1 ? "" : "s") put back instead of runs without mutants, but restore is not used (\(rejection)), so its time does not show shared processes to be faster without it"
                 } else {
                     shared = fastOptions.contains("--shared-process")
                     fastAgreement = (compared, run)
