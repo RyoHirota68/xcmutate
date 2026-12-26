@@ -1148,6 +1148,8 @@ struct Run: ParsableCommand {
         if speed.noNarrowGate, !sharedProcess || !selectTests.narrowsByReach { throw ValidationError("--no-narrow-gate needs \(notOff) and --select-tests reach.") }
         if let recheckSurvivors, !selectTests.narrowsByReach { throw ValidationError("--\(recheckSurvivors ? "" : "no-")recheck-survivors needs --select-tests reach.") }
         _ = try reportOutputs(workURL: URL(fileURLWithPath: "/"), cwd: URL(fileURLWithPath: "/"))
+        // Two options at one file (#477), as far as the command line tells them: `plan` refuses the same
+        try checkFileUses(rootURL: nil)
         if selectTests == .impact, reports.impactMap == nil { throw ValidationError("--select-tests impact needs --impact-map <file> (written by an earlier run with --write-impact-map).") }
         if reports.impactMap != nil, selectTests != .impact { throw ValidationError("--impact-map needs --select-tests impact.") }
         if selectTests == .impact, !onlyTesting.isEmpty { throw ValidationError("--select-tests impact chooses the tests itself; leave out --only-testing (use --skip-testing to leave tests out).") }
@@ -1195,15 +1197,29 @@ struct Run: ParsableCommand {
     }
 
     static func reportOutputs(reporter: [String], report: [String], jsonOutput: String?, workURL: URL, cwd: URL) throws -> [(format: String, path: URL?)] {
-        var outputs: [(format: String, path: URL?)] = []
+        try reportDestinations(reporter: reporter, report: report, jsonOutput: jsonOutput, workURL: workURL, cwd: cwd).map { ($0.format, $0.path) }
+    }
+
+    /// A report and where it goes, with the option that sent it there (`--report json`, `--json-output`, or
+    /// `--reporter json` for the default path under the work directory).
+    struct ReportDestination {
+        var format: String
+        var path: URL?
+        var option: String
+        /// At its default path under the work directory (`report/<name>`).
+        var byDefault: Bool
+    }
+
+    static func reportDestinations(reporter: [String], report: [String], jsonOutput: String?, workURL: URL, cwd: URL) throws -> [ReportDestination] {
+        var outputs: [ReportDestination] = []
         for name in reporter {
             guard Self.formats.contains(name) else { throw ValidationError("Unknown reporter: \(name) (known: \(Self.formats.joined(separator: ", ")))") }
             if name == "json", let jsonOutput {
-                outputs.append((name, URL(fileURLWithPath: jsonOutput, relativeTo: cwd)))
+                outputs.append(.init(format: name, path: URL(fileURLWithPath: jsonOutput, relativeTo: cwd), option: "--json-output", byDefault: false))
             } else if let file = Self.defaultFileNames[name] {
-                outputs.append((name, workURL.appendingPathComponent("report").appendingPathComponent(file)))
+                outputs.append(.init(format: name, path: workURL.appendingPathComponent("report").appendingPathComponent(file), option: "--reporter \(name)", byDefault: true))
             } else {
-                outputs.append((name, nil))
+                outputs.append(.init(format: name, path: nil, option: "--reporter \(name)", byDefault: false))
             }
         }
         for spec in report {
@@ -1212,10 +1228,10 @@ struct Run: ParsableCommand {
             let path = String(spec[spec.index(after: colon)...])
             guard Self.formats.contains(name) else { throw ValidationError("Unknown report format: \(name) (known: \(Self.formats.joined(separator: ", ")))") }
             guard !path.isEmpty else { throw ValidationError("--report \(spec): the path is empty") }
-            outputs.append((name, path == "-" ? nil : URL(fileURLWithPath: path, relativeTo: cwd)))
+            outputs.append(.init(format: name, path: path == "-" ? nil : URL(fileURLWithPath: path, relativeTo: cwd), option: "--report \(name)", byDefault: false))
         }
-        if jsonOutput != nil, !outputs.contains(where: { $0.format == "json" }) {
-            outputs.append(("json", URL(fileURLWithPath: jsonOutput!, relativeTo: cwd)))
+        if let jsonOutput, !outputs.contains(where: { $0.format == "json" }) {
+            outputs.append(.init(format: "json", path: URL(fileURLWithPath: jsonOutput, relativeTo: cwd), option: "--json-output", byDefault: false))
         }
         let onStdout = outputs.filter { $0.path == nil && $0.format != "text" }.map(\.format)
         if onStdout.count > 1 {
@@ -1224,18 +1240,21 @@ struct Run: ParsableCommand {
         return outputs
     }
 
-    func run() throws {
-        // The files that the run writes besides its reports must not be the earlier report of --retry-unresolved,
-        // which the first of them (the progress file) would empty before it is read
-        if let retryUnresolved {
-            let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            let input = Paths.canonical(URL(fileURLWithPath: retryUnresolved, relativeTo: cwd))
-            for (option, path) in [("--progress-file", reports.progressFile), ("--history", reports.history), ("--write-impact-map", reports.writeImpactMap)] {
-                if let path, Paths.canonical(URL(fileURLWithPath: path, relativeTo: cwd)) == input {
-                    throw ValidationError("--retry-unresolved \(retryUnresolved): \(option) names the same file, which this run would write over; give it another path")
-                }
-            }
+    /// Refuses two uses of one file (`FileUses`): with `rootURL`, also the config file and the accepted file at their
+    /// default paths; with `workURL`, also the reports at theirs. A given `--work-dir` counts without `workURL`.
+    func checkFileUses(rootURL: URL?, workURL: URL? = nil) throws {
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let work = workURL ?? workDir.map { URL(fileURLWithPath: Paths.canonical(URL(fileURLWithPath: $0, relativeTo: cwd))) }
+        if let problem = FileUses.conflict(among: try fileUses(cwd: cwd, rootURL: rootURL, workURL: work)) {
+            throw ValidationError(problem)
         }
+    }
+
+    func run() throws {
+        // Before the progress file is opened (and emptied): it must not be a file that the run reads, nor share one
+        // with another output (#477). The reports at their default paths are checked once the work directory is chosen
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        try checkFileUses(rootURL: RunSelection.root(given: root, cwd: cwd))
         // The progress file is written from the start: a run that stops early ends it with its exit code too
         if let progressFile = reports.progressFile {
             let url = URL(fileURLWithPath: progressFile, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
@@ -1443,13 +1462,10 @@ struct Run: ParsableCommand {
             }
         }
         let outputs = try reportOutputs(workURL: workURL, cwd: cwd)
-        // The report of the recheck must not replace the report it rechecks: its gaps without a result would be lost
-        if let retryUnresolved {
-            let input = Paths.canonical(URL(fileURLWithPath: retryUnresolved, relativeTo: cwd))
-            if let same = outputs.first(where: { $0.path.map(Paths.canonical) == input }) {
-                throw ValidationError("--retry-unresolved \(retryUnresolved): the \(same.format) report of this run would be written to the same file and replace it; give the report another path (--report \(same.format):<path>, also in the config file)")
-            }
-        }
+        // The reports at their default paths, now that the work directory is known, before anything is built: the
+        // report of a recheck must not replace the report it rechecks (its gaps without a result would be lost), nor
+        // any other input or output
+        try checkFileUses(rootURL: rootURL, workURL: workURL)
         var copyRoot: URL?
         if copyScope == .gitRoot,
            let top = try? GitDiff.git(["-C", rootURL.path, "rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines), !top.isEmpty {

@@ -1,4 +1,5 @@
 import ArgumentParser
+import Foundation
 @testable import xcmutate
 import Testing
 
@@ -178,4 +179,59 @@ import Testing
         let package = ["run", "--package", ".", "--scheme", "S", "--destination", "platform=macOS"]
         #expect(refusal(package + options) == nil, "\(options): \(refusal(package + options) ?? "")")
     }
+
+    // MARK: Files that two options name (#477)
+
+    /// One file must not be an input and an output of a run, or two of its outputs: the progress file is emptied at
+    /// the start, before the baseline report is read, and two reports at one path leave only the last one. Paths are
+    /// compared with `./`, symbolic links and hard links resolved. Two inputs may share a file.
+    @Test func filesThatTwoOptionsNameAreRefused() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-uses-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let base = ["run", "--package", ".", "--scheme", "S", "--destination", "platform=macOS"]
+        func path(_ name: String) -> String { directory.appendingPathComponent(name).path }
+        let baseline = path("baseline.json")
+        try Data("{}".utf8).write(to: URL(fileURLWithPath: baseline))
+        try FileManager.default.createSymbolicLink(atPath: path("link.json"), withDestinationPath: baseline)
+        try FileManager.default.linkItem(atPath: baseline, toPath: path("hard.json"))
+        let dotted = directory.path + "/./baseline.json"
+        let inputVsOutput = "the run would write over its input; give --progress-file another path"
+        for alias in [baseline, dotted, path("link.json"), path("hard.json")] {
+            let message = refusal(base + ["--baseline-report", baseline, "--progress-file", alias])
+            #expect(message?.contains("--progress-file and --baseline-report name the same file") == true, "\(alias): \(message ?? "")")
+            #expect(message?.contains(inputVsOutput) == true, "\(alias): \(message ?? "")")
+        }
+        // Two outputs: the history and a report, two formats, --json-output and a report, a report at the default path
+        // of another (under --work-dir), the progress file appended to with --resume and the history
+        let out = path("out.json")
+        for (given, first, second) in [
+            (["--history", out, "--report", "markdown:\(out)"], "--history", "--report markdown"),
+            (["--report", "json:\(out)", "--report", "sarif:\(out)"], "--report json", "--report sarif"),
+            (["--json-output", out, "--report", "html:\(out)"], "--report html", "--json-output"),
+            (["--work-dir", path("work"), "--reporter", "json", "--report", "markdown:\(path("work/report/mutation.json"))"],
+             "the json report of --reporter json", "--report markdown"),
+            (["--resume", "--progress-file", out, "--history", out], "--history", "--progress-file"),
+        ] {
+            let message = refusal(base + given)
+            #expect(message?.contains("\(first) and \(second) name the same file") == true, "\(given): \(message ?? "")")
+            #expect(message?.contains("only one of them would be left; give one of them another path") == true, "\(given): \(message ?? "")")
+        }
+        // The earlier report of --retry-unresolved, as before: neither the progress file nor a report replaces it
+        #expect(refusal(base + ["--retry-unresolved", baseline, "--progress-file", baseline])?
+            .contains("--progress-file and --retry-unresolved name the same file") == true)
+        #expect(refusal(base + ["--retry-unresolved", baseline, "--report", "json:\(dotted)"])?
+            .contains("--report json and --retry-unresolved name the same file") == true)
+        #expect(refusal(base + ["--retry-unresolved", baseline, "--write-impact-map", baseline, "--select-tests", "reach"])?
+            .contains("--write-impact-map and --retry-unresolved name the same file") == true)
+        // What may be: two inputs at one file, distinct outputs, several reports at their default paths, the history and
+        // the progress file of a resumed run alone
+        #expect(refusal(base + ["--baseline-report", baseline, "--retry-unresolved", path("link.json")]) == nil)
+        #expect(refusal(base + ["--baseline-report", baseline, "--progress-file", path("progress.jsonl"), "--history", path("history.jsonl"),
+                                "--report", "json:\(out)", "--report", "sarif:\(path("out.sarif"))", "--reporter", "json", "--reporter", "markdown",
+                                "--work-dir", path("work")]) == nil)
+        #expect(refusal(base + ["--resume", "--progress-file", path("progress.jsonl"), "--history", path("history.jsonl")]) == nil)
+        #expect(refusal(base + ["--report", "json:-"]) == nil)
+    }
+
 }
