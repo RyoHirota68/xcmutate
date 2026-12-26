@@ -1877,6 +1877,7 @@ public enum ProjectSetup {
                 say(fast.secondsPerMutant.map { String(format: "  %.1f s per mutant (without the runs without mutants at the start of shared processes, %.0f s)", $0, fast.startupSeconds) } ?? "  no time per mutant")
             }
 
+            try notStopped(options.stop, after: "trial 2")
             var recommendation = recommend(facts: facts, plain: plain, fast: fast, fastOptions: fastOptions)
             // Without the faster modes, trial 3 decides whether the profiles select tests by reach with one process
             // per mutant, which neither trial measured. One that does not complete does not stop init: every mutant
@@ -1892,6 +1893,7 @@ public enum ProjectSetup {
                 } else {
                     say(reach.secondsPerMutant.map { String(format: "  %.1f s per mutant", $0) } ?? "  no time per mutant")
                 }
+                try notStopped(options.stop, after: "trial 3")
                 recommendation = recommend(facts: facts, plain: plain, fast: fast, fastOptions: fastOptions, reach: reach)
             }
             say("chosen: \(recommendation.choice)")
@@ -1949,6 +1951,13 @@ public enum ProjectSetup {
             if let full = diskFull(error, logs: [build] + trials) { throw full }
             throw error
         }
+    }
+
+    /// Stops init when it was interrupted (Ctrl-C) during a trial: the trial that was cut short says nothing about the
+    /// settings, and choosing from it would write slower settings that look measured. Nothing is written.
+    static func notStopped(_ stop: RunStop?, after trial: String) throws {
+        guard stop?.isStopped == true else { return }
+        throw Failure(phase: trial, "interrupted; nothing was written")
     }
 
     static func hostBundleIdentifiers(derivedData: URL) -> [String] {

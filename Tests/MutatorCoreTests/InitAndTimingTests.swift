@@ -172,6 +172,21 @@ struct InitAndTimingTests {
         #expect(compare(unreadable, reference) == .rejected("the report of trial 1 (one process per mutant) has 2 results without a key or a status"))
     }
 
+    /// A trial cut short by Ctrl-C decides nothing: init stops before it chooses or writes (#482), instead of writing
+    /// the slower settings that an incomplete trial would leave.
+    @Test func anInterruptedTrialStopsInitBeforeItWrites() throws {
+        try ProjectSetup.notStopped(nil, after: "trial 3")
+        let stop = RunStop()
+        try ProjectSetup.notStopped(stop, after: "trial 3")
+        stop.stop(.interrupted)
+        #expect(throws: ProjectSetup.Failure.self) { try ProjectSetup.notStopped(stop, after: "trial 3") }
+        do {
+            try ProjectSetup.notStopped(stop, after: "trial 2")
+        } catch {
+            #expect("\(error)" == "[trial 2] interrupted; nothing was written")
+        }
+    }
+
     /// --confirm-kills restore is written only when the trial put the simulator back and never fell back to a run
     /// without mutants: a trial that never needed to put it back shows nothing (#482).
     @Test func restoreIsWrittenOnlyWhenTheTrialPutTheSimulatorBack() {
