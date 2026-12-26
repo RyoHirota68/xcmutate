@@ -159,7 +159,7 @@ check "the renamed file: no current match, because the path does not exist" \
 check "the changed expression: no current match, with the general reason" \
   test "$(json changed "sorted(set([(e['outcome'], 'no mutant of the current sources has this key' in e['reason']) for e in r['retry']['entries'] if e['file'] == 'Sources/Shop/Fee.swift' and '::boundary::' in e['key']]))")" = "[('noCurrentMatch', True)]"
 check "the excluded file: no current match, excluded" \
-  test "$(json changed "sorted(set([(e['outcome'], 'the pattern Sources/Shop/Legacy.swift of `exclude`' in e['reason']) for e in r['retry']['entries'] if e['file'] == 'Sources/Shop/Legacy.swift']))")" = "[('noCurrentMatch', True)]"
+  test "$(json changed "sorted(set([(e['outcome'], 'the pattern Sources/Shop/Legacy.swift of \`exclude\`' in e['reason']) for e in r['retry']['entries'] if e['file'] == 'Sources/Shop/Legacy.swift']))")" = "[('noCurrentMatch', True)]"
 check "the disabled operator: no current match, the operator is off" \
   test "$(json changed "sorted(set([(e['outcome'], 'is off now' in e['reason']) for e in r['retry']['entries'] if '::Tax.isExempt(_:)::$DISABLED::' in e['key']]))")" = "[('noCurrentMatch', True)]"
 check "the key accepted since: Accepted, accepted since" \
@@ -203,18 +203,18 @@ json.dump(r, open(sys.argv[2], 'w'))" "$OUT/diff.json" "$OUT/old-keys.json"
 run oldkeys --retry-unresolved "$OUT/old-keys.json"
 check "keys of another scheme: exit code 64, with the reason" \
   test "$status $(grep -c 'stable keys of scheme 1' "$OUT/oldkeys.log")" = "64 1"
-head -c 200 "$OUT/diff.json" >"$OUT/cut.json"
-run cut --retry-unresolved "$OUT/cut.json"
+head -c 200 "$OUT/diff.json" >"$OUT/cut-input.json"
+run cut --retry-unresolved "$OUT/cut-input.json"
 check "a report cut short: exit code 64, not a JSON file" test "$status $(grep -c 'not a JSON file' "$OUT/cut.log")" = "64 1"
 echo '{"results": [{"status": "Survived"}], "keyVersion": 2}' >"$OUT/no-key.json"
 run nokey --retry-unresolved "$OUT/no-key.json"
 check "a result without a key: exit code 64, not a report" test "$status $(grep -c 'not a xcmutate JSON report' "$OUT/nokey.log")" = "64 1"
 run overwrite --retry-unresolved "$OUT/diff.json" --report "json:$OUT/diff.json"
 check "a report to the same file as the earlier report: exit code 64, and the earlier report is kept" \
-  test "$status $(grep -c 'would be written to the same file' "$OUT/overwrite.log") $(json diff "r['scope']")" = "64 1 diff"
+  test "$status $(grep -c 'write over its input' "$OUT/overwrite.log") $(json diff "r['scope']")" = "64 1 diff"
 run progress-same --retry-unresolved "$OUT/diff.json" --progress-file "$OUT/diff.json"
 check "a progress file at the earlier report: exit code 64, and the earlier report is kept" \
-  test "$status $(grep -c 'names the same file' "$OUT/progress-same.log") $(json diff "r['scope']")" = "64 1 diff"
+  test "$status $(grep -c 'name the same file' "$OUT/progress-same.log") $(json diff "r['scope']")" = "64 1 diff"
 run conflict --retry-unresolved "$OUT/diff.json" --since main
 check "--since with it: exit code 64" test "$status $(grep -c 'leave out --since' "$OUT/conflict.log")" = "64 1"
 

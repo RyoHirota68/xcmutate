@@ -237,6 +237,12 @@
       "key" : "Sources/MutatorRunner/TestFilterCheck.swift::TestFilterCheck.testTargets(describeOutput:)::boundary::1e30b1e73ae9e95e",
       "location" : "Sources/MutatorRunner/TestFilterCheck.swift:148:98 < -> <=",
       "reason" : "Equivalent: start is the index of a { and end that of a }, so the two are never the same index, and <= holds exactly when < does."
+    },
+    {
+      "acceptedAt" : "2026-12-26T08:21:32Z",
+      "key" : "Sources/xcmutate/XCMutate.swift::Run.checkProgressFileAgainstDefaultReports(cwd:cacheRoot:)::boundary::37a95eaccdd94d18",
+      "location" : "Sources/xcmutate/XCMutate.swift:1266:147 < -> <=",
+      "reason" : "Equivalent: the comparator only orders the entries of one directory listing, whose paths are all distinct. For distinct paths, < and <= give the same answer, and the sorted order is the same."
     }
   ],
   "keyVersion" : 2,
