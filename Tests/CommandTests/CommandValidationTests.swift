@@ -303,10 +303,14 @@ import Testing
         #expect(try platform(["--destination", "platform=macOS", "--destination", udid]) == (.known(macOS), false))
         // Not known: an id that is no simulator here, or no list of simulators; a value that names no platform
         let other = "AAAAAAAA-0000-0000-0000-000000000002"
-        #expect(try platform(["--destination", other]).0 == .unknown(destination: "id=\(other)"))
-        #expect(try platform(["--destination", udid], devices: nil).0 == .unknown(destination: "id=\(udid)"))
-        #expect(try platform(["--destination", "iPhone"]) == (.unknown(destination: "iPhone"), false))
+        #expect(try platform(["--destination", other]).0 == .unknown(destination: "id=\(other)", simulatorsRead: true))
+        #expect(try platform(["--destination", udid], devices: nil).0 == .unknown(destination: "id=\(udid)", simulatorsRead: false))
+        #expect(try platform(["--destination", "iPhone"]) == (.unknown(destination: "iPhone", simulatorsRead: true), false))
         #expect(try platform([]) == (.noDestination, false))
+        // The runner that plan chose (swiftpm on Linux, where there is no xcodebuild) gives its default destination
+        let none = try ProjectOptions.parse([])
+        #expect(none.conditionalCompilationPlatform(runner: .swiftpm) { nil } == .known(macOS))
+        #expect(none.conditionalCompilationPlatform(runner: .xcodebuild) { nil } == .noDestination)
         #expect(try platform(["--destination", "platform=macOS"]).0.platform == macOS)
         #expect(try platform([]).0.platform == nil)
         // The run takes the same destinations

@@ -496,13 +496,16 @@ struct Planner {
                                                        maxSwitches: plan.other.maxSwitchesPerExpression, extraEnabled: plan.other.enableOperator)
                 }
                 // The destination as the run reads it (a shorthand expanded, swiftpm's default), so that the run makes these mutants
-                switch projectOptions.conditionalCompilationPlatform(simctlJSON: simctlJSON) {
+                switch projectOptions.conditionalCompilationPlatform(runner: runner, simctlJSON: simctlJSON) {
                 case .known(let platform):
                     options.targetPlatform = platform
                 case .noDestination:
                     deferred.append(.init(setting: "#if os(…) branches", reason: "without a destination every branch is counted; the run leaves out the branches that are not compiled for its destination"))
-                case .unknown(let destination):
-                    deferred.append(.init(setting: "#if os(…) branches", reason: "the platform of --destination \(destination) is not known here (it names no platform, or its id is not a simulator that `xcrun simctl list devices` lists), so every branch is counted, as the run counts them before its build"))
+                case .unknown(let destination, let simulatorsRead):
+                    let why = simulatorsRead
+                        ? "it names no platform, or its id is not a simulator that `xcrun simctl list devices` lists"
+                        : "`xcrun simctl list devices` could not be read, which says the platform of an id"
+                    deferred.append(.init(setting: "#if os(…) branches", reason: "the platform of --destination \(destination) is not known here (\(why)), so every branch is counted, as the run counts them before its build"))
                 }
                 OperatorDeclarationSources.apply(to: &options, root: rootURL, extraFiles: targetFiles.map { rootURL.appendingPathComponent($0).path })
                 let generated = try MutantSelection.generate(files: targetFiles, root: rootURL, changedLines: changed, options: options)
