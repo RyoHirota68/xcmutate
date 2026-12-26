@@ -421,9 +421,15 @@ import Testing
         # A short waiter ahead with 5 slots takes slot 5, beyond the caller's: the caller's slot 3 stays free for it
         print(heavy.queued_refusal(heavy.FOREGROUND, {1, 2}, 0, [(heavy.SHORT, 5, 1, inf)], 4, 1, 0, low=4,
                                    short=set(), lane=1))
+        # Each waiter with its own lane: one with a lane of 1 leaves slot 4, which a caller without a lane takes, and
+        # one without a lane takes it before a caller with a lane
+        print(heavy.queued_refusal(heavy.FOREGROUND, {1, 2, 3}, 0, [(heavy.FOREGROUND, 4, 1, inf, False, 1)], 4, 1, 0,
+                                   short=set(), lane=0)[0],
+              heavy.queued_refusal(heavy.FOREGROUND, {1, 2}, 0, [(heavy.FOREGROUND, 4, 1, inf, False, 0)], 4, 1, 0,
+                                   short=set(), lane=1)[0])
         """
         let result = try #require(runProcess("/usr/bin/python3", ["-I", "-c", code, Self.script]))
-        #expect(result.output == "None\n(None, {1, 2, 5})\n", "\(result.output)")
+        #expect(result.output == "None\n(None, {1, 2, 5})\nNone queue\n", "\(result.output)")
     }
 
     /// Callers that try at the same moment never hold more than the slots, nor background owners more than their share.

@@ -41,7 +41,8 @@ only the first line works alongside this script: such a slot counts as taken unt
   scripts/fixtures/heavy-slot/short-reruns.txt). A short owner that holds its slot longer than
   XCMUTATE_HEAVY_SHORT_MINUTES (default 30) is logged (`overrun`) when it releases the slot (not when the slot of an
   owner that ended is reclaimed: when it ended is not known), `status` marks it while it runs, and `summary` counts such owners, so that the class is not used for long checks unnoticed. An
-  earlier version of this script serves short waiters in the order of arrival and keeps no lane.
+  earlier version of this script serves short waiters in the order of arrival and keeps no lane. Each waiter's ticket
+  names its lane, and others judge it by that lane, as they do with its reservation.
 - Waiting callers are served in the order they arrived. Each `acquire` puts a ticket in a queue directory (the first
   slot's path with `.queue`) and takes a slot only when the callers whose tickets are older and still wait are not
   entitled to it: going through the queue from the oldest, each ticket that the rule above would let in takes one of
@@ -295,8 +296,8 @@ def zombie(pid):
 
 
 Owner = collections.namedtuple("Owner",
-                               "label pid since kind request limits holder started holder_started command adaptive",
-                               defaults=(None, None, None, None, None, None))
+                               "label pid since kind request limits holder started holder_started command adaptive lane",
+                               defaults=(None, None, None, None, None, None, None))
 
 
 def owner(path):
@@ -325,7 +326,8 @@ def parse(path):
     except ValueError:
         limits = None
     return Owner(lines[0] if lines else "(no owner file)", pid, since, kind, fields.get("request"), limits, holder,
-                 fields.get("started"), fields.get("owner-started"), fields.get("command"), fields.get("adaptive"))
+                 fields.get("started"), fields.get("owner-started"), fields.get("command"), fields.get("adaptive"),
+                 int(fields["lane"]) if fields.get("lane", "").isdigit() else None)
 
 
 def started(pid):
@@ -409,6 +411,7 @@ def owner_text(label, pid, kind, request, ticket=None, follows=False):
         command = known.get(pid, ("", None, None))[2]
         if command:
             text += f"command {' '.join(command.split())}\n"
+        text += f"lane {short_lane()}\n"
     return text
 
 
@@ -648,18 +651,19 @@ def queued_refusal(kind, used, background, ahead, count, reserve, load, low=None
     may differ from the caller's: a waiter whose own limits keep it out takes nothing. A caller or waiter with `every`
     (the limits of the config file) counts every slot in use, also those beyond its number; the others count only the
     slots up to their number. `short` holds the numbers of the slots of live short owners, counted the same way, and
-    `lane` is the short lane (the same for every waiter). Returns the reason (None: the caller may take a slot) and the slots in use once the waiters ahead took
+    `lane` is the caller's short lane; a waiter's own follows its `every` in `ahead`, the caller's when it names none. Returns the reason (None: the caller may take a slot) and the slots in use once the waiters ahead took
     theirs."""
     def within(number, used, every):
         return len(used) if every else sum(1 for index in used if index <= number)
     used, short = set(used), set(short)
     alone = refusal(kind, within(count, used, every), background, count, reserve, within(count, short, every), lane)
-    for other, its_count, its_reserve, its_limit, *its_every in ahead:
+    for other, its_count, its_reserve, its_limit, *rest in ahead:
         if load > its_limit:
             continue
-        its = bool(its_every and its_every[0])
+        its = bool(rest and rest[0])
+        its_lane = rest[1] if len(rest) > 1 else lane
         reason = refusal(other, within(its_count, used, its), background, its_count, its_reserve,
-                         within(its_count, short, its), lane)
+                         within(its_count, short, its), its_lane)
         if reason is None:
             taken = pick(used, its_count, its_count if low is None else low)
             used.add(taken)
@@ -732,7 +736,8 @@ def try_take(count, reserve, options, request, ticket=None, place=None, limit=fl
         late = [(path, info) for path, info in late if info.kind == SHORT]
         shorts = [entry for entry in live if entry[1].kind == SHORT]
         live = shorts + late + [entry for entry in live if entry[1].kind != SHORT]
-        ahead = [(info.kind or FOREGROUND,) + its_limits(info) for path, info in live]
+        # Each waiter with the short lane it was started with (none in a ticket of an earlier version, which keeps none)
+        ahead = [(info.kind or FOREGROUND,) + its_limits(info) + (info.lane or 0,) for path, info in live]
         tickets = (parse(os.path.join(QUEUE, name)) for name in ticket_names())
         low = min([count] + [its_limits(info)[0] for info in tickets if info.limits and info.limits[0] >= 1])
         reason, used = queued_refusal(options.kind, used, background, ahead, count, reserve, load, low, adaptive,
