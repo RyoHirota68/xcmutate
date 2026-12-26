@@ -252,6 +252,18 @@ A pull request that only adds or changes tests changes no production line, so th
 2. It runs those files twice, on every line (`since` is not applied): with the tests of the merge base, in a detached `git worktree` in the runner's temporary directory and without annotations or comment, and then with the tests of the pull request, as the usual run of the action, which gives the outputs, the annotations and the comment. Neither run applies the gates of the inputs (`fail-on-survived`, `fail-under`, `baseline-report`, `stop-when-gate-decided`): the pull request has no mutated line of its own, and a gate on whole files would fail it for gaps that it did not touch. Gates in a `profile`, in the config file or in `args` still apply. The progress files are `progress-before.jsonl` and `progress.jsonl` of the report directory; the action adds them to `.git/info/exclude` of the checkout, so that the reports are not taken for runs of uncommitted changes.
 3. `xcmutate compare` matches the two reports by stable key. The comment, the job summary and `mutation.md` get a section with the mutants detected now and not before, those detected before and not now, and those undetected in both (ten of each). Mutants without a conclusion (`skipped`, `unmatched`, `unavailable`, for example when the production sources differ) are counted, with their reasons in the log and in `comparison.json`. The artifact also holds `before.json`, the report of the first run, and `acceptance-changes.json` when the pull request changes the accepted file.
 
+Under the key of each detection that was lost, the section gives the line, the mutation, and the tests that failed on the mutant in the run with the tests of the merge base. Under the key of each added detection, it gives the tests that fail on the mutant now. At most three names are shown, and `comparison.json` has them all ([the fields](usage.md#compare)). A crash or a timeout names no test, and the section then says that the run named none. A report of an earlier version has no such names, and the section gives the key alone. The names say which tests failed in that run. They do not show which edit of the tests lost the detection, or that no other test could have detected the mutant. This is the section of `scripts/verify-action-compare.sh` for a pull request that leaves `testDiscount` of `Fixtures/Impact` without its assertions:
+
+```text
+**Detected before, not now: 1**
+
+The tests named failed on the mutation in the run with the tests of the base branch. That does not show which edit lost the detection, or that no other test could detect it.
+
+- `Sources/Shop/Price.swift::Price.discounted(_:)::ternary-swap::9fba05e2abd6e66f`
+  - `Sources/Shop/Price.swift:3` · `? total - 10 : total` → `? total : total - 10`
+  - Before, `PriceTests/testDiscount()` failed on this mutation. After, no test detected it (Survived).
+```
+
 Companions are the files besides tests that a compared pull request may change. They are given by their paths from the top of the repository, and each has to be a regular file at both ends (not a symbolic link):
 
 | Path | Companion |
