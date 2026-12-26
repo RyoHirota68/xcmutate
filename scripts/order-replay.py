@@ -10,7 +10,8 @@ Inputs are the outputs of scripts/operator-app-campaign.py (#489): --rows, one J
 diff, purpose, key, operator, status, kind, shared_process, duration_seconds, reused, review_label, gap,
 execution_order), and --runs, its --json summary, of which `runs` gives each run's setup (`setup_seconds`: generation,
 copy, builds, baseline, the runs that start shared processes, the final baseline), the final baseline alone
-(`final_baseline_seconds`, which comes after the mutants) and wall-clock time (`total_seconds`). --validation-rows, the rows of the validation runs
+(`final_baseline_seconds`, which comes after the mutants), the number of workers (`workers`) and wall-clock time
+(`total_seconds`). --validation-rows, the rows of the validation runs
 with their labels, are scored and never learned from.
 
 The model, one worker. Time counts from the start of the command: a run's setup first (without the final baseline,
@@ -29,7 +30,10 @@ processes (a row whose `shared_process` is true or false; null is a run without 
 to come from one), and in it to every mutant whose verdict did not come from a shared process (`shared_process`
 false: confirmed or run alone, whatever the verdict; without the field, every mutant not detected). A verdict that
 came from a shared process (a kill there, or a survivor with --trust-shared-survivors) keeps its place, and so does
-every verdict of a run without shared processes. --confirm inline gives each survivor its
+every verdict of a run without shared processes. The waiting verdicts follow one another in the order being
+replayed, which approximates the tool: it empties three queues in turn (confirmations, mutants run alone, rechecks with
+--select-tests reach), and a mutant run alone while sharing was paused runs at its place; the rows do not say which
+queue a mutant waited in. The output says so. --confirm inline gives each survivor its
 verdict at its own place in the order: what a policy that confirmed survivors at once would give, before its costs
 (a shared process to start again after each confirmation), which this replay does not know.
 
@@ -52,7 +56,8 @@ that have one; without any estimate an order is today's.
 
 A run is not replayed, and is listed with the reason, when its setup or a part of it is missing (`setup_missing`), it
 has a row without a key or an operator, a mutant that ran has no time, its wall-clock time is shorter than its setup,
-its mutants' own times exceed its mutant phase (several workers, which a one-worker replay does not model), or the
+it ran with several workers (`workers` above 1, or without that field own times that exceed its mutant phase: a
+one-worker replay does not model them), or the
 campaign marks its timing as not that of one whole run: it stopped before its end (`incomplete` with timeLimit,
 gateDecided or interrupted: its pending mutants have no rows), is one shard, was continued with --resume, or merges
 shards. The other reasons of `incomplete` (unevaluated, collateral, skipped files, unknown keys, a check not repeated,
@@ -227,7 +232,10 @@ def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode, key
     phase = total - setup if isinstance(total, (int, float)) else None
     if phase is not None and phase < 0:
         return base | {"skipped": "wall-clock time shorter than the setup"}
-    if phase is not None and own > phase * 1.1 + 1:
+    workers = run.get("workers")
+    if isinstance(workers, int) and workers > 1:
+        return base | {"skipped": f"{workers} workers, which one worker does not model"}
+    if workers is None and phase is not None and own > phase * 1.1 + 1:
         return base | {"skipped": "own times exceed the mutant phase: several workers, which one worker does not model"}
     scale = 1.0
     if time_mode == "wall":
@@ -317,6 +325,9 @@ def markdown(summary):
     over = {b: summary["totals"]["today"][str(b)]["runs_with_setup_over_budget"] for b in budgets}
     lines.append("")
     lines.append("Runs whose setup alone takes the budget: " + ", ".join(f"{over[b]} at {b}s" for b in budgets))
+    if summary["confirm"] == "today":
+        lines.append("Verdicts that wait for the queues of shared processes follow one another in the replayed order: an "
+                     "approximation, as the rows do not say which queue (confirmation, alone, recheck) each waited in.")
     if summary["rows_without_key_or_operator"]:
         lines.append(f"Rows left out without a key or an operator: {summary['rows_without_key_or_operator']}")
     lines.append("")

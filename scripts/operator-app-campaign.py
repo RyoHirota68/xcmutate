@@ -350,6 +350,7 @@ def summarize(campaign):
             "test_settings": run["test_settings"], "exclusions": run["exclusions"],
             "merged_shards": report.get("mergedShards"),
             "total_seconds": durations.get("totalSeconds") if isinstance(durations.get("totalSeconds"), (int, float)) else None,
+            "workers": durations.get("workers") if isinstance(durations.get("workers"), int) else None,
             "final_baseline_seconds": durations.get("finalBaselineSeconds") if isinstance(durations.get("finalBaselineSeconds"), (int, float)) else None,
             "setup_seconds": setup, "setup_missing": [name for name, value in setup_parts.items() if not isinstance(value, (int, float))],
             "builds": durations.get("buildCount"), "mutant_seconds": run_counts["seconds"], "timed": run_counts["timed"],

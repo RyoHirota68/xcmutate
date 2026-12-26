@@ -139,7 +139,8 @@
    "diff": "c9",
    "purpose": "selection",
    "setup_seconds": 10,
-   "total_seconds": 30
+   "total_seconds": 30,
+   "workers": null
   },
   {
    "run": "c10",
@@ -149,6 +150,15 @@
    "setup_seconds": 30,
    "total_seconds": 100,
    "final_baseline_seconds": 20
+  },
+  {
+   "run": "c11",
+   "project": "AppC",
+   "diff": "c11",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "workers": 2
   }
  ]
 }

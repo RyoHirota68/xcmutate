@@ -156,6 +156,7 @@ import Testing
         #expect(Self.run(summary, "c7")["skipped"] as? String == "setup without buildSeconds")
         #expect(Self.run(summary, "c8")["skipped"] as? String == "wall-clock time shorter than the setup")
         #expect(Self.run(summary, "c9")["skipped"] as? String == "own times exceed the mutant phase: several workers, which one worker does not model")
+        #expect(Self.run(summary, "c11")["skipped"] as? String == "2 workers, which one worker does not model")
         #expect(Self.run(summary, "c4")["skipped"] as? String == "timing not that of one whole run: continued with --resume, a merge of shards")
         // With nothing to scale, a run without mutant time is still replayed under --time wall
         let a3 = Self.run(try Self.replay(["--time", "wall"]), "a3")
