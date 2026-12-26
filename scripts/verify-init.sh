@@ -46,7 +46,8 @@ check "prints a YAML file and writes nothing" bash -c "grep -q '^profiles:' '$OU
 echo "== init without --force, with the JSON file of an earlier version"
 (cd "$PROJECT" && "$BIN" init --yes) >"$OUT/legacy.out" 2>"$OUT/legacy.err"
 status=$?
-check "writes nothing, keeps the JSON file, says how to move it (exit code 1)" bash -c "[ $status -eq 1 ] && [ ! -e '$CONFIG' ] && [ -e '$LEGACY' ] && grep -q 'Write it with --force' '$OUT/legacy.err'"
+check "writes nothing, keeps the JSON file, says how to move it (exit code 1)" bash -c "[ $status -eq 1 ] && [ ! -e '$CONFIG' ] && [ -e '$LEGACY' ] && grep -q 'To write it: the same init command with --force' '$OUT/legacy.err'"
+check "stops before it builds or tries anything" bash -c "grep -q 'Nothing was built, tried or written' '$OUT/legacy.err' && ! grep -q 'building for testing\|trial 1' '$OUT/legacy.err'"
 
 echo "== init --force"
 (cd "$PROJECT" && "$BIN" init --yes --force) >"$OUT/init.out" 2>"$OUT/init.err"
@@ -63,9 +64,11 @@ check "the impact map of the nightly profile was written, outside what git track
 case "$MAP" in "$HOME"/Library/Caches/*) rm -f "$MAP" ;; esac
 
 echo "== init again"
+cp "$CONFIG" "$OUT/config-before-again.yml"
 (cd "$PROJECT" && "$BIN" init --yes) >"$OUT/again.out" 2>"$OUT/again.err"
 status=$?
-check "an existing file with run options is not replaced (exit code 1, the proposal is shown)" bash -c "[ $status -eq 1 ] && grep -q 'nothing was written' '$OUT/again.err'"
+check "an existing file with run options is not replaced, and nothing is tried again (exit code 1)" bash -c "[ $status -eq 1 ] && grep -q 'so init built, tried and wrote nothing' '$OUT/again.err' && ! grep -q 'building for testing\|trial 1' '$OUT/again.err' && cmp -s '$CONFIG' '$OUT/config-before-again.yml'"
+check "it says how to check the profile pr without building" grep -q "plan --profile pr" "$OUT/again.err"
 
 "$BIN" clean --work-dir "$OUT/work" >/dev/null 2>&1 || true
 if [ "$failures" -gt 0 ]; then echo "$failures init check(s) failed (logs: $OUT)"; exit 1; fi

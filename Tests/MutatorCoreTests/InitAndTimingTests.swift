@@ -841,6 +841,155 @@ struct InitAndTimingTests {
         }
     }
 
+    /// On Linux without a default branch the profile pr holds nothing but reasons: it is a key followed only by
+    /// comments, which reads as null and is taken as an empty profile (as `RunProfile` takes it), so the file is
+    /// written; a key uncommented under it then belongs to the profile.
+    @Test func aProfileWithoutKeysReadsBackAsAnEmptyProfile() throws {
+        try withTemporaryDirectory { directory in
+            var facts = ProjectSetup.Facts(container: ("package", "."), scheme: "", destination: "platform=macOS", isSimulator: false)
+            facts.runner = .swiftpm
+            facts.onLinux = true
+            facts.impactMap = (".build/xcmutate/impact.json", "in .build, which git ignores")
+            let recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 20), fast: nil, fastOptions: Self.fastOptions)
+            #expect(recommendation.profiles["pr"].map { $0.keys.allSatisfy { $0.hasPrefix("_") } } == true)
+            let output = try ProjectSetup.output(recommendation, target: directory.appendingPathComponent("xcmutate.yml"), legacy: nil)
+            #expect(output.text.contains("\n  pr:\n    # "), "\(output.text)")
+            #expect(!output.commentsLost)
+            let file = directory.appendingPathComponent("xcmutate.yml")
+            try output.text.write(to: file, atomically: true, encoding: .utf8)
+            #expect(try RunProfile.expand(configAt: file, profile: "pr", given: []).arguments.contains("--runner"))
+            // A gate uncommented under it belongs to the profile
+            try output.text.replacingOccurrences(of: "    # failOnSurvived: true", with: "    failOnSurvived: true").write(to: file, atomically: true, encoding: .utf8)
+            #expect(try RunProfile.expand(configAt: file, profile: "pr", given: []).arguments.contains("--fail-on-survived"))
+            #expect(ProjectSetup.sameValue(ProjectSetup.emptyProfiles(["profiles": ["pr": NSNull(), "nightly": ["timeLimit": "3h"]]]),
+                                           ["profiles": ["pr": [String: Any](), "nightly": ["timeLimit": "3h"]]]))
+        }
+    }
+
+    /// A second setup of a project that is set up costs nothing: with run options in the config file, or the JSON
+    /// file of an earlier version at the root, init stops before it builds or tries anything (it used to measure for
+    /// minutes and then write nothing). `--dry-run` still measures and shows the file; `--force` replaces.
+    @Test func initStopsBeforeTheTrialsWhenTheFileAlreadyHasRunOptions() throws {
+        try withTemporaryDirectory { directory in
+            let yaml = directory.appendingPathComponent("xcmutate.yml")
+            var options = ProjectSetup.Options(root: directory, configFile: yaml, executable: "/nonexistent/xcmutate", cwd: directory)
+            options.runner = .swiftpm
+            // No file, or a file without run options: nothing to refuse
+            #expect(ProjectSetup.refusalBeforeTrials(options) == nil)
+            try "# what to mutate\nexclude:\n  - Generated/**\n".write(to: yaml, atomically: true, encoding: .utf8)
+            #expect(ProjectSetup.refusalBeforeTrials(options) == nil)
+
+            let text = "# the team's notes\nexclude:\n  - Generated/**\nrun:\n  runner: swiftpm\nprofiles:\n  pr:\n    since: origin/develop\n  nightly:\n    timeLimit: 3h\n"
+            try text.write(to: yaml, atomically: true, encoding: .utf8)
+            let refusal = try #require(ProjectSetup.refusalBeforeTrials(options))
+            #expect(refusal[0] == "\(yaml.path) already has run options (run; profiles nightly, pr), so init built, tried and wrote nothing.")
+            #expect(refusal[1].hasPrefix("To check what the profile pr selects, without building: xcmutate plan --profile pr (add --since <base> when the pull request's base is not the profile's). To measure again and replace them: copy the file aside to compare with it, then the same init command with --force (the other keys of the file and its comments are kept). init --dry-run runs the same trials and only prints the file, so running it before --force measures twice."))
+            // The --prepare command given to init is in the plan it suggests: without it plan asks for it
+            options.prepare = "xcodegen generate"
+            let prepared = try #require(ProjectSetup.refusalBeforeTrials(options))
+            #expect(prepared[1].hasPrefix("To check what the profile pr selects, without building: xcmutate plan --profile pr --prepare 'xcodegen generate' (add --since"))
+            options.prepare = nil
+            // Another file than the one a run finds at the root, and another root than the current directory: the
+            // commands that init suggests name them
+            var elsewhere = options
+            elsewhere.configFile = directory.appendingPathComponent("ci/mutation.yml")
+            elsewhere.cwd = directory.appendingPathComponent("ci")
+            #expect(ProjectSetup.suggestedArguments(elsewhere) == " --root \(GitOwnership.shellQuoted(directory.path)) --config \(GitOwnership.shellQuoted(elsewhere.configFile.path))")
+            #expect(ProjectSetup.suggestedArguments(options) == "")
+            elsewhere.configFile = yaml
+            elsewhere.prepare = "make"
+            #expect(ProjectSetup.suggestedArguments(elsewhere) == " --root \(GitOwnership.shellQuoted(directory.path)) --prepare make")
+            var kept = options
+            kept.configFile = directory.appendingPathComponent("xcmutate.config.json")
+            // Another config file beside the one init wrote: a run finds two, so the commands name the file
+            try "exclude: []\n".write(to: kept.configFile, atomically: true, encoding: .utf8)
+            #expect(ProjectSetup.suggestedArguments(options) == " --config \(GitOwnership.shellQuoted(yaml.path))")
+            try FileManager.default.removeItem(at: kept.configFile)
+            // Inside a git repository a command started in a subdirectory takes the top as its root: no --root then
+            var inside = options
+            inside.cwd = directory.appendingPathComponent("ci")
+            try FileManager.default.createDirectory(at: inside.cwd, withIntermediateDirectories: true)
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = ["-C", directory.path, "init", "-q"]
+            try git.run()
+            git.waitUntilExit()
+            #expect(ProjectSetup.suggestedArguments(inside) == "")
+            inside.root = inside.cwd
+            inside.configFile = inside.cwd.appendingPathComponent("xcmutate.yml")
+            #expect(ProjectSetup.suggestedArguments(inside) == " --root \(GitOwnership.shellQuoted(inside.cwd.path))")
+            // perform says it and returns 1 without building or trying: the executable for the trials does not exist,
+            // and no work directory is made
+            var said: [String] = []
+            #expect(try ProjectSetup.perform(options) { said.append($0) } == 1)
+            #expect(said == refusal)
+            #expect(try String(contentsOf: yaml, encoding: .utf8) == text)
+            // --dry-run and --force go on to the trials
+            options.dryRun = true
+            #expect(ProjectSetup.refusalBeforeTrials(options) == nil)
+            options.dryRun = false
+            options.force = true
+            #expect(ProjectSetup.refusalBeforeTrials(options) == nil)
+            options.force = false
+
+            // A profile pr without since: the plan it suggests has --since
+            try "profiles:\n  pr:\n    selectTests: reach\n".write(to: yaml, atomically: true, encoding: .utf8)
+            let noBase = try #require(ProjectSetup.refusalBeforeTrials(options))
+            #expect(noBase[1].hasPrefix("To check what the profile pr selects, without building: xcmutate plan --profile pr --since <base of the pull request> (the profile has no base). "))
+            // A file without the profile pr has no plan to suggest
+            try "run:\n  runner: swiftpm\n".write(to: yaml, atomically: true, encoding: .utf8)
+            let noProfile = try #require(ProjectSetup.refusalBeforeTrials(options))
+            #expect(noProfile[0].contains("(run)") && noProfile[1].hasPrefix("To measure again"))
+            // Profiles without run are run options too
+            try "profiles:\n  nightly:\n    timeLimit: 3h\n".write(to: yaml, atomically: true, encoding: .utf8)
+            let profilesOnly = try #require(ProjectSetup.refusalBeforeTrials(options))
+            #expect(profilesOnly[0] == "\(yaml.path) already has run options (profiles nightly), so init built, tried and wrote nothing.")
+
+            // The JSON file of an earlier version: init would replace it only with --force, so it stops before the trials
+            let json = directory.appendingPathComponent("xcmutate.config.json")
+            try #"{"exclude": ["Old/**"], "run": {"scheme": "App"}, "profiles": {"pr": {"since": "main"}}, "_why": {}}"#.write(to: json, atomically: true, encoding: .utf8)
+            try FileManager.default.removeItem(at: yaml)
+            let targets = try ProjectSetup.targets(given: nil, root: directory)
+            options.configFile = targets.target
+            options.legacyConfig = targets.legacy
+            let legacy = try #require(ProjectSetup.refusalBeforeTrials(options))
+            #expect(legacy[0] == "\(json.path) is the config file of versions up to 0.14. init would write xcmutate.yml instead, with its settings (exclude) carried over; its run options (run; profiles pr) would be replaced by those of init, and remove xcmutate.config.json, so that there is one config file. It does that only with --force. Nothing was built, tried or written.")
+            #expect(legacy[1].hasPrefix("To write it: the same init command with --force, which runs the trials once (xcmutate.config.json is removed then; git still has it). init --dry-run runs the same trials and only prints the file, so running it before --force measures twice. To keep the JSON file: the same init command with --config \(GitOwnership.shellQuoted(json.path))."))
+            said = []
+            #expect(try ProjectSetup.perform(options) { said.append($0) } == 1)
+            #expect(said == legacy && !FileManager.default.fileExists(atPath: yaml.path))
+            // A file that does not parse is left to the discovery, which names the error: no advice to use --force
+            try #"{"exclude": ["#.write(to: json, atomically: true, encoding: .utf8)
+            #expect(ProjectSetup.refusalBeforeTrials(options) == nil)
+            try #"{"exclude": ["Old/**"], "run": {"scheme": "App"}, "profiles": {"pr": {"since": "main"}}, "_why": {}}"#.write(to: json, atomically: true, encoding: .utf8)
+            #expect(ProjectSetup.refusalBeforeTrials(options) != nil)
+            try "run: [unclosed\n".write(to: yaml, atomically: true, encoding: .utf8)
+            #expect(throws: (any Error).self) { try ConfigFile.object(at: yaml) }
+            #expect(ProjectSetup.refusalBeforeTrials(options) == nil)
+            try FileManager.default.removeItem(at: yaml)
+            // --config naming the JSON file writes JSON: its run options are refused as those of a YAML file are
+            let named = try ProjectSetup.targets(given: json, root: directory)
+            options.configFile = named.target
+            options.legacyConfig = named.legacy
+            let jsonRefusal = try #require(ProjectSetup.refusalBeforeTrials(options))
+            #expect(jsonRefusal[0].contains("already has run options (run; profiles pr)") && jsonRefusal[1].contains("(the other keys of the file are kept)"))
+        }
+    }
+
+    /// Without a default branch the profile pr has no base, and a run of it would mutate every file: init says so
+    /// instead of leaving the key out silently.
+    @Test func aProfileWithoutADefaultBranchSaysThatItHasNoBase() {
+        var facts = Self.facts()
+        facts.defaultBranch = nil
+        let none = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 100), fast: Self.trial(seconds: 40), fastOptions: Self.fastOptions)
+        #expect(none.profiles["pr"]?["since"] == nil)
+        #expect(none.reasons.contains("pr.since: not written: git knows no default branch (origin/HEAD, origin/main, origin/master, main or master); give --since <base of the pull request> to each run, or add since to this profile"))
+        facts.defaultBranch = "origin/main"
+        let found = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 100), fast: Self.trial(seconds: 40), fastOptions: Self.fastOptions)
+        #expect(found.profiles["pr"]?["since"] as? String == "origin/main")
+        #expect(found.reasons.contains("pr.since: the lines changed since the default branch; for a pull request with another base, give --since <base> to run"))
+    }
+
     /// A command that cannot be started is said as such, not as one that did not end in time (on Linux, init said
     /// that `xcodebuild -list` had not ended within 5 minutes, less than a second after it started).
     @Test func aListThatCouldNotBeStartedIsNotATimeout() {
