@@ -11,8 +11,8 @@ diff, purpose, key, operator, status, kind, shared_process, duration_seconds, re
 execution_order), and --runs, its --json summary, of which `runs` gives each run's setup (`setup_seconds`: generation,
 copy, builds, baseline, the runs that start shared processes, the final baseline), the final baseline alone
 (`final_baseline_seconds`, which comes after the mutants), the runs without mutants that start shared processes
-(`startup_run_seconds` over `startup_run_processes`), the number of workers left at the end (`workers`) and wall-clock
-time (`total_seconds`). --validation-rows, the rows of the validation runs
+(`startup_run_seconds` over `startup_run_processes`), the number of workers left at the end (`workers`) and of
+those that ran side by side (`parallel_workers`), and wall-clock time (`total_seconds`). --validation-rows, the rows of the validation runs
 with their labels, are scored and never learned from.
 
 The model, one worker. Time counts from the start of the command: a run's setup first (without the final baseline,
@@ -51,7 +51,9 @@ out.
 
 Orders, each a total order with ties broken by today's place and then the key:
 
-- today: the order of the rows (the run's selection order; with --time-limit and --max-mutants, today's run order).
+- today: the order of the rows (the report's order, in which the tool runs its mutants). A sample (`sampled` in
+  `incomplete`) may have run in another order (with --time-limit, by the sample's ranks), which the report does not
+  keep: for it, today is the journal's order (`execution_order`), and without that the run is not replayed.
 - recorded: the order in which the run's journal settled the mutants (`execution_order`); without it, today's.
 - cheap-first: the median own time of the operator in the other diffs, lowest first.
 - gap-rate: distinct gaps per second of the operator in the other diffs, highest first.
@@ -63,7 +65,7 @@ that have one; without any estimate an order is today's.
 
 A run is not replayed, and is listed with the reason, when its setup or a part of it is missing (`setup_missing`), it
 has a row without a key or an operator, a mutant that ran has no time, its wall-clock time is shorter than its setup,
-it ran with several workers (`workers` above 1, or own times that exceed its mutant phase, as when a worker was lost
+it ran with several workers (`workers` or `parallel_workers` above 1, or own times that exceed its mutant phase, as when a worker was lost
 and the count left at the end is 1: a one-worker replay does not model them), or the
 campaign marks its timing as not that of one whole run: it stopped before its end (`incomplete` with timeLimit,
 gateDecided or interrupted: its pending mutants have no rows), is one shard, was continued with --resume, or merges
@@ -247,6 +249,11 @@ def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode, key
     if partial:
         return base | {"skipped": "timing not that of one whole run: " + ", ".join(partial)}
     running = [row for row in rows if ran(row)]
+    if "sampled" in (incomplete if isinstance(incomplete, list) else []):
+        # The report keeps the order of the files, and a sample may have run by its ranks: today is the journal's order
+        if any(row.get("execution_order") is None for row in running):
+            return base | {"skipped": "a sample whose run order the rows do not give (no journal)"}
+        running.sort(key=lambda row: row["execution_order"])
     untimed = [row["key"] for row in running if not isinstance(row.get("duration_seconds"), (int, float))]
     if untimed:
         return base | {"skipped": f"mutants that ran without a time: {len(untimed)}"}
@@ -255,7 +262,7 @@ def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode, key
     phase = total - setup if isinstance(total, (int, float)) else None
     if phase is not None and phase < 0:
         return base | {"skipped": "wall-clock time shorter than the setup"}
-    workers = run.get("workers")
+    workers = max([value for value in (run.get("workers"), run.get("parallel_workers")) if isinstance(value, int)], default=None)
     if isinstance(workers, int) and workers > 1:
         return base | {"skipped": f"{workers} workers, which one worker does not model"}
     if phase is not None and own > phase * 1.1 + 1:

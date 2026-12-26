@@ -354,6 +354,7 @@ def summarize(campaign):
             "startup_run_seconds": (durations.get("breakdown") or {}).get("startupRunSeconds"),
             "startup_run_processes": (durations.get("breakdown") or {}).get("startupRunProcesses"),
             "recheck_mutants": (durations.get("breakdown") or {}).get("recheckMutants"),
+            "parallel_workers": (durations.get("breakdown") or {}).get("workers"),
             "final_baseline_seconds": durations.get("finalBaselineSeconds") if isinstance(durations.get("finalBaselineSeconds"), (int, float)) else None,
             "setup_seconds": setup, "setup_missing": [name for name, value in setup_parts.items() if not isinstance(value, (int, float))],
             "builds": durations.get("buildCount"), "mutant_seconds": run_counts["seconds"], "timed": run_counts["timed"],

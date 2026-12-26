@@ -170,6 +170,38 @@
    "setup_seconds": 10,
    "total_seconds": 100,
    "recheck_mutants": 1
+  },
+  {
+   "run": "c13",
+   "project": "AppC",
+   "diff": "c13",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "incomplete": [
+    "sampled"
+   ]
+  },
+  {
+   "run": "c14",
+   "project": "AppC",
+   "diff": "c14",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "incomplete": [
+    "sampled"
+   ]
+  },
+  {
+   "run": "c15",
+   "project": "AppC",
+   "diff": "c15",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "workers": 1,
+   "parallel_workers": 2
   }
  ]
 }

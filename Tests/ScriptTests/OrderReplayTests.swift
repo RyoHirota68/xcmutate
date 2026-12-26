@@ -163,6 +163,11 @@ import Testing
         // One worker left at the end, but own times that only several workers give
         #expect(Self.run(summary, "c9")["skipped"] as? String == "own times exceed the mutant phase: several workers, which one worker does not model")
         #expect(Self.run(summary, "c11")["skipped"] as? String == "2 workers, which one worker does not model")
+        // Two workers side by side before one was dropped
+        #expect(Self.run(summary, "c15")["skipped"] as? String == "2 workers, which one worker does not model")
+        // A sample runs today in the journal's order, and without a journal it is not replayed
+        #expect(Self.hashes(Self.run(summary, "c13"), "today") == ["132", "131"])
+        #expect(Self.run(summary, "c14")["skipped"] as? String == "a sample whose run order the rows do not give (no journal)")
         #expect(Self.run(summary, "c4")["skipped"] as? String == "timing not that of one whole run: continued with --resume, a merge of shards")
         // With nothing to scale, a run without mutant time is still replayed under --time wall
         let a3 = Self.run(try Self.replay(["--time", "wall"]), "a3")
