@@ -1469,6 +1469,31 @@ struct ConfigJournalAndReportTests {
             == ["note", "/work/src/D.swift:4:9: error: another file", "/other/C.swift:4:9: error: outside"])
     }
 
+    /// What a failed build without the lines' mutants pins goes as collateral, never as an examined CompileError: that
+    /// build fails for a cause not pinned yet. The log is read without the lines' errors first, then with them.
+    @Test func whatAFailedBaseBuildPinsGoesAsCollateral() {
+        var m = ConfigJournalAndReportTests.mutant(0, file: "C.swift", line: 4)
+        m.regionLines = LineSpan(start: 4, end: 4)
+        let line = RunSession.UnpinpointedLine(file: "C.swift", line: 4, mutants: [m], description: "C.swift:4:9: x")
+        let other = ConfigJournalAndReportTests.mutant(1, file: "C.swift", line: 9)
+        let root = URL(fileURLWithPath: "/work/src")
+        var read: [String] = []
+        let direct = RunSession.pinnedOutside(in: "/work/src/C.swift:4:9: error: a\n/work/src/C.swift:9:9: error: b", base: [other], lines: [line], root: root) { log in
+            read.append(log)
+            return log.contains(":9:9:") ? [CompileCulprit(mutant: other, attribution: .direct, detail: "C.swift:9:9: b")] : []
+        }
+        #expect(read == ["/work/src/C.swift:9:9: error: b"])
+        #expect(direct.map(\.attribution) == [.line] && direct.first?.detail.contains("C.swift:9:9: b") == true)
+        // Nothing without the lines' errors: read with them; a collateral attribution stays as it is
+        read = []
+        let declaration = RunSession.pinnedOutside(in: "/work/src/C.swift:4:9: error: a", base: [other], lines: [line], root: root) { log in
+            read.append(log)
+            return log.isEmpty ? [] : [CompileCulprit(mutant: other, attribution: .declaration, detail: "d")]
+        }
+        #expect(read == ["", "/work/src/C.swift:4:9: error: a"])
+        #expect(declaration.map(\.attribution) == [.declaration] && declaration.first?.detail == "d")
+    }
+
     /// The lists in the messages of collateral exclusions stop after three places, with an ellipsis only when more follow.
     @Test func theListsOfExcludedPlacesStopAfterThree() {
         func mutants(_ count: Int) -> [Mutant] {

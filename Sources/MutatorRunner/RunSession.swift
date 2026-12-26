@@ -677,9 +677,15 @@ public final class RunSession {
                 var unresolvedReason = outcome.reason ?? ""
                 if outcome.baseFailed, let baseLog {
                     let baseText = (try? String(contentsOf: baseLog, encoding: .utf8)) ?? ""
-                    // Not a compiler error (a crash of the build, a full disk, a failed script phase): the lines are
-                    // not given up for it; the next pass builds again (and stops as any build without compiler errors)
-                    if CompilerDiagnostic.errors(inLog: baseText).isEmpty { continue }
+                    // Not a compiler error (a crash of the compiler, a full disk, a failed script phase): the lines are
+                    // not given up for it, and the run stops as for any build that fails without compiler errors
+                    if CompilerDiagnostic.errors(inLog: baseText).isEmpty {
+                        throw RunError.stage("build", Self.buildFailureWithoutCompilerErrors(log: baseText, destination: config.xcode.destination,
+                                                                                            destinationSource: Self.source(of: "destination", settings: config.settings),
+                                                                                            githubActions: DestinationAdvice.onGitHubActions,
+                                                                                            removedBesidePackage: removedBesidePackage)
+                                             + missingFileHint(inLog: baseText), log: baseLog.path)
+                    }
                     let outside = Self.pinnedOutside(in: baseText, base: base, lines: analysis.lines, root: sourceDirectory) { analyzeCompileErrors(in: $0, mutants: base).culprits }
                     if outside.isEmpty, let first = CompilerDiagnostic.errors(inLog: Self.withoutDiagnostics(on: analysis.lines, in: baseText, root: sourceDirectory)).first {
                         // A cause that the log does not pin on a mutant: the lines go, and the warning says where
@@ -2307,12 +2313,18 @@ public final class RunSession {
 
     /// The mutants of `base` that the log of a failed build of `base` pins (`analyze`, as `analyzeCompileErrors` reads a
     /// log): first without the errors on `lines`, whose own mutants are not in that build, so that nothing of `base`
-    /// covers them; when that pins none, with them (a mutant of their declaration that changes what they use; removed
-    /// with its declaration, so not counted as examined, and the lines stay in the build).
+    /// covers them; when that pins none, with them (a mutant of their declaration that changes what they use). That
+    /// build is known to fail for a cause that is not pinned yet, which may also be what puts an error on a mutant's
+    /// line: each one goes as collateral (removed with the lines' errors, not examined), not as a CompileError of its own.
     static func pinnedOutside(in log: String, base: [Mutant], lines: [UnpinpointedLine], root: URL,
                               analyze: (String) -> [CompileCulprit]) -> [CompileCulprit] {
-        let outside = analyze(withoutDiagnostics(on: lines, in: log, root: root))
-        return outside.isEmpty ? analyze(log) : outside
+        var outside = analyze(withoutDiagnostics(on: lines, in: log, root: root))
+        if outside.isEmpty { outside = analyze(log) }
+        return outside.map { culprit in
+            guard !culprit.attribution.isCollateral else { return culprit }
+            return CompileCulprit(mutant: culprit.mutant, attribution: .line,
+                                  detail: "\(MutantResult.collateralDetailPrefix)the build without the mutants of the lines with errors (removed with them, not examined): \(culprit.detail)")
+        }
     }
 
     /// The build log without the error lines of a diagnostic on one of `lines` (every line of each group, the path read
