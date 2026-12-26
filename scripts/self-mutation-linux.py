@@ -395,7 +395,8 @@ def position(entry):
 
 
 def listed(tool, platform, files, since):
-    """The mutants of `xcmutate list --destination 'platform=<platform>'` for the selection."""
+    """The mutants of `xcmutate list --destination 'platform=<platform>'` for the selection, and the candidates that it
+    leaves out."""
     command = [tool, "list", "--format", "json", "--destination", f"platform={platform}"]
     command += (["--since", since] if since else []) + ["--"] + files
     done = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
@@ -406,15 +407,17 @@ def listed(tool, platform, files, since):
     except ValueError:
         raise Refused(f"xcmutate list for {platform} printed no JSON")
     mutants = []
+    ignored = []
     for entry in result.get("files") or []:
         if entry.get("skippedReason"):
             # A file that could not be read for one platform cannot be compared
             raise Refused(f"xcmutate list skipped {entry.get('file')} ({entry.get('skippedReason')})")
         mutants += entry.get("mutants") or []
+        ignored += entry.get("ignored") or []
     keys = [mutant.get("key") for mutant in mutants]
     if len(set(keys)) != len(keys):
         raise Refused(f"xcmutate list for {platform} gave a key twice")
-    return mutants
+    return mutants, ignored
 
 
 def digest(path):
@@ -442,11 +445,12 @@ def linux_only_keys(queue):
     check_tool(plan)
     result = dict(version=VERSION, head=plan["head"], tool=plan["tool"], toolDigest=plan["toolDigest"],
                   builtFrom=plan.get("builtFrom"),
-                  arguments=plan["arguments"], selection=[], keys=[], sameKeyAsMacOS=[], onlyMacOS=None, notListed=None)
+                  arguments=plan["arguments"], selection=[], keys=[], sameKeyAsMacOS=[], notCompared=[], onlyMacOS=None,
+                  notListed=None)
     try:
         files, since = selection_words(plan["arguments"])
-        linux = listed(plan["tool"], "Linux", files, since)
-        mac = listed(plan["tool"], "macOS", files, since)
+        linux, _ = listed(plan["tool"], "Linux", files, since)
+        mac, mac_ignored = listed(plan["tool"], "macOS", files, since)
     except Refused as refusal:
         # The run of the parts goes on; the summary says why this code was not run
         result["notListed"] = str(refusal)
@@ -455,15 +459,22 @@ def linux_only_keys(queue):
     # places, and a selection by changed lines keeps or drops a mutant alike for both platforms. (The candidates that a
     # listing leaves out are not compared: --since keeps those by their first line, and mutants by any line.) Under
     # `#if` evaluated for Linux, each key names one of these
+    # Only where macOS leaves the candidate out as a branch of `#if` that it does not compile: a mutant that macOS leaves
+    # out for another reason (the switches of one expression, which `#if` inside a closure changes) is in code that
+    # macOS compiles and its tests may run, so Linux alone does not decide it. A Linux mutant with neither at its place
+    # (--since keeps a left-out candidate by its first line only) is not run either: `notCompared`
     mac_places = {position(mutant) for mutant in mac}
+    mac_inactive = {position(entry) for entry in mac_ignored if entry.get("reason") == "inactive-if-config"}
     linux_places = {position(mutant) for mutant in linux}
-    only_linux = [mutant for mutant in linux if position(mutant) not in mac_places]
+    only_linux = [mutant for mutant in linux if position(mutant) not in mac_places and position(mutant) in mac_inactive]
+    not_compared = [mutant for mutant in linux if position(mutant) not in mac_places and position(mutant) not in mac_inactive]
     mac_keys = {mutant["key"] for mutant in mac}
     # The run takes the same selection with --only: the limits that the tool applies after it (the switches of one
     # expression) and the files that declare operators are then those of the listing
     result.update(selection=(["--since", since] if since else []) + files,
                   keys=sorted(mutant["key"] for mutant in only_linux),
                   sameKeyAsMacOS=sorted(mutant["key"] for mutant in only_linux if mutant["key"] in mac_keys),
+                  notCompared=sorted(mutant["key"] for mutant in not_compared),
                   onlyMacOS=sum(1 for mutant in mac if position(mutant) not in linux_places))
     return result
 
@@ -504,7 +515,8 @@ def run_linux_only(plan_path, directory):
 def classify_linux_only(plan_path, directory):
     plan = read_linux_only_plan(plan_path)
     result = dict(version=VERSION, head=plan["head"], planned=len(plan["keys"]), onlyMacOS=plan.get("onlyMacOS"),
-                  notListed=plan.get("notListed"), sameKeyAsMacOS=plan.get("sameKeyAsMacOS") or [], decided={},
+                  notListed=plan.get("notListed"), sameKeyAsMacOS=plan.get("sameKeyAsMacOS") or [],
+                  notCompared=plan.get("notCompared") or [], decided={},
                   notDecided=[])
     if not plan["keys"]:
         return result
@@ -542,6 +554,12 @@ def print_linux_only(result):
         return
     print(f"Code that only Linux compiles, at {str(result['head'])[:12]}: {result['planned']} mutants"
           f" (and {result['onlyMacOS']} in code that only macOS compiles, left to macOS)")
+    if result.get("notCompared"):
+        print(f"  not run: {len(result['notCompared'])} mutant(s) that only the Linux listing makes, at places where the"
+              " macOS listing has no branch of #if that macOS does not compile (another reason, or a line that --since"
+              " did not select); not decided")
+        for key in result["notCompared"]:
+            print(f"    {key}")
     if not result["planned"]:
         return
     for status in DECIDED_LINUX_ONLY:
@@ -647,7 +665,8 @@ def main():
             result = linux_only_keys(options.queue)
             write_json(options.json, result)
             print(f"code that only Linux compiles: not listed, {result['notListed']}" if result["notListed"] else
-                  f"code that only Linux compiles: {len(result['keys'])} mutants; only macOS: {result['onlyMacOS']}")
+                  f"code that only Linux compiles: {len(result['keys'])} mutants; only macOS: {result['onlyMacOS']}"
+                  f"; not compared: {len(result['notCompared'])}")
             return 0
         if options.command == "run-linux-only":
             return run_linux_only(options.plan, options.directory)

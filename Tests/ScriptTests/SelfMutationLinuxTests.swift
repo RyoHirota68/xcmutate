@@ -251,10 +251,13 @@ import Testing
             try writeExecutable(Self.fakeList, to: tool)
             let calls = directory.appendingPathComponent("calls.jsonl")
             // K1 in code that both compile, M1 and M2 in macOS's branches, L1 and L2 in Linux's; the branches of M2 and
-            // L2 hold the same text, so that both have the key X
+            // L2 hold the same text, so that both have the key X. T at line 9, which macOS leaves out for another
+            // reason (as the limit of switches in one expression can, when `#if` inside a closure changes the count),
+            // is code that macOS compiles: not decided on Linux
             let lists: [String: Any] = [
-                "platform=Linux": Self.listing([("K1", 1), ("L1", 3), ("X", 4)], inactive: [2, 5]),
-                // L1's candidate is not listed here, as when --since keeps the mutant by a later line of it
+                "platform=Linux": Self.listing([("K1", 1), ("L1", 3), ("X", 4), ("T", 9)], inactive: [2, 5]),
+                // L1's candidate is not listed here, as when --since keeps the mutant by a later line of it: not
+                // compared, and not run
                 "platform=macOS": Self.listing([("K1", 1), ("M1", 2), ("X", 5)], inactive: [4]),
             ]
             var environment = ["FAKE_CALLS": calls.path,
@@ -275,8 +278,9 @@ import Testing
             }
             try plan(["--runner", "swiftpm", "--since", "abc"], head: head)
             let listed = try list()
-            #expect(listed.status == 0 && listed.output.contains("2 mutants; only macOS: 2"), "\(listed.output)")
-            #expect(listed.json?["keys"] as? [String] == ["L1", "X"])
+            #expect(listed.status == 0 && listed.output.contains("1 mutants; only macOS: 2; not compared: 2"), "\(listed.output)")
+            #expect(listed.json?["keys"] as? [String] == ["X"])
+            #expect(listed.json?["notCompared"] as? [String] == ["L1", "T"])
             #expect(listed.json?["sameKeyAsMacOS"] as? [String] == ["X"])
             #expect(listed.json?["selection"] as? [String] == ["--since", "abc"])
             #expect(listed.json?["head"] as? String == head && listed.json?["builtFrom"] as? String == head)
@@ -286,7 +290,7 @@ import Testing
             try? FileManager.default.removeItem(at: calls)
             try plan(["--runner=swiftpm", "Sources/A.swift"], head: head)
             let files = try list()
-            #expect(files.json?["keys"] as? [String] == ["L1", "X"] && files.json?["selection"] as? [String] == ["Sources/A.swift"])
+            #expect(files.json?["keys"] as? [String] == ["X"] && files.json?["selection"] as? [String] == ["Sources/A.swift"])
             #expect(((try? String(contentsOf: calls, encoding: .utf8)) ?? "").contains(#""--", "Sources/A.swift"]"#))
             // Another option of run could make other mutants than the list: not listed, and the parts go on
             try plan(["--runner", "swiftpm", "--since", "abc", "--operators", "boundary"], head: head)
@@ -359,10 +363,11 @@ import Testing
         try withTemporaryDirectory { directory in
             let (repository, head) = try Self.repository(directory)
             let plan = directory.appendingPathComponent("linux-only-plan.json")
-            func write(_ keys: [String], notListed: String? = nil) throws {
+            func write(_ keys: [String], notListed: String? = nil, notCompared: [String] = []) throws {
                 var body: [String: Any] = ["keys": keys, "head": head, "tool": "/t/xcmutate", "onlyMacOS": 4,
                                            "sameKeyAsMacOS": keys.contains("L2") ? ["L2"] : [], "selection": ["--since", "abc"]]
                 if let notListed { body["notListed"] = notListed }
+                body["notCompared"] = notCompared
                 try JSONSerialization.data(withJSONObject: body).write(to: plan)
             }
             let verdicts = [("L1", "Killed"), ("L2", "Survived"), ("L3", "NotReached"), ("L4", "Crash")]
@@ -421,6 +426,10 @@ import Testing
             try write([])
             let none = try Self.run(repository, ["classify-linux-only", plan.path, directory.appendingPathComponent("missing").path])
             #expect(none.status == 0 && none.output.contains(": 0 mutants"), "\(none.output)")
+            // Mutants that only the Linux listing makes, without a branch that macOS leaves out at their place: named, not run
+            try write([], notCompared: ["T"])
+            let notCompared = try Self.run(repository, ["classify-linux-only", plan.path, directory.appendingPathComponent("missing").path])
+            #expect(notCompared.status == 0 && notCompared.output.contains("not run: 1 mutant(s) that only the Linux listing makes") && notCompared.output.contains("    T\n"), "\(notCompared.output)")
             try write([], notListed: "the selection holds --operators")
             let unlisted = try Self.run(repository, ["classify-linux-only", plan.path, directory.appendingPathComponent("missing").path])
             #expect(unlisted.status == 0 && unlisted.output.contains("not run, the selection holds --operators"), "\(unlisted.output)")
