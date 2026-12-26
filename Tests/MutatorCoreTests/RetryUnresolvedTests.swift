@@ -67,6 +67,11 @@ import Testing
         let shard = try RetryUnresolved.read(Self.data([], ["shard": ["index": 1, "count": 4, "candidates": 40, "candidatesDigest": "x"]]))
         #expect(shard.notExaminedThen.count == 1 && shard.notExaminedThen[0].hasPrefix("the report is of shard 1 of 4 (--shard)"))
         #expect(try RetryUnresolved.read(Self.data([], ["shard": ["index": 1, "count": 4], "mergedShards": 4])).notExaminedThen.isEmpty)
+        // Every mutant has a result, but the last check was stopped, or not repeated after --resume (#474)
+        let stopped = try RetryUnresolved.read(Self.data([], ["interrupted": true, "timeLimitReached": true, "stoppedCheck": "finalBaseline"]))
+        #expect(stopped.notExaminedThen == ["the check for state left by earlier runs (finalBaseline) was stopped"])
+        let notRepeated = try RetryUnresolved.read(Self.data([], ["checksNotRepeated": ["worker 2"]]))
+        #expect(notRepeated.notExaminedThen == ["the check for state left by earlier runs on worker 2 was not repeated after --resume"])
         let oldSample = try RetryUnresolved.read(Self.data([], ["sampling": ["limit": 50, "candidates": 400]]))
         #expect(oldSample.notExaminedThen == ["the run was a sample (--max-mutants) whose left-out mutants the report does not list"])
     }

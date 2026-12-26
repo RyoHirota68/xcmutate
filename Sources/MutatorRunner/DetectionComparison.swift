@@ -79,6 +79,15 @@ public enum DetectionComparison {
         } else if (before.testSelection == nil) != (after.testSelection == nil) {
             problems.append("only one of the reports says which tests it ran")
         }
+        // Every mutant may have a result while the check for state left by earlier runs has none (#474)
+        for (name, report) in [("before", before), ("after", after)] {
+            if let stopped = report.stoppedCheck {
+                problems.append("the run \(name) the change was stopped in its check for state left by earlier runs (\(stopped))")
+            }
+            if let places = report.checksNotRepeated, !places.isEmpty {
+                problems.append("the run \(name) the change continued one whose check for state left by earlier runs cannot be repeated (\(places.joined(separator: ", ")))")
+            }
+        }
         if before.tool.version != after.tool.version {
             notes.append("the reports were written by different versions (\(before.tool.version), \(after.tool.version)); verdict rules can differ between versions")
         }

@@ -176,6 +176,13 @@ public enum RetryUnresolved {
             let why = json["timeLimitReached"] as? Bool == true ? "the time limit was reached" : json["gateDecidedEarly"] as? Bool == true ? "the gate was decided early" : "the run was interrupted"
             source.notExaminedThen.append("\(pending) mutants were not run (\(why))")
         }
+        // Every mutant may have a result while the check for state left by earlier runs has none (#474)
+        if let stopped = json["stoppedCheck"] as? String {
+            source.notExaminedThen.append("the check for state left by earlier runs (\(stopped)) was stopped")
+        }
+        if let places = json["checksNotRepeated"] as? [String], !places.isEmpty {
+            source.notExaminedThen.append("the check for state left by earlier runs on \(places.joined(separator: ", ")) was not repeated after --resume")
+        }
         if let sampling = json["sampling"] as? [String: Any] {
             if let omitted = (sampling["omittedKeys"] as? [String])?.count {
                 if omitted > 0 { source.notExaminedThen.append("\(omitted) mutants were left out of a sample (--max-mutants)") }

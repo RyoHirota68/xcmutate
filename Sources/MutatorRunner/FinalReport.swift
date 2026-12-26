@@ -25,6 +25,8 @@ struct FinalReport {
     var interrupted: Bool
     var timeLimitReached: Bool
     var gateDecision: String?
+    var stoppedCheck: RunEnd.Phase? = nil
+    var checksNotRepeated: [String] = []
     var sampling: RunReport.Sampling?
     var shard: RunReport.Shard?
     var pendingKeys: [String]
@@ -51,6 +53,8 @@ struct FinalReport {
         report.timeLimitReached = interrupted && timeLimitReached ? true : nil
         report.gateDecidedEarly = interrupted && gateDecision != nil ? true : nil
         report.gateDecision = interrupted ? gateDecision : nil
+        report.stoppedCheck = interrupted ? stoppedCheck?.rawValue : nil
+        report.checksNotRepeated = checksNotRepeated.isEmpty ? nil : checksNotRepeated
         report.sampling = sampling
         report.shard = shard
         report.pendingKeys = pendingKeys

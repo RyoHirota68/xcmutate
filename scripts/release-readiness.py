@@ -1234,7 +1234,8 @@ def whole_run_at(report, selection, head):
     return (commit.get("sha") == head and commit.get("dirty") is False and not commit.get("configChanged")
             and selection.get("head") == head
             and report.get("interrupted") is False and report.get("unevaluatedCount") == 0
-            and not report.get("pendingKeys") and isinstance(report.get("startedAt"), str)
+            and not report.get("pendingKeys") and not report.get("stoppedCheck") and not report.get("checksNotRepeated")
+            and isinstance(report.get("startedAt"), str)
             and isinstance(report.get("finishedAt"), str))
 
 

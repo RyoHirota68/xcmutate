@@ -139,18 +139,19 @@ Check the exit code first.
 | 2 | The tool or the build failed (`[build]`, `[work-dir]`, `[only]`, …) | Read the message and the log it names. Fix the command, or report the problem |
 | 3, 4, 5 | A gate failed | These appear only if you passed a gate option (`--fail-on-survived`, `--fail-under`, `--baseline-report`) |
 | 6 | The tests fail, or none ran, without any mutant | Stop. Report the failing tests. Do not go on until the tests pass. When no test is named and the log shows that a sandbox or a permission kept `xcodebuild` from starting the tests of a package, see step 1, item 2 |
-| 7 | Some mutants could not be run | Read the `workerDropped` and `runnerError` warnings. This says nothing about the tests. Usually the simulator is the cause; report it |
+| 7 | Some mutants could not be run, or, with a gate option, the check for state left by earlier runs was stopped or not repeated (without a gate these end with 0 and `complete: false`) | Read the `workerDropped`, `runnerError`, `timeLimit` and `checkNotRepeated` warnings. This says nothing about the tests. Usually the simulator is the cause; report it. A run stopped in that check (`stoppedCheck` in `mutation.json`) or resumed after it needs a run without `--resume` |
 | 64 | The options are wrong | Read the message and fix the command |
 | 130 | Interrupted | The report covers what finished. `--resume` with the same options continues |
 
-Then read `complete`, `warnings`, `unevaluatedCount`, `interrupted` and `pendingCount` in `agent.json` before the gaps. When `complete` is false, the report covers only part of the selection, and `incompleteReasons` says why: `interrupted`, `timeLimit`, `gateDecided`, `sampled`, `shard`, `unevaluated`, `collateral`, `skippedFiles` or `unknownKeys`; the `warnings` name the files and mutants. Then no gaps does not mean that the selection has none; say so in your report.
+Then read `complete`, `warnings`, `unevaluatedCount`, `interrupted` and `pendingCount` in `agent.json` before the gaps. When `complete` is false, the report covers only part of the selection, and `incompleteReasons` says why: `interrupted`, `timeLimit`, `gateDecided`, `sampled`, `shard`, `unevaluated`, `collateral`, `skippedFiles`, `unknownKeys` or `checkNotRepeated`; the `warnings` name the files and mutants. Then no gaps does not mean that the selection has none; say so in your report.
 
 | Warning | What it means for you |
 |---|---|
 | `workerDropped`, `runnerError` | Mutants could not be run. Report what the message says (often a system dialog on the simulator) |
 | `stateLeak`, `dependentTests` | A test leaves state behind, or needs another suite to run first. Results are valid; name the test in your report |
 | `testSelectionFallback`, `reachSelectionUnavailable`, `sharedProcessUnavailable`, `directLaunchUnavailable` | A faster mode was not used. The run was slower; the results are valid |
-| `sampled`, `timeLimit` | The report covers part of the mutants. Say how many were left out. After `timeLimit`, `--resume` can run the rest ("Other situations" below) |
+| `sampled`, `timeLimit` | The report covers part of the mutants. Say how many were left out. After `timeLimit`, `--resume` can run the rest ("Other situations" below), unless every mutant had a result and the limit stopped the last check: then run again without `--resume` |
+| `checkNotRepeated` | The run continued one that was stopped in its check for state left by earlier runs, which `--resume` cannot repeat. The results stand without it and a gate is not confirmed. Run again without `--resume` |
 | `unknownKey` | A key given to `--only` no longer exists, because the code it names changed (step 6) |
 | `testFilterUnmatched` | An `--only-testing` or `--skip-testing` value matched no test, so the run used other tests than you meant. Fix the value (the first part is the test target) and run again |
 | `noReach` | No test runs any of the changed code (or the test process could not write its record). Every gap is `notReached`. Check that the tests you selected are the ones for this code |

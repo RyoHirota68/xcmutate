@@ -530,7 +530,7 @@ What each code says about the tests; [reports.md](reports.md#gates-and-exit-code
 | 4 | `--fail-under`: the score is below the threshold | They have gaps |
 | 5 | `--baseline-report`: an undetected mutant that the earlier report does not have | The change added a gap |
 | 6 | The tests fail without any mutant, or no test ran | Fix the tests or the selection first |
-| 7 | Not everything could be examined: mutants could not be run (with or without a gate; the report says how many beside its score), or a gate was requested and mutants were not run before `--time-limit` or a file could not be mutated | Nothing about the tests. Do not read it as "the tests are weak". If mutants could not be run, read the `workerDropped` warning: the simulator or the tests without mutants are what failed |
+| 7 | Not everything could be examined: mutants could not be run (with or without a gate; the report says how many beside its score), or a gate was requested and mutants were not run before `--time-limit`, the limit stopped the check for state left by earlier runs (`stoppedCheck`), a resumed run could not repeat that check (`checkNotRepeated`), or a file could not be mutated | Nothing about the tests. Do not read it as "the tests are weak". If mutants could not be run, read the `workerDropped` warning: the simulator or the tests without mutants are what failed |
 | 2 | The run itself did not work: build, simulator, the tool; or the time limit was reached before the first mutant | Nothing |
 | 64 | The options are wrong | Nothing |
 | 130 | Interrupted (the job was canceled) | Nothing |
@@ -547,7 +547,7 @@ In the order in which they should be tried:
    - The exit code is 0 without a gate. With a gate it is the gate's own code if the results so far already fail it (a survivor is a survivor), and otherwise 7, because a run that did not finish cannot confirm a gate.
    - Set the limit below the job's `timeout-minutes`, so that the job ends with a report instead of being canceled without one.
    - The limit counts from the start of the run and must leave room for the build and the two runs of the tests without mutants. If it is reached before the first mutant, there is no report and the exit code is 2.
-   - `--resume` continues a run that the limit cut short, in the same work directory.
+   - `--resume` continues a run that the limit cut short, in the same work directory. When the limit stopped the check after the last mutant (`stoppedCheck`), a resumed run cannot repeat that check and a gate on it ends with 7: run again without `--resume`.
 4. `--max-mutants 200`: examine at most that many mutants.
    - Which ones is decided by their stable keys alone. Each file gives a share of the sample in proportion to its mutants, and within a file the keys are taken in the order of their SHA-256. The same sources give the same sample in every run and on every machine. A change in one file reorders the mutants of that file only, and moves at most a few mutants of other files in or out of the sample.
    - With `--time-limit`, the sampled mutants run in an order that alternates between the files, in proportion to their shares of the sample (the order of the keys' priorities that choose the sample, so that the first k mutants of the order are the sample of `--max-mutants k`). Without a time limit they run file by file, which keeps the mutants of a shared process close together and its runs without mutants short. The reports keep the order of the files.

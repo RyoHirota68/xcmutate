@@ -142,7 +142,9 @@ def whole_run(directory, runner, statuses=(0,)):
                                      ("stopped when the gate was decided", report.get("gateDecidedEarly")),
                                      ("a sample", report.get("sampling")),
                                      ("one shard", report.get("shard")),
-                                     ("keys left to run", report.get("pendingKeys"))) if flag]
+                                     ("keys left to run", report.get("pendingKeys")),
+                                     ("stopped in its last check", report.get("stoppedCheck")),
+                                     ("its last check not repeated after --resume", report.get("checksNotRepeated"))) if flag]
     if short:
         raise Refused(f"the run in {directory} is not whole: {', '.join(short)}")
     # A file that the tool could not mutate has no keys, so the keys left to macOS would not be the rest of the selection

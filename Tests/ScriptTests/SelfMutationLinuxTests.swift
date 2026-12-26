@@ -92,6 +92,8 @@ import Testing
                 ("cut", Self.linuxArguments, [:], ["interrupted": true, "pendingKeys": ["K2"]], [("K1", "Killed")],
                  "not whole: interrupted, keys left to run"),
                 ("shard", Self.linuxArguments, [:], ["shard": ["index": 1, "count": 2]], [("K1", "Killed")], "one shard"),
+                ("check", Self.linuxArguments, [:], ["checksNotRepeated": ["worker 2"]], [("K1", "Killed")],
+                 "its last check not repeated after --resume"),
                 ("twice", Self.linuxArguments, [:], [:], [("K1", "Killed"), ("K1", "Survived")], "given twice"),
                 ("elsewhere", Self.linuxArguments, [:], ["commit": ["sha": "other"]], [("K1", "Killed")], "was made at other"),
                 ("platform", Self.linuxArguments, [:], ["generator": ["platform linux"]], [("K1", "Killed")],
