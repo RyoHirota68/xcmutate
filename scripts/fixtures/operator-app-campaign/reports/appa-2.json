@@ -1052,6 +1052,21 @@
    "attempts": 1,
    "detail": "error",
    "collateral": true
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::ruleIdle()::logical-connector::0000",
+    "operator": "logical-connector",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Accepted",
+   "killedBy": [],
+   "attempts": 0
   }
- ]
+ ],
+ "resumedCount": 5,
+ "skippedFiles": {
+  "Sources/App/Generated.swift": "parseError"
+ }
 }
