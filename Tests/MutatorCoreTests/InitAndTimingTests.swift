@@ -841,6 +841,24 @@ struct InitAndTimingTests {
         }
     }
 
+    /// On Linux without a default branch the profile pr holds nothing but reasons: it is written as an empty mapping,
+    /// so that the file reads back as what init chose (a key followed only by comments reads as null).
+    @Test func aProfileWithoutKeysIsWrittenAsAnEmptyMapping() throws {
+        try withTemporaryDirectory { directory in
+            var facts = ProjectSetup.Facts(container: ("package", "."), scheme: "", destination: "platform=macOS", isSimulator: false)
+            facts.runner = .swiftpm
+            facts.onLinux = true
+            facts.impactMap = (".build/xcmutate/impact.json", "in .build, which git ignores")
+            let recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 20), fast: nil, fastOptions: Self.fastOptions)
+            #expect(recommendation.profiles["pr"].map { $0.keys.allSatisfy { $0.hasPrefix("_") } } == true)
+            let output = try ProjectSetup.output(recommendation, target: directory.appendingPathComponent("xcmutate.yml"), legacy: nil)
+            #expect(output.text.contains("\n  pr: {}\n"), "\(output.text)")
+            let read = try #require(try ConfigFile.yamlValue(output.text) as? [String: Any])
+            #expect(((read["profiles"] as? [String: Any])?["pr"] as? [String: Any])?.isEmpty == true)
+            #expect(output.text.contains("\n  nightly:\n"))
+        }
+    }
+
     /// A second setup of a project that is set up costs nothing: with run options in the config file, or the JSON
     /// file of an earlier version at the root, init stops before it builds or tries anything (it used to measure for
     /// minutes and then write nothing). `--dry-run` still measures and shows the file; `--force` replaces.

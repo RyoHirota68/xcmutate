@@ -550,7 +550,11 @@ public enum ProjectSetup {
         written += "\nrun:\n" + yamlBlock(recommendation.run, indent: 2)
         written += "\nprofiles:"
         for name in recommendation.profiles.keys.sorted() {
-            written += "\n  \(ConfigFile.yamlKey(name)):\n" + yamlBlock(recommendation.profiles[name] ?? [:], indent: 4)
+            // A profile with nothing but reasons (pr on Linux without a default branch) is an empty mapping: a key
+            // followed only by comments would read as null
+            let profile = recommendation.profiles[name] ?? [:]
+            let empty = !profile.keys.contains { !$0.hasPrefix("_") }
+            written += "\n  \(ConfigFile.yamlKey(name)):\(empty ? " {}" : "")\n" + yamlBlock(profile, indent: 4)
         }
         parts.append(written)
         return parts.joined(separator: "\n\n") + "\n"
