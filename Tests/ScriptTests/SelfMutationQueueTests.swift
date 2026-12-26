@@ -700,6 +700,19 @@ import Testing
 @Suite struct SelfMutationSplitReplayTests {
     static let script = repositoryRoot.appendingPathComponent("scripts/self-mutation-split-replay.py").path
 
+    /// Short arrivals take slots and count among the waits of pull requests; background lines are ignored.
+    @Test func shortArrivalsAreReplayedWithThePullRequests() throws {
+        try withTemporaryDirectory { directory in
+            let arrivals = directory.appendingPathComponent("arrivals.txt")
+            try "0 short 5\n0 foreground 5\n0 background 60\n".write(to: arrivals, atomically: true, encoding: .utf8)
+            let result = try #require(runProcess("/usr/bin/python3", [Self.script, "--synthetic", "200", "--parts", "2", "--slots", "3",
+                                                                       "--arrivals", arrivals.path, "--json"]))
+            #expect(result.status == 0, "\(result.output)")
+            let json = try #require(JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
+            #expect((json["splits"] as? [[String: Any]])?.first?["pull_requests"] as? Int == 2, "\(result.output)")
+        }
+    }
+
     @Test func comparesSplitsOfARecordedSelection() throws {
         try withTemporaryDirectory { directory in
             // Eight mutants of a minute each, in a report of one session whose mutant phase took ten minutes, two of

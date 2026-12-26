@@ -641,32 +641,35 @@ def pick(used, count, low):
     return (above or free or [None])[0]
 
 
-def queued_refusal(kind, used, background, ahead, count, reserve, load, low=None, every=False, short=0, lane=0):
+def queued_refusal(kind, used, background, ahead, count, reserve, load, low=None, every=False, short=(), lane=0):
     """Like `refusal`, after the waiters `ahead` have taken what the rule lets them: ("queue", …) when they leave
     nothing for this caller although the slots alone would let it in. `used` holds the numbers of the slots in use (1
     for the first); `ahead`, oldest first, the class, number of slots, reservation and load limit of each waiter, which
     may differ from the caller's: a waiter whose own limits keep it out takes nothing. A caller or waiter with `every`
     (the limits of the config file) counts every slot in use, also those beyond its number; the others count only the
-    slots up to their number. `short` is the number of live short owners and `lane` the short lane (the same for every
-    waiter). Returns the reason (None: the caller may take a slot) and the slots in use once the waiters ahead took
+    slots up to their number. `short` holds the numbers of the slots of live short owners, counted the same way, and
+    `lane` is the short lane (the same for every waiter). Returns the reason (None: the caller may take a slot) and the slots in use once the waiters ahead took
     theirs."""
     def within(number, used, every):
         return len(used) if every else sum(1 for index in used if index <= number)
-    used = set(used)
-    alone = refusal(kind, within(count, used, every), background, count, reserve, short, lane)
+    used, short = set(used), set(short)
+    alone = refusal(kind, within(count, used, every), background, count, reserve, within(count, short, every), lane)
     for other, its_count, its_reserve, its_limit, *its_every in ahead:
         if load > its_limit:
             continue
-        reason = refusal(other, within(its_count, used, bool(its_every and its_every[0])), background, its_count,
-                         its_reserve, short, lane)
+        its = bool(its_every and its_every[0])
+        reason = refusal(other, within(its_count, used, its), background, its_count, its_reserve,
+                         within(its_count, short, its), lane)
         if reason is None:
-            used.add(pick(used, its_count, its_count if low is None else low))
+            taken = pick(used, its_count, its_count if low is None else low)
+            used.add(taken)
             background += other == BACKGROUND
-            short += other == SHORT
+            if other == SHORT:
+                short.add(taken)
     if alone:
         return alone, used
-    return ("queue" if refusal(kind, within(count, used, every), background, count, reserve, short, lane)
-            else None), used
+    return ("queue" if refusal(kind, within(count, used, every), background, count, reserve,
+                               within(count, short, every), lane) else None), used
 
 
 def position(ticket=None):
@@ -695,12 +698,6 @@ def try_take(count, reserve, options, request, ticket=None, place=None, limit=fl
             judged[path] = (info, stale(info))
     tickets = ahead_of(options.kind, place)
     with Guard():
-        # A short waiter that queued after the tickets were read goes first too: it is judged at the next look
-        seen = {os.path.basename(path) for path, *_ in tickets}
-        if options.kind != SHORT and any(name not in seen and name != place
-                                         and parse(os.path.join(QUEUE, name)).kind == SHORT
-                                         for name in ticket_names()):
-            return None, "queue"
         owners = {}
         for path in all_slots(count):
             info = owner(path)
@@ -713,20 +710,29 @@ def try_take(count, reserve, options, request, ticket=None, place=None, limit=fl
                 else:
                     continue    # beyond the slots in use: left in place, as before, but holds nothing
             owners[path] = info
-        used = {int(re.fullmatch(re.escape(PREFIX) + r"(\d*)", path).group(1) or 1)
-                for path, info in owners.items() if info is not None}
+        def number(path):
+            return int(re.fullmatch(re.escape(PREFIX) + r"(\d*)", path).group(1) or 1)
+        used = {number(path) for path, info in owners.items() if info is not None}
         background = sum(1 for info in owners.values() if info is not None and info.kind == BACKGROUND)
         # Counted over the same slots as those in use (`queued_refusal`): every slot with the config file, else only
         # those up to the caller's number
-        short = sum(1 for path, info in owners.items() if info is not None and info.kind == SHORT
-                    and (adaptive or path in slots))
+        short = {number(path) for path, info in owners.items() if info is not None and info.kind == SHORT}
         def its_limits(info):
             """The number of slots, reservation, load limit and `every` of a waiter: the caller's own when both follow
             the config file (or the ticket names none), else those it was started with."""
             if adaptive and info.adaptive == CONF:
                 return count, info.limits[1] if info.limits else reserve, limit, True
             return (info.limits or (count, reserve, limit)) + (adaptive and not info.limits,)
-        ahead = [(info.kind or FOREGROUND,) + its_limits(info) for path, info in waiting(tickets)]
+        live = waiting(tickets)
+        # A short waiter that queued after the tickets were read goes first too: taken as waiting (whether it still
+        # runs is judged at the next look), after the short waiters read before it
+        seen = {os.path.basename(path) for path, *_ in tickets}
+        late = [(os.path.join(QUEUE, name), parse(os.path.join(QUEUE, name))) for name in ticket_names()
+                if options.kind != SHORT and name not in seen and name != place]
+        late = [(path, info) for path, info in late if info.kind == SHORT]
+        shorts = [entry for entry in live if entry[1].kind == SHORT]
+        live = shorts + late + [entry for entry in live if entry[1].kind != SHORT]
+        ahead = [(info.kind or FOREGROUND,) + its_limits(info) for path, info in live]
         tickets = (parse(os.path.join(QUEUE, name)) for name in ticket_names())
         low = min([count] + [its_limits(info)[0] for info in tickets if info.limits and info.limits[0] >= 1])
         reason, used = queued_refusal(options.kind, used, background, ahead, count, reserve, load, low, adaptive,

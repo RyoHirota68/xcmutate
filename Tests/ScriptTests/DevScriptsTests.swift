@@ -403,6 +403,29 @@ import Testing
         }
     }
 
+    /// Short owners and short waiters ahead count only over the slots of each one judged (the rule of `queued_refusal`,
+    /// as `acquire` applies it).
+    @Test func shortSlotsAreCountedOverTheSlotsOfEachWaiter() throws {
+        let code = """
+        import importlib.machinery, importlib.util, sys
+        loader = importlib.machinery.SourceFileLoader("heavy", sys.argv[1])
+        spec = importlib.util.spec_from_loader("heavy", loader)
+        heavy = importlib.util.module_from_spec(spec)
+        loader.exec_module(heavy)
+        inf = float("inf")
+        # Foreground owners of slots 1 and 2, a short owner of slot 4. A foreground waiter ahead with 3 slots: of
+        # those, 2 hold owners that are not short, all its lane leaves it, so it takes nothing and the caller (4
+        # slots) may take slot 3
+        print(heavy.queued_refusal(heavy.FOREGROUND, {1, 2, 4}, 0, [(heavy.FOREGROUND, 3, 1, inf)], 4, 1, 0, low=3,
+                                   short={4}, lane=1)[0])
+        # A short waiter ahead with 5 slots takes slot 5, beyond the caller's: the caller's slot 3 stays free for it
+        print(heavy.queued_refusal(heavy.FOREGROUND, {1, 2}, 0, [(heavy.SHORT, 5, 1, inf)], 4, 1, 0, low=4,
+                                   short=set(), lane=1))
+        """
+        let result = try #require(runProcess("/usr/bin/python3", ["-I", "-c", code, Self.script]))
+        #expect(result.output == "None\n(None, {1, 2, 5})\n", "\(result.output)")
+    }
+
     /// Callers that try at the same moment never hold more than the slots, nor background owners more than their share.
     @Test func simultaneousAttemptsKeepTheLimits() throws {
         try withTemporaryDirectory { directory in

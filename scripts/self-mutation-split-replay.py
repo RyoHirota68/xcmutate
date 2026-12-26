@@ -12,8 +12,8 @@ for its setup (the build, the baseline and the first shared test process of its 
 default 10; the runs of #264 measured 7 to 15 on a loaded Mac) plus the time of its mutants. A part goes to the first
 free slot that the rule of heavy-slot.py (`refusal`) allows, so this is both the fixed split started at once and a
 queue of n parts that workers take as slots become free: both start a part when a background slot is free. Arrivals
-of pull requests (foreground jobs, the format of scripts/heavy-slot-replay.py; background lines are ignored) take
-slots too.
+of pull requests (foreground and short jobs, the format of scripts/heavy-slot-replay.py; background lines are ignored)
+take slots too, short ones first, and the waits of pull requests are those of both.
 
 A mutant is put in a part as the tool does it (ShardAssignment: the first eight bytes of the SHA-256 of its stable key,
 modulo n). Its time is its `durationSeconds` in the report. In a report of one session (not resumed), those times are
@@ -132,7 +132,7 @@ def replay_split(mutants, count, setup, slots, reserve, arrivals):
             for index, length in enumerate(lengths)] + [dict(job) for job in arrivals]
     done = replay.simulate(sorted(jobs, key=lambda job: job["arrive"]), slots, reserve)
     background = [job for job in done if job["kind"] == heavy.BACKGROUND]
-    foreground = [job["start"] - job["arrive"] for job in done if job["kind"] == heavy.FOREGROUND]
+    foreground = [job["start"] - job["arrive"] for job in done if job["kind"] != heavy.BACKGROUND]
     limit = heavy.background_limit(slots, reserve)
     return dict(
         parts=count, mutants_per_part=[min(sizes), max(sizes)],
@@ -173,7 +173,7 @@ def main():
         sys.exit("self-mutation-split-replay: no mutants")
     arrivals = []
     if options.arrivals:
-        arrivals = [job for job in replay.read_arrivals(options.arrivals) if job["kind"] == heavy.FOREGROUND]
+        arrivals = [job for job in replay.read_arrivals(options.arrivals) if job["kind"] != heavy.BACKGROUND]
     rows = [replay_split(mutants, count, options.setup, options.slots, options.reserve, arrivals) for count in counts]
     work = sum(mutants.values()) / 60
     if options.json:
