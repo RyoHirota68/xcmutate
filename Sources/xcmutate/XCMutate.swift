@@ -1256,18 +1256,23 @@ struct Run: ParsableCommand {
     /// The work directory that the run will use is chosen only after the progress file is opened (choosing it takes
     /// its lock). A progress file at a report's default path in any of the tool's work directories would empty the
     /// report of an earlier run there, which may be this run's: refused before it is opened.
-    func checkProgressFileAgainstDefaultReports(cwd: URL) throws {
+    func checkProgressFileAgainstDefaultReports(cwd: URL, cacheRoot: URL = WorkDirectoryInfo.cacheRoot) throws {
         guard let progressFile = reports.progressFile, workDir == nil,
               let progress = FileUses.identity(of: URL(fileURLWithPath: progressFile, relativeTo: cwd)) else { return }
-        // The work directory that would hold it as `report/<name>`, compared as the files are (case, hard links)
-        let work = URL(fileURLWithPath: progress.canonical).deletingLastPathComponent().deletingLastPathComponent()
-        guard WorkDirectoryInfo.read(work)?.tool == ToolInfo.name else { return }
-        let destinations = try Self.reportDestinations(reporter: reporter, report: report, jsonOutput: jsonOutput, workURL: work, cwd: cwd)
-        if let same = destinations.first(where: { destination in
-            guard destination.byDefault, let path = destination.path, let report = FileUses.identity(of: path) else { return false }
-            return report.isSame(as: progress)
-        }) {
-            throw ValidationError("--progress-file and the \(same.format) report of \(same.option) (from default) may name the same file (\(progress.canonical)), the default path of that report in a work directory of \(ToolInfo.name): only one of them would be left; give one of them another path")
+        // The work directory that would hold it as `report/<name>`, and for an existing file (which a hard link may
+        // join to a report anywhere) every default work directory too; compared as the files are (case, hard links)
+        var candidates = [URL(fileURLWithPath: progress.canonical).deletingLastPathComponent().deletingLastPathComponent()]
+        if progress.inode != nil {
+            candidates += ((try? FileManager.default.contentsOfDirectory(at: cacheRoot, includingPropertiesForKeys: nil)) ?? []).sorted { $0.path < $1.path }
+        }
+        for work in candidates where WorkDirectoryInfo.read(work)?.tool == ToolInfo.name {
+            let destinations = try Self.reportDestinations(reporter: reporter, report: report, jsonOutput: jsonOutput, workURL: work, cwd: cwd)
+            if let same = destinations.first(where: { destination in
+                guard destination.byDefault, let path = destination.path, let report = FileUses.identity(of: path) else { return false }
+                return report.isSame(as: progress)
+            }) {
+                throw ValidationError("--progress-file and the \(same.format) report of \(same.option) (from default) may name the same file (\(progress.canonical)), the default path of that report in a work directory of \(ToolInfo.name): only one of them would be left; give one of them another path")
+            }
         }
     }
 

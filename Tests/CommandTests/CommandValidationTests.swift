@@ -295,7 +295,8 @@ import Testing
         func check(_ arguments: [String]) throws -> String? {
             let run = try #require(try XCMutate.parseAsRoot(XCMutate.rewrittenArguments(base + arguments)) as? Run)
             do {
-                try run.checkProgressFileAgainstDefaultReports(cwd: directory)
+                // The test's directory stands for the cache root, whose children are the default work directories
+                try run.checkProgressFileAgainstDefaultReports(cwd: directory, cacheRoot: directory)
                 return nil
             } catch {
                 return XCMutate.message(for: error)
@@ -314,6 +315,11 @@ import Testing
                 .contains("may name the same file") == true)
         }
         #expect(try check(["--reporter", "json", "--progress-file", work.appendingPathComponent("progress.jsonl").path]) == nil)
+        // An existing file elsewhere that is a hard link to the report: found through the default work directories
+        try Data("{}".utf8).write(to: URL(fileURLWithPath: progress))
+        let linked = directory.appendingPathComponent("linked.jsonl").path
+        try FileManager.default.linkItem(atPath: progress, toPath: linked)
+        #expect(try check(["--reporter", "json", "--progress-file", linked])?.contains("may name the same file") == true)
         // With --work-dir, the reports at their default paths are checked with the other files
         #expect(try check(["--reporter", "json", "--progress-file", progress, "--work-dir", directory.appendingPathComponent("other").path]) == nil)
     }
