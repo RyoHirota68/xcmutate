@@ -80,6 +80,7 @@ public enum ShardMerge {
             guard entry.report.retry == nil, entry.report.scope != "retry" else {
                 throw MergeError.invalidShard(entry.name, "it is the report of a run with --retry-unresolved, which does not take --shard")
             }
+            _ = try end(of: entry.report, name: entry.name)
             shards.append((entry.name, entry.report, shard))
         }
         let count = shards[0].shard.count
@@ -151,7 +152,6 @@ public enum ShardMerge {
         if let baselineWarning { warnings.append(baselineWarning) }
         var merged = base.report
         merged.results = results
-        merged.warnings = warnings
         merged.macroTargetFiles = macroTargetFiles.isEmpty ? nil : macroTargetFiles
         merged.shard = nil
         merged.mergedShards = count
@@ -175,8 +175,18 @@ public enum ShardMerge {
         if ordered.contains(where: { $0.commit?.configChanged == true }) { merged.commit?.configChanged = true }
         // A shard of a version that left the bodies of @inlinable declarations out does not have their mutants
         merged.inlinableBodies = ordered.allSatisfy { $0.inlinableBodies == true } ? true : nil
-        merged.interrupted = ordered.contains { $0.interrupted }
-        merged.timeLimitReached = ordered.contains { $0.timeLimitReached == true } ? true : nil
+        // One cause for the merged run, by precedence (`End`); each shard that stopped for another one keeps a warning
+        let ends = try shards.map { try end(of: $0.report, name: $0.name) }
+        let primary = ends.max() ?? .completed
+        merged.interrupted = primary != .completed
+        merged.timeLimitReached = primary == .timeLimit ? true : nil
+        // Only a signal can take precedence over a shard that stopped too: a time limit over another time limit is the same cause
+        if let first = zip(shards, ends).first(where: { $0.1 == primary }) {
+            for (s, end) in zip(shards, ends) where end != .completed && end != primary {
+                warnings.append(RunWarning(kind: "shardStopped", message: "Shard \(s.shard.index) of \(count) \(end.described) with \(s.report.pendingKeys.count) mutant\(s.report.pendingKeys.count == 1 ? "" : "s") not run; the merged run counts as interrupted because shard \(first.0.shard.index) \(primary.described)"))
+            }
+        }
+        merged.warnings = warnings
         merged.gateDecidedEarly = nil
         merged.gateDecision = nil
         merged.pendingKeys = ordered.flatMap(\.pendingKeys).sorted()
@@ -187,6 +197,41 @@ public enum ShardMerge {
                                                                      storedCount: try add(reuses.map(\.storedCount), "stored results"))
         merged.durations = try sum(ordered.map(\.durations))
         return merged
+    }
+
+    /// How the run of one shard ended. The cases are in order of precedence: the merged run ends as the greatest of
+    /// its shards' ends. A signal (an interrupt by the user, a job that was cancelled) comes first, because it asks the
+    /// merged run to end as interrupted (exit code 130) whatever the other shards did; then the time limit, a budget
+    /// that leaves mutants not run; then a run that finished.
+    /// (`Comparable` is synthesized from the order of the cases.)
+    enum End: Comparable {
+        case completed, timeLimit, signal
+
+        var described: String {
+            switch self {
+            case .completed: "finished"
+            case .timeLimit: "reached its time limit (--time-limit)"
+            case .signal: "was interrupted"
+            }
+        }
+    }
+
+    /// The end of a shard's run, from its report's flags, which are checked against each other first: a report whose
+    /// flags no run writes is refused, naming the report. A shard cut short with no mutant left to run (a stopped
+    /// final run without mutants) is valid; a report of an earlier version, without the optional flags, is read as
+    /// that version wrote it.
+    static func end(of report: RunReport, name: String) throws -> End {
+        if report.gateDecidedEarly == true || report.gateDecision != nil {
+            throw MergeError.invalidShard(name, "it says that --stop-when-gate-decided cut it short, and a shard takes no gate")
+        }
+        if report.timeLimitReached == true, !report.interrupted {
+            throw MergeError.invalidShard(name, "it says that the time limit was reached and that the run was not cut short")
+        }
+        if !report.interrupted, !report.pendingKeys.isEmpty {
+            throw MergeError.invalidShard(name, "it lists \(report.pendingKeys.count) mutant\(report.pendingKeys.count == 1 ? "" : "s") as not run and says that the run was not cut short")
+        }
+        guard report.interrupted else { return .completed }
+        return report.timeLimitReached == true ? .timeLimit : .signal
     }
 
     /// The elements of the lists in their first order, each once.

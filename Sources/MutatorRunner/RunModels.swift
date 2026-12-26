@@ -405,6 +405,8 @@ public struct RunReport: Codable, Sendable {
     /// Whether the run was cut short by an interrupt (Ctrl-C). When true, `results` contains only what had finished by then.
     public var interrupted = false
     /// true when it was `--time-limit` that cut the run short (then `interrupted` is true as well). Absent otherwise.
+    /// In a report of `merge`, the two flags give the one cause of the merged run (`ShardMerge.End`): `interrupted`
+    /// alone when any shard was interrupted by a signal, both when none was and a shard reached its time limit.
     public var timeLimitReached: Bool?
     /// true when `--stop-when-gate-decided` cut the run short because the gates' result could no longer change
     /// (then `interrupted` is true as well, and `pendingKeys` lists what was not run). Absent otherwise.

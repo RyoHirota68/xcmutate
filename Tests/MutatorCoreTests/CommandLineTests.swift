@@ -844,6 +844,52 @@ extension CommandLineTests {
             }
         }
     }
+
+    /// `merge` of generated JSON reports (#475): a shard that was interrupted and one that reached its time limit make
+    /// a partial report and exit 130, with a gate and without, in either order; two shards that reached their time
+    /// limit end like one run that did (no gate: 0; a gate that cannot be confirmed: 7).
+    @Test(.enabled(if: Self.available)) func mergeKeepsAnInterruptOverATimeLimit() throws {
+        try withTemporaryDirectory("xcmutate-cli") { directory in
+            let first = ShardTests.keys.filter { ShardAssignment.share(of: $0, count: 2) == 0 }.prefix(1)
+            let second = ShardTests.keys.filter { ShardAssignment.share(of: $0, count: 2) == 1 }.prefix(1)
+            func write(_ name: String, _ report: RunReport) throws -> String {
+                let url = directory.appendingPathComponent(name)
+                try JSONEncoder().encode(JSONReport(report: report)).write(to: url)
+                return url.path
+            }
+            let signal = try write("signal.json", ShardTests.shard(1, of: 2, pending: Set(first), end: .signal))
+            let deadline = try write("deadline.json", ShardTests.shard(2, of: 2, pending: Set(second), end: .timeLimit))
+            let deadline1 = try write("deadline-1.json", ShardTests.shard(1, of: 2, pending: Set(first), end: .timeLimit))
+            for (inputs, gate, status) in [([signal, deadline], [String](), ExitCodes.interrupted), ([deadline, signal], [], ExitCodes.interrupted),
+                                           ([signal, deadline], ["--fail-on-survived"], ExitCodes.interrupted),
+                                           ([deadline, signal], ["--fail-under", "50"], ExitCodes.interrupted),
+                                           ([deadline1, deadline], [], 0), ([deadline1, deadline], ["--fail-on-survived"], ExitCodes.incomplete)] {
+                let output = directory.appendingPathComponent("merged.json")
+                let agentOutput = directory.appendingPathComponent("agent.json")
+                for url in [output, agentOutput] { try? FileManager.default.removeItem(at: url) }
+                let result = try run(["merge"] + inputs + gate + ["--report", "json:\(output.path)", "--report", "agent:\(agentOutput.path)"], in: directory)
+                #expect(result.status == status, "\(inputs) \(gate): \(result.output)")
+                let data = try #require(FileManager.default.contents(atPath: output.path), "\(inputs) \(gate): no report")
+                let merged = try JSONDecoder().decode(RunReport.self, from: data)
+                #expect(merged.interrupted)
+                #expect(Set(merged.pendingKeys) == Set(first + second))
+                #expect(merged.results.count == ShardTests.keys.count - 2)
+                let agentData = try #require(FileManager.default.contents(atPath: agentOutput.path), "\(inputs) \(gate): no agent report")
+                let agent = try #require(try JSONSerialization.jsonObject(with: agentData) as? [String: Any])
+                let reasons = agent["incompleteReasons"] as? [String] ?? []
+                if status == ExitCodes.interrupted {
+                    #expect(merged.timeLimitReached == nil)
+                    #expect(merged.warnings.contains { $0.kind == "shardStopped" && $0.message.hasPrefix("Shard 2 of 2 reached its time limit") })
+                    #expect(reasons.contains("interrupted") && !reasons.contains("timeLimit"), "\(reasons)")
+                    #expect(result.output.contains("interrupted"), "\(result.output)")
+                } else {
+                    #expect(reasons.contains("timeLimit") && !reasons.contains("interrupted"), "\(reasons)")
+                    #expect(merged.timeLimitReached == true)
+                    #expect(!merged.warnings.contains { $0.kind == "shardStopped" })
+                }
+            }
+        }
+    }
 }
 
 // MARK: agent-guide --task

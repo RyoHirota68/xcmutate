@@ -468,13 +468,139 @@ struct ShardTests {
         #expect(throws: ShardMerge.MergeError.self) { try ShardMerge.merge(Self.named(commit)) }
     }
 
-    /// Mutants that a shard did not run stay pending: the merged report is interrupted and does not pass as complete.
+    /// Mutants that a shard did not run stay pending: the merged report is interrupted and does not pass as complete,
+    /// whether the shard was interrupted or reached its time limit, and whichever shard the other one is.
     @Test func pendingMutantsStayPending() throws {
         let pending = Self.keys.filter { ShardAssignment.share(of: $0, count: 2) == 1 }.prefix(2)
         let merged = try ShardMerge.merge(Self.named([Self.shard(1, of: 2), Self.shard(2, of: 2, pending: Set(pending))]))
         #expect(merged.interrupted)
         #expect(merged.pendingKeys == pending.sorted())
         #expect(merged.results.count == 38)
+        let other = Self.keys.filter { ShardAssignment.share(of: $0, count: 2) == 0 }.prefix(1)
+        for (first, second) in [(End.signal, End.timeLimit), (.timeLimit, .signal), (.timeLimit, .timeLimit), (.signal, .signal)] {
+            let merged = try ShardMerge.merge(Self.named([Self.shard(1, of: 2, pending: Set(other), end: first),
+                                                          Self.shard(2, of: 2, pending: Set(pending), end: second)]))
+            #expect(merged.pendingKeys == (other + pending).sorted(), "\(first), \(second)")
+            #expect(merged.results.count == 37, "\(first), \(second)")
+        }
+    }
+
+    typealias End = ShardMerge.End
+
+    /// The report of a shard that ended as `end`: a signal sets `interrupted` alone, a time limit both flags.
+    static func shard(_ index: Int, of count: Int, keys: [String] = keys, pending: Set<String> = [], end: End) -> RunReport {
+        var report = shard(index, of: count, keys: keys, pending: pending)
+        report.interrupted = end != .completed
+        report.timeLimitReached = end == .timeLimit ? true : nil
+        if end == .timeLimit { report.warnings.append(RunWarning(kind: "timeLimit", message: "The time limit (--time-limit 1h) was reached")) }
+        if end == .signal { report.warnings.append(RunWarning(kind: "interrupted", message: "The run was interrupted")) }
+        return report
+    }
+
+    /// The merged run ends as the shard that ended first in the order signal, time limit, finished (#475): a user's
+    /// interrupt on one shard is not lost when another shard reached its time limit, in any order of the reports, and
+    /// the text, the agent report and the exit decision say the same. A shard that stopped for another cause than the
+    /// merged run's keeps a warning that names it. An empty shard, finished or stopped with nothing left to run, counts
+    /// like any other.
+    @Test func theMergedRunEndsAsItsShardsByPrecedence() throws {
+        // Three shards, the third without mutants
+        let keys = Self.keys.filter { ShardAssignment.share(of: $0, count: 3) != 2 }
+        let first = keys.filter { ShardAssignment.share(of: $0, count: 3) == 0 }.prefix(1)
+        let second = keys.filter { ShardAssignment.share(of: $0, count: 3) == 1 }.prefix(1)
+        let cases: [(ends: [End], merged: End, warned: [Int])] = [
+            ([.completed, .completed, .completed], .completed, []),
+            ([.completed, .timeLimit, .completed], .timeLimit, []),
+            ([.signal, .completed, .completed], .signal, []),
+            ([.signal, .timeLimit, .completed], .signal, [2]),
+            ([.timeLimit, .timeLimit, .completed], .timeLimit, []),
+            // The empty shard was stopped in its final run without mutants: nothing pending, and still a stop
+            ([.completed, .completed, .signal], .signal, []),
+            ([.timeLimit, .completed, .signal], .signal, [1]),
+            ([.completed, .completed, .timeLimit], .timeLimit, []),
+        ]
+        for (ends, expected, warned) in cases {
+            let reports = ends.enumerated().map { i, end in
+                Self.shard(i + 1, of: 3, keys: keys, pending: end == .completed || i == 2 ? [] : Set(i == 0 ? first : second), end: end)
+            }
+            #expect(reports[2].results.isEmpty)
+            var encodings: Set<String> = []
+            for order in Self.permutations(reports) {
+                let merged = try ShardMerge.merge(Self.named(order))
+                encodings.insert(try Self.encoded(merged))
+                #expect(merged.interrupted == (expected != .completed), "\(ends)")
+                #expect(merged.timeLimitReached == (expected == .timeLimit ? true : nil), "\(ends)")
+                #expect(merged.endsAsInterrupted == (expected == .signal), "\(ends)")
+                #expect(Set(merged.pendingKeys) == Set(reports.flatMap(\.pendingKeys)), "\(ends)")
+                #expect(merged.results.count == keys.count - merged.pendingKeys.count, "\(ends)")
+                let stopped = merged.warnings.filter { $0.kind == "shardStopped" }
+                #expect(stopped.map(\.message).map { $0.components(separatedBy: " ")[1] } == warned.map(String.init), "\(ends): \(stopped)")
+                // The cause is named by the first shard (by index) that ended as the merged run did
+                let cause = (ends.firstIndex(of: expected) ?? 0) + 1
+                for warning in stopped {
+                    #expect(warning.message.hasSuffix("reached its time limit (--time-limit) with 1 mutant not run; the merged run counts as interrupted because shard \(cause) was interrupted"), "\(warning.message)")
+                }
+                // The text, the agent report and the time limit's line of the gate say the same cause
+                let header = TextReport.render(merged).split(separator: "\n").first.map(String.init) ?? ""
+                let agent = AgentReport(report: merged)
+                switch expected {
+                case .completed:
+                    #expect(!header.contains("—"), "\(ends): \(header)")
+                    #expect(agent.incompleteReasons?.contains("interrupted") != true && agent.incompleteReasons?.contains("timeLimit") != true, "\(ends)")
+                case .timeLimit:
+                    #expect(header.contains("TIME LIMIT REACHED"), "\(ends): \(header)")
+                    #expect(agent.incompleteReasons?.contains("timeLimit") == true, "\(ends)")
+                    #expect(merged.unexamined.contains { $0.contains("before the time limit") } == !merged.pendingKeys.isEmpty, "\(ends)")
+                case .signal:
+                    #expect(header.contains("INTERRUPTED"), "\(ends): \(header)")
+                    #expect(agent.incompleteReasons?.contains("interrupted") == true && agent.incompleteReasons?.contains("timeLimit") != true, "\(ends)")
+                }
+            }
+            #expect(encodings.count == 1, "\(ends): the merged report depends on the order of the reports")
+        }
+    }
+
+    /// A shard report whose flags no run writes is refused, with the report's name: a shard takes no gate, a time limit
+    /// is a way of being cut short, and a shard that was not cut short ran every mutant of its share. A report of an
+    /// earlier version, without the optional flags, is read as before.
+    @Test func contradictoryStopsAreRefused() throws {
+        let pending = Self.keys.filter { ShardAssignment.share(of: $0, count: 2) == 1 }.prefix(1)
+        var gate = Self.shard(2, of: 2, pending: Set(pending))
+        gate.gateDecidedEarly = true
+        gate.gateDecision = "fails: a mutant survived"
+        var decisionOnly = Self.shard(2, of: 2)
+        decisionOnly.gateDecision = "passes"
+        var decidedOnly = Self.shard(2, of: 2, pending: Set(pending))
+        decidedOnly.gateDecidedEarly = true
+        var limitOnly = Self.shard(2, of: 2)
+        limitOnly.timeLimitReached = true
+        var pendingButComplete = Self.shard(2, of: 2, pending: Set(pending))
+        pendingButComplete.interrupted = false
+        for (report, detail) in [(gate, "--stop-when-gate-decided"), (decisionOnly, "--stop-when-gate-decided"), (decidedOnly, "--stop-when-gate-decided"),
+                                 (limitOnly, "the time limit was reached and that the run was not cut short"),
+                                 (pendingButComplete, "lists 1 mutant as not run and says that the run was not cut short")] {
+            for order in Self.permutations([Self.shard(1, of: 2), report]) {
+                do {
+                    _ = try ShardMerge.merge(Self.named(order))
+                    Issue.record("merged: \(detail)")
+                } catch let ShardMerge.MergeError.invalidShard(name, message) {
+                    #expect(name == "shard-2.json")
+                    #expect(message.contains(detail), "\(message)")
+                }
+            }
+        }
+        // Checked before the rest of the merge: the report is named even when a shard is also missing
+        do {
+            _ = try ShardMerge.merge(Self.named([limitOnly]))
+            Issue.record("merged without shard 1")
+        } catch let ShardMerge.MergeError.invalidShard(name, message) {
+            #expect(name == "shard-2.json")
+            #expect(message.contains("the time limit was reached"), "\(message)")
+        }
+        // An earlier version wrote no timeLimitReached: a stop with pending keys is an interrupt
+        var older = Self.shard(2, of: 2, pending: Set(pending))
+        older.timeLimitReached = nil
+        let merged = try ShardMerge.merge(Self.named([Self.shard(1, of: 2), older]))
+        #expect(merged.endsAsInterrupted)
     }
 
     /// The JSON report keeps the shard, and `merge` reads it back.
