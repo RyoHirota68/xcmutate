@@ -314,8 +314,8 @@ struct TestOnlyChangeTests {
         #expect(credit("PricingTests/discounted(price:)", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == false)
         #expect(credit("PricingTests", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == false)
         #expect(credit("My-Tests/PricingTests", inTarget: ["My_Tests/PricingTests/discounted(price:)"]) == nil)
-        // A list that does not match killedBy is not used
-        #expect(credit(a, inTarget: ["X/a()", "Y/b()"]) == nil)
+        // Failed in another target only
+        #expect(credit(a, inTarget: ["X/PricingTests/discounted(price:)", "Y/PricingTests/discounted(price:)"]) == false)
         // Without it: the tests that ran tell when the suite of that name is in one target only
         #expect(credit(a, ranIn: [a, b]) == nil)
         #expect(credit(a, ranIn: [b]) == false)

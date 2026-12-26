@@ -63,7 +63,8 @@ public struct MutantResult: Codable, Sendable {
     /// Identifiers of the failed tests (for Killed / Crash).
     public var killedBy: [String]
     /// The tests of `killedBy` with their test target (`Target/Suite/test()`), when the run that decided the verdict
-    /// named the target of each of them (#519). `killedBy` names a test without its target; absent otherwise.
+    /// named the target of each of them (#519); a test that failed in two targets is listed with each. `killedBy`
+    /// names a test without its target; absent otherwise.
     public var killedByInTarget: [String]?
     public var durationSeconds: Double?
     public var attempts: Int

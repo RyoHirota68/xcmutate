@@ -197,7 +197,7 @@ public enum DetectionComparison {
     /// module name (`My-Tests` is `My_Tests`, as `swift test` names it) cannot be told.
     static func attribution(killedBy: [String], selectedTests: [String], inTarget: [String]? = nil, ranIn: [String]? = nil) -> Bool? {
         // A selected identifier is one of `-only-testing`: its first part is the target
-        if let inTarget, inTarget.count == killedBy.count, !inTarget.isEmpty {
+        if let inTarget, !inTarget.isEmpty {
             // `xcodebuild` names a target as the project does, `swift test` by its module (`My-Tests` is `My_Tests`), and
             // the report does not say which ran: a match only of the module names cannot be told from two targets
             // whose names differ in such characters

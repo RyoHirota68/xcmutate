@@ -913,14 +913,9 @@ final class MutantExecutor: @unchecked Sendable {
         results[mutant.id]?.killedByInTarget = Self.inTargets(record.killedBy, record.observations.last.map { [$0] } ?? [])
     }
 
-    /// A test that failed in a unit of a shared process, in the target of that unit: a name that failed in two targets
-    /// has no single one (nil).
-    static func note(_ test: String, failedIn target: String, in targets: inout [String: String?]) {
-        if let known = targets[test] { targets[test] = known == target ? target : nil } else { targets[test] = target }
-    }
-
     /// `killedBy` with the target of each test, from the failures of the given observations (the run that gave the
-    /// verdict, whose summary `killedBy` comes from); nil unless every failure of each test names the same one target.
+    /// verdict, whose summary `killedBy` comes from): a test that failed in two targets is listed in each. Nil unless
+    /// every failure of each test names its target.
     static func inTargets(_ killedBy: [String], _ observations: [MutantObservation]) -> [String]? {
         guard !killedBy.isEmpty else { return nil }
         // Each failure's test with its target, or nil when it names none (a name that already holds its target is kept)
@@ -930,8 +925,8 @@ final class MutantExecutor: @unchecked Sendable {
         }
         var named: [String] = []
         for test in killedBy {
-            guard let found = targets[test], found.count == 1, let only = found.first, let qualified = only else { return nil }
-            named.append(qualified)
+            guard let found = targets[test], !found.isEmpty, !found.contains(nil) else { return nil }
+            named += found.compactMap { $0 }.sorted()
         }
         return named
     }
@@ -1994,8 +1989,8 @@ final class MutantExecutor: @unchecked Sendable {
                 guard own.count == units.count, unitTests.count == units.count, setup.countsAgree(unitTests) else { continue }
                 settled.insert(mutant.id)
                 var failed: [String] = []
-                // The unit's target of each failing test (a name failing in two units has no single one)
-                var failedIn: [String: String?] = [:]
+                // The units' targets of each failing test
+                var failedIn: [String: [String]] = [:]
                 var seconds = 0.0
                 var killed = false
                 var reached = false
@@ -2007,7 +2002,8 @@ final class MutantExecutor: @unchecked Sendable {
                         seconds += time
                         for name in names {
                             if !failed.contains(name) { failed.append(name) }
-                            Self.note(name, failedIn: units[unit].target.blueprintName, in: &failedIn)
+                            let target = units[unit].target.blueprintName
+                            if failedIn[name, default: []].contains(target) == false { failedIn[name, default: []].append(target) }
                         }
                     case let .survived(_, time):
                         reached = true
@@ -2040,7 +2036,9 @@ final class MutantExecutor: @unchecked Sendable {
                     mutantSeconds += seconds
                     let summary = TestSummary(result: "Failed", totalTestCount: tests, passedTests: max(tests - failed.count, 0), failedTests: max(failed.count, 1),
                                               skippedTests: 0, expectedFailures: 0,
-                                              failures: failed.map { TestSummary.Failure(test: $0, message: "failed with the mutant on in a shared process", target: failedIn[$0] ?? nil) })
+                                              failures: failed.flatMap { name in
+                                                  (failedIn[name] ?? []).map { TestSummary.Failure(test: name, message: "failed with the mutant on in a shared process", target: $0) }
+                                              })
                     var observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: 1, exitStatus: 65, timedOut: false, summary: summary,
                                                         activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: inputs.timeout)
                     observation.sharedProcess = true
