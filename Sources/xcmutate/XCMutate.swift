@@ -1870,7 +1870,10 @@ enum WorkCopyFiles {
     /// Selects the Swift files tracked by git (plus untracked ones that are not ignored) using the default rules and the config's `exclude` (`FileSelector`).
     static func select(root: URL, patterns: [String]) throws -> FileSelector.Selection {
         let listing = try GitDiff.git(["-C", root.path, "ls-files", "-z", "-co", "--exclude-standard", "--", "*.swift"])
-        let paths = listing.split(separator: "\0").map(String.init)
+        // A path in a merge with a conflict is listed once per stage (up to three times): each is taken once, or its
+        // mutants would be made once per listing (#511)
+        var seen: Set<String> = []
+        let paths = listing.split(separator: "\0").map(String.init).filter { seen.insert($0).inserted }
         return FileSelector.select(paths: paths, patterns: patterns) { path in
             try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
         }
