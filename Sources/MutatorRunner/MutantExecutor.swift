@@ -923,14 +923,15 @@ final class MutantExecutor: @unchecked Sendable {
     /// verdict, whose summary `killedBy` comes from); nil unless every failure of each test names the same one target.
     static func inTargets(_ killedBy: [String], _ observations: [MutantObservation]) -> [String]? {
         guard !killedBy.isEmpty else { return nil }
+        // Each failure's test with its target, or nil when it names none (a name that already holds its target is kept)
         var targets: [String: Set<String?>] = [:]
         for failure in observations.flatMap({ $0.summary?.failures ?? [] }) {
-            targets[failure.test, default: []].insert(failure.target)
+            targets[failure.test, default: []].insert(failure.target.map { failure.targetInTest == true ? failure.test : "\($0)/\(failure.test)" })
         }
         var named: [String] = []
         for test in killedBy {
-            guard let found = targets[test], found.count == 1, let only = found.first, let target = only else { return nil }
-            named.append("\(target)/\(test)")
+            guard let found = targets[test], found.count == 1, let only = found.first, let qualified = only else { return nil }
+            named.append(qualified)
         }
         return named
     }

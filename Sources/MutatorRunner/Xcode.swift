@@ -634,6 +634,9 @@ public struct TestSummary: Codable, Sendable, Equatable {
         /// The test target of the test, when the run names it: `targetName` of the result bundle, the module of
         /// `swift test`, the unit of a shared process. `test` holds no target (#519).
         public var target: String? = nil
+        /// `test` already starts with `target`: `swift test` names a Swift Testing function outside a suite
+        /// `Module/function()`.
+        public var targetInTest: Bool? = nil
 
         /// Whether the failure is a crash of the process that ran the test.
         public var isCrash: Bool {

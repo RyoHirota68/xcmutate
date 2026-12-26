@@ -30,6 +30,15 @@ import Testing
         #expect(function.identifier == "LogicKitTests/fee()" && function.target == nil)
     }
 
+    @Test func aFailingFunctionOutsideASuiteIsMarkedAsNamedWithItsModule() throws {
+        let testing = SwiftPMRunnerTests.passingTesting.replacingOccurrences(
+            of: "</testsuite>", with: "  <testcase classname=\"LogicKitTests\" name=\"fee()\" time=\"0.1\"><failure message=\"Expectation failed\" /></testcase>\n  </testsuite>")
+        let xunit = try SwiftPMRunnerTests.write(SwiftPMRunnerTests.passingXCTest, testing)
+        let summary = try #require(SwiftPMResults.summary(xunit: xunit, log: ""))
+        let fee = try #require(summary.failures.first { $0.test == "LogicKitTests/fee()" })
+        #expect(fee.target == "LogicKitTests" && fee.targetInTest == true)
+    }
+
     @Test func aCrashedTestHasTheModuleThatNamesItNotThatOfATestOfTheSameNameElsewhere() throws {
         let line = { (name: String) in "error: Process '/Xcode/usr/bin/xctest -XCTest \(name) /work/All.xctest' exited with unexpected signal code 5" }
         #expect(SwiftPMResults.crashedXCTestModules(inLog: line("BTests.PricingTests/testA")) == ["PricingTests/testA()": "BTests"])
@@ -128,5 +137,9 @@ import Testing
         // A test of killedBy that no failure names (a crash that the log named), and an empty killedBy
         #expect(MutantExecutor.inTargets(["PricingTests/a()", "PricingTests/c()"], [Self.observation([a])]) == nil)
         #expect(MutantExecutor.inTargets([], [Self.observation([a])]) == nil)
+        // swift test's function outside a suite, whose name already holds its module, keeps the others' targets
+        let fee = TestSummary.Failure(test: "LogicKitTests/fee()", message: "m", target: "LogicKitTests", targetInTest: true)
+        #expect(MutantExecutor.inTargets(["PricingTests/a()", "LogicKitTests/fee()"], [Self.observation([a, fee])])
+                == ["AppUnitATests/PricingTests/a()", "LogicKitTests/fee()"])
     }
 }
