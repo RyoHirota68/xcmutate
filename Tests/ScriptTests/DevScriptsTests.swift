@@ -994,22 +994,26 @@ import Testing
     @Test func comparesTheShortLaneWithNone() throws {
         try withTemporaryDirectory { directory in
             let arrivals = directory.appendingPathComponent("arrivals.txt")
-            // Two whole checks arrive at once, a third at minute 5, a short rerun at minute 10
+            // Two whole checks arrive at once, a third at minute 5, a short rerun at minute 10; 3 slots, the
+            // reservation of 1
             try "0 foreground 60\n0 foreground 120\n5 foreground 60\n10 short 5\n"
                 .write(to: arrivals, atomically: true, encoding: .utf8)
-            let result = try #require(runProcess("/usr/bin/python3", [Self.script, arrivals.path, "--slots", "2", "--short-lane", "1", "--json"]))
+            let result = try #require(runProcess("/usr/bin/python3", [Self.script, arrivals.path, "--slots", "3", "--short-lane", "1", "--json"]))
             #expect(result.status == 0, "\(result.output)")
             let json = try #require(JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
             let results = try #require(json["results"] as? [String: [String: Any]])
             let lane = try #require(results["lane 1"]), none = try #require(results["lane 0"])
-            // No lane: at minute 60 the short rerun takes the freed slot before the check that waited longer
+            // No lane: the third check takes the third slot; the short rerun waits for the first to end
+            #expect((none["foreground"] as? [String: Any])?["longest"] as? Double == 0)
             #expect((none["short"] as? [String: Any])?["longest"] as? Double == 50)
-            #expect((none["foreground"] as? [String: Any])?["longest"] as? Double == 60)
-            // A lane of one of two slots: the whole checks run one at a time (the third starts at minute 180, 175 after
-            // it arrived); the short rerun starts at once
+            // A lane: the third slot stays for the short rerun, which starts at once; the third check waits
             #expect((lane["short"] as? [String: Any])?["longest"] as? Double == 0)
-            #expect((lane["foreground"] as? [String: Any])?["longest"] as? Double == 175)
-            let text = try #require(runProcess("/usr/bin/python3", [Self.script, arrivals.path, "--slots", "2", "--short-lane", "1"]))
+            #expect((lane["foreground"] as? [String: Any])?["longest"] as? Double == 55)
+            // Of 2 slots, the lane would take the one that the reservation keeps: none is kept
+            let two = try #require(runProcess("/usr/bin/python3", [Self.script, arrivals.path, "--slots", "2", "--short-lane", "1", "--json"]))
+            let twoResults = try #require((try JSONSerialization.jsonObject(with: Data(two.output.utf8)) as? [String: Any])?["results"] as? [String: [String: Any]])
+            #expect(NSDictionary(dictionary: twoResults["lane 1"] ?? [:]) == NSDictionary(dictionary: twoResults["lane 0"] ?? [:]))
+            let text = try #require(runProcess("/usr/bin/python3", [Self.script, arrivals.path, "--slots", "3", "--short-lane", "1"]))
             #expect(text.output.contains("short wait, longest"), "\(text.output)")
         }
     }
