@@ -72,6 +72,9 @@ struct ControlRunTests {
             case runnerErrorThenControlFails
             /// The tests pass, and the run leaves a file in `leftoversRoot`.
             case passesAndLeavesAFile
+            /// The first run of the mutant fails (a test that does not always pass, on a loaded destination); every
+            /// later run passes.
+            case failsTheFirstTimeOnly
         }
         /// How often each mutant was run.
         var runs: [Int: Int] = [:]
@@ -95,6 +98,9 @@ struct ControlRunTests {
         /// What a run leaves for B is removed only by a run in which suite A runs too (A cleans up, B does not).
         var onlyARemovesTheLeftover = false
         var recheck = false
+        /// A run is narrowed as the executor selected it, instead of by how often the mutant was run (the second run
+        /// taken for the recheck or the full confirmation).
+        var followsSelection = false
         /// `--confirm-kills full`: the second run of a mutant that its suite detected is not narrowed.
         var fullConfirmation = false
         /// Suite B passes only in a process in which suite A has run before it.
@@ -108,6 +114,15 @@ struct ControlRunTests {
         var controlsStopPassing = false
         /// On this worker, only the first run without mutants (the one before it is used) passes.
         var workerThatStopsWorking: Int?
+        /// This worker stops working (its runs without mutants fail) once it has made the second run of a mutant.
+        var workerThatStopsAtASecondRun: Int?
+        /// After the first run of this mutant, no run without mutants passes.
+        var everythingStopsAfter: Int?
+        /// The tests do not pass without mutants on this worker at the start: it is not used.
+        var workerNotUsed: Int?
+        /// On this worker a run of the whole selection ends without a result (RunnerError), and from then on its runs
+        /// without mutants fail.
+        var workerThatLosesARunOfEveryTest: Int?
         private var workerControls: [Int: Int] = [:]
         /// The runs without mutants with these numbers (from 1) fail, whatever else happens (A/one(), or no test with
         /// `controlFailuresNameNoTest`).
@@ -146,15 +161,31 @@ struct ControlRunTests {
         }
 
         func execute(_ mutant: Mutant, worker: Int, attempt: Int) throws -> (MutantObservation, log: String) {
+            try execute(mutant, worker: worker, attempt: attempt, selected: [])
+        }
+
+        func execute(_ mutant: Mutant, worker: Int, attempt: Int, selected: [String]?) throws -> (MutantObservation, log: String) {
             lock.lock()
             defer { lock.unlock() }
             // The run is narrowed to the mutant's suite; a mutant without one runs all four tests
             var suite = suites[mutant.id]
             runs[mutant.id, default: 0] += 1
             runsByWorker.append((worker, mutant.id))
-            // The second run of a mutant that survived its suite is the recheck: it is not narrowed (nor is a repeat of it)
-            if recheck, runs[mutant.id, default: 0] >= 2 { suite = nil }
-            if fullConfirmation, runs[mutant.id] == 2 { suite = nil }
+            if worker == workerThatStopsAtASecondRun, runs[mutant.id] == 2 { workerThatStopsWorking = worker }
+            if mutant.id == everythingStopsAfter { controlsStopPassing = true }
+            if worker == workerThatLosesARunOfEveryTest, followsSelection, selected == nil {
+                workerThatStopsWorking = worker
+                log.append("m\(mutant.id):lost")
+                return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 1, timedOut: false, summary: nil, activated: true,
+                                          runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
+            }
+            if followsSelection {
+                if selected == nil { suite = nil }
+            } else {
+                // The second run of a mutant that survived its suite is the recheck: it is not narrowed (nor is a repeat of it)
+                if recheck, runs[mutant.id, default: 0] >= 2 { suite = nil }
+                if fullConfirmation, runs[mutant.id] == 2 { suite = nil }
+            }
             if bNeedsA, suite == "B", bAloneFailures >= 3 { suite = nil }
             log.append("m\(mutant.id)" + (suite == nil && suites[mutant.id] != nil ? ":all" : ""))
             if let leftoversRoot, let left = leavesInTheWorkCopy[mutant.id] {
@@ -204,6 +235,8 @@ struct ControlRunTests {
                 failNextControl = true
                 return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 1, timedOut: false, summary: nil, activated: true,
                                           runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
+            case .failsTheFirstTimeOnly:
+                if runs[mutant.id] == 1 { failed = "\(suite ?? "A")/one()" }
             case .passesAndLeavesAFile:
                 if let leftoversRoot { FileManager.default.createFile(atPath: leftoversRoot.appendingPathComponent("m\(mutant.id).out").path, contents: Data()) }
             case .hangs:
@@ -217,6 +250,7 @@ struct ControlRunTests {
             lock.lock()
             defer { lock.unlock() }
             workerControls[worker, default: 0] += 1
+            if worker == workerNotUsed { return (false, ["A/one()"], "log", 0.1) }
             if worker == workerThatStopsWorking, workerControls[worker, default: 0] > 1 { return (false, ["A/one()"], "log", 0.1) }
             // The runs that make a worker usable are not in the log: when they happen depends on the other workers
             if workerControls[worker] == 1, worker > 0 { return (true, [], "log", 0.1) }
@@ -756,8 +790,7 @@ struct ControlRunTests {
 
     /// The last worker to be dropped keeps the RunnerError of the run just before (no worker is left to run it again).
     /// A worker that is dropped while another is left hands it on. The mutants that never ran get no verdict and are
-    /// not counted as narrowed or unnarrowed runs (one worker:
-    /// with two, the run handed on is still counted, #466).
+    /// not counted as narrowed or unnarrowed runs, nor is the run handed on (#466).
     @Test func theLastWorkerDroppedKeepsItsRunnerError() throws {
         for workers in [1, 2] {
             try withTemporaryDirectory { directory in
@@ -778,11 +811,124 @@ struct ControlRunTests {
                 let last = executor.warnings.last { $0.kind == "workerDropped" }?.message ?? ""
                 let worker = workers == 1 ? 0 : (0..<workers).first { last.hasPrefix("Worker \($0 + 1) ") } ?? -1
                 #expect(kept.keys.sorted() == [project.runsByWorker.last { $0.worker == worker }?.mutant ?? -1], "\(workers): \(last)")
-                if workers == 1 {
-                    #expect(kept.keys.sorted() == [0])
-                    #expect(executor.narrowedCount + executor.unnarrowedCount == 4 - notRun.count)
-                }
+                if workers == 1 { #expect(kept.keys.sorted() == [0]) }
+                #expect(executor.narrowedCount + executor.unnarrowedCount == 4 - notRun.count, "\(workers)")
             }
+        }
+    }
+
+    // MARK: The serial runs at the end (#466)
+
+    /// Two workers with `--confirm-kills all`: a detection seen while they run side by side is run again alone at the
+    /// end. When that run passes the mutant's own tests, the recheck against the whole selection that it queues is
+    /// run, and gives the verdict (it used to stay queued and end as a RunnerError that said no destination was left).
+    @Test func aRecheckQueuedByTheSerialRunsIsRun() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.recheck = true
+            project.followsSelection = true
+            for id in 0..<4 {
+                project.suites[id] = id % 2 == 0 ? "A" : "B"
+                project.behaviours[id] = .failsTheFirstTimeOnly
+            }
+            let executor = try run(project, mutants: 4, confirmation: .all, workers: 2, in: directory)
+            for id in 0..<4 {
+                let result = executor.results[id]
+                #expect(result?.status == .survived, "#\(id): \(result?.status.rawValue ?? "none") \(result?.detail ?? "") \(project.log)")
+                #expect(result?.detail?.hasPrefix("not run") != true)
+            }
+            #expect(executor.pending.isEmpty)
+            #expect(executor.recheckedSurvivors == 4)
+            #expect(executor.serialConfirmations == 4)
+        }
+    }
+
+    /// When the destination of the serial runs stops working, they go on on another worker that is left (they used
+    /// to stop, and the rest ended as RunnerErrors that said no destination was left).
+    @Test func theSerialRunsGoOnOnAnotherWorker() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.recheck = true
+            project.followsSelection = true
+            for id in 0..<4 {
+                project.suites[id] = id % 2 == 0 ? "A" : "B"
+                project.behaviours[id] = .failsTheFirstTimeOnly
+            }
+            // The serial runs start on worker 1 (index 0), which stops working at its first run there
+            project.workerThatStopsAtASecondRun = 0
+            let executor = try run(project, mutants: 4, confirmation: .all, workers: 2, in: directory)
+            #expect(executor.warnings.filter { $0.kind == "workerDropped" }.count == 1, "\(project.log)")
+            for id in 0..<4 {
+                let result = executor.results[id]
+                #expect(result?.status == .survived, "#\(id): \(result?.status.rawValue ?? "none") \(result?.detail ?? "") \(project.log)")
+            }
+            #expect(executor.pending.isEmpty)
+        }
+    }
+
+    /// The serial runs never move to a worker that was not used because its tests did not pass without mutants at the
+    /// start: when theirs stops working, the rest gets no verdict.
+    @Test func theSerialRunsDoNotMoveToAWorkerThatWasNotUsed() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.recheck = true
+            project.followsSelection = true
+            for id in 0..<4 {
+                project.suites[id] = id % 2 == 0 ? "A" : "B"
+                project.behaviours[id] = .failsTheFirstTimeOnly
+            }
+            project.workerNotUsed = 1
+            project.workerThatStopsAtASecondRun = 0
+            let executor = try run(project, mutants: 4, confirmation: .all, workers: 2, in: directory)
+            // One warning that worker 2 was not used, one that worker 1 was given up; none that worker 2 was given up
+            let dropped = executor.warnings.filter { $0.kind == "workerDropped" }.map(\.message)
+            #expect(dropped.count == 2, "\(dropped)")
+            #expect(dropped.filter { $0.contains("worker 2 was not used") }.count == 1, "\(dropped)")
+            #expect(executor.pending.isEmpty)
+            #expect(executor.results.count == 4)
+            #expect(executor.results.values.contains { $0.detail?.hasPrefix("not run: the tests no longer pass") == true }, "\(project.log)")
+        }
+    }
+
+    /// A recheck in the serial runs that ends as a RunnerError on a destination that is then given up runs again on
+    /// another worker, and is counted once.
+    @Test func aRecheckHandedToAnotherWorkerIsCountedOnce() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.recheck = true
+            project.followsSelection = true
+            for id in 0..<4 {
+                project.suites[id] = id % 2 == 0 ? "A" : "B"
+                project.behaviours[id] = .failsTheFirstTimeOnly
+            }
+            project.workerThatLosesARunOfEveryTest = 0
+            let executor = try run(project, mutants: 4, confirmation: .all, workers: 2, in: directory)
+            #expect(project.log.contains { $0.hasSuffix(":lost") }, "\(project.log)")
+            #expect(executor.results.values.allSatisfy { $0.status == .survived }, "\(project.log)")
+            #expect(executor.recheckedSurvivors == 4)
+            #expect(executor.executedCount == 4)
+            #expect(executor.narrowedCount + executor.unnarrowedCount == 4)
+        }
+    }
+
+    /// Rechecks that never ran because the last destination stopped working are not counted as rechecks (they end as
+    /// RunnerErrors that say why).
+    @Test func rechecksThatDidNotRunAreNotCounted() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.recheck = true
+            project.followsSelection = true
+            project.suites = [0: "A", 1: "B", 2: "A", 3: "A"]
+            // 0 and 1 survive their suites and wait for their rechecks. 2 fails, and from then on no run without
+            // mutants passes (the check that its suite passes by itself is one): the destination is given up
+            project.behaviours = [0: .passes, 1: .passes, 2: .fails, 3: .passes]
+            project.everythingStopsAfter = 2
+            let executor = try run(project, mutants: 4, in: directory)
+            for id in 0..<4 {
+                #expect(executor.results[id]?.status == .runnerError, "#\(id) \(project.log)")
+                #expect(executor.results[id]?.detail?.hasPrefix("not run: the tests no longer pass") == true)
+            }
+            #expect(executor.recheckedSurvivors == 0)
         }
     }
 
