@@ -522,7 +522,7 @@ import Testing
     /// recorded: the decision cuts short the session whose stop that is, as in the tool.
     private func gateRun(_ gate: Gate, count: Int, settled: [Int: MutantStatus], reached: Set<Int>, behaviours: [Int: Model.Behaviour],
                          resumed: [Int: Bool] = [:], accepted: Set<Int> = [], stop: Bool = true, interruptedAlready: Bool = false,
-                         runStop: RunStop? = nil, in directory: URL) throws -> GateRun {
+                         runStop: RunStop? = nil, confirmation: KillConfirmation = .auto, in directory: URL) throws -> GateRun {
         let model = Model()
         model.behaviours = behaviours
         let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
@@ -568,7 +568,7 @@ import Testing
             inputs: .init(session: RunSession(config: config, stop: runStop ?? RunStop()), config: config, journal: journal,
                           xctestrun: directory.appendingPathComponent("none.xctestrun"),
                           xcode: invocation, evidence: BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0), selector: nil, timeout: 60,
-                          baselineTimeout: 60, shared: nil, switchCount: count, confirmation: .auto, sharedDestination: false, runner: model,
+                          baselineTimeout: 60, shared: nil, switchCount: count, confirmation: confirmation, sharedDestination: false, runner: model,
                           settledBefore: before,
                           decideGate: runStop == nil ? record : nil,
                           gateProgress: MutantExecutor.ProgressSink { message in
@@ -678,9 +678,10 @@ import Testing
             #expect(accepted.decision?.hasPrefix("passes: --fail-under, the score stays at 75.0% or more (at least 75.0% with 1 mutants still to come)") == true, "\(accepted.decision ?? "")")
             // Resumed and reused together: 2 reused Killed, from the journal 1 Killed and 1 Survived, 2 to run. Open at
             // first (at least 3/6, at most 5/6); after a Killed at least 4/6 = 66.7% >= 60, with 1 still to come.
-            // Without the reused Killed it would still be open (at least 2/4)
+            // Without the reused Killed it would still be open (at least 2/4). (`--confirm-kills none`, under which a
+            // Killed of the journal is taken over: #491)
             let resumed = try gateRun(Gate(failUnder: 60), count: 6, settled: [0: .killed, 1: .killed], reached: [2, 3, 4, 5],
-                                      behaviours: [4: .fails, 5: .passes], resumed: [2: true, 3: false], in: directory)
+                                      behaviours: [4: .fails, 5: .passes], resumed: [2: true, 3: false], confirmation: .none, in: directory)
             #expect(resumed.decision?.hasPrefix("passes: --fail-under, the score stays at 60.0% or more (at least 66.7% with 1 mutants still to come)") == true, "\(resumed.decision ?? "")")
             #expect(resumed.ranBeforeDecision == ["m4"])
             #expect(resumed.report.resumedCount == 2)

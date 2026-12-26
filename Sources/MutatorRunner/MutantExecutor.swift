@@ -855,6 +855,11 @@ final class MutantExecutor: @unchecked Sendable {
     /// is run again).
     private func settled(_ mutant: Mutant) -> SettledMutant? {
         guard inputs.config.resume, let record = inputs.journal.settled[mutant.key], record.id == mutant.id, let last = record.last else { return nil }
+        // A detection is run again from the start, as if it had no record: the earlier run may have stopped before the
+        // runs without mutants that check it for state left behind, and which of them covered it cannot be told from the
+        // journal (#491). It gets the checks of this run, as in a run that is not stopped. Without runs without mutants
+        // between mutants (`--confirm-kills none`) nothing checks a detection before the final baseline: taken over
+        if Self.runsAgainOnResume(record.status, confirmation: inputs.confirmation) { return nil }
         // The earlier run ran this mutant against the whole selection (it had survived its narrowed tests, or could
         // not be narrowed there): the observation is compared with the whole selection here too
         if last.wholeSelection == true { markUnnarrowed(mutant.id) }
@@ -875,6 +880,12 @@ final class MutantExecutor: @unchecked Sendable {
         if planned.selected == nil, inputs.selector != nil { observation.wholeSelection = true }
         observation.selectedTests = planned.selected
         observation.expectedTests = planned.evidence.testCount
+    }
+
+    /// Whether `--resume` runs a recorded result again instead of taking it over: a detection, unless no run without
+    /// mutants follows a failing run. Survived, NotReached and CompileError are final: no such run changes them.
+    static func runsAgainOnResume(_ status: MutantStatus, confirmation: KillConfirmation) -> Bool {
+        status.isDetected && confirmation != .none
     }
 
     /// Whether an observation taken from the journal can stand as the mutant's result.
