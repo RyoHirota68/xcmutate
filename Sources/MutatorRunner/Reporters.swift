@@ -1391,12 +1391,13 @@ public struct Gate: Sendable {
         return nil
     }
 
-    /// Whether a run that was cut short could still reach `failUnder` if every mutant that it did not run were
-    /// detected: then its score so far does not fail the gate, and the run ends as incomplete. A resumed run runs the
+    /// Whether a run that the time limit cut short could still reach `failUnder` if every mutant that it did not run were
+    /// detected: then its score so far does not fail the gate, and the run ends as incomplete (`unexamined` lists the
+    /// mutants not run; a run cut short by a decided gate or an interrupt keeps the score so far). A resumed run runs the
     /// detections of the run it continues again (#491), which are not run until then, so its score so far can be lower
     /// than that run's.
     static func mayReach(_ failUnder: Double, _ report: RunReport) -> Bool {
-        guard report.interrupted, !report.pendingKeys.isEmpty else { return false }
+        guard report.timeLimitReached == true, !report.pendingKeys.isEmpty else { return false }
         let tally = Tally(report.results, accepted: [])
         let open = Double(report.pendingKeys.count)
         let detected = Double(tally.detected)

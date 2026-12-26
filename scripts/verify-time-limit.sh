@@ -176,8 +176,9 @@ same_verdicts() { [ "$(/usr/bin/python3 -c 'import json,sys; s=lambda p: sorted(
 ending() { tail -1 "$1" | /usr/bin/python3 -c 'import json,sys; l=json.loads(sys.stdin.read()); print(l.get("event"), l.get("exitCode"), l.get("message", ""))'; }
 
 # The resumed run (the second report) ran the mutants that the one it continued (the first) had not run and its
-# detections, which are run again (#491), and took over at most its survivors; and it was not interrupted
-export RERAN='import json,sys; a=json.load(open(sys.argv[1])); b=json.load(open(sys.argv[2])); d=sum(x["status"] in ("Killed", "Crash", "Timeout") for x in a["results"]); s=sum(x["status"] in ("Survived", "Accepted") for x in a["results"]); print(b["durations"]["executedMutants"] >= len(a["pendingKeys"]) + d and b["resumedCount"] <= s, b["interrupted"])'
+# detections, which are run again (#491), and took over its survivors (at most those; some, when there were any); and it
+# was not interrupted
+export RERAN='import json,sys; a=json.load(open(sys.argv[1])); b=json.load(open(sys.argv[2])); d=sum(x["status"] in ("Killed", "Crash", "Timeout") for x in a["results"]); s=sum(x["status"] in ("Survived", "Accepted") for x in a["results"]); print(b["durations"]["executedMutants"] >= len(a["pendingKeys"]) + d and b["resumedCount"] <= s and (s == 0 or b["resumedCount"] > 0), b["interrupted"])'
 
 echo "== 11. Ctrl-C after the first result, and --resume"
 # exec: the background job is the tool itself, which the signal must reach

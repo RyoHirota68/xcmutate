@@ -1313,6 +1313,11 @@ struct LimitsAndReportingTests {
         #expect(Gate(failUnder: 70).evaluate(failing).map(\.exitCode) == [ExitCodes.incomplete])
         #expect(Gate(failUnder: 75).evaluate(failing).map(\.exitCode) == [ExitCodes.incomplete])
         #expect(Gate(failUnder: 80).evaluate(failing).map(\.exitCode) == [ExitCodes.belowThreshold])
+        // Not for a run that a decided gate cut short, whose decision rests on the score so far
+        var decided = failing
+        decided.timeLimitReached = nil
+        decided.gateDecidedEarly = true
+        #expect(Gate(failUnder: 70).evaluate(decided).map(\.exitCode) == [ExitCodes.belowThreshold])
         var finished = failing
         finished.interrupted = false
         finished.timeLimitReached = nil
