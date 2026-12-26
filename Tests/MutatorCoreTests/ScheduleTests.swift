@@ -200,6 +200,28 @@ import Testing
         #expect(schedule.close(interrupted: false) { _ in false }.map(\.id) == [0])
     }
 
+    /// A mutant that has a result while it still waits in a queue (a recheck that another run settled) is not returned.
+    @Test func aSettledMutantInAQueueIsNotReturned() {
+        var schedule = Schedule()
+        schedule.queueAlone(m(0), note: nil)
+        schedule.queueAlone(m(1), note: nil)
+        #expect(schedule.close(interrupted: false) { $0 == 0 }.map(\.id) == [1])
+    }
+
+    /// Two assignments are the same only for the same mutant and the same details.
+    @Test func assignmentsDifferByMutantAndDetail() {
+        #expect(Schedule.Assignment.paused(m(0), sentBackBeforePause: true) == .paused(m(0), sentBackBeforePause: true))
+        #expect(Schedule.Assignment.paused(m(0), sentBackBeforePause: true) != .paused(m(1), sentBackBeforePause: true))
+        #expect(Schedule.Assignment.paused(m(0), sentBackBeforePause: true) != .paused(m(0), sentBackBeforePause: false))
+        #expect(Schedule.Assignment.alone(m(0), note: "a") != .alone(m(1), note: "a"))
+        #expect(Schedule.Assignment.alone(m(0), note: "a") != .alone(m(0), note: "b"))
+        #expect(Schedule.Assignment.recheck(m(0), direct: true) != .recheck(m(1), direct: true))
+        #expect(Schedule.Assignment.recheck(m(0), direct: true) != .recheck(m(0), direct: false))
+        #expect(Schedule.Assignment.confirm(m(0)) != .confirm(m(1)))
+        #expect(Schedule.Assignment.shared([m(0)]) != .shared([m(1)]))
+        #expect(Schedule.Assignment.confirm(m(0)) != .alone(m(0), note: nil))
+    }
+
     @Test func theEstimateCountsWhatWaitsByTheRunItNeeds() {
         var schedule = Schedule()
         schedule.start([m(0)], sharedProcesses: true)

@@ -751,6 +751,34 @@ struct ControlRunTests {
         }
     }
 
+    /// The last worker to be dropped keeps the RunnerError of the run just before (no worker is left to run it again).
+    /// A worker that is dropped while another is left hands it on. The mutants that never ran get no verdict and are
+    /// not counted as narrowed or unnarrowed runs (one worker:
+    /// with two, the run handed on is still counted, #466).
+    @Test func theLastWorkerDroppedKeepsItsRunnerError() throws {
+        for workers in [1, 2] {
+            try withTemporaryDirectory { directory in
+                let project = Project()
+                for id in 0..<4 {
+                    project.suites[id] = "A"
+                    project.behaviours[id] = .runnerErrorThenControlFails
+                }
+                // Every run without mutants after the first fails: each worker is dropped after its first RunnerError
+                project.controlsThatFail = Set(2...300)
+                let executor = try run(project, mutants: 4, workers: workers, in: directory)
+                let statuses = outcome(executor, mutants: 4)
+                #expect(statuses.allSatisfy { $0 == "RunnerError" }, "\(workers): \(statuses)")
+                let notRun = executor.results.values.filter { $0.detail?.hasPrefix("not run: the tests no longer pass without mutants") == true }
+                let kept = executor.results.filter { $0.value.detail?.hasPrefix("not run") != true }
+                #expect(kept.count == 1, "\(workers): \(executor.results.mapValues { $0.detail ?? "" })")
+                if workers == 1 {
+                    #expect(kept.keys.sorted() == [0])
+                    #expect(executor.narrowedCount + executor.unnarrowedCount == 4 - notRun.count)
+                }
+            }
+        }
+    }
+
     /// The warning about a given-up destination tells what to check on a simulator only for a simulator.
     @Test func onlyASimulatorGetsTheChecksForASimulator() throws {
         for (destination, simulator) in [("platform=macOS", false), ("platform=iOS Simulator,name=Any", true)] {
