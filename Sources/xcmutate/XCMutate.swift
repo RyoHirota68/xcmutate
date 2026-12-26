@@ -1275,31 +1275,30 @@ struct Run: ParsableCommand {
                 }
             }
         }
-        // The progress file is written from the start: a run that stops early ends it with its exit code too
+        // The progress of this command alone (#479). Its file is written from the start: a run that stops early, or
+        // while the reports are written, ends it with its exit code too
+        let recorder = ProgressRecorder()
         if let progressFile = reports.progressFile {
             let url = URL(fileURLWithPath: progressFile, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
             do {
-                try RunProgress.open(url, append: resume)
+                try recorder.open(url, append: resume)
             } catch {
                 throw ValidationError("--progress-file: cannot write \(url.path): \(error.localizedDescription)")
             }
         }
-        do {
-            try runAndReport()
-            RunProgress.finish(exitCode: 0)
-        } catch let exit as ExitCode {
-            RunProgress.finish(exitCode: exit.rawValue)
-            throw exit
-        } catch let error as ValidationError {
-            RunProgress.finish(exitCode: 64, message: error.message)
-            throw error
-        } catch {
-            RunProgress.finish(exitCode: 1, message: "\(error)")
-            throw error
+        try recorder.recording(exit: Self.progressExit) { try runAndReport(progress: recorder) }
+    }
+
+    /// The exit code and message of `runEnd` for what the command threw.
+    static func progressExit(_ error: Error) -> (code: Int32, message: String?) {
+        switch error {
+        case let exit as ExitCode: (exit.rawValue, nil)
+        case let error as ValidationError: (64, error.message)
+        default: (1, "\(error)")
         }
     }
 
-    func runAndReport() throws {
+    func runAndReport(progress recorder: ProgressRecorder) throws {
         // The stop of the one run that this command starts: the signal handler, the session and what follows the run
         // read it (#383)
         let stop = RunStop()
@@ -1450,15 +1449,15 @@ struct Run: ParsableCommand {
                 for note in choice.notes { FileHandle.standardError.write(Data("\(ToolInfo.name): note: \(note)\n".utf8)) }
             } catch let error as WorkDirectoryInfo.AllInUse {
                 FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: [work-dir] \(error)\n".utf8))
-                RunProgress.exitReason = "stopped: [work-dir] \(error)"
+                recorder.exitReason = "stopped: [work-dir] \(error)"
                 throw ExitCode(ExitCodes.infrastructure)
             } catch let error as WorkDirectoryInfo.NothingToResume {
                 FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: [resume] \(error)\n".utf8))
-                RunProgress.exitReason = "stopped: [resume] \(error)"
+                recorder.exitReason = "stopped: [resume] \(error)"
                 throw ExitCode(ExitCodes.infrastructure)
             } catch let error as WorkDirectoryInfo.ResumeTargetInUse {
                 FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: [resume] \(error)\n".utf8))
-                RunProgress.exitReason = "stopped: [resume] \(error)"
+                recorder.exitReason = "stopped: [resume] \(error)"
                 throw ExitCode(ExitCodes.infrastructure)
             }
         }
@@ -1567,7 +1566,7 @@ struct Run: ParsableCommand {
         if !noCaffeinate { SleepPrevention.start() }
         let runReport: RunReport
         do {
-            let session = RunSession(config: config, stop: stop)
+            let session = RunSession(config: config, stop: stop, progress: recorder)
             session.heldLock = workChoice?.lock
             runReport = try session.run()
         } catch RunError.interrupted {
@@ -1575,15 +1574,15 @@ struct Run: ParsableCommand {
                 // Nothing to report: the time was up during the build or the baseline
                 let message = "the time limit (--time-limit \(timeLimit ?? "")) was reached before the first mutant was run; there is no report. The limit has to leave room for the build and the two runs of the tests without mutants."
                 FileHandle.standardError.write(Data("\(ToolInfo.name): \(message)\n".utf8))
-                RunProgress.exitReason = message
+                recorder.exitReason = message
                 throw ExitCode(ExitCodes.infrastructure)
             }
             FileHandle.standardError.write(Data("\(ToolInfo.name): \(RunError.interrupted)\n".utf8))
-            RunProgress.exitReason = "\(RunError.interrupted)"
+            recorder.exitReason = "\(RunError.interrupted)"
             throw ExitCode(ExitCodes.interrupted)
         } catch let error as RunError {
             FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: \(error)\n".utf8))
-            RunProgress.exitReason = "stopped: \(error)"
+            recorder.exitReason = "stopped: \(error)"
             throw ExitCode(error.isBaselineFailure ? ExitCodes.baselineFailed : ExitCodes.infrastructure)
         }
 
@@ -1599,7 +1598,7 @@ struct Run: ParsableCommand {
                                               excluded: retryExcluded[gap.file], skipped: runReport.skippedFiles[gap.file], operators: operators)
             }
         }
-        try Self.finish(finalReport, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL,
+        try Self.finish(finalReport, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL, progress: recorder,
                         history: historyURL,
                         historyTargets: Self.rootWithinRepository(rootURL) + namedPaths + (packageDirectory.map { ["--package " + $0] } ?? [])
                             + ((mutatorConfig.exclude ?? []) + exclude).map { "--exclude " + $0 }
@@ -1684,8 +1683,10 @@ extension Run {
         return ["root " + (relative.isEmpty ? "." : relative)]
     }
 
+    /// - Parameter recorder: The command's progress, which `runEnd` explains the exit code with; nil for a command
+    ///   without a progress file (`merge`).
     static func finish(_ runReport: RunReport, outputs: [(format: String, path: URL?)], gate: Gate, earlierCommit: String?, rootURL: URL,
-                       history: URL? = nil, historyTargets: [String]? = nil) throws {
+                       progress recorder: ProgressRecorder? = nil, history: URL? = nil, historyTargets: [String]? = nil) throws {
         var gate = gate
         var runReport = runReport
         // --history: the change since the last comparable run goes into the reports; this run's line is appended
@@ -1771,7 +1772,7 @@ extension Run {
 
         // Exit code (the decisions are in MutatorRunner, where unit tests reach them)
         if runReport.endsAsInterrupted {
-            RunProgress.exitReason = "the run was interrupted; the reports cover the mutants that finished"
+            recorder?.exitReason = "the run was interrupted; the reports cover the mutants that finished"
             throw ExitCode(ExitCodes.interrupted)
         }
         // Files with undetected mutants that the earlier report did not examine. Two cases that must not be mixed up:
@@ -1809,7 +1810,7 @@ extension Run {
             FileHandle.standardError.write(Data("\(ToolInfo.name): \(gate.isRequested ? "gate failed: " : "")\(failure.message)\n".utf8))
         }
         if let exit = Gate.exit(of: failures) {
-            RunProgress.exitReason = exit.reason
+            recorder?.exitReason = exit.reason
             throw ExitCode(exit.code)
         }
     }

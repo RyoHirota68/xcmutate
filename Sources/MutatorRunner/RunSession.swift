@@ -204,13 +204,6 @@ public struct RunLayout: Sendable {
     }
 }
 
-/// Prints progress to standard error.
-func progress(_ message: String) {
-    RunProgress.printed(message)
-    guard !ProgressOutput.silent else { return }
-    FileHandle.standardError.write(Data("\(ToolInfo.name): \(message)\n".utf8))
-}
-
 enum ProgressOutput {
     /// True inside the tool's own unit tests (the test process has XCTest loaded; the tool's executable never has):
     /// the lines that tests of the executor make the tool print (warnings they provoke on purpose among them) would
@@ -258,12 +251,21 @@ public final class RunSession {
     /// routed to it (`InterruptHandler`). It belongs to this run alone; another session in the process has its own.
     public let stop: RunStop
 
-    /// - Parameter stop: The stop of the run; the command line gives the one that its signal handler reaches. One stop
-    ///   serves one run: a stop that was set stays set.
-    public init(config: RunConfiguration, stop: RunStop = RunStop()) {
+    /// Where this run's phases, progress lines and mutants go. The run ends the phase it began when `run()` returns or
+    /// throws; the file and its `runEnd` belong to the caller (`ProgressRecorder`).
+    public let recorder: ProgressRecorder
+    /// The phase that this run began last, for ending it when the run returns.
+    private var phaseID: UInt64?
+
+    /// - Parameters:
+    ///   - stop: The stop of the run; the command line gives the one that its signal handler reaches. One stop serves
+    ///     one run: a stop that was set stays set.
+    ///   - progress: Where the run's progress goes; the command line gives the recorder of its command.
+    public init(config: RunConfiguration, stop: RunStop = RunStop(), progress: ProgressRecorder = .process) {
         self.config = config
         policy = ExecutionPolicy(config)
         self.stop = stop
+        recorder = progress
         let work = config.workDirectory
         layout = RunLayout(root: config.root, copyRoot: config.copyRoot, workDirectory: work)
         sourceDirectory = layout.rootInCopy
@@ -279,8 +281,25 @@ public final class RunSession {
             forWorkDirectory: work.standardizedFileURL.resolvingSymlinksInPath().path))
     }
 
+    /// A progress line of this run.
+    func progress(_ message: String) { recorder.print(message) }
+
+    /// A phase of this run begins (the one before ends).
+    private func beginPhase(_ name: String, hint: (() -> String?)? = nil) {
+        phaseID = recorder.begin(name, hint: hint)
+    }
+
+    /// The phase that this run began last ends, if it is still open, and its hint is let go.
+    private func endPhase() {
+        if let phaseID { recorder.end(phaseID) }
+        phaseID = nil
+    }
+
     public func run() throws -> RunReport {
-        defer { journal.close() }
+        defer {
+            endPhase()
+            journal.close()
+        }
         let totalStart = Date()
         var durations = RunDurations()
         var warnings: [RunWarning] = config.initialWarnings
@@ -496,7 +515,7 @@ public final class RunSession {
 
         // 2. Work copy
         start = Date()
-        RunProgress.begin("work copy")
+        beginPhase("work copy")
         let copied = try WorkCopy.create(from: layout.copyRoot, to: layout.sourceDirectory, interruptedBy: stop)
         // Clone the SPM package cache into DerivedData's default location (SourcePackages).
         // Some projects have build scripts that reference `$BUILD_DIR/../../SourcePackages`, so this is
@@ -554,7 +573,7 @@ public final class RunSession {
         // A simulator that is not booted is booted and shut down by xcodebuild for every test run: a destination that
         // is shut down is booted once, while the build runs, and shut down again when the run ends (also after an
         // interrupt or a failure). One that is booted is left as it is.
-        let destinationBoot = DestinationBoot(simctl: DestinationBoot.liveSimctl(stop))
+        let destinationBoot = DestinationBoot(simctl: DestinationBoot.liveSimctl(stop), say: recorder.print)
         defer { destinationBoot.restore() }
         if config.xcode.runner == .xcodebuild {
             destinationBoot.start(destinations: [config.xcode.destination] + config.additionalDestinations)
@@ -571,7 +590,7 @@ public final class RunSession {
             let log = logsDirectory.appendingPathComponent("build-\(buildIndex).log")
             let bundle = resultsDirectory.appendingPathComponent("build-\(buildIndex).xcresult")
             buildIndex += 1
-            RunProgress.begin("build", hint: { [swiftPM = config.xcode.runner == .swiftpm] in RunProgress.buildHint(inLog: log.path, swiftPM: swiftPM) })
+            beginPhase("build", hint: { [swiftPM = config.xcode.runner == .swiftpm] in RunProgress.buildHint(inLog: log.path, swiftPM: swiftPM) })
             progress(label)
             let outcome = try xcode.buildForTesting(resultBundle: bundle, log: log)
             try stopIfInterrupted()
@@ -776,7 +795,7 @@ public final class RunSession {
         let baselineTrace = tracesDirectory.appendingPathComponent("baseline.trace")
         let baselineLog = logsDirectory.appendingPathComponent("baseline.log")
         let baselineTestLogs = { RunProgress.testLogs(baselineLog.path, trace: self.policy.narrowsByReach ? baselineTrace.path : nil) }
-        RunProgress.begin("baseline", hint: { RunProgress.testProgress(inLogs: baselineTestLogs())?.text("so far") })
+        beginPhase("baseline", hint: { RunProgress.testProgress(inLogs: baselineTestLogs())?.text("so far") })
         progress("baseline (all mutants off, recording reached switches\(policy.narrowsByReach ? " per test" : ""))...")
         let baselineBundle = resultsDirectory.appendingPathComponent("baseline.xcresult")
         let baselineOutcome = try runXcode.testWithoutBuilding(
@@ -947,7 +966,7 @@ public final class RunSession {
         }
         if config.workers > destinations.count {
             let missing = config.workers - destinations.count
-            RunProgress.begin("workers")
+            beginPhase("workers")
             if let udid = SimulatorCheck.simulator(forDestination: config.xcode.destination, interruptedBy: stop)?.udid {
                 let removed = SimulatorWorkers.removeOrphans(interruptedBy: stop)
                 if !removed.isEmpty { progress("removed \(removed.count) worker simulators left by earlier runs: \(removed.joined(separator: ", "))") }
@@ -1124,7 +1143,7 @@ public final class RunSession {
                           settledBefore: Array(results.values)),
             workers: workers)
         let mutantPhaseStart = Date()
-        RunProgress.begin("mutants", hint: { executor.progressHint() })
+        beginPhase("mutants", hint: { executor.progressHint() })
         var executorError: Error?
         do {
             // With a time limit, a sample runs in the order of its priorities, which alternates between the files: a
@@ -1223,7 +1242,7 @@ public final class RunSession {
             // heartbeat says so from its start (otherwise it would still say that every mutant has a result)
             let finalRun = ProgressValue<(log: URL, worker: Int?)?>(nil)
             if !stop.isStopped, !executor.liveWorkers.isEmpty {
-                RunProgress.begin("final baseline", hint: {
+                beginPhase("final baseline", hint: {
                     executor.settlingHint() ?? finalRun.value.flatMap { Self.finalBaselineHint(log: $0.log, worker: $0.worker) }
                 })
             }
@@ -1283,7 +1302,7 @@ public final class RunSession {
             // is made of other commands
             let witnessTrace = tracesDirectory.appendingPathComponent("infection.trace")
             var tracesTests = policy.narrowsByReach && infectionXcode.options.runner != .swiftpm
-            RunProgress.begin("infection", hint: {
+            beginPhase("infection", hint: {
                 RunProgress.testProgress(inLogs: RunProgress.testLogs(infectionLog.path, trace: tracesTests ? witnessTrace.path : nil))?.text("so far")
             })
             progress("infection: running \(whole ? "the selected tests" : "the \(suites.count) suites that reach them") once more without mutants, comparing the mutated values of \(observedSurvivors.count) Survived...")

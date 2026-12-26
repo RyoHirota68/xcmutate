@@ -239,7 +239,7 @@ struct ControlRunTests {
 
     private func run(_ project: Project, mutants count: Int, confirmation: KillConfirmation = .auto, resuming earlier: URL? = nil,
                      runner: TestRunner = .xcodebuild, destination: String = "platform=macOS", restore: (any DestinationRestoring)? = nil,
-                     leftovers: WorkCopyLeftovers? = nil, progress: MutantExecutor.ProgressSink = .standard, trustSharedSurvivors: Bool = false,
+                     leftovers: WorkCopyLeftovers? = nil, progress: MutantExecutor.ProgressSink? = nil, trustSharedSurvivors: Bool = false,
                      in directory: URL) throws -> MutantExecutor {
         var xcode = XcodeOptions(container: [], scheme: "S", destination: destination, testPlan: nil, extraBuildArguments: [],
                                  extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
