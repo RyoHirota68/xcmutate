@@ -312,7 +312,7 @@ struct List: ParsableCommand {
         guard let expanded = SimulatorCheck.expandingShorthand(destination) else {
             throw ValidationError(SimulatorCheck.unknownShorthand(destination))
         }
-        guard let platform = SimulatorCheck.platform(forDestination: expanded) else {
+        guard let platform = SimulatorCheck.platform(forDestination: expanded, interruptedBy: nil) else {
             throw ValidationError("--destination \(destination): its platform is not known (a 'platform=' of macOS, iOS, tvOS, watchOS, visionOS, their simulators, or Linux; an 'id=' of a simulator that `xcrun simctl list devices` shows).")
         }
         return platform
