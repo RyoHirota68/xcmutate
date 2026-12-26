@@ -104,6 +104,9 @@ struct ControlRunTests {
         var controlFailuresNameNoTest = false
         /// No run without mutants passes (the destination stopped working).
         var controlsStopPassing = false
+        /// On this worker, only the first run without mutants (the one before it is used) passes.
+        var workerThatStopsWorking: Int?
+        private var workerControls: [Int: Int] = [:]
         /// The runs without mutants with these numbers (from 1) fail, whatever else happens (A/one(), or no test with
         /// `controlFailuresNameNoTest`).
         var controlsThatFail: Set<Int> = []
@@ -210,6 +213,10 @@ struct ControlRunTests {
         func control(worker: Int, only: [String]?) -> (passed: Bool, failed: [String], log: String, seconds: Double) {
             lock.lock()
             defer { lock.unlock() }
+            workerControls[worker, default: 0] += 1
+            if worker == workerThatStopsWorking, workerControls[worker, default: 0] > 1 { return (false, ["A/one()"], "log", 0.1) }
+            // The runs that make a worker usable are not in the log: when they happen depends on the other workers
+            if workerControls[worker] == 1, worker > 0 { return (true, [], "log", 0.1) }
             log.append("c" + (only.map { ":" + $0.joined(separator: "+") } ?? ""))
             controlCount += 1
             if controlsStopPassing { return (false, ["A/one()"], "log", 0.1) }
@@ -240,7 +247,7 @@ struct ControlRunTests {
     private func run(_ project: Project, mutants count: Int, confirmation: KillConfirmation = .auto, resuming earlier: URL? = nil,
                      runner: TestRunner = .xcodebuild, destination: String = "platform=macOS", restore: (any DestinationRestoring)? = nil,
                      leftovers: WorkCopyLeftovers? = nil, progress: MutantExecutor.ProgressSink? = nil, trustSharedSurvivors: Bool = false,
-                     in directory: URL) throws -> MutantExecutor {
+                     workers: Int = 1, in directory: URL) throws -> MutantExecutor {
         var xcode = XcodeOptions(container: [], scheme: "S", destination: destination, testPlan: nil, extraBuildArguments: [],
                                  extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
         xcode.runner = runner
@@ -261,7 +268,7 @@ struct ControlRunTests {
                           xcode: invocation, evidence: BaselineEvidence(testCount: 4, passedTests: 4, skippedTests: 0), selector: project.selector, timeout: 60,
                           baselineTimeout: 60, shared: nil, switchCount: count, confirmation: confirmation, restore: restore, sharedDestination: false,
                           recheckSurvivors: project.recheck, runner: project, leftovers: leftovers, cleanupProgress: progress),
-            workers: [MutantExecutor.Worker(index: 0, xcode: invocation)])
+            workers: (0..<workers).map { MutantExecutor.Worker(index: $0, xcode: invocation) })
         try executor.run(active: (0..<count).map { ConfigJournalAndReportTests.mutant($0) }, reached: Set(0..<count))
         journal.close()
         return executor
@@ -645,6 +652,101 @@ struct ControlRunTests {
                 #expect(dropped.count == 1)
                 #expect(dropped.first?.message.hasPrefix(who) == true, "\(dropped.map(\.message))")
                 #expect(dropped.first?.message.contains("was not used any further: the tests did not pass without mutants in 3 runs in a row") == true)
+            }
+        }
+    }
+
+    // MARK: Scheduling (#384, step 2)
+
+    /// (Not `notActivated`: a run without activation that comes first stops the run at the canary, and with several
+    /// workers which mutant comes first depends on the order in which they take them.)
+    static let schedulingBehaviours: [Project.Behaviour] = [.passes, .fails, .failsOnlyWhenEveryTestRuns, .hangs, .crashesWhileBRuns]
+
+    /// A project of one mutant per behaviour of `schedulingBehaviours` (twice), on suite A or B in turn.
+    private func schedulingProject(recheck: Bool, confirmation: KillConfirmation) -> Project {
+        let project = Project()
+        project.recheck = recheck
+        project.fullConfirmation = confirmation == .full
+        for (index, behaviour) in (Self.schedulingBehaviours + Self.schedulingBehaviours).enumerated() {
+            project.suites[index] = index % 2 == 0 ? "A" : "B"
+            project.behaviours[index] = behaviour
+        }
+        return project
+    }
+
+    /// Every mutant ends in one result or one pending key, never both: the verdicts of each mutant, then the keys that
+    /// are pending.
+    private func outcome(_ executor: MutantExecutor, mutants: Int) -> [String] {
+        let pending = Set(executor.pending)
+        #expect(pending.count == executor.pending.count, "a key is pending twice: \(executor.pending)")
+        return (0..<mutants).map { id in
+            let key = ConfigJournalAndReportTests.mutant(id).key
+            let result = executor.results[id]
+            #expect(result == nil || !pending.contains(key), "#\(id): a result and a pending key")
+            #expect(result != nil || pending.contains(key), "#\(id): neither a result nor a pending key")
+            return result?.status.rawValue ?? "pending"
+        }
+    }
+
+    /// Two workers give each mutant the verdict that one gives (on destinations of their own, whatever the order in
+    /// which they take the mutants), with the recheck of survivors on and off and every `--confirm-kills` but
+    /// `restore`.
+    @Test func twoWorkersGiveTheVerdictsOfOne() throws {
+        let count = Self.schedulingBehaviours.count * 2
+        for confirmation in KillConfirmation.allCases where confirmation != .restore {
+            for recheck in [false, true] {
+                try withTemporaryDirectory { directory in
+                    let one = try run(schedulingProject(recheck: recheck, confirmation: confirmation), mutants: count, confirmation: confirmation, in: directory)
+                    let two = try run(schedulingProject(recheck: recheck, confirmation: confirmation), mutants: count, confirmation: confirmation, workers: 2,
+                                      in: directory)
+                    let label = "\(confirmation.rawValue) recheck=\(recheck)"
+                    #expect(outcome(two, mutants: count) == outcome(one, mutants: count), "\(label)")
+                    #expect(one.pending.isEmpty && two.pending.isEmpty, "\(label)")
+                    #expect(two.executedCount == one.executedCount, "\(label)")
+                    #expect(two.recheckedSurvivors == one.recheckedSurvivors, "\(label)")
+                    #expect(two.recheckedDetected == one.recheckedDetected, "\(label)")
+                }
+            }
+        }
+    }
+
+    /// A worker whose destination stops working is dropped; what it held or would have run goes to the worker that is
+    /// left, and every mutant still gets the verdict that one worker gives. (Without the recheck of survivors: `Project`
+    /// takes the second run of a mutant for the recheck, and a run made again elsewhere would be one.)
+    @Test func whatADroppedWorkerHeldRunsOnTheWorkerThatIsLeft() throws {
+        let count = Self.schedulingBehaviours.count * 2
+        for confirmation in [KillConfirmation.auto, .all, .none] {
+            try withTemporaryDirectory { directory in
+                let one = try run(schedulingProject(recheck: false, confirmation: confirmation), mutants: count, confirmation: confirmation, in: directory)
+                let project = schedulingProject(recheck: false, confirmation: confirmation)
+                project.workerThatStopsWorking = 1
+                let two = try run(project, mutants: count, confirmation: confirmation, workers: 2, in: directory)
+                #expect(outcome(two, mutants: count) == outcome(one, mutants: count), "\(confirmation.rawValue): \(project.log)")
+                #expect(two.pending.isEmpty)
+                // Worker 1 was given up if it ever needed a run without mutants (it usually does; when it does not,
+                // worker 0 took the work that needed one)
+                #expect(two.warnings.filter { $0.kind == "workerDropped" }.count <= 1)
+                #expect(two.liveWorkers.contains(0))
+            }
+        }
+    }
+
+    /// When the last destination stops working, every mutant without a result ends as a RunnerError that says why,
+    /// and none is pending or counted twice.
+    @Test func whenTheLastWorkerIsDroppedEveryMutantEndsOnce() throws {
+        let count = Self.schedulingBehaviours.count * 2
+        for workers in [1, 2] {
+            try withTemporaryDirectory { directory in
+                let project = schedulingProject(recheck: true, confirmation: .auto)
+                project.controlsStopPassing = true
+                if workers == 2 { project.workerThatStopsWorking = 1 }
+                let executor = try run(project, mutants: count, workers: workers, in: directory)
+                let statuses = outcome(executor, mutants: count)
+                #expect(!statuses.contains("pending"), "\(workers): \(statuses)")
+                #expect(executor.results.count == count)
+                let notRun = executor.results.values.filter { $0.detail?.hasPrefix("not run: the tests no longer pass without mutants") == true }
+                #expect(!notRun.isEmpty, "\(workers)")
+                #expect(notRun.allSatisfy { $0.status == .runnerError })
             }
         }
     }
