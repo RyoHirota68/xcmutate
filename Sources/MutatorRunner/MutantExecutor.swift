@@ -139,7 +139,8 @@ final class MutantExecutor: @unchecked Sendable {
 
     // State (guarded by `lock`)
     private(set) var results: [Int: MutantResult] = [:]
-    private(set) var pending: [String] = []
+    /// The keys that end without a verdict (the run was cut short).
+    var pending: [String] { schedule.pending }
     /// (Settable for the tests of `warnStateLeft`, which add a warning of another kind for a mutant.)
     var warnings: [RunWarning] = []
     private(set) var resumedCount = 0
@@ -162,7 +163,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// Shared processes that the tool started itself, without `xcodebuild`.
     private(set) var directSessions = 0
     /// Mutants that were run alone because shared processes were paused.
-    private(set) var pausedCount = 0
+    var pausedCount: Int { schedule.pausedCount }
     private(set) var sharedUnusable: String?
     /// Why the tool stopped starting test hosts itself (nil while it does, or when it never did).
     private(set) var directUnusable: String?
@@ -203,12 +204,8 @@ final class MutantExecutor: @unchecked Sendable {
     private var directOnly: Bool { inputs.shared != nil && !inputs.sharedSessions }
     /// Workers that passed the run without mutants (index 0 always).
     private(set) var liveWorkers: [Int] = [0]
-    private var sharedQueue: [Mutant] = []
-    /// Mutants that a unit sent back and that went back to `sharedQueue` before the other units had run them (shared
-    /// processes were paused): what reaches them is not known for certain, so a run alone is against all tests.
-    private var sentBackBeforePause: Set<Int> = []
-    private var confirmQueue: [Mutant] = []
-    private var aloneQueue: [(mutant: Mutant, note: String?)] = []
+    /// The queues of the mutants that are not running, and who has taken work (`Schedule` documents each set).
+    private var schedule = Schedule()
     private var sessionLauncher = SharedProcess.Launcher.xcodebuild
     private var directAllowed = false
     /// Workers on whose destination the tests passed in a process started by the tool.
@@ -220,8 +217,6 @@ final class MutantExecutor: @unchecked Sendable {
     private var pauseNoted = false
     /// The tool stopped starting hosts itself because a shared process that it started could not be used.
     private var directGivenUpBySession = false
-    /// Results seen while several workers ran that are decided by one more run, alone, when the workers are done.
-    private var provisional: [(mutant: Mutant, note: String?)] = []
     /// Per worker: which tests have passed without mutants on its destination since the last run that did not pass.
     /// (The first destination starts right after the baseline.)
     private var ledgers: [Int: ControlLedger] = [0: ControlLedger()]
@@ -257,11 +252,9 @@ final class MutantExecutor: @unchecked Sendable {
     /// Rechecks that failed only in tests of suites that do not reach the mutant and passed when run again right after the tests
     /// had passed without mutants (reported as Survived).
     private(set) var recheckFailuresNotRepeated = 0
-    private var rechecking: Set<Int> = []
 
     /// `--confirm-kills full`: mutants that their narrowed tests detected and that are run against the whole
     /// selection, how many got a result there, and how many of those passed.
-    private var confirmingAgainstAll: Set<Int> = []
     private(set) var detectionsRunAgainstAll = 0
     private(set) var detectionsNotConfirmedByAll = 0
     static let fullConfirmationNote = "detected by the tests that reach it; run against the whole selection (--confirm-kills full)"
@@ -290,7 +283,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// workers, a runner other than `xcodebuild`, nor with `--no-killer-suites-first`.
     private func chooseFirstSuites(_ mutant: Mutant, worker: Worker, provisional: Bool) -> (suites: [String], tests: Int)? {
         guard inputs.config.killerSuitesFirst, inputs.runner == nil, !provisional, inputs.confirmation != .full, inputs.confirmation != .none,
-              !firstRunMade.contains(mutant.id), !rechecking.contains(mutant.id), !confirmingAgainstAll.contains(mutant.id) else { return nil }
+              !firstRunMade.contains(mutant.id), !schedule.isRechecking(mutant.id), !schedule.isConfirmingAgainstAll(mutant.id) else { return nil }
         guard let catalog = likelyKillers else { return nil }
         let tests = killerHints.tests(for: mutant.key)
         guard !tests.isEmpty else { return nil }
@@ -311,27 +304,25 @@ final class MutantExecutor: @unchecked Sendable {
     /// being cut short, listed as not run).
     private func queueFullConfirmation(_ mutant: Mutant, selected: [String]?) -> Bool {
         switch ConfirmationPolicy.afterNarrowedDetection(narrowed: selected != nil, confirmation: inputs.confirmation,
-                                                         confirming: confirmingAgainstAll.contains(mutant.id), interrupted: runStop.isStopped) {
+                                                         confirming: schedule.isConfirmingAgainstAll(mutant.id), interrupted: runStop.isStopped) {
         case .settle:
             return false
         case .leavePending:
-            pending.append(mutant.key)
+            schedule.leavePending(mutant)
             return true
         case .confirmAgainstWholeSelection:
             break
         case .recheckWholeSelection, .verifyAfterControl, .deferUntilSerial:
             preconditionFailure("not a decision after a detection")
         }
-        confirmingAgainstAll.insert(mutant.id)
         markUnnarrowed(mutant.id)
-        aloneQueue.append((mutant, Self.fullConfirmationNote))
+        schedule.beginFullConfirmation(mutant, note: Self.fullConfirmationNote)
         return true
     }
 
-    /// Mutants that wait for their run against the whole selection. Taken when nothing else is left, so that these
-    /// runs follow each other: under `xcodebuild` a run of every test must come after a passing run of every test
-    /// without mutants, and one such run then serves all the rechecks up to the next one that fails.
-    private var recheckQueue: [Mutant] = []
+    // Mutants that wait for their run against the whole selection (`Schedule.recheck`) are taken when nothing else is
+    // left, so that these runs follow each other: under `xcodebuild` a run of every test must come after a passing run
+    // of every test without mutants, and one such run then serves all the rechecks up to the next one that fails.
     static let recheckNote = "survived the tests that reach it; run against the whole selection"
 
     /// Call with the lock held. Whether new processes started by the tool can be used now.
@@ -348,21 +339,20 @@ final class MutantExecutor: @unchecked Sendable {
         // When the run is being cut short (an interrupt, the time limit), the mutant has passed its narrowed tests,
         // which is half a result. It is listed as not run; reporting it as Survived would be a verdict that was not reached
         switch ConfirmationPolicy.afterNarrowedPass(narrowed: selected != nil, recheckSurvivors: inputs.recheckSurvivors,
-                                                    rechecking: rechecking.contains(mutant.id), interrupted: runStop.isStopped) {
+                                                    rechecking: schedule.isRechecking(mutant.id), interrupted: runStop.isStopped) {
         case .settle:
             return false
         case .leavePending:
-            pending.append(mutant.key)
+            schedule.leavePending(mutant)
             return true
         case .recheckWholeSelection:
             break
         case .confirmAgainstWholeSelection, .verifyAfterControl, .deferUntilSerial:
             preconditionFailure("not a decision after a pass")
         }
-        rechecking.insert(mutant.id)
         remaining.rechecksBegun += 1
         markUnnarrowed(mutant.id)
-        recheckQueue.append(mutant)
+        schedule.beginRecheck(mutant)
         return true
     }
 
@@ -374,10 +364,8 @@ final class MutantExecutor: @unchecked Sendable {
     /// Shared processes that are running, by worker: when each started, and how many mutants had a result then.
     /// Their time is added to `remaining.shared` only when they end; until then the estimate counts it as it stands.
     private var liveSessions: [Int: (start: Date, executedAtStart: Int)] = [:]
-    /// Per worker: the mutant whose last result was a RunnerError (run again elsewhere if the worker is dropped).
-    private var lastRunnerError: [Int: (mutant: Mutant, note: String?)] = [:]
-    private var droppedWorkers: Set<Int> = []
-    /// The workers are running side by side (false while the provisional results are run again at the end).
+    /// The workers are running side by side (false while the provisional results are run again at the end). Kept apart
+    /// from `schedule`: the workers read it without the lock, and it changes only after they are done.
     private var parallelPhase = true
     /// Runs of the tests without mutants between mutants (`--confirm-kills`), and their total time.
     private(set) var controlRuns = 0
@@ -396,7 +384,6 @@ final class MutantExecutor: @unchecked Sendable {
     }
     /// Detected mutants that were run again alone because workers ran side by side.
     private(set) var serialConfirmations = 0
-    private var busy = 0
     private var stalls = 0
     private var canaryDone = false
     private var failure: Error?
@@ -461,8 +448,8 @@ final class MutantExecutor: @unchecked Sendable {
         // tens of megabytes, and the workers wait for the lock)
         let (counted, total, sessions, again, controls) = locked { () -> (Int, Int, [(URL, Date)], (done: Int, of: Int)?, [(worker: Int, log: URL?)]) in
             var again: (done: Int, of: Int)?
-            if !parallelPhase, !provisional.isEmpty {
-                let ids = Set(provisional.map(\.mutant.id))
+            if !parallelPhase, !schedule.provisional.isEmpty {
+                let ids = Set(schedule.provisional.map(\.mutant.id))
                 let left = ids.filter { results[$0] == nil }.count
                 if left > 0 { again = (ids.count - left, ids.count) }
             }
@@ -539,7 +526,7 @@ final class MutantExecutor: @unchecked Sendable {
               planned.selected == nil || planned.selected == firstSuites(of: mutant.id)?.suites,
               !provisional || (directOnly && !inputs.sharedDestination) else { return false }
         return locked {
-            guard sharedUnusable == nil, !rechecking.contains(mutant.id), !confirmingAgainstAll.contains(mutant.id) else { return false }
+            guard sharedUnusable == nil, !schedule.isRechecking(mutant.id), !schedule.isConfirmingAgainstAll(mutant.id) else { return false }
             // --launch-directly: only in a process started by the tool, while that works on this run's destination
             if directOnly, directUnusable != nil { return false }
             if setup.units[0].target.randomOrder {
@@ -939,7 +926,7 @@ final class MutantExecutor: @unchecked Sendable {
             if selected != nil, status == .survived || status.isDetected { result.narrowedOnly = true }
         }
         // A recheck is counted when its run has given the mutant a result, not when it was queued
-        if rechecking.contains(mutant.id) { recheckedSurvivors += 1 } else { remaining.firstVerdicts += 1 }
+        if schedule.isRechecking(mutant.id) { recheckedSurvivors += 1 } else { remaining.firstVerdicts += 1 }
         if status.isDetected { killerHints.noteDetection(key: mutant.key, tests: killedBy) }
         results[mutant.id] = result
     }
@@ -990,9 +977,10 @@ final class MutantExecutor: @unchecked Sendable {
     private func remainingEstimate() -> RemainingTime.Estimate {
         let left = max(total - executedCount, 0)
         // Mutants whose run against the whole selection is still to come (queued, or handed on to xcodebuild)
-        let recheck = min(recheckQueue.count + aloneQueue.filter { rechecking.contains($0.mutant.id) }.count, left)
-        let confirm = min(confirmQueue.count, left - recheck)
-        let alone = min(aloneQueue.filter { !rechecking.contains($0.mutant.id) }.count + provisional.count, left - recheck - confirm)
+        let waiting = schedule.waiting
+        let recheck = min(waiting.recheck, left)
+        let confirm = min(waiting.confirm, left - recheck)
+        let alone = min(waiting.alone, left - recheck - confirm)
         // Everything else is in, or waits for, a shared process (without the option: nothing)
         let shared = inputs.shared == nil || directOnly ? 0 : left - recheck - confirm - alone
         var remaining = remaining
@@ -1013,7 +1001,7 @@ final class MutantExecutor: @unchecked Sendable {
             remaining.recheckPrior = (remaining.confirm.average ?? remaining.confirmPrior) + whole
         }
         return remaining.estimate(waitingShared: shared, waitingConfirm: confirm, waitingAlone: inputs.shared == nil || directOnly ? left - recheck : alone,
-                                  waitingRecheck: recheck, workers: max(liveWorkers.count - droppedWorkers.count, 1))
+                                  waitingRecheck: recheck, workers: max(liveWorkers.count - schedule.dropped.count, 1))
     }
 
     /// Runs `active` (the mutants that compiled). Mutants not in `reached` become NotReached.
@@ -1039,8 +1027,9 @@ final class MutantExecutor: @unchecked Sendable {
         locked {
             settledTally = Gate.Tally(inputs.settledBefore.filter { !given.contains($0.mutant.id) }, accepted: acceptedKeys)
             checkGate()
+            // Under the lock: the heartbeat reads the schedule
+            schedule.start(toRun, sharedProcesses: inputs.shared != nil && inputs.sharedSessions)
         }
-        if inputs.shared != nil, inputs.sharedSessions { sharedQueue = toRun } else { aloneQueue = toRun.map { ($0, nil) } }
 
         #if DEBUG
         for worker in workers where worker.index > 0 { comparisonStart?.enter() }
@@ -1071,42 +1060,26 @@ final class MutantExecutor: @unchecked Sendable {
             let workerSeconds = workers.reduce(0.0) { $0 + (dropTimes[$1.index] ?? end).timeIntervalSince(started) }
             locked { parallelSpan = (breakdown, controlSeconds, seconds, workerSeconds) }
         }
-        if !provisional.isEmpty, !runStop.isStopped, let worker = workers.first(where: { !droppedWorkers.contains($0.index) }) {
+        if !schedule.provisional.isEmpty, !runStop.isStopped, let worker = workers.first(where: { !schedule.isDropped($0.index) }) {
             // Nothing is known about what the parallel runs left behind on a destination that they shared
             if inputs.sharedDestination { ledgers[worker.index, default: .unknown].runDidNotPass() }
-            var rest = provisional
-            /// How often each mutant was put back without a result here
-            var putBack: [Int: Int] = [:]
-            while !rest.isEmpty, !runStop.isStopped, !droppedWorkers.contains(worker.index) {
+            var rest = schedule.provisional
+            while !rest.isEmpty, !runStop.isStopped, !schedule.isDropped(worker.index) {
                 let item = rest.removeFirst()
                 try runAlone(item.mutant, note: item.note, worker: worker, provisional: false, paused: false)
                 // A run that is not the mutant's result puts it back into the queue to run again (the suites run
                 // first passed, or did not pass by themselves): nothing else takes from the queue now
-                let again = locked { () -> (mutant: Mutant, note: String?)? in
-                    guard results[item.mutant.id] == nil, putBack[item.mutant.id, default: 0] < 3,
-                          let index = aloneQueue.firstIndex(where: { $0.mutant.id == item.mutant.id }) else { return nil }
-                    putBack[item.mutant.id, default: 0] += 1
-                    return aloneQueue.remove(at: index)
-                }
+                let again = locked { schedule.takeBackForSerialRun(item.mutant.id, settled: results[item.mutant.id] != nil) }
                 if let again { rest.insert(again, at: 0) }
             }
         }
         // Whatever was handed back when the last worker was dropped is in the queues. Under the lock: the heartbeat
         // reads the results
         locked {
-            let unsettled = provisional.filter { item in results[item.mutant.id] == nil && !aloneQueue.contains { $0.mutant.id == item.mutant.id } }
-            if runStop.isStopped {
-                pending += sharedQueue.map(\.key) + confirmQueue.map(\.key) + aloneQueue.map(\.mutant.key) + recheckQueue.map(\.key) + unsettled.map(\.mutant.key)
-            } else {
-                // No destination is left on which the tests pass without mutants: the rest gets no verdict
-                let rest = sharedQueue + confirmQueue + aloneQueue.map(\.mutant) + recheckQueue + unsettled.map(\.mutant)
-                for mutant in rest where results[mutant.id] == nil {
-                    store(mutant, .runnerError, detail: "not run: the tests no longer pass without mutants on any destination of this run (see the workerDropped warning)", countSelection: false)
-                }
-                sharedQueue = []
-                confirmQueue = []
-                aloneQueue = []
-                recheckQueue = []
+            // Interrupted: what still waits is pending. Otherwise no destination is left on which the tests pass
+            // without mutants: the rest gets no verdict
+            for mutant in schedule.close(interrupted: runStop.isStopped, settled: { results[$0] != nil }) {
+                store(mutant, .runnerError, detail: "not run: the tests no longer pass without mutants on any destination of this run (see the workerDropped warning)", countSelection: false)
             }
         }
         if let reason = sharedUnusable {
@@ -1116,10 +1089,10 @@ final class MutantExecutor: @unchecked Sendable {
 
     private func work(_ worker: Worker) throws {
         if worker.index > 0 {
-            locked { busy += 1 }
+            locked { schedule.hold() }
             let ok = warmUp(worker)
             locked {
-                busy -= 1
+                schedule.finish()
                 if ok {
                     liveWorkers.append(worker.index)
                     ledgers[worker.index] = ControlLedger()
@@ -1134,38 +1107,29 @@ final class MutantExecutor: @unchecked Sendable {
         comparisonStart?.wait()
         #endif
         while true {
-            if runStop.isStopped || locked({ failure != nil || droppedWorkers.contains(worker.index) }) { return }
-            if let chunk = takeShared() {
-                defer { locked { busy -= 1 } }
-                try runShared(chunk, worker: worker)
-                continue
-            }
-            if let mutant = takePaused() {
-                defer { locked { busy -= 1 } }
-                try runAlone(mutant, note: "shared processes are paused", worker: worker, provisional: workers.count > 1, paused: true)
-                continue
-            }
-            if let mutant = takeConfirm() {
-                defer { locked { busy -= 1 } }
-                try runConfirm(mutant, worker: worker)
-                continue
-            }
-            if let item = takeAlone() {
-                defer { locked { busy -= 1 } }
-                try runAlone(item.mutant, note: item.note, worker: worker, provisional: workers.count > 1, paused: false)
-                continue
-            }
-            if let item = takeRecheck() {
-                defer { locked { busy -= 1 } }
-                if item.direct {
-                    try runConfirm(item.mutant, worker: worker)
-                } else {
-                    try runAlone(item.mutant, note: Self.recheckNote, worker: worker, provisional: workers.count > 1, paused: false)
+            if runStop.isStopped || locked({ failure != nil || schedule.isDropped(worker.index) }) { return }
+            if let assignment = takeNext() {
+                defer { locked { schedule.finish() } }
+                switch assignment {
+                case let .shared(chunk):
+                    try runShared(chunk, worker: worker)
+                case let .paused(mutant, _):
+                    try runAlone(mutant, note: "shared processes are paused", worker: worker, provisional: workers.count > 1, paused: true)
+                case let .confirm(mutant):
+                    try runConfirm(mutant, worker: worker)
+                case let .alone(mutant, note):
+                    try runAlone(mutant, note: note, worker: worker, provisional: workers.count > 1, paused: false)
+                case let .recheck(mutant, direct):
+                    if direct {
+                        try runConfirm(mutant, worker: worker)
+                    } else {
+                        try runAlone(mutant, note: Self.recheckNote, worker: worker, provisional: workers.count > 1, paused: false)
+                    }
                 }
                 continue
             }
             // Another worker may still hand over mutants that its shared process could not settle
-            if locked({ busy > 0 }) {
+            if locked({ schedule.othersMayHandBack }) {
                 usleep(100_000)
                 continue
             }
@@ -1199,36 +1163,28 @@ final class MutantExecutor: @unchecked Sendable {
         return true
     }
 
-    private func takeShared() -> [Mutant]? {
+    /// The next work for a worker (`Schedule.next` keeps the order), with what taking it changes outside the queues.
+    private func takeNext() -> Schedule.Assignment? {
         locked {
-            guard sharedUnusable == nil, !sharedQueue.isEmpty, !Self.sharingUnfavourable(recentOutcomes) else { return nil }
             // An equal share of all mutants per worker (workers still installing the host app will want theirs)
             let share = Int((Double(total) / Double(max(workers.count, 1))).rounded(.up))
-            let count = min(sharedQueue.count, max(1, min(share, 200)))
-            let chunk = Array(sharedQueue.prefix(count))
-            sharedQueue.removeFirst(count)
-            busy += 1
-            return chunk
-        }
-    }
-
-    /// While shared processes are paused: the next mutant that waits for one, to be run alone.
-    private func takePaused() -> Mutant? {
-        locked {
-            guard sharedUnusable == nil, !sharedQueue.isEmpty, Self.sharingUnfavourable(recentOutcomes) else { return nil }
-            if !pauseNoted {
-                pauseNoted = true
-                progress("shared processes are paused: crashes and hangs cost more launches than kills save; the next mutants run alone until that changes")
+            let conditions = Schedule.Conditions(sharingUsable: sharedUnusable == nil, sharingPaused: Self.sharingUnfavourable(recentOutcomes),
+                                                 chunk: min(share, 200), directUsable: directUsable)
+            let assignment = schedule.next(conditions)
+            if case let .paused(mutant, sentBackBeforePause) = assignment {
+                // While shared processes are paused: the next mutant that waits for one, to be run alone
+                if !pauseNoted {
+                    pauseNoted = true
+                    progress("shared processes are paused: crashes and hangs cost more launches than kills save; the next mutants run alone until that changes")
+                }
+                // A unit sent it back before the other units had run it: what reaches it is not known for certain
+                if sentBackBeforePause { markUnnarrowed(mutant.id) }
+                // What the two runs without mutants of an earlier process showed holds for a run alone too: a switch that
+                // is evaluated equally often in every run of the tests is narrowed to the tests that reach it, also when
+                // that is one test (otherwise the run alone would be a run of every test, with the limit of one)
+                if let setup = inputs.shared, Self.isKnownEven(mutant.id, classes: classes, units: setup.units.count) { markEven([mutant.id]) }
             }
-            busy += 1
-            pausedCount += 1
-            let mutant = sharedQueue.removeFirst()
-            if sentBackBeforePause.contains(mutant.id) { markUnnarrowed(mutant.id) }
-            // What the two runs without mutants of an earlier process showed holds for a run alone too: a switch that
-            // is evaluated equally often in every run of the tests is narrowed to the tests that reach it, also when
-            // that is one test (otherwise the run alone would be a run of every test, with the limit of one)
-            if let setup = inputs.shared, Self.isKnownEven(mutant.id, classes: classes, units: setup.units.count) { markEven([mutant.id]) }
-            return mutant
+            return assignment
         }
     }
 
@@ -1293,32 +1249,6 @@ final class MutantExecutor: @unchecked Sendable {
         classes.count == units
             && classes.values.allSatisfy { !$0.launch.contains(id) && !$0.uneven.contains(id) }
             && classes.values.contains { $0.even.contains(id) }
-    }
-
-    private func takeConfirm() -> Mutant? {
-        locked {
-            guard !confirmQueue.isEmpty else { return nil }
-            busy += 1
-            return confirmQueue.removeFirst()
-        }
-    }
-
-    /// The next mutant that waits for its run against the whole selection, and whether a process started by the
-    /// tool runs it (otherwise `xcodebuild` does).
-    private func takeRecheck() -> (mutant: Mutant, direct: Bool)? {
-        locked {
-            guard !recheckQueue.isEmpty else { return nil }
-            busy += 1
-            return (recheckQueue.removeFirst(), directUsable)
-        }
-    }
-
-    private func takeAlone() -> (mutant: Mutant, note: String?)? {
-        locked {
-            guard !aloneQueue.isEmpty else { return nil }
-            busy += 1
-            return aloneQueue.removeFirst()
-        }
     }
 
     /// A process started by the tool ended without a result (the verdict then comes from another run, so nothing in
@@ -1444,8 +1374,7 @@ final class MutantExecutor: @unchecked Sendable {
             warnings.append(RunWarning(kind: "directLaunchUnavailable", message: message))
             return
         }
-        aloneQueue += confirmQueue.map { ($0, nil) }
-        confirmQueue = []
+        schedule.abandonDirectLaunch()
         let message = "xcmutate could not start the test host itself, so xcodebuild starts it from here on. The results are not affected; each later shared process, and each mutant that passes in one, costs a launch by xcodebuild instead (seconds each). Why: \(reason)\(reason.hasSuffix(".") || reason.hasSuffix("|") ? "" : ".")"
         progress(message)
         warnings.append(RunWarning(kind: "directLaunchUnavailable", message: message))
@@ -1733,7 +1662,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func ensureClean(_ worker: Worker, scope wanted: ControlScope?, allowRestore: Bool = true) -> Bool {
         // After a RunnerError the destination itself is in doubt, whatever --confirm-kills says: a destination that
         // stopped working fails every mutant within seconds and would take most of the queue from the healthy workers
-        let healthCheck = locked { lastRunnerError[worker.index] != nil }
+        let healthCheck = locked { schedule.lastRunnerError[worker.index] != nil }
         let attempts = 3
         var lastLog = ""
         var notPassed: [String] = []
@@ -1747,7 +1676,7 @@ final class MutantExecutor: @unchecked Sendable {
         var calendarPending = false
         for attempt in 1...attempts {
             // A failing run without mutants puts every test in doubt again: the next attempt covers all of `wanted`
-            guard var scope = locked({ dueControl(worker, wanted: wanted, forced: healthCheck && lastRunnerError[worker.index] != nil) }) else { return true }
+            guard var scope = locked({ dueControl(worker, wanted: wanted, forced: healthCheck && schedule.lastRunnerError[worker.index] != nil) }) else { return true }
             if widen { scope = .all }
             // `--confirm-kills restore`: the destination back in the state from which the baseline passed, instead of
             // a run that shows that what the last run left fails nothing. Not after a RunnerError (the destination
@@ -1794,7 +1723,7 @@ final class MutantExecutor: @unchecked Sendable {
                     if calendarPending, attempt == 1, scope == .all { inputs.restore?.adoptPendingCalendar() }
                     // These suites pass by themselves: a later failure of exactly them needs no further check
                     if let identifiers = scope.identifiers { noteStanding(identifiers, true) }
-                    lastRunnerError[worker.index] = nil
+                    schedule.lastRunnerError[worker.index] = nil
                     lastFailedSuites[worker.index] = nil
                     return true
                 }
@@ -1837,12 +1766,13 @@ final class MutantExecutor: @unchecked Sendable {
             // Whatever else of `wanted` is due is run by the next turn of the loop (nothing, as a rule)
             if stop, locked({ dueControl(worker, wanted: wanted, forced: false) }) == nil { return true }
         }
-        if locked({ dueControl(worker, wanted: wanted, forced: lastRunnerError[worker.index] != nil) }) == nil { return true }
+        if locked({ dueControl(worker, wanted: wanted, forced: schedule.lastRunnerError[worker.index] != nil) }) == nil { return true }
         _ = lastLog
         let picture = screenshot(worker)
         let still = leftoversStillThere() ?? []
         locked {
-            droppedWorkers.insert(worker.index)
+            let othersLeft = workers.contains { $0.index != worker.index && !schedule.isDropped($0.index) }
+            let handedBack = schedule.drop(worker: worker.index, othersLeft: othersLeft)
             liveWorkers.removeAll { $0 == worker.index }
             if parallelPhase { dropTimes[worker.index] = Date() }
             let message = Self.droppedMessage(who: workers.count > 1 ? "Worker \(worker.index + 1)" : worker.xcode.options.runner == .swiftpm ? "This machine" : "The destination",
@@ -1853,12 +1783,10 @@ final class MutantExecutor: @unchecked Sendable {
             progress(message)
             warnings.append(RunWarning(kind: "workerDropped", message: message))
             // A RunnerError that this destination produced just before says nothing about the mutant: another worker runs it
-            if let item = lastRunnerError[worker.index], workers.contains(where: { !droppedWorkers.contains($0.index) }) {
+            if let item = handedBack {
                 results[item.mutant.id] = nil
                 executedCount -= 1
-                aloneQueue.insert((item.mutant, item.note), at: 0)
             }
-            lastRunnerError[worker.index] = nil
         }
         return false
     }
@@ -1951,7 +1879,7 @@ final class MutantExecutor: @unchecked Sendable {
                     settled.insert(mutant.id)
                     remaining.throughShared += 1
                     remaining.sharedThenAlone += 1
-                    aloneQueue.append((mutant, alone))
+                    schedule.queueAlone(mutant, note: alone)
                     continue
                 }
                 let hung = own.sorted { $0.key < $1.key }.compactMap { item -> (seconds: Double, limit: Double)? in
@@ -1965,7 +1893,7 @@ final class MutantExecutor: @unchecked Sendable {
                     canaryDone = true
                     if workers.count > 1, parallelPhase {
                         // A destination that shares the CPU with others is slower: decided by one more run alone at the end
-                        self.provisional.append((mutant, "did not finish in time in a shared process while \(workers.count) workers were running"))
+                        schedule.deferUntilSerial(mutant, note: "did not finish in time in a shared process while \(workers.count) workers were running")
                         continue
                     }
                     let planned = plan(mutant)
@@ -2006,7 +1934,7 @@ final class MutantExecutor: @unchecked Sendable {
                 remaining.throughShared += 1
                 guard reached else {
                     remaining.sharedThenAlone += 1
-                    aloneQueue.append((mutant, "its switch was not evaluated when the tests ran in the shared process"))
+                    schedule.queueAlone(mutant, note: "its switch was not evaluated when the tests ran in the shared process")
                     continue
                 }
                 canaryDone = true
@@ -2017,7 +1945,7 @@ final class MutantExecutor: @unchecked Sendable {
                     // A unit sent it back, so what reaches it is not known for certain: that run is against all tests
                     if !sentBackHere.isEmpty { markUnnarrowed(mutant.id) }
                     serialConfirmations += 1
-                    provisional.append((mutant, "failed in a shared process while \(workers.count) workers were running"))
+                    schedule.deferUntilSerial(mutant, note: "failed in a shared process while \(workers.count) workers were running")
                     continue
                 }
                 if killed {
@@ -2056,10 +1984,10 @@ final class MutantExecutor: @unchecked Sendable {
                 guard inputs.config.trustSharedSurvivors else {
                     if directAllowed, directUnusable == nil {
                         remaining.sharedThenConfirm += 1
-                        confirmQueue.append(mutant)
+                        schedule.queueConfirm(mutant)
                     } else {
                         remaining.sharedThenAlone += 1
-                        aloneQueue.append((mutant, nil))
+                        schedule.queueAlone(mutant, note: nil)
                     }
                     continue
                 }
@@ -2241,22 +2169,19 @@ final class MutantExecutor: @unchecked Sendable {
                     markUnnarrowed(mutant.id)
                     remaining.throughShared += 1
                     remaining.sharedThenAlone += 1
-                    aloneQueue.append((mutant, reason))
+                    schedule.queueAlone(mutant, note: reason)
                 }
                 rest.removeAll { sentBackBy[$0.id] != nil }
-                if !rest.isEmpty || !sharedQueue.isEmpty {
+                if !rest.isEmpty || !schedule.shared.isEmpty {
                     progress("shared processes cannot be used (\(reason)); running every mutant in a process of its own")
                 }
-                for mutant in sharedQueue where sentBackBeforePause.contains(mutant.id) { markUnnarrowed(mutant.id) }
-                aloneQueue += (rest + sharedQueue).map { ($0, nil) }
-                sharedQueue = []
+                for mutant in schedule.abandonSharing(rest: rest) { markUnnarrowed(mutant.id) }
             } else {
                 // Interrupted (reported as pending), or paused (taken one by one). A mutant that a unit sent back
                 // goes last: by then shared processes may run again, and another unit may detect it there
                 let sentBackHere = rest.filter { sentBackBy[$0.id] != nil }
-                sentBackBeforePause.formUnion(sentBackHere.map(\.id))
                 rest.removeAll { sentBackBy[$0.id] != nil }
-                sharedQueue = rest + sharedQueue + sentBackHere
+                schedule.returnFromShared(rest: rest, sentBack: sentBackHere)
             }
         }
     }
@@ -2310,9 +2235,9 @@ final class MutantExecutor: @unchecked Sendable {
     private func runConfirm(_ mutant: Mutant, worker: Worker) throws {
         guard let setup = inputs.shared else { return }
         // A mutant that survived its narrowed tests: this run is against the whole selection
-        let whole = locked { rechecking.contains(mutant.id) }
+        let whole = locked { schedule.isRechecking(mutant.id) }
         guard try directLaunchWorks(worker) else {
-            locked { if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.append((mutant, whole ? Self.recheckNote : nil)) } }
+            locked { if runStop.isStopped { schedule.leavePending(mutant) } else { schedule.queueAlone(mutant, note: whole ? Self.recheckNote : nil) } }
             return
         }
         // A pass in the new process is the only result taken from it, and what an earlier run left on the destination
@@ -2320,9 +2245,7 @@ final class MutantExecutor: @unchecked Sendable {
         // to xcodebuild, and before that run the mutant's tests are run without mutants.) Only a destination in doubt
         // is checked.
         guard ensureClean(worker, scope: nil) else {
-            locked {
-                if runStop.isStopped { pending.append(mutant.key) } else if whole { recheckQueue.insert(mutant, at: 0) } else { confirmQueue.insert(mutant, at: 0) }
-            }
+            locked { schedule.confirmAgain(mutant, interrupted: runStop.isStopped) }
             return
         }
         let planned = plan(mutant)
@@ -2337,7 +2260,7 @@ final class MutantExecutor: @unchecked Sendable {
             let outcome = try SharedProcess.runSession(.single(entry, active: mutant.id, trace: trace), setup: setup, unit: unit, launcher: .direct,
                                                        expectedTests: nil, xcode: worker.xcode, directory: directory, singleTimeout: timeout(for: planned.selected))
             if runStop.isStopped {
-                locked { pending.append(mutant.key) }
+                locked { schedule.leavePending(mutant) }
                 return
             }
             guard outcome.unusable == nil, let single = outcome.events.single else {
@@ -2375,7 +2298,7 @@ final class MutantExecutor: @unchecked Sendable {
             }
             if let problem {
                 if !whole { remaining.confirmThenAlone += 1 }
-                aloneQueue.append((mutant, (whole ? Self.recheckNote + "; " : "") + "in a new process started by the tool, \(problem)"))
+                schedule.queueAlone(mutant, note: (whole ? Self.recheckNote + "; " : "") + "in a new process started by the tool, \(problem)")
                 return
             }
             let tests = planned.evidence.testCount
@@ -2411,7 +2334,7 @@ final class MutantExecutor: @unchecked Sendable {
         if inputs.confirmation != .none, let selected = planned.selected, standingAlone(selected) == nil,
            locked({ dueControl(worker, wanted: ControlScope(selected: selected), forced: false) }) != nil {
             guard standsAlone(selected, worker: worker) != nil else {
-                locked { if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
+                locked { schedule.runAgain(mutant, note: note, interrupted: runStop.isStopped) }
                 return
             }
             planned = plan(mutant)
@@ -2419,7 +2342,7 @@ final class MutantExecutor: @unchecked Sendable {
         let scope = ControlScope(selected: planned.selected)
         // The mutant's tests must have passed without mutants on this destination before it is judged there
         guard ensureClean(worker, scope: scope) else {
-            locked { if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
+            locked { schedule.runAgain(mutant, note: note, interrupted: runStop.isStopped) }
             return
         }
         var runXcode = worker.xcode
@@ -2443,7 +2366,7 @@ final class MutantExecutor: @unchecked Sendable {
         if stopEarly, directOnly {
             stopEarly = try directLaunchWorks(worker)
             if runStop.isStopped {
-                locked { pending.append(mutant.key) }
+                locked { schedule.leavePending(mutant) }
                 return
             }
         }
@@ -2480,7 +2403,7 @@ final class MutantExecutor: @unchecked Sendable {
                     progress("#\(mutant.id): \(run.0.stoppedInTest == true ? "one test did not end within the time allowed for a single test" : "no test had started when the limit for starting the host was reached"); running it once more before that counts")
                     locked { noteRun(worker, passed: false, mutant: mutant) }
                     guard ensureClean(worker, scope: scope) else {
-                        locked { if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
+                        locked { schedule.runAgain(mutant, note: note, interrupted: runStop.isStopped) }
                         return false
                     }
                     attempt += 1
@@ -2498,7 +2421,7 @@ final class MutantExecutor: @unchecked Sendable {
                 stamp(&observation, planned)
                 // A run stopped by an interrupt is not a result of the mutant
                 if runStop.isStopped {
-                    locked { pending.append(mutant.key) }
+                    locked { schedule.leavePending(mutant) }
                     return false
                 }
                 let judged = Judgement.classify(observation, baseline: planned.evidence)
@@ -2511,7 +2434,7 @@ final class MutantExecutor: @unchecked Sendable {
                     progress("#\(mutant.id) \(why) while \(workers.count) workers were running; it will be run again alone at the end")
                     locked {
                         if judged.status != .timeout { serialConfirmations += 1 }
-                        self.provisional.append((mutant, note))
+                        schedule.deferUntilSerial(mutant, note: note)
                     }
                     return false
                 }
@@ -2536,7 +2459,7 @@ final class MutantExecutor: @unchecked Sendable {
             if standing != .alone {
                 // Not known yet, or the failure may have had another cause (state left behind, suites that need
                 // others): the run is not a result. The mutant is run again, against what `plan` now says.
-                locked { if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
+                locked { schedule.runAgain(mutant, note: note, interrupted: runStop.isStopped) }
                 return
             }
         }
@@ -2548,13 +2471,13 @@ final class MutantExecutor: @unchecked Sendable {
         // A recheck of a survivor that failed only in suites that do not reach the mutant is repeated too: a test
         // outside the reach can detect the mutant through state that a test of the reach leaves in the process, and
         // that repeats; a test that does not always pass (one that measures time on a loaded machine) does not.
-        let outsideReach = locked { rechecking.contains(mutant.id) } && planned.selected == nil
+        let outsideReach = locked { schedule.isRechecking(mutant.id) } && planned.selected == nil
             && outcome.map { inputs.selector?.failedOnlyOutsideReach(of: mutant.id, failed: $0.killedBy) == true } == true
         let repeatAfterControl = ConfirmationPolicy.repeatsAfterControl(controlsApply: controlsApply, status: outcome?.status, confirmation: inputs.confirmation,
                                                                         cleanAtRun: cleanAtRun, failedOnlyOutsideReach: outsideReach)
         if repeatAfterControl, let first = outcome {
             guard ensureClean(worker, scope: scope) else {
-                locked { if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
+                locked { schedule.runAgain(mutant, note: note, interrupted: runStop.isStopped) }
                 return
             }
             guard try observe() else { return }
@@ -2595,7 +2518,7 @@ final class MutantExecutor: @unchecked Sendable {
                 } else {
                     firstRunMade.insert(mutant.id)
                     firstRunSeconds[mutant.id, default: 0] += seconds
-                    if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) }
+                    schedule.runAgain(mutant, note: note, interrupted: runStop.isStopped)
                 }
             }
             guard detected else { return }
@@ -2608,7 +2531,7 @@ final class MutantExecutor: @unchecked Sendable {
             mutantSeconds += outcome.duration
             aloneCount += 1
             // The runs of the mutant itself (the runs without mutants before it are counted with the others)
-            if rechecking.contains(mutant.id) || confirmingAgainstAll.contains(mutant.id) {
+            if schedule.isRechecking(mutant.id) || schedule.isConfirmingAgainstAll(mutant.id) {
                 breakdown.recheckSeconds += outcome.duration
                 breakdown.recheckMutants += 1
             } else if planned.selected == nil || ranFirst {
@@ -2620,7 +2543,7 @@ final class MutantExecutor: @unchecked Sendable {
                 breakdown.ownTestsSeconds += outcome.duration
                 breakdown.ownTestsMutants += 1
             }
-            if rechecking.contains(mutant.id) {
+            if schedule.isRechecking(mutant.id) {
                 remaining.recheck.add(Date().timeIntervalSince(aloneStart))
             } else {
                 remaining.alone.add(Date().timeIntervalSince(aloneStart))
@@ -2628,7 +2551,7 @@ final class MutantExecutor: @unchecked Sendable {
             if outcome.status == .survived, queueRecheck(mutant, selected: planned.selected) { return }
             if outcome.status.isDetected, queueFullConfirmation(mutant, selected: planned.selected) { return }
             var outcome = outcome
-            if confirmingAgainstAll.contains(mutant.id), planned.selected == nil, outcome.status != .runnerError {
+            if schedule.isConfirmingAgainstAll(mutant.id), planned.selected == nil, outcome.status != .runnerError {
                 detectionsRunAgainstAll += 1
                 if outcome.status == .survived {
                     detectionsNotConfirmedByAll += 1
@@ -2637,18 +2560,18 @@ final class MutantExecutor: @unchecked Sendable {
                     outcome.detail = (outcome.detail.map { $0 + "; " } ?? "") + "confirmed by the whole selection"
                 }
             }
-            if rechecking.contains(mutant.id), planned.selected == nil, outcome.status.isDetected {
+            if schedule.isRechecking(mutant.id), planned.selected == nil, outcome.status.isDetected {
                 recheckedDetected += 1
                 outcome.detail = "passed the tests that reach it and was detected by the whole selection (\(outcome.detail ?? outcome.status.rawValue)): a test leaves the mutant's effect in the process for a test that does not run the mutated code"
             }
-            lastRunnerError[worker.index] = outcome.status == .runnerError ? (mutant, note) : nil
+            schedule.lastRunnerError[worker.index] = outcome.status == .runnerError ? (mutant, note) : nil
             // While shared processes are paused, the runs alone show whether sharing would pay again
             if paused {
                 if outcome.status == .killed { self.note(gain: true) }
                 if outcome.status == .crash || outcome.status == .timeout { self.note(gain: false) }
             }
             let stopped = observed.last?.stoppedAtFirstFailure == true && outcome.status == .killed && planned.selected == nil
-            if stopped, !rechecking.contains(mutant.id), !confirmingAgainstAll.contains(mutant.id), planned.selected == nil { breakdown.wholeSelectionStopped += 1 }
+            if stopped, !schedule.isRechecking(mutant.id), !schedule.isConfirmingAgainstAll(mutant.id), planned.selected == nil { breakdown.wholeSelectionStopped += 1 }
             // Now the runs are the mutant's result: written to the journal together, as one record
             try commit(mutant, observed, evidence: planned.evidence, status: outcome.status, killedBy: outcome.killedBy, detail: outcome.detail,
                        duration: outcome.duration, attempts: attempt, selected: planned.selected,
