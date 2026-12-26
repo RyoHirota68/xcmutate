@@ -208,21 +208,24 @@ public enum DetectionComparison {
         var unknown = false
         for failed in killedBy {
             for selected in selectedTests {
-                if TestScope.covers(selected, failed) { return true }
                 let parts = selected.split(separator: "/")
+                // A whole target and a name that may have no target (`Suite/test()`, `test()`): a suite of the target's
+                // name in another target reads the same, so only the tests that ran tell. That includes `swift test`'s
+                // `Module/function()` for a function outside a suite, which then cannot be told either
+                if parts.count == 1, failed.split(separator: "/").count < 3 {
+                    switch Self.targets(of: failed, in: ranIn).map({ Set($0.map { Self.module(of: $0) }) }) {
+                    case [Self.module(of: selected)]?: return true
+                    case let targets? where !targets.isEmpty && !targets.contains(Self.module(of: selected)): continue
+                    default: unknown = true
+                    }
+                    continue
+                }
+                if TestScope.covers(selected, failed) { return true }
                 if parts.count >= 2, TestScope.covers(parts.dropFirst().joined(separator: "/"), failed) {
                     let target = Self.module(of: String(parts[0]))
                     switch Self.targets(of: failed, in: ranIn).map({ Set($0.map { Self.module(of: $0) }) }) {
                     case [target]?: return true
                     case let targets? where !targets.isEmpty && !targets.contains(target): continue
-                    default: unknown = true
-                    }
-                }
-                if parts.count == 1, failed.split(separator: "/").count < 3, !failed.hasPrefix(selected + "/") {
-                    // A whole target: the tests that ran tell when only that target can hold the test
-                    switch Self.targets(of: failed, in: ranIn).map({ Set($0.map { Self.module(of: $0) }) }) {
-                    case [Self.module(of: selected)]?: return true
-                    case let targets? where !targets.isEmpty && !targets.contains(Self.module(of: selected)): continue
                     default: unknown = true
                     }
                 }

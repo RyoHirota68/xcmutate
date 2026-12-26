@@ -68,6 +68,10 @@ import Testing
                                                 inTarget: ["LegacyTests/PricingTests/testX()"]) == false)
         #expect(DetectionComparison.attribution(killedBy: ["PricingTests/testX()"], selectedTests: ["PricingTests/testX()"],
                                                 inTarget: ["LegacyTests/PricingTests/testX()"]) == true)
+        // Without the targets: only the tests that ran tell
+        #expect(DetectionComparison.attribution(killedBy: ["PricingTests/testX()"], selectedTests: ["PricingTests"]) == nil)
+        #expect(DetectionComparison.attribution(killedBy: ["PricingTests/testX()"], selectedTests: ["PricingTests"], ranIn: ["LegacyTests"]) == false)
+        #expect(DetectionComparison.attribution(killedBy: ["PricingTests/testX()"], selectedTests: ["PricingTests"], ranIn: ["PricingTests"]) == true)
     }
 
     @Test func targetsAreComparedByTheirModuleNames() {
