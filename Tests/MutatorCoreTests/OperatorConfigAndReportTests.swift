@@ -565,6 +565,27 @@ struct ConfigJournalAndReportTests {
                              selectedTests: nil)
     }
 
+    /// #401: a mutant removed with its line is written as removed with its declaration plus `line: true`, which a tool
+    /// of an earlier version reads (as collateral) instead of stopping at it; this version reads it back as `line`.
+    @Test func theJournalWritesALineRemovalSoThatEarlierVersionsReadIt() throws {
+        let line = JournalLine.CompileFailure(key: "k", detail: "d", attribution: .line)
+        let data = try JSONEncoder().encode(line)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["attribution"] as? String == "declaration" && object["line"] as? Bool == true)
+        #expect(try JSONDecoder().decode(JournalLine.CompileFailure.self, from: data).attribution == .line)
+        // What an earlier version decodes: the attribution alone
+        struct Earlier: Decodable { var attribution: String? }
+        #expect(try JSONDecoder().decode(Earlier.self, from: data).attribution == "declaration")
+        for attribution in [CompileAttribution.direct, .declaration, .bisection] {
+            let other = JournalLine.CompileFailure(key: "k", detail: "d", attribution: attribution)
+            let encoded = try JSONEncoder().encode(other)
+            #expect(String(decoding: encoded, as: UTF8.self).contains("\"line\"") == false)
+            #expect(try JSONDecoder().decode(JournalLine.CompileFailure.self, from: encoded) == other)
+        }
+        let none = try JSONDecoder().decode(JournalLine.CompileFailure.self, from: Data(#"{"key":"k","detail":"d","line":true}"#.utf8))
+        #expect(none.attribution == nil)
+    }
+
     @Test func journalSurvivesATruncatedLastLine() throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1028,9 +1049,10 @@ struct ConfigJournalAndReportTests {
             let result = session.analyzeCompileErrors(in: "/work/src/C.swift:\(line):9: error: nope\n", mutants: mutants)
             return (result.culprits.map(\.mutant.id), result.suspects.map(\.id), result.culprits.map(\.detail), result.culprits.map(\.attribution))
         }
-        // On a mutated line: the mutants of that line, not the body-wide one that merely covers it.
-        #expect(analyze(4).culprits == [1, 2])
-        #expect(analyze(4).attributions == [.direct, .direct])
+        // On a mutated line: the mutants of that line, not the body-wide one that merely covers it. In neither branch
+        // (no branch map here): which of the two fails is not known, so they are left for bisection among them (#401)
+        #expect(analyze(4).culprits.isEmpty && analyze(4).suspects.isEmpty)
+        #expect(session.analyzeCompileErrors(in: "/work/src/C.swift:4:9: error: nope\n", mutants: mutants).lines.map { $0.mutants.map(\.id) } == [[1, 2]])
         // In the same function but not on a mutated line: every mutant of that function (and only of that function).
         let widened = analyze(5)
         #expect(widened.culprits == [0, 1, 2])
@@ -1111,8 +1133,7 @@ struct ConfigJournalAndReportTests {
     // MARK: compile-error attribution, from the diagnostics to the gate (#379)
 
     /// The mutants of `compileErrorsAreNarrowedBeforeBisecting`: in C.f(_:) 0 (empty body), 1 and 2 (line 4); in C.g(_:) 3 (line 8).
-    private func attributionCase() -> (session: RunSession, mutants: [Mutant]) {
-        let source = """
+    private let attributionSource = """
         final class C {
             var n = 0
             func f(_ a: Int) {
@@ -1124,13 +1145,28 @@ struct ConfigJournalAndReportTests {
         }
 
         """
+
+    private func attributionCase(source: String? = nil) -> (session: RunSession, mutants: [Mutant]) {
+        let attributionSource = source ?? self.attributionSource
         let options = GeneratorOptions(operators: [.boundary, .ternarySwap, .emptyBody])
-        let mutants = FileProcessor(options: options).process(source: source, file: "C.swift", firstID: 0).mutants
+        let mutants = FileProcessor(options: options).process(source: attributionSource, file: "C.swift", firstID: 0).mutants
         let xcode = XcodeOptions(container: [], scheme: nil, destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
                                  extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
         let session = RunSession(config: RunConfiguration(root: URL(fileURLWithPath: "/repo"), files: ["C.swift"], changedLines: nil, onlyKeys: [],
                                                           xcode: xcode, prepareCommand: nil, workDirectory: URL(fileURLWithPath: "/work")))
+        let (text, branches, _) = Instrumenter.instrumentWithRanges(source: attributionSource, mutants: mutants, observing: [])
+        session.branchMaps["C.swift"] = (text, branches)
         return (session, mutants)
+    }
+
+    /// `line:column` of the start of a mutant's mutated branch in the instrumented source of `attributionCase`.
+    private func branchPosition(_ session: RunSession, _ id: Int) throws -> String {
+        let map = try #require(session.branchMaps["C.swift"])
+        let range = try #require(map.branches[id])
+        let before = Array(map.text.utf8)[..<range.start]
+        let line = before.filter { $0 == 10 }.count + 1
+        let column = before.count - (before.lastIndex(of: 10).map { $0 + 1 } ?? 0) + 1
+        return "\(line):\(column)"
     }
 
     /// The compiler's diagnostics through the analysis, the journal, a reload (as `--resume` reads it) and the gate:
@@ -1155,6 +1191,21 @@ struct ConfigJournalAndReportTests {
         }
     }
 
+    /// The mutants of a line given up in an interrupted run come back from the journal with their attribution, and the
+    /// resumed run warns about them again (#401).
+    @Test func aResumedRunWarnsAboutTheLinesItGaveUp() throws {
+        let (_, mutants) = attributionCase()
+        let line = [CompileCulprit(mutant: mutants[0], attribution: .line, detail: "excluded with the other mutants on line 4 (limit): x"),
+                    CompileCulprit(mutant: mutants[1], attribution: .line, detail: "excluded with the other mutants on line 4 (limit): x")]
+        let resumed = try gateAfterResume(line, mutants: mutants, gate: Gate(failUnder: 50))
+        let given = resumed.report.results.filter { $0.collateral == true }.map(\.mutant)
+        #expect(given.map(\.id) == [0, 1] && resumed.exits == [ExitCodes.incomplete])
+        let warning = try #require(RunSession.resumedLineWarning(given))
+        #expect(warning.kind == "compileErrorLineUnresolved")
+        #expect(warning.message.hasPrefix("2 mutants") && warning.message.contains("C.swift:"))
+        #expect(RunSession.resumedLineWarning([]) == nil)
+    }
+
     /// A declaration-wide exclusion keeps an otherwise passing gate incomplete (exit 7); a mutant that the compiler
     /// rejected directly does not.
     @Test func aDeclarationWideExclusionKeepsTheGateIncompleteAfterAResume() throws {
@@ -1167,7 +1218,7 @@ struct ConfigJournalAndReportTests {
         #expect(removed.exits == [ExitCodes.incomplete])
         #expect(AgentReport(report: removed.report).incompleteReasons == ["collateral"])
         // The line of the mutant of C.g(_:): that mutant alone, which was examined
-        let direct = session.analyzeCompileErrors(in: "/work/src/C.swift:8:34: error: nope\n", mutants: mutants).culprits
+        let direct = session.analyzeCompileErrors(in: "/work/src/C.swift:\(try branchPosition(session, 3)): error: nope\n", mutants: mutants).culprits
         #expect(direct.map(\.mutant.id) == [3] && direct.map(\.attribution) == [.direct])
         let rejected = try gateAfterResume(direct, mutants: mutants, gate: Gate(failUnder: 50))
         #expect(rejected.report.collateralCount == 0)
@@ -1206,6 +1257,326 @@ struct ConfigJournalAndReportTests {
         #expect(results.filter { $0["collateral"] as? Bool == true }.count == 3)
         let directJSON = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: direct.report))) as? [String: Any])
         #expect((directJSON["results"] as? [[String: Any]])?.contains { $0["collateral"] != nil } == false)
+    }
+
+    /// Step 2 of the analysis (#401): a pinpointed branch, or the line's only mutant, is the mutant's own error. An
+    /// error on a line with several mutants in none of their branches is left for bisection among them. The order of
+    /// the errors does not change what is attributed.
+    @Test func mutantsOnALineWithoutAPinpointedBranchAreNotExamined() throws {
+        let (session, mutants) = attributionCase()
+        let text = try #require(session.branchMaps["C.swift"]).text
+        // In the mutated branch of mutant 1: that mutant alone, directly
+        let inBranch = session.analyzeCompileErrors(in: "/work/src/C.swift:\(try branchPosition(session, 1)): error: nope\n", mutants: mutants).culprits
+        #expect(inBranch.map(\.mutant.id) == [1] && inBranch.map(\.attribution) == [.direct])
+        let pinpointed = try gateAfterResume(inBranch, mutants: mutants, gate: Gate(failUnder: 50))
+        #expect(pinpointed.exits.isEmpty && pinpointed.report.collateralCount == 0)
+        // On line 4 but in neither mutated branch (at the `let` that begins it): both mutants of the line, for
+        // bisection; two diagnostics there are one line
+        #expect(text.split(separator: "\n", omittingEmptySubsequences: false)[3].hasPrefix("        let x = "))
+        let onLineAnalysis = session.analyzeCompileErrors(in: "/work/src/C.swift:4:9: error: nope\n/work/src/C.swift:4:13: error: again\n", mutants: mutants)
+        #expect(onLineAnalysis.culprits.isEmpty && onLineAnalysis.lines.map { $0.mutants.map(\.id) } == [[1, 2]])
+        // What bisection could not decide goes as collateral: the gate cannot pass
+        let onLine = onLineAnalysis.lines[0].mutants.map { CompileCulprit(mutant: $0, attribution: .line, detail: "excluded with the other mutants on line 4") }
+        let unknown = try gateAfterResume(onLine, mutants: mutants, gate: Gate(failUnder: 50))
+        #expect(unknown.report.collateralCount == 2)
+        #expect(unknown.exits == [ExitCodes.incomplete])
+        #expect(unknown.report.unexamined.first?.hasPrefix("2 mutants were removed with their whole declaration or line") == true)
+        #expect(AgentReport(report: unknown.report).incompleteReasons == ["collateral"])
+        // A gate that fails for another reason stays that failure
+        #expect(try gateAfterResume(onLine, mutants: mutants, survived: [3], gate: Gate(failOnSurvived: true)).exits == [ExitCodes.survived])
+        // The only mutant of line 8, outside its branch (the compiler can put its error on the switch around it): its
+        // own error, examined
+        let single = session.analyzeCompileErrors(in: "/work/src/C.swift:8:5: error: nope\n", mutants: mutants).culprits
+        #expect(single.map(\.mutant.id) == [3] && single.map(\.attribution) == [.direct])
+        #expect(try gateAfterResume(single, mutants: mutants, gate: Gate(failUnder: 50)).exits.isEmpty)
+        // An error outside the branches and one in the branch of mutant 1, in either order: mutant 1 directly; the
+        // other error may follow from it, so mutant 2 stays in the build, and the next build decides
+        let outside = "/work/src/C.swift:4:9: error: nope\n"
+        let inside = "/work/src/C.swift:\(try branchPosition(session, 1)): error: own\n"
+        for log in [outside + inside, inside + outside] {
+            let both = session.analyzeCompileErrors(in: log, mutants: mutants).culprits
+            #expect(both.map(\.mutant.id) == [1] && both.map(\.attribution) == [.direct], "\(log)")
+            #expect(try gateAfterResume(both, mutants: mutants, gate: Gate(failUnder: 50)).exits.isEmpty)
+        }
+        // A pinpointed error of a mutant on an earlier line than a declaration-wide one: the mutant stays direct
+        let declarationFirst = session.analyzeCompileErrors(in: "/work/src/C.swift:5:9: error: nope\n" + inside, mutants: mutants).culprits
+        #expect(declarationFirst.map(\.attribution) == [.declaration, .direct, .declaration])
+        // The rule of the only mutant on its line does not replace it: that error may come from the same cause
+        // (h: line 3 has no mutant, line 4 has only one; an error on 3 removes h's mutants with their declaration, and
+        // one on 4 outside that mutant's branch then leaves it so)
+        let (hSession, hMutants) = attributionCase(source: """
+            final class C {
+                func h(_ a: Int) -> Bool {
+                    let y = 1
+                    return a > y
+                }
+            }
+
+            """)
+        #expect(hMutants.filter { $0.operator != .emptyBody && $0.regionLines.contains(4) }.count == 1
+                && !hMutants.contains { $0.operator != .emptyBody && $0.regionLines.contains(3) })
+        let onlyAfterDeclaration = hSession.analyzeCompileErrors(in: "/work/src/C.swift:3:9: error: first\n/work/src/C.swift:4:9: error: nope\n", mutants: hMutants).culprits
+        #expect(!onlyAfterDeclaration.isEmpty && onlyAfterDeclaration.allSatisfy { $0.attribution.isCollateral }, "\(onlyAfterDeclaration.map(\.attribution))")
+        // (The diagnostics are read in the order of their lines, so here the error in the mutant's own branch comes
+        // after the one that removed it with h: it is replaced, and the mutant counts as examined)
+        let hLine4 = try #require(hMutants.first { $0.operator != .emptyBody && $0.regionLines.contains(4) })
+        let pinpointedAfter = hSession.analyzeCompileErrors(in: "/work/src/C.swift:3:9: error: first\n/work/src/C.swift:\(try branchPosition(hSession, hLine4.id)): error: own\n", mutants: hMutants).culprits
+        #expect(pinpointedAfter.first { $0.mutant.id == hLine4.id }?.attribution == .direct, "\(pinpointedAfter.map(\.attribution))")
+    }
+
+    /// Bisection among the mutants of lines whose errors are in none of their branches (#401): the builds it makes for
+    /// lines of 2, 4 and 8 mutants, the culprit it finds, and what it leaves unresolved.
+    @Test func bisectionAmongTheMutantsOfALine() {
+        func line(_ ids: Range<Int>, at number: Int = 4) -> RunSession.UnpinpointedLine {
+            RunSession.UnpinpointedLine(file: "C.swift", line: number, mutants: ids.map { ConfigJournalAndReportTests.mutant($0) }, description: "C.swift:\(number):9: error: nope")
+        }
+        let base = [ConfigJournalAndReportTests.mutant(100)]
+        // Every position of the culprit in lines of 2, 4 and 8 mutants: 1 build without them + log2(n), and 1 more that
+        // builds it with the base alone when it was shown to fail only with others in the build (all but the first)
+        for (count, builds) in [(2, 2), (4, 3), (8, 4)] {
+            for culprit in 0..<count {
+                var made: [[Int]] = []
+                let outcome = RunSession.bisectLines(base: base, lines: [line(0..<count)], budget: 16) { mutants in
+                    made.append(mutants.map(\.id))
+                    return !mutants.contains { $0.id == culprit }
+                }
+                #expect(outcome.culprit?.mutant.id == culprit && outcome.unresolved.isEmpty, "\(count) \(culprit)")
+                let confirmed = culprit == 0 ? 0 : 1
+                #expect(outcome.builds == builds + confirmed && made.count == builds + confirmed, "\(count) \(culprit): \(made)")
+                if culprit > 0 { #expect(made.last == [100, culprit]) }
+                #expect(made.first == [100])
+            }
+        }
+        // Two lines, the second fails: 1 + 1 (the first line builds) + 1 (log2 2)
+        let two = RunSession.bisectLines(base: base, lines: [line(0..<2), line(2..<4, at: 6)], budget: 16) { mutants in !mutants.contains { $0.id == 3 } }
+        #expect(two.culprit?.mutant.id == 3 && two.culprit?.line.line == 6 && two.builds == 4)
+        // A failure that needs two mutants together: the one that the bisection comes to builds alone, so it goes as
+        // collateral, not as its own CompileError
+        let together = RunSession.bisectLines(base: base, lines: [line(0..<2)], budget: 16, othersLeftOut: true) { mutants in
+            !(mutants.contains { $0.id == 0 } && mutants.contains { $0.id == 1 })
+        }
+        #expect(together.culprit == nil && together.unresolved.map { $0.mutants.map(\.id) } == [[1]])
+        #expect(together.reason?.contains("builds without the others") == true)
+        // No build left for that: unresolved too
+        let noneLeft = RunSession.bisectLines(base: base, lines: [line(0..<2)], budget: 3, othersLeftOut: true) { mutants in !mutants.contains { $0.id == 1 } }
+        #expect(noneLeft.culprit == nil && noneLeft.unresolved.map { $0.mutants.map(\.id) } == [[1]] && noneLeft.builds == 3)
+        // The limit with two lines: the build without them, the first line with them fails; no build is left to
+        // bisect it, so that line is unresolved, and the other line stays in the build
+        let limited = RunSession.bisectLines(base: base, lines: [line(0..<8), line(8..<10, at: 6)], budget: 2) { mutants in !mutants.contains { $0.id == 6 } }
+        #expect(limited.culprit == nil)
+        #expect(limited.unresolved.map { $0.mutants.map(\.id) } == [[0, 1, 2, 3, 4, 5, 6, 7]])
+        #expect(limited.reason == "the limit of bisect builds (--max-bisect-builds) was reached")
+        // The limit, 2 builds for a line of 8 mutants: the build without them, one half that builds (0-3); the rest
+        // of the line (4-7) is unresolved, with the reason
+        let narrowed = RunSession.bisectLines(base: base, lines: [line(0..<8)], budget: 2) { mutants in !mutants.contains { $0.id == 6 } }
+        #expect(narrowed.unresolved.map { $0.mutants.map(\.id) } == [[4, 5, 6, 7]] && narrowed.builds == 2)
+        // Shown to fail without the others (halved): not "unbuilt". Never built (no build left for the line): "unbuilt"
+        // (the first line of `limited` failed its own build too). Out of builds before the line's own build: "unbuilt"
+        let unbuilt = RunSession.bisectLines(base: base, lines: [line(0..<8), line(8..<10, at: 6)], budget: 1) { _ in true }
+        #expect(!narrowed.unresolvedUnbuilt && !limited.unresolvedUnbuilt && unbuilt.unresolvedUnbuilt && unbuilt.builds == 1)
+        #expect(unbuilt.unresolved.map { $0.mutants.count } == [8])
+        // No build left at all: every line at once (one rebuild, not one per line)
+        #expect(RunSession.bisectLines(base: base, lines: [line(0..<2), line(2..<4, at: 6)], budget: 0) { _ in true }.unresolved.map { $0.mutants.count } == [2, 2])
+        // Suspects of the same build left out of the base: the last line is built too; when every line builds, the
+        // cause is not among them, and nothing is blamed
+        var lastBuilt: [[Int]] = []
+        let innocent = RunSession.bisectLines(base: base, lines: [line(0..<2)], budget: 16, othersLeftOut: true) { mutants in
+            lastBuilt.append(mutants.map(\.id))
+            return true
+        }
+        #expect(innocent.culprit == nil && innocent.unresolved.isEmpty && innocent.allBuilt && lastBuilt == [[100], [100, 0, 1]])
+        let guilty = RunSession.bisectLines(base: base, lines: [line(0..<2)], budget: 16, othersLeftOut: true) { mutants in !mutants.contains { $0.id == 1 } }
+        #expect(guilty.culprit?.mutant.id == 1 && !guilty.allBuilt && guilty.builds == 4)
+        // The build fails without the lines' mutants: the errors may come from elsewhere, nothing is blamed by bisection
+        let elsewhere = RunSession.bisectLines(base: base, lines: [line(0..<4)], budget: 16) { _ in false }
+        #expect(elsewhere.culprit == nil && elsewhere.unresolved.map { $0.mutants.count } == [4] && elsewhere.builds == 1)
+        #expect(elsewhere.reason?.contains("the build fails without them as well") == true)
+        #expect(!elsewhere.unresolvedUnbuilt && elsewhere.baseFailed)
+        #expect(!innocent.baseFailed && !guilty.baseFailed)
+        #expect(RunSession.bisectLines(base: base, lines: [line(0..<2)], budget: 0) { _ in true }.unresolvedUnbuilt)
+    }
+
+    /// Lines that share a mutant are one group for bisection, each mutant once, and a group one of whose mutants is a
+    /// culprit already is left to the next build (#401).
+    @Test func linesForBisectionAreDisjointAndWaitForCulprits() throws {
+        func mutant(_ id: Int, lines: ClosedRange<Int>) -> Mutant {
+            var m = ConfigJournalAndReportTests.mutant(id, file: "C.swift", line: lines.lowerBound)
+            m.regionLines = LineSpan(start: lines.lowerBound, end: lines.upperBound)
+            m.scope = MutantScope(id: "C.f()", lines: LineSpan(start: 1, end: 9))
+            return m
+        }
+        // M spans lines 4 and 5; A is on 4, B on 5. Errors outside the branches on both lines (no branch map)
+        let mutants = [mutant(0, lines: 4...4), mutant(1, lines: 4...5), mutant(2, lines: 5...5)]
+        let xcode = XcodeOptions(container: [], scheme: nil, destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
+                                 extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+        let session = RunSession(config: RunConfiguration(root: URL(fileURLWithPath: "/repo"), files: ["C.swift"], changedLines: nil, onlyKeys: [],
+                                                          xcode: xcode, prepareCommand: nil, workDirectory: URL(fileURLWithPath: "/work")))
+        let both = session.analyzeCompileErrors(in: "/work/src/C.swift:4:9: error: a\n/work/src/C.swift:5:9: error: b\n", mutants: mutants)
+        // Lines 4 and 5 share M: one group of A, M and B
+        #expect(both.lines.map { $0.mutants.map(\.id) } == [[0, 1, 2]])
+        #expect(both.lines.first?.line == 4)
+        #expect(both.culprits.isEmpty)
+        // A culprit on another line among the line's mutants: nothing on that line is decided now
+        let culpritElsewhere = session.analyzeCompileErrors(in: "/work/src/C.swift:4:9: error: a\n/work/src/C.swift:6:9: error: d\n", mutants: mutants + [mutant(3, lines: 6...6)])
+        #expect(culpritElsewhere.culprits.map(\.mutant.id) == [3])
+        #expect(culpritElsewhere.lines.map { $0.mutants.map(\.id) } == [[0, 1]])
+        // An error outside every declaration makes the file's mutants suspects; those of a line group are bisected with
+        // the line instead (the suspects are left out of that bisection)
+        let withSuspects = session.analyzeCompileErrors(in: "/work/src/C.swift:4:9: error: a\n/work/src/C.swift:20:1: error: e\n", mutants: mutants)
+        #expect(withSuspects.lines.map { $0.mutants.map(\.id) } == [[0, 1]])
+        #expect(withSuspects.suspects.map(\.id) == [2])
+        var spanning = mutants
+        spanning.append(mutant(4, lines: 5...6))
+        let heldBack = session.analyzeCompileErrors(in: "/work/src/C.swift:6:9: error: d\n/work/src/C.swift:5:9: error: b\n", mutants: spanning)
+        // Line 6 has mutant 4 alone: direct. Line 5 holds mutant 4 too, so it waits
+        #expect(heldBack.culprits.map(\.mutant.id) == [4] && heldBack.lines.isEmpty)
+    }
+
+    /// Groups for bisection join every line that shares a mutant with any line already in them, a group that waits
+    /// does not keep the next one from being bisected, and of two errors on one line the first one describes it.
+    @Test func groupsForBisectionAreJoinedAndChosenOneByOne() throws {
+        func mutant(_ id: Int, lines: ClosedRange<Int>) -> Mutant {
+            var m = ConfigJournalAndReportTests.mutant(id, file: "C.swift", line: lines.lowerBound)
+            m.regionLines = LineSpan(start: lines.lowerBound, end: lines.upperBound)
+            m.scope = MutantScope(id: "C.f()", lines: LineSpan(start: 1, end: 9))
+            return m
+        }
+        let xcode = XcodeOptions(container: [], scheme: nil, destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
+                                 extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+        let session = RunSession(config: RunConfiguration(root: URL(fileURLWithPath: "/repo"), files: ["C.swift"], changedLines: nil, onlyKeys: [],
+                                                          xcode: xcode, prepareCommand: nil, workDirectory: URL(fileURLWithPath: "/work")))
+        func errors(_ lines: [Int]) -> String { lines.map { "/work/src/C.swift:\($0):9: error: at \($0)\n" }.joined() }
+        // Line 4 {0, 1}, line 6 {2, 3}, line 5 {1, 2} joins both, line 7 {3, 4} joins through mutant 3 of line 6
+        let chain = [mutant(0, lines: 4...4), mutant(1, lines: 4...5), mutant(2, lines: 5...6), mutant(3, lines: 6...7), mutant(4, lines: 7...7)]
+        let joined = session.analyzeCompileErrors(in: errors([4, 6, 5, 7]), mutants: chain)
+        #expect(joined.lines.map { $0.mutants.map(\.id) } == [[0, 1, 2, 3, 4]])
+        #expect(joined.lines.first?.line == 4)
+        #expect(joined.lines.first?.places == ["C.swift:4", "C.swift:5", "C.swift:6", "C.swift:7"])
+        // Line 5 {2, 4} waits (mutant 4 is alone on line 6, a culprit); line 4 {0, 1} after it is bisected
+        let mixed = [mutant(0, lines: 4...4), mutant(1, lines: 4...4), mutant(2, lines: 5...5), mutant(4, lines: 5...6)]
+        let waiting = session.analyzeCompileErrors(in: errors([5, 4, 6]), mutants: mixed)
+        #expect(waiting.culprits.map(\.mutant.id) == [4])
+        #expect(waiting.lines.map { $0.mutants.map(\.id) } == [[0, 1]])
+        // The diagnostics are sorted by their path as written, so one file named two ways is read out of line order:
+        // line 5 {1, 2}, then line 4 {0, 1}, then line 6 {2, 3}, which joins through mutant 2 of the first
+        let spelled = [mutant(0, lines: 4...4), mutant(1, lines: 4...5), mutant(2, lines: 5...6), mutant(3, lines: 6...6)]
+        let outOfOrder = session.analyzeCompileErrors(in: "/work/./src/C.swift:5:9: error: at 5\n" + errors([4, 6]), mutants: spelled)
+        #expect(outOfOrder.lines.map { $0.mutants.map(\.id) } == [[0, 1, 2, 3]])
+        // A group that waits comes before one that is bisected: line 4 {0, 1} waits (mutant 1 is alone on line 5)
+        let first = [mutant(0, lines: 4...4), mutant(1, lines: 4...5), mutant(2, lines: 6...6), mutant(3, lines: 6...6)]
+        let waitingFirst = session.analyzeCompileErrors(in: errors([4, 5, 6]), mutants: first)
+        #expect(waitingFirst.culprits.map(\.mutant.id) == [1])
+        #expect(waitingFirst.lines.map { $0.mutants.map(\.id) } == [[2, 3]])
+        // Two errors on one line: the first describes it
+        let twice = session.analyzeCompileErrors(in: "/work/src/C.swift:4:9: error: first\n/work/src/C.swift:4:13: error: second\n",
+                                                 mutants: [mutant(0, lines: 4...4), mutant(1, lines: 4...4)])
+        #expect(twice.lines.map(\.description) == ["C.swift:4:9: first"])
+    }
+
+    /// The build without the lines' mutants is read without the errors on those lines: nothing of the base covers them,
+    /// and they would blame every other mutant of their declaration. Other errors, other files and other text stay.
+    @Test func theBuildWithoutTheLinesIsReadWithoutTheirErrors() {
+        var m = ConfigJournalAndReportTests.mutant(0, file: "C.swift", line: 4)
+        m.regionLines = LineSpan(start: 4, end: 4)
+        let line = RunSession.UnpinpointedLine(file: "C.swift", line: 4, mutants: [m], description: "C.swift:4:9: x")
+        // (A path outside the root as long as the root, "/out/wxyz/", is no file of the root, though without its first
+        // characters it reads as one; an empty line of the log stays)
+        let log = ["note", "", "/out/wxyz/C.swift:4:9: error: outside too", "/work/src/C.swift:4:9: error: on the line", "/work/./src/C.swift:4:13: error: on the line again",
+                   "/work/src/C.swift:7:9: error: elsewhere", "/work/src/D.swift:4:9: error: another file", "/other/C.swift:4:9: error: outside"]
+            .joined(separator: "\n")
+        let kept = RunSession.withoutDiagnostics(on: [line], in: log, root: URL(fileURLWithPath: "/work/src"))
+        #expect(kept.components(separatedBy: "\n") == ["note", "", "/out/wxyz/C.swift:4:9: error: outside too", "/work/src/C.swift:7:9: error: elsewhere", "/work/src/D.swift:4:9: error: another file",
+                                                       "/other/C.swift:4:9: error: outside"])
+        // Every line of a group of lines that share a mutant
+        let group = RunSession.UnpinpointedLine(file: "C.swift", line: 4, mutants: [m], description: "C.swift:4:9: x", places: ["C.swift:4", "C.swift:7"])
+        #expect(RunSession.withoutDiagnostics(on: [group], in: log, root: URL(fileURLWithPath: "/work/src")).components(separatedBy: "\n")
+            == ["note", "", "/out/wxyz/C.swift:4:9: error: outside too", "/work/src/D.swift:4:9: error: another file", "/other/C.swift:4:9: error: outside"])
+    }
+
+    /// What a failed build without the lines' mutants pins goes as collateral, never as an examined CompileError: that
+    /// build fails for a cause not pinned yet. The log is read without the lines' errors first, then with them.
+    @Test func whatAFailedBaseBuildPinsGoesAsCollateral() {
+        var m = ConfigJournalAndReportTests.mutant(0, file: "C.swift", line: 4)
+        m.regionLines = LineSpan(start: 4, end: 4)
+        let line = RunSession.UnpinpointedLine(file: "C.swift", line: 4, mutants: [m], description: "C.swift:4:9: x")
+        let other = ConfigJournalAndReportTests.mutant(1, file: "C.swift", line: 9)
+        let root = URL(fileURLWithPath: "/work/src")
+        var read: [String] = []
+        let direct = RunSession.pinnedOutside(in: "/work/src/C.swift:4:9: error: a\n/work/src/C.swift:9:9: error: b", base: [other], lines: [line], root: root) { log in
+            read.append(log)
+            return log.contains(":9:9:") ? [CompileCulprit(mutant: other, attribution: .direct, detail: "C.swift:9:9: b")] : []
+        }
+        #expect(read == ["/work/src/C.swift:9:9: error: b"])
+        #expect(direct.map(\.attribution) == [.line] && direct.first?.detail.contains("C.swift:9:9: b") == true)
+        // Nothing without the lines' errors: read with them; a collateral attribution stays as it is
+        read = []
+        let declaration = RunSession.pinnedOutside(in: "/work/src/C.swift:4:9: error: a", base: [other], lines: [line], root: root) { log in
+            read.append(log)
+            return log.isEmpty ? [] : [CompileCulprit(mutant: other, attribution: .declaration, detail: "d")]
+        }
+        #expect(read == ["", "/work/src/C.swift:4:9: error: a"])
+        #expect(declaration.map(\.attribution) == [.declaration] && declaration.first?.detail == "d")
+    }
+
+    /// The lists in the messages of collateral exclusions stop after three places, with an ellipsis only when more follow.
+    @Test func theListsOfExcludedPlacesStopAfterThree() {
+        func mutants(_ count: Int) -> [Mutant] {
+            (0..<count).map { id in
+                var m = ConfigJournalAndReportTests.mutant(id, file: "C.swift", line: id + 1)
+                m.regionLines = LineSpan(start: id + 1, end: id + 1)
+                m.scope = MutantScope(id: "C.f\(id)()", lines: LineSpan(start: id + 1, end: id + 1))
+                m.enclosingDecl = "C.f\(id)()"
+                return m
+            }
+        }
+        for (count, ellipsis) in [(3, false), (4, true)] {
+            let warning = RunSession.resumedLineWarning(mutants(count))
+            #expect(warning?.message.contains(", …") == ellipsis, "\(warning?.message ?? "")")
+            var report = Self.report([])
+            report.results = mutants(count).map { m in
+                var result = MutantResult(mutant: m, status: .compileError, killedBy: [], durationSeconds: nil, attempts: 0, detail: "collateral")
+                result.collateral = true
+                return result
+            }
+            let line = report.unexamined.first { $0.contains("removed with their whole declaration or line") }
+            #expect(line?.contains("; …") == ellipsis, "\(line ?? "")")
+        }
+    }
+
+    /// A statement removal has no mutated branch to pinpoint: alone on its line it is still its own CompileError.
+    @Test func aStatementRemovalAloneOnItsLineIsItsOwnError() throws {
+        let source = """
+        final class D {
+            var n = 0
+            func save(_ v: Int) { n = v }
+            func f(_ a: Int) {
+                save(a)
+                print(n)
+            }
+        }
+
+        """
+        let mutants = FileProcessor(options: GeneratorOptions(operators: [.sideEffectRemoval])).process(source: source, file: "D.swift", firstID: 0).mutants
+        let onFive = mutants.filter { $0.regionLines.contains(5) }
+        #expect(onFive.count == 1 && onFive.first?.operator.removesStatement == true)
+        let xcode = XcodeOptions(container: [], scheme: nil, destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
+                                 extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+        let session = RunSession(config: RunConfiguration(root: URL(fileURLWithPath: "/repo"), files: ["D.swift"], changedLines: nil, onlyKeys: [],
+                                                          xcode: xcode, prepareCommand: nil, workDirectory: URL(fileURLWithPath: "/work")))
+        let (text, branches, _) = Instrumenter.instrumentWithRanges(source: source, mutants: mutants, observing: [])
+        session.branchMaps["D.swift"] = (text, branches)
+        let culprits = session.analyzeCompileErrors(in: "/work/src/D.swift:5:9: error: nope\n", mutants: mutants).culprits
+        #expect(culprits.map(\.mutant.id) == onFive.map(\.id) && culprits.map(\.attribution) == [.direct])
+        // With an expression mutant on the same line and the error in neither branch: both are bisected, the removal
+        // too (it may be the cause), and none is blamed now
+        let both = FileProcessor(options: GeneratorOptions(operators: [.sideEffectRemoval, .arithmetic]))
+            .process(source: source.replacingOccurrences(of: "save(a)", with: "save(a + 1)"), file: "D.swift", firstID: 0).mutants
+        let onLine = both.filter { $0.regionLines.contains(5) }
+        #expect(onLine.count == 2 && onLine.contains { $0.operator.removesStatement })
+        let (mixedText, mixedBranches, _) = Instrumenter.instrumentWithRanges(source: source.replacingOccurrences(of: "save(a)", with: "save(a + 1)"), mutants: both, observing: [])
+        session.branchMaps["D.swift"] = (mixedText, mixedBranches)
+        let mixed = session.analyzeCompileErrors(in: "/work/src/D.swift:5:9: error: nope\n", mutants: both)
+        #expect(mixed.culprits.isEmpty && mixed.lines.map { Set($0.mutants.map(\.id)) } == [Set(onLine.map(\.id))])
     }
 
     /// A journal line of a compile error without its attribution (a format before it): the lines after it are still

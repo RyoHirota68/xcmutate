@@ -151,8 +151,8 @@ public enum RetryUnresolved {
             case MutantStatus.runnerError.rawValue, MutantStatus.notActivated.rawValue:
                 noVerdict.append((key, status))
             case MutantStatus.compileError.rawValue where result["collateral"] as? Bool == true:
-                // Removed with their whole declaration, whose instrumented form did not compile: never judged
-                noVerdict.append((key, "CompileError with the declaration"))
+                // Removed with their whole declaration or line, whose instrumented form did not compile: never judged
+                noVerdict.append((key, "CompileError with others"))
             default:
                 break
             }

@@ -204,15 +204,20 @@
       "reason" : "Equivalent: the tuples hold each mutant's offset in the list, which no two share, so no two tuples are equal and <= orders them as < does."
     },
     {
+      "acceptedAt" : "2026-12-26T13:13:03Z",
+      "key" : "Sources/MutatorRunner/RunSession.swift::RunSession.analyzeCompileErrors(in:mutants:)::boundary::41d1609e1cd82822",
+      "reason" : "Equivalent: the comparator orders mutants that the filter before it made unique by id, so no two elements it compares have the same id. For distinct ids, < and <= give the same answer, and the sorted order is the same."
+    },
+    {
       "acceptedAt" : "2026-12-26T02:23:33Z",
-      "key" : "Sources/MutatorRunner/RunSession.swift::RunSession.analyzeCompileErrors(in:mutants:)::boundary::b0b69e1e079dc94e",
-      "location" : "Sources/MutatorRunner/RunSession.swift:2012:55 < -> <=",
+      "key" : "Sources/MutatorRunner/RunSession.swift::RunSession.analyzeCompileErrors(in:mutants:)::boundary::684911df24b8af3b",
+      "location" : "Sources/MutatorRunner/RunSession.swift:2178:104 < -> <=",
       "reason" : "Equivalent: the comparator only orders the values of a dictionary keyed by mutant id, so no two elements it compares have the same id. For distinct ids, < and <= give the same answer, and the sorted order is the same."
     },
     {
       "acceptedAt" : "2026-12-26T02:23:33Z",
-      "key" : "Sources/MutatorRunner/RunSession.swift::RunSession.analyzeCompileErrors(in:mutants:)::boundary::f8c0faec986336b7",
-      "location" : "Sources/MutatorRunner/RunSession.swift:2012:104 < -> <=",
+      "key" : "Sources/MutatorRunner/RunSession.swift::RunSession.analyzeCompileErrors(in:mutants:)::boundary::c7f6a89275775532",
+      "location" : "Sources/MutatorRunner/RunSession.swift:2178:55 < -> <=",
       "reason" : "Equivalent: the comparator only orders the values of a dictionary keyed by mutant id, so no two elements it compares have the same id. For distinct ids, < and <= give the same answer, and the sorted order is the same."
     },
     {
