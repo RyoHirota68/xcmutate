@@ -1134,9 +1134,9 @@ public final class RunSession {
                 for warning in warnings + executor.warnings where warning.kind == "stateLeak" && !leaks.contains(warning) { leaks.append(warning) }
                 let kept = Self.keepingLogs(of: leaks, in: journal.url.deletingLastPathComponent().appendingPathComponent("stopped-logs"))
                 // The recorded results that this run holds: a record of an earlier part that it did not use (a mutant
-                // that it found not reached) is not checked by these checks (#491)
+                // that it found not reached, or whose result came from --reuse) is not checked by these checks (#491)
                 let standing = Set(journal.settled.compactMap { key, record in
-                    results[record.id].map { $0.mutant.key == key && $0.status == record.status } == true ? key : nil
+                    results[record.id].map { $0.mutant.key == key && $0.status == record.status && $0.reused != true } == true ? key : nil
                 })
                 try journal.record(checksStarted: executor.liveWorkers.sorted(), stateLeaks: kept, standing: standing)
             } catch {
