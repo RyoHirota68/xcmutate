@@ -187,6 +187,58 @@ struct TestOnlyChangeTests {
         #expect(pending.entries.first { $0.key == "k1" }?.outcome == .skipped)
     }
 
+    /// The tests that failed on a lost detection in the run before the change, and on an added one in the run after
+    /// it, each from its own report (#487): neither run's names go into the other's field, and the outcomes and counts
+    /// are those without them.
+    @Test func aDetectionNamesTheTestsThatFailedOnItInTheRunThatDetectedIt() throws {
+        var before = Self.report([("k1", .survived, []), ("k2", .killed, ["PriceTests/testMinimum()", "PriceTests/testRound()"]),
+                                  ("k3", .timeout, []), ("k4", .crash, ["CartTests/testA()"]), ("k5", .killed, ["CartTests/testA()"])], commit: "a")
+        var after = Self.report([("k1", .killed, ["CartTests/testNew()", "CartTests/testMore()"]), ("k2", .survived, []),
+                                 ("k3", .survived, []), ("k4", .timeout, []), ("k5", .killed, ["CartTests/testB()"])], commit: "b")
+        // The same mutant in both reports, as its key says
+        func boundary(_ report: inout RunReport) {
+            report.results[1].mutant.operator = .boundary
+            report.results[1].mutant.original = ">="
+            report.results[1].mutant.replacement = ">"
+            report.results[1].mutant.originalExpression = "total >= 50"
+        }
+        boundary(&before)
+        boundary(&after)
+        let result = DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in nil }, selectedTests: [])
+        let entries = Dictionary(uniqueKeysWithValues: result.entries.map { ($0.key, $0) })
+        #expect(result.entries.map(\.outcome) == [.added, .lost, .lost, .kept, .kept])
+        #expect(result.counts["lost"] == 2 && result.counts["added"] == 1 && result.counts["kept"] == 2)
+        // Added: the tests of the run after; the run before named none, as it did not detect the mutant
+        #expect(entries["k1"]?.killedBy == ["CartTests/testNew()", "CartTests/testMore()"] && entries["k1"]?.beforeKilledBy == nil)
+        // Lost: the tests of the run before, and none in the field of the run after
+        #expect(entries["k2"]?.beforeKilledBy == ["PriceTests/testMinimum()", "PriceTests/testRound()"] && entries["k2"]?.killedBy == [])
+        #expect(entries["k2"]?.operator == "boundary" && entries["k2"]?.original == ">=" && entries["k2"]?.replacement == ">")
+        #expect(entries["k2"]?.hint == "Test the exact boundary and assert on the result: for example total = 50, where `>=` and `>` differ.")
+        // A timeout named no test: an empty list, not a missing one, and no hint without a boundary input
+        #expect(entries["k3"]?.beforeKilledBy == [] && entries["k3"]?.hint == nil)
+        #expect(entries["k4"]?.beforeKilledBy == ["CartTests/testA()"] && entries["k4"]?.killedBy == [])
+        #expect(entries["k5"]?.beforeKilledBy == ["CartTests/testA()"] && entries["k5"]?.killedBy == ["CartTests/testB()"])
+
+        let text = DetectionComparison.text(result)
+        #expect(text.contains("    before: failed in PriceTests/testMinimum(), PriceTests/testRound(); after: Survived"), "\(text)")
+        #expect(text.contains("    before: detected (Timeout); the run named no failing test"), "\(text)")
+        #expect(text.contains("    mutation: boundary >= -> >"), "\(text)")
+        #expect(text.contains("    hint: Test the exact boundary"), "\(text)")
+        #expect(text.contains(" by CartTests/testNew(), CartTests/testMore()"), "\(text)")
+        #expect(DetectionComparison.names((1...7).map { "T/t\($0)()" }) == "T/t1(), T/t2(), T/t3(), T/t4(), T/t5() and 2 more (all in the JSON result)")
+
+        // Sources that differ: no comparison, and the entries keep what each run recorded
+        let differs = DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in "differs" }, selectedTests: [])
+        #expect(differs.counts["lost"] == 0 && differs.counts["unavailable"] == 5)
+        #expect(differs.entries.allSatisfy { $0.hint == nil } && differs.entries[1].beforeKilledBy == ["PriceTests/testMinimum()", "PriceTests/testRound()"])
+        #expect(!DetectionComparison.text(differs).contains("before: failed in"))
+
+        // A result written before the fields decodes, without them
+        let older = #"{"key": "k", "file": "App/Cart.swift", "line": 3, "before": "Killed", "after": "Survived", "outcome": "lost", "killedBy": []}"#
+        let entry = try JSONDecoder().decode(DetectionComparison.Entry.self, from: Data(older.utf8))
+        #expect(entry.beforeKilledBy == nil && entry.original == nil && entry.hint == nil && entry.outcome == .lost)
+    }
+
     @Test func aWholeTargetCannotBeMatchedWithAFailureNamedWithoutItsTarget() {
         #expect(DetectionComparison.attribution(killedBy: ["ShopTests/atFifty()"], selectedTests: ["ShopTests/atFifty()"]) == true)
         #expect(DetectionComparison.attribution(killedBy: ["atFifty()"], selectedTests: ["ShopTests/atFifty()"]) == true)

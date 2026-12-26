@@ -163,6 +163,61 @@ def keys(lines, rows):
         lines.append("")
 
 
+def markdown(text):
+    """Text for Markdown outside code spans: the characters that start emphasis, links, HTML or a table cell are escaped,
+    and the parts between backticks are kept as code."""
+    parts = one_line(text).split("`")
+    if len(parts) % 2 == 0:
+        parts = ["'".join(parts)]
+    return "`".join(part if index % 2 else re.sub(r"([\\*_\[\]<>|#~])", r"\\\1", part)
+                    for index, part in enumerate(parts))
+
+
+def witnesses(names, limit=3):
+    """At most `limit` test names, as code, and how many more there are: comparison.json keeps them all."""
+    shown = ", ".join(code(name) for name in names[:limit])
+    return shown + (f" and {len(names) - limit} more in comparison.json" if len(names) > limit else "")
+
+
+def evidence(entry):
+    """The lines under the key of an added or lost detection (#487): where the mutation is, what it changes, and the
+    tests that failed on it in the run that detected it, as that run's report names them. A report written before the
+    fields existed gives only the key. The tests are evidence about that run, not about which edit made the change."""
+    lines = []
+    where = entry["file"] + (f":{entry['line']}" if entry.get("line") else "")
+    if entry.get("original") is not None and entry.get("replacement") is not None:
+        change = " → ".join(code(text) if text.strip() else "(nothing)" for text in (entry["original"], entry["replacement"]))
+        lines.append(f"{code(where)} · {change}")
+    else:
+        lines.append(code(where))
+    if entry["outcome"] == "lost" and entry.get("beforeKilledBy") is not None:
+        before = entry["beforeKilledBy"]
+        if before:
+            lines.append(f"Before, {witnesses(before)} failed on this mutation. After, no test "
+                         f"detected it ({markdown(entry.get('after') or '-')}).")
+        else:
+            lines.append(f"Before, the run detected it ({markdown(entry.get('before') or '-')}) without naming a "
+                         f"failing test. After, no test detected it ({markdown(entry.get('after') or '-')}).")
+    elif entry["outcome"] == "added":
+        after = entry.get("killedBy") or []
+        lines.append(f"Now {witnesses(after)} failed on this mutation." if after else
+                     f"Now the run detects it ({markdown(entry.get('after') or '-')}) without naming a failing test.")
+    if entry["outcome"] == "lost" and entry.get("hint"):
+        lines.append(markdown(entry["hint"]))
+    return lines
+
+
+def detections(lines, rows):
+    """The keys of added or lost detections, each with its evidence, as `keys` lists them."""
+    for entry in rows[:10]:
+        lines.append("- " + code(entry["key"]))
+        lines += ["  - " + line for line in evidence(entry)]
+    if len(rows) > 10:
+        lines.append(f"- {len(rows) - 10} more in comparison.json of the artifact")
+    if rows:
+        lines.append("")
+
+
 def scope_lines(scope):
     """What the job summary and the comment say about the production files of the comparison."""
     if not scope:
@@ -194,7 +249,10 @@ def summary(result, scope=None):
                        ("undetected", "Undetected before and now")):
         rows = [entry for entry in result["entries"] if entry["outcome"] == key]
         lines += [f"**{label}: {len(rows)}**", ""]
-        keys(lines, rows)
+        if key == "lost" and any(entry.get("beforeKilledBy") for entry in rows):
+            lines += ["The tests named failed on the mutation in the run with the tests of the base branch. That does not "
+                      "show which edit lost the detection, or that no other test could detect it.", ""]
+        (detections if key in ("added", "lost") else keys)(lines, rows)
     unknown = sum(counts.get(key, 0) for key in ("skipped", "unmatched", "unavailable"))
     if unknown:
         lines += [f"No conclusion for {unknown} mutants (skipped, unmatched or unavailable); comparison.json gives "
