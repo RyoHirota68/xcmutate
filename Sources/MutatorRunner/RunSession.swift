@@ -2182,7 +2182,6 @@ public final class RunSession {
         // Lines with several mutants and an error in none of their branches, and the lines where an error was in a
         // mutant's branch: the former are decided after every diagnostic was read (below)
         var unpinpointedLines: [UnpinpointedLine] = []
-        var pinpointedLines: Set<String> = []
         for diagnostic in CompilerDiagnostic.errors(inLog: log) {
             let path = URL(fileURLWithPath: diagnostic.path).standardizedFileURL.resolvingSymlinksInPath().path
             guard path.hasPrefix(root) else { continue }
@@ -2219,7 +2218,6 @@ public final class RunSession {
                     pinpointed = [shortest]
                 }
             }
-            if !pinpointed.isEmpty { pinpointedLines.insert("\(relative):\(diagnostic.line)") }
             // None pinpointed and several mutants on the line: which of them fails is not known. Every mutant on the
             // line is a candidate, a statement removal too (it has no branch to pinpoint)
             if pinpointed.isEmpty, covering.count > 1 {
@@ -2249,8 +2247,8 @@ public final class RunSession {
         }
         var lines: [UnpinpointedLine] = []
         for group in groups {
-            guard !group.lines.contains(where: { pinpointedLines.contains("\($0.file):\($0.line)") }),
-                  !group.ids.contains(where: { culprits[$0] != nil }) else { continue }
+            // (A mutant pinpointed by another error on one of these lines is a culprit, and one of the line's mutants)
+            guard !group.ids.contains(where: { culprits[$0] != nil }) else { continue }
             for id in group.ids { suspects[id] = nil }
             var seen: Set<Int> = []
             let mutants = group.lines.flatMap(\.mutants).filter { seen.insert($0.id).inserted }.sorted { $0.id < $1.id }

@@ -1375,6 +1375,61 @@ struct ConfigJournalAndReportTests {
         #expect(heldBack.culprits.map(\.mutant.id) == [4] && heldBack.lines.isEmpty)
     }
 
+    /// Groups for bisection join every line that shares a mutant with any line already in them, a group that waits
+    /// does not keep the next one from being bisected, and of two errors on one line the first one describes it.
+    @Test func groupsForBisectionAreJoinedAndChosenOneByOne() throws {
+        func mutant(_ id: Int, lines: ClosedRange<Int>) -> Mutant {
+            var m = ConfigJournalAndReportTests.mutant(id, file: "C.swift", line: lines.lowerBound)
+            m.regionLines = LineSpan(start: lines.lowerBound, end: lines.upperBound)
+            m.scope = MutantScope(id: "C.f()", lines: LineSpan(start: 1, end: 9))
+            return m
+        }
+        let xcode = XcodeOptions(container: [], scheme: nil, destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
+                                 extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+        let session = RunSession(config: RunConfiguration(root: URL(fileURLWithPath: "/repo"), files: ["C.swift"], changedLines: nil, onlyKeys: [],
+                                                          xcode: xcode, prepareCommand: nil, workDirectory: URL(fileURLWithPath: "/work")))
+        func errors(_ lines: [Int]) -> String { lines.map { "/work/src/C.swift:\($0):9: error: at \($0)\n" }.joined() }
+        // Line 4 {0, 1}, line 6 {2, 3}, line 5 {1, 2} joins both, line 7 {3, 4} joins through mutant 3 of line 6
+        let chain = [mutant(0, lines: 4...4), mutant(1, lines: 4...5), mutant(2, lines: 5...6), mutant(3, lines: 6...7), mutant(4, lines: 7...7)]
+        let joined = session.analyzeCompileErrors(in: errors([4, 6, 5, 7]), mutants: chain)
+        #expect(joined.lines.map { $0.mutants.map(\.id) } == [[0, 1, 2, 3, 4]])
+        #expect(joined.lines.first?.line == 4)
+        // Line 5 {2, 4} waits (mutant 4 is alone on line 6, a culprit); line 4 {0, 1} after it is bisected
+        let mixed = [mutant(0, lines: 4...4), mutant(1, lines: 4...4), mutant(2, lines: 5...5), mutant(4, lines: 5...6)]
+        let waiting = session.analyzeCompileErrors(in: errors([5, 4, 6]), mutants: mixed)
+        #expect(waiting.culprits.map(\.mutant.id) == [4])
+        #expect(waiting.lines.map { $0.mutants.map(\.id) } == [[0, 1]])
+        // Two errors on one line: the first describes it
+        let twice = session.analyzeCompileErrors(in: "/work/src/C.swift:4:9: error: first\n/work/src/C.swift:4:13: error: second\n",
+                                                 mutants: [mutant(0, lines: 4...4), mutant(1, lines: 4...4)])
+        #expect(twice.lines.map(\.description) == ["C.swift:4:9: first"])
+    }
+
+    /// The lists in the messages of collateral exclusions stop after three places, with an ellipsis only when more follow.
+    @Test func theListsOfExcludedPlacesStopAfterThree() {
+        func mutants(_ count: Int) -> [Mutant] {
+            (0..<count).map { id in
+                var m = ConfigJournalAndReportTests.mutant(id, file: "C.swift", line: id + 1)
+                m.regionLines = LineSpan(start: id + 1, end: id + 1)
+                m.scope = MutantScope(id: "C.f\(id)()", lines: LineSpan(start: id + 1, end: id + 1))
+                m.enclosingDecl = "C.f\(id)()"
+                return m
+            }
+        }
+        for (count, ellipsis) in [(3, false), (4, true)] {
+            let warning = RunSession.resumedLineWarning(mutants(count))
+            #expect(warning?.message.contains(", …") == ellipsis, "\(warning?.message ?? "")")
+            var report = Self.report([])
+            report.results = mutants(count).map { m in
+                var result = MutantResult(mutant: m, status: .compileError, killedBy: [], durationSeconds: nil, attempts: 0, detail: "collateral")
+                result.collateral = true
+                return result
+            }
+            let line = report.unexamined.first { $0.contains("removed with their whole declaration or line") }
+            #expect(line?.contains("; …") == ellipsis, "\(line ?? "")")
+        }
+    }
+
     /// A statement removal has no mutated branch to pinpoint: alone on its line it is still its own CompileError.
     @Test func aStatementRemovalAloneOnItsLineIsItsOwnError() throws {
         let source = """
