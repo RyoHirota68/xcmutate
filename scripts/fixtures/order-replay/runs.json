@@ -79,7 +79,10 @@
    "purpose": "selection",
    "setup_seconds": 10,
    "total_seconds": 100,
-   "incomplete": true
+   "incomplete": [
+    "timeLimit",
+    "unevaluated"
+   ]
   },
   {
    "run": "c4",
@@ -90,6 +93,62 @@
    "total_seconds": 100,
    "resumed": 3,
    "merged_shards": 2
+  },
+  {
+   "run": "c5",
+   "project": "AppC",
+   "diff": "c5",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "incomplete": [
+    "unevaluated",
+    "collateral"
+   ]
+  },
+  {
+   "run": "c6",
+   "project": "AppC",
+   "diff": "c6",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100
+  },
+  {
+   "run": "c7",
+   "project": "AppC",
+   "diff": "c7",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "setup_missing": [
+    "buildSeconds"
+   ]
+  },
+  {
+   "run": "c8",
+   "project": "AppC",
+   "diff": "c8",
+   "purpose": "selection",
+   "setup_seconds": 100,
+   "total_seconds": 90
+  },
+  {
+   "run": "c9",
+   "project": "AppC",
+   "diff": "c9",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 30
+  },
+  {
+   "run": "c10",
+   "project": "AppC",
+   "diff": "c10",
+   "purpose": "selection",
+   "setup_seconds": 30,
+   "total_seconds": 100,
+   "final_baseline_seconds": 20
   }
  ]
 }

@@ -9,11 +9,12 @@ reviewer more distinct actionable gaps before a time limit (#490). It changes no
 Inputs are the outputs of scripts/operator-app-campaign.py (#489): --rows, one JSON line per mutant (run, project,
 diff, purpose, key, operator, status, kind, shared_process, duration_seconds, reused, review_label, gap,
 execution_order), and --runs, its --json summary, of which `runs` gives each run's setup (`setup_seconds`: generation,
-copy, builds, baseline, the runs that start shared processes) and wall-clock time (`total_seconds`). --validation-rows, the rows of the validation runs
+copy, builds, baseline, the runs that start shared processes, the final baseline), the final baseline alone
+(`final_baseline_seconds`, which comes after the mutants) and wall-clock time (`total_seconds`). --validation-rows, the rows of the validation runs
 with their labels, are scored and never learned from.
 
-The model, one worker. Time counts from the start of the command: a run's setup first, then the mutants that ran, one
-after another, each taking its measured time. Mutants that did not run (not reached, not compiled, a verdict taken over
+The model, one worker. Time counts from the start of the command: a run's setup first (without the final baseline,
+which comes last), then the mutants that ran, one after another, each taking its measured time. Mutants that did not run (not reached, not compiled, a verdict taken over
 by --reuse) are settled when the setup ends, and a reused survivor is found then. A mutant is complete when its time has passed within the budget; the
 others are pending, and a pending mutant is neither examined nor counted as a finding. A finding is a survivor
 reviewed `actionable` (--gaps reviewed; Accepted counts as a survivor, as in the campaign); its gap is the review's
@@ -24,9 +25,11 @@ runs without a review, said in the output.
 --confirm today keeps the queues of the tool: with shared processes (`Schedule.next`) a mutant whose tests passed in a
 shared process waits for its confirmation in a new process until every mutant of the shared queue has been taken, so a
 survivor's verdict comes after all the other mutants, whatever their order. This applies to a run that used shared
-processes (a row with `shared_process`; rows without that field are taken to come from one), and to every mutant of it
-that ran and was not detected (Survived, Accepted, NotActivated, RunnerError); in a run without shared processes each
-mutant gets its verdict in its place. --confirm inline gives each survivor its
+processes (a row whose `shared_process` is true or false; null is a run without them; rows without the field are taken
+to come from one), and in it to every mutant whose verdict did not come from a shared process (`shared_process`
+false: confirmed or run alone, whatever the verdict; without the field, every mutant not detected). A verdict that
+came from a shared process (a kill there, or a survivor with --trust-shared-survivors) keeps its place, and so does
+every verdict of a run without shared processes. --confirm inline gives each survivor its
 verdict at its own place in the order: what a policy that confirmed survivors at once would give, before its costs
 (a shared process to start again after each confirmation), which this replay does not know.
 
@@ -47,10 +50,13 @@ Estimates come only from the other diffs of the inputs (leave one diff out), nev
 never from a validation run (its times as well as its labels). A mutant without an estimate keeps today's place after those
 that have one; without any estimate an order is today's.
 
-A run is not replayed, and is listed with the reason, when its setup is missing, a mutant that ran has no time, or
-the campaign marks its timing as not that of one whole run: it covers only part of its selection (`incomplete`, for
-example a time limit, whose pending mutants have no rows), was continued with --resume, or merges shards. Rows
-without a key or an operator are left out and counted in the output.
+A run is not replayed, and is listed with the reason, when its setup or a part of it is missing (`setup_missing`), it
+has a row without a key or an operator, a mutant that ran has no time, its wall-clock time is shorter than its setup,
+its mutants' own times exceed its mutant phase (several workers, which a one-worker replay does not model), or the
+campaign marks its timing as not that of one whole run: it stopped before its end (`incomplete` with timeLimit,
+gateDecided or interrupted: its pending mutants have no rows), is one shard, was continued with --resume, or merges
+shards. The other reasons of `incomplete` (unevaluated, collateral, skipped files, unknown keys, a check not repeated,
+a sample) leave the timing of the mutants that the run took whole.
 """
 import argparse
 import json
@@ -73,8 +79,8 @@ class InputError(Exception):
 
 
 def read_rows(path):
-    """The rows, and the number left out for want of a key or an operator."""
-    rows, left_out = [], 0
+    """The rows, and per run the number left out for want of a key or an operator."""
+    rows, left_out = [], defaultdict(int)
     for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
@@ -86,7 +92,7 @@ def read_rows(path):
             if not row.get(field):
                 raise InputError(f"{path} line {number}: no {field}")
         if not row.get("key") or not row.get("operator"):
-            left_out += 1
+            left_out[row["run"]] += 1
             continue
         row["_place"] = len(rows)
         rows.append(row)
@@ -167,16 +173,23 @@ def order(items, name, median, rate):
 
 
 def shared(rows):
-    """Whether the run used shared processes: a row says so; without the field in any row, taken to be so."""
+    """Whether the run used shared processes: a row with true or false says so, null says not; without the field in
+    any row, taken to be so."""
     marked = [row["shared_process"] for row in rows if "shared_process" in row]
-    return any(marked) if marked else True
+    return any(value is not None for value in marked) if marked else True
+
+
+def waits(row):
+    """Whether the verdict of a mutant of a run with shared processes waits for the queue of confirmations."""
+    if "shared_process" in row:
+        return row["shared_process"] is False
+    return kind(row) != "detected"
 
 
 def timeline(ordered, setup, scale, confirm, queued):
     """(row, finish time) for each mutant that ran, in the order in which their verdicts come."""
     if confirm == "today" and queued:
-        waits = [row for row in ordered if kind(row) != "detected"]
-        ordered = [row for row in ordered if kind(row) == "detected"] + waits
+        ordered = [row for row in ordered if not waits(row)] + [row for row in ordered if waits(row)]
     clock, out = setup, []
     for row in ordered:
         clock += row["duration_seconds"] * scale
@@ -184,14 +197,23 @@ def timeline(ordered, setup, scale, confirm, queued):
     return out
 
 
-def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode):
+STOPPED = {"timeLimit", "gateDecided", "interrupted", "shard"}
+
+
+def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode, keyless=0):
     first_row = rows[0] if rows else {}
     project, diff = first_row.get("project", (run or {}).get("project")), first_row.get("diff", (run or {}).get("diff"))
     setup = run.get("setup_seconds") if run else None
     base = {"run": name, "project": project, "diff": diff, "purpose": first_row.get("purpose", (run or {}).get("purpose")), "mutants": len(rows)}
     if not isinstance(setup, (int, float)):
         return base | {"skipped": "no setup time"}
-    partial = [reason for reason, value in (("covers part of its selection", run.get("incomplete")),
+    if run.get("setup_missing"):
+        return base | {"skipped": "setup without " + ", ".join(run["setup_missing"])}
+    if keyless:
+        return base | {"skipped": f"rows without a key or an operator: {keyless}"}
+    incomplete = run.get("incomplete") or []
+    stopped = sorted(STOPPED & set(incomplete if isinstance(incomplete, list) else []))
+    partial = [reason for reason, value in (("stopped before its end (" + ", ".join(stopped) + ")" if stopped else "", stopped),
                                              ("continued with --resume", run.get("resumed")),
                                              ("a merge of shards", run.get("merged_shards"))) if value]
     if partial:
@@ -203,40 +225,48 @@ def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode):
     own = sum(row["duration_seconds"] for row in running)
     total = run.get("total_seconds")
     phase = total - setup if isinstance(total, (int, float)) else None
+    if phase is not None and phase < 0:
+        return base | {"skipped": "wall-clock time shorter than the setup"}
+    if phase is not None and own > phase * 1.1 + 1:
+        return base | {"skipped": "own times exceed the mutant phase: several workers, which one worker does not model"}
     scale = 1.0
     if time_mode == "wall":
         if own > 0:
-            if phase is None:
+            if not phase:
                 return base | {"skipped": "no wall-clock time to scale to"}
-            scale = max(phase, 0) / own
+            scale = phase / own
+    final = run.get("final_baseline_seconds")
+    final = final if isinstance(final, (int, float)) and 0 <= final <= setup else 0
+    start = setup - final
     settled = [row for row in rows if not ran(row)]
     settled_at_setup = len(settled)
     # Reused verdicts are settled with the setup: a reused survivor is found then
     found_at_setup = {finding(row, gaps) for row in settled if finding(row, gaps)}
     queued = shared(rows)
     median, rate = learned(all_rows, (project, diff), gaps)
-    result = base | {"setup_seconds": setup, "own_seconds": own, "mutant_phase_seconds": phase,
+    result = base | {"setup_seconds": setup, "before_mutants_seconds": start, "own_seconds": own, "mutant_phase_seconds": phase,
                      "own_share_of_phase": own / phase if phase else None, "ran": len(running),
                      "settled_at_setup": settled_at_setup, "estimated_operators": sorted(median),
                      "shared_process": queued,
                      "gaps_in_run": len({finding(row, gaps) for row in rows if finding(row, gaps)}), "orders": {}}
     for name in ORDERS:
-        events = timeline(order(running, name, median, rate), setup, scale, confirm, queued)
-        first = setup if found_at_setup else next((at for row, at in events if finding(row, gaps)), None)
+        events = timeline(order(running, name, median, rate), start, scale, confirm, queued)
+        first = start if found_at_setup else next((at for row, at in events if finding(row, gaps)), None)
         per_budget = {}
         for budget in budgets:
             done = [(row, at) for row, at in events if at <= budget]
-            found = {finding(row, gaps) for row, _ in done if finding(row, gaps)} | (found_at_setup if setup <= budget else set())
-            complete = len(done) + (settled_at_setup if setup <= budget else 0)
+            found = {finding(row, gaps) for row, _ in done if finding(row, gaps)} | (found_at_setup if start <= budget else set())
+            complete = len(done) + (settled_at_setup if start <= budget else 0)
             per_budget[str(budget)] = {"gaps": len(found), "found": sorted(found), "complete": complete, "pending": len(rows) - complete,
-                                       "setup_over_budget": setup > budget}
-        result["orders"][name] = {"first_finding_seconds": first, "total_seconds": events[-1][1] if events else setup,
+                                       "setup_over_budget": start > budget}
+        result["orders"][name] = {"first_finding_seconds": first, "total_seconds": (events[-1][1] if events else start) + final,
                                   "verdict_order": [row["key"] for row, _ in events],
                                   "budgets": per_budget}
     return result
 
 
-def replay(rows, validation_rows, runs, budgets, gaps, confirm, time_mode, left_out=0):
+def replay(rows, validation_rows, runs, budgets, gaps, confirm, time_mode, left_out=None):
+    left_out = left_out or {}
     by_run = {run["run"]: run for run in runs}
     # Learned from the selection runs only: a validation run is held out, its times as well as its labels
     learn = [row for row in rows if row.get("purpose") != "validation"]
@@ -250,7 +280,10 @@ def replay(rows, validation_rows, runs, budgets, gaps, confirm, time_mode, left_
     # A run of a diff without mutants has no rows: its setup is all it spends
     for run in runs:
         scored.setdefault(run["run"], [])
-    results = [replay_run(run, sorted(items, key=lambda row: row["_place"]), by_run.get(run), learn, budgets, gaps, confirm, time_mode)
+    for run in left_out:
+        scored.setdefault(run, [])
+    results = [replay_run(run, sorted(items, key=lambda row: row["_place"]), by_run.get(run), learn, budgets, gaps, confirm, time_mode,
+                          left_out.get(run, 0))
                for run, items in scored.items()]
     totals = {}
     for name in ORDERS:
@@ -264,7 +297,7 @@ def replay(rows, validation_rows, runs, budgets, gaps, confirm, time_mode, left_
                                          "pending": sum(cell["pending"] for cell in cells),
                                          "runs_with_setup_over_budget": sum(cell["setup_over_budget"] for cell in cells)}
     return {"gaps": gaps, "confirm": confirm, "time": time_mode, "budgets": budgets, "runs": results, "totals": totals,
-            "rows_without_key_or_operator": left_out}
+            "rows_without_key_or_operator": sum(left_out.values())}
 
 
 def seconds(value):
@@ -315,13 +348,13 @@ def main():
     budgets = [int(b) if float(b).is_integer() else b for b in budgets]
     try:
         rows, left_out = read_rows(arguments.rows)
-        validation_rows, left_out_validation = read_rows(arguments.validation_rows) if arguments.validation_rows else ([], 0)
+        validation_rows, left_out_validation = read_rows(arguments.validation_rows) if arguments.validation_rows else ([], {})
         runs = json.loads(Path(arguments.runs).read_text(encoding="utf-8")).get("runs") or []
     except (InputError, OSError, json.JSONDecodeError) as error:
         print(f"order-replay: {error}", file=sys.stderr)
         return 1
     summary = replay(rows, validation_rows, runs, budgets, arguments.gaps, arguments.confirm, arguments.time,
-                     left_out + left_out_validation)
+                     {run: left_out.get(run, 0) + left_out_validation.get(run, 0) for run in set(left_out) | set(left_out_validation)})
     if arguments.json == "-":
         print(json.dumps(summary, indent=2, sort_keys=True))
         return 0

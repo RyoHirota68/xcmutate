@@ -37,7 +37,7 @@ labels are kept out of the summary and of the rows: they are for checking an ord
 --json writes the summary as JSON. --rows writes one JSON line per mutant of the selection runs and the validation
 runs (the labels of the latter withheld); --validation-rows writes the rows of the validation runs with their labels.
 A row's `kind` is how the summary counts the mutant (detected, survived, not-reached,
-unresolved, compile-direct, compile-collateral), and `shared_process` whether its verdict came from a shared process.
+unresolved, compile-direct, compile-collateral), and `shared_process` whether its verdict came from a shared process (null in a run without them).
 A value that the inputs do not hold is null, and each row lists such fields in `missing`.
 """
 import argparse
@@ -327,7 +327,7 @@ def summarize(campaign):
                 "test_settings": run["test_settings"], "exclusions": run["exclusions"],
                 "repository": run["repository"], "base": run["base"], "head": run["head"], "tool_version": run["tool_version"],
                 "key": key, "operator": operator, "file": mutant.get("file"), "status": result.get("status"),
-                "kind": kind, "shared_process": bool(result.get("sharedProcess")),
+                "kind": kind, "shared_process": result.get("sharedProcess"),
                 "duration_seconds": None if result.get("reused") or not isinstance(duration, (int, float)) else duration,
                 "reused": bool(result.get("reused")), "collateral": bool(result.get("collateral")),
                 "review_label": label if kind == "survived" else "not a survivor",
@@ -350,6 +350,7 @@ def summarize(campaign):
             "test_settings": run["test_settings"], "exclusions": run["exclusions"],
             "merged_shards": report.get("mergedShards"),
             "total_seconds": durations.get("totalSeconds") if isinstance(durations.get("totalSeconds"), (int, float)) else None,
+            "final_baseline_seconds": durations.get("finalBaselineSeconds") if isinstance(durations.get("finalBaselineSeconds"), (int, float)) else None,
             "setup_seconds": setup, "setup_missing": [name for name, value in setup_parts.items() if not isinstance(value, (int, float))],
             "builds": durations.get("buildCount"), "mutant_seconds": run_counts["seconds"], "timed": run_counts["timed"],
             "untimed": run_counts["untimed"], "reused": run_counts["reused"], "generated": run_counts["generated"],
