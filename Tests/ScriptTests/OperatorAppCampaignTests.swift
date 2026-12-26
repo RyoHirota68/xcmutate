@@ -66,7 +66,10 @@ import Testing
         // A line for a key that no run has, and one for a mutant that was killed since: neither names a survivor
         #expect(summary["reviews_not_found"] as? [String] == ["AppA\tcart-discounts\tSources/App/Cart.swift::gone()::boundary::0000",
                                                               "AppA\tcart-discounts\tSources/App/Cart.swift::total()::boundary::0000"])
-        #expect(gaps["setup_partial"] as? Bool == true)
+        // The cost is the runs' wall-clock time, 400 + 300 s; the resumed run leaves out its earlier part
+        #expect(Self.number(gaps["total_seconds"]) == 700 && Self.number(gaps["seconds_per_gap"]) == 350 && gaps["total_partial"] as? Bool == true)
+        // From the mutants' own times, with a survivor without one
+        #expect(boundary["seconds_per_gap_is_lower_bound"] as? Bool == true)
     }
 
     /// The rule of docs/operators.md: too few reached mutants decide nothing; a share of equivalent mutants above 10%
@@ -98,6 +101,35 @@ import Testing
         #expect(reasons == ["appa-1": ["unevaluated", "collateral"], "appa-2": ["collateral", "skippedFiles"], "appb-1": ["timeLimit"]])
         // The run continued with --resume: the setup of its earlier part is not in its report
         #expect(runs.first { $0["run"] as? String == "appa-2" }.flatMap { Self.number($0["resumed"]) } == 5)
+    }
+
+    /// A second run of one diff would count its mutants twice, and one with the other purpose would let the labels of
+    /// the validation into the selection.
+    @Test func refusesADiffListedTwice() throws {
+        try withTemporaryDirectory { directory in
+            let campaign = directory.appendingPathComponent("campaign")
+            try FileManager.default.copyItem(at: Self.fixtures, to: campaign)
+            let runs = campaign.appendingPathComponent("runs.tsv")
+            let lines = try String(contentsOf: runs, encoding: .utf8).split(separator: "\n")
+            let again = lines[1].replacingOccurrences(of: "appa-1\t", with: "appa-1-again\t").replacingOccurrences(of: "\tselection\t", with: "\tvalidation\t")
+            try (lines + [Substring(again)]).joined(separator: "\n").appending("\n").write(to: runs, atomically: true, encoding: .utf8)
+            let result = try Self.run([], campaign: campaign)
+            #expect(result.status == 1 && result.output.contains("runs.tsv lines 2 and 5: the diff cart-discounts of AppA is listed twice"), "\(result.output)")
+        }
+    }
+
+    @Test(arguments: [("AppA\t\tkey\tequivalent\t\t\t", "review.tsv line 14: no diff"),
+                      ("AppA\tcart-discounts\tSources/App/Cart.swift::load()::guard-removal::0000\tactionable\tG3\t\t",
+                       "review.tsv lines 4 and 14: the survivor Sources/App/Cart.swift::load()::guard-removal::0000 of cart-discounts is reviewed twice")])
+    func refusesAReviewLineWithoutItsSurvivorOrTwice(line: String, message: String) throws {
+        try withTemporaryDirectory { directory in
+            let campaign = directory.appendingPathComponent("campaign")
+            try FileManager.default.copyItem(at: Self.fixtures, to: campaign)
+            let review = campaign.appendingPathComponent("review.tsv")
+            try (String(contentsOf: review, encoding: .utf8) + line + "\n").write(to: review, atomically: true, encoding: .utf8)
+            let result = try Self.run([], campaign: campaign)
+            #expect(result.status == 1 && result.output.contains(message), "\(result.output)")
+        }
     }
 
     @Test func refusesARunListedTwice() throws {
@@ -152,6 +184,7 @@ import Testing
         #expect(reused["duration_seconds"] is NSNull && reused["missing"] as? [String] == [])
         let noVersion = try #require(row("tax()"))
         #expect(noVersion["missing"] as? [String] == ["tool_version", "execution_order"] && noVersion["gap"] as? String == "key:Sources/App/Cart.swift::tax()::boundary::0000")
+        #expect(first["run"] as? String == "appa-1" && first["test_settings"] as? String == "--select-tests reach")
         let validation = try #require(row("price()"))
         #expect(validation["purpose"] as? String == "validation" && validation["review_label"] as? String == "withheld" && validation["gap"] is NSNull)
         let withLabels = try Self.rows("--validation-rows")

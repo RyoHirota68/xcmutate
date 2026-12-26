@@ -5,7 +5,8 @@
   "buildSeconds": 120,
   "buildCount": 1,
   "baselineSeconds": 40,
-  "generationSeconds": 1
+  "generationSeconds": 1,
+  "totalSeconds": 250
  },
  "results": [
   {
