@@ -552,9 +552,9 @@ struct Planner {
             // A profile of a file that init wrote, without selectTests: init left the selection out because its trials
             // showed other verdicts or no time saved with it. plan cannot see that, so it points to the file's reason
             // instead of offering the selection again
-            let writtenByInit = profileExpansion.profile != nil
+            let writtenByInit = plan.invocation.expansion.profile != nil
                 && ((try? String(contentsOf: configURL, encoding: .utf8))?.contains("# Written by \(ToolInfo.name) init ") ?? false)
-            if configHasRunOptions, writtenByInit, let profile = profileExpansion.profile {
+            if configHasRunOptions, writtenByInit, let profile = plan.invocation.expansion.profile {
                 deferred.append(.init(setting: "--select-tests", reason: "the profile \(profile) of \(configURL.lastPathComponent), written by init, selects no tests by reach; init writes selectTests: reach only when its trials gave the same verdicts in less time, and the comment in the file says why it did not. Keep it out unless the comment says otherwise"))
             } else {
                 recommendations.append(.init(option: "--select-tests reach", reason: "runs only the suites that execute a mutant; worth it when one run of all tests takes more than a few seconds, which the baseline measures"))
