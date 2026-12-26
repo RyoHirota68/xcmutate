@@ -158,17 +158,31 @@ public enum ProjectSetup {
         "--prepare \(GitOwnership.shellQuoted(command))"
     }
 
-    /// What a command that init suggests needs besides the profile, to read the file init wrote or would write and to
-    /// prepare the copy as init did: `--root` when the root is not the current directory, `--config` when the file is
-    /// not one that a run finds at the root by its name, and the `--prepare` command given to init. Empty or starting
-    /// with a space.
+    /// What a `run` or `plan` that init suggests needs besides the profile, to read the file init wrote or would write
+    /// and to prepare the copy as init did: `--root` when the root is not the current directory, `--config` when a run
+    /// at the root would not find that file by itself (another name or place, or another config file beside it), and
+    /// the `--prepare` command given to init. Empty or starting with a space.
     static func suggestedArguments(_ options: Options) -> String {
-        var words: [String] = []
-        if CanonicalPath.of(options.root) != CanonicalPath.of(options.cwd) { words.append("--root \(GitOwnership.shellQuoted(options.root.path))") }
-        let found = [ConfigFile.yamlName, ConfigFile.yamlAlternativeName, ConfigFile.jsonName].map { CanonicalPath.of(options.root.appendingPathComponent($0)) }
-        if !found.contains(CanonicalPath.of(options.configFile)) { words.append("--config \(GitOwnership.shellQuoted(options.configFile.path))") }
-        if let prepare = options.prepare { words.append(prepareArguments(prepare)) }
-        return words.map { " " + $0 }.joined()
+        let found = (try? ConfigFile.locate(root: options.root)).map { CanonicalPath.of($0) }
+        let config = found == CanonicalPath.of(options.configFile) ? [] : [configArgument(options)]
+        return (rootArgument(options) + config + (options.prepare.map { [prepareArguments($0)] } ?? [])).map { " " + $0 }.joined()
+    }
+
+    /// What an `init` that init suggests needs to set up the same file: `--root` as above, and `--config` when init
+    /// would not choose that file by itself (a JSON file always: without `--config`, init takes it for the file of an
+    /// earlier version and replaces it). Empty or starting with a space.
+    static func initArguments(_ options: Options) -> String {
+        let chosen = (try? targets(given: nil, root: options.root).target).map { CanonicalPath.of($0) }
+        let named = ConfigFile.format(of: options.configFile) == .json || chosen != CanonicalPath.of(options.configFile)
+        return (rootArgument(options) + (named ? [configArgument(options)] : [])).map { " " + $0 }.joined()
+    }
+
+    private static func rootArgument(_ options: Options) -> [String] {
+        CanonicalPath.of(options.root) == CanonicalPath.of(options.cwd) ? [] : ["--root \(GitOwnership.shellQuoted(options.root.path))"]
+    }
+
+    private static func configArgument(_ options: Options) -> String {
+        "--config \(GitOwnership.shellQuoted(options.configFile.path))"
     }
 
     /// What one trial run on the sample gave.
@@ -1444,7 +1458,7 @@ public enum ProjectSetup {
             let replaced = (legacy["run"] != nil ? ["run"] : []) + (profiles.isEmpty ? [] : ["profiles \(profiles.joined(separator: ", "))"])
             return [
                 "\(old.path) is the config file of versions up to 0.14. init would write \(target.lastPathComponent) instead, with its settings (\(moved.joined(separator: ", ").nonEmpty ?? "none")) carried over\(replaced.isEmpty ? "" : "; its run options (\(replaced.joined(separator: "; "))) would be replaced by those of init"), and remove \(old.lastPathComponent), so that there is one config file. It does that only with --force. Nothing was built, tried or written.",
-                "To write it: init --force, which runs the trials once (\(old.lastPathComponent) is removed then; git still has it). init --dry-run runs the same trials and only prints the file, so running it before --force measures twice. To keep the JSON file: init --config \(old.lastPathComponent). \(documentation)",
+                "To write it: init --force\(initArguments(options)), which runs the trials once (\(old.lastPathComponent) is removed then; git still has it). init --dry-run runs the same trials and only prints the file, so running it before --force measures twice. To keep the JSON file: init\(rootArgument(options).map { " " + $0 }.joined()) --config \(GitOwnership.shellQuoted(old.path)). \(documentation)",
             ]
         }
         guard let existing = try? ConfigFile.object(at: target), existing["run"] != nil || existing["profiles"] != nil else { return nil }
@@ -1458,7 +1472,7 @@ public enum ProjectSetup {
             : ""
         return [
             "\(target.path) already has run options (\(held.joined(separator: "; "))), so init built, tried and wrote nothing.",
-            "\(check)To measure again and replace them: copy the file aside to compare with it, then init --force (the other keys of the file\(ConfigFile.format(of: target) == .yaml ? " and its comments" : "") are kept). init --dry-run runs the same trials and only prints the file, so running it before --force measures twice. \(documentation)",
+            "\(check)To measure again and replace them: copy the file aside to compare with it, then init --force\(initArguments(options)) (the other keys of the file\(ConfigFile.format(of: target) == .yaml ? " and its comments" : "") are kept). init --dry-run runs the same trials and only prints the file, so running it before --force measures twice. \(documentation)",
         ]
     }
 

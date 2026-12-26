@@ -871,9 +871,18 @@ struct InitAndTimingTests {
             elsewhere.cwd = directory.appendingPathComponent("ci")
             #expect(ProjectSetup.suggestedArguments(elsewhere) == " --root \(GitOwnership.shellQuoted(directory.path)) --config \(GitOwnership.shellQuoted(elsewhere.configFile.path))")
             #expect(ProjectSetup.suggestedArguments(options) == "")
-            elsewhere.configFile = directory.appendingPathComponent("xcmutate.yaml")
+            elsewhere.configFile = yaml
             elsewhere.prepare = "make"
             #expect(ProjectSetup.suggestedArguments(elsewhere) == " --root \(GitOwnership.shellQuoted(directory.path)) --prepare make")
+            #expect(ProjectSetup.initArguments(elsewhere) == " --root \(GitOwnership.shellQuoted(directory.path))")
+            // A JSON file kept on purpose: init needs --config for it, or it would replace it with xcmutate.yml
+            var kept = options
+            kept.configFile = directory.appendingPathComponent("xcmutate.config.json")
+            #expect(ProjectSetup.initArguments(kept) == " --config \(GitOwnership.shellQuoted(kept.configFile.path))")
+            // Another config file beside the one init wrote: a run finds two, so the commands name the file
+            try "exclude: []\n".write(to: kept.configFile, atomically: true, encoding: .utf8)
+            #expect(ProjectSetup.suggestedArguments(options) == " --config \(GitOwnership.shellQuoted(yaml.path))")
+            try FileManager.default.removeItem(at: kept.configFile)
             // perform says it and returns 1 without building or trying: the executable for the trials does not exist,
             // and no work directory is made
             var said: [String] = []
@@ -910,7 +919,7 @@ struct InitAndTimingTests {
             options.legacyConfig = targets.legacy
             let legacy = try #require(ProjectSetup.refusalBeforeTrials(options))
             #expect(legacy[0] == "\(json.path) is the config file of versions up to 0.14. init would write xcmutate.yml instead, with its settings (exclude) carried over; its run options (run; profiles pr) would be replaced by those of init, and remove xcmutate.config.json, so that there is one config file. It does that only with --force. Nothing was built, tried or written.")
-            #expect(legacy[1].hasPrefix("To write it: init --force, which runs the trials once (xcmutate.config.json is removed then; git still has it). init --dry-run runs the same trials and only prints the file, so running it before --force measures twice. To keep the JSON file: init --config xcmutate.config.json."))
+            #expect(legacy[1].hasPrefix("To write it: init --force, which runs the trials once (xcmutate.config.json is removed then; git still has it). init --dry-run runs the same trials and only prints the file, so running it before --force measures twice. To keep the JSON file: init --config \(GitOwnership.shellQuoted(json.path))."))
             said = []
             #expect(try ProjectSetup.perform(options) { said.append($0) } == 1)
             #expect(said == legacy && !FileManager.default.fileExists(atPath: yaml.path))
