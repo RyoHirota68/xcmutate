@@ -268,6 +268,21 @@ import Testing
         #expect(schedule.close(interrupted: false) { $0 == 0 }.map(\.mutant.id) == [1])
     }
 
+    /// A mutant given up after too many runs again that has a result all the same (its recheck, waiting in a second
+    /// place, settled it) is not returned.
+    @Test func aSettledMutantThatWasGivenUpIsNotReturned() {
+        var schedule = Schedule()
+        schedule.deferUntilSerial(m(0), note: nil)
+        schedule.deferUntilSerial(m(1), note: nil)
+        schedule.beginSerialPhase()
+        for _ in 0...Schedule.serialPutBackLimit {
+            schedule.runAgain(m(0), note: nil, interrupted: false)
+            schedule.runAgain(m(1), note: nil, interrupted: false)
+        }
+        #expect(schedule.exhausted.map(\.id) == [0, 1])
+        #expect(schedule.close(interrupted: false) { $0 == 0 }.map(\.mutant.id) == [1])
+    }
+
     /// Two assignments are the same only for the same mutant and the same details.
     @Test func assignmentsDifferByMutantAndDetail() {
         #expect(Schedule.Assignment.paused(m(0), sentBackBeforePause: true) == .paused(m(0), sentBackBeforePause: true))

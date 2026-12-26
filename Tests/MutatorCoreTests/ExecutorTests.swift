@@ -68,12 +68,16 @@ import Testing
         /// phase's hint, then " | " and the final baseline's hint ("-": none).
         var hints: [String] = []
 
+        /// Workers whose destination stops working once the serial runs at the end have begun (as the heartbeat says).
+        var breakInSerialRuns: Set<Int> = []
+
         /// Call without `lock` held.
         private func noteHint(_ run: String) {
             guard let executor else { return }
             let hint = "\(run): \(executor.progressHint() ?? "-") | \(executor.settlingHint() ?? "-")"
             lock.lock()
             hints.append(hint)
+            if hint.contains("running again alone the mutants") { broken.formUnion(breakInSerialRuns) }
             lock.unlock()
         }
 
@@ -407,6 +411,26 @@ import Testing
             let unconfirmed = try run(old, mutants: 8, workers: 3, confirmation: .none, in: directory)
             #expect(statuses(unconfirmed).contains(.killed))
             #expect(statuses(unconfirmed).filter { $0 == .killed }.count > 1)
+        }
+    }
+
+    /// Workers on one destination: the serial runs at the end start with a run without mutants on each worker they
+    /// use (nothing is known about what the runs side by side left there), and a mutant set back because that worker
+    /// was then given up is not counted towards `Schedule.serialPutBackLimit` (#466). Here the serial runs give up
+    /// four workers in turn before the fifth gives the verdict.
+    @Test func theSerialRunsCheckEachWorkerFirstAndDoNotCountItsDropAgainstTheMutant() throws {
+        try withTemporaryDirectory { directory in
+            let model = Model()
+            model.sharedDestination = true
+            model.behaviours = [0: .fails]
+            model.breakInSerialRuns = [0, 1, 2, 3]
+            let executor = try run(model, mutants: 3, workers: 5, in: directory)
+            #expect(statuses(executor) == [.killed, .survived, .survived], "\(executor.results.mapValues { $0.detail ?? "" }) \(model.log)")
+            #expect(executor.warnings.filter { $0.kind == "workerDropped" }.count == 4)
+            // The serial runs: three failed runs without mutants on each worker given up, which runs no mutant there;
+            // then the fifth worker is checked and runs mutant 0 (its second run in all)
+            #expect(Array(model.log.suffix(14)) == ["c", "c", "c", "c@1", "c@1", "c@1", "c@2", "c@2", "c@2", "c@3", "c@3", "c@3", "c@4", "m0@4"], "\(model.log)")
+            #expect(model.log.filter { $0.hasPrefix("m0") }.count == 2, "\(model.log)")
         }
     }
 

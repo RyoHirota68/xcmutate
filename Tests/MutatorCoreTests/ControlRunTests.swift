@@ -817,6 +817,28 @@ struct ControlRunTests {
         }
     }
 
+    /// A RunnerError handed on by a dropped worker is taken back from the count it was in: the narrowed runs, or the
+    /// runs against the whole selection and, of those, the ones of mutants that every suite reaches (#466).
+    @Test(arguments: [false, true]) func aRunHandedOnIsTakenBackFromItsOwnCount(everySuite: Bool) throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            for id in 0..<4 {
+                if everySuite { project.everySuite.insert(id) } else { project.suites[id] = "A" }
+                project.behaviours[id] = .runnerErrorThenControlFails
+            }
+            // Every run without mutants after the first fails: worker 1 or 2 is dropped after its first RunnerError and
+            // hands that mutant to the other
+            project.controlsThatFail = Set(2...300)
+            let executor = try run(project, mutants: 4, workers: 2, in: directory)
+            #expect(executor.warnings.filter { $0.kind == "workerDropped" }.count == 2)
+            let ran = 4 - executor.results.values.filter { $0.detail?.hasPrefix("not run: the tests no longer pass without mutants") == true }.count
+            #expect(ran >= 1)
+            #expect(executor.narrowedCount == (everySuite ? 0 : ran), "\(everySuite)")
+            #expect(executor.unnarrowedCount == (everySuite ? ran : 0), "\(everySuite)")
+            #expect(executor.allSuitesCount == (everySuite ? ran : 0), "\(everySuite)")
+        }
+    }
+
     // MARK: The serial runs at the end (#466)
 
     /// Two workers with `--confirm-kills all`: a detection seen while they run side by side is run again alone at the
