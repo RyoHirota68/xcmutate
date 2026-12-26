@@ -27,6 +27,19 @@ import Testing
         return taken
     }
 
+    /// #525: waiting confirmations and rechecks come before the next chunk, so survivors are settled between chunks.
+    @Test func confirmationsAndRechecksComeBeforeTheNextChunk() {
+        var schedule = Schedule()
+        schedule.start([m(0), m(1), m(2)], sharedProcesses: true)
+        var turns = Self.open
+        turns.chunk = 1
+        #expect(schedule.next(turns) == .shared([m(0)]))
+        schedule.finish()
+        schedule.queueConfirm(m(0))
+        schedule.beginRecheck(m(9))
+        #expect(drain(&schedule, turns) == ["confirm:0", "recheck:9+direct", "shared:1", "shared:2"])
+    }
+
     @Test func workIsTakenInTheOrderOfTheExecutor() {
         var schedule = Schedule()
         schedule.start([m(0), m(1)], sharedProcesses: true)
@@ -34,8 +47,15 @@ import Testing
         schedule.queueAlone(m(3), note: "n")
         schedule.queueConfirm(m(4))
         schedule.beginFullConfirmation(m(5), note: "full")
-        // Shared processes first, then a new process started by the tool, runs alone, and the whole selection last
-        #expect(drain(&schedule) == ["shared:0,1", "confirm:4", "alone:3(n)", "alone:5(full)", "recheck:2+direct"])
+        // While mutants wait for shared processes, the confirmations and rechecks of survivors come first (#525);
+        // then the shared processes, and the runs alone
+        #expect(drain(&schedule) == ["confirm:4", "recheck:2+direct", "shared:0,1", "alone:3(n)", "alone:5(full)"])
+        // Without mutants waiting for shared processes: a new process started by the tool, runs alone, and the whole
+        // selection last
+        schedule.beginRecheck(m(2))
+        schedule.queueAlone(m(3), note: "n")
+        schedule.queueConfirm(m(4))
+        #expect(drain(&schedule) == ["confirm:4", "alone:3(n)", "recheck:2+direct"])
     }
 
     @Test func sharedProcessesGetAChunkAtMost() {

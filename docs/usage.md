@@ -347,7 +347,7 @@ xcmutate run --since origin/main --workspace App.xcworkspace --scheme App \
   --destination 'id=<SIMULATOR-UDID>' --only-testing AppTests --shared-process
 ```
 
-The tool compiles a small driver and starts your test host with it. Nothing is added to your test target. The driver runs your tests twice without any mutant; both runs must pass with the baseline's number of tests. With `--select-tests reach` the second of them runs only the suites that the process's mutants reach, and the run says so (`--no-narrow-gate` makes both runs of all tests; [how-it-works.md](how-it-works.md#several-mutants-in-one-process---shared-process) says why this does not change verdicts). Then, for each mutant, it switches the mutant on, runs its tests, and switches it off. After a failing run it runs the same tests once more without the mutant.
+The tool compiles a small driver and starts your test host with it. Nothing is added to your test target. The driver runs your tests twice without any mutant; both runs must pass with the baseline's number of tests. With `--select-tests reach` the second of them runs only the suites that the process's mutants reach when no mutants wait for a later shared process, and the run says so (`--no-narrow-gate` makes both runs of all tests; [how-it-works.md](how-it-works.md#several-mutants-in-one-process---shared-process) says why this does not change verdicts). Then, for each mutant, it switches the mutant on, runs its tests, and switches it off. After a failing run it runs the same tests once more without the mutant. A shared process takes at most 25 mutants; the confirmations of survivors (below) run between them, so survivors get their verdicts while the run goes on.
 
 | In the shared process | Result |
 |---|---|

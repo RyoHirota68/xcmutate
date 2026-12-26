@@ -13,8 +13,7 @@ import MutatorCore
 /// - `sentBackBeforePause`: mutants of `shared` that a unit sent back before the other units had run them.
 /// - `confirm`: mutants whose tests passed in a shared process, waiting for a new process started by the tool.
 /// - `alone`: mutants that wait for a run of their own, with the note that the report gives for it.
-/// - `recheck`: survivors of their narrowed tests that wait for the run against the whole selection. Taken last, so
-///   that those runs follow each other.
+/// - `recheck`: survivors of their narrowed tests that wait for the run against the whole selection.
 /// - `provisional`: results seen while workers ran side by side, decided by one more run alone at the end.
 /// - `pending`: the keys that end without a verdict because the run was cut short.
 /// - `rechecking` / `confirmingAgainstAll`: mutants whose next run is against the whole selection (a recheck of a
@@ -55,9 +54,11 @@ struct Schedule {
 
     // MARK: Taking work
 
-    /// What a worker runs next, in the order that the executor has always taken work: a chunk for a shared process,
-    /// a mutant that waits for one while sharing is paused, a run in a new process started by the tool, a run alone,
-    /// and last a run against the whole selection.
+    /// What a worker runs next. While mutants wait for shared processes: a run in a new process started by the tool
+    /// (the confirmation of a survivor of a shared process), a run against the whole selection (the recheck of a
+    /// survivor of its narrowed tests), then a chunk for a shared process, or a mutant that waits for one while sharing
+    /// is paused. So survivors get their verdicts between chunks, not only after the last one (#525). After that: a
+    /// confirmation, a run alone, and last a recheck.
     enum Assignment: Equatable {
         case shared([Mutant])
         /// `sentBackBeforePause`: a unit sent it back before the others ran it, so its run alone is against all tests.
@@ -93,6 +94,16 @@ struct Schedule {
 
     /// The next work, counted in `taken` until `finish()`; nil when nothing is queued now.
     mutating func next(_ conditions: Conditions) -> Assignment? {
+        if conditions.sharingUsable, !shared.isEmpty {
+            if !confirm.isEmpty {
+                taken += 1
+                return .confirm(confirm.removeFirst())
+            }
+            if !recheck.isEmpty {
+                taken += 1
+                return .recheck(recheck.removeFirst(), direct: conditions.directUsable)
+            }
+        }
         if conditions.sharingUsable, !shared.isEmpty {
             if !conditions.sharingPaused {
                 let count = min(shared.count, max(1, conditions.chunk))
