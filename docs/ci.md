@@ -257,7 +257,7 @@ Under the key of each detection that was lost, the section gives the line, the m
 ```text
 **Detected before, not now: 1**
 
-The tests named failed on the mutation in the run with the tests of the base branch. That does not show which edit lost the detection, or that no other test could detect it.
+The tests named are those that the report of the run with the tests of the base branch names for the mutation. That does not show which edit lost the detection, or that no other test could detect it.
 
 - `Sources/Shop/Price.swift::Price.discounted(_:)::ternary-swap::9fba05e2abd6e66f`
   - `Sources/Shop/Price.swift:3` · `? total - 10 : total` → `? total : total - 10`
