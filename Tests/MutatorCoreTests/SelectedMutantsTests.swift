@@ -20,6 +20,7 @@ import Testing
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         for (path, text) in files {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(path).deletingLastPathComponent(), withIntermediateDirectories: true)
             try text.write(to: root.appendingPathComponent(path), atomically: true, encoding: .utf8)
         }
         try body(root)
@@ -39,9 +40,17 @@ import Testing
         try SelectedMutants.make(configuration(root))
     }
 
+    /// The selection and the lines that it wrote (on standard error in a run).
+    private func make(_ config: RunConfiguration) throws -> (SelectedMutants, [String]) {
+        var lines: [String] = []
+        let selection = try SelectedMutants.make(config) { lines.append($0) }
+        return (selection, lines)
+    }
+
     @Test func selectsEveryMutantInTheOrderOfTheFilesWithConsecutiveIDs() throws {
         try withSources(["A.swift": Self.first, "B.swift": Self.second]) { root in
-            let selection = try everything(root)
+            let (selection, lines) = try make(configuration(root))
+            #expect(lines.isEmpty)
             #expect(selection.selected.count > 4)
             #expect(selection.selected.map(\.id) == Array(0..<selection.selected.count))
             #expect(selection.switchCount == selection.selected.count)
@@ -75,8 +84,13 @@ import Testing
         try withSources(["A.swift": Self.first, "B.swift": Self.second]) { root in
             let all = try everything(root)
             let wanted = [all.selected[4].key, all.selected[1].key, "A.swift::x::arith::0", all.selected[1].key]
-            let selection = try SelectedMutants.make(configuration(root) { $0.onlyKeys = wanted })
+            let (selection, lines) = try make(configuration(root) { $0.onlyKeys = wanted })
             #expect(selection.selected.map(\.key) == [all.selected[1].key, all.selected[4].key])
+            // A key given twice is counted once among the different ones, so that a list cut short shows in the numbers
+            #expect(lines == ["warning: --only: no mutant with key \(RetryUnresolved.shown(key: "A.swift::x::arith::0"))",
+                              "--only: 4 keys given (3 different ones), 2 mutants selected"])
+            let (_, distinct) = try make(configuration(root) { $0.onlyKeys = [all.selected[4].key, all.selected[1].key] })
+            #expect(distinct == ["--only: 2 keys given, 2 mutants selected"])
             // The ids stay those of the whole file: the embedding has a switch for every mutant of the files
             #expect(selection.selected.map(\.id) == [1, 4])
             #expect(selection.switchCount == all.switchCount)
@@ -90,11 +104,14 @@ import Testing
             #expect(throws: RunError.self) {
                 try SelectedMutants.make(configuration(root) { $0.onlyKeys = ["A.swift::x::arith::0"] })
             }
-            let retry = try SelectedMutants.make(configuration(root) { $0.onlyKeys = ["A.swift::x::arith::0"]; $0.retryingGaps = true })
+            let (retry, retryLines) = try make(configuration(root) { $0.onlyKeys = ["A.swift::x::arith::0"]; $0.retryingGaps = true })
             #expect(retry.selected.isEmpty)
             #expect(retry.warnings.map(\.kind) == ["unknownKey"])
-            let noGaps = try SelectedMutants.make(configuration(root) { $0.retryingGaps = true })
+            #expect(retryLines == ["warning: --retry-unresolved: no mutant with key \(RetryUnresolved.shown(key: "A.swift::x::arith::0"))",
+                                   "--retry-unresolved: 1 keys given, 0 mutants selected"])
+            let (noGaps, noGapLines) = try make(configuration(root) { $0.retryingGaps = true })
             #expect(noGaps.selected.isEmpty && noGaps.warnings.isEmpty)
+            #expect(noGapLines == ["--retry-unresolved: 0 keys given, 0 mutants selected"])
         }
     }
 
@@ -102,8 +119,11 @@ import Testing
         try withSources(["A.swift": Self.first, "B.swift": Self.second]) { root in
             let all = try everything(root)
             let limit = all.selected.count - 2
-            let sample = try SelectedMutants.make(configuration(root) { $0.maxMutants = limit })
+            let (sample, sampleLines) = try make(configuration(root) { $0.maxMutants = limit })
             #expect(sample.selected.count == limit)
+            let sampling = try #require(sample.sampling)
+            #expect(sampleLines == [MutantSelection.samplingMessage(sampling)])
+            #expect(sample.warnings.map(\.message) == sampleLines)
             #expect(sample.sampling?.candidates == all.selected.count)
             #expect(Set(sample.sampling?.omittedKeys ?? []) == all.allKeys.subtracting(sample.selected.map(\.key)))
             #expect(Set(sample.sampleRanks?.keys.map { $0 } ?? []) == Set(sample.selected.map(\.key)))
@@ -113,8 +133,9 @@ import Testing
 
             var union: [String] = []
             for index in 1...3 {
-                let shard = try SelectedMutants.make(configuration(root) { $0.maxMutants = limit; $0.shard = (index, 3) })
+                let (shard, shardLines) = try make(configuration(root) { $0.maxMutants = limit; $0.shard = (index, 3) })
                 #expect(shard.shard?.candidates == limit)
+                #expect(shardLines == [MutantSelection.samplingMessage(sampling), "--shard \(index)/3: \(shard.selected.count) of \(limit) mutants"])
                 #expect(shard.shard?.candidatesDigest == ShardAssignment.digest(sample.selected.map(\.key)))
                 #expect(shard.sampleRanks == sample.sampleRanks)
                 union += shard.selected.map(\.key)
@@ -137,11 +158,32 @@ import Testing
 
     @Test func aFileThatDoesNotParseIsSkippedWithAWarningAndTheOthersAreRead() throws {
         try withSources(["A.swift": "func broken( {\n", "B.swift": Self.second]) { root in
-            let selection = try everything(root)
+            let (selection, lines) = try make(configuration(root))
             #expect(selection.skipped["A.swift"] != nil)
+            #expect(lines == selection.warnings.map { "warning: " + $0.message })
             #expect(selection.warnings.map(\.kind) == ["skippedFile"])
             #expect(selection.warnings.first?.file == "A.swift")
             #expect(!selection.selected.isEmpty && selection.selected.allSatisfy { $0.file == "B.swift" })
+        }
+    }
+
+    @Test func mutantsInFilesOfMacroTargetsAreCountedInAWarning() throws {
+        let manifest = "let package = Package(name: \"Kit\", targets: [.macro(name: \"KitMacros\"), .target(name: \"Kit\")])\n"
+        let macroFile = "Sources/KitMacros/A.swift", plainFile = "Sources/Kit/B.swift"
+        try withSources(["Package.swift": manifest, macroFile: Self.first, plainFile: Self.second]) { root in
+            let (selection, lines) = try make(configuration(root, files: [macroFile, plainFile]))
+            #expect(selection.macroTargetFiles == [macroFile: "KitMacros"])
+            // Only the mutants of the macro target's file are counted
+            let inMacroTarget = selection.selected.filter { $0.file == macroFile }.count
+            #expect(inMacroTarget > 0 && inMacroTarget < selection.selected.count)
+            // and the two files have different numbers of mutants, so that counting the other file would show
+            #expect(inMacroTarget * 2 != selection.selected.count)
+            let warning = try #require(MacroTargets.warning(mutantCount: inMacroTarget, files: [macroFile: "KitMacros"]))
+            #expect(selection.warnings == [warning])
+            #expect(lines == ["warning: " + warning.message])
+            // Without a mutant in the macro target, no warning
+            let (plain, plainLines) = try make(configuration(root, files: [plainFile]))
+            #expect(plain.macroTargetFiles.isEmpty && plain.warnings.isEmpty && plainLines.isEmpty)
         }
     }
 

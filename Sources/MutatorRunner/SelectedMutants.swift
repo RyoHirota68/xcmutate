@@ -25,10 +25,10 @@ struct SelectedMutants {
     /// The warnings of the selection, in the order in which they arose (the run adds them after those it has).
     var warnings: [RunWarning] = []
 
-    /// Reads `config.files` and selects the mutants (with `MutantSelection`, as `xcmutate plan` does), writing the lines
-    /// of the selection on standard error. Throws `RunError` for a file that cannot be read and for `--only` keys that
-    /// name no mutant.
-    static func make(_ config: RunConfiguration) throws -> SelectedMutants {
+    /// Reads `config.files` and selects the mutants (with `MutantSelection`, as `xcmutate plan` does), passing the lines
+    /// of the selection to `say` as they arise (by default standard error; the tests collect them). Throws `RunError` for
+    /// a file that cannot be read and for `--only` keys that name no mutant.
+    static func make(_ config: RunConfiguration, say: (String) -> Void = progress) throws -> SelectedMutants {
         var selection = SelectedMutants()
         let generated: MutantSelection.Generated
         do {
@@ -44,7 +44,7 @@ struct SelectedMutants {
         // The mutants are numbered from 0 across the files
         selection.switchCount = allMutants.count
         for warning in generated.warnings {
-            progress("warning: " + warning.message)
+            say("warning: " + warning.message)
             selection.warnings.append(warning)
         }
         var selected = allMutants
@@ -60,11 +60,11 @@ struct SelectedMutants {
             }
             let option = config.retryingGaps ? "--retry-unresolved" : "--only"
             for key in unknown {
-                progress("warning: \(option): no mutant with key \(RetryUnresolved.shown(key: key))")
+                say("warning: \(option): no mutant with key \(RetryUnresolved.shown(key: key))")
                 selection.warnings.append(RunWarning(kind: "unknownKey", message: "\(option): no mutant with key \(RetryUnresolved.shown(key: key))", key: key))
             }
             // The numbers side by side: a key that never reached the tool (a list cut short by the shell) shows here
-            progress("\(option): \(config.onlyKeys.count) keys given\(keys.count < config.onlyKeys.count ? " (\(keys.count) different ones)" : ""), \(selected.count) mutants selected")
+            say("\(option): \(config.onlyKeys.count) keys given\(keys.count < config.onlyKeys.count ? " (\(keys.count) different ones)" : ""), \(selected.count) mutants selected")
         }
         if let limit = config.maxMutants, let sample = MutantSelection.sample(selected, limit: limit) {
             // Which mutants: decided by their stable keys alone, so that the same sources give the same sample on every
@@ -73,7 +73,7 @@ struct SelectedMutants {
             selection.sampling = sample.sampling
             let message = MutantSelection.samplingMessage(sample.sampling)
             selected = sample.mutants
-            progress(message)
+            say(message)
             selection.warnings.append(RunWarning(kind: "sampled", message: message))
         }
         if let shard = config.shard {
@@ -82,12 +82,12 @@ struct SelectedMutants {
             let share = MutantSelection.shard(selected, index: shard.index, count: shard.count)
             selection.shard = share.shard
             selected = share.mutants
-            progress("--shard \(shard.index)/\(shard.count): \(selected.count) of \(share.shard.candidates) mutants")
+            say("--shard \(shard.index)/\(shard.count): \(selected.count) of \(share.shard.candidates) mutants")
         }
         // Files of macro targets: their mutants take effect only in macro-expansion tests, which every report says
         selection.macroTargetFiles = MacroTargets.locate(files: Array(Set(selected.map(\.file))).sorted(), root: config.root)
         if let warning = MacroTargets.warning(mutantCount: selected.filter { selection.macroTargetFiles[$0.file] != nil }.count, files: selection.macroTargetFiles) {
-            progress("warning: " + warning.message)
+            say("warning: " + warning.message)
             selection.warnings.append(warning)
         }
         selection.selected = selected
