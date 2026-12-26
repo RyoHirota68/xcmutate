@@ -124,7 +124,7 @@ import Testing
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-cwd-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let printed = try #require(BuildTestIdentity.capture(["pwd", "-P"], cwd: directory.path))
+        let printed = try #require(BuildTestIdentity.capture(["pwd", "-P"], cwd: directory.path, interruptedBy: nil))
         #expect(printed.hasSuffix("/" + directory.lastPathComponent))
     }
 
@@ -211,9 +211,9 @@ import Testing
         let made = RunFingerprint.snapshot(parts: ["xcode=x"], repositoryState: "state")
         #expect(made.fingerprint == RunFingerprint.compute(parts: ["xcode=x"], repositoryState: "state"))
         #expect(made.components["sources"] == RunFingerprint.componentHash("state"))
-        let read = RunFingerprint.snapshot(copyRoot: directory, parts: ["xcode=x"])
-        let state = RunFingerprint.repositoryState(directory)
-        #expect(read.fingerprint == RunFingerprint.compute(copyRoot: directory, parts: ["xcode=x"]))
+        let read = RunFingerprint.snapshot(copyRoot: directory, parts: ["xcode=x"], interruptedBy: nil)
+        let state = RunFingerprint.repositoryState(directory, interruptedBy: nil)
+        #expect(read.fingerprint == RunFingerprint.compute(copyRoot: directory, parts: ["xcode=x"], interruptedBy: nil))
         #expect(read.components["sources"] == RunFingerprint.componentHash(state))
         #expect(read == RunFingerprint.snapshot(parts: ["xcode=x"], repositoryState: state))
     }
