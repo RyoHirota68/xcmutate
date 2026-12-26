@@ -15,6 +15,14 @@ import Testing
         process.executableURL = URL(fileURLWithPath: try #require(CommandLineTests.executable))
         process.arguments = arguments
         process.currentDirectoryURL = directory
+        // Under the tool's own run of these tests (self-mutation), the executable that this test runs is
+        // instrumented too, and the per-test trace would make it write its standard error into the trace once it
+        // reaches a switch, so its messages would not reach the pipe. Its records would also mix with the test
+        // process's in the same file. The trace, the infection record and the shared process are the test process's
+        // own: they are left out. The active mutant is kept, so that a mutant of the executable is still run and seen
+        // by these expectations (what the executable alone reaches is not counted as reached: NotReached, not Survived).
+        let records = [Instrumenter.traceEnvironmentVariable, Instrumenter.infectionEnvironmentVariable, Instrumenter.sharedEnvironmentVariable]
+        process.environment = ProcessInfo.processInfo.environment.filter { variable in !records.contains { variable.key.hasPrefix($0) } }
         let out = Pipe()
         let err = Pipe()
         process.standardOutput = out
