@@ -109,9 +109,17 @@ import Testing
     @Test func targetsAreComparedByTheirModuleNames() {
         #expect(SwiftPMResults.moduleName("Shop.Tests") == "Shop_Tests" && SwiftPMResults.moduleName("1Tests") == "_1Tests")
         #expect(DetectionComparison.module(of: "My-Tests/Suite/a-b()") == "My_Tests/Suite/a-b()")
-        // swift test's module of the target Shop.Tests, or a target Shop_Tests of an Xcode project: cannot be told
+        // swift test's module of the target Shop.Tests, or a target Shop_Tests of an Xcode project: cannot be told,
+        // unless the tests that ran name the target itself
         #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["Shop.Tests/PriceTests"],
                                                 inTarget: ["Shop_Tests/PriceTests/testA()"]) == nil)
+        #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["Shop.Tests/PriceTests"],
+                                                inTarget: ["Shop_Tests/PriceTests/testA()"], ranIn: ["Shop.Tests"]) == true)
+        // The narrowed tests of swift test name the module: a match of module names alone
+        #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["Shop.Tests/PriceTests"],
+                                                ranIn: ["Shop_Tests/PriceTests"]) == nil)
+        #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["Shop.Tests/PriceTests"],
+                                                ranIn: ["Other/PriceTests"]) == false)
         #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["Shop_Tests/PriceTests"],
                                                 inTarget: ["Shop_Tests/PriceTests/testA()"]) == true)
         #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["Other/PriceTests"],
@@ -160,6 +168,11 @@ import Testing
         // Failed in two targets: listed with each
         #expect(MutantExecutor.inTargets(["PricingTests/a()"], [Self.observation([a, .init(test: "PricingTests/a()", message: "m", target: "AppUnitBTests")])])
                 == ["AppUnitATests/PricingTests/a()", "AppUnitBTests/PricingTests/a()"])
+        // After a crash, only the crash's failures: a test of that name that failed in another target after the host
+        // started again is not the detection
+        let crashA = TestSummary.Failure(test: "PricingTests/a()", message: "Crash: the test host crashed", target: "AppUnitATests")
+        let laterB = TestSummary.Failure(test: "PricingTests/a()", message: "XCTAssertEqual failed", target: "AppUnitBTests")
+        #expect(MutantExecutor.inTargets(["PricingTests/a()"], [Self.observation([crashA, laterB])]) == ["AppUnitATests/PricingTests/a()"])
         // A test of killedBy that no failure names (a crash that the log named), and an empty killedBy
         #expect(MutantExecutor.inTargets(["PricingTests/a()", "PricingTests/c()"], [Self.observation([a])]) == nil)
         #expect(MutantExecutor.inTargets([], [Self.observation([a])]) == nil)

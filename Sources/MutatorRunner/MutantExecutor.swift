@@ -920,7 +920,8 @@ final class MutantExecutor: @unchecked Sendable {
         guard !killedBy.isEmpty else { return nil }
         // Each failure's test with its target, or nil when it names none (a name that already holds its target is kept)
         var targets: [String: Set<String?>] = [:]
-        for failure in observations.flatMap({ $0.summary?.failures ?? [] }) {
+        // The failures that `killedBy` comes from (`TestSummary.detection`): after a crash, only those of the crash
+        for failure in observations.flatMap({ summary in summary.summary.map { $0.hasCrash ? $0.failures.filter(\.isCrash) : $0.failures } ?? [] }) {
             targets[failure.test, default: []].insert(failure.target.map { failure.targetInTest == true ? failure.test : "\($0)/\(failure.test)" })
         }
         var named: [String] = []

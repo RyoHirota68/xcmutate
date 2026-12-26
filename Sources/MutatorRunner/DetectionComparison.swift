@@ -193,8 +193,8 @@ public enum DetectionComparison {
     /// compared with those. Without it, a name matches a selected `Target/Suite` only when the tests that ran
     /// (`ranIn`: `-only-testing` identifiers) put that suite in the selected target alone: a suite of the same name
     /// in another target may have failed (#519). A selected whole target cannot be compared with a name that has no
-    /// target unless the tests that ran tell in the same way. A target of `killedByInTarget` that matches only as a
-    /// module name (`My-Tests` is `My_Tests`, as `swift test` names it) cannot be told.
+    /// target unless the tests that ran tell in the same way. A target that matches only as a module name (`My-Tests`
+    /// is `My_Tests`, as `swift test` names it) cannot be told from it unless the tests that ran name the target itself.
     static func attribution(killedBy: [String], selectedTests: [String], inTarget: [String]? = nil, ranIn: [String]? = nil) -> Bool? {
         // A selected identifier is one of `-only-testing`: its first part is the target
         if let inTarget, !inTarget.isEmpty {
@@ -202,7 +202,10 @@ public enum DetectionComparison {
             // the report does not say which ran: a match only of the module names cannot be told from two targets
             // whose names differ in such characters
             if inTarget.contains(where: { qualified in selectedTests.contains { TestScope.covers($0, qualified) } }) { return true }
-            return inTarget.contains { qualified in selectedTests.contains { TestScope.covers(Self.module(of: $0), Self.module(of: qualified)) } } ? nil : false
+            // Only as module names: the tests that ran may still tell, below
+            if !inTarget.contains(where: { qualified in selectedTests.contains { TestScope.covers(Self.module(of: $0), Self.module(of: qualified)) } }) {
+                return false
+            }
         }
         var unknown = false
         for failed in killedBy {
@@ -218,13 +221,13 @@ public enum DetectionComparison {
                 let named = parts.count == 1 ? !withTarget
                     : TestScope.covers(parts.dropFirst().joined(separator: "/"), failed) || (!withTarget && TestScope.covers(selected, failed))
                 guard named else { continue }
-                // The tests that ran are named as the selection is, with the targets' own names
+                // The tests that ran name a target as the selection does, or by its module (the narrowed tests of
+                // `swift test`): a match of module names alone cannot be told
                 let target = String(parts[0])
-                switch Self.targets(of: failed, in: ranIn) {
-                case [target]?: return true
-                case let targets? where !targets.isEmpty && !targets.contains(target): continue
-                default: unknown = true
-                }
+                guard let found = Self.targets(of: failed, in: ranIn), !found.isEmpty else { unknown = true; continue }
+                if found == [target] { return true }
+                if !Set(found.map { Self.module(of: $0) }).contains(Self.module(of: target)) { continue }
+                unknown = true
             }
         }
         return unknown ? nil : false
