@@ -239,7 +239,11 @@ public enum DetectionComparison {
         for identifier in ranIn {
             let parts = identifier.split(separator: "/")
             guard let target = parts.first else { continue }
-            if parts.count == 1 || TestScope.covers(parts.dropFirst().joined(separator: "/"), failed) { targets.insert(String(target)) }
+            // The identifier without its target covers the name, or the whole identifier does (`swift test`'s
+            // `Module/function()`)
+            if parts.count == 1 || TestScope.covers(parts.dropFirst().joined(separator: "/"), failed) || TestScope.covers(identifier, failed) {
+                targets.insert(String(target))
+            }
         }
         return targets
     }

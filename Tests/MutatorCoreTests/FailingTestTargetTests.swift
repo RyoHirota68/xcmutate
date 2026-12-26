@@ -66,6 +66,16 @@ import Testing
             #expect(serial.failures.map(\.target) == ["BTests"])
             let unknown = try #require(SwiftPMResults.summary(xctest: [passed], crashedXCTests: ["PricingTests/testA()"], testing: testing, log: ""))
             #expect(unknown.failures.map(\.target) == [nil])
+            // ATests' test of that name failed while BTests' crashed: the crash names no single target
+            let failedA = SwiftPMResults.Case(classname: "ATests.PricingTests", name: "testA", failure: "failed", skipped: false)
+            let both = try #require(SwiftPMResults.summary(xctest: [failedA], crashedXCTests: ["PricingTests/testA()"], testing: testing,
+                                                           log: line("BTests.PricingTests/testA")))
+            #expect(both.failures.map(\.target) == [nil])
+            // BTests' own failure of the crashed test is no other target
+            let failedB = SwiftPMResults.Case(classname: "BTests.PricingTests", name: "testA", failure: "failed", skipped: false)
+            let same = try #require(SwiftPMResults.summary(xctest: [failedB], crashedXCTests: ["PricingTests/testA()"], testing: testing,
+                                                           log: line("BTests.PricingTests/testA")))
+            #expect(same.failures.map(\.target) == ["BTests"])
         }
     }
 
@@ -112,6 +122,11 @@ import Testing
         #expect(credit(["OtherTests/PriceTests"]) == false)
         #expect(credit(["ShopTests", "OtherTests"]) == nil)
         #expect(credit(nil) == nil)
+    }
+
+    @Test func aFunctionNamedWithItsModuleIsPlacedByTheWholeIdentifierThatRan() {
+        #expect(DetectionComparison.targets(of: "ShopTests/atFifty()", in: ["ShopTests/atFifty()"]) == ["ShopTests"])
+        #expect(DetectionComparison.attribution(killedBy: ["ShopTests/atFifty()"], selectedTests: ["ShopTests/atFifty()"], ranIn: ["ShopTests/atFifty()"]) == true)
     }
 
     @Test func aSummaryWrittenBeforeTheTargetDecodesWithoutIt() throws {

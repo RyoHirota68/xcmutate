@@ -1001,7 +1001,10 @@ enum SwiftPMResults {
         let modules = crashedXCTestModules(inLog: crashLog ?? log).merging(crashedTargets) { _, known in known }
         var failures: [TestSummary.Failure] = []
         for test in crashedXCTests {
-            failures.append(TestSummary.Failure(test: test, message: "crashed: the test process exited with an unexpected signal", target: modules[test]))
+            // A failure of that name in another module is dropped with the crash: then the name has no single target
+            let others = all.contains { $0.identifier == test && $0.failure != nil && $0.target != modules[test] }
+            failures.append(TestSummary.Failure(test: test, message: "crashed: the test process exited with an unexpected signal",
+                                                target: others ? nil : modules[test]))
             all.removeAll { $0.identifier == test && $0.failure != nil }
         }
         for name in crash.swiftTesting {
