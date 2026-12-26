@@ -23,7 +23,8 @@ only the first line works alongside this script: such a slot counts as taken unt
   or a shell that ended without `release`, holds nothing. `release` also accepts the script's own PID as the owner's,
   for a shell such as zsh that replaces itself with the last command of `-c`.
 - `acquire` waits (checking every few seconds) while every slot is taken, while the load average of the last minute is
-  above the limit, or, for `--class background`, while background owners hold as many slots as they may; `--no-wait`
+  above the limit, for `--class background` while background owners hold as many slots as they may, or, for a caller
+  that is not short, while the short lane (below) keeps the free slots; `--no-wait`
   exits 1 instead. Each caller holds at most one slot: `acquire` refuses a second.
 - Classes: `foreground` (the default: the checks of a pull request) and `background` (long jobs such as the parts of a
   self-mutation run). With N slots, live background owners hold at most N - XCMUTATE_HEAVY_RESERVE of them (at least
@@ -41,18 +42,20 @@ only the first line works alongside this script: such a slot counts as taken unt
   on a busy day costs the whole checks more than the reruns gain (scripts/heavy-slot-replay.py --short-lane on
   scripts/fixtures/heavy-slot/short-reruns.txt). A short owner that holds its slot longer than
   XCMUTATE_HEAVY_SHORT_MINUTES (default 30) is logged (`overrun`) when it releases the slot (not when the slot of an
-  owner that ended is reclaimed: when it ended is not known), `status` marks it while it runs, and `summary` counts such owners, so that the class is not used for long checks unnoticed. An
-  earlier version of this script serves short waiters in the order of arrival and keeps no lane. Each waiter's ticket
-  names its lane, and others judge it by that lane, as they do with its reservation.
-- Waiting callers are served in the order they arrived. Each `acquire` puts a ticket in a queue directory (the first
-  slot's path with `.queue`) and takes a slot only when the callers whose tickets are older and still wait are not
-  entitled to it: going through the queue from the oldest, each ticket that the rule above would let in takes one of
+  owner that ended is reclaimed: when it ended is not known), `status` marks it while it runs, and `summary` counts
+  such owners, so that the class is not used for long checks unnoticed. An earlier version of this script serves short
+  waiters in the order of arrival and keeps no lane. Each waiter's ticket names its lane, and others judge it by that
+  lane, as they do with its reservation.
+- Waiting callers are served in the order they arrived, short waiters before the others (above). Each `acquire` puts
+  a ticket in a queue directory (the first slot's path with `.queue`) and takes a slot only when the callers served
+  before it that still wait (every short waiter, then the older others; for a short caller, the older short waiters)
+  are not entitled to it: going through them in that order, each ticket that the rule above would let in takes one of
   the free slots, and the caller takes one only if any is left for it. A background ticket that the reservation holds
   back holds nothing, so a foreground check behind it goes first, and so does a waiter whose own load limit or number
   of slots (they may differ between callers) keeps it out. A ticket goes away when its caller takes a slot, gives up
   (`--no-wait`, Ctrl-C, SIGTERM, SIGHUP) or ends; the next caller drops a ticket whose waiting process or owner no
   longer runs, and a waiter whose owner ended stops waiting. A stopped waiter (Ctrl-Z) is passed over and keeps its
-  place for when it goes on. `--no-wait` puts no ticket but still lets the older waiters go first, and so does a
+  place for when it goes on. `--no-wait` puts no ticket but still lets the waiters served before it go first, and so does a
   waiter that cannot write its ticket. A waiter that cannot queue its ticket tries again at each look, keeping the
   place it took at its first. Callers without a ticket (an earlier version of this script, a shell loop with `mkdir`)
   take a free slot as before, but an earlier version looks only once a minute, so later waiters with tickets may pass
