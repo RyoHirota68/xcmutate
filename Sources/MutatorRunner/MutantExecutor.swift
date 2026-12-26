@@ -357,6 +357,35 @@ final class MutantExecutor: @unchecked Sendable {
         return true
     }
 
+    /// What a run means for the mutant, decided once for every driver (#384, step 3): the shared processes, the runs
+    /// alone, and the serial runs at the end.
+    enum Next: Equatable {
+        /// The run is the mutant's result: the driver settles it (`settleResult`).
+        case settle
+        /// Seen while workers ran side by side: one more run alone at the end decides (`Schedule.provisional`).
+        case deferred
+        /// A run against the whole selection decides, or the run is being cut short (`queueRecheck`,
+        /// `queueFullConfirmation`).
+        case queued
+    }
+
+    /// Call with the lock held. A run gave the mutant `status`, with the tests `selected` (nil: the whole selection).
+    /// `provisional`: workers ran side by side; `note` goes with a deferred mutant to its run alone at the end.
+    private func conclude(_ mutant: Mutant, status: MutantStatus, selected: [String]?, provisional: Bool, note: String?) -> Next {
+        if deferIfProvisional(mutant, status: status, provisional: provisional, note: note) { return .deferred }
+        if status == .survived { return queueRecheck(mutant, selected: selected) ? .queued : .settle }
+        if status.isDetected { return queueFullConfirmation(mutant, selected: selected) ? .queued : .settle }
+        return .settle
+    }
+
+    /// Call with the lock held. `ConfirmationPolicy.defersUntilSerial`: true when the mutant was deferred.
+    private func deferIfProvisional(_ mutant: Mutant, status: MutantStatus, provisional: Bool, note: String?) -> Bool {
+        guard ConfirmationPolicy.defersUntilSerial(provisional: provisional, status: status, confirmsSerially: confirmsSerially) else { return false }
+        if status != .timeout { serialConfirmations += 1 }
+        schedule.deferUntilSerial(mutant, note: note)
+        return true
+    }
+
     /// Shared processes that were started without the two runs without mutants.
     private(set) var ungatedSessions = 0
     /// Mutants that a shared process reported as Timeout.
@@ -884,10 +913,14 @@ final class MutantExecutor: @unchecked Sendable {
         return true
     }
 
-    /// Call with the lock held. Writes the mutant's result to the journal, as one record, and stores it.
-    private func commit(_ mutant: Mutant, _ observations: [MutantObservation], evidence: BaselineEvidence, status: MutantStatus, killedBy: [String] = [],
-                        detail: String?, duration: Double?, attempts: Int, selected: [String]?, sharedProcess: Bool? = nil, directLaunch: Bool? = nil,
-                        stoppedAtFirstFailure: Bool? = nil) throws {
+    /// Call with the lock held. The one way a run becomes a mutant's result (#384, step 3): the result is written to the
+    /// journal, as one record, stored, and reported on the progress output (which counts it in `executedCount`).
+    /// Nothing provisional comes here: what is still to be decided is queued instead (`Schedule`).
+    /// - Parameters:
+    ///   - how: how it ran, for the progress line; `plain`: the line says nothing about it (one way only).
+    private func settleResult(_ mutant: Mutant, _ observations: [MutantObservation], evidence: BaselineEvidence, status: MutantStatus, killedBy: [String] = [],
+                        detail: String?, duration: Double, attempts: Int, selected: [String]?, sharedProcess: Bool? = nil, directLaunch: Bool? = nil,
+                        stoppedAtFirstFailure: Bool? = nil, how: String, plain: Bool = false) throws {
         var record = SettledMutant(key: mutant.key, id: mutant.id, observations: observations, evidence: evidence, status: status, killedBy: killedBy,
                                    detail: detail, durationSeconds: duration, attempts: attempts, selectedTests: selected, sharedProcess: sharedProcess,
                                    directLaunch: directLaunch, stoppedAtFirstFailure: stoppedAtFirstFailure)
@@ -895,6 +928,7 @@ final class MutantExecutor: @unchecked Sendable {
         try inputs.journal.record(record)
         mutantWarnings[mutant.id] = nil
         store(mutant, record)
+        report(mutant, status, seconds: duration, how: how, plain: plain)
     }
 
     /// Call with the lock held. The result of a record: the one way from a record to a `MutantResult`, for a result
@@ -1909,13 +1943,11 @@ final class MutantExecutor: @unchecked Sendable {
                     settled.insert(mutant.id)
                     remaining.throughShared += 1
                     canaryDone = true
-                    if workers.count > 1, parallelPhase {
-                        // A destination that shares the CPU with others is slower: decided by one more run alone at the end
-                        schedule.deferUntilSerial(mutant, note: "did not finish in time in a shared process while \(workers.count) workers were running")
-                        continue
-                    }
                     let planned = plan(mutant)
-                    if queueFullConfirmation(mutant, selected: planned.selected) { continue }
+                    // A destination that shares the CPU with others is slower: with workers side by side, decided by
+                    // one more run alone at the end
+                    guard conclude(mutant, status: .timeout, selected: planned.selected, provisional: workers.count > 1 && parallelPhase,
+                                   note: "did not finish in time in a shared process while \(workers.count) workers were running") == .settle else { continue }
                     sharedTimeouts += 1
                     mutantSeconds += hung.seconds
                     var observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: 1, exitStatus: -1, timedOut: true, summary: nil,
@@ -1923,10 +1955,10 @@ final class MutantExecutor: @unchecked Sendable {
                     observation.sharedProcess = true
                     stamp(&observation, planned)
                     let judged = Judgement.classify(observation, baseline: planned.evidence)
-                    try commit(mutant, [observation], evidence: planned.evidence, status: judged.status,
+                    try settleResult(mutant, [observation], evidence: planned.evidence, status: judged.status,
                                detail: (judged.detail.map { $0 + " " } ?? "") + "in a shared process, directly after the same tests had passed there without mutants",
-                               duration: hung.seconds, attempts: 1, selected: planned.selected, sharedProcess: true)
-                    report(mutant, judged.status, seconds: hung.seconds, how: "shared process \(index)")
+                               duration: hung.seconds, attempts: 1, selected: planned.selected, sharedProcess: true,
+                               how: "shared process \(index)")
                     continue
                 }
                 guard own.count == units.count, unitTests.count == units.count, setup.countsAgree(unitTests) else { continue }
@@ -1958,18 +1990,18 @@ final class MutantExecutor: @unchecked Sendable {
                 canaryDone = true
                 let planned = plan(mutant)
                 let tests = planned.evidence.testCount
-                if killed, confirmsSerially {
-                    // Workers share the destination, or every detection is to be confirmed alone: not final here.
-                    // A unit sent it back, so what reaches it is not known for certain: that run is against all tests
-                    if !sentBackHere.isEmpty { markUnnarrowed(mutant.id) }
-                    serialConfirmations += 1
-                    schedule.deferUntilSerial(mutant, note: "failed in a shared process while \(workers.count) workers were running")
-                    continue
-                }
                 if killed {
+                    let next = conclude(mutant, status: .killed, selected: planned.selected, provisional: workers.count > 1 && parallelPhase,
+                                        note: "failed in a shared process while \(workers.count) workers were running")
+                    if next == .deferred {
+                        // Workers share the destination, or every detection is to be confirmed alone: not final here.
+                        // A unit sent it back, so what reaches it is not known for certain: that run is against all tests
+                        if !sentBackHere.isEmpty { markUnnarrowed(mutant.id) }
+                        continue
+                    }
                     sharedKilled += 1
                     note(gain: true)
-                    if queueFullConfirmation(mutant, selected: planned.selected) { continue }
+                    if next == .queued { continue }
                     mutantSeconds += seconds
                     let summary = TestSummary(result: "Failed", totalTestCount: tests, passedTests: max(tests - failed.count, 0), failedTests: max(failed.count, 1),
                                               skippedTests: 0, expectedFailures: 0,
@@ -1991,14 +2023,14 @@ final class MutantExecutor: @unchecked Sendable {
                         detail = (detail.map { $0 + "; " } ?? "") + note
                         how += "; " + note
                     }
-                    try commit(mutant, [observation], evidence: planned.evidence, status: judged.status, killedBy: judged.killedBy, detail: detail,
-                               duration: seconds, attempts: 1, selected: planned.selected, sharedProcess: true)
-                    report(mutant, judged.status, seconds: seconds, how: how)
+                    try settleResult(mutant, [observation], evidence: planned.evidence, status: judged.status, killedBy: judged.killedBy, detail: detail,
+                               duration: seconds, attempts: 1, selected: planned.selected, sharedProcess: true,
+                               how: how)
                     continue
                 }
                 sharedSurvived += 1
                 // Passed its narrowed tests: the run against every test is also the run in a new process
-                if queueRecheck(mutant, selected: planned.selected) { continue }
+                if conclude(mutant, status: .survived, selected: planned.selected, provisional: false, note: nil) != .settle { continue }
                 guard inputs.config.trustSharedSurvivors else {
                     if directAllowed, directUnusable == nil {
                         remaining.sharedThenConfirm += 1
@@ -2017,10 +2049,10 @@ final class MutantExecutor: @unchecked Sendable {
                 observation.sharedProcess = true
                 stamp(&observation, planned)
                 let judged = Judgement.classify(observation, baseline: planned.evidence)
-                try commit(mutant, [observation], evidence: planned.evidence, status: judged.status,
+                try settleResult(mutant, [observation], evidence: planned.evidence, status: judged.status,
                            detail: "passed in a shared process; not run again alone (--trust-shared-survivors)", duration: seconds, attempts: 1,
-                           selected: planned.selected, sharedProcess: true)
-                report(mutant, judged.status, seconds: seconds, how: "shared process \(index), not confirmed")
+                           selected: planned.selected, sharedProcess: true,
+                           how: "shared process \(index), not confirmed")
             }
         }
 
@@ -2329,9 +2361,9 @@ final class MutantExecutor: @unchecked Sendable {
             let judged = Judgement.classify(observation, baseline: planned.evidence)
             mutantSeconds += seconds
             confirmedDirectly += 1
-            try commit(mutant, [observation], evidence: planned.evidence, status: judged.status, killedBy: judged.killedBy, detail: judged.detail,
-                       duration: seconds, attempts: 1, selected: planned.selected, sharedProcess: false, directLaunch: true)
-            report(mutant, judged.status, seconds: seconds, how: (workers.count > 1 ? "worker \(worker.index + 1), " : "") + (whole ? "new process, every test" : "new process"))
+            try settleResult(mutant, [observation], evidence: planned.evidence, status: judged.status, killedBy: judged.killedBy, detail: judged.detail,
+                       duration: seconds, attempts: 1, selected: planned.selected, sharedProcess: false, directLaunch: true,
+                       how: (workers.count > 1 ? "worker \(worker.index + 1), " : "") + (whole ? "new process, every test" : "new process"))
         }
     }
 
@@ -2447,13 +2479,9 @@ final class MutantExecutor: @unchecked Sendable {
                 // choosing the suites of the next run without mutants (a name without its suite chooses none)
                 let suspects = judged.status == .crash ? observation.summary?.runningAtCrash ?? [] : []
                 locked { noteRun(worker, passed: judged.status == .survived || judged.status == .notActivated, mutant: mutant, failed: judged.killedBy + suspects) }
-                if ConfirmationPolicy.defersUntilSerial(provisional: provisional, status: judged.status, confirmsSerially: confirmsSerially) {
+                if locked({ deferIfProvisional(mutant, status: judged.status, provisional: provisional, note: note) }) {
                     let why = judged.status == .timeout ? "timed out" : "was detected (\(judged.status.rawValue))"
                     progress("#\(mutant.id) \(why) while \(workers.count) workers were running; it will be run again alone at the end")
-                    locked {
-                        if judged.status != .timeout { serialConfirmations += 1 }
-                        schedule.deferUntilSerial(mutant, note: note)
-                    }
                     return false
                 }
                 // Not written to the journal yet: whether this run is the mutant's result is decided further down (do
@@ -2567,8 +2595,8 @@ final class MutantExecutor: @unchecked Sendable {
             } else {
                 remaining.alone.add(Date().timeIntervalSince(aloneStart))
             }
-            if outcome.status == .survived, queueRecheck(mutant, selected: planned.selected) { return }
-            if outcome.status.isDetected, queueFullConfirmation(mutant, selected: planned.selected) { return }
+            // (Not deferred here: a provisional run was deferred as soon as it was judged)
+            guard conclude(mutant, status: outcome.status, selected: planned.selected, provisional: false, note: note) == .settle else { return }
             var outcome = outcome
             if schedule.isConfirmingAgainstAll(mutant.id), planned.selected == nil, outcome.status != .runnerError {
                 detectionsRunAgainstAll += 1
@@ -2592,14 +2620,13 @@ final class MutantExecutor: @unchecked Sendable {
             let stopped = observed.last?.stoppedAtFirstFailure == true && outcome.status == .killed && planned.selected == nil
             if stopped, !schedule.isRechecking(mutant.id), !schedule.isConfirmingAgainstAll(mutant.id), planned.selected == nil { breakdown.wholeSelectionStopped += 1 }
             // Now the runs are the mutant's result: written to the journal together, as one record
-            try commit(mutant, observed, evidence: planned.evidence, status: outcome.status, killedBy: outcome.killedBy, detail: outcome.detail,
-                       duration: outcome.duration, attempts: attempt, selected: planned.selected,
-                       sharedProcess: Self.aloneSharedProcess(sharedProcesses: inputs.shared != nil, directOnly: directOnly),
-                       directLaunch: Self.aloneDirectLaunch(directOnly: directOnly, lastRun: observed.last), stoppedAtFirstFailure: stopped ? true : nil)
-            report(mutant, outcome.status, seconds: outcome.duration,
-                   how: (workers.count > 1 && parallelPhase ? "worker \(worker.index + 1)" : directOnly && observed.last?.directLaunch == true ? "started by the tool" : "alone")
-                        + (note.map { ": \($0)" } ?? ""),
-                   plain: (inputs.shared == nil || (directOnly && observed.last?.directLaunch != true)) && workers.count == 1)
+            try settleResult(mutant, observed, evidence: planned.evidence, status: outcome.status, killedBy: outcome.killedBy, detail: outcome.detail,
+                             duration: outcome.duration, attempts: attempt, selected: planned.selected,
+                             sharedProcess: Self.aloneSharedProcess(sharedProcesses: inputs.shared != nil, directOnly: directOnly),
+                             directLaunch: Self.aloneDirectLaunch(directOnly: directOnly, lastRun: observed.last), stoppedAtFirstFailure: stopped ? true : nil,
+                             how: (workers.count > 1 && parallelPhase ? "worker \(worker.index + 1)" : directOnly && observed.last?.directLaunch == true ? "started by the tool" : "alone")
+                                + (note.map { ": \($0)" } ?? ""),
+                             plain: (inputs.shared == nil || (directOnly && observed.last?.directLaunch != true)) && workers.count == 1)
             // Canary: the first mutant run alone must produce a record of being evaluated as active.
             // A timeout or an infrastructure error may have stopped before the tests started, so the next one is used then.
             if !canaryDone, outcome.status != .timeout, outcome.status != .runnerError {

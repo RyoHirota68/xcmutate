@@ -121,6 +121,10 @@ struct ControlRunTests {
         /// On this worker a run of the whole selection ends without a result (RunnerError), and from then on its runs
         /// without mutants fail.
         var workerThatLosesARunOfEveryTest: Int?
+        /// The stop of the run (set by `run`), and the run of a mutant during which it is pulled (the time limit is
+        /// reached): its first run that `when` accepts, given the mutant, how often it has run, and its selection.
+        var stop: RunStop?
+        var stopWhen: ((_ mutant: Int, _ run: Int, _ selected: [String]?) -> Bool)?
         private var workerControls: [Int: Int] = [:]
         /// The runs without mutants with these numbers (from 1) fail, whatever else happens (A/one(), or no test with
         /// `controlFailuresNameNoTest`).
@@ -170,6 +174,10 @@ struct ControlRunTests {
             runs[mutant.id, default: 0] += 1
             if worker == workerThatStopsAtASecondRun, runs[mutant.id] == 2 { workerThatStopsWorking = worker }
             if mutant.id == everythingStopsAfter { controlsStopPassing = true }
+            if let stopWhen, stopWhen(mutant.id, runs[mutant.id, default: 0], selected) {
+                _ = stop?.reachTimeLimit()
+                log.append("stop")
+            }
             if worker == workerThatLosesARunOfEveryTest, followsSelection, selected == nil {
                 workerThatStopsWorking = worker
                 log.append("m\(mutant.id):lost")
@@ -297,8 +305,10 @@ struct ControlRunTests {
         }
         project.journal = journal.url
         let invocation = Xcode(options: xcode, derivedData: directory)
+        let session = RunSession(config: config)
+        project.stop = session.stop
         let executor = MutantExecutor(
-            inputs: .init(session: RunSession(config: config), config: config, journal: journal, xctestrun: directory.appendingPathComponent("none.xctestrun"),
+            inputs: .init(session: session, config: config, journal: journal, xctestrun: directory.appendingPathComponent("none.xctestrun"),
                           xcode: invocation, evidence: BaselineEvidence(testCount: 4, passedTests: 4, skippedTests: 0), selector: project.selector, timeout: 60,
                           baselineTimeout: 60, shared: nil, switchCount: count, confirmation: confirmation, restore: restore, sharedDestination: false,
                           recheckSurvivors: project.recheck, runner: project, leftovers: leftovers, cleanupProgress: progress),
@@ -841,6 +851,53 @@ struct ControlRunTests {
                 #expect(executor.results[id]?.detail?.hasPrefix("not run: the tests no longer pass") == true)
             }
             #expect(executor.recheckedSurvivors == 0)
+        }
+    }
+
+    // MARK: Cut short during a handoff (#384, step 3)
+
+    /// Where the run is cut short: during the first run of a mutant while the workers run side by side, during a
+    /// recheck against the whole selection, and during a provisional result's run alone at the end.
+    static let stopPoints: [(String, @Sendable (Int, Int, [String]?) -> Bool)] = [
+        ("first run of #3", { mutant, run, _ in mutant == 3 && run == 1 }),
+        ("a recheck", { _, _, selected in selected == nil }),
+        ("a serial run", { _, run, selected in run == 2 && selected != nil })
+    ]
+
+    /// Cut short anywhere, with one worker or two: every mutant ends in exactly one result or one pending key, the
+    /// journal holds exactly the results (no provisional result and nothing pending reaches it), and a mutant that was
+    /// running is pending.
+    @Test func cutShortEveryMutantEndsOnceAndOnlyResultsReachTheJournal() throws {
+        for (label, when) in Self.stopPoints {
+            for workers in [1, 2] {
+                try withTemporaryDirectory { directory in
+                    let project = Project()
+                    project.recheck = true
+                    project.followsSelection = true
+                    let behaviours: [Project.Behaviour] = [.failsTheFirstTimeOnly, .passes, .fails, .failsTheFirstTimeOnly, .passes, .failsTheFirstTimeOnly]
+                    for (id, behaviour) in behaviours.enumerated() {
+                        project.suites[id] = id % 2 == 0 ? "A" : "B"
+                        project.behaviours[id] = behaviour
+                    }
+                    project.stopWhen = when
+                    let executor = try run(project, mutants: behaviours.count, confirmation: .all, workers: workers, in: directory)
+                    let name = "\(label), \(workers) worker(s): \(project.log)"
+                    let statuses = outcome(executor, mutants: behaviours.count)
+                    guard project.log.contains("stop") else {
+                        // (One worker never makes a provisional result, so it has no serial run to stop)
+                        #expect(label == "a serial run" && workers == 1, "\(name)")
+                        return
+                    }
+                    #expect(project.stop?.isStopped == true)
+                    #expect(statuses.contains("pending"), "\(name)")
+                    let journal = Journal(url: try #require(project.journal))
+                    _ = journal.load()
+                    let recorded = Set(journal.settled.keys)
+                    let given = Set(executor.results.values.map(\.mutant.key))
+                    #expect(recorded == given, "\(name)")
+                    #expect(recorded.isDisjoint(with: executor.pending), "\(name)")
+                }
+            }
         }
     }
 
