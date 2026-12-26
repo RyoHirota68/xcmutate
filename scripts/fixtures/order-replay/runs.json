@@ -202,6 +202,15 @@
    "total_seconds": 100,
    "workers": 1,
    "parallel_workers": 2
+  },
+  {
+   "run": "c16",
+   "project": "AppC",
+   "diff": "c16",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 1000,
+   "mutant_phase_seconds": 50
   }
  ]
 }

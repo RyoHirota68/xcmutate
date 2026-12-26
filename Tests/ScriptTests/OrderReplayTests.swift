@@ -134,9 +134,10 @@ import Testing
         // 35 s, and its verdict stands after the final baseline, at 55 s
         let c10 = Self.run(summary, "c10")
         #expect(Self.first(c10, "today") == 55 && (Self.order(c10, "today")["total_seconds"] as? NSNumber)?.doubleValue == 55)
-        // Without shared processes, the survivor of narrowed tests waits for its recheck after the other mutants
+        // Without shared processes, the survivor of narrowed tests waits for its recheck after the other mutants; one
+        // that ran against the whole selection keeps its place
         let c12 = Self.run(summary, "c12")
-        #expect(c12["waiting_queue"] as? String == "recheck" && Self.hashes(c12, "today") == ["122", "121"] && Self.first(c12, "today") == 25)
+        #expect(c12["waiting_queue"] as? String == "recheck" && Self.hashes(c12, "today") == ["122", "123", "121"] && Self.first(c12, "today") == 30)
     }
 
     @Test func acceptedAndReusedSurvivorsAreFindingsAndAGapOfTwoDiffsCountsOnce() throws {
@@ -169,6 +170,9 @@ import Testing
         #expect(Self.hashes(Self.run(summary, "c13"), "today") == ["132", "131"])
         #expect(Self.run(summary, "c14")["skipped"] as? String == "a sample whose run order the rows do not give (no journal)")
         #expect(Self.run(summary, "c4")["skipped"] as? String == "timing not that of one whole run: continued with --resume, a merge of shards")
+        // Scaled to the mutant phase of the report, not to all the run spent besides its setup
+        let c16 = Self.run(try Self.replay(["--time", "wall"]), "c16")
+        #expect((Self.order(c16, "today")["total_seconds"] as? NSNumber)?.doubleValue == 60)
         // With nothing to scale, a run without mutant time is still replayed under --time wall
         let a3 = Self.run(try Self.replay(["--time", "wall"]), "a3")
         #expect(a3["skipped"] == nil && Self.budget(a3, "today", 150)["setup_over_budget"] as? Bool == false)

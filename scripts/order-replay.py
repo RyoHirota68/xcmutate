@@ -12,7 +12,8 @@ execution_order), and --runs, its --json summary, of which `runs` gives each run
 copy, builds, baseline, the runs that start shared processes, the final baseline), the final baseline alone
 (`final_baseline_seconds`, which comes after the mutants), the runs without mutants that start shared processes
 (`startup_run_seconds` over `startup_run_processes`), the number of workers left at the end (`workers`) and of
-those that ran side by side (`parallel_workers`), and wall-clock time (`total_seconds`). --validation-rows, the rows of the validation runs
+those that ran side by side (`parallel_workers`), the wall-clock time of the mutant phase (`mutant_phase_seconds`,
+the starts of shared processes included) and wall-clock time (`total_seconds`). --validation-rows, the rows of the validation runs
 with their labels, are scored and never learned from.
 
 The model, one worker. Time counts from the start of the command: a run's setup first (without the final baseline,
@@ -36,11 +37,14 @@ to come from one), and in it to every mutant whose verdict did not come from a s
 false: confirmed or run alone, whatever the verdict; without the field, every mutant not detected). A verdict that
 came from a shared process (a kill there, or a survivor with --trust-shared-survivors) keeps its place, and so does
 every verdict of a run without shared processes. In a run without them that narrowed its tests (`recheck_mutants`
-above 0, or without that field `reach` in its `test_settings`), the mutants not detected wait in the same way for
-their recheck against all selected tests. The waiting verdicts follow one another in the order being
+above 0, or without that field `reach` in its `test_settings`), the mutants not detected whose verdict rested on
+narrowed tests (`narrowed`; without the field, every mutant not detected) wait in the same way for their recheck
+against all selected tests. The waiting verdicts follow one another in the order being
 replayed, which approximates the tool: it empties three queues in turn (confirmations, mutants run alone, rechecks with
 --select-tests reach), and a mutant run alone while sharing was paused runs at its place; the rows do not say which
-queue a mutant waited in. The output says so. --confirm inline gives each survivor its
+queue a mutant waited in. Nor do they show two other waits, which keep their places here: a kill confirmed against
+all tests with --confirm-kills full, and a mutant that one test unit of several sent back to the end of the shared
+queue. The output says so. --confirm inline gives each survivor its
 verdict at its own place in the order: what a policy that confirmed survivors at once would give, before its costs
 (a shared process to start again after each confirmation), which this replay does not know.
 
@@ -208,6 +212,8 @@ def waits(row, mode):
     """Whether the verdict of a mutant waits for the queues that the tool takes after the others."""
     if mode == "shared" and "shared_process" in row:
         return row["shared_process"] is False
+    if mode == "recheck":
+        return kind(row) != "detected" and row.get("narrowed", True)
     return kind(row) != "detected"
 
 
@@ -259,7 +265,13 @@ def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode, key
         return base | {"skipped": f"mutants that ran without a time: {len(untimed)}"}
     own = sum(row["duration_seconds"] for row in running)
     total = run.get("total_seconds")
-    phase = total - setup if isinstance(total, (int, float)) else None
+    # The mutant phase without the starts of shared processes, which the setup holds: from the report when the summary
+    # has it, or else what the run spent besides its setup (more than the phase: embedding, the report)
+    measured, startups_all = run.get("mutant_phase_seconds"), run.get("startup_run_seconds")
+    if isinstance(measured, (int, float)):
+        phase = measured - (startups_all if isinstance(startups_all, (int, float)) else 0)
+    else:
+        phase = total - setup if isinstance(total, (int, float)) else None
     if phase is not None and phase < 0:
         return base | {"skipped": "wall-clock time shorter than the setup"}
     workers = max([value for value in (run.get("workers"), run.get("parallel_workers")) if isinstance(value, int)], default=None)
@@ -362,8 +374,9 @@ def markdown(summary):
     lines.append("")
     lines.append("Runs whose setup alone takes the budget: " + ", ".join(f"{over[b]} at {b}s" for b in budgets))
     if summary["confirm"] == "today":
-        lines.append("Verdicts that wait for the queues of shared processes follow one another in the replayed order: an "
-                     "approximation, as the rows do not say which queue (confirmation, alone, recheck) each waited in.")
+        lines.append("Verdicts that wait for the tool's later queues follow one another in the replayed order: an "
+                     "approximation, as the rows do not say which queue (confirmation, alone, recheck) each waited in, "
+                     "and kills confirmed with --confirm-kills full or sent back by a test unit keep their places.")
     if summary["rows_without_key_or_operator"]:
         lines.append(f"Rows left out without a key or an operator: {summary['rows_without_key_or_operator']}")
     lines.append("")

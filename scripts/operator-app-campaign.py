@@ -37,7 +37,8 @@ labels are kept out of the summary and of the rows: they are for checking an ord
 --json writes the summary as JSON. --rows writes one JSON line per mutant of the selection runs and the validation
 runs (the labels of the latter withheld); --validation-rows writes the rows of the validation runs with their labels.
 A row's `kind` is how the summary counts the mutant (detected, survived, not-reached,
-unresolved, compile-direct, compile-collateral), and `shared_process` whether its verdict came from a shared process (null in a run without them).
+unresolved, compile-direct, compile-collateral), `shared_process` whether its verdict came from a shared process (null in a run without them), and `narrowed`
+whether it rested on narrowed tests (`selectedTests`).
 A value that the inputs do not hold is null, and each row lists such fields in `missing`.
 """
 import argparse
@@ -327,7 +328,7 @@ def summarize(campaign):
                 "test_settings": run["test_settings"], "exclusions": run["exclusions"],
                 "repository": run["repository"], "base": run["base"], "head": run["head"], "tool_version": run["tool_version"],
                 "key": key, "operator": operator, "file": mutant.get("file"), "status": result.get("status"),
-                "kind": kind, "shared_process": result.get("sharedProcess"),
+                "kind": kind, "shared_process": result.get("sharedProcess"), "narrowed": bool(result.get("selectedTests")),
                 "duration_seconds": None if result.get("reused") or not isinstance(duration, (int, float)) else duration,
                 "reused": bool(result.get("reused")), "collateral": bool(result.get("collateral")),
                 "review_label": label if kind == "survived" else "not a survivor",
@@ -355,6 +356,7 @@ def summarize(campaign):
             "startup_run_processes": (durations.get("breakdown") or {}).get("startupRunProcesses"),
             "recheck_mutants": (durations.get("breakdown") or {}).get("recheckMutants"),
             "parallel_workers": (durations.get("breakdown") or {}).get("workers"),
+            "mutant_phase_seconds": durations.get("mutantPhaseSeconds") if isinstance(durations.get("mutantPhaseSeconds"), (int, float)) else None,
             "final_baseline_seconds": durations.get("finalBaselineSeconds") if isinstance(durations.get("finalBaselineSeconds"), (int, float)) else None,
             "setup_seconds": setup, "setup_missing": [name for name, value in setup_parts.items() if not isinstance(value, (int, float))],
             "builds": durations.get("buildCount"), "mutant_seconds": run_counts["seconds"], "timed": run_counts["timed"],
