@@ -206,7 +206,7 @@ Before you propose anything, find out:
 
 - `init` without `--force` stops before it builds or tries anything and writes nothing. Do not run it again, and do not pass `--force` or move `xcmutate.config.json` to `xcmutate.yml` without asking: the file is the team's. Check the profile that is there with step D instead.
 - When the profile does not fit (another base, a missing option), propose the smallest change of `xcmutate.yml` as a diff, and leave the team's comments, `exclude`, gates and other profiles as they are. Write it only when the user agrees.
-- When the user wants the options measured again, run the trials once, as in step B: copy the file aside, run `init --force`, and show the user the difference of `run` and `profiles` from the copy. Nothing is committed; when the user does not want it, put the copy back. Do not run `init --dry-run` first and then `init --force`: each runs the trials, which can choose other options the second time, and the minutes are spent twice.
+- When the user wants the options measured again, run the trials once, as in step B: copy the config files of the root aside (`xcmutate.yml`, `xcmutate.config.json`), run `init --force`, and show the user the difference of `run` and `profiles` from the copy. Nothing is committed; when the user does not want it, put the copies back and remove a file that `init` created (with the JSON file of an earlier version, `init --force` writes `xcmutate.yml` and removes the JSON file: two config files at the root stop every run). Do not run `init --dry-run` first and then `init --force`: each runs the trials, which can choose other options the second time, and the minutes are spent twice.
 
 ## D. Check the profile against the pull request
 
