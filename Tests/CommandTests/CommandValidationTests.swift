@@ -274,4 +274,47 @@ import Testing
         #expect(beforeFiles.expansion.profile == nil)
         #expect(throws: (any Error).self) { try XCMutate.parse(["plan", "--root", root.path, "--profile"]) }
     }
+
+    /// The platform that `#if` is evaluated for, as plan and run read it (#476): the first destination, a shorthand
+    /// expanded, swiftpm's default, and a simulator by id from the list of simulators, which is read only for an id.
+    @Test func plansAndRunsEvaluateIfConfigForTheSameDestination() throws {
+        let udid = "AAAAAAAA-0000-0000-0000-000000000001"
+        let devices = Data("""
+            {"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-2": [{"udid": "\(udid)", "name": "iPhone", "state": "Shutdown", "isAvailable": true}]}}
+            """.utf8)
+        func platform(_ arguments: [String], devices: Data? = devices) throws -> (ProjectOptions.ConditionalPlatform, read: Bool) {
+            let options = try ProjectOptions.parse(arguments)
+            var read = false
+            let result = options.conditionalCompilationPlatform { read = true; return devices }
+            return (result, read)
+        }
+        let iOS = try #require(TargetPlatform(destinationPlatform: "iOS Simulator"))
+        let macOS = try #require(TargetPlatform(destinationPlatform: "macOS"))
+        for arguments in [["--destination", "macOS"], ["--destination", "MacOS"], ["--destination", "platform=macOS"],
+                          ["--runner", "swiftpm"], ["--runner", "swiftpm", "--destination", "macOS"]] {
+            let (result, read) = try platform(arguments)
+            #expect(result == .known(macOS) && !read, "\(arguments)")
+        }
+        for destination in [udid, "id=\(udid)", udid.lowercased()] {
+            #expect(try platform(["--destination", destination]).0 == .known(iOS), "\(destination)")
+            // Several destinations: the first one, which the build and the baseline use
+            #expect(try platform(["--destination", destination, "--destination", "platform=macOS"]).0 == .known(iOS))
+        }
+        #expect(try platform(["--destination", "platform=macOS", "--destination", udid]) == (.known(macOS), false))
+        // Not known: an id that is no simulator here, or no list of simulators; a value that names no platform
+        let other = "AAAAAAAA-0000-0000-0000-000000000002"
+        #expect(try platform(["--destination", other]).0 == .unknown(destination: "id=\(other)", simulatorsRead: true))
+        #expect(try platform(["--destination", udid], devices: nil).0 == .unknown(destination: "id=\(udid)", simulatorsRead: false))
+        #expect(try platform(["--destination", "iPhone"]) == (.unknown(destination: "iPhone", simulatorsRead: true), false))
+        #expect(try platform([]) == (.noDestination, false))
+        // The runner that plan chose (swiftpm on Linux, where there is no xcodebuild) gives its default destination
+        let none = try ProjectOptions.parse([])
+        #expect(none.conditionalCompilationPlatform(runner: .swiftpm) { nil } == .known(macOS))
+        #expect(none.conditionalCompilationPlatform(runner: .xcodebuild) { nil } == .noDestination)
+        #expect(try platform(["--destination", "platform=macOS"]).0.platform == macOS)
+        #expect(try platform([]).0.platform == nil)
+        // The run takes the same destinations
+        let run = try #require(try XCMutate.parseAsRoot(["run", "--package", ".", "--runner", "swiftpm", "--destination", "MACOS"]) as? Run)
+        #expect(run.destination == ["platform=macOS"] && run.destination == run.projectOptions.effectiveDestinations)
+    }
 }

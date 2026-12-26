@@ -244,6 +244,99 @@ import Testing
         }
     }
 
+    static let iOSOnly = "#if os(iOS)\nfunc onIOS(_ a: Int) -> Bool {\n    return a == 0\n}\n#endif\n"
+    static let macOSOnly = "#if os(macOS)\nfunc onMac(_ a: Int) -> Bool {\n    return a > 1\n}\n#endif\n"
+
+    /// What the run selects before its build, as it says on standard error: `<n> mutants in <m> files (<k> ignored)`,
+    /// and with --shard the share of the candidates. A fake `swift` stops it at the build, after the selection.
+    private func runSelection(_ arguments: [String], in directory: URL) throws -> (selected: Int, ignored: Int, shardLine: String?) {
+        let bin = directory.deletingLastPathComponent().appendingPathComponent("bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try writeExecutable("#!/bin/sh\nexit 1\n", to: bin.appendingPathComponent("swift"))
+        let work = directory.deletingLastPathComponent().appendingPathComponent("work-\(UUID().uuidString)").path
+        let result = try xcmutate(["run"] + arguments + ["--work-dir", work, "--no-caffeinate"], in: directory,
+                                  environment: ["PATH": bin.path + ":/usr/bin:/bin"])
+        let lines = result.stderr.split(separator: "\n").map(String.init)
+        let line = try #require(lines.first { $0.contains(" in ") && $0.contains(" ignored)") && $0.contains(" mutant") }, "\(result.stdout)\(result.stderr)")
+        let numbers = line.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        return (numbers.first ?? -1, numbers.last ?? -1, lines.first { $0.contains("--shard ") })
+    }
+
+    /// The plan evaluates `#if` for the destination as the run reads it: `macOS` (any case) is `platform=macOS`, and a
+    /// destination given in a profile counts as one given on the command line. A change only inside `#if os(iOS)` is
+    /// nothing to run for macOS with either spelling; with a branch for macOS as well, the same keys are selected, with
+    /// --max-mutants and --shard too, and the run counts what the plan counts. The command keeps the spelling typed.
+    @Test(.enabled(if: available)) func theDestinationIsReadAsTheRunReadsIt() throws {
+        let config = "run:\n  package: .\n  runner: swiftpm\nprofiles:\n  mac:\n    destination:\n      - macOS\n"
+        try withRepository(extra: ["Sources/Lib/P.swift": Self.iOSOnly, "xcmutate.yml": config]) { directory in
+            try write(Self.iOSOnly.replacingOccurrences(of: "a == 0", with: "a == 1"), "Sources/Lib/P.swift", in: directory)
+            let spellings: [[String]] = [["--destination", "macOS"], ["--destination", "MACOS"], ["--destination", "platform=macOS"], [], ["--profile", "mac"]]
+            for destination in spellings {
+                let typed = ["--since", "HEAD", "--package", ".", "--runner", "swiftpm"] + destination
+                let result = try xcmutate(["plan", "--json"] + typed, in: directory)
+                #expect(result.status == 4, "\(destination): \(result.stdout)\(result.stderr)")
+                let plan = try result.plan()
+                #expect(plan["status"] as? String == "noCandidates", "\(destination)")
+                let mutants = try #require(plan["mutants"] as? [String: Any])
+                #expect(mutants["candidates"] as? Int == 0 && mutants["ignored"] as? Int == 1, "\(destination): \(mutants)")
+                let deferred = plan["deferred"] as? [[String: String]] ?? []
+                #expect(!deferred.contains { $0["setting"] == "#if os(…) branches" }, "\(destination): \(deferred)")
+                let run = try runSelection(typed, in: directory)
+                #expect(run.selected == 0 && run.ignored == 1, "\(destination): \(run)")
+            }
+
+            // A branch for macOS as well
+            try append(Self.macOSOnly, to: "Sources/Lib/P.swift", in: directory)
+            // `list` counts every branch: the keys of the branch for macOS, in its order
+            let every = try listedKeys(["--since", "HEAD"], in: directory)
+            let listed = every.filter { $0.contains("::onMac(") }
+            #expect(!listed.isEmpty && every.count == listed.count + 1 && every.contains { $0.contains("::onIOS(") }, "\(every)")
+            for limits in [[], ["--max-mutants", "1"], ["--shard", "1/2"], ["--shard", "2/2"]] {
+                var selections: [[String]] = []
+                for destination in spellings {
+                    let typed = ["--since", "HEAD", "--package", ".", "--runner", "swiftpm"] + destination + limits
+                    let result = try xcmutate(["plan", "--json"] + typed, in: directory)
+                    let plan = try result.plan()
+                    #expect(plan["planVersion"] as? Int == 1)
+                    let mutants = try #require(plan["mutants"] as? [String: Any], "\(destination) \(limits): \(result.stdout)")
+                    let keys = try #require(mutants["selectedKeys"] as? [String])
+                    #expect(mutants["candidates"] as? Int == listed.count && mutants["ignored"] as? Int == 1, "\(destination) \(limits): \(mutants)")
+                    #expect(keys.allSatisfy { $0.contains("onMac") }, "\(destination) \(limits): \(keys)")
+                    selections.append(keys)
+                    if destination == spellings[0] {
+                        let run = try runSelection(typed, in: directory)
+                        #expect(run.selected == keys.count && run.ignored == 1, "\(destination) \(limits): \(run) \(keys)")
+                        if limits.first == "--shard" {
+                            #expect(run.shardLine?.contains("of \(listed.count) mutants") == true, "\(run)")
+                        }
+                    }
+                    if !keys.isEmpty {
+                        #expect((plan["run"] as? [String: Any])?["arguments"] as? [String] == ["xcmutate", "run"] + typed)
+                    }
+                }
+                #expect(Set(selections.map { $0 }).count == 1, "\(limits): \(selections)")
+                if limits.isEmpty { #expect(selections[0] == listed) }
+            }
+            // The setting keeps its spelling and its source
+            let settings = try #require(try xcmutate(["plan", "--json", "--since", "HEAD", "--profile", "mac"], in: directory).plan()["settings"] as? [[String: String]])
+            #expect(settings.contains { $0["option"] == "--destination" && $0["value"] == "macOS" && $0["source"] == "profile mac" }, "\(settings)")
+
+            // A shorthand that is not one is a question about the options, and a simulator's UDID that this Mac does
+            // not have is a platform that is not known: every branch is counted, and the plan says so
+            let wrong = try xcmutate(["plan", "--json", "--since", "HEAD", "--package", ".", "--destination", "iPhone"], in: directory)
+            let questions = try #require(try wrong.plan()["questions"] as? [[String: Any]])
+            #expect(questions.contains { $0["kind"] as? String == "options" && ($0["question"] as? String)?.contains("--destination iPhone") == true }, "\(questions)")
+            let udid = "AAAAAAAA-0000-0000-0000-000000000003"
+            for destination in [udid, "id=\(udid)"] {
+                let unknown = try xcmutate(["plan", "--json", "--since", "HEAD", "--package", ".", "--scheme", "Lib", "--destination", destination], in: directory).plan()
+                let deferred = try #require(unknown["deferred"] as? [[String: String]], "\(unknown)")
+                #expect(deferred.contains { $0["setting"] == "#if os(…) branches" && $0["reason"]?.contains("--destination id=\(udid)") == true && $0["reason"]?.contains("not known") == true }, "\(deferred)")
+                let mutants = try #require(unknown["mutants"] as? [String: Any])
+                #expect(mutants["ignored"] as? Int == 0 && mutants["selectedKeys"] as? [String] == every, "\(mutants)")
+            }
+        }
+    }
+
     /// Nothing is built, tested, prepared or written: fake `swift`, `xcodebuild` and `xcrun` on the path record any
     /// call, `--prepare` would create a file, and the checkout, the home directory and the temporary directory are
     /// compared before and after.

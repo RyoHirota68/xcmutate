@@ -997,11 +997,8 @@ struct Run: ParsableCommand {
     var project: String? { projectOptions.project }
     var workspace: String? { projectOptions.workspace }
     var scheme: String? { projectOptions.scheme }
-    /// With `--runner swiftpm` the tests run on this Mac: platform=macOS when no destination is given.
-    var destination: [String] {
-        projectOptions.destination.isEmpty && projectOptions.runner == .swiftpm
-            ? ["platform=macOS"] : projectOptions.destination.map { SimulatorCheck.expandingShorthand($0) ?? $0 }
-    }
+    /// The destinations as the run uses them (`ProjectOptions.effectiveDestinations`).
+    var destination: [String] { projectOptions.effectiveDestinations }
     var runner: TestRunner { projectOptions.runner }
     var onlyTesting: [String] { projectOptions.onlyTesting }
     var skipTesting: [String] { projectOptions.skipTesting }
@@ -1486,7 +1483,7 @@ struct Run: ParsableCommand {
             generatorOptions: try Self.usage { try mutatorConfig.generatorOptions(extraArid: arid, extraDisabled: disableOperator, maxSwitches: maxSwitchesPerExpression, extraEnabled: enableOperator) })
 
         // Branches of `#if os(…)` that are not compiled for the destination hold no code that a test of this run can reach
-        config.generatorOptions.targetPlatform = SimulatorCheck.platform(forDestination: destination[0], interruptedBy: nil)
+        config.generatorOptions.targetPlatform = projectOptions.conditionalCompilationPlatform().platform
         OperatorDeclarationSources.apply(to: &config.generatorOptions, root: rootURL,
                                          extraFiles: targetFiles.map { rootURL.appendingPathComponent($0).path })
         config.apply(executionPolicy(cwd: cwd))
@@ -2262,5 +2259,47 @@ enum OperatorDeclarationSources {
         return Set(files.indices.filter { index in
             importing.contains(index) || FileSelector.conventionalTestDirectory(of: relative[index]).map(directories.contains) == true
         })
+    }
+}
+
+extension ProjectOptions {
+    /// The destinations as the run uses them, for `plan` and `run` alike: a shorthand (`macOS`, a simulator's UDID)
+    /// expanded, and `platform=macOS` for `--runner swiftpm` without a destination. A value without `=` that is not a
+    /// shorthand stays as it is; the run refuses it.
+    var effectiveDestinations: [String] { effectiveDestinations(runner: runner) }
+
+    /// The same with `runner` in place of `--runner`: the one that `plan` chose and adds to the command it offers.
+    func effectiveDestinations(runner: TestRunner) -> [String] {
+        destination.isEmpty && runner == .swiftpm
+            ? ["platform=macOS"] : destination.map { SimulatorCheck.expandingShorthand($0) ?? $0 }
+    }
+
+    /// The platform that `#if` is evaluated for: the one of the first effective destination (the build's).
+    enum ConditionalPlatform: Equatable {
+        case known(TargetPlatform)
+        /// No destination yet: every branch is counted.
+        case noDestination
+        /// The destination's platform cannot be told without more than a read of the simulator list (an id that is
+        /// not a simulator here, a value that names no platform): every branch is counted, by the run too.
+        /// `simulatorsRead` is false when the list of simulators was needed for an id and could not be read.
+        case unknown(destination: String, simulatorsRead: Bool)
+
+        var platform: TargetPlatform? {
+            if case .known(let platform) = self { return platform }
+            return nil
+        }
+    }
+
+    /// `simctlJSON` is the output of `xcrun simctl list devices -j`, read only for a destination by id: nothing is
+    /// booted, built or prepared to decide this.
+    func conditionalCompilationPlatform(runner: TestRunner? = nil, simctlJSON: () -> Data? = SimulatorCheck.deviceListJSON) -> ConditionalPlatform {
+        guard let destination = effectiveDestinations(runner: runner ?? self.runner).first else { return .noDestination }
+        var simulatorsRead = true
+        let platform = SimulatorCheck.platform(forDestination: destination) {
+            let data = simctlJSON()
+            simulatorsRead = data != nil
+            return data
+        }
+        return platform.map { .known($0) } ?? .unknown(destination: destination, simulatorsRead: simulatorsRead)
     }
 }
