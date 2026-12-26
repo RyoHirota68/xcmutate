@@ -213,6 +213,22 @@ struct InitAndTimingTests {
             let outside = try ProjectSetup.sampleFiles(options(cwd: fm.temporaryDirectory), exclude: [], package: "App/Cart")
             #expect(!outside.narrowedToPackage && outside.files.isEmpty && outside.scope.hasPrefix("the whole repository"))
 
+            // A test file outside the package makes the directories above it test directories, for the run and for
+            // the sample alike: a package below such a directory has nothing to mutate
+            for (path, text) in [("Integration/Mock/Sources/Mock/Server.swift", "func serve() -> Int { 1 }"), ("Integration/Flows/LoginTests.swift", "import XCTest")] {
+                let url = root.appendingPathComponent(path)
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try text.write(to: url, atomically: true, encoding: .utf8)
+            }
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+            let listing = (runProcess("/usr/bin/git", ["-C", root.path, "ls-files", "-z", "*.swift"])?.output ?? "").split(separator: "\0").map(String.init)
+            let runTakes = FileSelector.select(paths: listing) { try? String(contentsOf: root.appendingPathComponent($0), encoding: .utf8) }.narrowed(to: "Integration/Mock").included
+            if runTakes.isEmpty {
+                #expect(throws: ProjectSetup.Failure.self) { try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "Integration/Mock") }
+            } else {
+                #expect(try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "Integration/Mock").scope.hasPrefix("the \(runTakes.count) Swift files"))
+            }
+
             // A directory whose name holds a pattern character is a literal path for git
             for (path, text) in [("Kits/Kit[v2]/Sources/Kit/Kit.swift", "func kit() -> Int { 1 }")] {
                 let url = root.appendingPathComponent(path)

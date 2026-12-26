@@ -1121,17 +1121,25 @@ public enum ProjectSetup {
             if path == root { return "" }
             return path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : nil
         }
-        // The files below `directory` that a run would mutate. The directory is a literal path for git (a name with
-        // `[` or `*` is not a pattern); a listing that git did not give stops init instead of reading as no file
+        // The files below `directory` that a run would mutate: the Swift files that git knows, selected over the whole
+        // repository as a run selects them (a test file outside the directory can make it a test directory), then
+        // narrowed to the directory as `run --package` narrows them. Standard error goes to a file of its own, so
+        // that a warning of git is not read as a path; a listing that git did not give stops init instead of reading
+        // as no file
         func eligible(below directory: String) throws -> [String] {
-            let listed = capture(["git", "-C", root, "ls-files", "-z", "-co", "--exclude-standard", "--", ":(literal)\(directory)"], timeout: 120, interruptedBy: options.stop)
+            let errors = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-init-ls-\(UUID().uuidString).log")
+            defer { try? FileManager.default.removeItem(at: errors) }
+            let listed = capture(["/bin/sh", "-c", "exec git \"$@\" 2>\"$0\"", errors.path, "-C", root, "ls-files", "-z", "-co", "--exclude-standard", "--", "*.swift"],
+                                 timeout: 120, interruptedBy: options.stop)
             if options.stop?.isStopped == true { throw Failure(phase: "discovery", "interrupted while listing the files below \(directory)") }
             guard listed.status == 0, !listed.timedOut, listed.launchError == nil else {
                 let why = listed.launchError ?? (listed.timedOut ? "it did not answer within 120 s" : "it ended with status \(listed.status)")
-                throw Failure(phase: "discovery", "git ls-files could not list the files below \(directory) (\(why)), so the sample of the trials is unknown. \(listed.output.trimmingCharacters(in: .whitespacesAndNewlines))")
+                let said = ((try? String(contentsOf: errors, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                throw Failure(phase: "discovery", "git ls-files could not list the files below \(directory) (\(why)), so the sample of the trials is unknown." + (said.isEmpty ? "" : " git said: \(said)"))
             }
-            let paths = listed.output.split(separator: "\0").map(String.init).filter { $0.hasSuffix(".swift") && $0.hasPrefix(directory + "/") }
-            return FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }.included
+            let paths = listed.output.split(separator: "\0").map(String.init)
+            return FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }
+                .narrowed(to: directory).included
         }
         func outsideNote(_ package: String) -> String {
             "outside the package \(package), which the trials build and test: they are mutated only if they are built with it, and reached only if its tests use them"
