@@ -28,7 +28,7 @@ when a run lacks it, was resumed or reused verdicts, and summed over shards for 
 `--only` or `--retry-unresolved` is refused. A journal whose header names another tool version, or a start after the
 report's end, belongs to another run and gives no order. Each diff of a project has one run: a diff listed twice is refused. The review of the survivors of
 the selection runs is counted per operator, with the distinct actionable gaps and the own time of the operator's
-mutants per gap (a lower bound when some that ran have no time), and compared, over all projects and per project,
+mutants per gap (a lower bound when some that ran have no time or verdicts were reused), and compared, over all projects and per project,
 with the rule of docs/operators.md: at most 5% of the mutants fail to compile (a mutant removed with another one was
 not built alone, so it may not compile either), at most 10% of the reached ones are equivalent (unreviewed survivors
 may be), and a default changes only on at least 20 reached mutants. Validation runs are counted, but their review
@@ -360,10 +360,11 @@ def summarize(campaign):
     for group, counts in sorted(by_operator.items(), key=lambda item: (isinstance(item[0], tuple), item[0])):
         review = review_counts[group]
         gaps = len(gaps_by_operator[group])
-        # From the mutants' own times: a lower bound when some that ran have none
+        # From the mutants' own times: a lower bound when some that ran have none, or verdicts were taken over from an
+        # earlier run instead of running
         data = counts | {"review": dict(review), "distinct_gaps": gaps,
                          "seconds_per_gap": counts["seconds"] / gaps if gaps else None,
-                         "seconds_per_gap_is_lower_bound": counts["untimed"] > 0}
+                         "seconds_per_gap_is_lower_bound": counts["untimed"] > 0 or counts["reused"] > 0}
         if isinstance(group, tuple):
             by_project.append({"project": group[0], "operator": group[1]} | data | judge(counts, review, incomplete_runs(group[0])))
         else:
