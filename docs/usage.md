@@ -67,7 +67,7 @@ Before a run on a simulator:
 
 ### Run options in the config file: `run` and `profiles`
 
-The config file `xcmutate.yml` (YAML, at the root; [configuration.md](configuration.md) has its other keys) can hold the options of `run`: those under `run` apply to every run, those under `profiles.<name>` with `run --profile <name>`. The command line wins over the profile, the profile over `run`, `run` over the defaults; an option given on the command line replaces the file's value of that key (all values of a repeatable one). `xcmutate init` writes such a file, with the reason for each choice as a comment.
+The config file `xcmutate.yml` (YAML, at the root; [configuration.md](configuration.md) has its other keys) can hold the options of `run`: those under `run` apply to every run, those under `profiles.<name>` with `run --profile <name>`. The command line wins over the profile, the profile over `run`, `run` over the defaults; an option given on the command line replaces the file's value of that key (all values of a repeatable one). Only the options before a standalone `--` count: what follows it are files, so a file named `--since=Example.swift` replaces nothing. `xcmutate init` writes such a file, with the reason for each choice as a comment.
 
 ```yaml
 run:

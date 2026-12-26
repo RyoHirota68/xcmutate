@@ -1,5 +1,7 @@
 import ArgumentParser
+import Foundation
 import MutatorCore
+import MutatorRunner
 @testable import xcmutate
 import Testing
 
@@ -212,5 +214,64 @@ import Testing
     func runAccepts(_ options: [String]) {
         let package = ["run", "--package", ".", "--scheme", "S", "--destination", "platform=macOS"]
         #expect(refusal(package + options) == nil, "\(options): \(refusal(package + options) ?? "")")
+    }
+    /// Each parse has its own invocation: two profiles, a run without one, a plan, a parse that fails and the run
+    /// that a plan checks share no option, warning, default or argument, in one process (#478). Each root has its own
+    /// config file, given with --root, so that nothing depends on the current directory.
+    @Test func everyParseKeepsItsOwnInvocation() throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-invocation-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: parent) }
+        do {
+            let first = parent.appendingPathComponent("first"), second = parent.appendingPathComponent("second")
+            for directory in [first, second] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+            try "run:\n  package: .\n  runner: swiftpm\n  scheme: Lib\n  since: HEAD\n  schema: typo\nprofiles:\n  pr: {maxMutants: 5}\n"
+                .write(to: first.appendingPathComponent("xcmutate.yml"), atomically: true, encoding: .utf8)
+            try "profiles:\n  nightly: {package: ., runner: swiftpm, scheme: Lib, timeLimit: 3h}\n"
+                .write(to: second.appendingPathComponent("xcmutate.yml"), atomically: true, encoding: .utf8)
+
+            let pr = try #require(try XCMutate.parse(["run", "--root", first.path, "--profile", "pr", "--", "--since=Example.swift", "with space.swift"]) as? Run)
+            let nightly = try #require(try XCMutate.parse(["run", "--root", second.path, "--profile", "nightly", "--since", "main"]) as? Run)
+            let plain = try #require(try XCMutate.parse(["run", "--root", second.path, "--package", ".", "--runner", "swiftpm"]) as? Run)
+            #expect(throws: (any Error).self) { try XCMutate.parse(["run", "--root", first.path, "--profile", "missing"]) }
+            let plan = try #require(try XCMutate.parse(["plan", "--root", first.path, "--json", "--", "--since=Example.swift"]) as? Plan)
+
+            // The profile's values, the files after `--` byte for byte, and the file's base
+            #expect(pr.target.since == "HEAD" && pr.limits.maxMutants == 5 && pr.target.files == ["--since=Example.swift", "with space.swift"])
+            #expect(pr.invocation.expansion.profile == "pr" && pr.invocation.expansion.overridden.isEmpty)
+            #expect(pr.invocation.expansion.warnings.count == 1 && pr.invocation.expansion.warnings[0].contains("`schema`"))
+            #expect(pr.invocation.typed == ["--root", first.path, "--profile", "pr", "--", "--since=Example.swift", "with space.swift"])
+            #expect(nightly.target.since == "main" && nightly.limits.maxMutants == nil && nightly.limits.timeLimit == "3h")
+            #expect(nightly.invocation.expansion.profile == "nightly" && nightly.invocation.expansion.warnings.isEmpty)
+            #expect(nightly.invocation.expansion.sources == ["package": "profile nightly", "runner": "profile nightly", "scheme": "profile nightly", "timeLimit": "profile nightly"])
+            // The second file has no `run` object: nothing of it is used without its profile
+            #expect(plain.invocation.expansion.arguments.isEmpty && plain.invocation.expansion.sources.isEmpty && plain.invocation.expansion.profile == nil)
+            #expect(plan.invocation.typed == ["--root", first.path, "--json", "--", "--since=Example.swift"] && plan.invocation.expansion.values["since"] == "HEAD")
+
+            // The record of each run is made from its own invocation, after the others were parsed: a value of the
+            // file's `run` object is left out of the command that reproduces the run, one of a profile is written out
+            let reproduction = { (run: Run, root: URL) in run.reproduction(cwd: root, rootURL: root).projectArguments }
+            #expect(!reproduction(pr, first).contains("--scheme"))
+            #expect(reproduction(nightly, second).contains("--scheme"))
+            #expect(reproduction(plain, second) == ["--package", ".", "--runner", "swiftpm"])
+        }
+    }
+
+    /// The options that find the config file are read in both spellings (`--root dir` and `--root=dir`), and an
+    /// option left without its value at the end of the options is no value at all (the parser then reports it).
+    @Test func theConfigOptionsAreReadInBothSpellingsAndWithoutAValue() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-prepare-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "profiles:\n  pr: {package: ., runner: swiftpm, scheme: Lib, maxMutants: 5}\n"
+            .write(to: root.appendingPathComponent("xcmutate.yml"), atomically: true, encoding: .utf8)
+
+        let joined = try XCMutate.prepare(["run", "--root=\(root.path)", "--profile=pr"])
+        #expect(joined.expansion.profile == "pr" && joined.expansion.values["maxMutants"] == "5")
+        // `--profile` last: no profile is chosen, and nothing is read past the options
+        let bare = try XCMutate.prepare(["plan", "--root", root.path, "--profile"])
+        #expect(bare.expansion.profile == nil && bare.expansion.arguments.isEmpty)
+        let beforeFiles = try XCMutate.prepare(["plan", "--root", root.path, "--profile", "--", "pr"])
+        #expect(beforeFiles.expansion.profile == nil)
+        #expect(throws: (any Error).self) { try XCMutate.parse(["plan", "--root", root.path, "--profile"]) }
     }
 }

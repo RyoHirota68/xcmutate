@@ -48,6 +48,31 @@ struct ConfigFileTests {
         #expect(throws: ConfigFile.Failure.self) { try ConfigFile.yamlValue("a: !!binary aGVsbG8=\n") }
     }
 
+    /// What follows a standalone `--` are files, whatever they are named: a file `--since=Example.swift` (or one that
+    /// looks like `--fail-under=…`, `--retry-unresolved=…`, `--destination=…`) replaces no value of the file, and
+    /// keeps `--retry-unresolved`'s exceptions and the Action's default out. The same option before the separator
+    /// still replaces the file's value.
+    @Test func filesAfterTheEndOfOptionsReplaceNoValueOfTheFile() throws {
+        try withTemporaryDirectory { directory in
+            let file = directory.appendingPathComponent("xcmutate.yml")
+            try "run:\n  since: HEAD\n  failUnder: 80\n  stopWhenGateDecided: true\n".write(to: file, atomically: true, encoding: .utf8)
+            let files = ["--since=Example.swift", "--fail-under=Example.swift", "--retry-unresolved=Example.swift", "--stop-when-gate-decided", "--"]
+            let after = try RunProfile.expand(configAt: file, profile: nil, given: ["run", "--"] + files)
+            #expect(after.values == ["since": "HEAD", "failUnder": "80", "stopWhenGateDecided": "true"] && after.overridden.isEmpty && after.warnings.isEmpty)
+            #expect(after.arguments == ["--fail-under", "80", "--since", "HEAD", "--stop-when-gate-decided"])
+            let before = try RunProfile.expand(configAt: file, profile: nil, given: ["run", "--since=main", "--fail-under", "90", "--", "--stop-when-gate-decided"])
+            #expect(before.overridden == ["failUnder", "since"] && before.arguments == ["--stop-when-gate-decided"])
+            let retry = try RunProfile.expand(configAt: file, profile: nil, given: ["run", "--retry-unresolved=r.json", "--", "--since=Example.swift"])
+            #expect(retry.overridden == ["failUnder", "since", "stopWhenGateDecided"] && retry.arguments.isEmpty)
+            let variable = RunProfile.actionDefaultDestinationVariable
+            #expect(RunProfile.withActionDefaultDestination(after, given: ["run", "--", "--destination=Example.swift"], environment: [variable: "platform=macOS"])
+                .values["destination"] == "platform=macOS")
+            #expect(RunProfile.withActionDefaultDestination(after, given: ["run", "--destination=id=A", "--"], environment: [variable: "platform=macOS"])
+                .values["destination"] == nil)
+            #expect(Array(RunProfile.optionTokens(["run", "-a", "--", "b", "--"])) == ["run", "-a"])
+        }
+    }
+
     /// The run options in YAML go through the same checks as the command line: a value of YAML 1.1 that looks like a
     /// boolean is not one, `none` for confirmKills is refused, and errors and warnings say where the keys are documented.
     @Test func runOptionsInYAMLAreCheckedLikeTheCommandLine() throws {
@@ -321,6 +346,9 @@ struct ConfigFileTests {
         fromFile.sources["destination"] = "profile pr"
         #expect(RunProfile.withActionDefaultDestination(fromFile, given: ["run"], environment: environment) == fromFile)
         #expect(RunProfile.withActionDefaultDestination(bare, given: ["run", "--destination=id=B"], environment: environment) == bare)
+        #expect(RunProfile.withActionDefaultDestination(bare, given: ["run", "--destination", "id=B"], environment: environment) == bare)
+        // A file named like the option after `--` is no destination
+        #expect(RunProfile.withActionDefaultDestination(bare, given: ["run", "--", "--destination=id=B"], environment: environment) == added)
         #expect(RunProfile.withActionDefaultDestination(bare, given: ["run"], environment: [:]) == bare)
         let settings = RunReport.Settings(file: "/r/xcmutate.yml", profile: "bare", fromFile: [:], overriddenByCommandLine: [],
                                           defaults: ["destination": .init(value: "platform=macOS", source: RunProfile.actionDefaultSource)])

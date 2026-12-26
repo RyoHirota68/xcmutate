@@ -3,10 +3,6 @@ import Foundation
 import MutatorCore
 import MutatorRunner
 
-/// The arguments of `plan` as they were typed, before the config file's options were put in front of them: the
-/// command that a ready plan offers is made of these, so that `run` reads the config file again as `plan` did.
-nonisolated(unsafe) var planCommandLine: [String] = []
-
 /// `plan`: what `run` would do with the same options, found without building, testing or changing anything.
 struct Plan: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -43,6 +39,10 @@ struct Plan: ParsableCommand {
     @Flag(help: "Same as --format json.")
     var json = false
 
+    /// What this invocation was given (`XCMutate.parse`): the command that a ready plan offers is made of the typed
+    /// arguments, so that `run` reads the config file again as `plan` did.
+    @InvocationContext var invocation: Invocation
+
     /// Exit statuses of `plan`.
     enum Exit {
         static let needsInput: Int32 = 3
@@ -75,7 +75,7 @@ struct Plan: ParsableCommand {
 
     func run() throws {
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        let document = try Planner(plan: self, typed: Self.withoutPlanOptions(planCommandLine), cwd: cwd).make()
+        let document = try Planner(plan: self, typed: Self.withoutPlanOptions(invocation.typed), cwd: cwd).make()
         if json || format == .json {
             try printJSON(document)
         } else {
@@ -295,7 +295,7 @@ struct Planner {
         let target = plan.target
         let projectOptions = plan.projectOptions
         var questions: [PlanDocument.Question] = []
-        var warnings: [String] = profileExpansion.warnings
+        var warnings: [String] = plan.invocation.expansion.warnings
         var settings: [PlanDocument.Setting] = []
         var recommendations: [PlanDocument.Recommendation] = []
         var deferred: [PlanDocument.Deferred] = []
@@ -322,8 +322,8 @@ struct Planner {
                     values = ["true"]
                 }
                 settings.append(.init(option: key.option, value: values.joined(separator: ", "), source: "command line"))
-            } else if let source = profileExpansion.sources[key.name] ?? profileExpansion.defaults[key.name] {
-                settings.append(.init(option: key.option, value: profileExpansion.values[key.name] ?? "", source: source))
+            } else if let source = plan.invocation.expansion.sources[key.name] ?? plan.invocation.expansion.defaults[key.name] {
+                settings.append(.init(option: key.option, value: plan.invocation.expansion.values[key.name] ?? "", source: source))
             }
         }
         let given = Set(settings.map(\.option))
@@ -570,7 +570,7 @@ struct Planner {
         if runner == .xcodebuild, open.contains("container") || open.contains("scheme") { standIns += ["--scheme", "Scheme"] }
         if runner == .xcodebuild, open.contains("destination") || open.contains("container") && projectOptions.destination.isEmpty { standIns += ["--destination", "platform=macOS"] }
         do {
-            let parsed = try XCMutate.parseAsRoot(try XCMutate.withProfile(XCMutate.rewrittenArguments(["run"] + standIns + Array(arguments.dropFirst(2)))))
+            let parsed = try XCMutate.parse(["run"] + standIns + Array(arguments.dropFirst(2)))
             if !(parsed is Run) { questions.append(.init(kind: "options", question: "the command is not a run", choices: nil)) }
         } catch {
             questions.append(.init(kind: "options", question: XCMutate.message(for: error).trimmingCharacters(in: .whitespacesAndNewlines), choices: nil))
