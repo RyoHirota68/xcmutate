@@ -1126,6 +1126,8 @@ public enum ProjectSetup {
         // narrowed to the directory as `run --package` narrows them. Standard error goes to a file of its own, so
         // that a warning of git is not read as a path; a listing that git did not give stops init instead of reading
         // as no file
+        // As long as a run waits for its own listing, within reason: a large checkout with many untracked files
+        let listingSeconds: TimeInterval = 1800
         func eligible(below directory: String) throws -> [String] {
             let errors = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-init-ls-\(UUID().uuidString).log")
             let output = errors.deletingPathExtension().appendingPathExtension("out")
@@ -1134,21 +1136,31 @@ public enum ProjectSetup {
             // turn the whole listing into nothing
             let listed = capture(["/bin/sh", "-c", "out=$1; shift; exec git \"$@\" >\"$out\" 2>\"$0\"", errors.path, output.path,
                                   "-C", root, "ls-files", "-z", "-co", "--exclude-standard", "--", "*.swift"],
-                                 timeout: 120, interruptedBy: options.stop)
+                                 timeout: listingSeconds, interruptedBy: options.stop)
             if options.stop?.isStopped == true { throw Failure(phase: "discovery", "interrupted while listing the files below \(directory)") }
             guard listed.status == 0, !listed.timedOut, listed.launchError == nil else {
-                let why = listed.launchError ?? (listed.timedOut ? "it did not answer within 120 s" : "it ended with status \(listed.status)")
+                let why = listed.launchError ?? (listed.timedOut ? "it did not answer within \(Int(listingSeconds)) s" : "it ended with status \(listed.status)")
                 let said = ((try? String(contentsOf: errors, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 throw Failure(phase: "discovery", "git ls-files could not list the files below \(directory) (\(why)), so the sample of the trials is unknown." + (said.isEmpty ? "" : " git said: \(said)"))
             }
-            let paths = String(decoding: (try? Data(contentsOf: output)) ?? Data(), as: UTF8.self).split(separator: "\0").map(String.init)
+            // Each name is checked as bytes: one that is not UTF-8 is kept, decoded leniently, to be counted (a valid
+            // name may hold U+FFFD itself); the same path listed once per stage of a merge conflict is taken once
+            var paths: [String] = []
+            var seen = Set<String>()
+            var notUTF8Names = Set<String>()
+            for chunk in ((try? Data(contentsOf: output)) ?? Data()).split(separator: 0) {
+                let strict = String(data: Data(chunk), encoding: .utf8)
+                let path = strict ?? String(decoding: chunk, as: UTF8.self)
+                if strict == nil { notUTF8Names.insert(path) }
+                if seen.insert(path).inserted { paths.append(path) }
+            }
             let included = FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }
                 .narrowed(to: directory).included
             // A name that is not UTF-8 decodes to a path that is not on disk, and a file that git knows may be gone
             // from the disk (deleted without git rm, a broken link): such files are left out and counted, never given
             // to a trial or counted as files to mutate
-            notUTF8 = included.filter { $0.contains("\u{FFFD}") }
-            missing = included.filter { !$0.contains("\u{FFFD}") && !FileManager.default.fileExists(atPath: options.root.appendingPathComponent($0).path) }
+            notUTF8 = included.filter { notUTF8Names.contains($0) }
+            missing = included.filter { !notUTF8Names.contains($0) && !FileManager.default.fileExists(atPath: options.root.appendingPathComponent($0).path) }
             return included.filter { !notUTF8.contains($0) && !missing.contains($0) }
         }
         var notUTF8: [String] = []
@@ -1180,9 +1192,6 @@ public enum ProjectSetup {
             // Only when a run started where init was started takes this root by itself: the commands that init
             // suggests then have no --root and take the package's files, as the trials do
             let files = try eligible(below: packageDirectory)
-            guard !files.isEmpty else {
-                throw Failure(phase: "discovery", "the package \(packageDirectory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out), so there is nothing to sample; the trials do not take the other packages of the repository instead. Give files or --path <directory>")
-            }
             // The trials take the package's files themselves, so init cannot leave such a file out of them: a run
             // with --package would stop on it as well
             guard notUTF8.isEmpty else {
@@ -1191,7 +1200,10 @@ public enum ProjectSetup {
             guard missing.isEmpty else {
                 throw Failure(phase: "discovery", "the package \(packageDirectory) has \(plural(missing.count)) that git lists but that \(missing.count == 1 ? "is" : "are") not on disk (\(missing.prefix(3).joined(separator: ", "))\(missing.count > 3 ? ", ..." : "")), which a run with --package takes and cannot read. Restore them, or remove them with git rm, or give files or --path <directory>")
             }
-            return Sample(files: [], scope: "the \(files.count) Swift files of the package \(packageDirectory), as a run with --package from the root takes them", narrowedToPackage: true)
+            guard !files.isEmpty else {
+                throw Failure(phase: "discovery", "the package \(packageDirectory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out), so there is nothing to sample; the trials do not take the other packages of the repository instead. Give files or --path <directory>")
+            }
+            return Sample(files: [], scope: "the \(plural(files.count)) of the package \(packageDirectory), as a run with --package from the root takes them", narrowedToPackage: true)
         } else {
             return Sample(files: [], scope: "the whole repository (give Swift files or --path <directory> to take it from the code you work on)")
         }
@@ -1201,7 +1213,7 @@ public enum ProjectSetup {
             throw Failure(phase: "discovery", "\(directory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out); give files or another --path")
         }
         let outside = packageDirectory.map { package in directory == package || directory.hasPrefix(package + "/") ? 0 : files.filter { !$0.hasPrefix(package + "/") }.count } ?? 0
-        return Sample(files: files, scope: "the \(files.count) Swift files below \(directory)" + (outside == 0 ? "" : "; \(outside) of them " + outsideNote(packageDirectory!)) + leftOutNote())
+        return Sample(files: files, scope: "the \(plural(files.count)) below \(directory)" + (outside == 0 ? "" : "; \(outside) of them " + outsideNote(packageDirectory!)) + leftOutNote())
     }
 
     /// The arguments of a trial that choose what it mutates: the root, unless the sample is narrowed to the package
