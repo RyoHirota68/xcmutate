@@ -75,7 +75,9 @@ inputs:
   since:
     description: >-
       Only mutants on lines changed since this git ref. Empty: the base branch of the pull request (origin/<base>)
-      in a pull_request event, nothing (every mutant of the files) otherwise. "none": never restrict.
+      in a pull_request event, nothing (every mutant of the files) otherwise. "none": never restrict. A profile
+      with since: null (what init writes when it finds no default branch) asks for a base: without one (another
+      event, or "none") the run stops with exit code 64 instead of taking every mutant.
     default: ""
   files:
     description: >-
