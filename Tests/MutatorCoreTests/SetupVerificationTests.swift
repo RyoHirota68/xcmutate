@@ -98,7 +98,7 @@ import Testing
         #if os(Linux)
         facts.onLinux = true
         #endif
-        facts.defaultBranch = ProjectSetup.defaultBranch(root: directory)
+        facts.defaultBranch = ProjectSetup.defaultBranch(root: directory, interruptedBy: nil)
         facts.impactMap = (".build/xcmutate/impact.json", "in .build, which git ignores")
         let trial = InitAndTimingTests.trial(seconds: 20)
         let recommendation = ProjectSetup.recommend(facts: facts, plain: trial, fast: facts.onLinux ? nil : InitAndTimingTests.trial(seconds: 10),
