@@ -199,6 +199,26 @@ time of the mutant phase and the final baseline 3h32m: mutants run alone against
 
 What helps depends on the largest part. Mutants run alone against all tests are code that runs at launch or once per process; each costs a run of the whole selection when it survives, and until its first failing test when it is detected (with `--shared-process`, unless the tests run in random order; the line says how many were stopped there). A smaller selection (`--only-testing`, one test-plan configuration) shortens both. The runs at the start of shared processes are a run of the whole selection and one of the mutants' suites. Runs of mutants against their own tests after a crash or a hang are as long as those tests.
 
+### The next step at the end of a run
+
+The text report and the job summary (`--report markdown:…`) add at most one line, `next step:`, that reads these parts for you. It says where most of the run's time went, measured, and one thing to try on the same command or why no option makes that part shorter. It is also `nextStep` in the JSON report. The pull-request comment does not show it.
+
+The times are wall-clock times: the whole run from its start (the build and both baselines included) and the parts of the line above, which with several workers are already shares of the elapsed time. A part counts only when it took at least half of a run of at least two minutes; shorter runs get no line. The first rule that applies decides:
+
+| What the run shows | The line says |
+|---|---|
+| It was cut short by `--time-limit` or an interrupt | Its times are of part of the run; `--resume` continues it. Nothing when `--stop-when-gate-decided` ended it |
+| Mutants without a verdict (RunnerError, NotActivated) | Settle those first: a faster mode is kept only when it gives the same verdicts |
+| The copy and the builds | How many builds were rebuilds after mutants that did not compile, and that the work directory keeps the build ([below](#7-reuse-the-work-directory)) |
+| Mutants run alone against all selected tests, without narrowing | Try `--select-tests reach` on the same command (with one process per mutant, it says that the run may not be shorter), unless `--select-tests` was given, the config file sets `selectTests`, or the run used a profile (a profile that `init` wrote without `selectTests` left it out on purpose). On Linux, and after the warning `reachSelectionUnavailable`, it says that reach is not available |
+| The same, for mutants that every suite reaches, code that runs before the tests, code evaluated unequally often, or tests not known for certain | Why those mutants run all selected tests; no option is proposed |
+| Rechecks of survivors against all selected tests | That the recheck is what makes Survived hold for the whole selection, and that a test that detects a survivor removes its recheck |
+| One process per mutant | The warning `sharedProcessUnavailable` when shared processes could not start, or the reason of `--shared-process auto` when it chose one process per mutant |
+
+Nothing else gives a line: no more workers, no `--no-recheck-survivors`, no weaker `--confirm-kills`, no smaller selection of tests or mutants, and no saving in seconds, which the counts do not tell. Reports of `merge`, of a shard and of a run continued with `--resume` get no line, since their times are not those of one whole run. The line starts no build and no test.
+
+A proposed option is a trial. Run it once on the same change and keep it only when the two reports list the same mutant keys with the same verdicts and the second run took less time ([getting-started.md](getting-started.md#when-the-first-run-is-slow) shows how).
+
 ### When every run of all tests is long
 
 With tests that take many minutes, a run is the sum of its runs of all tests more than of anything per mutant: the baseline, the first run at the start of a shared process, the mutants run alone against all tests, the rechecks of survivors and the final baseline. Three options attack those steps; none is on by default.

@@ -10,7 +10,7 @@ public struct JSONReport: Encodable {
     enum CodingKeys: String, CodingKey {
         case version, keyVersion, inlinableBodies, tool, startedAt, finishedAt, commit, scope, score, reachedScore, scoreInterval, scoreChange, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
              excluded, macroTargetFiles, baseline, durations, testSelection, acceptance, generator, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, stoppedCheck, checksNotRepeated, settings, reproduction, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
-             filesGiven, retry, results, ignored, ignoredByReason, warnings
+             filesGiven, retry, nextStep, results, ignored, ignoredByReason, warnings
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -62,6 +62,7 @@ public struct JSONReport: Encodable {
         try c.encodeIfPresent(report.filesGiven, forKey: .filesGiven)
         try c.encodeIfPresent(report.retry, forKey: .retry)
         try c.encodeIfPresent(report.generator, forKey: .generator)
+        try c.encodeIfPresent(report.nextStep, forKey: .nextStep)
         try c.encode(report.results, forKey: .results)
         try c.encode(report.ignored, forKey: .ignored)
         try c.encode(report.warnings, forKey: .warnings)
@@ -428,6 +429,7 @@ public enum TextReport {
                 out.append("  \(narrowedOnly) of the Survived passed only the tests that reach them and were not run against all tests (--no-recheck-survivors)")
             }
         }
+        if let step = report.nextStep { out.append("  next step: " + step.line) }
         // Test files are never mutated, and a change usually touches some: said only together with files that were
         // left out for another reason (a changed product file that is left out is also a warning)
         if !report.excluded.counts.isEmpty, report.excluded.counts.keys.contains(where: { $0 != "test-code" }) {
@@ -845,6 +847,11 @@ public enum MarkdownReport {
         out.append("")
         out.append("Score (all) = detected / (detected + survived + not reached). Score (among reached) = detected / (detected + survived).")
         if let change = report.scoreChange { out.append(""); out.append(ScoreHistory.sentence(change)) }
+        if let step = report.nextStep {
+            // The same step as the text report's, with its document linked on GitHub
+            out.append("")
+            out.append("**Next step:** \(step.evidence) \(step.step) ([\(step.link.replacingOccurrences(of: "docs/", with: ""))](\(NextStep.documentURL(step.link))))")
+        }
 
         let scores = report.fileScores
         if !scores.isEmpty {
