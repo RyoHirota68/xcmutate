@@ -94,6 +94,35 @@ import Testing
     /// Staged, unstaged and untracked changes are planned as `list` selects them; a changed test file and a file of
     /// `exclude` are named as not mutated; standard output is the JSON alone; the command is the one typed, without
     /// the options of plan, and the parser of run takes it.
+    /// Two options at one file (#477) are refused by the plan as by the run: a question, no command, and the files
+    /// as they were.
+    @Test(.enabled(if: available)) func aPlanOffersNoRunWhoseOptionsShareAFile() throws {
+        try withRepository(extra: ["baseline.json": "{}\n", "xcmutate.accepted.json": "{\"accepted\": []}\n"]) { directory in
+            try append(Self.added, to: "Sources/Lib/A.swift", in: directory)
+            let result = try xcmutate(["plan", "--format", "json", "--since", "HEAD", "--package", ".", "--runner", "swiftpm",
+                                       "--baseline-report", "baseline.json", "--progress-file", "./baseline.json"], in: directory)
+            let plan = try result.plan()
+            #expect(plan["status"] as? String == "needsInput", "\(result.stdout)")
+            #expect(plan["run"] == nil)
+            let questions = try #require(plan["questions"] as? [[String: Any]])
+            #expect(questions.contains { $0["kind"] as? String == "options"
+                && ($0["question"] as? String)?.contains("--progress-file and --baseline-report name the same file") == true }, "\(questions)")
+            #expect(try String(contentsOf: directory.appendingPathComponent("baseline.json"), encoding: .utf8) == "{}\n")
+            // A conflict that validate() leaves to the run (not the progress file's): the plan refuses it as well
+            let history = try xcmutate(["plan", "--format", "json", "--since", "HEAD", "--package", ".", "--runner", "swiftpm",
+                                        "--history", "h.md", "--report", "markdown:./h.md"], in: directory).plan()
+            #expect(history["run"] == nil)
+            #expect((history["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?
+                .contains("--history and --report markdown name the same file") == true } == true, "\(history)")
+            // The accepted file at its default path, which the plan knows from the root
+            let accepted = try xcmutate(["plan", "--format", "json", "--since", "HEAD", "--package", ".", "--runner", "swiftpm",
+                                         "--progress-file", "xcmutate.accepted.json"], in: directory).plan()
+            #expect(accepted["run"] == nil)
+            #expect((accepted["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?
+                .contains("--progress-file and the accepted file (from default) name the same file") == true } == true, "\(accepted)")
+        }
+    }
+
     @Test(.enabled(if: available)) func aPlanSelectsTheMutantsOfListAndOffersTheRun() throws {
         try withRepository(extra: ["xcmutate.yml": "exclude:\n  - Sources/Lib/Gen.swift\n"]) { directory in
             try append(Self.added, to: "Sources/Lib/A.swift", in: directory)

@@ -1,4 +1,6 @@
 import ArgumentParser
+import Foundation
+import MutatorRunner
 @testable import xcmutate
 import Testing
 
@@ -178,4 +180,148 @@ import Testing
         let package = ["run", "--package", ".", "--scheme", "S", "--destination", "platform=macOS"]
         #expect(refusal(package + options) == nil, "\(options): \(refusal(package + options) ?? "")")
     }
+
+    // MARK: Files that two options name (#477)
+
+    /// One file must not be an input and an output of a run, or two of its outputs: the progress file is emptied at
+    /// the start, before the baseline report is read, and two reports at one path leave only the last one. Paths are
+    /// compared with `./`, symbolic links and hard links resolved. Two inputs may share a file.
+    @Test func filesThatTwoOptionsNameAreRefused() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-uses-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let base = ["run", "--package", ".", "--scheme", "S", "--destination", "platform=macOS"]
+        /// The refusal of `validate()`, which refuses the conflicts of the progress file, or else that of the check of
+        /// `run()` (and `plan`), which refuses the others once the progress file is open
+        func conflict(_ arguments: [String]) throws -> String? {
+            if let refused = refusal(base + arguments) { return refused }
+            let run = try #require(try XCMutate.parseAsRoot(XCMutate.rewrittenArguments(base + arguments)) as? Run)
+            do {
+                try run.checkFileUses(rootURL: nil)
+                return nil
+            } catch {
+                return XCMutate.message(for: error)
+            }
+        }
+        func path(_ name: String) -> String { directory.appendingPathComponent(name).path }
+        let baseline = path("baseline.json")
+        try Data("{}".utf8).write(to: URL(fileURLWithPath: baseline))
+        try FileManager.default.createSymbolicLink(atPath: path("link.json"), withDestinationPath: baseline)
+        try FileManager.default.linkItem(atPath: baseline, toPath: path("hard.json"))
+        let dotted = directory.path + "/./baseline.json"
+        let inputVsOutput = "the run would write over its input; give --progress-file another path"
+        for alias in [baseline, dotted, path("link.json"), path("hard.json")] {
+            let message = try conflict(["--baseline-report", baseline, "--progress-file", alias])
+            #expect(message?.contains("--progress-file and --baseline-report name the same file") == true, "\(alias): \(message ?? "")")
+            #expect(message?.contains(inputVsOutput) == true, "\(alias): \(message ?? "")")
+        }
+        // Two outputs: the history and a report, two formats, --json-output and a report, a report at the default path
+        // of another (under --work-dir), the progress file appended to with --resume and the history
+        let out = path("out.json")
+        for (given, first, second) in [
+            (["--history", out, "--report", "markdown:\(out)"], "--history", "--report markdown"),
+            (["--report", "json:\(out)", "--report", "sarif:\(out)"], "--report json", "--report sarif"),
+            (["--json-output", out, "--report", "html:\(out)"], "--report html", "--json-output"),
+            (["--work-dir", path("work"), "--reporter", "json", "--report", "markdown:\(path("work/report/mutation.json"))"],
+             "the json report of --reporter json", "--report markdown"),
+            (["--resume", "--progress-file", out, "--history", out], "--history", "--progress-file"),
+        ] {
+            let message = try conflict(given)
+            #expect(message?.contains("\(first) and \(second) name the same file") == true, "\(given): \(message ?? "")")
+            #expect(message?.contains("only one of them would be left; give one of them another path") == true, "\(given): \(message ?? "")")
+        }
+        // validate() refuses only the progress file's conflicts: the others are left to the run, whose progress file
+        // then ends with them
+        #expect(refusal(base + ["--baseline-report", baseline, "--progress-file", baseline]) != nil)
+        #expect(refusal(base + ["--history", out, "--report", "markdown:\(out)"]) == nil)
+        // The earlier report of --retry-unresolved, as before: neither the progress file nor a report replaces it
+        #expect(try conflict(["--retry-unresolved", baseline, "--progress-file", baseline])?
+            .contains("--progress-file and --retry-unresolved name the same file") == true)
+        #expect(try conflict(["--retry-unresolved", baseline, "--report", "json:\(dotted)"])?
+            .contains("--report json and --retry-unresolved name the same file") == true)
+        #expect(try conflict(["--retry-unresolved", baseline, "--write-impact-map", baseline, "--select-tests", "reach"])?
+            .contains("--write-impact-map and --retry-unresolved name the same file") == true)
+        // What may be: two inputs at one file, distinct outputs, several reports at their default paths, the history and
+        // the progress file of a resumed run alone
+        #expect(try conflict(["--baseline-report", baseline, "--retry-unresolved", path("link.json")]) == nil)
+        // Not even a report that would refresh the baseline report at the end: an interrupted run would leave a report
+        // of part of its mutants there, whose mutants without a result the next run takes as known gaps
+        #expect(try conflict(["--baseline-report", baseline, "--report", "json:\(dotted)"])?
+            .contains("--report json and --baseline-report name the same file") == true)
+        #expect(try conflict(["--baseline-report", baseline, "--history", baseline])?
+            .contains("--history and --baseline-report name the same file") == true)
+        #expect(try conflict(["--baseline-report", baseline, "--progress-file", path("progress.jsonl"), "--history", path("history.jsonl"),
+                                "--report", "json:\(out)", "--report", "sarif:\(path("out.sarif"))", "--reporter", "json", "--reporter", "markdown",
+                                "--work-dir", path("work")]) == nil)
+        #expect(try conflict(["--resume", "--progress-file", path("progress.jsonl"), "--history", path("history.jsonl")]) == nil)
+        #expect(try conflict(["--report", "json:-"]) == nil)
+        // Two reports of one format write the same bytes: --json-output and --report json, or a report at the default
+        // path of its own format
+        #expect(try conflict(["--reporter", "json", "--json-output", out, "--report", "json:\(out)"]) == nil)
+        #expect(try conflict(["--work-dir", path("work"), "--reporter", "json", "--report", "json:\(path("work/report/mutation.json"))"]) == nil)
+        // What is not a regular file replaces nothing: standard output and error, /dev/null
+        #expect(try conflict(["--progress-file", "/dev/stderr", "--report", "json:/dev/stdout"]) == nil)
+        #expect(try conflict(["--report", "json:/dev/null", "--report", "sarif:/dev/null", "--history", "/dev/null"]) == nil)
+        // `..` after a symbolic link goes to the parent of its target, as the kernel resolves it; a link whose target
+        // does not exist yet counts as its target; on a volume that ignores case, two spellings are one new file
+        try FileManager.default.createDirectory(atPath: path("a/b"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: path("sub"), withDestinationPath: "a/b")
+        #expect(try conflict(["--baseline-report", baseline, "--progress-file", path("sub/../baseline.json")]) == nil)
+        #expect(try conflict(["--report", "json:\(path("sub/../x.json"))", "--report", "sarif:\(path("a/x.json"))"])?
+            .contains("--report json and --report sarif name the same file") == true)
+        // --history is opened through standardizedFileURL, which drops `..` by its text: checked as it is opened
+        #expect(try conflict(["--history", path("sub/../h.md"), "--report", "markdown:\(path("h.md"))"])?
+            .contains("--history and --report markdown name the same file") == true)
+        try FileManager.default.createSymbolicLink(atPath: path("dangling.json"), withDestinationPath: "target.json")
+        #expect(try conflict(["--report", "json:\(path("dangling.json"))", "--report", "sarif:\(path("target.json"))"])?
+            .contains("--report json and --report sarif name the same file") == true)
+        if FileUses.ignoresCase(directory.path) {
+            #expect(try conflict(["--report", "json:\(path("new.json"))", "--report", "sarif:\(path("NEW.json"))"])?
+                .contains("--report json and --report sarif name the same file") == true)
+        } else {
+            #expect(try conflict(["--report", "json:\(path("new.json"))", "--report", "sarif:\(path("NEW.json"))"]) == nil)
+        }
+    }
+
+    /// Without --work-dir the run chooses its work directory after it opens the progress file: a progress file at a
+    /// report's default path in a work directory of the tool is refused before it is opened (it would empty that
+    /// report), and one elsewhere, or at the path of a report that the run does not write, is not.
+    @Test func aProgressFileAtTheDefaultPathOfAReportIsRefused() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-uses-\(UUID().uuidString)")
+        let work = directory.appendingPathComponent("work")
+        try FileManager.default.createDirectory(at: work.appendingPathComponent("report"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let base = ["run", "--package", ".", "--scheme", "S", "--destination", "platform=macOS"]
+        func check(_ arguments: [String]) throws -> String? {
+            let run = try #require(try XCMutate.parseAsRoot(XCMutate.rewrittenArguments(base + arguments)) as? Run)
+            do {
+                // The test's directory stands for the cache root, whose children are the default work directories
+                try run.checkProgressFileAgainstDefaultReports(cwd: directory, cacheRoot: directory)
+                return nil
+            } catch {
+                return XCMutate.message(for: error)
+            }
+        }
+        let progress = work.appendingPathComponent("report/mutation.json").path
+        // Not a work directory of the tool yet
+        #expect(try check(["--reporter", "json", "--progress-file", progress]) == nil)
+        WorkDirectoryInfo.write(to: work, root: directory, repository: nil, interruptedBy: nil)
+        let message = try check(["--reporter", "json", "--progress-file", progress])
+        #expect(message?.contains("--progress-file and the json report of --reporter json (from default) may name the same file") == true, "\(message ?? "")")
+        #expect(try check(["--reporter", "markdown", "--progress-file", progress]) == nil)
+        // Another spelling of the same file, on a volume that ignores case
+        if FileUses.ignoresCase(directory.path) {
+            #expect(try check(["--reporter", "json", "--progress-file", work.appendingPathComponent("Report/Mutation.json").path])?
+                .contains("may name the same file") == true)
+        }
+        #expect(try check(["--reporter", "json", "--progress-file", work.appendingPathComponent("progress.jsonl").path]) == nil)
+        // An existing file elsewhere that is a hard link to the report: found through the default work directories
+        try Data("{}".utf8).write(to: URL(fileURLWithPath: progress))
+        let linked = directory.appendingPathComponent("linked.jsonl").path
+        try FileManager.default.linkItem(atPath: progress, toPath: linked)
+        #expect(try check(["--reporter", "json", "--progress-file", linked])?.contains("may name the same file") == true)
+        // With --work-dir, the reports at their default paths are checked with the other files
+        #expect(try check(["--reporter", "json", "--progress-file", progress, "--work-dir", directory.appendingPathComponent("other").path]) == nil)
+    }
+
 }
