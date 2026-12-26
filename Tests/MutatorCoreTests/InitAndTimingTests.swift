@@ -229,6 +229,19 @@ struct InitAndTimingTests {
                 #expect(try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "Integration/Mock").scope.hasPrefix("the \(runTakes.count) Swift files"))
             }
 
+            // A file name that is not UTF-8 elsewhere in the repository does not empty the listing (where the file
+            // system takes such a name: APFS refuses it, ext4 takes it)
+            try fm.createDirectory(atPath: root.path + "/Legacy", withIntermediateDirectories: true)
+            var bytes: [UInt8] = Array((root.path + "/Legacy/Caf").utf8) + [0xE9] + Array(".swift".utf8) + [0]
+            let made = bytes.withUnsafeMutableBufferPointer { buffer in
+                buffer.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buffer.count) { creat($0, 0o644) }
+            }
+            if made >= 0 {
+                close(made)
+                _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+                #expect(try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart").scope.hasPrefix("the 2 Swift files of the package App/Cart"))
+            }
+
             // A directory whose name holds a pattern character is a literal path for git
             for (path, text) in [("Kits/Kit[v2]/Sources/Kit/Kit.swift", "func kit() -> Int { 1 }")] {
                 let url = root.appendingPathComponent(path)

@@ -1128,8 +1128,12 @@ public enum ProjectSetup {
         // as no file
         func eligible(below directory: String) throws -> [String] {
             let errors = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-init-ls-\(UUID().uuidString).log")
-            defer { try? FileManager.default.removeItem(at: errors) }
-            let listed = capture(["/bin/sh", "-c", "exec git \"$@\" 2>\"$0\"", errors.path, "-C", root, "ls-files", "-z", "-co", "--exclude-standard", "--", "*.swift"],
+            let output = errors.deletingPathExtension().appendingPathExtension("out")
+            defer { for file in [errors, output] { try? FileManager.default.removeItem(at: file) } }
+            // The listing is read as bytes and decoded leniently, as a run reads it: a path that is not UTF-8 must not
+            // turn the whole listing into nothing
+            let listed = capture(["/bin/sh", "-c", "out=$1; shift; exec git \"$@\" >\"$out\" 2>\"$0\"", errors.path, output.path,
+                                  "-C", root, "ls-files", "-z", "-co", "--exclude-standard", "--", "*.swift"],
                                  timeout: 120, interruptedBy: options.stop)
             if options.stop?.isStopped == true { throw Failure(phase: "discovery", "interrupted while listing the files below \(directory)") }
             guard listed.status == 0, !listed.timedOut, listed.launchError == nil else {
@@ -1137,7 +1141,7 @@ public enum ProjectSetup {
                 let said = ((try? String(contentsOf: errors, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 throw Failure(phase: "discovery", "git ls-files could not list the files below \(directory) (\(why)), so the sample of the trials is unknown." + (said.isEmpty ? "" : " git said: \(said)"))
             }
-            let paths = listed.output.split(separator: "\0").map(String.init)
+            let paths = String(decoding: (try? Data(contentsOf: output)) ?? Data(), as: UTF8.self).split(separator: "\0").map(String.init)
             return FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }
                 .narrowed(to: directory).included
         }
