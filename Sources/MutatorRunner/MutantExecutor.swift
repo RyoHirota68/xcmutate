@@ -144,6 +144,8 @@ final class MutantExecutor: @unchecked Sendable {
     /// (Settable for the tests of `warnStateLeft`, which add a warning of another kind for a mutant.)
     var warnings: [RunWarning] = []
     private(set) var resumedCount = 0
+    /// The detections of the earlier run that this run runs again (#491).
+    private var rerunIDs: Set<Int> = []
     private(set) var narrowedCount = 0
     private(set) var unnarrowedCount = 0
     /// Of `unnarrowedCount`: mutants whose reaching suites are all the suites of the selection.
@@ -855,6 +857,14 @@ final class MutantExecutor: @unchecked Sendable {
     /// is run again).
     private func settled(_ mutant: Mutant) -> SettledMutant? {
         guard inputs.config.resume, let record = inputs.journal.settled[mutant.key], record.id == mutant.id, let last = record.last else { return nil }
+        // A detection is run again from the start, as if it had no record: the earlier run may have stopped before the
+        // runs without mutants that check it for state left behind (and before the final baseline), and which of them
+        // covered it cannot be told from the journal (#491). It gets the checks of this run, as in a run that is not
+        // stopped. A result of a run stopped in its checks after its last mutant is taken over (`checkNotRepeated`, #474)
+        if Self.runsAgainOnResume(record.status, beforeChecks: inputs.journal.settledBeforeChecks.contains(mutant.key)) {
+            rerunIDs.insert(mutant.id)
+            return nil
+        }
         // The earlier run ran this mutant against the whole selection (it had survived its narrowed tests, or could
         // not be narrowed there): the observation is compared with the whole selection here too
         if last.wholeSelection == true { markUnnarrowed(mutant.id) }
@@ -875,6 +885,13 @@ final class MutantExecutor: @unchecked Sendable {
         if planned.selected == nil, inputs.selector != nil { observation.wholeSelection = true }
         observation.selectedTests = planned.selected
         observation.expectedTests = planned.evidence.testCount
+    }
+
+    /// Whether `--resume` runs a recorded result again instead of taking it over: a detection, unless it was recorded
+    /// before the checks after the last mutant started (a run stopped in them, #474). Survived, NotReached and
+    /// CompileError are final: no run without mutants changes them.
+    static func runsAgainOnResume(_ status: MutantStatus, beforeChecks: Bool) -> Bool {
+        status.isDetected && !beforeChecks
     }
 
     /// Whether an observation taken from the journal can stand as the mutant's result.
@@ -1021,6 +1038,9 @@ final class MutantExecutor: @unchecked Sendable {
             }
             toRun.append(mutant)
         }
+        // The detections that are run again after the mutants without a result, so that each resumed part of a run
+        // that a time limit cuts short gets further (#491)
+        toRun = toRun.filter { !rerunIDs.contains($0.id) } + toRun.filter { rerunIDs.contains($0.id) }
         total = toRun.count
         started = Date()
         let given = Set(active.map(\.id))

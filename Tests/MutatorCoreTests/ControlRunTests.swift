@@ -116,6 +116,9 @@ struct ControlRunTests {
         /// Read as `xcodebuild` is: a run without mutants that fails without naming a test has no result.
         var readsLikeXcodebuild = false
         var log: [String] = []
+        /// The run is stopped (as by Ctrl-C) once a run with a mutant logged as this has ended.
+        var interruptAfter: String?
+        let stop = RunStop()
         var journal: URL?
         var flakedOnce: Set<Int> = []
 
@@ -157,6 +160,7 @@ struct ControlRunTests {
             if fullConfirmation, runs[mutant.id] == 2 { suite = nil }
             if bNeedsA, suite == "B", bAloneFailures >= 3 { suite = nil }
             log.append("m\(mutant.id)" + (suite == nil && suites[mutant.id] != nil ? ":all" : ""))
+            defer { if log.last == interruptAfter { _ = stop.interrupt() } }
             if let leftoversRoot, let left = leavesInTheWorkCopy[mutant.id] {
                 let path = leftoversRoot.appendingPathComponent(left.name)
                 if left.removable {
@@ -267,7 +271,7 @@ struct ControlRunTests {
         project.journal = journal.url
         let invocation = Xcode(options: xcode, derivedData: directory)
         let executor = MutantExecutor(
-            inputs: .init(session: RunSession(config: config), config: config, journal: journal, xctestrun: directory.appendingPathComponent("none.xctestrun"),
+            inputs: .init(session: RunSession(config: config, stop: project.stop), config: config, journal: journal, xctestrun: directory.appendingPathComponent("none.xctestrun"),
                           xcode: invocation, evidence: BaselineEvidence(testCount: 4, passedTests: 4, skippedTests: 0), selector: project.selector, timeout: 60,
                           baselineTimeout: 60, shared: nil, switchCount: count, confirmation: confirmation, restore: restore, sharedDestination: false,
                           recheckSurvivors: project.recheck, runner: project, leftovers: leftovers, cleanupProgress: progress),
@@ -1339,7 +1343,7 @@ struct ControlRunTests {
 
     /// --resume: the result of a run against every test is taken over as such (it is not compared with the number of
     /// tests of the narrowed selection), and a mutant whose narrowed tests passed but whose run against every test is
-    /// missing is run again.
+    /// missing is run again. A detection is run again from the start (#491), here its recheck too.
     @Test func resumeTakesOverRechecksAndRepeatsHalfResults() throws {
         try withTemporaryDirectory { directory in
             let project = Project()
@@ -1355,8 +1359,8 @@ struct ControlRunTests {
             again.behaviours = project.behaviours
             let resumed = try run(again, mutants: 2, resuming: journal, in: directory)
             #expect((0..<2).map { resumed.results[$0]?.status } == [.killed, .survived])
-            #expect(again.log == [])
-            #expect(resumed.resumedCount == 2)
+            #expect(again.log == ["m0", "m0:all", "c", "m0:all"])
+            #expect(resumed.resumedCount == 1)
             #expect(resumed.results[1]?.selectedTests == nil)
             #expect(resumed.results[1]?.narrowedOnly == nil)
 
@@ -1407,8 +1411,13 @@ struct ControlRunTests {
             project.suites = [0: "A", 1: "B"]
             project.behaviours = [0: .fails, 1: .passes]
             let whole = try run(project, mutants: 2, in: directory)
-            let resumed = try run(Project(), mutants: 2, resuming: try #require(project.journal), in: directory)
-            #expect(resumed.resumedCount == 2)
+            let same = Project()
+            same.suites = project.suites
+            same.behaviours = project.behaviours
+            let resumed = try run(same, mutants: 2, resuming: try #require(project.journal), in: directory)
+            // The Killed is run again (#491), the Survived taken over
+            #expect(resumed.resumedCount == 1)
+            #expect(same.log == ["m0", "c:T/A"])
             for executor in [whole, resumed] {
                 #expect((0..<2).map { executor.results[$0]?.status } == [.killed, .survived])
                 #expect((0..<2).map { executor.results[$0]?.sharedProcess } == [nil, nil])
@@ -1533,7 +1542,7 @@ struct ControlRunTests {
 
     /// Whole and narrowed runs, a detection confirmed after a run without mutants, a RunnerError that was run again
     /// and a run that was stopped before its first test and repeated: `--resume` gives each result back with the same
-    /// fields, and the text and JSON reports agree.
+    /// fields, and the text and JSON reports agree. The detections are run again (#491) and give the same results.
     @Test func resumeGivesBackTheSameResultsAndReports() throws {
         try withTemporaryDirectory { directory in
             func project() -> Project {
@@ -1552,8 +1561,8 @@ struct ControlRunTests {
             #expect(whole.results[4]?.attempts == 2)
             let again = project()
             let resumed = try run(again, mutants: 5, confirmation: .all, resuming: try #require(first.journal), in: directory)
-            #expect(again.log == [])
-            #expect(resumed.resumedCount == 5)
+            #expect(again.log == ["m0", "c:T/A", "c", "m2"])
+            #expect(resumed.resumedCount == 3)
             expectSameResults(resumed, whole, 0..<5)
             let (resumedText, resumedJSON) = try reports(resumed, 0..<5)
             let (wholeText, wholeJSON) = try reports(whole, 0..<5)
@@ -1562,10 +1571,105 @@ struct ControlRunTests {
         }
     }
 
+    /// #491: `--resume` runs every detection of the earlier run again from the start (its checks for state left behind
+    /// may not have run before the stop), and takes over the Survived. The detection run again may get another verdict.
+    /// With `--confirm-kills none` too: the final baseline, which the stopped run did not reach, is its check.
+    @Test func resumeRunsEveryDetectionAgain() throws {
+        #expect([MutantStatus.killed, .crash, .timeout].allSatisfy { MutantExecutor.runsAgainOnResume($0, beforeChecks: false) })
+        // A result of a run stopped in its checks after its last mutant (#474): taken over, with `checkNotRepeated`
+        #expect(![MutantStatus.killed, .crash, .timeout].contains { MutantExecutor.runsAgainOnResume($0, beforeChecks: true) })
+        #expect(![MutantStatus.survived, .notReached, .compileError].contains { MutantExecutor.runsAgainOnResume($0, beforeChecks: false) })
+        try withTemporaryDirectory { directory in
+            func project(_ first: Project.Behaviour = .fails, interruptAfter: String? = nil) -> Project {
+                let project = Project()
+                project.everySuite = [0, 1, 2, 3]
+                project.behaviours = [0: first, 1: .passes, 2: .passes, 3: .passes]
+                project.interruptAfter = interruptAfter
+                return project
+            }
+            func stopped(confirmation: KillConfirmation = .auto) throws -> URL {
+                // (The run of m2 that the stop cut short has no result)
+                let earlier = project(interruptAfter: "m2")
+                let executor = try run(earlier, mutants: 4, confirmation: confirmation, in: directory)
+                #expect(executor.results[0]?.status == .killed && executor.results[1]?.status == .survived && executor.results[2] == nil)
+                return try #require(earlier.journal)
+            }
+            // The same verdict: the Killed is run again (with its check), the Survived is taken over
+            let same = project()
+            let resumed = try run(same, mutants: 4, resuming: try stopped(), in: directory)
+            // (After the mutants without a result; its check comes with the settling of the destinations)
+            #expect(same.log == ["m2", "m3", "m0"])
+            #expect(resumed.resumedCount == 1)
+            #expect((0..<4).map { resumed.results[$0]?.status } == [.killed, .survived, .survived, .survived])
+            // Another verdict: what killed the mutant was state left behind, or a flaky test; the resumed run says so
+            let other = project(.passes)
+            let changed = try run(other, mutants: 4, resuming: try stopped(), in: directory)
+            #expect(other.log == ["m2", "m3", "m0"])
+            #expect((0..<4).map { changed.results[$0]?.status } == [.survived, .survived, .survived, .survived])
+            #expect(changed.results[0]?.killedBy.isEmpty == true)
+            // Stopped again before the detection's run (it comes after the mutants without a result): it is pending
+            let again = project(interruptAfter: "m3")
+            let cut = try run(again, mutants: 4, resuming: try stopped(), in: directory)
+            #expect(again.log == ["m2", "m3"])
+            #expect(cut.results[0] == nil && cut.results[1]?.status == .survived)
+            #expect(cut.pending.contains(ConfigJournalAndReportTests.mutant(0).key))
+
+            // --confirm-kills none: run again too, and here it survives
+            let plain = project(.passes)
+            let continued = try run(plain, mutants: 4, confirmation: .none, resuming: try stopped(confirmation: .none), in: directory)
+            #expect(plain.log == ["m2", "m3", "m0"])
+            #expect(continued.resumedCount == 1)
+            #expect(continued.results[0]?.status == .survived)
+        }
+    }
+
+    /// #491: a survivor that waits for its run against every test (the recheck of #373) has no result in the journal:
+    /// when the run stops, it is pending, and `--resume` runs it from the start (its narrowed run, then the recheck).
+    /// A detection whose verdict waits for a run without mutants (the suites by themselves) is pending the same way.
+    @Test func resultsThatWaitForARunAreNotWrittenBeforeIt() throws {
+        try withTemporaryDirectory { directory in
+            let waiting = Project()
+            waiting.recheck = true
+            waiting.suites = [0: "A", 1: "A"]
+            waiting.behaviours = [0: .failsOnlyWhenEveryTestRuns, 1: .passes]
+            waiting.interruptAfter = "m1"
+            let first = try run(waiting, mutants: 2, in: directory)
+            #expect(waiting.log == ["m0", "m1"])
+            #expect(first.results[0] == nil && first.results[1] == nil)
+            #expect(Set(first.pending) == Set((0..<2).map { ConfigJournalAndReportTests.mutant($0).key }))
+            let journal = try #require(waiting.journal)
+            let written = Journal(url: journal)
+            #expect(written.load())
+            #expect(written.settled.isEmpty)
+            let again = Project()
+            again.recheck = true
+            again.suites = waiting.suites
+            again.behaviours = waiting.behaviours
+            let resumed = try run(again, mutants: 2, resuming: journal, in: directory)
+            #expect(resumed.resumedCount == 0)
+            // (The failure of the recheck is outside the reach of m0, so it is repeated after a run without mutants)
+            #expect(again.log == ["m0", "m1", "m0:all", "c", "m0:all", "c", "m1:all"])
+            #expect((0..<2).map { resumed.results[$0]?.status } == [.killed, .survived])
+
+            // A failure of narrowed tests waits for them to pass by themselves without the mutant
+            let deciding = Project()
+            deciding.suites = [0: "A", 1: "A"]
+            deciding.behaviours = [0: .fails, 1: .passes]
+            deciding.interruptAfter = "m0"
+            let stopped = try run(deciding, mutants: 2, in: directory)
+            #expect(stopped.results[0] == nil)
+            #expect(stopped.pending.contains(ConfigJournalAndReportTests.mutant(0).key))
+            let reread = Journal(url: try #require(deciding.journal))
+            #expect(reread.load())
+            #expect(reread.settled.isEmpty)
+        }
+    }
+
     /// The fields of a result that `Judgement` does not give are taken from the record: a Killed from a run of all
     /// selected tests that stopped at its first failing test keeps `stoppedAtFirstFailure` (the report counts such
     /// results), and a pass in a shared process stays one. A record whose verdict the observations do not give, and
-    /// a pass in a shared process without --trust-shared-survivors, are not taken over.
+    /// a pass in a shared process without --trust-shared-survivors, are not taken over. (The journal of a run stopped in
+    /// its checks after its last mutant, whose Killed are taken over: #474, #491)
     @Test func resumeKeepsWhatTheRecordSaysBesideTheVerdict() throws {
         try withTemporaryDirectory { directory in
             let evidence = BaselineEvidence(testCount: 4, passedTests: 4, skippedTests: 0)
@@ -1590,6 +1694,7 @@ struct ControlRunTests {
                 let journal = Journal(url: url)
                 try journal.start(fingerprint: "test")
                 for record in records { try journal.record(record) }
+                try journal.record(checksStarted: [0])
                 journal.close()
             }
             let records = [

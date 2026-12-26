@@ -137,7 +137,8 @@ rmdir "$FRESH" 2>/dev/null || true
 
 echo "== 9. --resume of a run with narrowed tests in shared processes"
 # What a shared process killed with narrowed tests was run again by --resume: at the start of a run it is not known
-# yet which mutants may be narrowed, and the observation was compared with the number of all tests.
+# yet which mutants may be narrowed, and the observation was compared with the number of all tests. (The run finished:
+# its checks were made, so its detections are taken over too, #491)
 run narrowed --select-tests reach --shared-process
 CHECK="the run with --select-tests reach --shared-process finishes"
 check test "$status" = 0
@@ -174,6 +175,11 @@ unset FIXTURE
 same_verdicts() { [ "$(/usr/bin/python3 -c 'import json,sys; s=lambda p: sorted((x["mutant"]["key"], x["status"]) for x in json.load(open(p))["results"]); print(s(sys.argv[1]) == s(sys.argv[2]))' "$1" "$2")" = True ]; }
 ending() { tail -1 "$1" | /usr/bin/python3 -c 'import json,sys; l=json.loads(sys.stdin.read()); print(l.get("event"), l.get("exitCode"), l.get("message", ""))'; }
 
+# The resumed run (the second report) ran the mutants that the one it continued (the first) had not run and its
+# detections, which are run again (#491), and took over its survivors (at most those; some, when there were any); and it
+# was not interrupted
+export RERAN='import json,sys; a=json.load(open(sys.argv[1])); b=json.load(open(sys.argv[2])); d=sum(x["status"] in ("Killed", "Crash", "Timeout") for x in a["results"]); s=sum(x["status"] in ("Survived", "Accepted") for x in a["results"]); print(b["durations"]["executedMutants"] >= len(a["pendingKeys"]) + d and b["resumedCount"] <= s and (s == 0 or b["resumedCount"] > 0), b["interrupted"])'
+
 echo "== 11. Ctrl-C after the first result, and --resume"
 # exec: the background job is the tool itself, which the signal must reach
 (cd "$REPO/Fixtures/Regression/Shapes" && exec "$BIN" run --root . --package . --scheme Shapes --destination 'platform=macOS' \
@@ -192,7 +198,7 @@ CHECK="the progress file ends with the same exit code and reason"
 check test "$(ending "$OUT/interrupted.progress")" = "runEnd 130 the run was interrupted; the reports cover the mutants that finished"
 run interrupt-resume --resume
 CHECK="--resume after the interrupt finishes with the verdicts of the reference"
-check bash -c "[ '$status' = 0 ] && [ \"\$(/usr/bin/python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r[\"resumedCount\"] > 0, r[\"interrupted\"])' '$OUT/interrupt-resume.json')\" = 'True False' ]"
+check bash -c "[ '$status' = 0 ] && [ \"\$(/usr/bin/python3 -c \"\$RERAN\" '$OUT/interrupted.json' '$OUT/interrupt-resume.json')\" = 'True False' ]"
 CHECK="the same verdicts as the reference"
 check same_verdicts "$OUT/interrupt-resume.json" "$OUT/reference.json"
 
@@ -207,7 +213,7 @@ CHECK="the progress file ends with exit code 0"
 check test "$(ending "$OUT/gate-decided.progress")" = "runEnd 0 "
 run gate-resume --resume
 CHECK="--resume after the decided gate finishes with the verdicts of the reference"
-check bash -c "[ '$status' = 0 ] && [ \"\$(/usr/bin/python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r[\"resumedCount\"] > 0, r[\"interrupted\"])' '$OUT/gate-resume.json')\" = 'True False' ]"
+check bash -c "[ '$status' = 0 ] && [ \"\$(/usr/bin/python3 -c \"\$RERAN\" '$OUT/gate-decided.json' '$OUT/gate-resume.json')\" = 'True False' ]"
 CHECK="the same verdicts as the reference"
 check same_verdicts "$OUT/gate-resume.json" "$OUT/reference.json"
 

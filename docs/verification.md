@@ -27,6 +27,8 @@ A mutation testing tool can report *Survived* for a mutant that was never really
 - `restore`: as `auto`, but on an iOS simulator with app-hosted tests the run without mutants after a failing run is replaced by putting back a copy of the destination (the table above). The final baseline and the run of all tests that rechecks a survivor are still made.
 - `none`: a failing run counts as it is. State left by one mutant can then be reported as a detection of the next.
 
+A run that is stopped and continued with `--resume` runs each detection of the earlier run again, so that it gets these checks in the resumed run, whatever the level; only Survived, NotReached and CompileError are taken over ([usage.md](usage.md#interrupting-and-resuming)).
+
 [usage.md](usage.md#failures-caused-by-state-left-behind) describes the levels for each mode of running, and [usage.md](usage.md#selecting-tests) the test selection.
 
 Whether tests passed or failed is taken from the exit code of `xcodebuild`, the result bundle and the activation record. It is not read from log text. The log is read only to decide when to stop a run early and which test was running then ([reports.md](reports.md#how-a-verdict-is-reached)). With `--runner swiftpm` there is no result bundle: Swift Testing's results come from SwiftPM's result file, and XCTest's on Linux from SwiftPM's result file of `--parallel`, on macOS from XCTest's own lines in the log of its one process, read strictly; a mutant's run whose lines do not tell what ran gets no verdict ([usage.md](usage.md#running-the-tests-with-swift-test)).

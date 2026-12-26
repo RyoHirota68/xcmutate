@@ -1391,6 +1391,19 @@ public struct Gate: Sendable {
         return nil
     }
 
+    /// Whether a run that the time limit cut short could still reach `failUnder` if every mutant that it did not run were
+    /// detected: then its score so far does not fail the gate, and the run ends as incomplete (`unexamined` lists the
+    /// mutants not run; a run cut short by a decided gate or an interrupt keeps the score so far). A resumed run runs the
+    /// detections of the run it continues again (#491), which are not run until then, so its score so far can be lower
+    /// than that run's.
+    static func mayReach(_ failUnder: Double, _ report: RunReport) -> Bool {
+        guard report.timeLimitReached == true, !report.pendingKeys.isEmpty else { return false }
+        let tally = Tally(report.results, accepted: [])
+        let open = Double(report.pendingKeys.count)
+        let detected = Double(tally.detected)
+        return (detected + open) / (detected + Double(tally.undetected.count) + open) * 100 >= failUnder
+    }
+
     /// The failed gates (in ascending order of exit code). Empty means passed.
     public func evaluate(_ report: RunReport) -> [Failure] {
         var failures: [Failure] = []
@@ -1398,7 +1411,7 @@ public struct Gate: Sendable {
         if failOnSurvived, !undetected.isEmpty {
             failures.append(Failure(exitCode: ExitCodes.survived, message: "--fail-on-survived: \(undetected.count) mutants were not detected"))
         }
-        if let failUnder, let score = report.score, score * 100 < failUnder {
+        if let failUnder, let score = report.score, score * 100 < failUnder, !Self.mayReach(failUnder, report) {
             failures.append(Failure(exitCode: ExitCodes.belowThreshold,
                                     message: String(format: "--fail-under: the mutation score is %.1f%%, below %.1f%%", score * 100, failUnder)))
         }
