@@ -187,15 +187,13 @@ def short_code(text, limit=120):
 
 def detected(status, names, reused):
     """How a run detected a mutant, from its status and the tests its report names: a Killed names tests that failed,
-    a Crash the test during which the test process crashed, a Timeout the test that was running."""
+    a Crash the test during which the test process crashed (a Timeout names none)."""
     if not names:
         text = f"the run detected it ({markdown(status or '-')}) without naming a failing test"
     elif status == "Killed":
         text = f"{witnesses(names)} failed on this mutation"
     elif status == "Crash":
         text = f"the test process crashed in {witnesses(names)} (Crash)"
-    elif status == "Timeout":
-        text = f"the tests timed out in {witnesses(names)} (Timeout)"
     else:
         text = f"the run detected it ({markdown(status or '-')}) in {witnesses(names)}"
     if reused:
@@ -216,7 +214,8 @@ def undetected(status):
 def evidence(entry):
     """The lines under the key of an added or lost detection (#487): where the mutation is, what it changes, and the
     tests that failed on it in the run that detected it, as that run's report names them. A report written before the
-    fields existed gives only the key. The tests are evidence about that run, not about which edit made the change."""
+    fields existed gives the line, and for an added detection the tests of `killedBy`, nothing about the run before.
+    The tests are evidence about that run, not about which edit made the change."""
     lines = []
     where = entry["file"] + (f":{entry['line']}" if entry.get("line") else "")
     if entry.get("original") is not None and entry.get("replacement") is not None:
@@ -277,8 +276,9 @@ def summary(result, scope=None):
         rows = [entry for entry in result["entries"] if entry["outcome"] == key]
         lines += [f"**{label}: {len(rows)}**", ""]
         if key == "lost" and any(entry.get("beforeKilledBy") for entry in rows):
-            lines += ["The tests named failed on the mutation in the run with the tests of the base branch. That does not "
-                      "show which edit lost the detection, or that no other test could detect it.", ""]
+            lines += ["The tests named are those that the report of the run with the tests of the base branch names for "
+                      "the mutation. That does not show which edit lost the detection, or that no other test could "
+                      "detect it.", ""]
         (detections if key in ("added", "lost") else keys)(lines, rows)
     unknown = sum(counts.get(key, 0) for key in ("skipped", "unmatched", "unavailable"))
     if unknown:

@@ -205,7 +205,7 @@ public enum DetectionComparison {
     }
 
     /// How a run detected a mutant, from its status and the tests its report names: a Killed names tests that failed,
-    /// a Crash the test during which the test process crashed, a Timeout the test that was running. A result taken over
+    /// a Crash the test during which the test process crashed; a Timeout names none. A result taken over
     /// by `--reuse` was not run, and the names come from an earlier run.
     static func witnessed(_ status: String?, _ tests: [String], reused: Bool) -> String {
         var text: String
@@ -215,7 +215,6 @@ public enum DetectionComparison {
             switch status {
             case MutantStatus.killed.rawValue?: text = "failed in \(names(tests))"
             case MutantStatus.crash.rawValue?: text = "the test process crashed in \(names(tests)) (Crash)"
-            case MutantStatus.timeout.rawValue?: text = "timed out in \(names(tests)) (Timeout)"
             default: text = "detected (\(status ?? "-")) in \(names(tests))"
             }
         }
