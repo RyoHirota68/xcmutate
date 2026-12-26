@@ -2566,24 +2566,41 @@ final class MutantExecutor: @unchecked Sendable {
                 // A RunnerError is run once more; what the first run left in the work copy goes first
                 if tries > 1 { _ = removeLeftovers() }
                 var cleanBefore = locked { ledgers[worker.index]?.isDirectlyAfterControl(of: scope) == true }
-                func once() throws -> (MutantObservation, log: String) {
-                    var lost: String?
-                    if stopEarly {
-                        if let early = try runToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt, lost: &lost) { return early }
+                // With --launch-directly: why the run in a process started by the tool ended without a result, settled by
+                // the run under xcodebuild that follows (`settleLostLaunch`)
+                var lost: String?
+                var early: (MutantObservation, log: String)?
+                if stopEarly {
+                    early = try runToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt, lost: &lost)
+                    if early == nil {
                         stopEarly = false
-                        // The mutant ran on the destination without a pass to show for it (a failure, a crash, another
-                        // count): the run under xcodebuild does not come directly after a passing run without mutants,
-                        // so a failure there is confirmed as after any run that did not pass
-                        cleanBefore = false
-                        locked { noteRun(worker, passed: false, mutant: mutant) }
                         // That run gave no answer; when its process crashed, what its tests left in the work copy
                         // would fail the run under xcodebuild that follows, without the mutant
                         _ = removeLeftovers()
+                        // The mutant ran on the destination without a pass to show for it (a failure, a crash, a hang,
+                        // another count), and may have left state there: the tests pass again without mutants before
+                        // the run under xcodebuild, whatever --confirm-kills says, so that a failure there is the
+                        // mutant's and comes directly after such a run
+                        locked { noteRun(worker, passed: false, mutant: mutant) }
+                        guard ensureClean(worker, scope: scope) else {
+                            locked { setBack(mutant, note: note, worker: worker) }
+                            return false
+                        }
+                        cleanBefore = locked { ledgers[worker.index]?.isDirectlyAfterControl(of: scope) == true }
+                    }
+                }
+                func once() throws -> (MutantObservation, log: String) {
+                    if let taken = early {
+                        early = nil
+                        return taken
                     }
                     let run = try inputs.runner?.execute(mutant, worker: worker.index, attempt: attempt, selected: planned.selected)
                         ?? inputs.session.execute(mutant, xcode: runXcode, xctestrun: inputs.xctestrun, timeout: timeout(for: planned.selected), attempt: attempt,
                                                   watch: inputs.timeouts?.watch(for: planned.selected))
-                    if let lost { settleLostLaunch(worker, reason: lost, status: Judgement.classify(run.0, baseline: planned.evidence).status) }
+                    if let reason = lost {
+                        lost = nil
+                        settleLostLaunch(worker, reason: reason, status: Judgement.classify(run.0, baseline: planned.evidence).status)
+                    }
                     return run
                 }
                 var run = try once()
