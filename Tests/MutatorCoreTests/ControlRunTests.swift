@@ -75,6 +75,8 @@ struct ControlRunTests {
         }
         /// How often each mutant was run.
         var runs: [Int: Int] = [:]
+        /// Every run of a mutant, in order, with the worker that ran it.
+        var runsByWorker: [(worker: Int, mutant: Int)] = []
         let lock = NSLock()
         var behaviours: [Int: Behaviour] = [:]
         var suites: [Int: String] = [:]
@@ -149,6 +151,7 @@ struct ControlRunTests {
             // The run is narrowed to the mutant's suite; a mutant without one runs all four tests
             var suite = suites[mutant.id]
             runs[mutant.id, default: 0] += 1
+            runsByWorker.append((worker, mutant.id))
             // The second run of a mutant that survived its suite is the recheck: it is not narrowed (nor is a repeat of it)
             if recheck, runs[mutant.id, default: 0] >= 2 { suite = nil }
             if fullConfirmation, runs[mutant.id] == 2 { suite = nil }
@@ -771,6 +774,10 @@ struct ControlRunTests {
                 let notRun = executor.results.values.filter { $0.detail?.hasPrefix("not run: the tests no longer pass without mutants") == true }
                 let kept = executor.results.filter { $0.value.detail?.hasPrefix("not run") != true }
                 #expect(kept.count == 1, "\(workers): \(executor.results.mapValues { $0.detail ?? "" })")
+                // The one kept is the last run of the worker dropped last (the warnings come in the order of the drops)
+                let last = executor.warnings.last { $0.kind == "workerDropped" }?.message ?? ""
+                let worker = workers == 1 ? 0 : (0..<workers).first { last.hasPrefix("Worker \($0 + 1) ") } ?? -1
+                #expect(kept.keys.sorted() == [project.runsByWorker.last { $0.worker == worker }?.mutant ?? -1], "\(workers): \(last)")
                 if workers == 1 {
                     #expect(kept.keys.sorted() == [0])
                     #expect(executor.narrowedCount + executor.unnarrowedCount == 4 - notRun.count)
