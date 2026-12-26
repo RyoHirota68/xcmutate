@@ -16,12 +16,16 @@ The campaign directory holds:
 
 The summary (Markdown on standard output) counts, per project, diff and operator, the mutants made, those that did
 not compile (named by the compiler or found by bisection, and those removed with them, separately), reached,
-detected (Killed, Crash, Timeout), survived (Accepted included), not reached and unresolved (RunnerError,
-NotActivated, anything else). It separates the setup of each run (copy, builds, baseline) from the time of the
-mutants that ran in it; reused verdicts take no time and are left out of the timing. The review of the survivors of
+detected (Killed, Crash, Timeout), survived (Accepted included, which counts as equivalent unless the review says
+otherwise), not reached and unresolved (RunnerError, NotActivated, anything else). It separates the setup of each run
+(generation, copy, builds, baseline, final baseline, the runs that start shared processes) from the time of the
+mutants that ran in it; reused verdicts take no time and are left out of the timing. A run whose report covers only
+part of its selection (interrupted, time limit, decided gate, sample, shard, pending or unevaluated mutants) is
+marked, and so is every verdict of the rule that rests on it. The review of the survivors of
 the selection runs is counted per operator, with the distinct actionable gaps and the time per gap, and compared
-with the rule of docs/operators.md: at most 5% of the mutants fail to compile, at most 10% of the reached ones are
-equivalent, and a default changes only on at least 20 reached mutants. Validation runs are counted, but their review
+with the rule of docs/operators.md: at most 5% of the mutants fail to compile (a mutant removed with another one was
+not built alone, so it may not compile either), at most 10% of the reached ones are equivalent (unreviewed survivors
+may be), and a default changes only on at least 20 reached mutants. Validation runs are counted, but their review
 labels are kept out of the summary and of the rows: they are for checking an order chosen from the selection runs.
 
 --json writes the summary as JSON. --rows writes one JSON line per mutant of the selection runs and the validation
@@ -98,6 +102,27 @@ def journal_order(path):
     return order
 
 
+def incomplete_reasons(report):
+    """Why the report covers only part of its selection, from the fields of the report (`agent.json` says the same as
+    `incompleteReasons`); empty when it covers all of it."""
+    reasons = []
+    if report.get("gateDecidedEarly"):
+        reasons.append("gateDecided")
+    elif report.get("timeLimitReached"):
+        reasons.append("timeLimit")
+    elif report.get("interrupted"):
+        reasons.append("interrupted")
+    if report.get("sampling"):
+        reasons.append("sampled")
+    if report.get("shard"):
+        reasons.append("shard")
+    if report.get("pendingKeys"):
+        reasons.append("pending")
+    if any(result.get("status") in ("RunnerError", "NotActivated") for result in report.get("results", [])):
+        reasons.append("unevaluated")
+    return reasons
+
+
 def new_counts():
     return {"generated": 0, "compile_direct": 0, "compile_collateral": 0, "reached": 0, "detected": 0, "survived": 0,
             "not_reached": 0, "unresolved": 0, "seconds": 0.0, "timed": 0, "untimed": 0, "reused": 0}
@@ -137,10 +162,12 @@ def seconds(value):
     return "–" if value is None else f"{value:.0f} s"
 
 
-def judge(operator_counts, review):
+def judge(operator_counts, review, incomplete_runs):
     """The rule of docs/operators.md for one operator over the selection runs, with what the review leaves open."""
     reached = operator_counts["reached"]
     compile_share = share(operator_counts["compile_direct"], operator_counts["generated"])
+    # A mutant removed with its declaration was not built on its own: it may not compile either
+    compile_high = share(operator_counts["compile_direct"] + operator_counts["compile_collateral"], operator_counts["generated"])
     # A survivor that was not reviewed, or could not be settled, does not count as equivalent; unreviewed ones could
     # still be, so they bound the share from above
     equivalent_low = share(review["equivalent"], reached)
@@ -151,11 +178,17 @@ def judge(operator_counts, review):
         verdict = f"revisit: {percent(compile_share)} do not compile (at most {percent(MAX_COMPILE_FAILURES)})"
     elif equivalent_low is not None and equivalent_low > MAX_EQUIVALENT:
         verdict = f"revisit: {percent(equivalent_low)} of the reached are equivalent (at most {percent(MAX_EQUIVALENT)})"
+    elif compile_high is not None and compile_high > MAX_COMPILE_FAILURES:
+        verdict = (f"unknown: up to {percent(compile_high)} may not compile ({operator_counts['compile_collateral']} removed with another "
+                   f"mutant were not built alone; at most {percent(MAX_COMPILE_FAILURES)})")
     elif equivalent_high is not None and equivalent_high > MAX_EQUIVALENT:
         verdict = f"review incomplete: {review['unreviewed']} unreviewed survivors could put the equivalent share above {percent(MAX_EQUIVALENT)}"
     else:
         verdict = "meets the rule"
-    return {"compile_share": compile_share, "equivalent_low": equivalent_low, "equivalent_high": equivalent_high, "verdict": verdict}
+    if incomplete_runs:
+        verdict += f" (on incomplete runs: {', '.join(incomplete_runs)})"
+    return {"compile_share": compile_share, "compile_share_high": compile_high, "equivalent_low": equivalent_low,
+            "equivalent_high": equivalent_high, "verdict": verdict}
 
 
 def summarize(campaign):
@@ -163,6 +196,9 @@ def summarize(campaign):
     if not runs:
         raise InputError("runs.tsv lists no run")
     for run in runs:
+        empty = [name for name in ("run", "project", "diff") if not run[name]]
+        if empty:
+            raise InputError(f"runs.tsv line {run['_line']}: no {', '.join(empty)}")
         if run["purpose"] not in ("selection", "validation"):
             raise InputError(f"runs.tsv line {run['_line']}: purpose is `selection` or `validation`, not {run['purpose']!r}")
     review_path = campaign / "review.tsv"
@@ -188,8 +224,12 @@ def summarize(campaign):
         report = json.loads(report_path.read_text())
         order = journal_order(campaign / "journals" / f"{run['run']}.jsonl")
         durations = report.get("durations") or {}
-        setup_parts = {name: durations.get(name) for name in ("copySeconds", "buildSeconds", "baselineSeconds")}
-        known_parts = [value for value in setup_parts.values() if isinstance(value, (int, float))]
+        # What the run spent outside the time of each mutant: the parts every report has (missing when absent), and
+        # those that only some runs have (the final baseline, the runs without mutants that start shared processes)
+        setup_parts = {name: durations.get(name) for name in ("generationSeconds", "copySeconds", "buildSeconds", "baselineSeconds")}
+        optional_parts = [durations.get("finalBaselineSeconds"), (durations.get("breakdown") or {}).get("startupRunSeconds")]
+        known_parts = [value for value in list(setup_parts.values()) + optional_parts if isinstance(value, (int, float))]
+        incomplete = incomplete_reasons(report)
         run_counts = new_counts()
         selection = run["purpose"] == "selection"
         for result in report.get("results", []):
@@ -204,7 +244,8 @@ def summarize(campaign):
             label = None
             gap = None
             if kind == "survived":
-                label = review["label"] if review else "unreviewed"
+                # A mutant that the project accepted (`Accepted`) was judged equivalent there, unless the review says otherwise
+                label = review["label"] if review else "equivalent" if result.get("status") == "Accepted" else "unreviewed"
                 if review and review["label"] == "actionable":
                     gap = (run["project"], review["gap"] or f"key:{key}")
             if selection:
@@ -241,15 +282,16 @@ def summarize(campaign):
             "setup_seconds": setup, "setup_missing": [name for name, value in setup_parts.items() if not isinstance(value, (int, float))],
             "builds": durations.get("buildCount"), "mutant_seconds": run_counts["seconds"], "timed": run_counts["timed"],
             "untimed": run_counts["untimed"], "reused": run_counts["reused"], "generated": run_counts["generated"],
-            "order_observed": order is not None,
+            "order_observed": order is not None, "incomplete": incomplete,
         })
 
+    incomplete_runs = [f"{cost['run']} ({', '.join(cost['incomplete'])})" for cost in run_costs if cost["purpose"] == "selection" and cost["incomplete"]]
     operators = {}
     for operator, counts in sorted(by_operator.items()):
         review = review_counts[operator]
         gaps = len(gaps_by_operator[operator])
         operators[operator] = counts | {"review": dict(review), "distinct_gaps": gaps,
-                                        "seconds_per_gap": counts["seconds"] / gaps if gaps else None} | judge(counts, review)
+                                        "seconds_per_gap": counts["seconds"] / gaps if gaps else None} | judge(counts, review, incomplete_runs)
     selection_runs = [cost for cost in run_costs if cost["purpose"] == "selection"]
     setup_total = sum(cost["setup_seconds"] or 0 for cost in selection_runs)
     mutant_total = sum(cost["mutant_seconds"] for cost in selection_runs)
@@ -266,12 +308,12 @@ def summarize(campaign):
 
 def markdown(summary):
     out = ["# Operators on app diffs", ""]
-    out += ["## Runs", "", "| Run | Project | Diff | Purpose | Setup | Builds | Mutants | Mutant time (timed / untimed / reused) | Order |",
-            "|---|---|---|---|---:|---:|---:|---|---|"]
+    out += ["## Runs", "", "| Run | Project | Diff | Purpose | Setup | Builds | Mutants | Mutant time (timed / untimed / reused) | Order | Incomplete |",
+            "|---|---|---|---|---:|---:|---:|---|---|---|"]
     for cost in summary["runs"]:
         setup = seconds(cost["setup_seconds"]) + (f" (no {', '.join(cost['setup_missing'])})" if cost["setup_missing"] else "")
         out.append(f"| {cost['run']} | {cost['project']} | {cost['diff']} | {cost['purpose']} | {setup} | {cost['builds'] if cost['builds'] is not None else '–'} "
-                   f"| {cost['generated']} | {seconds(cost['mutant_seconds'])} ({cost['timed']} / {cost['untimed']} / {cost['reused']}) | {'observed' if cost['order_observed'] else 'missing'} |")
+                   f"| {cost['generated']} | {seconds(cost['mutant_seconds'])} ({cost['timed']} / {cost['untimed']} / {cost['reused']}) | {'observed' if cost['order_observed'] else 'missing'} | {', '.join(cost['incomplete']) or 'no'} |")
     out += ["", "## Per project, diff and operator", "",
             "| Project | Diff | Operator | Made | CompileError (own / removed with it) | Reached | Detected | Survived | NotReached | Unresolved |",
             "|---|---|---|---:|---|---:|---:|---:|---:|---:|"]
@@ -284,7 +326,8 @@ def markdown(summary):
     for operator, data in summary["operators"].items():
         review = data["review"]
         equivalent = percent(data["equivalent_low"]) if data["equivalent_low"] == data["equivalent_high"] else f"{percent(data['equivalent_low'])} to {percent(data['equivalent_high'])}"
-        out.append(f"| {operator} | {data['generated']} | {data['compile_direct']} ({percent(data['compile_share'])}) | {data['reached']} "
+        compiled = percent(data["compile_share"]) if data["compile_share"] == data["compile_share_high"] else f"{percent(data['compile_share'])} to {percent(data['compile_share_high'])}"
+        out.append(f"| {operator} | {data['generated']} | {data['compile_direct']} ({compiled}) | {data['reached']} "
                    f"| {review['actionable']} / {review['equivalent']} / {review['uncertain']} / {review['unreviewed']} | {data['distinct_gaps']} "
                    f"| {seconds(data['seconds_per_gap'])} | {equivalent} | {data['verdict']} |")
     gaps = summary["gaps"]

@@ -3,7 +3,8 @@
  "durations": {
   "copySeconds": 4,
   "buildSeconds": 80,
-  "buildCount": 1
+  "buildCount": 1,
+  "generationSeconds": 0
  },
  "results": [
   {
@@ -773,6 +774,284 @@
    "killedBy": [],
    "attempts": 1,
    "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::ruleAccepted()::logical-connector::0000",
+    "operator": "logical-connector",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Accepted",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check0()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check1()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check2()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check3()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check4()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check5()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check6()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check7()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check8()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check9()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check10()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check11()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check12()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check13()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check14()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check15()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check16()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check17()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check18()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::check19()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::checkWith0()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "CompileError",
+   "killedBy": [],
+   "attempts": 1,
+   "detail": "error",
+   "collateral": true
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::checkWith1()::condition-negation::0000",
+    "operator": "condition-negation",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "CompileError",
+   "killedBy": [],
+   "attempts": 1,
+   "detail": "error",
+   "collateral": true
   }
  ]
 }
