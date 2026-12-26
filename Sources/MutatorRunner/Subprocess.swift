@@ -290,11 +290,12 @@ enum Subprocess {
     ///   - logPath: File to which standard output and standard error are written.
     ///   - timeout: When exceeded, the process group is stopped as `stop` says.
     ///   - stop: How a child that timed out, or that an interrupt (Ctrl-C) reaches, is stopped.
-    ///   - ignoresInterrupt: The command is part of the clean-up after an interrupt (deleting a worker simulator,
-    ///     stopping a test host): it runs although the interrupt flag is set.
+    ///   - interruptedBy: The stop of the run that the command belongs to: when that run is cut short, the child is
+    ///     stopped. nil for a command outside a run, and for one that is part of the clean-up after an interrupt
+    ///     (deleting a worker simulator, stopping a test host): it runs although its run was cut short.
     static func run(
         _ arguments: [String], cwd: String? = nil, environment: [String: String] = [:],
-        logPath: String, timeout: TimeInterval? = nil, stop: Stop = .graceful(seconds: 5), ignoresInterrupt: Bool = false,
+        logPath: String, timeout: TimeInterval? = nil, stop: Stop = .graceful(seconds: 5), interruptedBy runStop: RunStop?,
         watch: LogWatch? = nil
     ) throws -> ProcessOutcome {
         let pid = try start(arguments, cwd: cwd, environment: environment, logPath: logPath)
@@ -382,7 +383,7 @@ enum Subprocess {
                 }
             }
             // Interrupt (Ctrl-C): stop the child process group (counted separately from a timeout)
-            if !ignoresInterrupt, InterruptState.isInterrupted, !interruptSent {
+            if runStop?.isStopped == true, !interruptSent {
                 interruptSent = true
                 stopGroup()
             }
@@ -423,10 +424,10 @@ enum Subprocess {
 
     /// Returns the output as a string (for short commands).
     static func capture(_ arguments: [String], cwd: String? = nil, environment: [String: String] = [:], timeout: TimeInterval? = 120,
-                        ignoresInterrupt: Bool = false) throws -> (status: Int32, output: String) {
+                        interruptedBy runStop: RunStop?) throws -> (status: Int32, output: String) {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-\(UUID().uuidString).log").path
         defer { try? FileManager.default.removeItem(atPath: log) }
-        let outcome = try run(arguments, cwd: cwd, environment: environment, logPath: log, timeout: timeout, ignoresInterrupt: ignoresInterrupt)
+        let outcome = try run(arguments, cwd: cwd, environment: environment, logPath: log, timeout: timeout, interruptedBy: runStop)
         let output = (try? String(contentsOfFile: log, encoding: .utf8)) ?? ""
         return (outcome.status, output)
     }
@@ -464,64 +465,69 @@ final class RunningProcess {
     }
 }
 
-/// Whether an interrupt (Ctrl-C, SIGTERM) has been received.
-public enum InterruptState {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var flag = false
+/// Why a run was cut short.
+public enum StopReason: Sendable, Equatable {
+    /// An interrupt (Ctrl-C, SIGTERM, SIGHUP) that the command line routed to the run.
+    case interrupted
+    /// `--time-limit`: the time is up.
+    case timeLimit
+    /// `--stop-when-gate-decided`: the gate's result can no longer change ("passes: …", "fails: …").
+    case gateDecided(String)
+}
 
-    public static var isInterrupted: Bool {
+/// Whether one run has been cut short, and why.
+///
+/// Every `RunSession` has one of its own (#383): a time limit or a decided gate of one run does not reach another run
+/// in the same process. The run hands it to what it starts: the executor, the waits for child processes, the decisions
+/// to run something again and the shared test processes. The first reason wins; a later one leaves it as it is. A
+/// signal reaches a run only through `InterruptHandler`, which the command line installs for the run it starts.
+public final class RunStop: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopReason: StopReason?
+
+    public init() {}
+
+    /// Why the run was cut short; nil while it has not been.
+    public var reason: StopReason? {
         lock.lock()
         defer { lock.unlock() }
-        return flag
+        return stopReason
     }
 
-    static func set() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        let was = flag
-        flag = true
-        return was
-    }
-
-    nonisolated(unsafe) private static var limitFlag = false
+    /// The run has been cut short, for whatever reason: the child processes are stopped, nothing new is started, the
+    /// report of the results so far is written.
+    public var isStopped: Bool { reason != nil }
 
     /// The run was cut short by `--time-limit`, not by a signal.
-    public static var timeLimitReached: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return limitFlag
-    }
-
-    nonisolated(unsafe) private static var gateReason: String?
+    public var timeLimitReached: Bool { reason == .timeLimit }
 
     /// `--stop-when-gate-decided`: why the gate's result is decided ("passes: …", "fails: …"); nil if it was not.
-    public static var gateDecision: String? {
+    public var gateDecision: String? {
+        if case let .gateDecided(text) = reason { return text }
+        return nil
+    }
+
+    /// Cuts the run short for `reason` unless it was cut short before. True if this call did it.
+    @discardableResult
+    func stop(_ reason: StopReason) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return gateReason
+        guard stopReason == nil else { return false }
+        stopReason = reason
+        return true
     }
+
+    /// An interrupt reached the run. True if the run had been cut short before (by an earlier signal, the time limit or
+    /// a decided gate): the reason stays what it was, and the command line exits at once.
+    func interrupt() -> Bool { !stop(.interrupted) }
 
     /// The gate's result can no longer change: the run is cut short as by the time limit. False if the run was being
-    /// interrupted already.
-    static func decideGate(_ reason: String) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !flag else { return false }
-        flag = true
-        gateReason = reason
-        return true
-    }
+    /// cut short already.
+    func decideGate(_ reason: String) -> Bool { stop(.gateDecided(reason)) }
 
-    /// `--time-limit`: the time is up. The run is cut short as by an interrupt (the child processes are stopped,
-    /// the report of the results so far is written). False if the run was being interrupted already.
-    static func reachTimeLimit() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !flag else { return false }
-        flag = true
-        limitFlag = true
-        return true
-    }
+    /// `--time-limit`: the time is up. The run is cut short as by an interrupt (the child processes are stopped, the
+    /// report of the results so far is written). False if the run was being cut short already.
+    func reachTimeLimit() -> Bool { stop(.timeLimit) }
 }
 
 /// `--time-limit`: cuts the run short when the time is up, unless it has ended before (`cancel`).
@@ -529,13 +535,24 @@ public final class TimeLimit: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
 
-    init(seconds: Double, describedAs text: String) {
-        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [self] in
+    /// - Parameters:
+    ///   - deadline: Schedules `fire` at the deadline; the tool's tests fire it when they want to.
+    ///   - stop: The run that the limit belongs to. A deadline that comes after `cancel` (the run has ended, and another
+    ///     run may have started) changes nothing: the limit holds only the stop of its own run.
+    ///   - announce: Says that the limit stopped the run (standard error); not called when the run had already
+    ///     stopped for another reason.
+    init(seconds: Double, describedAs text: String, stopping stop: RunStop,
+         announce: @escaping @Sendable (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) },
+         deadline: (_ seconds: Double, _ fire: @escaping @Sendable () -> Void) -> Void = { seconds, fire in
+             DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: fire)
+         }) {
+        deadline(seconds) { [self] in
+            // The lock is held until the stop is set, so a `cancel` that returned has seen the deadline either not at
+            // all or done: a run that ended cannot be cut short afterwards
             lock.lock()
-            let stop = !cancelled
-            lock.unlock()
-            guard stop, InterruptState.reachTimeLimit() else { return }
-            FileHandle.standardError.write(Data("\n\(ToolInfo.name): the time limit (--time-limit \(text)) is reached; stopping child processes and writing the results so far...\n".utf8))
+            defer { lock.unlock() }
+            guard !cancelled, stop.reachTimeLimit() else { return }
+            announce("\n\(ToolInfo.name): the time limit (--time-limit \(text)) is reached; stopping child processes and writing the results so far...\n")
         }
     }
 
@@ -570,12 +587,23 @@ public final class TimeLimit: @unchecked Sendable {
 }
 
 /// On Ctrl-C (SIGINT), SIGTERM or SIGHUP (the terminal was closed), stops the running child processes, writes the report with the results so far and exits
-/// (`RunSession` checks `InterruptState` and cuts the run short). On a second signal, exits immediately.
+/// (the run that the signal is routed to is cut short: `RunStop`). On a second signal, exits immediately.
 /// Since this approach never rewrites the user's working tree, there is nothing to restore.
 public enum InterruptHandler {
+    private static let lock = NSLock()
     nonisolated(unsafe) private static var sources: [DispatchSourceSignal] = []
+    /// The stop that a signal reaches: that of the run that was installed last.
+    nonisolated(unsafe) private static var target: RunStop?
 
-    public static func install() {
+    /// - Parameter stop: The stop of the run that the command starts: the first signal cuts that run short. A signal
+    ///   after the run was cut short (by a signal, the time limit or a decided gate) exits at once. The handlers are
+    ///   installed once per process; a later call only routes the signals to its stop, so the stop of an earlier run
+    ///   is not reached any more.
+    public static func install(routingTo stop: RunStop) {
+        lock.lock()
+        defer { lock.unlock() }
+        target = stop
+        guard sources.isEmpty else { return }
         // SIGHUP too: without it the tool ends when its terminal closes, while xcodebuild and the test host, which are
         // in process groups of their own, run on (a mutant that loops forever, with nobody left to time it out) and
         // the worker simulators stay booted
@@ -583,7 +611,8 @@ public enum InterruptHandler {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .global())
             source.setEventHandler {
-                if InterruptState.set() {
+                guard let stop = lock.withLock({ target }) else { return }
+                if stop.interrupt() {
                     FileHandle.standardError.write(Data("\n\(ToolInfo.name): interrupted again; exiting now\n".utf8))
                     ChildRegistry.shared.terminateAll()
                     exit(130)

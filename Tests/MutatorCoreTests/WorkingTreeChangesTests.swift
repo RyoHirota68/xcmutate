@@ -2,7 +2,7 @@ import Foundation
 @testable import MutatorRunner
 import Testing
 
-/// `RunSession.commit(of:ignoring:)`: which changes of the working tree make a run's commit "with uncommitted changes".
+/// `RunSession.commit(of:ignoring:, interruptedBy: nil)`: which changes of the working tree make a run's commit "with uncommitted changes".
 /// The config files and the files the run writes do not; every other change does.
 @Suite struct WorkingTreeChangesTests {
     /// A scratch directory, removed afterwards. Not resolved: the paths given to `ignoring` then go through the
@@ -17,7 +17,7 @@ import Testing
     @discardableResult
     private func git(_ arguments: [String], in directory: URL) throws -> String {
         let result = try Subprocess.capture(["git", "-C", directory.path, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
-                                             "-c", "commit.gpgsign=false"] + arguments, timeout: 60)
+                                             "-c", "commit.gpgsign=false"] + arguments, timeout: 60, interruptedBy: nil)
         #expect(result.status == 0, "git \(arguments.joined(separator: " ")): \(result.output)")
         return result.output
     }
@@ -53,7 +53,7 @@ import Testing
                        base.appendingPathComponent("outside/impact.json").path]
             let configs = [root.appendingPathComponent("xcmutate.yml").path]
 
-            let clean = try #require(RunSession.commit(of: root, ignoring: own, configFiles: configs))
+            let clean = try #require(RunSession.commit(of: root, ignoring: own, configFiles: configs, interruptedBy: nil))
             #expect(!clean.commit.dirty)
             #expect(clean.changes.isEmpty)
             // A checkout of the commit does not have the config file: the report says so apart
@@ -61,7 +61,7 @@ import Testing
             #expect(try clean.commit.sha == git(["rev-parse", "HEAD"], in: repo).trimmingCharacters(in: .whitespacesAndNewlines))
 
             // Without them, the same tree has uncommitted changes
-            let all = try #require(RunSession.commit(of: root))
+            let all = try #require(RunSession.commit(of: root, interruptedBy: nil))
             #expect(all.commit.dirty)
             #expect(all.changes.contains("App/xcmutate.yml"))
 
@@ -69,11 +69,11 @@ import Testing
             try git(["add", "App/xcmutate.yml"], in: repo)
             try git(["commit", "-q", "-m", "config"], in: repo)
             try write("run: {timeoutFactor: 4}\n", "App/xcmutate.yml", in: repo)
-            let changed = RunSession.commit(of: root, ignoring: own, configFiles: configs)
+            let changed = RunSession.commit(of: root, ignoring: own, configFiles: configs, interruptedBy: nil)
             #expect(changed?.commit.dirty == false)
             #expect(changed?.commit.configChanged == true)
             try git(["checkout", "--", "App/xcmutate.yml"], in: repo)
-            #expect(RunSession.commit(of: root, ignoring: own, configFiles: configs)?.commit.configChanged == nil)
+            #expect(RunSession.commit(of: root, ignoring: own, configFiles: configs, interruptedBy: nil)?.commit.configChanged == nil)
         }
     }
 
@@ -90,7 +90,7 @@ import Testing
             try write("// new\n", "App/Tests/BTests.swift", in: repo)
             try write("x", "App/.build/xcmutate-work/src/A.swift", in: repo)
             try write("x", "App/.build/Generated.swift", in: repo)
-            let found = try #require(RunSession.commit(of: root, ignoring: own, configFiles: [root.appendingPathComponent("xcmutate.yml").path]))
+            let found = try #require(RunSession.commit(of: root, ignoring: own, configFiles: [root.appendingPathComponent("xcmutate.yml").path], interruptedBy: nil))
             #expect(found.commit.dirty)
             #expect(Set(found.changes) == ["App/Sources/A.swift", "App/Tests/BTests.swift", "App/.build/"])
         }
@@ -102,14 +102,14 @@ import Testing
             try makeRepository(repo)
             // A Markdown file can be a resource that a test reads
             try write("new\n", "App/Tests/Fixtures/table.md", in: repo)
-            #expect(RunSession.commit(of: repo)?.changes == ["App/Tests/Fixtures/"])
+            #expect(RunSession.commit(of: repo, interruptedBy: nil)?.changes == ["App/Tests/Fixtures/"])
             try FileManager.default.removeItem(at: repo.appendingPathComponent("App/Tests/Fixtures"))
             try write("changed\n", "README.md", in: repo)
-            #expect(RunSession.commit(of: repo)?.changes == ["README.md"])
+            #expect(RunSession.commit(of: repo, interruptedBy: nil)?.changes == ["README.md"])
             try git(["checkout", "--", "README.md"], in: repo)
 
             try git(["mv", "Notes.swift", "Notes.md"], in: repo)
-            let found = try #require(RunSession.commit(of: repo))
+            let found = try #require(RunSession.commit(of: repo, interruptedBy: nil))
             #expect(found.commit.dirty)
             #expect(found.changes == ["Notes.swift -> Notes.md"])
         }
@@ -121,7 +121,7 @@ import Testing
             try makeRepository(repo)
             try write("// changed\n", "App/Sources/A.swift", in: repo)
             let found = RunSession.commit(of: repo, configFiles: [repo.appendingPathComponent("xcmutate.yml").path],
-                                          environment: ["GIT_LITERAL_PATHSPECS": "1"])
+                                          environment: ["GIT_LITERAL_PATHSPECS": "1"], interruptedBy: nil)
             #expect(found?.changes == ["App/Sources/A.swift"])
         }
     }
@@ -147,12 +147,12 @@ import Testing
             config.writeImpactMap = repo.appendingPathComponent("impact.json")
             config.fingerprintIgnoredPaths = [repo.appendingPathComponent("mutation-report/mutation.json").path]
             let session = RunSession(config: config)
-            let found = try #require(RunSession.commit(of: repo, ignoring: session.ownPaths, configFiles: session.configPaths))
+            let found = try #require(RunSession.commit(of: repo, ignoring: session.ownPaths, configFiles: session.configPaths, interruptedBy: nil))
             #expect(found.changes.isEmpty)
             #expect(found.commit.configChanged == true)
 
             try write("// new\n", "mutation-report/Other.swift", in: repo)
-            #expect(RunSession.commit(of: repo, ignoring: session.ownPaths, configFiles: session.configPaths)?.changes == ["mutation-report/"])   // the untracked directory, as git lists it
+            #expect(RunSession.commit(of: repo, ignoring: session.ownPaths, configFiles: session.configPaths, interruptedBy: nil)?.changes == ["mutation-report/"])   // the untracked directory, as git lists it
         }
     }
 
@@ -163,7 +163,7 @@ import Testing
             try write("run: {}\n", "xcmutate.yml", in: repo)
             // GIT_TRACE writes lines to standard error for every command
             let found = try #require(RunSession.commit(of: repo, configFiles: [repo.appendingPathComponent("xcmutate.yml").path],
-                                                       environment: ["GIT_TRACE": "1"]))
+                                                       environment: ["GIT_TRACE": "1"], interruptedBy: nil))
             #expect(found.changes.isEmpty)
             #expect(!found.commit.sha.contains(" "))
         }
@@ -181,7 +181,7 @@ import Testing
             }
             guard fd >= 0 else { return }   // a file system that refuses such names
             close(fd)
-            let found = try #require(RunSession.commit(of: repo))
+            let found = try #require(RunSession.commit(of: repo, interruptedBy: nil))
             #expect(found.commit.dirty)
             #expect(found.changes == ["\"caf\\351.txt\""])
         }
@@ -194,7 +194,7 @@ import Testing
             try write("run: {}\n", "shared/xcmutate.yml", in: base)
             try FileManager.default.createSymbolicLink(atPath: repo.appendingPathComponent("App/xcmutate.yml").path,
                                                        withDestinationPath: base.appendingPathComponent("shared/xcmutate.yml").path)
-            let found = try #require(RunSession.commit(of: repo, configFiles: [repo.appendingPathComponent("App/xcmutate.yml").path]))
+            let found = try #require(RunSession.commit(of: repo, configFiles: [repo.appendingPathComponent("App/xcmutate.yml").path], interruptedBy: nil))
             #expect(found.changes.isEmpty)
             #expect(found.commit.configChanged == true)
         }

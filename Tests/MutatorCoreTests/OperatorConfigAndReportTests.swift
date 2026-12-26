@@ -616,16 +616,16 @@ struct ConfigJournalAndReportTests {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         try "let a = 1\n".write(to: dir.appendingPathComponent("A.swift"), atomically: true, encoding: .utf8)
-        let first = RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"])
-        #expect(first == RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"]))
-        #expect(first != RunFingerprint.compute(copyRoot: dir, parts: ["scheme=Other", "mutants=0:k"]))
+        let first = RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], interruptedBy: nil)
+        #expect(first == RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], interruptedBy: nil))
+        #expect(first != RunFingerprint.compute(copyRoot: dir, parts: ["scheme=Other", "mutants=0:k"], interruptedBy: nil))
         // A report written by the tool itself does not change the fingerprint (an interrupted run writes one).
         let reportPath = dir.appendingPathComponent("mutation.json")
         try "{}".write(to: reportPath, atomically: true, encoding: .utf8)
-        #expect(first != RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"]))
-        #expect(first == RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], ignoring: [reportPath.standardizedFileURL.path]))
+        #expect(first != RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], interruptedBy: nil))
+        #expect(first == RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], ignoring: [reportPath.standardizedFileURL.path], interruptedBy: nil))
         try "let a = 2\n".write(to: dir.appendingPathComponent("A.swift"), atomically: true, encoding: .utf8)
-        #expect(first != RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], ignoring: [reportPath.standardizedFileURL.path]))
+        #expect(first != RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], ignoring: [reportPath.standardizedFileURL.path], interruptedBy: nil))
     }
 
     // MARK: judgement
@@ -986,7 +986,7 @@ struct ConfigJournalAndReportTests {
         #expect(WorkDirectoryInfo.defaultDirectory(forRoot: URL(fileURLWithPath: "/repo")) != WorkDirectoryInfo.defaultDirectory(forRoot: URL(fileURLWithPath: "/repo2")))
         #expect(WorkDirectoryInfo.isUnderCacheRoot(WorkDirectoryInfo.defaultDirectory(forRoot: URL(fileURLWithPath: "/repo"))))
         #expect(!WorkDirectoryInfo.isRemovable(dir))
-        WorkDirectoryInfo.write(to: dir, root: URL(fileURLWithPath: "/nonexistent/root"))
+        WorkDirectoryInfo.write(to: dir, root: URL(fileURLWithPath: "/nonexistent/root"), interruptedBy: nil)
         #expect(WorkDirectoryInfo.isRemovable(dir))
         let entry = WorkDirectoryInfo.entry(dir)
         #expect(entry.info?.root == "/nonexistent/root")

@@ -57,12 +57,12 @@ public enum WorkDirectoryInfo {
         public var stem: String { String(WorkDirectoryInfo.stableHash(hashed), radix: 16) }
     }
 
-    public static func identity(forRoot root: URL) -> Identity {
+    public static func identity(forRoot root: URL, interruptedBy stop: RunStop?) -> Identity {
         // `--path-format=absolute` (git 2.31 and later) prints the common directory resolved; older versions print it
         // relative to the root, which `identity(root:commonDirectory:topLevel:)` resolves
         var output: String?
         for arguments in [["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"], ["rev-parse", "--git-common-dir", "--show-toplevel"]] {
-            if let result = try? Subprocess.capture(["git", "-C", root.path] + arguments, timeout: 60), result.status == 0 {
+            if let result = try? Subprocess.capture(["git", "-C", root.path] + arguments, timeout: 60, interruptedBy: stop), result.status == 0 {
                 output = result.output
                 break
             }
@@ -97,7 +97,7 @@ public enum WorkDirectoryInfo {
 
     /// The first default work directory of `root`.
     public static func defaultDirectory(forRoot root: URL, cacheRoot: URL = cacheRoot) -> URL {
-        directory(stem: identity(forRoot: root).stem, slot: 1, cacheRoot: cacheRoot)
+        directory(stem: identity(forRoot: root, interruptedBy: nil).stem, slot: 1, cacheRoot: cacheRoot)
     }
 
     static func directory(stem: String, slot: Int, cacheRoot: URL) -> URL {
@@ -126,7 +126,7 @@ public enum WorkDirectoryInfo {
     /// The default directories of `root` that exist: every slot, and the directories of earlier versions (per path,
     /// with and without `.noindex`).
     public static func existingDefaultDirectories(forRoot root: URL, cacheRoot: URL = cacheRoot) -> [URL] {
-        let stem = identity(forRoot: root).stem
+        let stem = identity(forRoot: root, interruptedBy: nil).stem
         let names = (try? FileManager.default.contentsOfDirectory(atPath: cacheRoot.path)) ?? []
         let slots = names.filter { parseDefaultName($0)?.stem == stem }.map { cacheRoot.appendingPathComponent($0) }
         let legacy = legacyDirectory(forRoot: root, cacheRoot: cacheRoot)
@@ -227,7 +227,7 @@ public enum WorkDirectoryInfo {
     /// then the latest), or stops: when there is none (`NothingToResume`), or when a process holds it (`ResumeTargetInUse`).
     public static func choose(forRoot root: URL, cacheRoot: URL = cacheRoot, identity given: Identity? = nil, resume: Bool = false) throws -> Choice {
         let fm = FileManager.default
-        let identity = given ?? Self.identity(forRoot: root)
+        let identity = given ?? Self.identity(forRoot: root, interruptedBy: nil)
         let rootComponent = RunFingerprint.rootComponent(root)
         let first = directory(stem: identity.stem, slot: 1, cacheRoot: cacheRoot)
         let legacy = legacyDirectory(forRoot: root, cacheRoot: cacheRoot)
@@ -352,11 +352,11 @@ public enum WorkDirectoryInfo {
     }
 
     /// - Parameter repository: the shared git directory of the root; looked up when not given.
-    public static func write(to directory: URL, root: URL, repository: String? = nil, now: Date = Date()) {
+    public static func write(to directory: URL, root: URL, repository: String? = nil, now: Date = Date(), interruptedBy stop: RunStop?) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let info = Info(tool: ToolInfo.name, toolVersion: ToolInfo.version, root: root.path,
                         lastUsedAt: ISO8601DateFormatter().string(from: now),
-                        repository: repository ?? identity(forRoot: root).repository)
+                        repository: repository ?? identity(forRoot: root, interruptedBy: stop).repository)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try? encoder.encode(info).write(to: directory.appendingPathComponent(fileName))
@@ -382,7 +382,7 @@ public enum WorkDirectoryInfo {
     public static func isRemovable(_ directory: URL) -> Bool { isOwn(directory) }
 
     public static func entry(_ directory: URL) -> Entry {
-        Entry(url: directory, info: read(directory), sizeBytes: size(of: directory, timeout: 600))
+        Entry(url: directory, info: read(directory), sizeBytes: size(of: directory, timeout: 600, interruptedBy: nil))
     }
 
     /// Every directory under the default cache root (including those made by versions before `.noindex`).
@@ -426,7 +426,7 @@ public enum WorkDirectoryInfo {
                 lock.release()
                 continue
             }
-            let size = size(of: url, timeout: 5)
+            let size = size(of: url, timeout: 5, interruptedBy: nil)
             if (try? remove(url, holding: lock)) != nil {
                 removed.append(Removed(entry: Entry(url: url, info: info, sizeBytes: size), unusedDays: Int(age / 86_400)))
             }
@@ -437,10 +437,11 @@ public enum WorkDirectoryInfo {
 
     /// Disk usage in bytes (`du -sk`; APFS clones are counted at their full size, so this is an upper bound), or nil
     /// when `du` did not finish within `timeout` seconds or was stopped by Ctrl-C.
-    /// - Parameter ignoresInterrupt: measure also after the run was cut short (by `--time-limit`), when Ctrl-C would
-    ///   otherwise stop `du` at once. A second Ctrl-C still ends the process.
-    public static func size(of directory: URL, timeout: TimeInterval, ignoresInterrupt: Bool = false) -> Int64? {
-        guard let result = try? Subprocess.capture(["/usr/bin/du", "-sk", directory.path], timeout: timeout, ignoresInterrupt: ignoresInterrupt),
+    /// - Parameter interruptedBy: The stop of the run during which the size is measured: `du` stops when that run is
+    ///   cut short. nil measures also after a run was cut short (by `--time-limit`), and outside a run. A second
+    ///   Ctrl-C still ends the process.
+    public static func size(of directory: URL, timeout: TimeInterval, interruptedBy stop: RunStop?) -> Int64? {
+        guard let result = try? Subprocess.capture(["/usr/bin/du", "-sk", directory.path], timeout: timeout, interruptedBy: stop),
               result.status == 0,
               let first = result.output.split(whereSeparator: { $0 == "\t" || $0 == " " }).first, let kilobytes = Int64(first) else { return nil }
         return kilobytes * 1024

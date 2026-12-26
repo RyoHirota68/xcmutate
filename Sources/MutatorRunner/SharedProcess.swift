@@ -178,9 +178,9 @@ enum SharedProcess {
 
     /// Runs `xcrun` with `arguments` for the driver build, until `deadline`: its output, or why there is none (a timeout
     /// is named as such).
-    static func xcrunOutput(_ arguments: [String], deadline: Date) -> Result<String, Unavailable> {
+    static func xcrunOutput(_ arguments: [String], deadline: Date, interruptedBy stop: RunStop?) -> Result<String, Unavailable> {
         xcrunOutput(arguments, deadline: deadline, directory: FileManager.default.temporaryDirectory, now: Date.init) { arguments, log, timeout in
-            try Subprocess.run(["/usr/bin/xcrun"] + arguments, logPath: log, timeout: timeout)
+            try Subprocess.run(["/usr/bin/xcrun"] + arguments, logPath: log, timeout: timeout, interruptedBy: stop)
         }
     }
 
@@ -209,9 +209,9 @@ enum SharedProcess {
     }
 
     /// The platform from `vtool -show-build`, for a file that `MachOBuildVersion` cannot read.
-    static func buildVersionFromVtool(binary: String, deadline: Date) throws -> (platform: String, minimumOS: String) {
+    static func buildVersionFromVtool(binary: String, deadline: Date, interruptedBy stop: RunStop?) throws -> (platform: String, minimumOS: String) {
         let output: String
-        switch xcrunOutput(["vtool", "-show-build", binary], deadline: deadline) {
+        switch xcrunOutput(["vtool", "-show-build", binary], deadline: deadline, interruptedBy: stop) {
         case .success(let text): output = text
         case .failure(let problem): throw Unavailable("the platform of \(binary) could not be read: \(problem.description)")
         }
@@ -240,8 +240,9 @@ enum SharedProcess {
     }
 
     /// Compiles the driver under `directory` (reused when the source and the target are unchanged): as a test bundle,
-    /// and as a dynamic library whose initializer starts the session in an app.
-    static func buildDriver(for target: Target, in directory: URL, log: URL) throws -> Driver {
+    /// and as a dynamic library whose initializer starts the session in an app. The commands stop when the run that
+    /// `stop` belongs to is cut short.
+    static func buildDriver(for target: Target, in directory: URL, log: URL, interruptedBy stop: RunStop?) throws -> Driver {
         guard let binary = Bundle(path: target.bundlePath)?.executablePath else {
             throw Unavailable("the test bundle \(target.bundlePath) has no executable")
         }
@@ -249,14 +250,14 @@ enum SharedProcess {
         uname(&system)
         let architecture = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         let deadline = Date().addingTimeInterval(xcrunTimeout)
-        let version = try MachOBuildVersion.read(path: binary, architecture: architecture) ?? buildVersionFromVtool(binary: binary, deadline: deadline)
+        let version = try MachOBuildVersion.read(path: binary, architecture: architecture) ?? buildVersionFromVtool(binary: binary, deadline: deadline, interruptedBy: stop)
         guard let toolchain = toolchainTarget(platform: version.platform, minimumOS: version.minimumOS, architecture: architecture) else {
             throw Unavailable("test bundles for the platform \(version.platform) are not supported")
         }
         // The log of a call has its standard error too, where a first call of a job may write warnings: the path is
         // the last line, and it must be a directory
         func xcrunDirectory(_ arguments: [String]) throws -> String {
-            let output = try xcrunOutput(["--sdk", toolchain.sdk] + arguments, deadline: deadline).get()
+            let output = try xcrunOutput(["--sdk", toolchain.sdk] + arguments, deadline: deadline, interruptedBy: stop).get()
             let path = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty } ?? ""
             var isDirectory: ObjCBool = false
             guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -294,14 +295,14 @@ enum SharedProcess {
                       "-Onone", "-suppress-warnings",
                       "-F", platformPath + "/Developer/Library/Frameworks", "-I", platformPath + "/Developer/usr/lib", "-L", platformPath + "/Developer/usr/lib",
                       "-module-name", name, "-emit-library"]
-        let compile = try Subprocess.run(common + ["-Xlinker", "-bundle", "-o", executable.path, sourceFile.path], logPath: log.path, timeout: 600)
+        let compile = try Subprocess.run(common + ["-Xlinker", "-bundle", "-o", executable.path, sourceFile.path], logPath: log.path, timeout: 600, interruptedBy: stop)
         guard compile.status == 0 else { throw Unavailable("the driver did not compile (log: \(log.path))") }
         let libraryLog = log.deletingPathExtension().appendingPathExtension("library.log")
         let link = try Subprocess.run(common + ["-Xlinker", "-init", "-Xlinker", "_" + SharedProcessDriverSource.directEntryPoint, "-o", library.path, sourceFile.path],
-                                      logPath: libraryLog.path, timeout: 600)
+                                      logPath: libraryLog.path, timeout: 600, interruptedBy: stop)
         guard link.status == 0 else { throw Unavailable("the driver did not compile as a library (log: \(libraryLog.path))") }
-        _ = try? Subprocess.capture(["/usr/bin/codesign", "-s", "-", "--force", bundle.path], timeout: 120)
-        _ = try? Subprocess.capture(["/usr/bin/codesign", "-s", "-", "--force", library.path], timeout: 120)
+        _ = try? Subprocess.capture(["/usr/bin/codesign", "-s", "-", "--force", bundle.path], timeout: 120, interruptedBy: stop)
+        _ = try? Subprocess.capture(["/usr/bin/codesign", "-s", "-", "--force", library.path], timeout: 120, interruptedBy: stop)
         fm.createFile(atPath: marker.path, contents: nil)
         return driver
     }
@@ -434,7 +435,7 @@ enum SharedProcess {
         }
 
         /// `resolveSimulatorRuntimeRoots(udids:lists:ask:isDirectory:)` with `simctl`.
-        static func resolveSimulatorRuntimeRoots(udids: [String]) -> (roots: [String: String], unresolved: [String: String]) {
+        static func resolveSimulatorRuntimeRoots(udids: [String], interruptedBy stop: RunStop?) -> (roots: [String: String], unresolved: [String: String]) {
             /// Standard output alone: `capture` mixes standard error into what it returns, and a warning there would
             /// spoil the JSON or the path. Standard error is kept for the reason of a failure.
             func run(_ arguments: [String]) -> Result<String, Unavailable> {
@@ -442,7 +443,7 @@ enum SharedProcess {
                 let output = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-simctl-\(UUID().uuidString).out").path
                 defer { try? FileManager.default.removeItem(atPath: output) }
                 guard let result = try? Subprocess.capture(["/bin/sh", "-c", "out=$1; shift; exec \"$@\" > \"$out\"", "sh", output,
-                                                            "/usr/bin/xcrun", "simctl"] + arguments, timeout: 120) else {
+                                                            "/usr/bin/xcrun", "simctl"] + arguments, timeout: 120, interruptedBy: stop) else {
                     return .failure(Unavailable("\(command) could not be started"))
                 }
                 guard result.status == 0, let text = try? String(contentsOfFile: output, encoding: .utf8) else {
@@ -1238,7 +1239,7 @@ enum SharedProcess {
     /// Copies what a process started by the tool left (the host's output, the command and how it ended, the driver's
     /// events, the plan) to `logs/<name>`, which outlives the session directory, and returns a text for the warning:
     /// where the copies are and the last lines the host wrote.
-    static func keepEvidence(sessionDirectory: URL, logs: URL, name: String) -> (directory: URL, note: String) {
+    static func keepEvidence(sessionDirectory: URL, logs: URL, name: String, interruptedBy stop: RunStop?) -> (directory: URL, note: String) {
         let fm = FileManager.default
         let kept = logs.appendingPathComponent(name)
         try? fm.removeItem(at: kept)
@@ -1270,7 +1271,7 @@ enum SharedProcess {
             let deadline = Date().addingTimeInterval(crashReportWait)
             repeat {
                 reports = crashReports(hostName: host, since: started)
-                if !reports.isEmpty || InterruptState.isInterrupted { break }
+                if !reports.isEmpty || stop?.isStopped == true { break }
                 Thread.sleep(forTimeInterval: 0.5)
             } while Date() < deadline
             if !reports.isEmpty {
@@ -1328,7 +1329,7 @@ enum SharedProcess {
         // line says which task)
         let predicate = "(process == \"SpringBoard\" OR process == \"runningboardd\") AND (eventMessage CONTAINS[c] \"exited\" OR eventMessage CONTAINS[c] \"termination reported\" OR eventMessage CONTAINS \"Terminating with context\" OR eventMessage CONTAINS \"process visibility to\")"
         guard let result = try? Subprocess.capture(["xcrun", "simctl", "spawn", udid, "log", "show", "--last", "\(max(lastSeconds, 20))s", "--style", "compact", "--predicate", predicate],
-                                                   timeout: 30, ignoresInterrupt: true), result.status == 0 else { return nil }
+                                                   timeout: 30, interruptedBy: nil), result.status == 0 else { return nil }
         return exitLines(inLog: result.output, processID: processID)
     }
 
@@ -1541,7 +1542,7 @@ enum SharedProcess {
             if result.events.done { result.ending = .done; break }
             if result.events.relaunched { result.ending = .exited; break }
             if exited { result.ending = .exited; break }
-            if InterruptState.isInterrupted { result.ending = .interrupted; break }
+            if xcode.isStopped { result.ending = .interrupted; break }
             // A host started by the tool that stays out of the front is suspended: it will not finish its tests
             if launcher == .direct, background.stalled(result.events.appStates, now: Date()) {
                 result.ending = .exited
@@ -1583,7 +1584,7 @@ enum SharedProcess {
         }
         if let simulatorApp {
             if result.events.processID == nil || result.ending == .timedOut || result.stoppedInBackground {
-                _ = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "terminate", simulatorApp.udid, simulatorApp.bundleIdentifier], timeout: 30, ignoresInterrupt: true)
+                _ = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "terminate", simulatorApp.udid, simulatorApp.bundleIdentifier], timeout: 30, interruptedBy: nil)
             }
         } else if launcher == .xcodebuild, result.ending == .timedOut || result.events.processID == nil {
             xcode.terminateHostApps(xctestrun: xctestrun, logDirectory: directory)

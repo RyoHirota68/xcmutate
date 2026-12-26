@@ -434,7 +434,7 @@ struct SharedProcessTests {
         var files = ["/usr/bin/true"]
         if let executable = Bundle.main.executablePath { files.append(executable) }
         for file in files {
-            let vtool = try Subprocess.capture(["/usr/bin/xcrun", "vtool", "-show-build", file], timeout: 120)
+            let vtool = try Subprocess.capture(["/usr/bin/xcrun", "vtool", "-show-build", file], timeout: 120, interruptedBy: nil)
             let fromVtool = try #require(SharedProcess.buildVersion(vtoolOutput: vtool.output), "\(file): \(vtool.output)")
             for architecture in ["arm64", "x86_64"] {
                 let read = try #require(MachOBuildVersion.read(path: file, architecture: architecture), "\(file)")
@@ -446,21 +446,21 @@ struct SharedProcessTests {
 
     @Test func anXcrunCallOfTheDriverBuildSaysWhyItGaveNothing() throws {
         let deadline = Date().addingTimeInterval(SharedProcess.xcrunTimeout)
-        #expect(SharedProcess.xcrunOutput(["--find", "xcmutate-no-such-tool"], deadline: deadline)
+        #expect(SharedProcess.xcrunOutput(["--find", "xcmutate-no-such-tool"], deadline: deadline, interruptedBy: nil)
             == .failure(SharedProcess.Unavailable("xcrun --find xcmutate-no-such-tool failed")))
-        let path = try SharedProcess.xcrunOutput(["--find", "vtool"], deadline: deadline).get()
+        let path = try SharedProcess.xcrunOutput(["--find", "vtool"], deadline: deadline, interruptedBy: nil).get()
         #expect(path.hasSuffix("vtool\n"))
         #expect(throws: SharedProcess.Unavailable("the platform of /nonexistent/binary could not be read: xcrun vtool -show-build /nonexistent/binary failed")) {
-            try SharedProcess.buildVersionFromVtool(binary: "/nonexistent/binary", deadline: deadline)
+            try SharedProcess.buildVersionFromVtool(binary: "/nonexistent/binary", deadline: deadline, interruptedBy: nil)
         }
         // The calls share one budget: none is started after it is spent
-        #expect(SharedProcess.xcrunOutput(["--find", "vtool"], deadline: Date().addingTimeInterval(-1))
+        #expect(SharedProcess.xcrunOutput(["--find", "vtool"], deadline: Date().addingTimeInterval(-1), interruptedBy: nil)
             == .failure(SharedProcess.Unavailable("xcrun --find vtool was not started: the xcrun calls of the driver build took \(Int(SharedProcess.xcrunTimeout)) s")))
     }
 
     /// A call that is still running at the deadline is stopped and named as out of time.
     @Test func anXcrunCallThatOutlastsTheBudgetIsStopped() {
-        #expect(SharedProcess.xcrunOutput(["sleep", "30"], deadline: Date().addingTimeInterval(1))
+        #expect(SharedProcess.xcrunOutput(["sleep", "30"], deadline: Date().addingTimeInterval(1), interruptedBy: nil)
             == .failure(SharedProcess.Unavailable("xcrun sleep 30 did not finish within the \(Int(SharedProcess.xcrunTimeout)) s of the xcrun calls of the driver build")))
     }
     #endif

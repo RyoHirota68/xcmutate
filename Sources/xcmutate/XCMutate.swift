@@ -1113,7 +1113,7 @@ struct Run: ParsableCommand {
         }
         if runner == .swiftpm {
             guard package != nil else { throw ValidationError("--runner swiftpm needs --package <directory of the Swift package>.") }
-            guard destination.allSatisfy({ SimulatorCheck.platform(forDestination: $0)?.os == "macOS" && SimulatorCheck.platform(forDestination: $0)?.isMacCatalyst == false }), destination.count == 1 else {
+            guard destination.allSatisfy({ SimulatorCheck.platform(forDestination: $0, interruptedBy: nil)?.os == "macOS" && SimulatorCheck.platform(forDestination: $0, interruptedBy: nil)?.isMacCatalyst == false }), destination.count == 1 else {
                 throw ValidationError("--runner swiftpm runs the tests on this Mac: leave out --destination, or give 'platform=macOS'.")
             }
             var unsupported: [String] = []
@@ -1261,6 +1261,9 @@ struct Run: ParsableCommand {
     }
 
     func runAndReport() throws {
+        // The stop of the one run that this command starts: the signal handler, the session and what follows the run
+        // read it (#383)
+        let stop = RunStop()
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let rootURL = RunSelection.root(given: root, cwd: cwd)
         guard FileManager.default.fileExists(atPath: rootURL.path) else { throw ValidationError("--root \(rootURL.path) does not exist") }
@@ -1404,7 +1407,7 @@ struct Run: ParsableCommand {
                 workURL = choice.directory
                 // Written now, so that a run that stops before the session starts leaves a directory that is known as
                 // the tool's (with its time of use) and is removed when unused like any other
-                WorkDirectoryInfo.write(to: workURL, root: rootURL, repository: choice.identity.repository)
+                WorkDirectoryInfo.write(to: workURL, root: rootURL, repository: choice.identity.repository, interruptedBy: nil)
                 for note in choice.notes { FileHandle.standardError.write(Data("\(ToolInfo.name): note: \(note)\n".utf8)) }
             } catch let error as WorkDirectoryInfo.AllInUse {
                 FileHandle.standardError.write(Data("\(ToolInfo.name): stopped: [work-dir] \(error)\n".utf8))
@@ -1434,8 +1437,8 @@ struct Run: ParsableCommand {
                 let automatic = workDir == nil && removeAfter > 0 ? ", or a run after \(removeAfter) days without use" : ""
                 // A few seconds at most. After Ctrl-C it is not measured (the user wants the run to end); after
                 // --time-limit or a decided gate it is, and a second Ctrl-C still ends the process
-                let byUser = InterruptState.isInterrupted && !InterruptState.timeLimitReached && InterruptState.gateDecision == nil
-                let size = byUser ? nil : WorkDirectoryInfo.size(of: workURL, timeout: 5, ignoresInterrupt: true)
+                let byUser = stop.reason == .interrupted
+                let size = byUser ? nil : WorkDirectoryInfo.size(of: workURL, timeout: 5, interruptedBy: nil)
                 FileHandle.standardError.write(Data("\(ToolInfo.name): work directory \(workURL.path): \(WorkDirectoryInfo.formatSize(size)), kept for the next run (`\(command)` removes it\(automatic))\n".utf8))
             }
         }
@@ -1480,7 +1483,7 @@ struct Run: ParsableCommand {
             generatorOptions: try Self.usage { try mutatorConfig.generatorOptions(extraArid: arid, extraDisabled: disableOperator, maxSwitches: maxSwitchesPerExpression, extraEnabled: enableOperator) })
 
         // Branches of `#if os(…)` that are not compiled for the destination hold no code that a test of this run can reach
-        config.generatorOptions.targetPlatform = SimulatorCheck.platform(forDestination: destination[0])
+        config.generatorOptions.targetPlatform = SimulatorCheck.platform(forDestination: destination[0], interruptedBy: nil)
         OperatorDeclarationSources.apply(to: &config.generatorOptions, root: rootURL,
                                          extraFiles: targetFiles.map { rootURL.appendingPathComponent($0).path })
         config.apply(executionPolicy(cwd: cwd))
@@ -1521,15 +1524,15 @@ struct Run: ParsableCommand {
         let (gate, earlierCommit) = try Self.gate(failUnder: failUnder, failOnSurvived: failOnSurvived, baselineReport: baselineReport, cwd: cwd)
 
         if reports.stopWhenGateDecided { config.stopWhenGateDecided = gate }
-        InterruptHandler.install()
+        InterruptHandler.install(routingTo: stop)
         if !noCaffeinate { SleepPrevention.start() }
         let runReport: RunReport
         do {
-            let session = RunSession(config: config)
+            let session = RunSession(config: config, stop: stop)
             session.heldLock = workChoice?.lock
             runReport = try session.run()
         } catch RunError.interrupted {
-            if InterruptState.timeLimitReached {
+            if stop.timeLimitReached {
                 // Nothing to report: the time was up during the build or the baseline
                 let message = "the time limit (--time-limit \(timeLimit ?? "")) was reached before the first mutant was run; there is no report. The limit has to leave room for the build and the two runs of the tests without mutants."
                 FileHandle.standardError.write(Data("\(ToolInfo.name): \(message)\n".utf8))
@@ -1989,7 +1992,9 @@ struct InitCommand: ParsableCommand {
         options.yes = yes
         options.force = force
         options.sample = max(sample, 1)
-        InterruptHandler.install()
+        let stop = RunStop()
+        options.stop = stop
+        InterruptHandler.install(routingTo: stop)
         do {
             let code = try ProjectSetup.perform(options) { FileHandle.standardError.write(Data("\(ToolInfo.name): \($0)\n".utf8)) }
             if code != 0 { throw ExitCode(code) }
@@ -2131,9 +2136,9 @@ struct Clean: ParsableCommand {
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         // Worker simulators (run --workers) whose run no longer exists. Always, whichever directories are asked for
         if dryRun {
-            for name in SimulatorWorkers.orphanNames() { print("would remove the worker simulator \(name) (its run no longer exists)") }
+            for name in SimulatorWorkers.orphanNames(interruptedBy: nil) { print("would remove the worker simulator \(name) (its run no longer exists)") }
         } else {
-            for name in SimulatorWorkers.removeOrphans() { print("removed the worker simulator \(name) (its run no longer exists)") }
+            for name in SimulatorWorkers.removeOrphans(interruptedBy: nil) { print("removed the worker simulator \(name) (its run no longer exists)") }
         }
         var entries: [WorkDirectoryInfo.Entry] = []
         if !dryRun { WorkDirectoryInfo.sweepTrash(in: WorkDirectoryInfo.cacheRoot) }

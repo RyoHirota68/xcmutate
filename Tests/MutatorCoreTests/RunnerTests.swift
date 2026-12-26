@@ -60,11 +60,11 @@ struct RunnerTests {
         let log = Scratch.unique("sub", suffix: ".log").path
         defer { try? FileManager.default.removeItem(atPath: log) }
         // 子プロセスの孫（sleep）までグループごと止まること
-        let outcome = try Subprocess.run(["/bin/sh", "-c", "sleep 30 & sleep 30; echo never"], logPath: log, timeout: 1)
+        let outcome = try Subprocess.run(["/bin/sh", "-c", "sleep 30 & sleep 30; echo never"], logPath: log, timeout: 1, interruptedBy: nil)
         #expect(outcome.timedOut)
         // SIGTERM is enough: the child does not inherit "ignore SIGTERM", so there is no wait for SIGKILL
         #expect(outcome.duration < 3)
-        let ok = try Subprocess.run(["/bin/sh", "-c", "echo hello; exit 3"], logPath: log)
+        let ok = try Subprocess.run(["/bin/sh", "-c", "echo hello; exit 3"], logPath: log, interruptedBy: nil)
         #expect(ok.status == 3)
         #expect(!ok.timedOut)
         #expect(try String(contentsOfFile: log, encoding: .utf8) == "hello\n")
@@ -75,10 +75,10 @@ struct RunnerTests {
         let log = Scratch.unique("sub", suffix: ".log").path
         defer { try? FileManager.default.removeItem(atPath: log) }
         let stubborn = ["/bin/sh", "-c", "trap '' TERM; sleep 30 & wait"]
-        let graceful = try Subprocess.run(stubborn, logPath: log, timeout: 0.5, stop: .graceful(seconds: 1))
+        let graceful = try Subprocess.run(stubborn, logPath: log, timeout: 0.5, stop: .graceful(seconds: 1), interruptedBy: nil)
         #expect(graceful.timedOut)
         #expect(graceful.duration > 1.4 && graceful.duration < 4, "\(graceful.duration)")
-        let immediate = try Subprocess.run(stubborn, logPath: log, timeout: 0.5, stop: .immediate)
+        let immediate = try Subprocess.run(stubborn, logPath: log, timeout: 0.5, stop: .immediate, interruptedBy: nil)
         #expect(immediate.timedOut)
         #expect(immediate.duration < 1.5, "\(immediate.duration)")
         #expect(immediate.status == 128 + SIGKILL)
@@ -91,12 +91,12 @@ struct RunnerTests {
     @Test func childrenGetTheDefaultSignalActions() throws {
         let log = Scratch.unique("sub", suffix: ".log").path
         defer { try? FileManager.default.removeItem(atPath: log) }
-        // Ignore the signals in this process for the length of the spawn, as `InterruptHandler.install()` does
+        // Ignore the signals in this process for the length of the spawn, as `InterruptHandler.install(routingTo:)` does
         let signals = [SIGTERM, SIGHUP]
         let previous = signals.map { signal($0, SIG_IGN) }
         defer { for (sig, handler) in zip(signals, previous) { signal(sig, handler) } }
         // A shell started with a signal ignored cannot trap or reset it and keeps ignoring it: SIGTERM would not end it
-        let outcome = try Subprocess.run(["/bin/sh", "-c", "sleep 30"], logPath: log, timeout: 0.5, stop: .graceful(seconds: 20))
+        let outcome = try Subprocess.run(["/bin/sh", "-c", "sleep 30"], logPath: log, timeout: 0.5, stop: .graceful(seconds: 20), interruptedBy: nil)
         #expect(outcome.timedOut)
         #expect(outcome.duration < 3, "SIGTERM did not stop the child: \(outcome.duration)s")
     }
@@ -107,7 +107,7 @@ struct RunnerTests {
         defer { try? FileManager.default.removeItem(atPath: log) }
         let home = try #require(ProcessInfo.processInfo.environment["HOME"])
         let script = ["/bin/sh", "-c", "echo \"${HOME-unset} $EXTRA\""]
-        #expect(try Subprocess.run(script, environment: ["EXTRA": "x"], logPath: log).status == 0)
+        #expect(try Subprocess.run(script, environment: ["EXTRA": "x"], logPath: log, interruptedBy: nil).status == 0)
         #expect(try String(contentsOfFile: log, encoding: .utf8) == "\(home) x\n")
         func spawned(_ child: RunningProcess) throws -> String {
             while child.poll() == nil { usleep(10_000) }
@@ -233,11 +233,11 @@ struct RunnerTests {
         try ".build/\n".write(to: repo.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
         try fm.createDirectory(at: repo.appendingPathComponent(".build"), withIntermediateDirectories: true)
         try "x".write(to: repo.appendingPathComponent(".build/junk"), atomically: true, encoding: .utf8)
-        _ = try Subprocess.capture(["git", "-C", repo.path, "init", "-q"])
-        _ = try Subprocess.capture(["git", "-C", repo.path, "add", "Sources/A.swift", ".gitignore"])
+        _ = try Subprocess.capture(["git", "-C", repo.path, "init", "-q"], interruptedBy: nil)
+        _ = try Subprocess.capture(["git", "-C", repo.path, "add", "Sources/A.swift", ".gitignore"], interruptedBy: nil)
         try "b".write(to: repo.appendingPathComponent("Sources/B.swift"), atomically: true, encoding: .utf8)  // 未追跡
         let copy = base.appendingPathComponent("copy")
-        let count = try WorkCopy.create(from: repo, to: copy)
+        let count = try WorkCopy.create(from: repo, to: copy, interruptedBy: nil)
         #expect(count == 3)
         #expect(fm.fileExists(atPath: copy.appendingPathComponent("Sources/B.swift").path))
         #expect(!fm.fileExists(atPath: copy.appendingPathComponent(".build/junk").path))

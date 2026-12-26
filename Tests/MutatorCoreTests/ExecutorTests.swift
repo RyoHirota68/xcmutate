@@ -41,6 +41,13 @@ import Testing
         /// What ran, in order: `m3` a mutant, `c` the tests without mutants; `@1` on worker 1.
         var log: [String] = []
         var sharedDestination = false
+        /// A run (as in `log`) during which the run's stop is set, as an interrupt would set it while that run goes on.
+        var stopDuring: (run: String, stop: RunStop)?
+
+        /// Call with `lock` held, after the run is in `log`.
+        private func stopIfAsked() {
+            if let stopDuring, log.last == stopDuring.run { stopDuring.stop.stop(.interrupted) }
+        }
 
         private func summary(failed: Bool, crashed: Bool = false) -> TestSummary {
             // A crash ends the process: fewer tests ran than in the baseline
@@ -80,6 +87,7 @@ import Testing
             lock.lock()
             defer { running -= 1; lock.unlock() }
             log.append("m\(mutant.id)" + (worker == 0 ? "" : "@\(worker)"))
+            stopIfAsked()
             if broken.contains(worker) {
                 return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 70, timedOut: false, summary: nil, activated: false,
                                           runnerErrorPattern: "Unable to boot", durationSeconds: 0.1, timeoutSeconds: 60), "log")
@@ -119,6 +127,7 @@ import Testing
             lock.lock()
             defer { lock.unlock() }
             log.append("c" + (worker == 0 ? "" : "@\(worker)"))
+            stopIfAsked()
             if broken.contains(worker) { return (false, [], "log", 0.1) }
             if let runs = lasting[place(worker)], runs > 0 {
                 lasting[place(worker)] = runs - 1
@@ -133,12 +142,12 @@ import Testing
     }
 
     private func run(_ model: Model, mutants count: Int, workers: Int = 1, confirmation: KillConfirmation = .auto,
-                     in directory: URL) throws -> MutantExecutor {
+                     stop: RunStop = RunStop(), in directory: URL) throws -> MutantExecutor {
         let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
                                  extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
         let config = RunConfiguration(root: directory, files: [], changedLines: nil, onlyKeys: [], xcode: xcode, prepareCommand: nil,
                                       workDirectory: directory.appendingPathComponent("work"))
-        let session = RunSession(config: config)
+        let session = RunSession(config: config, stop: stop)
         let journal = Journal(url: directory.appendingPathComponent("journal-\(UUID().uuidString).jsonl"))
         try journal.start(fingerprint: "test")
         let invocation = Xcode(options: xcode, derivedData: directory)
@@ -172,6 +181,42 @@ import Testing
             #expect(leaks.count == 1)
             #expect(leaks.first?.key == ConfigJournalAndReportTests.mutant(0).key)
             #expect(leaks.first?.message.contains("LeakTests/testAudit()") == true)
+        }
+    }
+
+    /// The run is stopped (an interrupt, the time limit) while a mutant's tests run: what that run saw is not a result
+    /// of the mutant, which is left as not run, and nothing runs after it, not even the run without mutants that the
+    /// failed run would otherwise call for after the last mutant.
+    @Test func aRunStoppedDuringAMutantIsNotAResult() throws {
+        try withTemporaryDirectory { directory in
+            let model = Model()
+            model.behaviours = [0: .passes, 1: .passes, 2: .fails, 3: .passes]
+            let stop = RunStop()
+            model.stopDuring = ("m2", stop)
+            let executor = try run(model, mutants: 4, stop: stop, in: directory)
+            #expect((0..<4).map { executor.results[$0]?.status } == [.survived, .survived, nil, nil])
+            #expect(executor.pending.contains(ConfigJournalAndReportTests.mutant(2).key))
+            #expect(model.log == ["m0", "m1", "m2"])
+            #expect(executor.settleDestinations().isEmpty)
+            #expect(model.log == ["m0", "m1", "m2"])
+        }
+    }
+
+    /// The run is stopped during the run without mutants that must pass before the next mutant: that mutant is left
+    /// as not run, the run without mutants is not tried a second time, and none runs after the last mutant either.
+    @Test func aRunStoppedDuringARunWithoutMutantsLeavesTheNextMutantNotRun() throws {
+        try withTemporaryDirectory { directory in
+            let model = Model()
+            model.behaviours = [0: .failsAndLeavesState, 1: .passes, 2: .fails, 3: .passes]
+            let stop = RunStop()
+            model.stopDuring = ("c", stop)
+            let executor = try run(model, mutants: 4, stop: stop, in: directory)
+            #expect((0..<4).map { executor.results[$0]?.status } == [.killed, nil, nil, nil])
+            #expect(executor.pending.contains(ConfigJournalAndReportTests.mutant(1).key))
+            #expect(model.log == ["m0", "c"])
+            // The destination has not passed without mutants since mutant 0, but the run is over: nothing more runs
+            #expect(executor.settleDestinations().isEmpty)
+            #expect(model.log == ["m0", "c"])
         }
     }
 
@@ -452,10 +497,11 @@ import Testing
     /// the run being resumed (true: a test failed), and the others in `reached` run with `behaviours`. With `stop`, the
     /// gate is decided as the run goes; the decision is recorded and does not cut the run short, so that the report of
     /// the whole run is there to compare with. The report and the gates are made as `RunSession` and `run` make them
-    /// for a run that the decision cut short: the mutants that had not run are left out.
+    /// for a run that the decision cut short: the mutants that had not run are left out. With `runStop`, nothing is
+    /// recorded: the decision cuts short the session whose stop that is, as in the tool.
     private func gateRun(_ gate: Gate, count: Int, settled: [Int: MutantStatus], reached: Set<Int>, behaviours: [Int: Model.Behaviour],
                          resumed: [Int: Bool] = [:], accepted: Set<Int> = [], stop: Bool = true, interruptedAlready: Bool = false,
-                         in directory: URL) throws -> GateRun {
+                         runStop: RunStop? = nil, in directory: URL) throws -> GateRun {
         let model = Model()
         model.behaviours = behaviours
         let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
@@ -487,21 +533,23 @@ import Testing
                                                                                     durationSeconds: 0.1, timeoutSeconds: 60)))
         }
         let invocation = Xcode(options: xcode, derivedData: directory)
+        let record: @Sendable (String) -> Bool = { [model] reason in
+            model.lock.lock()
+            let log = model.log
+            model.lock.unlock()
+            decisions.lock.lock()
+            defer { decisions.lock.unlock() }
+            if decisions.first == nil { decisions.first = (reason, log) }
+            // An interrupt that came first keeps the run's reason, as `RunStop.decideGate` does
+            return !interruptedAlready
+        }
         let executor = MutantExecutor(
-            inputs: .init(session: RunSession(config: config), config: config, journal: journal, xctestrun: directory.appendingPathComponent("none.xctestrun"),
+            inputs: .init(session: RunSession(config: config, stop: runStop ?? RunStop()), config: config, journal: journal,
+                          xctestrun: directory.appendingPathComponent("none.xctestrun"),
                           xcode: invocation, evidence: BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0), selector: nil, timeout: 60,
                           baselineTimeout: 60, shared: nil, switchCount: count, confirmation: .auto, sharedDestination: false, runner: model,
                           settledBefore: before,
-                          decideGate: { [model] reason in
-                              model.lock.lock()
-                              let log = model.log
-                              model.lock.unlock()
-                              decisions.lock.lock()
-                              defer { decisions.lock.unlock() }
-                              if decisions.first == nil { decisions.first = (reason, log) }
-                              // An interrupt that came first keeps the run's reason, as `InterruptState.decideGate` does
-                              return !interruptedAlready
-                          },
+                          decideGate: runStop == nil ? record : nil,
                           gateProgress: MutantExecutor.ProgressSink { message in
                               decisions.lock.lock()
                               defer { decisions.lock.unlock() }
@@ -551,6 +599,31 @@ import Testing
                 #expect(early.failures == whole.failures)
                 #expect(Gate.exit(of: early.failures)?.code == (passes ? nil : ExitCodes.belowThreshold))
             }
+        }
+    }
+
+    /// Without a recorder, a decided gate cuts short the executor's own session (#383): its stop says why, the mutant
+    /// after the decision is not run, and the stop of another session is left as it was.
+    @Test func aDecidedGateCutsShortOnlyItsOwnRun() throws {
+        try withTemporaryDirectory { directory in
+            let own = RunStop()
+            let other = RunStop()
+            let run = try gateRun(Gate(failUnder: 70), count: 6, settled: [0: .killed, 1: .killed, 2: .killed], reached: [3, 4, 5],
+                                  behaviours: [3: .passes, 4: .passes, 5: .fails], runStop: own, in: directory)
+            #expect(run.decision?.hasPrefix("fails: --fail-under, the score cannot reach 70.0%") == true, "\(run.decision ?? "")")
+            #expect(own.reason == run.decision.map { .gateDecided($0) })
+            #expect(own.isStopped && !own.timeLimitReached)
+            #expect(run.log.filter { $0.hasPrefix("m") } == ["m3", "m4"])
+            #expect(run.report.pendingKeys == [ConfigJournalAndReportTests.mutant(5).key])
+            #expect(run.progress.count == 1)
+            #expect(other.reason == nil)
+            // A run after it, in the same process, starts without a reason and runs every mutant
+            let next = RunStop()
+            let again = try gateRun(Gate(failUnder: 70), count: 6, settled: [0: .killed, 1: .killed, 2: .killed], reached: [3, 4, 5],
+                                    behaviours: [3: .passes, 4: .passes, 5: .fails], stop: false, runStop: next, in: directory)
+            #expect(next.reason == nil)
+            #expect(again.log.filter { $0.hasPrefix("m") } == ["m3", "m4", "m5"])
+            #expect(again.report.pendingKeys.isEmpty)
         }
     }
 

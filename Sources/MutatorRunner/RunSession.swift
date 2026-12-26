@@ -254,9 +254,16 @@ public final class RunSession {
     /// taking the first one that no other run holds). Otherwise `run()` takes it.
     public var heldLock: WorkDirectoryLock?
 
-    public init(config: RunConfiguration) {
+    /// Whether this run has been cut short, and why: by the time limit, a decided gate or a signal that the command line
+    /// routed to it (`InterruptHandler`). It belongs to this run alone; another session in the process has its own.
+    public let stop: RunStop
+
+    /// - Parameter stop: The stop of the run; the command line gives the one that its signal handler reaches. One stop
+    ///   serves one run: a stop that was set stays set.
+    public init(config: RunConfiguration, stop: RunStop = RunStop()) {
         self.config = config
         policy = ExecutionPolicy(config)
+        self.stop = stop
         let work = config.workDirectory
         layout = RunLayout(root: config.root, copyRoot: config.copyRoot, workDirectory: work)
         sourceDirectory = layout.rootInCopy
@@ -267,7 +274,7 @@ public final class RunSession {
         logsDirectory = work.appendingPathComponent("logs")
         sessionsDirectory = work.appendingPathComponent("shared-process")
         reuseStoreURL = work.appendingPathComponent("reuse/killed.json")
-        xcode = Xcode(options: config.xcode, derivedData: derivedData)
+        xcode = Xcode(options: config.xcode, derivedData: derivedData, stop: stop)
         names = Instrumenter.EnvironmentNames(token: Instrumenter.EnvironmentNames.token(
             forWorkDirectory: work.standardizedFileURL.resolvingSymlinksInPath().path))
     }
@@ -282,7 +289,7 @@ public final class RunSession {
         try ExecutionPolicy.validate(config)
         // Nothing is deleted or created before the work directory is known to be the tool's own and not in use
         if let refusal = WorkDirectoryGuard.refusal(directory: config.workDirectory, root: config.root, copyRoot: config.copyRoot,
-                                                    ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: self.config.copyRoot ?? self.config.root) }) {
+                                                    ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: self.config.copyRoot ?? self.config.root, interruptedBy: self.stop) }) {
             throw RunError.stage("work-dir", refusal.description, log: nil)
         }
         let workLock: WorkDirectoryLock
@@ -302,11 +309,11 @@ public final class RunSession {
         defer { PackageLockFiles.removeKnown(derivedData: derivedData) }
         // --workers with a simulator by name that is not one simulator here: not a Mac, where the workers would share
         // the destination, but a destination to name better (checked before the build, not after the baseline)
-        if config.workers > 1 + config.additionalDestinations.count, let json = SimulatorWorkers.listJSON(),
+        if config.workers > 1 + config.additionalDestinations.count, let json = SimulatorWorkers.listJSON(interruptedBy: stop),
            let refusal = SimulatorCheck.workersRefusal(forDestination: config.xcode.destination, simctlJSON: json) {
             throw RunError.stage("workers", refusal, log: nil)
         }
-        WorkDirectoryInfo.write(to: config.workDirectory, root: config.root)
+        WorkDirectoryInfo.write(to: config.workDirectory, root: config.root, interruptedBy: stop)
         // The logs of the run before this one are kept, one generation of them, in `logs-previous`: a log that is
         // looked for only after the next run has started was gone before (the one run in which a crashing mutant
         // became a Timeout could not be explained for that reason). `clean` removes both with the work directory.
@@ -390,14 +397,14 @@ public final class RunSession {
         }
         durations.generationSeconds = Date().timeIntervalSince(start)
         progress("\(selected.count) mutant\(selected.count == 1 ? "" : "s") in \(config.files.count) file\(config.files.count == 1 ? "" : "s") (\(ignored.count) ignored)")
-        let timeLimit = config.timeLimit.map { TimeLimit(seconds: $0, describedAs: config.timeLimitText ?? "\(Int($0))s") }
+        let timeLimit = config.timeLimit.map { TimeLimit(seconds: $0, describedAs: config.timeLimitText ?? "\(Int($0))s", stopping: stop) }
         defer { timeLimit?.cancel() }
         /// The warning of a run that was cut short: by the time limit, or by a signal.
         func cutShort(_ what: String) -> RunWarning {
-            if let decision = InterruptState.gateDecision {
+            if let decision = stop.gateDecision {
                 return RunWarning(kind: "gateDecided", message: "The gate's result was decided before every mutant had run (\(decision); --stop-when-gate-decided)\(what)")
             }
-            return InterruptState.timeLimitReached
+            return stop.timeLimitReached
                 ? RunWarning(kind: "timeLimit", message: "The time limit (--time-limit \(config.timeLimitText ?? "")) was reached\(what)")
                 : RunWarning(kind: "interrupted", message: "The run was interrupted\(what)")
         }
@@ -412,7 +419,7 @@ public final class RunSession {
         var pending: [String] = []
         var resumedCount = 0
         var reuseSummary: RunReport.ReuseSummary?
-        let commit = Self.commit(of: config.root, ignoring: ownPaths, configFiles: configPaths)?.commit
+        let commit = Self.commit(of: config.root, ignoring: ownPaths, configFiles: configPaths, interruptedBy: stop)?.commit
 
         // What the run after the verdicts learned about infection; nil until it passed (or with --no-record-infection)
         var infection: InfectionRecord?
@@ -439,7 +446,7 @@ public final class RunSession {
                 ignored: config.onlyKeys.isEmpty ? ignored : [], warnings: warnings,
                 testSelection: testSelection, acceptance: acceptance, generator: config.generatorOptions.settingsDescription,
                 started: totalStart, finished: Date(), commit: commit, interrupted: interrupted,
-                timeLimitReached: InterruptState.timeLimitReached, gateDecision: InterruptState.gateDecision,
+                timeLimitReached: stop.timeLimitReached, gateDecision: stop.gateDecision,
                 sampling: sampling, shard: shardInfo, pendingKeys: pending, resumedCount: resumedCount, reuse: reuseSummary,
                 settings: config.settings, reproduction: config.reproduction, excluded: config.excluded,
                 macroTargetFiles: macroTargetFiles, filesGiven: config.filesWereGiven).build()
@@ -452,7 +459,7 @@ public final class RunSession {
 
         // Record (journal): start anew, or continue from the previous run with --resume
         // One reading of the repository for the fingerprint and for what it says changed
-        let (fingerprint, fingerprintComponents) = RunFingerprint.snapshot(copyRoot: layout.copyRoot, parts: fingerprintParts(selected), ignoring: config.fingerprintIgnoredPaths)
+        let (fingerprint, fingerprintComponents) = RunFingerprint.snapshot(copyRoot: layout.copyRoot, parts: fingerprintParts(selected), ignoring: config.fingerprintIgnoredPaths, interruptedBy: stop)
         if config.resume {
             guard journal.load(), let header = journal.header else {
                 throw RunError.stage("resume", "no journal of an earlier run in \(journal.url.path); run without --resume", log: nil)
@@ -483,13 +490,13 @@ public final class RunSession {
             try journal.start(fingerprint: fingerprint, components: fingerprintComponents)
         }
         func stopIfInterrupted() throws {
-            if InterruptState.isInterrupted { throw RunError.interrupted }
+            if stop.isStopped { throw RunError.interrupted }
         }
 
         // 2. Work copy
         start = Date()
         RunProgress.begin("work copy")
-        let copied = try WorkCopy.create(from: layout.copyRoot, to: layout.sourceDirectory)
+        let copied = try WorkCopy.create(from: layout.copyRoot, to: layout.sourceDirectory, interruptedBy: stop)
         // Clone the SPM package cache into DerivedData's default location (SourcePackages).
         // Some projects have build scripts that reference `$BUILD_DIR/../../SourcePackages`, so this is
         // more reliable than pointing elsewhere with -clonedSourcePackagesDirPath.
@@ -498,7 +505,7 @@ public final class RunSession {
             if !FileManager.default.fileExists(atPath: target.path) {
                 try FileManager.default.createDirectory(at: derivedData, withIntermediateDirectories: true)
                 let log = logsDirectory.appendingPathComponent("package-cache.log")
-                let outcome = try Subprocess.run(["/bin/cp", "-cR", cache.path, target.path], logPath: log.path)
+                let outcome = try Subprocess.run(["/bin/cp", "-cR", cache.path, target.path], logPath: log.path, interruptedBy: stop)
                 guard outcome.status == 0 else {
                     throw RunError.stage("prepare", "failed to clone the package cache \(cache.path)", log: log.path)
                 }
@@ -509,7 +516,7 @@ public final class RunSession {
             let log = logsDirectory.appendingPathComponent("prepare.log")
             // Pass the original root in an environment variable so that ignored files (generated artifacts, secret settings) can be copied from their original location
             let outcome = try Subprocess.run(["/bin/sh", "-c", command], cwd: sourceDirectory.path,
-                                             environment: [RunSession.originalRootEnvironmentVariable: config.root.path], logPath: log.path)
+                                             environment: [RunSession.originalRootEnvironmentVariable: config.root.path], logPath: log.path, interruptedBy: stop)
             try stopIfInterrupted()
             guard outcome.status == 0 else {
                 throw RunError.stage("prepare", "prepare command failed with status \(outcome.status)", log: log.path)
@@ -546,7 +553,7 @@ public final class RunSession {
         // A simulator that is not booted is booted and shut down by xcodebuild for every test run: a destination that
         // is shut down is booted once, while the build runs, and shut down again when the run ends (also after an
         // interrupt or a failure). One that is booted is left as it is.
-        let destinationBoot = DestinationBoot()
+        let destinationBoot = DestinationBoot(simctl: DestinationBoot.liveSimctl(stop))
         defer { destinationBoot.restore() }
         if config.xcode.runner == .xcodebuild {
             destinationBoot.start(destinations: [config.xcode.destination] + config.additionalDestinations)
@@ -673,7 +680,7 @@ public final class RunSession {
         var runXcode = xcode
         var impactMapDigest: String?
         if policy.testSelection == .auto {
-            let testPaths = (try? WorkCopy.listFiles(root: config.root))?.filter { $0.hasSuffix(".swift") && TestSelector.isTestPath($0) } ?? []
+            let testPaths = (try? WorkCopy.listFiles(root: config.root, interruptedBy: stop))?.filter { $0.hasSuffix(".swift") && TestSelector.isTestPath($0) } ?? []
             let testFiles = testPaths.compactMap { path in
                 (try? String(contentsOf: config.root.appendingPathComponent(path), encoding: .utf8)).map { (path: path, source: $0) }
             }
@@ -783,7 +790,7 @@ public final class RunSession {
             watch: LogWatch(stallLimit: .infinity, alsoWatch: [baselineTrace.path]))
         try stopIfInterrupted()
         durations.baselineSeconds = baselineOutcome.duration
-        let baselineSummary = TestSummary.load(baselineBundle)
+        let baselineSummary = TestSummary.load(baselineBundle, interruptedBy: stop)
         // --only-testing / --skip-testing values that match no test: xcodebuild and swift test pass over them silently.
         // Also named when the baseline does not pass, since such a value may have left in the tests that failed. The
         // suites of a baseline that was stopped or gave no summary are part of what would have run: then only the
@@ -840,10 +847,10 @@ public final class RunSession {
         if policy.narrowsByReach {
             let reach = TestReach.parse((try? String(decoding: Data(contentsOf: baselineTrace), as: UTF8.self)) ?? "")
             reached = reach.reached
-            let made = ReachSelector(reach: reach, suites: TestSuiteInfo.load(baselineBundle) ?? [], totalTestCount: summary.totalTestCount)
+            let made = ReachSelector(reach: reach, suites: TestSuiteInfo.load(baselineBundle, interruptedBy: stop) ?? [], totalTestCount: summary.totalTestCount)
             selector = made
             if let mapURL = config.writeImpactMap {
-                if made.usable, let (commit, changes) = Self.commit(of: config.root, ignoring: ownPaths, configFiles: configPaths) {
+                if made.usable, let (commit, changes) = Self.commit(of: config.root, ignoring: ownPaths, configFiles: configPaths, interruptedBy: stop) {
                     // Every mutant of each file: no changed lines only, no --only, no sample, no shard
                     let wholeFiles = config.changedLines == nil && config.onlyKeys.isEmpty && sampling == nil && shardInfo == nil
                     // Every test of each suite: no single tests, no skipped tests (by option or at run time), no test plan
@@ -896,9 +903,9 @@ public final class RunSession {
         var reuseStore: ReuseStore?
         if config.reuse {
             // Without the version of the toolchain nothing is known to be built as before: nothing is reused or kept
-            let toolchain = BuildTestIdentity.toolchain(runner: config.xcode.runner, cwd: config.xcode.workingDirectory)
+            let toolchain = BuildTestIdentity.toolchain(runner: config.xcode.runner, cwd: config.xcode.workingDirectory, interruptedBy: stop)
             reuseEnvironment = toolchain.map { Reuse.environment(config: config, toolchain: $0) } ?? ""
-            let state = ReuseState.scan(root: layout.copyRoot, ignoring: config.fingerprintIgnoredPaths)
+            let state = ReuseState.scan(root: layout.copyRoot, ignoring: config.fingerprintIgnoredPaths, interruptedBy: stop)
             reuseState = state
             for mutant in selected {
                 if let source = sources[mutant.file] { reuseDeclarations[mutant.key] = Reuse.declarationHash(source: source, mutant: mutant) }
@@ -909,7 +916,7 @@ public final class RunSession {
             let decision = toolchain == nil ? Reuse.Decision(refusal: "the version of the toolchain (\(config.xcode.runner == .swiftpm ? "swift --version" : "xcodebuild -version")) could not be read")
                 : Reuse.decide(store: reuseStore, environment: reuseEnvironment, state: state,
                                declarations: reuseDeclarations.filter { candidateKeys.contains($0.key) },
-                               baselineTests: TestCaseList.load(baselineBundle), confirmation: config.confirmKills)
+                               baselineTests: TestCaseList.load(baselineBundle, interruptedBy: stop), confirmation: config.confirmKills)
             for result in Reuse.replay(decision, store: reuseStore, mutants: candidates) { results[result.mutant.id] = result }
             let reusedIDs = Set(results.values.filter { $0.reused == true }.map(\.mutant.id))
             active.removeAll { reusedIDs.contains($0.id) }
@@ -931,7 +938,7 @@ public final class RunSession {
         defer { createdSimulators.forEach { SimulatorWorkers.delete($0.udid) } }
         // The rule is for simulators (`swift test` and macOS run no simulator per worker)
         let workerCount = max(config.workers, destinations.count)
-        if workerCount > 1, config.xcode.runner == .xcodebuild, SimulatorCheck.simulator(forDestination: config.xcode.destination) != nil,
+        if workerCount > 1, config.xcode.runner == .xcodebuild, SimulatorCheck.simulator(forDestination: config.xcode.destination, interruptedBy: stop) != nil,
            let message = Self.workersAboveMachine(workers: workerCount, cores: ProcessInfo.processInfo.activeProcessorCount,
                                                   memoryGB: Int(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)) {
             progress("warning: \(message)")
@@ -940,14 +947,14 @@ public final class RunSession {
         if config.workers > destinations.count {
             let missing = config.workers - destinations.count
             RunProgress.begin("workers")
-            if let udid = SimulatorCheck.simulator(forDestination: config.xcode.destination)?.udid {
-                let removed = SimulatorWorkers.removeOrphans()
+            if let udid = SimulatorCheck.simulator(forDestination: config.xcode.destination, interruptedBy: stop)?.udid {
+                let removed = SimulatorWorkers.removeOrphans(interruptedBy: stop)
                 if !removed.isEmpty { progress("removed \(removed.count) worker simulators left by earlier runs: \(removed.joined(separator: ", "))") }
                 progress("creating \(missing) worker simulator\(missing == 1 ? "" : "s") like \(udid)...")
-                createdSimulators = try SimulatorWorkers.create(count: missing, like: udid)
+                createdSimulators = try SimulatorWorkers.create(count: missing, like: udid, interruptedBy: stop)
                 destinations += createdSimulators.map { "id=\($0.udid)" }
                 // A new simulator has decided nothing: a permission dialog there stops tests that pass on the first one
-                if let problem = SimulatorWorkers.copyPrivacy(from: udid, to: createdSimulators.map(\.udid), bundles: Xcode.hostBundleIdentifiers(xctestrun: xctestrun)) {
+                if let problem = SimulatorWorkers.copyPrivacy(from: udid, to: createdSimulators.map(\.udid), bundles: Xcode.hostBundleIdentifiers(xctestrun: xctestrun), interruptedBy: stop) {
                     let message = "The privacy settings of \(udid) for the app under test could not all be given to the worker simulators (\(problem)). A permission dialog there can stop shared processes and fail tests that pass on \(udid); a worker whose tests do not pass without mutants is not used."
                     progress(message)
                     warnings.append(RunWarning(kind: "workerPrivacy", message: message))
@@ -1031,15 +1038,16 @@ public final class RunSession {
         func prepareSetup(targets: [SharedProcess.Target]) throws -> SharedProcess.Setup {
             let units = try targets.map { target in
                 SharedProcess.Unit(target: target, driver: try SharedProcess.buildDriver(for: target, in: sessionsDirectory,
-                                                                                         log: logsDirectory.appendingPathComponent("shared-process-driver.log")))
+                                                                                         log: logsDirectory.appendingPathComponent("shared-process-driver.log"),
+                                                                                         interruptedBy: stop))
             }
             // In separate statements: with the mutants of the tool's own runs in it, one expression took too long to type-check
             var developer = ""
-            if let selected = try? Subprocess.capture(["/usr/bin/xcode-select", "-p"], timeout: 60), selected.status == 0 {
+            if let selected = try? Subprocess.capture(["/usr/bin/xcode-select", "-p"], timeout: 60, interruptedBy: stop), selected.status == 0 {
                 developer = selected.output.trimmingCharacters(in: .whitespacesAndNewlines)
             }
             // The runtime root of each worker's simulator: `__SIMRUNTIMEROOT__` differs between simulators of different runtimes
-            let runtimeRoots = SharedProcess.Placeholders.resolveSimulatorRuntimeRoots(udids: workers.compactMap(\.xcode.simulatorUDID))
+            let runtimeRoots = SharedProcess.Placeholders.resolveSimulatorRuntimeRoots(udids: workers.compactMap(\.xcode.simulatorUDID), interruptedBy: stop)
             return SharedProcess.Setup(units: units, originalXctestrun: xctestrun, switchCount: nextID,
                                        expectedTests: evidence.testCount, launchTimeout: max(workerTimeout, 180),
                                        timeoutFactor: config.timeoutFactor, timeoutConstant: config.timeoutConstant,
@@ -1175,7 +1183,7 @@ public final class RunSession {
         if let executorError { throw executorError }
         let narrowedCount = executor.narrowedCount
         let unnarrowedCount = executor.unnarrowedCount
-        interrupted = InterruptState.isInterrupted
+        interrupted = stop.isStopped
         if selector != nil {
             if testSelection?.mode != "impact" { testSelection?.mode = "reach" }
             testSelection?.narrowedMutants = narrowedCount
@@ -1213,13 +1221,13 @@ public final class RunSession {
             // reported with the mutant that caused it): that run is the final baseline of the destination, and the
             // heartbeat says so from its start (otherwise it would still say that every mutant has a result)
             let finalRun = ProgressValue<(log: URL, worker: Int?)?>(nil)
-            if !InterruptState.isInterrupted, !executor.liveWorkers.isEmpty {
+            if !stop.isStopped, !executor.liveWorkers.isEmpty {
                 RunProgress.begin("final baseline", hint: {
                     executor.settlingHint() ?? finalRun.value.flatMap { Self.finalBaselineHint(log: $0.log, worker: $0.worker) }
                 })
             }
             let settledWorkers = executor.settleDestinations()
-            if InterruptState.isInterrupted {
+            if stop.isStopped {
                 interrupted = true
                 warnings.append(cutShort(" after the last mutant; all mutants were run, but the check for state left by earlier runs was not completed."))
             }
@@ -1236,9 +1244,9 @@ public final class RunSession {
                 let finalOutcome = try workers[index].xcode.testWithoutBuilding(xctestrun: xctestrun, environment: [:], resultBundle: finalBundle,
                                                                                 log: finalLog, timeout: config.baselineTimeout)
                 durations.finalBaselineSeconds += finalOutcome.duration
-                let finalSummary = TestSummary.load(finalBundle)
+                let finalSummary = TestSummary.load(finalBundle, interruptedBy: stop)
                 let place = Self.finalBaselinePlace(worker: index, description: workers[index].xcode.placeDescription)
-                if InterruptState.isInterrupted {
+                if stop.isStopped {
                     interrupted = true
                     warnings.append(cutShort(" during the final baseline; all mutants were run, but the check for state left by earlier runs was not completed."))
                     break
@@ -1291,7 +1299,7 @@ public final class RunSession {
                 let outcome = try? infectionXcode.testWithoutBuilding(
                     xctestrun: xctestrun, environment: environment,
                     resultBundle: infectionBundle, log: infectionLog, timeout: baselineOutcome.duration * config.timeoutFactor + config.timeoutConstant)
-                let summary = TestSummary.load(infectionBundle)
+                let summary = TestSummary.load(infectionBundle, interruptedBy: stop)
                 if !config.keepResultBundles { try? FileManager.default.removeItem(at: infectionBundle) }
                 let passed = outcome.map { $0.status == 0 && !$0.timedOut } == true && summary.map { $0.failedTests == 0 && $0.totalTestCount > 0 } == true
                 return (outcome, summary, passed)
@@ -1301,7 +1309,7 @@ public final class RunSession {
             // the standard error may be another one, and a test that reads its own standard error can fail for it.
             // Then the run is made once more as without the trace, so that only `infectedBy` is lost (not after a
             // timeout or an interrupt)
-            if tracesTests, !passed, outcome?.timedOut != true, !InterruptState.isInterrupted {
+            if tracesTests, !passed, outcome?.timedOut != true, !stop.isStopped {
                 let tracedLog = logsDirectory.appendingPathComponent("infection-traced.log")
                 try? FileManager.default.removeItem(at: tracedLog)
                 try? FileManager.default.moveItem(at: infectionLog, to: tracedLog)
@@ -1481,14 +1489,14 @@ public final class RunSession {
     /// one to a file that does not look like part of the build (a Markdown file can be a resource that a test reads).
     /// `environment`: added to git's (for the tests).
     static func commit(of root: URL, ignoring: [String] = [], configFiles: [String] = [],
-                       environment: [String: String] = [:]) -> (commit: RunReport.Commit, changes: [String])? {
+                       environment: [String: String] = [:], interruptedBy stop: RunStop?) -> (commit: RunReport.Commit, changes: [String])? {
         func git(_ arguments: [String], timeout: TimeInterval) -> String? {
             // Pathspec magic (`:/`, `:(exclude)`) is read also when GIT_LITERAL_PATHSPECS is set in the environment;
             // paths that are not ASCII are quoted (the output is read as UTF-8). Standard output alone: a warning of git
             // on standard error is not a path
             let command = ["/bin/sh", "-c", "exec \"$@\" 2>/dev/null", "sh", "git", "--no-literal-pathspecs", "-c", "core.quotepath=true",
                            "-C", root.path] + arguments
-            guard let result = try? Subprocess.capture(command, environment: environment, timeout: timeout), result.status == 0 else { return nil }
+            guard let result = try? Subprocess.capture(command, environment: environment, timeout: timeout, interruptedBy: stop), result.status == 0 else { return nil }
             return result.output
         }
         guard let head = git(["rev-parse", "HEAD"], timeout: 60),
@@ -1568,14 +1576,14 @@ public final class RunSession {
             let choosesPackage = (runXcode.options.extraBuildArguments + runXcode.options.extraTestArguments).contains { argument in
                 ["--package-path", "--chdir", "-C"].contains { argument == $0 || argument.hasPrefix($0 + "=") }
             }
-            targets = choosesPackage ? nil : TestFilterCheck.packageTestTargets(directory: runXcode.options.workingDirectory, scratchPath: runXcode.scratchPath)
+            targets = choosesPackage ? nil : TestFilterCheck.packageTestTargets(directory: runXcode.options.workingDirectory, scratchPath: runXcode.scratchPath, interruptedBy: stop)
         } else {
             let names = TestSelector.testTargets(xctestrun: xctestrun).map(\.name)
             targets = names.isEmpty ? nil : names
             bundles = TestFilterCheck.bundleTargets(xctestrun: xctestrun)
         }
         // No suite read from a baseline that ran tests says nothing; from one that passed and ran none, that none ran
-        let loaded = suitesUsable ? TestSuiteInfo.load(baselineBundle) : nil
+        let loaded = suitesUsable ? TestSuiteInfo.load(baselineBundle, interruptedBy: stop) : nil
         let suites = !suitesUsable ? nil : testCount == 0 ? (ranCleanly ? (loaded ?? []) : nil) : loaded.flatMap { $0.isEmpty ? nil : $0 }
         return TestFilterCheck.findings(only: only, onlySuites: ranCleanly, skip: skipValues, targets: targets, suites: suites, bundles: bundles,
                                        swiftPM: runXcode.options.runner == .swiftpm)
@@ -1592,12 +1600,12 @@ public final class RunSession {
         }
         guard map.version == ImpactMap.formatVersion else { return (nil, map.commit, [], [], ["the impact map has format version \(map.version), this tool reads \(ImpactMap.formatVersion)"], digest) }
         let root = config.root.path
-        guard let ancestor = try? Subprocess.capture(["git", "-C", root, "merge-base", "--is-ancestor", map.commit, "HEAD"], timeout: 60), ancestor.status == 0 else {
+        guard let ancestor = try? Subprocess.capture(["git", "-C", root, "merge-base", "--is-ancestor", map.commit, "HEAD"], timeout: 60, interruptedBy: stop), ancestor.status == 0 else {
             return (nil, map.commit, [], [], ["the map's commit \(map.commit.prefix(10)) is not an ancestor of HEAD in this clone (fetch the history, or make a new map)"], digest)
         }
         var changed: Set<String> = []
         for arguments in [["diff", "--name-only", "--no-renames", map.commit, "HEAD"], ["diff", "--name-only", "--no-renames", "HEAD"], ["ls-files", "--others", "--exclude-standard"]] {
-            guard let out = try? Subprocess.capture(["git", "-C", root, "-c", "core.quotepath=false"] + arguments, timeout: 120), out.status == 0 else {
+            guard let out = try? Subprocess.capture(["git", "-C", root, "-c", "core.quotepath=false"] + arguments, timeout: 120, interruptedBy: stop), out.status == 0 else {
                 return (nil, map.commit, [], [], ["git could not list the files changed since \(map.commit.prefix(10))"], digest)
             }
             changed.formUnion(out.output.split(whereSeparator: \.isNewline).map(String.init))
@@ -1625,7 +1633,7 @@ public final class RunSession {
         guard units.allSatisfy(\.isAppHosted), hosts.count == 1, let bundle = hosts.first, let app = units.first?.hostPath, !app.isEmpty else {
             return .failure(.init("it needs app-hosted unit tests with one host app; tests without a host app keep their state in places that are not put back"))
         }
-        let install = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "install", udid, app], timeout: 600)
+        let install = try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "install", udid, app], timeout: 600, interruptedBy: stop)
         guard install?.status == 0 else { return .failure(.init("the host app could not be installed on the simulator before the baseline")) }
         let made = SimulatorRestore(udid: udid, bundleIdentifier: bundle, directory: config.workDirectory.appendingPathComponent("restore/snapshot"))
         do {
@@ -2068,7 +2076,7 @@ public final class RunSession {
             xcode.terminateHostApps(xctestrun: xctestrun, logDirectory: logsDirectory)
         }
         let logText = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        let summary = outcome.timedOut ? nil : TestSummary.load(bundle)
+        let summary = outcome.timedOut ? nil : TestSummary.load(bundle, interruptedBy: stop)
         var observation = MutantObservation(
             key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: outcome.status, timedOut: outcome.timedOut,
             summary: summary, activated: activated, runnerErrorPattern: RunnerErrorPatterns.match(in: logText),
@@ -2107,9 +2115,9 @@ public final class RunSession {
         // report written during the run says so, also when xcodebuild had not yet written that it starts the host
         // again (then the first crash would have stopped the run). Only looked for here, in a run that is about to
         // be a Timeout, so it costs a run that passes or fails nothing.
-        if outcome.timedOut, outcome.watchLimit != "startup", outcome.watchLimit != "crash", !InterruptState.isInterrupted {
+        if outcome.timedOut, outcome.watchLimit != "startup", outcome.watchLimit != "crash", !stop.isStopped {
             let reports = SharedProcess.crashReports(bundleIdentifiers: Xcode.hostBundleIdentifiers(xctestrun: xctestrun), since: started,
-                                                     device: xcode.simulatorUDID ?? SimulatorCheck.simulator(forDestination: xcode.options.destination)?.udid)
+                                                     device: xcode.simulatorUDID ?? SimulatorCheck.simulator(forDestination: xcode.options.destination, interruptedBy: stop)?.udid)
             // Without a crash report (one is not written for every crash, and on a busy Mac it can come late): the
             // host's own line that it terminates, when no test started or ended after it (`LogWatch.terminationLine`)
             let terminated = reports.isEmpty ? LogWatch.terminationLine(in: logText, hosts: Xcode.hostExecutableNames(xctestrun: xctestrun)) : nil

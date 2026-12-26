@@ -311,18 +311,18 @@ enum RunFingerprint {
     /// - Parameter ignoring: absolute paths left out of the repository state (the reports this tool writes: an
     ///   interrupted run writes its report, and that must not make `--resume` refuse to continue).
     /// - Parameter toolVersion: the version of the tool (a parameter so that a test can show that it is part of the fingerprint).
-    static func compute(copyRoot: URL, parts: [String], ignoring: Set<String> = [], toolVersion: String = ToolInfo.version) -> String {
-        compute(parts: parts, repositoryState: repositoryState(copyRoot, ignoring: ignoring), toolVersion: toolVersion)
+    static func compute(copyRoot: URL, parts: [String], ignoring: Set<String> = [], toolVersion: String = ToolInfo.version, interruptedBy stop: RunStop?) -> String {
+        compute(parts: parts, repositoryState: repositoryState(copyRoot, ignoring: ignoring, interruptedBy: stop), toolVersion: toolVersion)
     }
 
     /// The fingerprint and its components from one reading of the repository (`repositoryState`): the two describe
     /// the same state, also when a file changes while the run starts.
-    static func snapshot(copyRoot: URL, parts: [String], ignoring: Set<String> = [], toolVersion: String = ToolInfo.version)
+    static func snapshot(copyRoot: URL, parts: [String], ignoring: Set<String> = [], toolVersion: String = ToolInfo.version, interruptedBy stop: RunStop?)
         -> (fingerprint: String, components: [String: String]) {
-        snapshot(parts: parts, repositoryState: repositoryState(copyRoot, ignoring: ignoring), toolVersion: toolVersion)
+        snapshot(parts: parts, repositoryState: repositoryState(copyRoot, ignoring: ignoring, interruptedBy: stop), toolVersion: toolVersion)
     }
 
-    /// `snapshot(copyRoot:parts:ignoring:toolVersion:)` with the state already read.
+    /// `snapshot(copyRoot:parts:ignoring:toolVersion:interruptedBy:)` with the state already read.
     static func snapshot(parts: [String], repositoryState state: String, toolVersion: String = ToolInfo.version)
         -> (fingerprint: String, components: [String: String]) {
         (compute(parts: parts, repositoryState: state, toolVersion: toolVersion), components(parts: parts, repositoryState: state, toolVersion: toolVersion))
@@ -377,12 +377,12 @@ enum RunFingerprint {
     }
 
     /// HEAD, the diff against it and the contents of untracked files. Outside git: the contents of every file.
-    static func repositoryState(_ root: URL, ignoring: Set<String> = []) -> String {
+    static func repositoryState(_ root: URL, ignoring: Set<String> = [], interruptedBy stop: RunStop?) -> String {
         func ignored(_ path: Substring) -> Bool {
             ignoring.contains(root.appendingPathComponent(String(path)).standardizedFileURL.path)
         }
         func git(_ arguments: [String]) -> String? {
-            guard let result = try? Subprocess.capture(["git", "-C", root.path] + arguments, timeout: 300), result.status == 0 else { return nil }
+            guard let result = try? Subprocess.capture(["git", "-C", root.path] + arguments, timeout: 300, interruptedBy: stop), result.status == 0 else { return nil }
             return result.output
         }
         var hasher = SHA256()
@@ -394,7 +394,7 @@ enum RunFingerprint {
                 hasher.update(data: Data(path.utf8))
                 if let data = try? Data(contentsOf: root.appendingPathComponent(String(path))) { hasher.update(data: data) }
             }
-        } else if let files = try? WorkCopy.listFiles(root: root) {
+        } else if let files = try? WorkCopy.listFiles(root: root, interruptedBy: stop) {
             for path in files.sorted() where !ignored(Substring(path)) {
                 hasher.update(data: Data(path.utf8))
                 if let data = try? Data(contentsOf: root.appendingPathComponent(path)) { hasher.update(data: data) }

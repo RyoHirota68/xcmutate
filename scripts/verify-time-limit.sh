@@ -18,6 +18,12 @@
 # 9. --resume of a run with narrowed tests in shared processes runs nothing again.
 # 10. A run with suites that need other suites, cut short at five moments and resumed: the verdicts of a run that
 #     was not cut short.
+# 11. Ctrl-C (SIGINT) after the first result: exit code 130, a report of what finished that says the run was
+#     interrupted (not by the time limit or a gate), the end of the progress file with the same reason, and --resume
+#     gives the verdicts of the reference.
+# 12. --stop-when-gate-decided with a gate that the first Killed decides: the report says that the gate was decided
+#     (not the time limit, not an interrupt), the progress file ends with exit code 0, and --resume gives the
+#     verdicts of the reference.
 #
 # Reports and logs go to .build/time-limit/.
 set -uo pipefail
@@ -161,6 +167,49 @@ if [ -n "$first" ]; then
   done
 fi
 unset FIXTURE
+"$BIN" clean --work-dir "$OUT/work" >/dev/null 2>&1 || true
+
+# The stop of a run is its own (#383): the signal reaches the run that the command started, the time limit and a
+# decided gate cut short only their run. These two steps go through the command line, where the signal handler is.
+same_verdicts() { [ "$(/usr/bin/python3 -c 'import json,sys; s=lambda p: sorted((x["mutant"]["key"], x["status"]) for x in json.load(open(p))["results"]); print(s(sys.argv[1]) == s(sys.argv[2]))' "$1" "$2")" = True ]; }
+ending() { tail -1 "$1" | /usr/bin/python3 -c 'import json,sys; l=json.loads(sys.stdin.read()); print(l.get("event"), l.get("exitCode"), l.get("message", ""))'; }
+
+echo "== 11. Ctrl-C after the first result, and --resume"
+# exec: the background job is the tool itself, which the signal must reach
+(cd "$REPO/Fixtures/Regression/Shapes" && exec "$BIN" run --root . --package . --scheme Shapes --destination 'platform=macOS' \
+    --no-caffeinate --work-dir "$OUT/work" --reporter json --json-output "$OUT/interrupted.json" \
+    --progress-file "$OUT/interrupted.progress" --shared-process off) >"$OUT/interrupted.log" 2>&1 &
+pid=$!
+while kill -0 "$pid" 2>/dev/null && ! grep -q '\[1/' "$OUT/interrupted.log" 2>/dev/null; do sleep 1; done
+kill -INT "$pid" 2>/dev/null
+wait "$pid"
+status=$?
+CHECK="exit code 130"
+check test "$status" = 130
+CHECK="the report says that the run was interrupted, not by the time limit or a gate, and lists the mutants not run"
+check test "$(field "$OUT/interrupted.json" '(r.get("timeLimitReached"), r.get("gateDecidedEarly"), r["interrupted"], len(r["results"]) > 0, len(r["pendingKeys"]) > 0, [w["kind"] for w in r["warnings"] if w["kind"] in ("interrupted", "timeLimit", "gateDecided")])')" = "(None, None, True, True, True, ['interrupted'])"
+CHECK="the progress file ends with the same exit code and reason"
+check test "$(ending "$OUT/interrupted.progress")" = "runEnd 130 the run was interrupted; the reports cover the mutants that finished"
+run interrupt-resume --resume
+CHECK="--resume after the interrupt finishes with the verdicts of the reference"
+check bash -c "[ '$status' = 0 ] && [ \"\$(/usr/bin/python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r[\"resumedCount\"] > 0, r[\"interrupted\"])' '$OUT/interrupt-resume.json')\" = 'True False' ]"
+CHECK="the same verdicts as the reference"
+check same_verdicts "$OUT/interrupt-resume.json" "$OUT/reference.json"
+
+echo "== 12. --stop-when-gate-decided, and --resume"
+# --fail-under 1 passes once one mutant of the fixture's few dozen is Killed: decided at the first Killed
+run gate-decided --fail-under 1 --stop-when-gate-decided --progress-file "$OUT/gate-decided.progress"
+CHECK="exit code 0: the gate passes"
+check test "$status" = 0
+CHECK="the report says that the gate was decided early, not the time limit or an interrupt, and lists the mutants not run"
+check test "$(field "$OUT/gate-decided.json" '(r.get("timeLimitReached"), r.get("gateDecidedEarly"), r.get("gateDecision", "").startswith("passes: --fail-under"), r["interrupted"], len(r["pendingKeys"]) > 0, [w["kind"] for w in r["warnings"] if w["kind"] in ("interrupted", "timeLimit", "gateDecided")])')" = "(None, True, True, True, True, ['gateDecided'])"
+CHECK="the progress file ends with exit code 0"
+check test "$(ending "$OUT/gate-decided.progress")" = "runEnd 0 "
+run gate-resume --resume
+CHECK="--resume after the decided gate finishes with the verdicts of the reference"
+check bash -c "[ '$status' = 0 ] && [ \"\$(/usr/bin/python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r[\"resumedCount\"] > 0, r[\"interrupted\"])' '$OUT/gate-resume.json')\" = 'True False' ]"
+CHECK="the same verdicts as the reference"
+check same_verdicts "$OUT/gate-resume.json" "$OUT/reference.json"
 
 "$BIN" clean --work-dir "$OUT/work" >/dev/null 2>&1 || true
 if [ "$failures" -gt 0 ]; then

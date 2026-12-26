@@ -34,14 +34,14 @@ public enum SourceText {
 }
 
 enum WorkCopy {
-    static func create(from root: URL, to destination: URL) throws -> Int {
+    static func create(from root: URL, to destination: URL, interruptedBy stop: RunStop?) throws -> Int {
         let fm = FileManager.default
         if fm.fileExists(atPath: destination.path) {
             try fm.removeItem(at: destination)
         }
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
 
-        let files = try listFiles(root: root)
+        let files = try listFiles(root: root, interruptedBy: stop)
         var copied = 0
         for relative in files {
             let source = root.appendingPathComponent(relative)
@@ -57,8 +57,8 @@ enum WorkCopy {
         return copied
     }
 
-    static func listFiles(root: URL) throws -> [String] {
-        let result = try Subprocess.capture(["git", "-C", root.path, "ls-files", "-z", "-co", "--exclude-standard"])
+    static func listFiles(root: URL, interruptedBy stop: RunStop?) throws -> [String] {
+        let result = try Subprocess.capture(["git", "-C", root.path, "ls-files", "-z", "-co", "--exclude-standard"], interruptedBy: stop)
         if result.status == 0 {
             return result.output.split(separator: "\0").map(String.init).filter { !$0.isEmpty }
         }

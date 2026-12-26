@@ -57,6 +57,12 @@ struct Xcode {
     /// `SwiftPM`, and the other workers test from clones of it (`cloneScratchPath(from:)`).
     var scratchName = "SwiftPM"
 
+    /// The stop of the run that the commands belong to: when that run is cut short, its builds and test runs are
+    /// stopped. nil outside a run (the tool's tests).
+    var stop: RunStop? = nil
+    /// The run that the commands belong to has been cut short.
+    var isStopped: Bool { stop?.isStopped == true }
+
     /// Where the tests run, as messages name it: the destination, or with `--runner swiftpm`, which does not use one,
     /// `swift test` and the worker's build directory.
     var placeDescription: String {
@@ -158,7 +164,7 @@ struct Xcode {
         // GNU cp: a reflink where the file system has them (Btrfs, XFS), else a plain copy
         let copy = ["cp", "-R", "--reflink=auto"]
         #endif
-        let result = try Subprocess.capture(copy + [source.scratchPath.path, scratchPath.path], timeout: 600)
+        let result = try Subprocess.capture(copy + [source.scratchPath.path, scratchPath.path], timeout: 600, interruptedBy: stop)
         guard result.status == 0 else { throw RunError.stage("workers", "the build directory could not be copied for a worker: \(result.output)", log: nil) }
     }
 
@@ -166,7 +172,7 @@ struct Xcode {
         try? FileManager.default.removeItem(at: resultBundle)
         if options.runner == .swiftpm {
             let args = ["swift", "build", "--build-tests", "--scratch-path", scratchPath.path] + options.extraBuildArguments
-            return try Subprocess.run(args, cwd: options.workingDirectory, logPath: log.path)
+            return try Subprocess.run(args, cwd: options.workingDirectory, logPath: log.path, interruptedBy: stop)
         }
         var args = ["xcodebuild", "build-for-testing"] + options.container
         if let scheme = options.scheme { args += ["-scheme", scheme] }
@@ -180,7 +186,7 @@ struct Xcode {
         // The index is not needed for running tests
         args += ["COMPILER_INDEX_STORE_ENABLE=NO"]
         args += options.extraBuildArguments + options.buildSettings
-        return try Subprocess.run(args, cwd: options.workingDirectory, logPath: log.path)
+        return try Subprocess.run(args, cwd: options.workingDirectory, logPath: log.path, interruptedBy: stop)
     }
 
     /// The xctestrun created by build-for-testing (when a test plan is specified, the one containing its name).
@@ -218,7 +224,7 @@ struct Xcode {
         let args = xcodebuildTestArguments(xctestrun: xctestrun, resultBundle: resultBundle)
         // A run that is out of time is stopped at once: its result bundle is not read (a Timeout is decided by the
         // record of the switch, which the helper flushes line by line), so there is nothing to wait for
-        return try Subprocess.run(args, environment: environment, logPath: log.path, timeout: timeout, stop: .immediate, watch: watch)
+        return try Subprocess.run(args, environment: environment, logPath: log.path, timeout: timeout, stop: .immediate, interruptedBy: self.stop, watch: watch)
     }
 
     /// The commands of one run of the tests, without the environment variables of the switches: for the messages of a
@@ -334,7 +340,7 @@ struct Xcode {
         let parallel = resultBundle.appendingPathComponent("parallel")
         try FileManager.default.createDirectory(at: parallel, withIntermediateDirectories: true)
         let outcome = try run(swiftTestParallelArguments(resultBundle: resultBundle), log, timeout)
-        guard !outcome.timedOut, !InterruptState.isInterrupted else { return outcome }
+        guard !outcome.timedOut, !isStopped else { return outcome }
         let xctest = parallel.appendingPathComponent("tests.xml")
         writeParallelSummary(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest), resultBundle: resultBundle, log: log,
                              withoutMutants: withoutMutants)
@@ -413,12 +419,12 @@ struct Xcode {
         for (key, value) in environment { variables[key.hasPrefix("TEST_RUNNER_") ? String(key.dropFirst("TEST_RUNNER_".count)) : key] = value }
         func run(_ command: [String], log: URL, timeout: TimeInterval?? = nil) throws -> ProcessOutcome {
             let outcome = try Subprocess.run(command, cwd: options.workingDirectory,
-                                             environment: variables, logPath: log.path, timeout: timeout ?? timeoutOfRun, stop: .immediate)
+                                             environment: variables, logPath: log.path, timeout: timeout ?? timeoutOfRun, stop: .immediate, interruptedBy: self.stop)
             // With --parallel, SwiftPM starts each XCTest process in a process group of its own, which stopping
             // `swift test` does not reach: a test that never ends would go on running. Every test process runs a bundle
             // from this worker's build directory, so its path tells them apart from anything else on the Mac
-            if outcome.timedOut || InterruptState.isInterrupted {
-                _ = try? Subprocess.capture(["/usr/bin/pkill", "-KILL", "-f", NSRegularExpression.escapedPattern(for: scratchPath.path + "/")], timeout: 30, ignoresInterrupt: true)
+            if outcome.timedOut || isStopped {
+                _ = try? Subprocess.capture(["/usr/bin/pkill", "-KILL", "-f", NSRegularExpression.escapedPattern(for: scratchPath.path + "/")], timeout: 30, interruptedBy: nil)
             }
             return outcome
         }
@@ -443,7 +449,7 @@ struct Xcode {
             let testingLog = log.deletingPathExtension().appendingPathExtension("swift-testing.log")
             let first = try run(commands.first, log: xctestLog)
             var combined = first
-            if !first.timedOut, !InterruptState.isInterrupted {
+            if !first.timedOut, !isStopped {
                 let second = try run(second, log: testingLog)
                 combined.status = first.status != 0 ? first.status : second.status
                 combined.timedOut = second.timedOut
@@ -464,7 +470,7 @@ struct Xcode {
             let withMutant = variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) }
             if state.parallelOnly { return try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: nil, withoutMutants: !withMutant, run: runParts) }
             let first = try run(commands.first, log: log)
-            guard !first.timedOut, !InterruptState.isInterrupted else { return first }
+            guard !first.timedOut, !isStopped else { return first }
             let reading = SwiftPMResults.readConsole((try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? "")
             let isBaseline = !withMutant && state.firstRunWithoutMutants()
             if case .unreadable(let reason) = reading {
@@ -600,9 +606,9 @@ struct Xcode {
     /// After a timeout, stops the test host apps left on the simulator.
     func terminateHostApps(xctestrun: URL, logDirectory: URL) {
         // `id=<UDID>`, or the one simulator that `platform=iOS Simulator,name=…` names
-        guard let udid = simulatorUDID ?? SimulatorCheck.simulator(forDestination: options.destination)?.udid else { return }
+        guard let udid = simulatorUDID ?? SimulatorCheck.simulator(forDestination: options.destination, interruptedBy: stop)?.udid else { return }
         for id in Self.hostBundleIdentifiers(xctestrun: xctestrun) {
-            _ = try? Subprocess.capture(["xcrun", "simctl", "terminate", udid, id], timeout: 30, ignoresInterrupt: true)
+            _ = try? Subprocess.capture(["xcrun", "simctl", "terminate", udid, id], timeout: 30, interruptedBy: nil)
         }
     }
 }
@@ -655,13 +661,13 @@ public struct TestSummary: Codable, Sendable, Equatable {
         return (tests, relevant.first(where: \.namesATest) ?? relevant.first)
     }
 
-    static func load(_ bundle: URL) -> TestSummary? {
+    static func load(_ bundle: URL, interruptedBy stop: RunStop?) -> TestSummary? {
         // A run of `swift test` (`--runner swiftpm`) leaves its summary in the directory
         if let data = FileManager.default.contents(atPath: bundle.appendingPathComponent(SwiftPMResults.summaryFileName).path) {
             return try? JSONDecoder().decode(TestSummary.self, from: data)
         }
         guard FileManager.default.fileExists(atPath: bundle.path),
-              let result = try? Subprocess.capture(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", bundle.path, "--compact"], timeout: 120),
+              let result = try? Subprocess.capture(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", bundle.path, "--compact"], timeout: 120, interruptedBy: stop),
               result.status == 0,
               let start = result.output.firstIndex(of: "{"),
               let data = String(result.output[start...]).data(using: .utf8),

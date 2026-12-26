@@ -62,8 +62,8 @@ public enum WorkDirectoryGuard {
         return relative.split(separator: "/").contains { skip.contains(String($0)) }
     }
 
-    public static func gitIgnores(_ path: String, in root: URL) -> Bool {
-        guard let result = try? Subprocess.capture(["git", "-C", root.path, "check-ignore", "-q", path], timeout: 60) else { return false }
+    public static func gitIgnores(_ path: String, in root: URL, interruptedBy stop: RunStop?) -> Bool {
+        guard let result = try? Subprocess.capture(["git", "-C", root.path, "check-ignore", "-q", path], timeout: 60, interruptedBy: stop) else { return false }
         return result.status == 0
     }
 }

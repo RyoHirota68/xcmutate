@@ -89,9 +89,9 @@ final class MutantExecutor: @unchecked Sendable {
         /// over from an earlier run). They count for `--stop-when-gate-decided` as the final report counts them; the
         /// progress, the workers and the times are of the mutants that run.
         var settledBefore: [MutantResult] = []
-        /// What a decided gate does: cuts the run short. The tool's tests record the decision instead, because
-        /// `InterruptState` is shared by the whole process.
-        var decideGate: @Sendable (String) -> Bool = { InterruptState.decideGate($0) }
+        /// What a decided gate does; nil cuts the run short (the stop of `session`). The tool's tests may record the
+        /// decision instead. Returns false when the run was being cut short already.
+        var decideGate: (@Sendable (String) -> Bool)? = nil
         /// Where the line about a decided gate goes: printed with `progress` by the tool, recorded by its tests.
         var gateProgress = ProgressSink.standard
     }
@@ -113,6 +113,8 @@ final class MutantExecutor: @unchecked Sendable {
     }
 
     private let inputs: Inputs
+    /// Whether the run has been cut short (a signal, the time limit, a decided gate): the stop of the executor's session.
+    private var runStop: RunStop { inputs.session.stop }
     #if DEBUG
     // The simulator comparison must exercise both workers even when installing the
     // second host takes longer than processing the entire queue on the first.
@@ -186,7 +188,7 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Call after the run under xcodebuild that followed a process started by the tool that ended without a result.
     private func settleLostLaunch(_ worker: Worker, reason: String, status: MutantStatus) {
-        guard LaunchLosses.counts(after: status), !InterruptState.isInterrupted else { return }
+        guard LaunchLosses.counts(after: status), !runStop.isStopped else { return }
         locked {
             if launchLosses.shouldDisable(worker: worker.index, fallback: "no result") { disableDirectLaunch(worker, reason: reason) }
         }
@@ -304,7 +306,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// being cut short, listed as not run).
     private func queueFullConfirmation(_ mutant: Mutant, selected: [String]?) -> Bool {
         switch ConfirmationPolicy.afterNarrowedDetection(narrowed: selected != nil, confirmation: inputs.confirmation,
-                                                         confirming: confirmingAgainstAll.contains(mutant.id), interrupted: InterruptState.isInterrupted) {
+                                                         confirming: confirmingAgainstAll.contains(mutant.id), interrupted: runStop.isStopped) {
         case .settle:
             return false
         case .leavePending:
@@ -341,7 +343,7 @@ final class MutantExecutor: @unchecked Sendable {
         // When the run is being cut short (an interrupt, the time limit), the mutant has passed its narrowed tests,
         // which is half a result. It is listed as not run; reporting it as Survived would be a verdict that was not reached
         switch ConfirmationPolicy.afterNarrowedPass(narrowed: selected != nil, recheckSurvivors: inputs.recheckSurvivors,
-                                                    rechecking: rechecking.contains(mutant.id), interrupted: InterruptState.isInterrupted) {
+                                                    rechecking: rechecking.contains(mutant.id), interrupted: runStop.isStopped) {
         case .settle:
             return false
         case .leavePending:
@@ -569,7 +571,7 @@ final class MutantExecutor: @unchecked Sendable {
         let outcome = try SharedProcess.runSession(.single(entry, active: mutant.id, trace: trace), setup: setup, unit: 0, launcher: launcher,
                                                    expectedTests: nil, xcode: worker.xcode, directory: directory, singleTimeout: timeout(for: planned.selected))
         let seconds = Date().timeIntervalSince(started)
-        if InterruptState.isInterrupted { return nil }
+        if runStop.isStopped { return nil }
         let activated = Trace.read(trace).activated.contains(mutant.id)
         if launcher == .direct { giveUpAfterBackground(outcome, worker: worker, directory: directory, name: "direct-launch-first-failure-\(mutant.id)") }
         let expected = planned.evidence.testCount
@@ -787,7 +789,7 @@ final class MutantExecutor: @unchecked Sendable {
         func run() -> (passed: Bool, failed: [String], log: String)? {
             let number = locked { () -> Int in controlRuns += 1; return controlRuns }
             let result = control(worker, number: number, scope: scope)
-            if InterruptState.isInterrupted { return nil }
+            if runStop.isStopped { return nil }
             locked {
                 controlSeconds += result.seconds
                 if result.passed { ledgers[worker.index, default: .unknown].controlPassed(scope) } else { ledgers[worker.index, default: .unknown].runDidNotPass() }
@@ -944,14 +946,14 @@ final class MutantExecutor: @unchecked Sendable {
     /// what follows the last mutant (the final run without mutants) and mark a whole run as stopped early. The final
     /// report's gate decides.
     private func checkGate() {
-        guard let gate = inputs.config.stopWhenGateDecided, gateDecision == nil, InterruptState.gateDecision == nil, !InterruptState.isInterrupted else { return }
+        guard let gate = inputs.config.stopWhenGateDecided, gateDecision == nil, !runStop.isStopped else { return }
         let pending = max(total - executedCount, 0)
         guard pending > 0 else { return }
         var tally = settledTally
         for result in results.values { tally.add(result, accepted: acceptedKeys) }
         guard let reason = gate.decided(tally: tally, pending: pending) else { return }
         gateDecision = reason
-        if inputs.decideGate(reason) {
+        if (inputs.decideGate ?? runStop.decideGate)(reason) {
             inputs.gateProgress.emit { "the gate's result is decided (\(reason)); stopping child processes and writing the results so far (--stop-when-gate-decided)" }
         }
     }
@@ -1064,13 +1066,13 @@ final class MutantExecutor: @unchecked Sendable {
             let workerSeconds = workers.reduce(0.0) { $0 + (dropTimes[$1.index] ?? end).timeIntervalSince(started) }
             locked { parallelSpan = (breakdown, controlSeconds, seconds, workerSeconds) }
         }
-        if !provisional.isEmpty, !InterruptState.isInterrupted, let worker = workers.first(where: { !droppedWorkers.contains($0.index) }) {
+        if !provisional.isEmpty, !runStop.isStopped, let worker = workers.first(where: { !droppedWorkers.contains($0.index) }) {
             // Nothing is known about what the parallel runs left behind on a destination that they shared
             if inputs.sharedDestination { ledgers[worker.index, default: .unknown].runDidNotPass() }
             var rest = provisional
             /// How often each mutant was put back without a result here
             var putBack: [Int: Int] = [:]
-            while !rest.isEmpty, !InterruptState.isInterrupted, !droppedWorkers.contains(worker.index) {
+            while !rest.isEmpty, !runStop.isStopped, !droppedWorkers.contains(worker.index) {
                 let item = rest.removeFirst()
                 try runAlone(item.mutant, note: item.note, worker: worker, provisional: false, paused: false)
                 // A run that is not the mutant's result puts it back into the queue to run again (the suites run
@@ -1088,7 +1090,7 @@ final class MutantExecutor: @unchecked Sendable {
         // reads the results
         locked {
             let unsettled = provisional.filter { item in results[item.mutant.id] == nil && !aloneQueue.contains { $0.mutant.id == item.mutant.id } }
-            if InterruptState.isInterrupted {
+            if runStop.isStopped {
                 pending += sharedQueue.map(\.key) + confirmQueue.map(\.key) + aloneQueue.map(\.mutant.key) + recheckQueue.map(\.key) + unsettled.map(\.mutant.key)
             } else {
                 // No destination is left on which the tests pass without mutants: the rest gets no verdict
@@ -1127,7 +1129,7 @@ final class MutantExecutor: @unchecked Sendable {
         comparisonStart?.wait()
         #endif
         while true {
-            if InterruptState.isInterrupted || locked({ failure != nil || droppedWorkers.contains(worker.index) }) { return }
+            if runStop.isStopped || locked({ failure != nil || droppedWorkers.contains(worker.index) }) { return }
             if let chunk = takeShared() {
                 defer { locked { busy -= 1 } }
                 try runShared(chunk, worker: worker)
@@ -1179,9 +1181,9 @@ final class MutantExecutor: @unchecked Sendable {
         progress("worker \(worker.index + 1): running the tests once without mutants on \(worker.xcode.placeDescription)...")
         guard let outcome = try? worker.xcode.testWithoutBuilding(xctestrun: inputs.xctestrun, environment: [:], resultBundle: bundle, log: log,
                                                                   timeout: inputs.baselineTimeout) else { return false }
-        let summary = TestSummary.load(bundle)
+        let summary = TestSummary.load(bundle, interruptedBy: runStop)
         try? FileManager.default.removeItem(at: bundle)
-        if InterruptState.isInterrupted { return false }
+        if runStop.isStopped { return false }
         guard outcome.status == 0, !outcome.timedOut, let summary, summary.failedTests == 0, summary.totalTestCount == inputs.evidence.testCount else {
             let message = "worker \(worker.index + 1) (\(worker.xcode.placeDescription)) was not used: the tests did not pass there without mutants, or \(summary?.totalTestCount ?? 0) tests ran instead of \(inputs.evidence.testCount). Log: \(log.path)"
             progress(message)
@@ -1321,7 +1323,7 @@ final class MutantExecutor: @unchecked Sendable {
     ///   process ran this mutant only): such ends are not counted towards `hostEndsInTests`.
     @discardableResult
     private func keepUnfinished(_ directory: URL, name: String, what: String, byClass: Bool = true) -> String {
-        let kept = SharedProcess.keepEvidence(sessionDirectory: directory, logs: inputs.session.logsDirectory, name: name)
+        let kept = SharedProcess.keepEvidence(sessionDirectory: directory, logs: inputs.session.logsDirectory, name: name, interruptedBy: runStop)
         progress("note: \(what) ended without a result in a process started by the tool; the verdict comes from the run that follows. \(kept.note)")
         guard byClass else { return kept.directory.path }
         // The class of the test that had started last. When processes end in the same class again and again, it is
@@ -1371,28 +1373,30 @@ final class MutantExecutor: @unchecked Sendable {
     /// is not a simulator or no picture could be taken.
     private func screenshot(_ worker: Worker) -> String? {
         guard inputs.runner == nil,
-              let udid = worker.xcode.simulatorUDID ?? SimulatorCheck.simulator(forDestination: worker.xcode.options.destination)?.udid else { return nil }
+              let udid = worker.xcode.simulatorUDID ?? SimulatorCheck.simulator(forDestination: worker.xcode.options.destination, interruptedBy: runStop)?.udid else { return nil }
         let file = inputs.session.logsDirectory.appendingPathComponent("worker-\(worker.index)-dropped-screen.png")
         try? FileManager.default.removeItem(at: file)
-        guard let result = try? Subprocess.capture(["xcrun", "simctl", "io", udid, "screenshot", file.path], timeout: 30, ignoresInterrupt: true),
+        guard let result = try? Subprocess.capture(["xcrun", "simctl", "io", udid, "screenshot", file.path], timeout: 30, interruptedBy: nil),
               result.status == 0, FileManager.default.fileExists(atPath: file.path) else { return nil }
         return file.path
     }
 
     /// The text added to the reason why hosts are no longer started by the tool: where the evidence of the process
     /// that failed is kept. (The session directory is used again by the next process.)
-    static func keepEvidence(of outcome: SharedProcess.SessionResult, directory: URL, logs: URL, number: Int) -> String {
-        let kept = SharedProcess.keepEvidence(sessionDirectory: directory, logs: logs, name: "direct-launch-\(number)")
+    static func keepEvidence(of outcome: SharedProcess.SessionResult, directory: URL, logs: URL, number: Int, interruptedBy stop: RunStop?) -> String {
+        let kept = SharedProcess.keepEvidence(sessionDirectory: directory, logs: logs, name: "direct-launch-\(number)", interruptedBy: stop)
         return ". " + kept.note
     }
 
     /// `reason` with the paths of the session directory replaced by those of the copies that are kept.
-    static func reasonWithEvidence(_ reason: String, of outcome: SharedProcess.SessionResult, directory: URL, logs: URL, number: Int) -> String {
-        reasonWithEvidence(reason, of: outcome, directory: directory, logs: logs, name: "direct-launch-\(number)")
+    static func reasonWithEvidence(_ reason: String, of outcome: SharedProcess.SessionResult, directory: URL, logs: URL, number: Int,
+                                   interruptedBy stop: RunStop?) -> String {
+        reasonWithEvidence(reason, of: outcome, directory: directory, logs: logs, name: "direct-launch-\(number)", interruptedBy: stop)
     }
 
-    static func reasonWithEvidence(_ reason: String, of outcome: SharedProcess.SessionResult, directory: URL, logs: URL, name: String) -> String {
-        let kept = SharedProcess.keepEvidence(sessionDirectory: directory, logs: logs, name: name)
+    static func reasonWithEvidence(_ reason: String, of outcome: SharedProcess.SessionResult, directory: URL, logs: URL, name: String,
+                                   interruptedBy stop: RunStop?) -> String {
+        let kept = SharedProcess.keepEvidence(sessionDirectory: directory, logs: logs, name: name, interruptedBy: stop)
         return reason.replacingOccurrences(of: directory.path, with: kept.directory.path) + ". " + kept.note
     }
 
@@ -1407,7 +1411,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// `name`, which is the run's own: several workers can get here at once, and only the first gives up.
     private func giveUpAfterBackground(_ outcome: SharedProcess.SessionResult, worker: Worker? = nil, directory: URL, name: String) {
         guard let reason = Self.backgroundGiveUpReason(outcome), locked({ directUnusable == nil }) else { return }
-        let text = Self.reasonWithEvidence(reason, of: outcome, directory: directory, logs: inputs.session.logsDirectory, name: name)
+        let text = Self.reasonWithEvidence(reason, of: outcome, directory: directory, logs: inputs.session.logsDirectory, name: name, interruptedBy: runStop)
         locked {
             if let worker { disableDirectLaunch(worker, reason: text) }
             else { giveUpDirectLaunch(text) }
@@ -1519,7 +1523,7 @@ final class MutantExecutor: @unchecked Sendable {
                 }
                 guard outcome.unusable == nil, let single = outcome.events.single else {
                     // The process ended without a result: what it left is kept (the directory is used again)
-                    if !InterruptState.isInterrupted { log = keepUnfinished(directory, name: "direct-between-w\(worker.index)-\(number)", what: "a run without mutants") }
+                    if !runStop.isStopped { log = keepUnfinished(directory, name: "direct-between-w\(worker.index)-\(number)", what: "a run without mutants") }
                     complete = false
                     break
                 }
@@ -1544,7 +1548,7 @@ final class MutantExecutor: @unchecked Sendable {
         }
         guard let outcome = try? xcode.testWithoutBuilding(xctestrun: inputs.xctestrun, environment: [:], resultBundle: bundle, log: log,
                                                            timeout: limit) else { return (false, [], log.path, 0) }
-        let summary = outcome.timedOut ? nil : TestSummary.load(bundle)
+        let summary = outcome.timedOut ? nil : TestSummary.load(bundle, interruptedBy: runStop)
         try? FileManager.default.removeItem(at: bundle)
         let passed = outcome.status == 0 && !outcome.timedOut && summary?.failedTests == 0 && summary?.totalTestCount == expected
         if passed { try? FileManager.default.removeItem(at: log) }
@@ -1756,7 +1760,7 @@ final class MutantExecutor: @unchecked Sendable {
             }
             let number = locked { () -> Int in controlRuns += 1; return controlRuns }
             let result = control(worker, number: number, scope: scope)
-            if InterruptState.isInterrupted { return false }
+            if runStop.isStopped { return false }
             lastLog = result.log
             var removed: [String] = []
             if !result.passed {
@@ -1828,7 +1832,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// which the last run now is a passing run of the whole selection without mutants; the final baseline has
     /// nothing to add there.
     func settleDestinations() -> Set<Int> {
-        guard !InterruptState.isInterrupted else { return [] }
+        guard !runStop.isStopped else { return [] }
         for worker in workers where locked({ liveWorkers.contains(worker.index) }) { _ = ensureClean(worker, scope: .all, allowRestore: false) }
         return locked { Set(liveWorkers.filter { ledgers[$0]?.isDirectlyAfterControl(of: .all) == true && ledgers[$0]?.missing(for: .all) == nil }) }
     }
@@ -2057,7 +2061,7 @@ final class MutantExecutor: @unchecked Sendable {
             /// The last process stopped because the first mutant's tests did not pass in it without mutants.
             var precheckFailed = false
             while !todo.isEmpty || needsCount {
-                if InterruptState.isInterrupted || locked({ sharedUnusable != nil || failure != nil }) { break unitLoop }
+                if runStop.isStopped || locked({ sharedUnusable != nil || failure != nil }) { break unitLoop }
                 let (launcher, gate) = try locked { () -> (SharedProcess.Launcher, SharedProcess.Gate) in
                     let launcher = sessionLauncher
                     guard let known = gates[GateKey(worker: worker.index, unit: unit, launcher: launcher)], classes[unit] != nil else { return (launcher, .full) }
@@ -2134,7 +2138,7 @@ final class MutantExecutor: @unchecked Sendable {
                                 sharedProcesses -= 1
                                 directSessions -= 1
                             }
-                            giveUpDirectLaunch(Self.reasonWithEvidence(reason, of: outcome, directory: directory, logs: inputs.session.logsDirectory, number: index))
+                            giveUpDirectLaunch(Self.reasonWithEvidence(reason, of: outcome, directory: directory, logs: inputs.session.logsDirectory, number: index, interruptedBy: runStop))
                             directGivenUpBySession = true
                             // A process that was lost after it had judged mutants (it went to the background): what it
                             // settled stands, and the rest is handled as after any lost process (below), under xcodebuild
@@ -2242,12 +2246,12 @@ final class MutantExecutor: @unchecked Sendable {
             let directory = inputs.session.sessionsDirectory.appendingPathComponent("control-w\(worker.index)-\(unit)")
             let outcome = try SharedProcess.runSession(.single(SharedProcess.Entry(id: -1, only: nil, tests: nil), active: nil, trace: nil), setup: setup, unit: unit,
                                                        launcher: .direct, expectedTests: nil, xcode: worker.xcode, directory: directory, singleTimeout: inputs.timeout)
-            if InterruptState.isInterrupted { return false }
+            if runStop.isStopped { return false }
             guard outcome.unusable == nil, let single = outcome.events.single, single.status == "pass" else {
                 let how = outcome.events.single.map { "\($0.status)\($0.failed.isEmpty ? "" : ": " + $0.failed.prefix(3).joined(separator: ", "))" }
                     ?? (outcome.ending == .timedOut ? "they did not finish in \(Int(inputs.timeout))s" : "the process ended before they had finished, \(SharedProcess.exitDescription(outcome.exitCode))")
                 problem = Self.reasonWithEvidence(outcome.unusable ?? "the tests of \(setup.units[unit].target.label) did not pass without mutants in a process started by the tool (\(how); log: \(outcome.log))",
-                                                  of: outcome, directory: directory, logs: inputs.session.logsDirectory, name: "direct-launch-control-w\(worker.index)")
+                                                  of: outcome, directory: directory, logs: inputs.session.logsDirectory, name: "direct-launch-control-w\(worker.index)", interruptedBy: runStop)
                 break
             }
             counts[unit] = single.tests
@@ -2272,7 +2276,7 @@ final class MutantExecutor: @unchecked Sendable {
         // A mutant that survived its narrowed tests: this run is against the whole selection
         let whole = locked { rechecking.contains(mutant.id) }
         guard try directLaunchWorks(worker) else {
-            locked { if InterruptState.isInterrupted { pending.append(mutant.key) } else { aloneQueue.append((mutant, whole ? Self.recheckNote : nil)) } }
+            locked { if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.append((mutant, whole ? Self.recheckNote : nil)) } }
             return
         }
         // A pass in the new process is the only result taken from it, and what an earlier run left on the destination
@@ -2281,7 +2285,7 @@ final class MutantExecutor: @unchecked Sendable {
         // is checked.
         guard ensureClean(worker, scope: nil) else {
             locked {
-                if InterruptState.isInterrupted { pending.append(mutant.key) } else if whole { recheckQueue.insert(mutant, at: 0) } else { confirmQueue.insert(mutant, at: 0) }
+                if runStop.isStopped { pending.append(mutant.key) } else if whole { recheckQueue.insert(mutant, at: 0) } else { confirmQueue.insert(mutant, at: 0) }
             }
             return
         }
@@ -2296,7 +2300,7 @@ final class MutantExecutor: @unchecked Sendable {
             let directory = inputs.session.sessionsDirectory.appendingPathComponent("confirm-\(mutant.id)-\(unit)")
             let outcome = try SharedProcess.runSession(.single(entry, active: mutant.id, trace: trace), setup: setup, unit: unit, launcher: .direct,
                                                        expectedTests: nil, xcode: worker.xcode, directory: directory, singleTimeout: timeout(for: planned.selected))
-            if InterruptState.isInterrupted {
+            if runStop.isStopped {
                 locked { pending.append(mutant.key) }
                 return
             }
@@ -2371,7 +2375,7 @@ final class MutantExecutor: @unchecked Sendable {
         if inputs.confirmation != .none, let selected = planned.selected, standingAlone(selected) == nil,
            locked({ dueControl(worker, wanted: ControlScope(selected: selected), forced: false) }) != nil {
             guard standsAlone(selected, worker: worker) != nil else {
-                locked { if InterruptState.isInterrupted { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
+                locked { if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
                 return
             }
             planned = plan(mutant)
@@ -2379,7 +2383,7 @@ final class MutantExecutor: @unchecked Sendable {
         let scope = ControlScope(selected: planned.selected)
         // The mutant's tests must have passed without mutants on this destination before it is judged there
         guard ensureClean(worker, scope: scope) else {
-            locked { if InterruptState.isInterrupted { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
+            locked { if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
             return
         }
         var runXcode = worker.xcode
@@ -2402,7 +2406,7 @@ final class MutantExecutor: @unchecked Sendable {
         // tests without mutants on this destination, all passing and as many as the baseline (once per run)
         if stopEarly, directOnly {
             stopEarly = try directLaunchWorks(worker)
-            if InterruptState.isInterrupted {
+            if runStop.isStopped {
                 locked { pending.append(mutant.key) }
                 return
             }
@@ -2435,12 +2439,12 @@ final class MutantExecutor: @unchecked Sendable {
                 // Stopped because no test had started in time: once more before it counts. A host that is slow to start
                 // (a busy machine, a simulator that was restarted) would otherwise be a Timeout, which is a detection,
                 // for every mutant that is evaluated while the host starts; a start that the mutant hangs repeats.
-                if run.0.stoppedBeforeTests == true || run.0.stoppedInTest == true, !startRepeated, !InterruptState.isInterrupted {
+                if run.0.stoppedBeforeTests == true || run.0.stoppedInTest == true, !startRepeated, !runStop.isStopped {
                     startRepeated = true
                     progress("#\(mutant.id): \(run.0.stoppedInTest == true ? "one test did not end within the time allowed for a single test" : "no test had started when the limit for starting the host was reached"); running it once more before that counts")
                     locked { noteRun(worker, passed: false, mutant: mutant) }
                     guard ensureClean(worker, scope: scope) else {
-                        locked { if InterruptState.isInterrupted { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
+                        locked { if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
                         return false
                     }
                     attempt += 1
@@ -2457,7 +2461,7 @@ final class MutantExecutor: @unchecked Sendable {
                 let log = run.log
                 stamp(&observation, planned)
                 // A run stopped by an interrupt is not a result of the mutant
-                if InterruptState.isInterrupted {
+                if runStop.isStopped {
                     locked { pending.append(mutant.key) }
                     return false
                 }
@@ -2496,7 +2500,7 @@ final class MutantExecutor: @unchecked Sendable {
             if standing != .alone {
                 // Not known yet, or the failure may have had another cause (state left behind, suites that need
                 // others): the run is not a result. The mutant is run again, against what `plan` now says.
-                locked { if InterruptState.isInterrupted { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
+                locked { if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
                 return
             }
         }
@@ -2514,7 +2518,7 @@ final class MutantExecutor: @unchecked Sendable {
                                                                         cleanAtRun: cleanAtRun, failedOnlyOutsideReach: outsideReach)
         if repeatAfterControl, let first = outcome {
             guard ensureClean(worker, scope: scope) else {
-                locked { if InterruptState.isInterrupted { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
+                locked { if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) } }
                 return
             }
             guard try observe() else { return }
@@ -2555,7 +2559,7 @@ final class MutantExecutor: @unchecked Sendable {
                 } else {
                     firstRunMade.insert(mutant.id)
                     firstRunSeconds[mutant.id, default: 0] += seconds
-                    if InterruptState.isInterrupted { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) }
+                    if runStop.isStopped { pending.append(mutant.key) } else { aloneQueue.insert((mutant, note), at: 0) }
                 }
             }
             guard detected else { return }
