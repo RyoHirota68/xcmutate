@@ -439,7 +439,7 @@ public enum ProjectSetup {
         guard let each = trial.secondsPerMutant else { return "no estimate: the trial gave no time per mutant" }
         let share = trial.mutants > 0 ? Double(trial.executed) / Double(trial.mutants) : 1
         let fixed = plain.baselineSeconds + (trial.finalBaselineSeconds > 0 ? trial.finalBaselineSeconds : plain.baselineSeconds) + (fast != nil ? trial.startupSeconds : 0)
-        let seconds = fixed + each * Double(mutants) * share
+        let seconds = RunTimeEstimate.seconds(fixed: fixed, perMutant: each, mutants: mutants, executedShare: share)
         let minutes = Int(seconds / 60 + 0.5)
         let span = seconds < 60 ? "under a minute" : "roughly \(minutes) minute\(minutes == 1 ? "" : "s")"
         return String(format: "a pull request with %d mutants: %@ after the build (measured in %@. In it %d of %d mutants were run, %.1f s each; %.0f s do not depend on the number of mutants: the baseline, the final baseline%@)",
