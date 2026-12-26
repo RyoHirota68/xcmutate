@@ -204,6 +204,18 @@
       "reason" : "Equivalent: the tuples hold each mutant's offset in the list, which no two share, so no two tuples are equal and <= orders them as < does."
     },
     {
+      "acceptedAt" : "2026-12-26T02:23:33Z",
+      "key" : "Sources/MutatorRunner/RunSession.swift::RunSession.analyzeCompileErrors(in:mutants:)::boundary::b0b69e1e079dc94e",
+      "location" : "Sources/MutatorRunner/RunSession.swift:2012:55 < -> <=",
+      "reason" : "Equivalent: the comparator only orders the values of a dictionary keyed by mutant id, so no two elements it compares have the same id. For distinct ids, < and <= give the same answer, and the sorted order is the same."
+    },
+    {
+      "acceptedAt" : "2026-12-26T02:23:33Z",
+      "key" : "Sources/MutatorRunner/RunSession.swift::RunSession.analyzeCompileErrors(in:mutants:)::boundary::f8c0faec986336b7",
+      "location" : "Sources/MutatorRunner/RunSession.swift:2012:104 < -> <=",
+      "reason" : "Equivalent: the comparator only orders the values of a dictionary keyed by mutant id, so no two elements it compares have the same id. For distinct ids, < and <= give the same answer, and the sorted order is the same."
+    },
+    {
       "acceptedAt" : "2026-12-25T10:44:30Z",
       "key" : "Sources/MutatorRunner/ShardMerge.swift::ShardMerge.merge(_:)::boundary::a202519e20806539",
       "location" : "Sources/MutatorRunner/ShardMerge.swift:105:38 < -> <=",
