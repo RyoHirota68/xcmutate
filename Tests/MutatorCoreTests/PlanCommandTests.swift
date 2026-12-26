@@ -159,6 +159,38 @@ import Testing
         }
     }
 
+    /// init in a repository with two packages and an app, with `--package` below the root (#481): what it counts as
+    /// the package's files is what `list --package` takes from the root, a trial started there with init's arguments
+    /// lists the same keys (all of the package, relative to the repository), and an explicit `--root` still takes the
+    /// whole repository. A diff in both packages plans the package's changes only.
+    @Test(.enabled(if: available)) func initSamplesThePackageAsRunPackageTakesIt() throws {
+        let manifest = "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: \"Other\", targets: [.target(name: \"Other\")])\n"
+        var extra = ["App/AppDelegate.swift": Self.function, "Packages/Other/Package.swift": manifest, "xcmutate.yml": "exclude:\n  - \"**/B.swift\"\n"]
+        for index in 0..<12 { extra["Packages/Other/Sources/Other/O\(index).swift"] = Self.function }
+        try withRepository(package: "Packages/Shop Kit", extra: extra) { directory in
+            let package = "Packages/Shop Kit"
+            // Every Swift file changes (sources and tests of both packages, and the app): list takes from each one
+            // that it would mutate the mutants of the added lines
+            let swift = try git(["ls-files", "*.swift"], in: directory).split(separator: "\n").map(String.init)
+            for file in swift { try append(Self.added, to: file, in: directory) }
+            let since = ["--since", "HEAD"]
+            let listed = try listedKeys(since + ["--package", package], in: directory)
+            #expect(!listed.isEmpty && listed.allSatisfy { $0.hasPrefix(package + "/") }, "\(listed)")
+            let files = Set(listed.map { $0.components(separatedBy: "::")[0] })
+            let options = ProjectSetup.Options(root: directory, configFile: directory.appendingPathComponent("xcmutate.yml"), executable: "x", cwd: directory)
+            let sample = try ProjectSetup.sampleFiles(options, exclude: ["**/B.swift"], package: package)
+            #expect(sample.narrowedToPackage && sample.files.isEmpty)
+            #expect(sample.scope.hasPrefix("the \(files.count) Swift files of the package \(package),"), "\(sample.scope) \(files)")
+            let facts = ProjectSetup.Facts(container: ("package", package), scheme: "", destination: "platform=macOS", isSimulator: false)
+            let selection = ProjectSetup.trialSelection(options, facts: facts, sample: sample)
+            #expect(Set(try listedKeys(since + selection, in: directory)) == Set(listed))
+            #expect(try listedKeys(since + ["--root", directory.path, "--package", package], in: directory).contains { $0.hasPrefix("Packages/Other/") })
+            // The plan of a pull request that changes both packages: the package's files only
+            let plan = try xcmutate(["plan", "--json"] + since + ["--package", package, "--runner", "swiftpm"], in: directory).plan()
+            #expect(Set((plan["files"] as? [String: Any])?["mutated"] as? [String] ?? []) == files, "\(plan)")
+        }
+    }
+
     /// No base: a question, never the whole repository. A base that git does not know, a diff of tests only and an
     /// empty diff are said as such, without a command.
     @Test(.enabled(if: available)) func aMissingBaseOrAnEmptyDiffIsNeverAWholeRun() throws {

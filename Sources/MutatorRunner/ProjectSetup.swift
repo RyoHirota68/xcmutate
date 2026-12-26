@@ -171,10 +171,15 @@ public enum ProjectSetup {
     /// `--root` when the root is not the one that a command started in `cwd` takes without it: the top of the git
     /// repository that `cwd` is in, else `cwd`.
     private static func rootArgument(_ options: Options) -> [String] {
-        let top = (try? Subprocess.capture(["/usr/bin/git", "-C", options.cwd.path, "rev-parse", "--show-toplevel"], timeout: 60, interruptedBy: options.stop))
+        rootIsImplied(options.root, from: options.cwd, stop: options.stop) ? [] : ["--root \(GitOwnership.shellQuoted(options.root.path))"]
+    }
+
+    /// Whether `root` is the root that a command started in `directory` takes without `--root`: the top of the git
+    /// repository that `directory` is in, else `directory`.
+    static func rootIsImplied(_ root: URL, from directory: URL, stop: RunStop?) -> Bool {
+        let top = (try? Subprocess.capture(["/usr/bin/git", "-C", directory.path, "rev-parse", "--show-toplevel"], timeout: 60, interruptedBy: stop))
             .flatMap { $0.status == 0 ? $0.output.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty : nil }
-        let implied = top.map { URL(fileURLWithPath: $0) } ?? options.cwd
-        return CanonicalPath.of(options.root) == CanonicalPath.of(implied) ? [] : ["--root \(GitOwnership.shellQuoted(options.root.path))"]
+        return CanonicalPath.of(root) == CanonicalPath.of(top.map { URL(fileURLWithPath: $0) } ?? directory)
     }
 
     private static func configArgument(_ options: Options) -> String {
@@ -1092,23 +1097,43 @@ public enum ProjectSetup {
         return parts.isEmpty ? "." : parts.joined(separator: "/")
     }
 
+    /// What the trials mutate before `--max-mutants` takes the sample from it.
+    struct Sample: Equatable {
+        /// The files given to each trial, relative to the root; empty: the files a run takes by itself.
+        var files: [String]
+        /// Where the sample comes from, for init's output.
+        var scope: String
+        /// Whether each trial is started without `--root`, so that it takes the files of the package as
+        /// `run --package` from the root does (the root is the one a run takes by itself).
+        var narrowedToPackage = false
+    }
+
     /// The Swift files that the trials mutate, relative to the root: the files given, or the files below the
     /// directory given (`--path`, or the current directory when it is below the root) that a run would mutate
-    /// (tests, generated code and the `exclude` patterns left out). Empty: the whole repository, as a run without
-    /// files. The second value says where the sample comes from.
-    static func sampleFiles(_ options: Options, exclude: [String]) throws -> (files: [String], scope: String) {
+    /// (tests, generated code and the `exclude` patterns left out). Without them, at the root, with a package below
+    /// the root (`package`, relative to the root): its files, which each trial takes as `run --package` does when it
+    /// is started at the root without `--root` (#481); they are counted here and not given on the command line. Else
+    /// empty: the whole repository, as a run without files.
+    static func sampleFiles(_ options: Options, exclude: [String], package: String? = nil) throws -> Sample {
         let root = CanonicalPath.of(options.root)
         func relative(_ url: URL) -> String? {
             let path = CanonicalPath.of(url)
             if path == root { return "" }
             return path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : nil
         }
+        func eligible(below directory: String) -> [String] {
+            let listed = capture(["git", "-C", root, "ls-files", "-z", "-co", "--exclude-standard", "--", "\(directory)/*.swift"], timeout: 120, interruptedBy: options.stop)
+            let paths = listed.output.split(separator: "\0").map(String.init).filter { $0.hasSuffix(".swift") }
+            return FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }.included
+        }
+        let packageDirectory = package.flatMap { relative(Self.packageDirectory($0, root: options.root)) }.flatMap { $0.isEmpty ? nil : $0 }
         if !options.files.isEmpty {
             let files = try options.files.map { file -> String in
                 guard let path = relative(resolved(file, options)), !path.isEmpty else { throw Failure(phase: "discovery", "\(file) is not inside the repository \(root)") }
                 return path
             }
-            return (files, "the files given (\(files.count))")
+            let outside = packageDirectory.map { directory in files.filter { !$0.hasPrefix(directory + "/") } } ?? []
+            return Sample(files: files, scope: "the files given (\(files.count))" + (outside.isEmpty ? "" : "; \(outside.count) of them outside the package \(packageDirectory!), which the trials build and test, so their mutants are not reached by its tests"))
         }
         let directory: String
         if let path = options.path {
@@ -1116,23 +1141,35 @@ public enum ProjectSetup {
             directory = found
         } else if let found = relative(options.cwd), !found.isEmpty {
             directory = found
+        } else if let packageDirectory, rootIsImplied(options.root, from: options.root, stop: options.stop) {
+            let files = eligible(below: packageDirectory)
+            guard !files.isEmpty else {
+                throw Failure(phase: "discovery", "the package \(packageDirectory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out), so there is nothing to sample; the trials do not take the other packages of the repository instead. Give files or --path <directory>")
+            }
+            return Sample(files: [], scope: "the \(files.count) Swift files of the package \(packageDirectory), as a run with --package from the root takes them", narrowedToPackage: true)
         } else {
-            return ([], "the whole repository (give Swift files or --path <directory> to take it from the code you work on)")
+            return Sample(files: [], scope: "the whole repository (give Swift files or --path <directory> to take it from the code you work on)")
         }
-        guard !directory.isEmpty else { return ([], "the whole repository") }
-        let listed = capture(["git", "-C", root, "ls-files", "-z", "-co", "--exclude-standard", "--", "\(directory)/*.swift"], timeout: 120, interruptedBy: options.stop)
-        let paths = listed.output.split(separator: "\0").map(String.init).filter { $0.hasSuffix(".swift") }
-        let selection = FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }
-        guard !selection.included.isEmpty else {
+        guard !directory.isEmpty else { return Sample(files: [], scope: "the whole repository") }
+        let files = eligible(below: directory)
+        guard !files.isEmpty else {
             throw Failure(phase: "discovery", "\(directory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out); give files or another --path")
         }
-        return (selection.included, "the \(selection.included.count) Swift files below \(directory)")
+        let outside = packageDirectory.map { package in directory == package || directory.hasPrefix(package + "/") ? 0 : files.filter { !$0.hasPrefix(package + "/") }.count } ?? 0
+        return Sample(files: files, scope: "the \(files.count) Swift files below \(directory)" + (outside == 0 ? "" : "; \(outside) of them outside the package \(packageDirectory!), which the trials build and test, so their mutants are not reached by its tests"))
+    }
+
+    /// The arguments of a trial that choose what it mutates: the root, unless the sample is narrowed to the package
+    /// (then the trial, started at the root, takes the root that a run takes by itself, and the package's files),
+    /// the container, and the files of the sample.
+    static func trialSelection(_ options: Options, facts: Facts, sample: Sample) -> [String] {
+        (sample.narrowedToPackage ? [] : ["--root", options.root.path]) + ["--\(facts.container.kind)", facts.container.path]
     }
 
     /// One trial run of the tool on the sample.
-    static func trial(_ options: Options, facts: Facts, files: [String], extra: [String], work: URL, label: String) -> Trial {
+    static func trial(_ options: Options, facts: Facts, sample: Sample, extra: [String], work: URL, label: String) -> Trial {
         let report = work.appendingPathComponent("\(label).json")
-        var arguments = [options.executable, "run", "--root", options.root.path, "--\(facts.container.kind)", facts.container.path]
+        var arguments = [options.executable, "run"] + trialSelection(options, facts: facts, sample: sample)
         arguments += facts.runner == .swiftpm ? ["--runner", TestRunner.swiftpm.rawValue] : ["--scheme", facts.scheme, "--destination", facts.destination]
         arguments += ["--max-mutants", String(options.sample),
                          "--no-caffeinate", "--work-dir", work.appendingPathComponent("work-\(label)").path, "--config", work.appendingPathComponent("config.json").path,
@@ -1144,7 +1181,7 @@ public enum ProjectSetup {
         if let cache = options.packageCache { arguments += ["--package-cache", resolved(cache, options).path] }
         if let prepare = options.prepare { arguments += ["--prepare", prepare] }
         arguments += extra
-        arguments += files
+        arguments += sample.files
         let log = work.appendingPathComponent("\(label).log")
         let started = Date()
         let outcome = (try? Subprocess.run(arguments, cwd: options.root.path, logPath: log.path, timeout: 6 * 3600, interruptedBy: options.stop))
@@ -1644,7 +1681,7 @@ public enum ProjectSetup {
         }
         mutationSettings["run"] = nil
         mutationSettings["profiles"] = nil
-        let sample = try sampleFiles(options, exclude: mutationSettings["exclude"] as? [String] ?? [])
+        let sample = try sampleFiles(options, exclude: mutationSettings["exclude"] as? [String] ?? [], package: container.kind == "package" ? container.path : nil)
 
         let discoverySeconds = Date().timeIntervalSince(started) - (prepareSeconds ?? 0)
         var buildSeconds: Double?
@@ -1691,7 +1728,7 @@ public enum ProjectSetup {
             say("the sample of the trials: \(options.sample) mutants of \(sample.scope)")
             say("trial 1: \(options.sample) mutants with one process per mutant (--shared-process off)...")
             // Explicitly: without an option the run would choose shared processes itself (`--shared-process auto`)
-            let plain = trial(options, facts: trialFacts, files: sample.files, extra: ["--shared-process", "off"], work: work, label: "plain")
+            let plain = trial(options, facts: trialFacts, sample: sample, extra: ["--shared-process", "off"], work: work, label: "plain")
             trials.append(("trial 1 (one process per mutant)", plain))
             guard plain.exitCode == 0 || plain.exitCode == 3, plain.testCount > 0 else {
                 let path = work.appendingPathComponent("plain.log").path
@@ -1708,7 +1745,7 @@ public enum ProjectSetup {
                 say("no trial 2: shared processes and --select-tests reach are not available on Linux")
             } else {
                 say("trial 2: the same mutants with \(fastOptions.joined(separator: " "))...")
-                let measured = trial(options, facts: trialFacts, files: sample.files, extra: fastOptions, work: work, label: "fast")
+                let measured = trial(options, facts: trialFacts, sample: sample, extra: fastOptions, work: work, label: "fast")
                 trials.append(("trial 2 (\(fastOptions.joined(separator: " ")))", measured))
                 fast = measured
             }
@@ -1726,7 +1763,7 @@ public enum ProjectSetup {
             // neither trial measured: trial 3 measures it for the estimate. It decides nothing, so it does not stop init
             if !onLinux, recommendation.run["sharedProcess"] as? Bool == false, plain.secondsPerMutant != nil {
                 say("trial 3, for the estimate only: the same mutants with \(reachOptions.joined(separator: " ")), as the profiles run...")
-                let reach = trial(options, facts: trialFacts, files: sample.files, extra: reachOptions, work: work, label: "reach")
+                let reach = trial(options, facts: trialFacts, sample: sample, extra: reachOptions, work: work, label: "reach")
                 trials.append(("trial 3 (\(reachOptions.joined(separator: " ")))", reach))
                 if !completed(reach) {
                     let path = work.appendingPathComponent("reach.log").path

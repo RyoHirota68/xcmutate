@@ -187,6 +187,31 @@ struct InitAndTimingTests {
             #expect(try ProjectSetup.sampleFiles(options(cwd: root.appendingPathComponent("App"), files: ["Other.swift"]), exclude: []).files == ["App/Other.swift"])
             #expect(throws: ProjectSetup.Failure.self) { try ProjectSetup.sampleFiles(options(cwd: root, path: "AppTests"), exclude: []) }
             #expect(throws: ProjectSetup.Failure.self) { try ProjectSetup.sampleFiles(options(cwd: root, files: ["/elsewhere/A.swift"]), exclude: []) }
+
+            // A package below the root, from the root (#481): its files, counted and taken by each trial without
+            // --root as run --package takes them; the files given and --path stay as they were, with a note for the
+            // files outside the package; a package without a file to mutate stops, never takes the others
+            let package = try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart")
+            #expect(package == ProjectSetup.Sample(files: [], scope: "the 2 Swift files of the package App/Cart, as a run with --package from the root takes them", narrowedToPackage: true))
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root), exclude: ["**/Price.swift"], package: "App/Cart").scope.hasPrefix("the 1 Swift files of the package App/Cart"))
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: ".") == ProjectSetup.Sample(files: [], scope: "the whole repository (give Swift files or --path <directory> to take it from the code you work on)"))
+            let given = try ProjectSetup.sampleFiles(options(cwd: root, files: ["App/Other.swift", "App/Cart/Cart.swift"]), exclude: [], package: "App/Cart")
+            #expect(given.files == ["App/Other.swift", "App/Cart/Cart.swift"] && !given.narrowedToPackage)
+            #expect(given.scope == "the files given (2); 1 of them outside the package App/Cart, which the trials build and test, so their mutants are not reached by its tests")
+            let below = try ProjectSetup.sampleFiles(options(cwd: root, path: "App"), exclude: [], package: "App/Cart")
+            #expect(below.files == ["App/Cart/Cart.swift", "App/Cart/Price.swift", "App/Other.swift"])
+            #expect(below.scope.hasSuffix("; 1 of them outside the package App/Cart, which the trials build and test, so their mutants are not reached by its tests"))
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "App/Cart"), exclude: [], package: "App/Cart").scope == "the 2 Swift files below App/Cart")
+            #expect {
+                try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "AppTests")
+            } throws: { error in
+                "\(error)".contains("the package AppTests has no Swift file that a run would mutate") && "\(error)".contains("do not take the other packages")
+            }
+
+            // The trials choose with the same arguments: no --root when the sample is the package's
+            let facts = ProjectSetup.Facts(container: ("package", "App/Cart"), scheme: "", destination: "platform=macOS", isSimulator: false)
+            #expect(ProjectSetup.trialSelection(options(cwd: root), facts: facts, sample: package) == ["--package", "App/Cart"])
+            #expect(ProjectSetup.trialSelection(options(cwd: root), facts: facts, sample: given) == ["--root", root.path, "--package", "App/Cart"])
         }
     }
 
