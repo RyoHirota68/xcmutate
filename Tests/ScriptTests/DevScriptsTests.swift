@@ -361,7 +361,9 @@ import Testing
             let late = try Self.run(prefix, ["status"], slots: 4, environment: brief)
             #expect(late.output.contains("short, over the 0.01 minutes of a short rerun"), "\(late.output)")
             let released = try Self.run(prefix, ["release", "--pid", "\(owners[4].processIdentifier)"], slots: 4, environment: brief)
-            #expect(released.output.contains("held \(prefix.path)4 for 0 minutes, longer than the 0.01"), "\(released.output)")
+            // In whole minutes: 0 on an idle Mac, more on a loaded one that runs the steps above slowly
+            let heldFor = released.output.components(separatedBy: "held \(prefix.path)4 for ").dropFirst().first ?? ""
+            #expect(heldFor.contains(/^\d+ minutes, longer than the 0.01/), "\(released.output)")
             let summary = try Self.run(prefix, ["summary"], slots: 4, environment: lane)
             #expect(summary.output.contains("short: 3 requests, 2 acquired"), "\(summary.output)")
             #expect(summary.output.contains("1 held the slot longer than a short rerun may"), "\(summary.output)")
