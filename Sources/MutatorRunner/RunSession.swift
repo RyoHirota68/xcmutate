@@ -346,74 +346,22 @@ public final class RunSession {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
 
-        // 1. Generation (only reads the sources in the user's working tree; does not rewrite them)
+        // 1. Generation and selection (only reads the sources in the user's working tree; does not rewrite them)
         var start = Date()
-        let generated: MutantSelection.Generated
-        do {
-            generated = try MutantSelection.generate(files: config.files, root: config.root, changedLines: config.changedLines, options: config.generatorOptions)
-        } catch let error as MutantSelection.Unreadable {
-            throw RunError.stage("read", error.description, log: nil)
-        }
-        let sources = generated.sources
-        let allMutants = generated.mutants
-        let ignored = generated.ignored
-        let skipped = generated.skipped
-        let allKeys = generated.allKeys
-        /// The number of switches: the mutants are numbered from 0 across the files
-        let nextID = allMutants.count
-        for warning in generated.warnings {
-            progress("warning: " + warning.message)
-            warnings.append(warning)
-        }
+        let selection = try SelectedMutants.make(config, say: progress)
+        warnings += selection.warnings
+        let sources = selection.sources
+        let selected = selection.selected
+        let allKeys = selection.allKeys
+        let ignored = selection.ignored
+        let skipped = selection.skipped
+        let sampling = selection.sampling
+        let sampleRanks = selection.sampleRanks
+        let shardInfo = selection.shard
+        let macroTargetFiles = selection.macroTargetFiles
+        let nextID = selection.switchCount
         var testSelection: RunReport.TestSelection?
         var acceptance: RunReport.Acceptance?
-        var selected = allMutants
-        // --retry-unresolved with no gaps selects nothing (an empty --only selects everything)
-        if !config.onlyKeys.isEmpty || config.retryingGaps {
-            let keys = Set(config.onlyKeys)
-            selected = allMutants.filter { keys.contains($0.key) }
-            let unknown = keys.subtracting(selected.map(\.key)).sorted()
-            // A key that names nothing is a mistake of the caller (a typing error, or the code changed and with it the key).
-            // Reporting "0 mutants, nothing survived" would look like success
-            guard !selected.isEmpty || config.retryingGaps else {
-                throw RunError.stage("only", "none of the \(keys.count) keys given with --only names a mutant of this version of the sources (first: \(unknown.first.map(RetryUnresolved.shown(key:)) ?? "")). A key changes when the code it names changes: run again without --only and take the keys from that report", log: nil)
-            }
-            let option = config.retryingGaps ? "--retry-unresolved" : "--only"
-            for key in unknown {
-                progress("warning: \(option): no mutant with key \(RetryUnresolved.shown(key: key))")
-                warnings.append(RunWarning(kind: "unknownKey", message: "\(option): no mutant with key \(RetryUnresolved.shown(key: key))", key: key))
-            }
-            // The numbers side by side: a key that never reached the tool (a list cut short by the shell) shows here
-            progress("\(option): \(config.onlyKeys.count) keys given\(keys.count < config.onlyKeys.count ? " (\(keys.count) different ones)" : ""), \(selected.count) mutants selected")
-        }
-        var sampling: RunReport.Sampling?
-        /// The place of each sampled key in the order in which a sampled run runs its mutants (`MutantSample.ordered`)
-        var sampleRanks: [String: Int]?
-        if let limit = config.maxMutants, let sample = MutantSelection.sample(selected, limit: limit) {
-            // Which mutants: decided by their stable keys alone, so that the same sources give the same sample on every
-            // machine and a change elsewhere in the code moves few mutants in or out of it
-            sampleRanks = sample.ranks
-            sampling = sample.sampling
-            let message = MutantSelection.samplingMessage(sample.sampling)
-            selected = sample.mutants
-            progress(message)
-            warnings.append(RunWarning(kind: "sampled", message: message))
-        }
-        var shardInfo: RunReport.Shard?
-        if let shard = config.shard {
-            // After --only and --max-mutants, so that the shards together hold what one run would (--max-mutants 100
-            // gives 100 mutants over all shards)
-            let share = MutantSelection.shard(selected, index: shard.index, count: shard.count)
-            shardInfo = share.shard
-            selected = share.mutants
-            progress("--shard \(shard.index)/\(shard.count): \(selected.count) of \(share.shard.candidates) mutants")
-        }
-        // Files of macro targets: their mutants take effect only in macro-expansion tests, which every report says
-        let macroTargetFiles = MacroTargets.locate(files: Array(Set(selected.map(\.file))).sorted(), root: config.root)
-        if let warning = MacroTargets.warning(mutantCount: selected.filter { macroTargetFiles[$0.file] != nil }.count, files: macroTargetFiles) {
-            progress("warning: " + warning.message)
-            warnings.append(warning)
-        }
         durations.generationSeconds = Date().timeIntervalSince(start)
         progress("\(selected.count) mutant\(selected.count == 1 ? "" : "s") in \(config.files.count) file\(config.files.count == 1 ? "" : "s") (\(ignored.count) ignored)")
         let timeLimit = config.timeLimit.map { TimeLimit(seconds: $0, describedAs: config.timeLimitText ?? "\(Int($0))s", stopping: stop) }
