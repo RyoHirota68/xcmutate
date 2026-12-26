@@ -106,6 +106,7 @@ import Testing
             invocation(append: false) { recorder in
                 recorder.begin("mutants")
                 recorder.end()
+                #expect(recorder.openPhase == nil)
                 recorder.exitReason = "--fail-under: the mutation score is 50.0%, below 80.0%"
                 throw GateFailed(code: ExitCodes.belowThreshold)
             }

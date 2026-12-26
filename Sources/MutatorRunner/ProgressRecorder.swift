@@ -51,15 +51,27 @@ public final class ProgressRecorder: @unchecked Sendable {
                 standardError: (@Sendable (String) -> Void)? = nil, heartbeat: Heartbeat = .timer) {
         fixedInterval = interval
         self.clock = clock
-        self.standardError = standardError ?? { line in
-            guard !ProgressOutput.silent else { return }
-            FileHandle.standardError.write(Data("\(ToolInfo.name): \(line)\n".utf8))
-        }
+        self.standardError = standardError ?? Self.printer(to: .standardError, silent: ProgressOutput.silent)
         self.heartbeat = heartbeat
         lastOutput = clock()
     }
 
     deinit { timer?.cancel() }
+
+    /// Prints each line on `handle` after the tool's name; nothing when `silent` (inside the tool's unit tests).
+    static func printer(to handle: FileHandle, silent: Bool) -> @Sendable (String) -> Void {
+        { line in
+            guard !silent else { return }
+            handle.write(Data("\(ToolInfo.name): \(line)\n".utf8))
+        }
+    }
+
+    /// Whether the heartbeat's timer is running (a phase is open and the heartbeat is `.timer`).
+    var heartbeatRunning: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return timer != nil
+    }
 
     private var interval: TimeInterval { fixedInterval ?? RunProgress.interval }
 

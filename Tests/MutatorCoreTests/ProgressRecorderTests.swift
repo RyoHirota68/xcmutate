@@ -153,6 +153,63 @@ import Testing
         #expect(printed.lines == ["a line", "build: still running after 1m00s"])
     }
 
+    /// A phase that begins ends the one before; `end` ends the open one; each line has the time of the clock.
+    @Test func phasesEndWhenTheNextBeginsOrOnEnd() throws {
+        try withTemporaryDirectory { directory in
+            let recorder = Self.recorder(Clock())
+            let url = directory.appendingPathComponent("progress.jsonl")
+            try recorder.open(url, append: false)
+            recorder.begin("build")
+            recorder.begin("baseline")
+            recorder.end()
+            #expect(recorder.openPhase == nil)
+            recorder.write("afterTheEnd", [:])
+            let events = try Self.events(url)
+            #expect(events.map { $0["event"] as? String } == ["phaseStart", "phaseEnd", "phaseStart", "phaseEnd", "afterTheEnd"])
+            #expect(events.compactMap { $0["phase"] as? String } == ["build", "build", "baseline", "baseline"])
+            #expect(events.allSatisfy { $0["time"] as? String == "1970-01-12T13:46:40.000Z" && $0["version"] as? Int == RunProgress.formatVersion })
+        }
+    }
+
+    /// With `append` a file that is not there yet is created (`--resume` with a new progress file).
+    @Test func appendingToAFileThatIsNotThereCreatesIt() throws {
+        try withTemporaryDirectory { directory in
+            let recorder = Self.recorder(Clock())
+            let url = directory.appendingPathComponent("new/progress.jsonl")
+            try recorder.open(url, append: true)
+            recorder.finish(exitCode: 0)
+            #expect(try Self.events(url).map { $0["event"] as? String } == ["runEnd"])
+        }
+    }
+
+    /// The printed lines go to standard error after the tool's name, and nowhere inside the tool's unit tests.
+    @Test func linesArePrintedAfterTheToolsNameUnlessSilent() throws {
+        for silent in [false, true] {
+            let pipe = Pipe()
+            let print = ProgressRecorder.printer(to: pipe.fileHandleForWriting, silent: silent)
+            print("build: still running after 1m00s")
+            try pipe.fileHandleForWriting.close()
+            let text = String(decoding: try pipe.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self)
+            #expect(text == (silent ? "" : "\(ToolInfo.name): build: still running after 1m00s\n"))
+        }
+    }
+
+    /// With `.timer` the heartbeat runs by itself while a phase is open, and stops when it ends; with `.manual` it
+    /// never starts.
+    @Test func theTimerRunsOnlyWhileAPhaseIsOpen() {
+        let beat = DispatchSemaphore(value: 0)
+        let timed = ProgressRecorder(interval: 0.04, standardError: { line in if line.contains("still running") { beat.signal() } }, heartbeat: .timer)
+        #expect(!timed.heartbeatRunning)
+        timed.begin("build")
+        #expect(timed.heartbeatRunning)
+        #expect(beat.wait(timeout: .now() + 30) == .success)
+        timed.end()
+        #expect(!timed.heartbeatRunning)
+        let manual = Self.recorder(Clock())
+        manual.begin("build")
+        #expect(!manual.heartbeatRunning)
+    }
+
     /// Ending a phase by its identity leaves a phase that began after it open.
     @Test func endingAnEarlierPhaseLeavesTheLaterOneOpen() {
         let recorder = Self.recorder(Clock())

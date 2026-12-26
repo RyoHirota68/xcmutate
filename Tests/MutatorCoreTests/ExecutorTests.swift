@@ -142,12 +142,12 @@ import Testing
     }
 
     private func run(_ model: Model, mutants count: Int, workers: Int = 1, confirmation: KillConfirmation = .auto,
-                     stop: RunStop = RunStop(), in directory: URL) throws -> MutantExecutor {
+                     stop: RunStop = RunStop(), progress: ProgressRecorder = .process, in directory: URL) throws -> MutantExecutor {
         let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
                                  extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
         let config = RunConfiguration(root: directory, files: [], changedLines: nil, onlyKeys: [], xcode: xcode, prepareCommand: nil,
                                       workDirectory: directory.appendingPathComponent("work"))
-        let session = RunSession(config: config, stop: stop)
+        let session = RunSession(config: config, stop: stop, progress: progress)
         let journal = Journal(url: directory.appendingPathComponent("journal-\(UUID().uuidString).jsonl"))
         try journal.start(fingerprint: "test")
         let invocation = Xcode(options: xcode, derivedData: directory)
@@ -165,6 +165,27 @@ import Testing
 
     private func statuses(_ executor: MutantExecutor) -> [MutantStatus?] {
         (0..<executor.results.count).map { executor.results[$0]?.status }
+    }
+
+    /// Every mutant's result goes into the progress file of the session's recorder, with how it was run only when
+    /// there was more than one way (here: several workers).
+    @Test func eachResultIsWrittenIntoTheSessionsProgressFile() throws {
+        try withTemporaryDirectory { directory in
+            for workers in [1, 2] {
+                let model = Model()
+                model.behaviours = [0: .fails, 1: .passes]
+                let recorder = ProgressRecorder(heartbeat: .manual)
+                let url = directory.appendingPathComponent("progress-\(workers).jsonl")
+                try recorder.open(url, append: false)
+                _ = try run(model, mutants: 2, workers: workers, progress: recorder, in: directory)
+                recorder.finish(exitCode: 0)
+                let mutants = try ProgressRecorderTests.events(url).filter { $0["event"] as? String == "mutant" }
+                #expect(Set(mutants.compactMap { $0["key"] as? String }) == Set((0..<2).map { ConfigJournalAndReportTests.mutant($0).key }))
+                let how = mutants.compactMap { $0["how"] as? String }
+                #expect(how.count == 2)
+                #expect(workers == 1 ? how.allSatisfy(\.isEmpty) : how.allSatisfy { $0.hasPrefix("worker ") }, "\(how)")
+            }
+        }
     }
 
     /// The run of mutant 0 leaves a file behind; the test that meets it fails once and removes it.
