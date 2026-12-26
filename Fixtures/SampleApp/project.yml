@@ -123,3 +123,16 @@ schemes:
       testPlans:
         - path: Units.xctestplan
           defaultPlan: true
+  # 構成が1つのテスト計画で、ユニットテストのターゲット2つ（UnitOrderReversed はターゲットの順が逆）
+  SampleAppUnitOrder:
+    build:
+      targets:
+        SampleApp: all
+        SampleAppUnitATests: [test]
+        SampleAppUnitBTests: [test]
+    test:
+      config: Debug
+      testPlans:
+        - path: UnitOrder.xctestplan
+          defaultPlan: true
+        - path: UnitOrderReversed.xctestplan

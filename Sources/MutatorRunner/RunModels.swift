@@ -174,6 +174,13 @@ public struct RunDurations: Codable, Sendable {
         /// (Absent from reports of earlier versions.)
         public var firstRuns: Int? = nil
         public var firstRunDetected: Int? = nil
+        /// With several test targets of one configuration, of the runs alone against all tests made one target after
+        /// another (a process per target, stopped at the first target whose tests fail with the mutant evaluated there):
+        /// the targets not launched because an earlier one detected the mutant, and the runs that gave no verdict and
+        /// were made under `xcodebuild` instead, by reason (`no result`, `test count`, `unclear failure`,
+        /// `not activated`). (Absent when there were none, and from reports of earlier versions.)
+        public var unitLaunchesSkipped: Int? = nil
+        public var unitFallbacks: [String: Int]? = nil
         /// Mutants run by themselves against their own narrowed tests (after a crash or a hang of a shared process,
         /// for a confirmation, or without shared processes).
         public var ownTestsSeconds: Double
@@ -228,6 +235,20 @@ public struct RunDurations: Codable, Sendable {
             return result
         }
 
+        /// What the runs one test target after another saved and where they went to `xcodebuild`, for `line`.
+        var unitNote: String {
+            var words: [String] = []
+            if let skipped = unitLaunchesSkipped, skipped > 0 {
+                words.append("\(skipped) test target launch\(skipped == 1 ? "" : "es") skipped after a detection in an earlier target")
+            }
+            if let fallbacks = unitFallbacks, !fallbacks.isEmpty {
+                let total = fallbacks.values.reduce(0, +)
+                let reasons = fallbacks.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { "\($0.value) \($0.key)" }
+                words.append("\(total) run\(total == 1 ? "" : "s") one target after another made again under xcodebuild (\(reasons.joined(separator: ", ")))")
+            }
+            return words.map { "; " + $0 }.joined()
+        }
+
         /// The breakdown in one line, the largest parts first; parts of no time are left out.
         public var line: String {
             func time(_ seconds: Double) -> String {
@@ -243,7 +264,7 @@ public struct RunDurations: Codable, Sendable {
             }
             var parts: [(Double, String)] = [
                 (startupRunSeconds, "runs without mutants at the start of shared processes \(time(startupRunSeconds)) (\(startupRunProcesses))"),
-                (wholeSelectionSeconds, "mutants run alone against all tests \(time(wholeSelectionSeconds)) (\(wholeSelectionMutants)\(reasons.isEmpty ? "" : ": " + reasons.joined(separator: ", "))\(wholeSelectionStopped > 0 ? "; \(wholeSelectionStopped) stopped at the first failing test" : "")\((firstRuns ?? 0) > 0 ? "; \(firstRuns ?? 0) ran first the suites that detected mutants of their declaration, which detected \(firstRunDetected ?? 0)" : ""))"),
+                (wholeSelectionSeconds, "mutants run alone against all tests \(time(wholeSelectionSeconds)) (\(wholeSelectionMutants)\(reasons.isEmpty ? "" : ": " + reasons.joined(separator: ", "))\(wholeSelectionStopped > 0 ? "; \(wholeSelectionStopped) stopped at the first failing test" : "")\((firstRuns ?? 0) > 0 ? "; \(firstRuns ?? 0) ran first the suites that detected mutants of their declaration, which detected \(firstRunDetected ?? 0)" : "")\(unitNote))"),
                 (ownTestsSeconds, "mutants run alone against their own tests \(time(ownTestsSeconds)) (\(ownTestsMutants)\(lostProcesses > 0 ? "; \(lostProcesses) shared process\(lostProcesses == 1 ? "" : "es") lost to crashes or hangs" : ""))"),
                 (recheckSeconds, "rechecks against all tests \(time(recheckSeconds)) (\(recheckMutants))"),
                 (controlSeconds, "runs without mutants between mutants \(time(controlSeconds))"),

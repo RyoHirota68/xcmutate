@@ -529,15 +529,23 @@ final class MutantExecutor: @unchecked Sendable {
     /// (the driver works on this project), against all selected tests (or the suites run first, `chooseFirstSuites`),
     /// in one unit, not in random order, not while workers run side by side unless each has a simulator of its own
     /// (`--launch-directly`), and not for the rechecks (a survivor's run against all tests has its own path).
+    ///
+    /// Several units (test targets) of one configuration: one process per unit, one after another, against the whole
+    /// selection (`unitCounts`), only where every unit's count is known from a run without mutants and they add up to
+    /// the baseline's, and not with `--launch-directly` (`UnitFirstFailure`).
     private func stopsAtFirstFailure(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?), mutant: Mutant, provisional: Bool) -> Bool {
-        guard inputs.runner == nil, inputs.config.stopAtFirstFailure, let setup = inputs.shared, setup.units.count == 1,
-              planned.selected == nil || planned.selected == firstSuites(of: mutant.id)?.suites,
-              !provisional || (directOnly && !inputs.sharedDestination) else { return false }
+        guard inputs.runner == nil, inputs.config.stopAtFirstFailure, let setup = inputs.shared else { return false }
+        if setup.units.count == 1 {
+            guard planned.selected == nil || planned.selected == firstSuites(of: mutant.id)?.suites,
+                  !provisional || (directOnly && !inputs.sharedDestination) else { return false }
+        } else {
+            guard planned.selected == nil, !provisional, !directOnly, unitCounts(planned: planned) != nil else { return false }
+        }
         return locked {
             guard sharedUnusable == nil, !schedule.isRechecking(mutant.id), !schedule.isConfirmingAgainstAll(mutant.id) else { return false }
             // --launch-directly: only in a process started by the tool, while that works on this run's destination
             if directOnly, directUnusable != nil { return false }
-            if setup.units[0].target.randomOrder {
+            if setup.units.contains(where: \.target.randomOrder) {
                 if !randomOrderNoted {
                     randomOrderNoted = true
                     let message = "The tests run in random order (TestExecutionOrdering = random in the .xctestrun file): a mutant run by itself against all selected tests is run to the end, not stopped at its first failing test, because the driver would run the tests in an order of its own."
@@ -551,6 +559,17 @@ final class MutantExecutor: @unchecked Sendable {
     }
     private var randomOrderNoted = false
 
+    /// The number of tests of each unit, in the order the units run, for a run of all selected tests one unit after
+    /// another: nil unless there are several units of a single configuration, every unit's count is known from a run
+    /// without mutants, and they add up to the tests of the baseline.
+    private func unitCounts(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?)) -> [Int]? {
+        guard let setup = inputs.shared, setup.units.count > 1, setup.configurations.count == 1, planned.selected == nil else { return nil }
+        let known = locked { unitTests }
+        let counts = setup.units.indices.compactMap { known[$0] }
+        guard counts.count == setup.units.count, setup.countsAgree(known), counts.reduce(0, +) == planned.evidence.testCount else { return nil }
+        return counts
+    }
+
     /// One run of `mutant` against all selected tests by the driver, with the mutant on from the start, stopped at the
     /// first failing test. Returns the observation when the driver gave an answer: every test passed (as many as in
     /// the baseline), or tests failed with the switch evaluated as active. nil: run it under xcodebuild instead.
@@ -559,6 +578,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func runToFirstFailure(_ mutant: Mutant, worker: Worker, planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?),
                                    attempt: Int, lost: inout String?) throws -> (MutantObservation, log: String)? {
         guard let setup = inputs.shared else { return nil }
+        if setup.units.count > 1 { return try runUnitsToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt) }
         let launcher = directOnly ? .direct : locked { sessionLauncher }
         let directory = inputs.session.sessionsDirectory.appendingPathComponent("first-failure-w\(worker.index)")
         let trace = inputs.session.tracesDirectory.appendingPathComponent("\(mutant.id)-first-failure.trace")
@@ -632,6 +652,67 @@ final class MutantExecutor: @unchecked Sendable {
         observation.directLaunch = launcher == .direct
         return (observation, outcome.log)
     }
+
+    /// `runToFirstFailure` with several units of one configuration: one process per unit, in the order `xcodebuild`
+    /// runs them, each with the mutant on from its launch and a trace of its own, until a unit's tests fail with the
+    /// switch evaluated there (`UnitFirstFailure`). nil: run it under xcodebuild instead (a crash, a hang, another
+    /// count, a failure without the record of the switch in that unit, an interruption).
+    private func runUnitsToFirstFailure(_ mutant: Mutant, worker: Worker, planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?),
+                                        attempt: Int) throws -> (MutantObservation, log: String)? {
+        guard let setup = inputs.shared, let expected = unitCounts(planned: planned) else { return nil }
+        let launcher = locked { sessionLauncher }
+        let limit = timeout(for: nil)
+        var runs: [UnitFirstFailure.UnitRun] = []
+        var log = ""
+        for unit in setup.units.indices {
+            let directory = inputs.session.sessionsDirectory.appendingPathComponent("first-failure-w\(worker.index)-u\(unit)")
+            let trace = inputs.session.tracesDirectory.appendingPathComponent("\(mutant.id)-first-failure-u\(unit).trace")
+            try? FileManager.default.removeItem(at: trace)
+            let entry = SharedProcess.Entry(id: mutant.id, only: nil, tests: nil)
+            let started = Date()
+            let outcome = try SharedProcess.runSession(.single(entry, active: mutant.id, trace: trace), setup: setup, unit: unit, launcher: launcher,
+                                                       expectedTests: nil, xcode: worker.xcode, directory: directory, singleTimeout: limit)
+            let seconds = Date().timeIntervalSince(started)
+            if runStop.isStopped { return nil }
+            log = outcome.log
+            let single = outcome.events.single
+            runs.append(UnitFirstFailure.UnitRun(finished: outcome.unusable == nil && outcome.ending == .done && single != nil, status: single?.status,
+                                                 tests: single?.tests ?? 0, failed: single?.failed ?? [], activated: Trace.read(trace).activated.contains(mutant.id),
+                                                 seconds: seconds))
+            if case .next = UnitFirstFailure.step(runs[runs.count - 1], expected: expected[unit]) { continue }
+            break
+        }
+        let verdict = UnitFirstFailure.result(runs, expected: expected, total: planned.evidence.testCount)
+        var observation: MutantObservation
+        switch verdict {
+        case let .survived(tests, seconds):
+            let summary = TestSummary(result: "Passed", totalTestCount: tests, passedTests: tests, failedTests: 0, skippedTests: 0, expectedFailures: 0, failures: [])
+            observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 0, timedOut: false, summary: summary,
+                                            activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: limit)
+        case let .killed(unit, tests, failed, seconds):
+            let name = setup.units[unit].target.blueprintName
+            let failures = failed.map { TestSummary.Failure(test: $0, message: "failed with the mutant on in \(name); the run was stopped here") }
+            let summary = TestSummary(result: "Failed", totalTestCount: tests, passedTests: max(tests - failed.count, 0),
+                                      failedTests: failed.count, skippedTests: 0, expectedFailures: 0, failures: failures)
+            observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 1, timedOut: false, summary: summary,
+                                            activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: limit)
+            observation.stoppedAtFirstFailure = true
+            if unit + 1 < setup.units.count {
+                locked { unitLaunchesSkipped += setup.units.count - unit - 1 }
+            }
+        case let .fallback(reason):
+            progress("#\(mutant.id): the runs one test target after another gave no verdict (\(reason)); running it under xcodebuild")
+            locked { unitFallbacks[reason, default: 0] += 1 }
+            return nil
+        }
+        observation.sharedProcess = false
+        observation.directLaunch = false
+        return (observation, log)
+    }
+    /// Test targets that a run one target after another did not launch, because an earlier one detected the mutant.
+    private(set) var unitLaunchesSkipped = 0
+    /// Runs one target after another that gave no verdict and went to xcodebuild, by reason.
+    private(set) var unitFallbacks: [String: Int] = [:]
 
     /// What the result of a mutant run alone says about shared processes: false where shared processes were on and
     /// the mutant ran outside them, nil where there were none (no shared processes, or only processes started by the
