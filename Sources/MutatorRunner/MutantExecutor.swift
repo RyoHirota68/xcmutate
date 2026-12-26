@@ -82,9 +82,9 @@ final class MutantExecutor: @unchecked Sendable {
         /// without mutants that does not pass (one worker only), and named in the warnings.
         var leftovers: WorkCopyLeftovers? = nil
         /// Where the lines about the work copy's cleanup and about state left behind go (`removeLeftovers`,
-        /// `warnStateLeft`, `warnPossibleStateLeft`). The tool prints them with `progress`; the tool's tests give each
-        /// executor a recorder of its own, because `progress` is shared by the whole process and silent in tests.
-        var cleanupProgress = ProgressSink.standard
+        /// `warnStateLeft`, `warnPossibleStateLeft`). nil prints them with the session's recorder; the tool's tests give
+        /// an executor a sink of their own that records them, because the printed lines are silent in tests.
+        var cleanupProgress: ProgressSink? = nil
         /// The results that were in before the executor started and that it does not run (`--reuse`: Killed taken
         /// over from an earlier run). They count for `--stop-when-gate-decided` as the final report counts them; the
         /// progress, the workers and the times are of the mutants that run.
@@ -92,8 +92,8 @@ final class MutantExecutor: @unchecked Sendable {
         /// What a decided gate does; nil cuts the run short (the stop of `session`). The tool's tests may record the
         /// decision instead. Returns false when the run was being cut short already.
         var decideGate: (@Sendable (String) -> Bool)? = nil
-        /// Where the line about a decided gate goes: printed with `progress` by the tool, recorded by its tests.
-        var gateProgress = ProgressSink.standard
+        /// Where the line about a decided gate goes: nil prints it with the session's recorder; the tool's tests record it.
+        var gateProgress: ProgressSink? = nil
     }
 
     /// Where some of the executor's progress lines go.
@@ -103,13 +103,18 @@ final class MutantExecutor: @unchecked Sendable {
     struct ProgressSink: Sendable {
         let emit: @Sendable (_ message: () -> String) -> Void
 
-        /// Prints with `progress`, as every other progress line.
-        static var standard: ProgressSink { ProgressSink { progress($0()) } }
+        /// Prints with `recorder`, as every other progress line of the run.
+        static func printing(to recorder: ProgressRecorder) -> ProgressSink { ProgressSink { recorder.print($0()) } }
+    }
+
+    /// A progress line, to the recorder of the executor's session.
+    private func progress(_ message: String) {
+        inputs.session.recorder.print(message)
     }
 
     /// A line about the work copy's cleanup or about state left behind, to `Inputs.cleanupProgress`.
     private func cleanupProgress(_ message: @autoclosure () -> String) {
-        inputs.cleanupProgress.emit(message)
+        (inputs.cleanupProgress ?? .printing(to: inputs.session.recorder)).emit(message)
     }
 
     private let inputs: Inputs
@@ -954,7 +959,7 @@ final class MutantExecutor: @unchecked Sendable {
         guard let reason = gate.decided(tally: tally, pending: pending) else { return }
         gateDecision = reason
         if (inputs.decideGate ?? runStop.decideGate)(reason) {
-            inputs.gateProgress.emit { "the gate's result is decided (\(reason)); stopping child processes and writing the results so far (--stop-when-gate-decided)" }
+            (inputs.gateProgress ?? .printing(to: inputs.session.recorder)).emit { "the gate's result is decided (\(reason)); stopping child processes and writing the results so far (--stop-when-gate-decided)" }
         }
     }
 
@@ -977,7 +982,7 @@ final class MutantExecutor: @unchecked Sendable {
         progress(String(format: "[%d/%d] #%d %@ %@:%d %@ (%.1fs, %@%@)", executedCount, total,
                         mutant.id, mutant.operator.rawValue, mutant.file, mutant.start.line, shown, seconds, plain ? "" : how + ", ",
                         RemainingTime.format(estimate, formatDuration: RunSession.formatDuration)))
-        RunProgress.mutant(index: executedCount, total: total, mutant: mutant, status: status, seconds: seconds, how: plain ? "" : how, remaining: estimate)
+        inputs.session.recorder.mutant(index: executedCount, total: total, mutant: mutant, status: status, seconds: seconds, how: plain ? "" : how, remaining: estimate)
         checkGate()
     }
 

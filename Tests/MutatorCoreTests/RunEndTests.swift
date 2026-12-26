@@ -48,13 +48,12 @@ import Testing
         try withTemporaryDirectory { directory in
             func ends(exitCode: Int32, message: String?, reason: String?) throws -> [String: Any] {
                 let url = directory.appendingPathComponent("progress-\(UUID().uuidString).jsonl")
-                try RunProgress.open(url, append: false)
-                RunProgress.exitReason = reason
-                defer { RunProgress.exitReason = nil }
-                RunProgress.finish(exitCode: exitCode, message: message)
-                RunProgress.write("afterTheEnd", [:])
-                let lines = String(decoding: try Data(contentsOf: url), as: UTF8.self).split(separator: "\n")
-                let objects = try lines.map { try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]) }
+                let recorder = ProgressRecorder(heartbeat: .manual)
+                try recorder.open(url, append: false)
+                recorder.exitReason = reason
+                recorder.finish(exitCode: exitCode, message: message)
+                recorder.write("afterTheEnd", [:])
+                let objects = try ProgressRecorderTests.events(url)
                 #expect(!objects.contains { $0["event"] as? String == "afterTheEnd" })
                 return try #require(objects.last { $0["event"] as? String == "runEnd" })
             }
@@ -68,6 +67,91 @@ import Testing
             // The message given wins over the reason
             let given = try ends(exitCode: 64, message: "--progress-file: cannot write", reason: "other")
             #expect(given["message"] as? String == "--progress-file: cannot write")
+        }
+    }
+
+    /// The calls of `RunProgress` that callers of the library used before `ProgressRecorder` act on
+    /// `ProgressRecorder.process`. Other tests' sessions may write lines into the same recorder meanwhile; only the end
+    /// is checked.
+    @Test func theCallsOfRunProgressActOnTheProcessRecorder() throws {
+        try withTemporaryDirectory { directory in
+            let url = directory.appendingPathComponent("progress.jsonl")
+            try RunProgress.open(url, append: false)
+            RunProgress.exitReason = "--fail-on-survived: 1 mutants were not detected"
+            #expect(ProgressRecorder.process.exitReason == "--fail-on-survived: 1 mutants were not detected")
+            RunProgress.finish(exitCode: ExitCodes.survived)
+            #expect(RunProgress.exitReason == nil)
+            let ends = try ProgressRecorderTests.events(url).filter { $0["event"] as? String == "runEnd" }
+            #expect(ends.count == 1)
+            #expect(ends.first?["exitCode"] as? Int == Int(ExitCodes.survived))
+            #expect(ends.first?["message"] as? String == "--fail-on-survived: 1 mutants were not detected")
+        }
+    }
+
+    /// What the command line throws, as `runEnd` gives it: the code of a failed gate, an error of the options, any
+    /// other error.
+    struct GateFailed: Error { let code: Int32 }
+    struct Invalid: Error { let message: String }
+    static func exit(_ error: Error) -> (code: Int32, message: String?) {
+        switch error {
+        case let gate as GateFailed: (gate.code, nil)
+        case let invalid as Invalid: (64, invalid.message)
+        default: (1, "\(error)")
+        }
+    }
+
+    /// Each invocation ends its file with exactly one `runEnd`, whether it stopped before any phase, ended well, or
+    /// ended on a failed gate; with `append` (`--resume`) the next invocation's lines follow the earlier ones, and the
+    /// earlier invocation's reason does not explain the later end.
+    @Test func everyInvocationEndsWithOneRunEnd() throws {
+        try withTemporaryDirectory { directory in
+            let url = directory.appendingPathComponent("progress.jsonl")
+            func invocation(append: Bool, _ body: (ProgressRecorder) throws -> Void) {
+                let recorder = ProgressRecorder(heartbeat: .manual)
+                do {
+                    try recorder.open(url, append: append)
+                    try recorder.recording(exit: Self.exit) { try body(recorder) }
+                } catch {}
+            }
+            // An early error: thrown before any phase began
+            invocation(append: false) { _ in throw Invalid(message: "--only: no mutant has the key k") }
+            var events = try ProgressRecorderTests.events(url)
+            #expect(events.map { $0["event"] as? String } == ["runEnd"])
+            #expect(events.last?["exitCode"] as? Int == 64)
+            #expect(events.last?["message"] as? String == "--only: no mutant has the key k")
+
+            // A failed gate: the reason set where it was printed explains the code
+            invocation(append: false) { recorder in
+                recorder.begin("mutants")
+                recorder.end()
+                #expect(recorder.openPhase == nil)
+                recorder.exitReason = "--fail-under: the mutation score is 50.0%, below 80.0%"
+                throw GateFailed(code: ExitCodes.belowThreshold)
+            }
+            events = try ProgressRecorderTests.events(url)
+            #expect(events.map { $0["event"] as? String } == ["phaseStart", "phaseEnd", "runEnd"])
+            #expect(events.last?["exitCode"] as? Int == Int(ExitCodes.belowThreshold))
+            #expect(events.last?["message"] as? String == "--fail-under: the mutation score is 50.0%, below 80.0%")
+
+            // Resumed, and ended well: appended after the failed gate's lines, with an end of its own and no message
+            invocation(append: true) { recorder in
+                recorder.begin("mutants")
+                recorder.print("resumed")
+            }
+            events = try ProgressRecorderTests.events(url)
+            #expect(events.map { $0["event"] as? String } == ["phaseStart", "phaseEnd", "runEnd", "phaseStart", "message", "phaseEnd", "runEnd"])
+            #expect(events.last?["exitCode"] as? Int == 0)
+            #expect(events.last?["message"] == nil)
+
+            // Any other error after a phase began: the phase ends, then the one runEnd
+            invocation(append: true) { recorder in
+                recorder.begin("build")
+                throw CocoaError(.fileNoSuchFile)
+            }
+            events = try ProgressRecorderTests.events(url)
+            #expect(events.filter { $0["event"] as? String == "runEnd" }.count == 3)
+            #expect(events.suffix(3).map { $0["event"] as? String } == ["phaseStart", "phaseEnd", "runEnd"])
+            #expect(events.last?["exitCode"] as? Int == 1)
         }
     }
 

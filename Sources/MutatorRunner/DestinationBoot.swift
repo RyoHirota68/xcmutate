@@ -45,7 +45,8 @@ final class DestinationBoot: @unchecked Sendable {
     private var waited = false
     private var restored = false
 
-    init(simctl: @escaping Simctl, say: @escaping (String) -> Void = progress, users: SimulatorUsers = .live) {
+    /// - Parameter say: Where the lines about the boots go; the session gives its recorder's.
+    init(simctl: @escaping Simctl, say: @escaping (String) -> Void, users: SimulatorUsers = .live) {
         self.simctl = simctl
         self.say = say
         self.users = users
