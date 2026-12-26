@@ -728,9 +728,9 @@ A mutant that cannot be compared is counted under one of three outcomes, each wi
 
 The other outcomes are added, kept (detected in both), lost (detected before, undetected after) and undetected (in both). Reports with stable keys of another scheme are refused (exit code 64). `--format json` writes every mutant with its outcome.
 
-For a lost detection, the text names the tests that failed on the mutant in the run before (`before: failed in …`), and for an added one, those that fail on it now (`by …`), at most five of each. A crash or a timeout names no test, and the text says so instead. These names come from the `killedBy` of each report. They show which tests failed in that run. They do not show which edit of the tests made the difference, or that no other test could detect the mutant. For a `boundary` mutant of a comparison of a name with an integer literal, a lost detection also gets the input at which the two operators differ (`hint: …`), as in the hints of `run`.
+For a lost detection, the text names the tests that failed on the mutant in the run before (`before: failed in …`), and for an added one, those that fail on it now (`by …`), at most five of each. For a Crash, the name is the test during which the test process crashed, and for a Timeout, the test that was running; the text says which. When a run named no test, the text says so instead. These names come from the `killedBy` of each report. A result that `--reuse` took over from an earlier run was not run, and the text says that its names come from that earlier run. Otherwise the names show which tests failed in that run. They do not show which edit of the tests made the difference, or that no other test could detect the mutant. For a `boundary` mutant of a comparison of a name with an integer literal, a lost detection also gets the input at which the two operators differ (`hint: …`), as in the hints of `run`.
 
-Each entry of `--format json` has these fields. The last five are optional, and results written by earlier versions do not have them:
+Each entry of `--format json` has these fields. The last seven are optional, and results written by earlier versions do not have them:
 
 | Field | Value |
 |-------|-------|
@@ -740,6 +740,7 @@ Each entry of `--format json` has these fields. The last five are optional, and 
 | `killedBy` | The tests that failed on the mutant in the run after the change (empty when it was not detected then, or when no test was named) |
 | `bySelectedTest` | With `--test`: whether one of `killedBy` is a selected test, absent when it cannot be told |
 | `beforeKilledBy` | The tests that failed on the mutant in the run before the change, present only when that run detected it; empty when that run named no test |
+| `beforeReused`, `reused` | `true` when the result of the run before, or of the run after, was taken over from an earlier run by `--reuse`; absent otherwise |
 | `operator`, `original`, `replacement` | The mutation: its operator, the text it replaces and the text it puts in its place (empty for a removal) |
 | `hint` | Lost detections of a `boundary` mutant only: the input at which the two comparisons differ |
 

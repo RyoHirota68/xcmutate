@@ -179,6 +179,30 @@ def witnesses(names, limit=3):
     return shown + (f" and {len(names) - limit} more in comparison.json" if len(names) > limit else "")
 
 
+def short_code(text, limit=120):
+    """A code span of at most `limit` characters, as the reports cut a long mutated expression."""
+    text = " ".join(text.split())
+    return code(text if len(text) <= limit else text[:limit - 3] + "...")
+
+
+def detected(status, names, reused):
+    """How a run detected a mutant, from its status and the tests its report names: a Killed names tests that failed,
+    a Crash the test during which the test process crashed, a Timeout the test that was running."""
+    if not names:
+        text = f"the run detected it ({markdown(status or '-')}) without naming a failing test"
+    elif status == "Killed":
+        text = f"{witnesses(names)} failed on this mutation"
+    elif status == "Crash":
+        text = f"the test process crashed in {witnesses(names)} (Crash)"
+    elif status == "Timeout":
+        text = f"the tests timed out in {witnesses(names)} (Timeout)"
+    else:
+        text = f"the run detected it ({markdown(status or '-')}) in {witnesses(names)}"
+    if reused:
+        text += " (taken over from an earlier run by `--reuse`: this run did not run the mutation)"
+    return text
+
+
 def evidence(entry):
     """The lines under the key of an added or lost detection (#487): where the mutation is, what it changes, and the
     tests that failed on it in the run that detected it, as that run's report names them. A report written before the
@@ -186,22 +210,15 @@ def evidence(entry):
     lines = []
     where = entry["file"] + (f":{entry['line']}" if entry.get("line") else "")
     if entry.get("original") is not None and entry.get("replacement") is not None:
-        change = " → ".join(code(text) if text.strip() else "(nothing)" for text in (entry["original"], entry["replacement"]))
+        change = " → ".join(short_code(text) if text.strip() else "(nothing)" for text in (entry["original"], entry["replacement"]))
         lines.append(f"{code(where)} · {change}")
     else:
         lines.append(code(where))
     if entry["outcome"] == "lost" and entry.get("beforeKilledBy") is not None:
-        before = entry["beforeKilledBy"]
-        if before:
-            lines.append(f"Before, {witnesses(before)} failed on this mutation. After, no test "
-                         f"detected it ({markdown(entry.get('after') or '-')}).")
-        else:
-            lines.append(f"Before, the run detected it ({markdown(entry.get('before') or '-')}) without naming a "
-                         f"failing test. After, no test detected it ({markdown(entry.get('after') or '-')}).")
+        lines.append(f"Before, {detected(entry.get('before'), entry['beforeKilledBy'], entry.get('beforeReused'))}. "
+                     f"After, no test detected it ({markdown(entry.get('after') or '-')}).")
     elif entry["outcome"] == "added":
-        after = entry.get("killedBy") or []
-        lines.append(f"Now {witnesses(after)} failed on this mutation." if after else
-                     f"Now the run detects it ({markdown(entry.get('after') or '-')}) without naming a failing test.")
+        lines.append(f"Now {detected(entry.get('after'), entry.get('killedBy') or [], entry.get('reused'))}.")
     if entry["outcome"] == "lost" and entry.get("hint"):
         lines.append(markdown(entry["hint"]))
     return lines

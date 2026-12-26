@@ -45,6 +45,10 @@ public enum DetectionComparison {
         /// the tests before one is named). It says which tests failed then, not which edit made the loss or that no
         /// other test could detect the mutant. Absent in results written before this field.
         public var beforeKilledBy: [String]? = nil
+        /// True when the result of the run before, or of the run after (`reused`), was taken over from an earlier run
+        /// by `--reuse`: its tests were not run on the mutant in that run. Absent otherwise.
+        public var beforeReused: Bool? = nil
+        public var reused: Bool? = nil
         /// The mutation, from the reports: its operator, and the text it replaces and the text it puts in place.
         public var `operator`: String? = nil
         public var original: String? = nil
@@ -127,6 +131,8 @@ public enum DetectionComparison {
                 entry.replacement = mutant.replacement
             }
             if let b, b.status.isDetected { entry.beforeKilledBy = b.killedBy }
+            if b?.reused == true { entry.beforeReused = true }
+            if a?.reused == true { entry.reused = true }
             if let a, a.status.isDetected, !selectedTests.isEmpty {
                 entry.bySelectedTest = attribution(killedBy: a.killedBy, selectedTests: selectedTests)
             }
@@ -198,6 +204,25 @@ public enum DetectionComparison {
         tests.count > limit ? tests.prefix(limit).joined(separator: ", ") + " and \(tests.count - limit) more (all in the JSON result)" : tests.joined(separator: ", ")
     }
 
+    /// How a run detected a mutant, from its status and the tests its report names: a Killed names tests that failed,
+    /// a Crash the test during which the test process crashed, a Timeout the test that was running. A result taken over
+    /// by `--reuse` was not run, and the names come from an earlier run.
+    static func witnessed(_ status: String?, _ tests: [String], reused: Bool) -> String {
+        var text: String
+        if tests.isEmpty {
+            text = "detected (\(status ?? "-")); the run named no failing test"
+        } else {
+            switch status {
+            case MutantStatus.killed.rawValue?: text = "failed in \(names(tests))"
+            case MutantStatus.crash.rawValue?: text = "the test process crashed in \(names(tests)) (Crash)"
+            case MutantStatus.timeout.rawValue?: text = "timed out in \(names(tests)) (Timeout)"
+            default: text = "detected (\(status ?? "-")) in \(names(tests))"
+            }
+        }
+        if reused { text += ", taken over from an earlier run by --reuse (not run in this one)" }
+        return text
+    }
+
     /// The text of the comparison.
     public static func text(_ result: Result) -> String {
         var lines: [String] = []
@@ -224,15 +249,13 @@ public enum DetectionComparison {
                 lines.append(line)
                 lines.append("    key: \(entry.key)")
                 if let original = entry.original, let replacement = entry.replacement, outcome == .added || outcome == .lost {
-                    lines.append("    mutation: \(entry.operator.map { "\($0) " } ?? "")\(original.isEmpty ? "(nothing)" : original) -> \(replacement.isEmpty ? "(nothing)" : replacement)")
+                    lines.append("    mutation: \(entry.operator.map { "\($0) " } ?? "")\(original.isEmpty ? "(nothing)" : ReportText.oneLine(original)) -> \(replacement.isEmpty ? "(nothing)" : ReportText.oneLine(replacement))")
                 }
-                if outcome == .added, entry.killedBy.isEmpty {
-                    lines.append("    after: detected (\(entry.after ?? "-")); the run named no failing test")
+                if outcome == .added, entry.killedBy.isEmpty || entry.after != MutantStatus.killed.rawValue || entry.reused == true {
+                    lines.append("    after: " + witnessed(entry.after, entry.killedBy, reused: entry.reused == true))
                 }
                 if outcome == .lost, let before = entry.beforeKilledBy {
-                    lines.append(before.isEmpty
-                        ? "    before: detected (\(entry.before ?? "-")); the run named no failing test"
-                        : "    before: failed in \(names(before)); after: \(entry.after ?? "-")")
+                    lines.append("    before: " + witnessed(entry.before, before, reused: entry.beforeReused == true) + "; after: \(entry.after ?? "-")")
                 }
                 if let hint = entry.hint { lines.append("    hint: \(hint)") }
                 if let reason = entry.reason, outcome != .added, outcome != .lost { lines.append("    why: \(reason)") }

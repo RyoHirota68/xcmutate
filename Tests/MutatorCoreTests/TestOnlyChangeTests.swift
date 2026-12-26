@@ -192,9 +192,18 @@ struct TestOnlyChangeTests {
     /// are those without them.
     @Test func aDetectionNamesTheTestsThatFailedOnItInTheRunThatDetectedIt() throws {
         var before = Self.report([("k1", .survived, []), ("k2", .killed, ["PriceTests/testMinimum()", "PriceTests/testRound()"]),
-                                  ("k3", .timeout, []), ("k4", .crash, ["CartTests/testA()"]), ("k5", .killed, ["CartTests/testA()"])], commit: "a")
+                                  ("k3", .timeout, []), ("k4", .crash, ["CartTests/testA()"]), ("k5", .killed, ["CartTests/testA()"]),
+                                  ("k6", .crash, ["CartTests/testC()"]), ("k7", .survived, [])], commit: "a")
         var after = Self.report([("k1", .killed, ["CartTests/testNew()", "CartTests/testMore()"]), ("k2", .survived, []),
-                                 ("k3", .survived, []), ("k4", .timeout, []), ("k5", .killed, ["CartTests/testB()"])], commit: "b")
+                                 ("k3", .survived, []), ("k4", .timeout, []), ("k5", .killed, ["CartTests/testB()"]),
+                                 ("k6", .survived, []), ("k7", .killed, ["CartTests/testD()"])], commit: "b")
+        // Taken over by --reuse: the run before did not run k6, nor the run after k7
+        before.results[5].reused = true
+        after.results[6].reused = true
+        before.results[5].mutant.original = "items.append(\n    item\n)"
+        before.results[5].mutant.replacement = ""
+        after.results[5].mutant.original = before.results[5].mutant.original
+        after.results[5].mutant.replacement = ""
         // The same mutant in both reports, as its key says
         func boundary(_ report: inout RunReport) {
             report.results[1].mutant.operator = .boundary
@@ -206,8 +215,10 @@ struct TestOnlyChangeTests {
         boundary(&after)
         let result = DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in nil }, selectedTests: [])
         let entries = Dictionary(uniqueKeysWithValues: result.entries.map { ($0.key, $0) })
-        #expect(result.entries.map(\.outcome) == [.added, .lost, .lost, .kept, .kept])
-        #expect(result.counts["lost"] == 2 && result.counts["added"] == 1 && result.counts["kept"] == 2)
+        #expect(result.entries.map(\.outcome) == [.added, .lost, .lost, .kept, .kept, .lost, .added])
+        #expect(result.counts["lost"] == 3 && result.counts["added"] == 2 && result.counts["kept"] == 2)
+        #expect(entries["k6"]?.beforeReused == true && entries["k6"]?.reused == nil && entries["k7"]?.reused == true && entries["k7"]?.beforeReused == nil)
+        #expect(entries["k1"]?.beforeReused == nil && entries["k1"]?.reused == nil)
         // Added: the tests of the run after; the run before named none, as it did not detect the mutant
         #expect(entries["k1"]?.killedBy == ["CartTests/testNew()", "CartTests/testMore()"] && entries["k1"]?.beforeKilledBy == nil)
         // Lost: the tests of the run before, and none in the field of the run after
@@ -225,11 +236,17 @@ struct TestOnlyChangeTests {
         #expect(text.contains("    mutation: boundary >= -> >"), "\(text)")
         #expect(text.contains("    hint: Test the exact boundary"), "\(text)")
         #expect(text.contains(" by CartTests/testNew(), CartTests/testMore()"), "\(text)")
+        // A crash names the test during which the process crashed, not a failing one; a reused result was not run
+        #expect(text.contains("    before: the test process crashed in CartTests/testC() (Crash), taken over from an earlier run by --reuse (not run in this one); after: Survived"), "\(text)")
+        #expect(text.contains("    after: failed in CartTests/testD(), taken over from an earlier run by --reuse (not run in this one)"), "\(text)")
+        // A mutation written over several lines stays on one line of the text
+        #expect(text.contains(" items.append( item ) -> (nothing)\n"), "\(text)")
+        #expect(!text.contains("    after: failed in CartTests/testNew()"), "\(text)")
         #expect(DetectionComparison.names((1...7).map { "T/t\($0)()" }) == "T/t1(), T/t2(), T/t3(), T/t4(), T/t5() and 2 more (all in the JSON result)")
 
         // Sources that differ: no comparison, and the entries keep what each run recorded
         let differs = DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in "differs" }, selectedTests: [])
-        #expect(differs.counts["lost"] == 0 && differs.counts["unavailable"] == 5)
+        #expect(differs.counts["lost"] == 0 && differs.counts["unavailable"] == 7)
         #expect(differs.entries.allSatisfy { $0.hint == nil } && differs.entries[1].beforeKilledBy == ["PriceTests/testMinimum()", "PriceTests/testRound()"])
         #expect(!DetectionComparison.text(differs).contains("before: failed in"))
 
