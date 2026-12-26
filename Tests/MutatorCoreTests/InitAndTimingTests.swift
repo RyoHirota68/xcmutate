@@ -187,6 +187,173 @@ struct InitAndTimingTests {
             #expect(try ProjectSetup.sampleFiles(options(cwd: root.appendingPathComponent("App"), files: ["Other.swift"]), exclude: []).files == ["App/Other.swift"])
             #expect(throws: ProjectSetup.Failure.self) { try ProjectSetup.sampleFiles(options(cwd: root, path: "AppTests"), exclude: []) }
             #expect(throws: ProjectSetup.Failure.self) { try ProjectSetup.sampleFiles(options(cwd: root, files: ["/elsewhere/A.swift"]), exclude: []) }
+
+            // A package below the root, from the root (#481): its files, counted and taken by each trial without
+            // --root as run --package takes them; the files given and --path stay as they were, with a note for the
+            // files outside the package; a package without a file to mutate stops, never takes the others
+            let package = try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart")
+            #expect(package == ProjectSetup.Sample(files: [], scope: "the 2 Swift files of the package App/Cart, as a run with --package from the root takes them", narrowedToPackage: true))
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root), exclude: ["**/Price.swift"], package: "App/Cart").scope.hasPrefix("the 1 Swift file of the package App/Cart"))
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: ".") == ProjectSetup.Sample(files: [], scope: "the whole repository (give Swift files or --path <directory> to take it from the code you work on)"))
+            let given = try ProjectSetup.sampleFiles(options(cwd: root, files: ["App/Other.swift", "App/Cart/Cart.swift"]), exclude: [], package: "App/Cart")
+            #expect(given.files == ["App/Other.swift", "App/Cart/Cart.swift"] && !given.narrowedToPackage)
+            #expect(given.scope == "the files given (2); 1 of them outside the package App/Cart, which the trials build and test: they are mutated only if they are built with it, and reached only if its tests use them")
+            let below = try ProjectSetup.sampleFiles(options(cwd: root, path: "App"), exclude: [], package: "App/Cart")
+            #expect(below.files == ["App/Cart/Cart.swift", "App/Cart/Price.swift", "App/Other.swift"])
+            #expect(below.scope.hasSuffix("; 1 of them outside the package App/Cart, which the trials build and test: they are mutated only if they are built with it, and reached only if its tests use them"))
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "App/Cart"), exclude: [], package: "App/Cart").scope == "the 2 Swift files below App/Cart")
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root, files: ["App/Other.swift"]), exclude: [], package: "App/Cart").scope.hasSuffix("; 1 of them outside the package App/Cart, which the trials build and test: they are mutated only if they are built with it, and reached only if its tests use them"))
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root, files: ["App/Cart/Cart.swift"]), exclude: [], package: "App/Cart").scope == "the files given (1)")
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "."), exclude: [], package: "App/Cart") == ProjectSetup.Sample(files: [], scope: "the whole repository"))
+            // A stop that has not been asked for changes nothing; an interrupt during the listing stops init as such
+            var waiting = options(cwd: root, path: "App/Cart")
+            waiting.stop = RunStop()
+            #expect(try ProjectSetup.sampleFiles(waiting, exclude: []).files == ["App/Cart/Cart.swift", "App/Cart/Price.swift"])
+            let stopped = RunStop()
+            _ = stopped.stop(.interrupted)
+            var interrupted = options(cwd: root, path: "App/Cart")
+            interrupted.stop = stopped
+            #expect {
+                try ProjectSetup.sampleFiles(interrupted, exclude: [])
+            } throws: { error in
+                "\(error)".contains("interrupted while listing the files below App/Cart")
+            }
+            #expect {
+                try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "AppTests")
+            } throws: { error in
+                "\(error)".contains("the package AppTests has no Swift file that a run would mutate") && "\(error)".contains("do not take the other packages")
+            }
+
+            // Started outside the root (init --root): the commands it suggests have --root, which takes the whole
+            // repository, so the sample does too
+            let outside = try ProjectSetup.sampleFiles(options(cwd: fm.temporaryDirectory), exclude: [], package: "App/Cart")
+            #expect(!outside.narrowedToPackage && outside.files.isEmpty && outside.scope.hasPrefix("the whole repository"))
+
+            // A test file outside the package, in a directory named like a test target, makes the package below it
+            // test code for the run and for the sample alike: nothing to mutate, which stops init
+            for (path, text) in [("IntegrationTests/Mock/Sources/Mock/Server.swift", "func serve() -> Int { 1 }"), ("IntegrationTests/LoginTests.swift", "import XCTest")] {
+                let url = root.appendingPathComponent(path)
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try text.write(to: url, atomically: true, encoding: .utf8)
+            }
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+            let listing = (runProcess("/usr/bin/git", ["-C", root.path, "ls-files", "-z", "*.swift"])?.output ?? "").split(separator: "\0").map(String.init)
+            #expect(FileSelector.select(paths: listing) { try? String(contentsOf: root.appendingPathComponent($0), encoding: .utf8) }.narrowed(to: "IntegrationTests/Mock").included.isEmpty)
+            #expect {
+                try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "IntegrationTests/Mock")
+            } throws: { error in
+                "\(error)".contains("the package IntegrationTests/Mock has no Swift file that a run would mutate")
+            }
+
+            // A valid UTF-8 name that holds U+FFFD itself is an ordinary file
+            let mark = root.appendingPathComponent("App/Cart/Mark\u{FFFD}.swift")
+            try "func mark() -> Int { 1 }".write(to: mark, atomically: true, encoding: .utf8)
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart").scope.hasPrefix("the 3 Swift files of the package App/Cart"))
+            try fm.removeItem(at: mark)
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+
+            // A file that git knows but that is gone from the disk: left out of the files given and named; the
+            // package, whose files the trials take themselves, stops init with what to do about it
+            let gone = root.appendingPathComponent("App/Cart/Gone.swift")
+            try "func gone() -> Int { 1 }".write(to: gone, atomically: true, encoding: .utf8)
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+            try fm.removeItem(at: gone)
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "App/Cart"), exclude: []) == ProjectSetup.Sample(files: ["App/Cart/Cart.swift", "App/Cart/Price.swift"], scope: "the 2 Swift files below App/Cart; 1 Swift file that git lists but that is not on disk left out (App/Cart/Gone.swift)"))
+            #expect {
+                try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart")
+            } throws: { error in
+                "\(error)".contains("the package App/Cart has 1 Swift file that git lists but that is not on disk (App/Cart/Gone.swift)") && !"\(error)".contains("UTF-8")
+            }
+            // Up to three of them are all named; a fourth is only counted
+            let more = ["Gone2", "Gone3", "Gone4"].map { root.appendingPathComponent("App/Cart/\($0).swift") }
+            try "func gone() -> Int { 1 }".write(to: gone, atomically: true, encoding: .utf8)
+            for file in more.prefix(2) { try "func gone() -> Int { 1 }".write(to: file, atomically: true, encoding: .utf8) }
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+            for file in [gone] + more.prefix(2) { try fm.removeItem(at: file) }
+            let three = "3 Swift files that git lists but that are not on disk left out (App/Cart/Gone.swift, App/Cart/Gone2.swift, App/Cart/Gone3.swift)"
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "App/Cart"), exclude: []).scope == "the 2 Swift files below App/Cart; \(three)")
+            #expect {
+                try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart")
+            } throws: { error in
+                "\(error)".contains("has 3 Swift files that git lists but that are not on disk (App/Cart/Gone.swift, App/Cart/Gone2.swift, App/Cart/Gone3.swift), which")
+            }
+            try "func gone() -> Int { 1 }".write(to: more[2], atomically: true, encoding: .utf8)
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "App/Cart/Gone4.swift"])
+            try fm.removeItem(at: more[2])
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "App/Cart"), exclude: []).scope.hasSuffix("4 Swift files that git lists but that are not on disk left out (App/Cart/Gone.swift, App/Cart/Gone2.swift, App/Cart/Gone3.swift, ...)"))
+            #expect {
+                try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart")
+            } throws: { error in
+                "\(error)".contains("has 4 Swift files that git lists but that are not on disk (App/Cart/Gone.swift, App/Cart/Gone2.swift, App/Cart/Gone3.swift, ...), which")
+            }
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+
+            // A file name that is not UTF-8 does not empty the listing: the files given to the trials leave it out and
+            // count it; the package, whose files the trials take themselves, stops init (where the file system takes
+            // such a name: APFS refuses it, ext4 takes it)
+            let prefix: [UInt8] = Array((root.path + "/App/Cart/Caf").utf8)
+            let suffix: [UInt8] = Array(".swift".utf8)
+            var bytes: [UInt8] = prefix
+            bytes.append(0xE9)
+            bytes.append(contentsOf: suffix)
+            bytes.append(0)
+            let made = bytes.withUnsafeMutableBufferPointer { buffer in
+                buffer.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buffer.count) { creat($0, 0o644) }
+            }
+            #if os(Linux)
+            // Linux file systems take any bytes but "/" and NUL in a name: the branch below must run there, since
+            // macOS cannot reach it
+            #expect(made >= 0)
+            #endif
+            if made >= 0 {
+                close(made)
+                _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+                #expect {
+                    try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart")
+                } throws: { error in
+                    "\(error)".contains("the package App/Cart has 1 Swift file whose name is not UTF-8")
+                }
+                #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "App/Cart"), exclude: []) == ProjectSetup.Sample(files: ["App/Cart/Cart.swift", "App/Cart/Price.swift"], scope: "the 2 Swift files below App/Cart; 1 Swift file whose name is not UTF-8 left out (init cannot name them to a run)"))
+                _ = bytes.withUnsafeBufferPointer { buffer in buffer.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buffer.count) { unlink($0) } }
+                _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+            }
+
+            // A directory whose name holds a pattern character is a literal path for git
+            for (path, text) in [("Kits/Kit[v2]/Sources/Kit/Kit.swift", "func kit() -> Int { 1 }")] {
+                let url = root.appendingPathComponent(path)
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try text.write(to: url, atomically: true, encoding: .utf8)
+            }
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "Kits/Kit[v2]").scope.hasPrefix("the 1 Swift file of the package Kits/Kit[v2]"))
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "Kits/Kit[v2]"), exclude: []).files == ["Kits/Kit[v2]/Sources/Kit/Kit.swift"])
+
+            // The trials choose with the same arguments: no --root when the sample is the package's
+            let facts = ProjectSetup.Facts(container: ("package", "App/Cart"), scheme: "", destination: "platform=macOS", isSimulator: false)
+            #expect(ProjectSetup.trialSelection(options(cwd: root), facts: facts, sample: package) == ["--package", "App/Cart"])
+            #expect(ProjectSetup.trialSelection(options(cwd: root), facts: facts, sample: given) == ["--root", root.path, "--package", "App/Cart"])
+        }
+    }
+
+    /// When git cannot list the package's files (here: no repository), init says so; it never reads the failure as a
+    /// package without a file to mutate.
+    @Test func aListingThatGitDidNotGiveIsNotAnEmptyPackage() throws {
+        try withTemporaryDirectory { root in
+            let file = root.appendingPathComponent("Packages/Shop/Sources/Shop/Cart.swift")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "func total() -> Int { 1 }".write(to: file, atomically: true, encoding: .utf8)
+            let options = ProjectSetup.Options(root: root, configFile: root.appendingPathComponent("c.json"), executable: "x", cwd: root)
+            // Only outside a repository (a temporary directory inside a checkout has the checkout's root instead)
+            guard runProcess("/usr/bin/git", ["-C", root.path, "rev-parse", "--show-toplevel"])?.status != 0 else { return }
+            #expect {
+                try ProjectSetup.sampleFiles(options, exclude: [], package: "Packages/Shop")
+            } throws: { error in
+                let text = "\(error)"
+                // git's own words follow, without the line break that ends them
+                return text.contains("git ls-files could not list the files below Packages/Shop (it ended with status ") && !text.contains("has no Swift file")
+                    && text.contains(" git said: fatal: ") && !text.hasSuffix("\n")
+            }
         }
     }
 
