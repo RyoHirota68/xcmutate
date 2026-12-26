@@ -63,7 +63,10 @@ import Testing
         // Setup 2 + 5 + 100 + 30 + 20 (final baseline) + 10 (startup runs) s and 0 + 4 + 80 s (the second run has no
         // baseline time), mutants 39 + 108 s
         #expect(Self.number(gaps["distinct"]) == 2 && Self.number(gaps["setup_seconds"]) == 251 && Self.number(gaps["mutant_seconds"]) == 147)
-        #expect(summary["reviews_not_found"] as? [String] == ["AppA\tSources/App/Cart.swift::gone()::boundary::0000"])
+        // A line for a key that no run has, and one for a mutant that was killed since: neither names a survivor
+        #expect(summary["reviews_not_found"] as? [String] == ["AppA\tcart-discounts\tSources/App/Cart.swift::gone()::boundary::0000",
+                                                              "AppA\tcart-discounts\tSources/App/Cart.swift::total()::boundary::0000"])
+        #expect(gaps["setup_partial"] as? Bool == true)
     }
 
     /// The rule of docs/operators.md: too few reached mutants decide nothing; a share of equivalent mutants above 10%
@@ -72,23 +75,55 @@ import Testing
     /// an accepted mutant is equivalent. Every verdict names the selection run that covers only part of its selection.
     @Test func comparesEachOperatorWithTheRule() throws {
         let operators = try Self.operators()
-        let note = " (on incomplete runs: appa-1 (unevaluated))"
+        let note = " (on incomplete runs: appa-1 (unevaluated, collateral), appa-2 (collateral, skippedFiles))"
         func verdict(_ name: String) -> String { operators[name]?["verdict"] as? String ?? "" }
         #expect(verdict("boundary") == "too few observations (6 reached, the rule needs 20)" + note)
         #expect(verdict("logical-connector") == "meets the rule" + note)
         #expect(verdict("return-value") == "revisit: 15% of the reached are equivalent (at most 10%)" + note)
-        #expect(verdict("negation-removal").hasPrefix("review incomplete: 2 unreviewed survivors"))
+        // One unreviewed and one uncertain survivor: either could be equivalent
+        #expect(verdict("negation-removal").hasPrefix("review incomplete: 2 unreviewed or uncertain survivors"))
         #expect(verdict("condition-negation") == "unknown: up to 9.1% may not compile (2 removed with another mutant were not built alone; at most 5.0%)" + note)
-        #expect(Self.number(operators["logical-connector"]?["compile_share"]).map { abs($0 - 1.0 / 22) < 1e-9 } == true)
-        let accepted = try #require(operators["logical-connector"]?["review"] as? [String: Any])
+        #expect(Self.number(operators["logical-connector"]?["compile_share"]).map { abs($0 - 1.0 / 23) < 1e-9 } == true)
+        // The accepted mutant that ran is an equivalent survivor; the one that never ran was not reached
+        let logical = try #require(operators["logical-connector"])
+        let accepted = try #require(logical["review"] as? [String: Any])
         #expect(Self.number(accepted["equivalent"]) == 1 && Self.number(accepted["unreviewed"]) == 0)
+        #expect(Self.number(logical["reached"]) == 21 && Self.number(logical["not_reached"]) == 1)
     }
 
     /// The runs table names why a report covers only part of its selection; a validation run's reasons decide no verdict.
     @Test func marksTheRunsThatCoverPartOfTheirSelection() throws {
         let runs = try #require(try Self.summary()["runs"] as? [[String: Any]])
         let reasons = Dictionary(uniqueKeysWithValues: runs.map { ($0["run"] as? String ?? "", $0["incomplete"] as? [String] ?? []) })
-        #expect(reasons == ["appa-1": ["unevaluated"], "appa-2": [], "appb-1": ["timeLimit"]])
+        #expect(reasons == ["appa-1": ["unevaluated", "collateral"], "appa-2": ["collateral", "skippedFiles"], "appb-1": ["timeLimit"]])
+        // The run continued with --resume: the setup of its earlier part is not in its report
+        #expect(runs.first { $0["run"] as? String == "appa-2" }.flatMap { Self.number($0["resumed"]) } == 5)
+    }
+
+    @Test func refusesARunListedTwice() throws {
+        try withTemporaryDirectory { directory in
+            let campaign = directory.appendingPathComponent("campaign")
+            try FileManager.default.copyItem(at: Self.fixtures, to: campaign)
+            let runs = campaign.appendingPathComponent("runs.tsv")
+            let lines = try String(contentsOf: runs, encoding: .utf8).split(separator: "\n")
+            try (lines + [lines[1]]).joined(separator: "\n").appending("\n").write(to: runs, atomically: true, encoding: .utf8)
+            let result = try Self.run([], campaign: campaign)
+            #expect(result.status == 1 && result.output.contains("runs.tsv lines 2 and 5: the run appa-1 is listed twice"), "\(result.output)")
+        }
+    }
+
+    /// A journal of a run that was stopped can end in the middle of a character: the order holds up to the last line.
+    @Test func readsAJournalThatEndsInTheMiddleOfACharacter() throws {
+        try withTemporaryDirectory { directory in
+            let campaign = directory.appendingPathComponent("campaign")
+            try FileManager.default.copyItem(at: Self.fixtures, to: campaign)
+            let journal = try FileHandle(forWritingTo: campaign.appendingPathComponent("journals/appa-1.jsonl"))
+            journal.seekToEndOfFile()
+            journal.write(Data("{\"settled\": {\"key\": \"テスト".utf8).dropLast(2))
+            try journal.close()
+            let result = try Self.run(["--json", "-"], campaign: campaign)
+            #expect(result.status == 0, "\(result.output)")
+        }
     }
 
     @Test func refusesARunWithoutAProjectOrADiff() throws {
@@ -107,7 +142,7 @@ import Testing
     /// order of a mutant that did not run. The labels of the validation run stay out of these rows.
     @Test func exportsARowPerMutantWithWhatIsMissing() throws {
         let rows = try Self.rows("--rows")
-        #expect(rows.count == 99)
+        #expect(rows.count == 100)
         func row(_ name: String) -> [String: Any]? { rows.first { ($0["key"] as? String)?.contains("::\(name)::") == true } }
         let first = try #require(row("discountLimit()"))
         #expect(Self.number(first["execution_order"]) == 0 && first["gap"] as? String == "G1" && first["review_label"] as? String == "actionable")
@@ -129,9 +164,9 @@ import Testing
             try FileManager.default.copyItem(at: Self.fixtures, to: campaign)
             let review = campaign.appendingPathComponent("review.tsv")
             // After a comment line: the number is the line's in the file
-            try (String(contentsOf: review, encoding: .utf8) + "# reviewed later\nAppA\tkey\tgap\t\t\t\n").write(to: review, atomically: true, encoding: .utf8)
+            try (String(contentsOf: review, encoding: .utf8) + "# reviewed later\nAppA\tcart-discounts\tkey\tgap\t\t\t\n").write(to: review, atomically: true, encoding: .utf8)
             let result = try Self.run([], campaign: campaign)
-            #expect(result.status == 1 && result.output.contains("review.tsv line 13: label is one of actionable, equivalent, uncertain, not 'gap'"), "\(result.output)")
+            #expect(result.status == 1 && result.output.contains("review.tsv line 15: label is one of actionable, equivalent, uncertain, not 'gap'"), "\(result.output)")
         }
     }
 }
