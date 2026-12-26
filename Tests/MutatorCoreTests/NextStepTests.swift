@@ -260,6 +260,11 @@ import Testing
         reused.results[0].reused = true
         reused.durations.executedMutants = 39
         #expect(NextStep.decide(reused, Self.macOS)?.rule == "selection")
+        // Every result reused: the breakdown's parts measure no mutant of this run
+        var allReused = base
+        for index in allReused.results.indices { allReused.results[index].reused = true }
+        allReused.durations.executedMutants = 0
+        #expect(NextStep.decide(allReused, Self.macOS) == nil)
     }
 
     @Test func noRuleProposesAnythingButReachOverAnUnchosenSelection() {
