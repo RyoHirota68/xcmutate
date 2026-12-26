@@ -1,0 +1,8 @@
+{"header": {"tool": "xcmutate", "toolVersion": "0.22.0", "fingerprint": "f", "startedAt": "2026-12-27T00:00:00Z"}}
+{"settled": {"key": "Sources/App/Cart.swift::discountLimit()::boundary::0000", "id": 0, "status": "Killed"}}
+{"settled": {"key": "Sources/App/Cart.swift::total()::boundary::0000", "id": 0, "status": "Killed"}}
+{"settled": {"key": "Sources/App/Cart.swift::discount()::boundary::0000", "id": 0, "status": "Killed"}}
+{"settled": {"key": "Sources/App/Cart.swift::load()::guard-removal::0000", "id": 0, "status": "Killed"}}
+{"settled": {"key": "Sources/App/Cart.swift::total()::boundary::0000", "id": 0, "status": "Killed"}}
+{"settled": {"key": "Sources/App/Cart.swift::matches()::equality-flip::0000", "id": 0, "status": "Killed"}}
+{"settled": {"key": "trunc

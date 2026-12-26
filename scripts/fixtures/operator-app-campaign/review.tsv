@@ -1,0 +1,11 @@
+project	key	label	gap	reason	input
+AppA	Sources/App/Cart.swift::discount()::boundary::0000	actionable	G1	no test at the discount limit	discount(100)
+AppA	Sources/App/Cart.swift::discountLimit()::boundary::0000	actionable	G1	the same missing check	
+AppA	Sources/App/Cart.swift::load()::guard-removal::0000	equivalent		the guard only skips work already done	
+AppA	Sources/App/Cart.swift::tax()::boundary::0000	actionable		no test of a zero tax	tax(0)
+AppA	Sources/App/Cart.swift::flagSame()::negation-removal::0000	equivalent		both branches return the same value	
+AppB	Sources/App/Cart.swift::price()::boundary::0000	actionable	V1	validation diff	
+AppA	Sources/App/Cart.swift::gone()::boundary::0000	uncertain		a key that no run has	
+AppA	Sources/App/Cart.swift::same0()::return-value::0000	equivalent		the default is the value it returns	
+AppA	Sources/App/Cart.swift::same1()::return-value::0000	equivalent		the default is the value it returns	
+AppA	Sources/App/Cart.swift::same2()::return-value::0000	equivalent		the default is the value it returns	

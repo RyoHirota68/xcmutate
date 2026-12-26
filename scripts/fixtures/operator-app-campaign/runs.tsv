@@ -1,0 +1,4 @@
+run	project	diff	purpose	repository	base	head	tool_version	test_settings	exclusions
+appa-1	AppA	cart-discounts	selection	https://example.invalid/appa.git	1111111	2222222	0.22.0	--select-tests reach	Tests/UITests
+appa-2	AppA	checkout-rules	selection	https://example.invalid/appa.git	2222222	3333333		--select-tests reach	
+appb-1	AppB	pricing	validation	https://example.invalid/appb.git	4444444	5555555	0.22.0		
