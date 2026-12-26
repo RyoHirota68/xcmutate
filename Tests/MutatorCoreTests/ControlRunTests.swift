@@ -1575,10 +1575,10 @@ struct ControlRunTests {
     /// may not have run before the stop), and takes over the Survived. The detection run again may get another verdict.
     /// With `--confirm-kills none` too: the final baseline, which the stopped run did not reach, is its check.
     @Test func resumeRunsEveryDetectionAgain() throws {
-        #expect([MutantStatus.killed, .crash, .timeout].allSatisfy { MutantExecutor.runsAgainOnResume($0, stoppedInChecks: false) })
-        // A run stopped in its checks after its last mutant (#474): taken over, with `checkNotRepeated`
-        #expect(![MutantStatus.killed, .crash, .timeout].contains { MutantExecutor.runsAgainOnResume($0, stoppedInChecks: true) })
-        #expect(![MutantStatus.survived, .notReached, .compileError].contains { MutantExecutor.runsAgainOnResume($0, stoppedInChecks: false) })
+        #expect([MutantStatus.killed, .crash, .timeout].allSatisfy { MutantExecutor.runsAgainOnResume($0, beforeChecks: false) })
+        // A result of a run stopped in its checks after its last mutant (#474): taken over, with `checkNotRepeated`
+        #expect(![MutantStatus.killed, .crash, .timeout].contains { MutantExecutor.runsAgainOnResume($0, beforeChecks: true) })
+        #expect(![MutantStatus.survived, .notReached, .compileError].contains { MutantExecutor.runsAgainOnResume($0, beforeChecks: false) })
         try withTemporaryDirectory { directory in
             func project(_ first: Project.Behaviour = .fails, interruptAfter: String? = nil) -> Project {
                 let project = Project()
@@ -1597,19 +1597,29 @@ struct ControlRunTests {
             // The same verdict: the Killed is run again (with its check), the Survived is taken over
             let same = project()
             let resumed = try run(same, mutants: 4, resuming: try stopped(), in: directory)
-            #expect(same.log == ["m0", "c", "m2", "m3"])
+            // (After the mutants without a result; its check comes with the settling of the destinations)
+            #expect(same.log == ["m2", "m3", "m0"])
             #expect(resumed.resumedCount == 1)
             #expect((0..<4).map { resumed.results[$0]?.status } == [.killed, .survived, .survived, .survived])
             // Another verdict: what killed the mutant was state left behind, or a flaky test; the resumed run says so
             let other = project(.passes)
             let changed = try run(other, mutants: 4, resuming: try stopped(), in: directory)
-            #expect(other.log == ["m0", "m2", "m3"])
+            #expect(other.log == ["m2", "m3", "m0"])
             #expect((0..<4).map { changed.results[$0]?.status } == [.survived, .survived, .survived, .survived])
             #expect(changed.results[0]?.killedBy.isEmpty == true)
+            // Stopped again before the detection's run (it comes after the mutants without a result): the report keeps the
+            // earlier verdict and says so; it is not pending, and the next --resume runs it again
+            let again = project(interruptAfter: "m3")
+            let cut = try run(again, mutants: 4, resuming: try stopped(), in: directory)
+            #expect(again.log == ["m2", "m3"])
+            #expect(cut.results[0]?.status == .killed)
+            #expect(cut.results[0]?.detail?.contains("not run again before this run was stopped") == true)
+            #expect(cut.results[3] == nil)
+
             // --confirm-kills none: run again too, and here it survives
             let plain = project(.passes)
             let continued = try run(plain, mutants: 4, confirmation: .none, resuming: try stopped(confirmation: .none), in: directory)
-            #expect(plain.log == ["m0", "m2", "m3"])
+            #expect(plain.log == ["m2", "m3", "m0"])
             #expect(continued.resumedCount == 1)
             #expect(continued.results[0]?.status == .survived)
         }

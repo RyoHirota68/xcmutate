@@ -241,6 +241,10 @@ final class Journal {
         closedChecks + (openChecks.map { [$0] } ?? [])
     }
     private var closedChecks: [JournalLine.StoppedCheck] = []
+    /// The keys whose result was written before the last start of the checks after the last mutant (`checksStarted`):
+    /// results of a run that reached its checks, which `--resume` takes over (#474). A result written after it, by a run
+    /// that continued that one, is not among them (#491).
+    private(set) var settledBeforeChecks: Set<String> = []
     /// The `checksStarted` that no end has followed yet.
     private var openChecks: JournalLine.StoppedCheck?
 
@@ -265,9 +269,9 @@ final class Journal {
             if let b = line.baseline { baseline = b }
             if let c = line.compileError { compileErrors[c.key] = c }
             if let o = line.observation { olderObservationKeys.insert(o.key) }
-            if let s = line.settled { settled[s.key] = s }
+            if let s = line.settled { settled[s.key] = s; settledBeforeChecks.remove(s.key) }
             if line.finished == true { finished = true; openChecks = nil }
-            if let started = line.checksStarted { closeOpenChecks(); openChecks = started }
+            if let started = line.checksStarted { closeOpenChecks(); openChecks = started; settledBeforeChecks = Set(settled.keys) }
             if let c = line.stoppedCheck { closedChecks.append(c); openChecks = nil }
             offset = newline + 1
             validEnd = offset
@@ -292,6 +296,7 @@ final class Journal {
         finished = false
         closedChecks = []
         openChecks = nil
+        settledBeforeChecks = []
         // The copies of logs that a stopped run kept for --resume belong to the journal that is discarded now
         try? FileManager.default.removeItem(at: url.deletingLastPathComponent().appendingPathComponent("stopped-logs"))
         let h = JournalLine.Header(tool: ToolInfo.name, toolVersion: ToolInfo.version, fingerprint: fingerprint,
@@ -331,6 +336,7 @@ final class Journal {
         try append(JournalLine(checksStarted: started))
         closeOpenChecks()
         openChecks = started
+        settledBeforeChecks = Set(settled.keys)
     }
 
     /// Checks that were started and never ended (the run died) stay unchecked when a later run of the journal (one that
@@ -351,6 +357,7 @@ final class Journal {
     func record(_ result: SettledMutant) throws {
         try append(JournalLine(settled: result))
         settled[result.key] = result
+        settledBeforeChecks.remove(result.key)
     }
 
     private func append(_ line: JournalLine) throws {

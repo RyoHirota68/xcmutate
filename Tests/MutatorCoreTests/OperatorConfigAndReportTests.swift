@@ -565,6 +565,31 @@ struct ConfigJournalAndReportTests {
                              selectedTests: nil)
     }
 
+    /// #491: the results that a run wrote before its checks after the last mutant started, which `--resume` takes
+    /// over (#474); a later result of a key, from a run that continued it, is not among them.
+    @Test func theJournalKeepsWhichResultsCameBeforeTheChecks() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("journal.jsonl")
+        let journal = Journal(url: url)
+        try journal.start(fingerprint: "abc")
+        try journal.record(Self.settled(Self.observation("k1", id: 1, failed: 1)))
+        try journal.record(Self.settled(Self.observation("k2", id: 2, failed: 1)))
+        #expect(journal.settledBeforeChecks.isEmpty)
+        try journal.record(checksStarted: [0])
+        #expect(journal.settledBeforeChecks == ["k1", "k2"])
+        try journal.record(Self.settled(Self.observation("k2", id: 2, failed: 1)))
+        try journal.record(Self.settled(Self.observation("k3", id: 3, failed: 1)))
+        #expect(journal.settledBeforeChecks == ["k1"])
+        journal.close()
+        let reloaded = Journal(url: url)
+        #expect(reloaded.load())
+        #expect(reloaded.settledBeforeChecks == ["k1"])
+        try reloaded.start(fingerprint: "def")
+        #expect(reloaded.settledBeforeChecks.isEmpty)
+        reloaded.close()
+    }
+
     @Test func journalSurvivesATruncatedLastLine() throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
