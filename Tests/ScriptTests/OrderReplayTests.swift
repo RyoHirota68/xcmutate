@@ -130,9 +130,13 @@ import Testing
         // a survivor trusted there); those confirmed alone wait, the Accepted mutant and the kill on confirmation alike
         #expect(Self.hashes(Self.run(summary, "c2"), "today") == ["94", "96", "91", "95"])
         // Of a setup of 50 s, the final baseline (20 s) comes after the mutants, and the starts of the second and third
-        // shared processes (20 of 30 s) are spread over the mutants that ran: 10 s before them, the survivor at 35 s
+        // shared processes (20 of 30 s) are spread over the mutants that ran: 10 s before them, the survivor ends at
+        // 35 s, and its verdict stands after the final baseline, at 55 s
         let c10 = Self.run(summary, "c10")
-        #expect(Self.first(c10, "today") == 35 && (Self.order(c10, "today")["total_seconds"] as? NSNumber)?.doubleValue == 55)
+        #expect(Self.first(c10, "today") == 55 && (Self.order(c10, "today")["total_seconds"] as? NSNumber)?.doubleValue == 55)
+        // Without shared processes, the survivor of narrowed tests waits for its recheck after the other mutants
+        let c12 = Self.run(summary, "c12")
+        #expect(c12["waiting_queue"] as? String == "recheck" && Self.hashes(c12, "today") == ["122", "121"] && Self.first(c12, "today") == 25)
     }
 
     @Test func acceptedAndReusedSurvivorsAreFindingsAndAGapOfTwoDiffsCountsOnce() throws {
@@ -143,9 +147,9 @@ import Testing
         // The actionable Accepted mutant (G9) and the reused survivor (G10), which is found when the setup ends
         #expect(c2["gaps_in_run"] as? Int == 2 && Self.first(c2, "today") == 10)
         #expect(Self.budget(c2, "today", 150)["found"] as? [String] == ["AppC:G10", "AppC:G9"])
-        // G9 is found in c1 and c2: once in the totals (G1, the key gap of a2, H1, G9, G10, G11)
+        // G9 is found in c1 and c2: once in the totals (G1, the key gap of a2, H1, G9, G10, G11, G12)
         let totals = ((summary["totals"] as? [String: Any])?["today"] as? [String: Any])?["600"] as? [String: Any]
-        #expect(totals?["gaps"] as? Int == 6)
+        #expect(totals?["gaps"] as? Int == 7)
     }
 
     @Test func runsWhoseTimingIsNotOneWholeRunAreNotReplayed() throws {

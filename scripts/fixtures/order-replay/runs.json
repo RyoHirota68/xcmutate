@@ -161,6 +161,15 @@
    "setup_seconds": 10,
    "total_seconds": 100,
    "workers": 2
+  },
+  {
+   "run": "c12",
+   "project": "AppC",
+   "diff": "c12",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "recheck_mutants": 1
   }
  ]
 }

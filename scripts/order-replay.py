@@ -17,9 +17,10 @@ with their labels, are scored and never learned from.
 
 The model, one worker. Time counts from the start of the command: a run's setup first (without the final baseline,
 which comes last, and without the start of the shared processes after the first), then the mutants that ran, one after
-another, each taking its measured time. The starts of the later shared processes (a lost process, another test unit)
-come between mutants at times the reports do not give: their time is spread evenly over the mutants that ran, an
-approximation. Mutants that did not run (not reached, not compiled, a verdict taken over
+another, each taking its measured time, and a verdict
+stands once the final baseline has passed after it (a time limit covers the final baseline). The starts of the later shared processes (a lost process, another test unit)
+come between mutants at times the reports do not give: their time is spread evenly over the mutants that ran
+before the waiting queue, an approximation. Mutants that did not run (not reached, not compiled, a verdict taken over
 by --reuse) are settled when the setup ends, and a reused survivor is found then. A mutant is complete when its time has passed within the budget; the
 others are pending, and a pending mutant is neither examined nor counted as a finding. A finding is a survivor
 reviewed `actionable` (--gaps reviewed; Accepted counts as a survivor, as in the campaign); its gap is the review's
@@ -34,7 +35,9 @@ processes (a row whose `shared_process` is true or false; null is a run without 
 to come from one), and in it to every mutant whose verdict did not come from a shared process (`shared_process`
 false: confirmed or run alone, whatever the verdict; without the field, every mutant not detected). A verdict that
 came from a shared process (a kill there, or a survivor with --trust-shared-survivors) keeps its place, and so does
-every verdict of a run without shared processes. The waiting verdicts follow one another in the order being
+every verdict of a run without shared processes. In a run without them that narrowed its tests (`recheck_mutants`
+above 0, or without that field `reach` in its `test_settings`), the mutants not detected wait in the same way for
+their recheck against all selected tests. The waiting verdicts follow one another in the order being
 replayed, which approximates the tool: it empties three queues in turn (confirmations, mutants run alone, rechecks with
 --select-tests reach), and a mutant run alone while sharing was paused runs at its place; the rows do not say which
 queue a mutant waited in. The output says so. --confirm inline gives each survivor its
@@ -188,20 +191,36 @@ def shared(rows):
     return any(value is not None for value in marked) if marked else True
 
 
-def waits(row):
-    """Whether the verdict of a mutant of a run with shared processes waits for the queue of confirmations."""
-    if "shared_process" in row:
+def queue(rows, run):
+    """Which of the tool's queues make verdicts wait: "shared" (confirmations of shared processes), "recheck" (the
+    survivors of narrowed tests, rechecked against all selected tests at the end), or None."""
+    if shared(rows):
+        return "shared"
+    rechecks = (run or {}).get("recheck_mutants")
+    if isinstance(rechecks, int):
+        return "recheck" if rechecks > 0 else None
+    return "recheck" if "reach" in ((run or {}).get("test_settings") or "") else None
+
+
+def waits(row, mode):
+    """Whether the verdict of a mutant waits for the queues that the tool takes after the others."""
+    if mode == "shared" and "shared_process" in row:
         return row["shared_process"] is False
     return kind(row) != "detected"
 
 
-def timeline(ordered, setup, scale, confirm, queued, spread=0):
-    """(row, finish time) for each mutant that ran, in the order in which their verdicts come."""
-    if confirm == "today" and queued:
-        ordered = [row for row in ordered if not waits(row)] + [row for row in ordered if waits(row)]
+def timeline(ordered, setup, scale, confirm, mode, later=0):
+    """(row, finish time) for each mutant that ran, in the order in which their verdicts come. The starts of later
+    shared processes (`later`) come during the queue that does not wait."""
+    waiting = set()
+    if confirm == "today" and mode:
+        waiting = {id(row) for row in ordered if waits(row, mode)}
+        ordered = [row for row in ordered if id(row) not in waiting] + [row for row in ordered if id(row) in waiting]
+    over = [row for row in ordered if id(row) not in waiting] or ordered
+    spread = later / len(over) if over else 0
     clock, out = setup, []
     for row in ordered:
-        clock += row["duration_seconds"] * scale + spread
+        clock += row["duration_seconds"] * scale + (spread if id(row) not in waiting or over is ordered else 0)
         out.append((row, clock))
     return out
 
@@ -255,20 +274,20 @@ def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode, key
         if isinstance(startups, (int, float)) and isinstance(processes, int) and processes > 1 and running else 0
     later = min(max(later, 0), setup - final)
     start = setup - final - later
-    spread = later / len(running) if running else 0
     settled = [row for row in rows if not ran(row)]
     settled_at_setup = len(settled)
     # Reused verdicts are settled with the setup: a reused survivor is found then
     found_at_setup = {finding(row, gaps) for row in settled if finding(row, gaps)}
-    queued = shared(rows)
+    mode = queue(rows, run)
     median, rate = learned(all_rows, (project, diff), gaps)
     result = base | {"setup_seconds": setup, "before_mutants_seconds": start, "own_seconds": own, "mutant_phase_seconds": phase,
                      "own_share_of_phase": own / phase if phase else None, "ran": len(running),
                      "settled_at_setup": settled_at_setup, "estimated_operators": sorted(median),
-                     "shared_process": queued,
+                     "shared_process": mode == "shared", "waiting_queue": mode,
                      "gaps_in_run": len({finding(row, gaps) for row in rows if finding(row, gaps)}), "orders": {}}
     for name in ORDERS:
-        events = timeline(order(running, name, median, rate), start, scale, confirm, queued, spread)
+        # A verdict of a mutant that ran stands once the final baseline after the mutants has passed too
+        events = [(row, at + final) for row, at in timeline(order(running, name, median, rate), start, scale, confirm, mode, later)]
         first = start if found_at_setup else next((at for row, at in events if finding(row, gaps)), None)
         per_budget = {}
         for budget in budgets:
@@ -277,7 +296,7 @@ def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode, key
             complete = len(done) + (settled_at_setup if start <= budget else 0)
             per_budget[str(budget)] = {"gaps": len(found), "found": sorted(found), "complete": complete, "pending": len(rows) - complete,
                                        "setup_over_budget": start > budget}
-        result["orders"][name] = {"first_finding_seconds": first, "total_seconds": (events[-1][1] if events else start) + final,
+        result["orders"][name] = {"first_finding_seconds": first, "total_seconds": events[-1][1] if events else start + final,
                                   "verdict_order": [row["key"] for row, _ in events],
                                   "budgets": per_budget}
     return result
@@ -287,9 +306,9 @@ def replay(rows, validation_rows, runs, budgets, gaps, confirm, time_mode, left_
     left_out = left_out or {}
     by_run = {run["run"]: run for run in runs}
     # Learned from the selection runs only: a validation run is held out, its times as well as its labels
-    learn = [row for row in rows if row.get("purpose") != "validation"]
-    scored = defaultdict(list)
     validation_runs = {row["run"] for row in validation_rows}
+    learn = [row for row in rows if row.get("purpose") != "validation" and row["run"] not in validation_runs]
+    scored = defaultdict(list)
     for row in rows:
         if row["run"] not in validation_runs:
             scored[row["run"]].append(row)
