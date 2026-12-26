@@ -301,6 +301,7 @@ Warnings appear on stderr, in the text report and in `warnings` of the JSON repo
 | `interrupted` | The run was interrupted; results are partial |
 | `gateDecided` | `--stop-when-gate-decided`: the run stopped because the gates' result could no longer change; the message says how. `pendingKeys` lists the mutants that were not run. Results are valid; the score is that of the mutants that were run |
 | `timeLimit` | `--time-limit` was reached; results are partial, and `pendingKeys` lists the mutants that were not run. Keeps a gate from being confirmed |
+| `shardStopped` | `merge`: a shard reached its time limit while another shard was interrupted. The merged run counts as interrupted (exit code 130); the message names the shard that reached its limit and how many of its mutants were not run |
 | `shardBaselinesDiffer` | `merge`: the shards' runs without mutants did not run the same tests (shards on destinations that run other tests, or `--select-tests auto`, which chooses the tests of each shard for the files of its own mutants); the message gives each shard's counts and the cause. The merged report has no `baseline`, and the verdicts of each shard rest on that shard's own baseline |
 | `sampled` | `--max-mutants` left mutants out: the report covers a sample, chosen by stable key |
 | `survivorsNotRechecked` | `--no-recheck-survivors`: some mutants are reported as Survived after passing only the tests that reach them (`narrowedOnly`). A test that reads state left by another test could still detect them |
