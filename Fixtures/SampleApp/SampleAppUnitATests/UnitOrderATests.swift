@@ -2,6 +2,7 @@ import XCTest
 @testable import SampleApp
 
 /// スキーム SampleAppUnitOrder のケース（SampleApp/Units/UnitOrderCases.swift）。ターゲット A の分。
+@MainActor
 final class UnitOrderATests: XCTestCase {
     /// O1: A だけが値を確かめる
     func testO1Threshold() {
@@ -20,6 +21,7 @@ final class UnitOrderATests: XCTestCase {
 }
 
 /// O4: B にも同じ名前のクラスがある。こちらは読むだけ
+@MainActor
 final class SharedNameTests: XCTestCase {
     func testOffset() {
         _ = UnitOrderCases.offset

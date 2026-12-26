@@ -674,6 +674,8 @@ final class MutantExecutor: @unchecked Sendable {
                                                        expectedTests: nil, xcode: worker.xcode, directory: directory, singleTimeout: limit)
             let seconds = Date().timeIntervalSince(started)
             if runStop.isStopped { return nil }
+            // A host started by the tool that went to the background: xcodebuild starts them from here on
+            if launcher == .direct { giveUpAfterBackground(outcome, worker: worker, directory: directory, name: "direct-launch-first-failure-\(mutant.id)-u\(unit)") }
             log = outcome.log
             let single = outcome.events.single
             runs.append(UnitFirstFailure.UnitRun(finished: outcome.unusable == nil && outcome.ending == .done && single != nil, status: single?.status,
@@ -706,7 +708,7 @@ final class MutantExecutor: @unchecked Sendable {
             return nil
         }
         observation.sharedProcess = false
-        observation.directLaunch = false
+        observation.directLaunch = launcher == .direct
         return (observation, log)
     }
     /// Test targets that a run one target after another did not launch, because an earlier one detected the mutant.
@@ -2563,12 +2565,17 @@ final class MutantExecutor: @unchecked Sendable {
                 tries += 1
                 // A RunnerError is run once more; what the first run left in the work copy goes first
                 if tries > 1 { _ = removeLeftovers() }
-                let cleanBefore = locked { ledgers[worker.index]?.isDirectlyAfterControl(of: scope) == true }
+                var cleanBefore = locked { ledgers[worker.index]?.isDirectlyAfterControl(of: scope) == true }
                 func once() throws -> (MutantObservation, log: String) {
                     var lost: String?
                     if stopEarly {
                         if let early = try runToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt, lost: &lost) { return early }
                         stopEarly = false
+                        // The mutant ran on the destination without a pass to show for it (a failure, a crash, another
+                        // count): the run under xcodebuild does not come directly after a passing run without mutants,
+                        // so a failure there is confirmed as after any run that did not pass
+                        cleanBefore = false
+                        locked { noteRun(worker, passed: false, mutant: mutant) }
                         // That run gave no answer; when its process crashed, what its tests left in the work copy
                         // would fail the run under xcodebuild that follows, without the mutant
                         _ = removeLeftovers()

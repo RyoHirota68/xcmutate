@@ -2,6 +2,7 @@ import XCTest
 @testable import SampleApp
 
 /// スキーム SampleAppUnitOrder のケース（SampleApp/Units/UnitOrderCases.swift）。ターゲット B の分。
+@MainActor
 final class UnitOrderBTests: XCTestCase {
     /// O1: 読むだけ
     func testO1ReadsThreshold() {
@@ -20,6 +21,7 @@ final class UnitOrderBTests: XCTestCase {
 }
 
 /// O4: A にも同じ名前のクラスがある。こちらだけが値を確かめる
+@MainActor
 final class SharedNameTests: XCTestCase {
     func testOffset() {
         XCTAssertEqual(UnitOrderCases.offset, 8)
