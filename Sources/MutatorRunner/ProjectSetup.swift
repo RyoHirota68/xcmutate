@@ -184,7 +184,15 @@ public enum ProjectSetup {
     /// What one trial run on the sample gave.
     public struct Trial: Sendable, Equatable {
         public var exitCode: Int32
+        /// The judged results by key: those of `results` that are not RunnerError, NotActivated, Ignored or CompileError.
         public var statuses: [String: String] = [:]
+        /// Every result of the report by key, the unjudged ones included: the sample that `compare` checks to be the
+        /// same in two trials before it compares their verdicts.
+        public var results: [String: String] = [:]
+        /// Keys that the report lists more than once, and results without a key or a status: evidence that `compare`
+        /// does not trust.
+        public var duplicateKeys: [String] = []
+        public var unreadableResults = 0
         public var testCount = 0
         public var baselineSeconds = 0.0
         public var finalBaselineSeconds = 0.0
@@ -204,6 +212,8 @@ public enum ProjectSetup {
         public var testFilterFindings: [String] = []
         public var restoredStates: Int?
         public var restoreFallbacks: Int?
+        /// The shared processes that the run started (`durations.sharedProcess.processes`); 0 when none was.
+        public var sharedProcesses = 0
         /// Measured: the wall-clock time of the whole trial (init's own clock), and from its report the copy, the
         /// builds in the copy, and their number.
         public var wallSeconds: Double?
@@ -223,14 +233,19 @@ public enum ProjectSetup {
         /// One line per choice, also written into the file (`_why`).
         public var reasons: [String]
         public var estimate: String
+        /// The settings chosen, which trial they were measured in, how many verdicts were compared, and the first
+        /// reason why a faster one was not chosen: said by init and written above the run options.
+        public var choice: String
     }
 
     // MARK: Choosing
 
     /// The configuration for these facts and trials (a pure function: the choices and their reasons).
-    /// `reach`: trial 3, run for the estimate only when the faster modes are not written: one process per mutant with
-    /// `--select-tests reach`, as the profiles then run. Its verdicts decide nothing (trial 1, against all tests, is the
-    /// reference for trial 2).
+    /// Trial 1 (`plain`, one process per mutant against all tests) is the reference. Trial 2 (`fast`, `fastOptions`)
+    /// is chosen when `compare` finds the same results for the same sample and it was faster per mutant; restore only
+    /// when it put the simulator back at least once and never fell back. `reach`: trial 3, run when trial 2 is not
+    /// chosen: one process per mutant with `--select-tests reach`. The profiles keep that selection only when trial 3
+    /// agrees with trial 1 in the same way and was faster; otherwise every mutant runs all tests, as in trial 1.
     public static func recommend(facts: Facts, plain: Trial, fast: Trial?, fastOptions: [String], reach: Trial? = nil) -> Recommendation {
         let swiftpm = facts.runner == .swiftpm
         var run: [String: Any] = swiftpm ? [facts.container.kind: facts.container.path, "runner": TestRunner.swiftpm.rawValue]
@@ -288,27 +303,41 @@ public enum ProjectSetup {
             run["onlyTestConfiguration"] = [facts.configurations[0]]
             note("onlyTestConfiguration", "the test plan has \(facts.configurations.count) configurations (\(facts.configurations.joined(separator: ", "))); every one would run the tests again for every mutant. The first is used; name another if the code under test depends on what they vary")
         }
-        // The faster modes: only when the sample gave the same verdicts with them
+        // The faster modes: only when the sample gave the same verdicts with them, and then only when they were faster
         var shared = false
         var restore = false
+        var restoreReason: String?
+        var fastAgreement: (compared: Int, run: Int)?
+        let fastName = "the trial with \(fastOptions.joined(separator: " "))"
         var fastReason = facts.onLinux ? "shared processes and --select-tests reach are not available on Linux, so there was no trial of them"
             : "no trial of the faster modes was possible"
         if let fast {
-            let common = Set(plain.statuses.keys).intersection(fast.statuses.keys)
-            let differing = common.filter { plain.statuses[$0] != fast.statuses[$0] }.sorted()
-            if fast.exitCode != 0 && fast.exitCode != 3 {
-                fastReason = "the trial with \(fastOptions.joined(separator: " ")) did not complete (exit code \(fast.exitCode))"
-            } else if !differing.isEmpty {
-                fastReason = "the trial with \(fastOptions.joined(separator: " ")) gave other verdicts than one process per mutant for \(differing.count) of \(common.count) mutants, so it is not used"
-            } else if fast.warnings["sharedProcessUnavailable"] != nil {
-                fastReason = "shared processes cannot be used here: \(fast.warnings["sharedProcessUnavailable"] ?? "")"
-            } else if let slower = slowerReason(plain: plain, fast: fast, fastOptions: fastOptions) {
-                fastReason = slower
-            } else {
-                shared = fastOptions.contains("--shared-process")
-                restore = fastOptions.contains("restore") && fast.warnings["restoreUnavailable"] == nil && (fast.restoreFallbacks ?? 0) == 0
-                fastReason = String(format: "the same verdicts as one process per mutant for all %d mutants of the sample, and %.1f s per mutant against %.1f s", common.count, fast.secondsPerMutant ?? 0, plain.secondsPerMutant ?? 0)
+            switch compare(reference: plain, candidate: fast, name: fastName) {
+            case .rejected(let reason):
+                fastReason = reason
+            case .agreed(let compared, let run):
+                if let unavailable = fast.warnings["sharedProcessUnavailable"] {
+                    fastReason = "shared processes cannot be used here: \(unavailable)"
+                } else if fastOptions.contains("--shared-process"), fast.sharedProcesses == 0 {
+                    fastReason = "\(fastName) started no shared process, so it did not show them to work here"
+                } else if let slower = slowerReason(plain: plain, fast: fast, fastOptions: fastOptions) {
+                    fastReason = slower
+                } else {
+                    shared = fastOptions.contains("--shared-process")
+                    fastAgreement = (compared, run)
+                    fastReason = String(format: "the same verdicts as one process per mutant for the %d judged mutants of the sample (%d of them run), and %.1f s per mutant against %.1f s",
+                                        compared, run, fast.secondsPerMutant ?? 0, plain.secondsPerMutant ?? 0)
+                    if fastOptions.contains("restore") {
+                        restoreReason = Self.restoreRejection(fast)
+                        restore = restoreReason == nil
+                    }
+                }
             }
+        }
+        // Without them, trial 3 (--select-tests reach, one process per mutant) decides whether the selection stays
+        var reachChoice: ReachChoice?
+        if !facts.onLinux && !shared {
+            reachChoice = Self.reachChoice(plain: plain, reach: reach)
         }
         var pr: [String: Any] = ["selectTests": "reach"]
         // `run` refuses selectTests "impact" with onlyTesting, which `run` here holds then
@@ -327,6 +356,22 @@ public enum ProjectSetup {
             prWhy["selectTests"] = "each mutant runs the suites that reached it, and a survivor is rechecked against all tests"
             nightly["writeImpactMap"] = nil
             nightlyWhy["writeImpactMap"] = nil
+        }
+        if let reachChoice, reachChoice.kept {
+            prWhy["selectTests"]! += "; trial 3 with \(reachOptions.joined(separator: " ")) showed it here: \(reachChoice.reason)"
+        } else if let reachChoice {
+            // Not shown to give the same verdicts faster: every mutant runs all tests, as trial 1 did, and no map is
+            // written (it needs selectTests reach)
+            pr["selectTests"] = nil
+            prWhy["selectTests"] = nil
+            prWhy["tests"] = "every mutant runs all tests, as in trial 1 (one process per mutant): --select-tests reach is not used, because \(reachChoice.reason)"
+            nightly["selectTests"] = nil
+            nightlyWhy["selectTests"] = nil
+            nightlyWhy["tests"] = "as for pull requests"
+            if nightly["writeImpactMap"] != nil {
+                nightly["writeImpactMap"] = nil
+                nightlyWhy["writeImpactMap"] = "not written: the map comes from a run with selectTests reach, which is not used here. For selectTests \"impact\" in pull requests, add selectTests: reach and writeImpactMap: \(facts.impactMap.path) to this profile once a run with reach gives the same verdicts as one against all tests"
+            }
         }
         if facts.onLinux {
             // Neither the selection by reach nor the map that it writes works on Linux: every mutant runs all tests
@@ -347,7 +392,7 @@ public enum ProjectSetup {
         }
         if shared {
             pr["sharedProcess"] = "auto"
-            prWhy["sharedProcess"] = "shared processes when they save time for the number of mutants (\(fastReason))"
+            prWhy["sharedProcess"] = "shared processes when they save time for the number of mutants (\(fastReason)). Each run decides this from its own number of mutants; when it chooses one process per mutant, that combination with selectTests reach\(restore ? " and confirmKills restore" : "") was not measured by the trials"
             nightly["sharedProcess"] = true
             nightlyWhy["sharedProcess"] = "many mutants run in one test process (\(fastReason))"
         } else {
@@ -359,11 +404,11 @@ public enum ProjectSetup {
         }
         if restore {
             pr["confirmKills"] = "restore"
-            prWhy["confirmKills"] = "the simulator is put back instead of a run without mutants after a detection; the trial put it back every time. It assumes tests that depend on nothing outside the simulator"
+            prWhy["confirmKills"] = "the simulator is put back instead of a run without mutants after a detection; the trial put it back \(fast?.restoredStates ?? 0) time\(fast?.restoredStates == 1 ? "" : "s") and never fell back to a run without mutants. It assumes tests that depend on nothing outside the simulator"
             nightly["confirmKills"] = "restore"
             nightlyWhy["confirmKills"] = prWhy["confirmKills"]
         } else if facts.isSimulator && facts.appHosted {
-            prWhy["confirmKills"] = "the default (auto): putting the simulator back could not be shown to stand for a run without mutants in the trial"
+            prWhy["confirmKills"] = "the default (auto): putting the simulator back could not be shown to stand for a run without mutants in the trial\(restoreReason.map { " (\($0))" } ?? "")"
         }
         if facts.randomOrder {
             prWhy["order"] = "the tests run in random order: mutants run alone against all tests are run to the end"
@@ -374,7 +419,7 @@ public enum ProjectSetup {
                 nightlyWhy["workers"] = "one simulator: the privacy settings of the simulator could not be given to the worker simulators that more workers would create (\(problem)), and a permission dialog there stops shared processes and fails tests"
             } else if workers > 1 {
                 nightly["workers"] = workers
-                nightlyWhy["workers"] = "\(workers) simulators at once: the value for this Mac (\(facts.cores) cores, \(facts.memoryGB) GB: one per four cores and eight GB, at most four); set it for the machine that runs the nightly job"
+                nightlyWhy["workers"] = "\(workers) simulators at once: the value for this Mac (\(facts.cores) cores, \(facts.memoryGB) GB: one per four cores and eight GB, at most four), not measured by the trials (they ran on one simulator); set it for the machine that runs the nightly job"
                 // Putting the simulator back works with one worker only; for many mutants the workers save more
                 if nightly["confirmKills"] != nil {
                     nightly["confirmKills"] = nil
@@ -390,20 +435,112 @@ public enum ProjectSetup {
         run["_why"] = why
         for (key, text) in prWhy.sorted(by: { $0.key < $1.key }) where key != "_gateExamples" { reasons.append("pr.\(key): \(text)") }
         for (key, text) in nightlyWhy.sorted(by: { $0.key < $1.key }) { reasons.append("nightly.\(key): \(text)") }
+        // The estimate and the summary come from the trial that ran as the profiles run
         let estimate: String
-        if shared, let fast {
-            estimate = Self.estimate(plain: plain, fast: fast, mutants: 50, measuredWith: "the trial with \(fastOptions.joined(separator: " "))")
-        } else if let reach, completed(reach), reach.secondsPerMutant != nil {
+        let choice: String
+        let counted: (Int, Int) -> String = { compared, run in "the same verdicts as trial 1 for the \(compared) judged mutants of the sample (\(run) of them run)" }
+        if shared, let fast, let fastAgreement {
+            estimate = Self.estimate(plain: plain, fast: fast, mutants: 50, measuredWith: fastName)
+            choice = "--select-tests reach with shared processes\(restore ? " and --confirm-kills restore" : ""), as in trial 2: \(counted(fastAgreement.compared, fastAgreement.run)); the times are trial 2's\(restoreReason.map { "; --confirm-kills restore is not used: \($0)" } ?? "")"
+        } else if let reachChoice, reachChoice.kept, let reach, let agreement = reachChoice.agreement {
             estimate = Self.estimate(plain: reach, fast: nil, mutants: 50, measuredWith: "the trial with \(reachOptions.joined(separator: " ")), as the profiles run")
+            choice = "--select-tests reach with one process per mutant, as in trial 3: \(counted(agreement.compared, agreement.run)); the times are trial 3's. Trial 2 is not used: \(fastReason)"
         } else if facts.onLinux {
             estimate = Self.estimate(plain: plain, fast: nil, mutants: 50, measuredWith: "the trial with --shared-process off, as the profiles run on Linux")
+            choice = "every mutant against all tests with one process per mutant, as in trial 1: \(fastReason); the times are trial 1's"
         } else {
-            // Not measured as the profiles run: said, with the direction in which they differ
-            let why = reach.map { completed($0) ? "trial 3 with \(reachOptions.joined(separator: " ")) gave no time per mutant" : "trial 3 with \(reachOptions.joined(separator: " ")) did not complete (exit code \($0.exitCode))" }
-                ?? "there was no trial with --select-tests reach and one process per mutant"
-            estimate = Self.estimate(plain: plain, fast: nil, mutants: 50, measuredWith: "the trial with --shared-process off, every mutant against all tests, not as the profiles run: \(why); their selectTests: reach runs the suites that reached each mutant, which usually takes less")
+            estimate = Self.estimate(plain: plain, fast: nil, mutants: 50, measuredWith: "the trial with --shared-process off, every mutant against all tests, as the profiles run")
+            choice = "every mutant against all tests with one process per mutant, as in trial 1; the times are trial 1's. Trial 2 is not used: \(fastReason). --select-tests reach is not used: \(reachChoice?.reason ?? "it was not tried")"
         }
-        return Recommendation(run: run, profiles: ["pr": pr, "nightly": nightly], reasons: reasons, estimate: estimate)
+        return Recommendation(run: run, profiles: ["pr": pr, "nightly": nightly], reasons: reasons, estimate: estimate, choice: choice)
+    }
+
+    /// What comparing a trial with trial 1 showed: the same result for every mutant of the same sample, with
+    /// `compared` judged verdicts of which `run` were run (not NotReached), or the first reason why not.
+    public enum Comparison: Equatable {
+        case agreed(compared: Int, run: Int)
+        case rejected(String)
+    }
+
+    /// Whether `candidate` gave the same verdicts as `reference` (trial 1). Its verdicts count only when both trials
+    /// completed with a baseline of the same tests, both reports list each key once with a result, they list the same
+    /// keys, every key has the same result in both (the unjudged ones too: a mutant that became CompileError in one
+    /// trial is a difference, not a mutant to leave out), and at least one mutant was run. Time is not looked at here.
+    /// `name`: the candidate, as the reasons say it ("the trial with …").
+    static func compare(reference: Trial, candidate: Trial, name: String) -> Comparison {
+        let referenceName = "trial 1 (one process per mutant)"
+        for (trial, trialName) in [(reference, referenceName), (candidate, name)] {
+            if trial.exitCode != 0 && trial.exitCode != 3 { return .rejected("\(trialName) did not complete (exit code \(trial.exitCode))") }
+            if trial.testCount == 0 { return .rejected("\(trialName) ran no test in its baseline") }
+            if trial.unreadableResults > 0 {
+                return .rejected("the report of \(trialName) has \(trial.unreadableResults) result\(trial.unreadableResults == 1 ? "" : "s") without a key or a status")
+            }
+            if let first = trial.duplicateKeys.first {
+                return .rejected("the report of \(trialName) lists \(trial.duplicateKeys.count) mutant\(trial.duplicateKeys.count == 1 ? "" : "s") more than once (first: \(first))")
+            }
+        }
+        let referenceKeys = Set(reference.results.keys), candidateKeys = Set(candidate.results.keys)
+        if referenceKeys != candidateKeys {
+            let missing = referenceKeys.subtracting(candidateKeys).sorted(), extra = candidateKeys.subtracting(referenceKeys).sorted()
+            return .rejected("\(name) did not have the same sample: \(missing.count) mutant\(missing.count == 1 ? "" : "s") of trial 1 \(missing.count == 1 ? "is" : "are") not in its report and \(extra.count) of its report \(extra.count == 1 ? "is" : "are") not in trial 1's (first: \((missing + extra)[0]))")
+        }
+        if candidate.testCount != reference.testCount {
+            return .rejected("the baseline of \(name) ran \(candidate.testCount) tests against \(reference.testCount) in trial 1")
+        }
+        let differing = referenceKeys.filter { reference.results[$0] != candidate.results[$0] }.sorted()
+        if let first = differing.first {
+            return .rejected("\(name) gave other results than one process per mutant for \(differing.count) of \(referenceKeys.count) mutants (first: \(first), \(candidate.results[first] ?? "") against \(reference.results[first] ?? ""))")
+        }
+        let run = reference.statuses.values.filter { $0 != "NotReached" }.count
+        if run == 0 {
+            return .rejected("no mutant of the sample was run in the trials (\(reference.statuses.count) judged, all NotReached; \(referenceKeys.count - reference.statuses.count) not judged), so no verdict could be compared")
+        }
+        return .agreed(compared: reference.statuses.count, run: run)
+    }
+
+    /// Why the trial does not show that putting the simulator back stands for a run without mutants: it was not
+    /// available, it fell back to a run without mutants, or it never put the simulator back (no detection needed it).
+    /// nil when it put it back at least once and never fell back.
+    static func restoreRejection(_ trial: Trial) -> String? {
+        if let unavailable = trial.warnings["restoreUnavailable"] { return "putting the simulator back was not available in the trial: \(unavailable)" }
+        if let fallbacks = trial.restoreFallbacks, fallbacks > 0 {
+            return "the trial ran \(fallbacks) run\(fallbacks == 1 ? "" : "s") without mutants instead of putting the simulator back"
+        }
+        guard let restored = trial.restoredStates, restored > 0 else {
+            return "the trial did not put the simulator back once (no detection needed it), so it was not shown to work here"
+        }
+        return nil
+    }
+
+    /// Whether the profiles keep `--select-tests reach` when the faster modes are not chosen, from trial 3, and why.
+    struct ReachChoice {
+        var kept: Bool
+        var reason: String
+        var agreement: (compared: Int, run: Int)?
+    }
+
+    /// Trial 3 keeps the selection when it gave the same verdicts as trial 1 (`compare`) and took less time per mutant
+    /// run; a slower selection is not written for the workload that was measured.
+    static func reachChoice(plain: Trial, reach: Trial?) -> ReachChoice {
+        let name = "the trial with \(reachOptions.joined(separator: " "))"
+        guard let reach else {
+            return ReachChoice(kept: false, reason: plain.secondsPerMutant == nil
+                ? "no mutant of trial 1 was run, so there was no trial with --select-tests reach and one process per mutant"
+                : "there was no trial with --select-tests reach and one process per mutant")
+        }
+        switch compare(reference: plain, candidate: reach, name: name) {
+        case .rejected(let reason):
+            return ReachChoice(kept: false, reason: reason)
+        case .agreed(let compared, let run):
+            guard let plainEach = plain.secondsPerMutant, let reachEach = reach.secondsPerMutant else {
+                return ReachChoice(kept: false, reason: "\(name) gave the same verdicts but no time per mutant to compare")
+            }
+            guard reachEach < plainEach else {
+                return ReachChoice(kept: false, reason: String(format: "%@ gave the same verdicts but was not faster: %.1f s per mutant against %.1f s against all tests", name, reachEach, plainEach))
+            }
+            return ReachChoice(kept: true, reason: String(format: "the same verdicts as trial 1 for the %d judged mutants of the sample (%d of them run), and %.1f s per mutant against %.1f s against all tests", compared, run, reachEach, plainEach),
+                               agreement: (compared, run))
+        }
     }
 
     /// Why the faster modes are not used although they gave the same verdicts: they were not faster per mutant in the
@@ -421,7 +558,8 @@ public enum ProjectSetup {
         return nil
     }
 
-    /// The options of trial 3: those of the profiles when the faster modes are not written.
+    /// The options of trial 3: the selection by reach with one process per mutant, which the profiles keep when the
+    /// faster modes are not written and this trial agreed with trial 1 in less time.
     static let reachOptions = ["--select-tests", "reach", "--shared-process", "off"]
 
     /// Whether a trial ran to its report: exit code 0, or 3 (mutants survived), with a baseline that ran tests.
@@ -546,7 +684,7 @@ public enum ProjectSetup {
             if !carried.isEmpty { block.append(String(ConfigFile.yaml(carried, indent: 0).dropFirst())) }
             parts.append(block.joined(separator: "\n"))
         }
-        var written = ConfigFile.comment("Written by \(ToolInfo.name) init \(ToolInfo.version). Each choice has its reason above it. Estimate: \(recommendation.estimate).", indent: 0)
+        var written = ConfigFile.comment("Written by \(ToolInfo.name) init \(ToolInfo.version). Each choice has its reason above it. Chosen: \(recommendation.choice). Estimate: \(recommendation.estimate).", indent: 0)
         written += "\nrun:\n" + yamlBlock(recommendation.run, indent: 2)
         written += "\nprofiles:"
         for name in recommendation.profiles.keys.sorted() {
@@ -1371,17 +1509,28 @@ public enum ProjectSetup {
         return lines
     }
 
+    /// The results that are no verdict: the mutant could not be judged (or was left out by the user).
+    static let unjudged: Set<String> = ["RunnerError", "NotActivated", "Ignored", "CompileError"]
+
     /// The trial's numbers from its JSON report.
     static func read(report object: [String: Any], into trial: Trial) -> Trial {
         var trial = trial
         let results = object["results"] as? [[String: Any]] ?? []
         trial.mutants = results.count
         for result in results {
-            if let mutant = result["mutant"] as? [String: Any], let key = mutant["key"] as? String, let status = result["status"] as? String,
-               status != "RunnerError", status != "NotActivated", status != "Ignored", status != "CompileError" {
-                trial.statuses[key] = status
+            guard let mutant = result["mutant"] as? [String: Any], let key = mutant["key"] as? String, let status = result["status"] as? String else {
+                trial.unreadableResults += 1
+                continue
             }
+            if trial.results[key] != nil {
+                if !trial.duplicateKeys.contains(key) { trial.duplicateKeys.append(key) }
+                continue
+            }
+            trial.results[key] = status
+            if !unjudged.contains(status) { trial.statuses[key] = status }
         }
+        // A key listed twice has no one result: neither of them is a verdict to compare
+        for key in trial.duplicateKeys { trial.statuses[key] = nil }
         if let baseline = object["baseline"] as? [String: Any] {
             trial.testCount = baseline["testCount"] as? Int ?? 0
             trial.baselineSeconds = baseline["durationSeconds"] as? Double ?? 0
@@ -1398,6 +1547,7 @@ public enum ProjectSetup {
             trial.buildSeconds = durations["buildSeconds"] as? Double
             trial.buildCount = durations["buildCount"] as? Int ?? 0
             if let phase, count > 0 { trial.secondsPerMutant = max(phase - startup, 0) / Double(count) }
+            trial.sharedProcesses = (durations["sharedProcess"] as? [String: Any])?["processes"] as? Int ?? 0
             if let confirmation = durations["confirmation"] as? [String: Any] {
                 trial.restoredStates = confirmation["restoredStates"] as? Int
                 trial.restoreFallbacks = confirmation["restoreFallbacks"] as? Int
@@ -1722,21 +1872,23 @@ public enum ProjectSetup {
             }
 
             var recommendation = recommend(facts: facts, plain: plain, fast: fast, fastOptions: fastOptions)
-            // Without the faster modes the profiles run with --select-tests reach and one process per mutant, which
-            // neither trial measured: trial 3 measures it for the estimate. It decides nothing, so it does not stop init
+            // Without the faster modes, trial 3 decides whether the profiles select tests by reach with one process
+            // per mutant, which neither trial measured. One that does not complete does not stop init: every mutant
+            // then runs all tests, as in trial 1
             if !onLinux, recommendation.run["sharedProcess"] as? Bool == false, plain.secondsPerMutant != nil {
-                say("trial 3, for the estimate only: the same mutants with \(reachOptions.joined(separator: " ")), as the profiles run...")
+                say("trial 3: the same mutants with \(reachOptions.joined(separator: " ")), to decide whether the profiles select tests by reach...")
                 let reach = trial(options, facts: trialFacts, files: sample.files, extra: reachOptions, work: work, label: "reach")
                 trials.append(("trial 3 (\(reachOptions.joined(separator: " ")))", reach))
                 if !completed(reach) {
                     let path = work.appendingPathComponent("reach.log").path
                     keepTrialLogs = true
-                    say("  trial 3 did not complete (exit code \(reach.exitCode)), so the estimate is that of trial 1. \(reach.stopped.map { "The run said:\n    " + $0.replacingOccurrences(of: "\n", with: "\n    ") + "\n  " } ?? "")Its output: \(path) (kept until the next init)")
+                    say("  trial 3 did not complete (exit code \(reach.exitCode)), so every mutant runs all tests, as in trial 1. \(reach.stopped.map { "The run said:\n    " + $0.replacingOccurrences(of: "\n", with: "\n    ") + "\n  " } ?? "")Its output: \(path) (kept until the next init)")
                 } else {
                     say(reach.secondsPerMutant.map { String(format: "  %.1f s per mutant", $0) } ?? "  no time per mutant")
                 }
                 recommendation = recommend(facts: facts, plain: plain, fast: fast, fastOptions: fastOptions, reach: reach)
             }
+            say("chosen: \(recommendation.choice)")
             for reason in recommendation.reasons { say("  " + reason) }
             sayTimings()
             say("estimate, not measured: \(recommendation.estimate)")

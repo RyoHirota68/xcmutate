@@ -1,7 +1,7 @@
 import ArgumentParser
 import Foundation
 import MutatorCore
-import MutatorRunner
+@testable import MutatorRunner
 @testable import xcmutate
 import Testing
 
@@ -273,5 +273,93 @@ import Testing
         let beforeFiles = try XCMutate.prepare(["plan", "--root", root.path, "--profile", "--", "pr"])
         #expect(beforeFiles.expansion.profile == nil)
         #expect(throws: (any Error).self) { try XCMutate.parse(["plan", "--root", root.path, "--profile"]) }
+    }
+}
+
+/// The profiles that `init` writes are read back by the parser of `run`, with its rules (#482): for each choice
+/// (shared processes with restore, the selection by reach alone, every mutant against all tests, SwiftPM), the file
+/// parses, holds the options chosen, and never asks for an impact map without --select-tests reach.
+@Suite struct InitProfileParsingTests {
+    func trial(seconds: Double, processes: Int = 1, restored: Int? = nil) -> ProjectSetup.Trial {
+        var trial = ProjectSetup.Trial(exitCode: 0)
+        for index in 0..<10 { trial.results["k\(index)"] = index < 8 ? "Killed" : "NotReached" }
+        trial.statuses = trial.results
+        trial.testCount = 100
+        trial.baselineSeconds = 60
+        trial.phaseSeconds = seconds
+        trial.executed = 8
+        trial.mutants = 10
+        trial.secondsPerMutant = seconds / 8
+        trial.sharedProcesses = processes
+        trial.restoredStates = restored
+        trial.restoreFallbacks = restored.map { _ in 0 }
+        return trial
+    }
+
+    /// The arguments of `profile` in the file that `init` writes for `recommendation`, as `run` gets them, and the
+    /// usage error that parsing them ends with (nil when they parse).
+    func parsed(_ recommendation: ProjectSetup.Recommendation, profile: String) throws -> (arguments: [String], refusal: String?) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-init-profiles-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("xcmutate.yml")
+        try ProjectSetup.output(recommendation, target: file, legacy: nil).text.write(to: file, atomically: true, encoding: .utf8)
+        let arguments = try RunProfile.expand(configAt: file, profile: profile, given: ["run"]).arguments
+        do {
+            _ = try XCMutate.parseAsRoot(XCMutate.rewrittenArguments(["run"] + arguments))
+            return (arguments, nil)
+        } catch {
+            return (arguments, XCMutate.message(for: error))
+        }
+    }
+
+    func value(_ option: String, in arguments: [String]) -> String? {
+        arguments.firstIndex(of: option).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+    }
+
+    @Test func everyChoiceOfInitParsesAsARun() throws {
+        var facts = ProjectSetup.Facts(container: ("project", "App.xcodeproj"), scheme: "App", destination: "id=0000-AAAA", isSimulator: true)
+        facts.cores = 4
+        facts.memoryGB = 8
+        facts.appHosted = true
+        facts.defaultBranch = "origin/main"
+        facts.impactMap = (".build/xcmutate/impact.json", "in .build, which git ignores")
+        let fastOptions = ["--select-tests", "reach", "--shared-process", "--confirm-kills", "restore"]
+        let plain = trial(seconds: 400)
+        var differing = trial(seconds: 50)
+        differing.results["k0"] = "Survived"
+        differing.statuses["k0"] = "Survived"
+        let choices: [(name: String, recommendation: ProjectSetup.Recommendation, reach: Bool, shared: String?, restore: Bool)] = [
+            ("shared and restore", ProjectSetup.recommend(facts: facts, plain: plain, fast: trial(seconds: 50, restored: 3), fastOptions: fastOptions), true, "auto", true),
+            ("reach alone", ProjectSetup.recommend(facts: facts, plain: plain, fast: differing, fastOptions: fastOptions, reach: trial(seconds: 200)), true, nil, false),
+            ("all tests", ProjectSetup.recommend(facts: facts, plain: plain, fast: differing, fastOptions: fastOptions, reach: trial(seconds: 500)), false, nil, false),
+        ]
+        for c in choices {
+            for profile in ["pr", "nightly"] {
+                let (arguments, refusal) = try parsed(c.recommendation, profile: profile)
+                #expect(refusal == nil, "\(c.name) \(profile): \(refusal ?? "")")
+                #expect((value("--select-tests", in: arguments) == "reach") == c.reach, "\(c.name) \(profile): \(arguments)")
+                // The map needs the selection by reach: written with it on the nightly profile, never without it
+                #expect(arguments.contains("--write-impact-map") == (c.reach && profile == "nightly"), "\(c.name) \(profile): \(arguments)")
+                // One worker on this Mac: the nightly profile keeps restore too
+                #expect(arguments.contains("--confirm-kills") == c.restore, "\(c.name) \(profile): \(arguments)")
+                if profile == "pr" {
+                    // The profile writes the shared mode as RunProfile hands it on: auto, or off from `run`
+                    #expect(arguments.contains(c.shared == "auto" ? "--shared-process-auto" : "--shared-process-off"), "\(c.name): \(arguments)")
+                    #expect(value("--since", in: arguments) == "origin/main", "\(c.name): \(arguments)")
+                }
+            }
+        }
+        // SwiftPM on macOS: no map in any case, and the profiles parse
+        var package = ProjectSetup.Facts(container: ("package", "."), scheme: "", destination: "platform=macOS", isSimulator: false)
+        package.runner = .swiftpm
+        package.defaultBranch = "origin/main"
+        for reach in [trial(seconds: 200), trial(seconds: 500)] {
+            let recommendation = ProjectSetup.recommend(facts: package, plain: plain, fast: differing, fastOptions: ["--select-tests", "reach", "--shared-process"], reach: reach)
+            for profile in ["pr", "nightly"] {
+                let (arguments, refusal) = try parsed(recommendation, profile: profile)
+                #expect(refusal == nil && !arguments.contains("--write-impact-map"), "swiftpm \(profile): \(refusal ?? "") \(arguments)")
+            }
+        }
     }
 }
