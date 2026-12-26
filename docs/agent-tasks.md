@@ -192,7 +192,7 @@ This task is for a request to set up or speed up the runs. A request to review a
 Before you propose anything, find out:
 
 - The config file at the root: `xcmutate.yml` (or `.yaml`), or `xcmutate.config.json` of a version up to 0.14. Note whether it has `run` or `profiles`, and which keys of the team it holds (`exclude`, gates, other profiles, comments).
-- The base of the pull requests: the branch they are merged into (`gh pr view --json baseRefName` for an open one, or the default branch, `git symbolic-ref refs/remotes/origin/HEAD`). It may be another branch than the default one (`develop`, a release branch).
+- The base of the pull requests: `origin/` and the branch they are merged into (`origin/<baseRefName>` from `gh pr view --json baseRefName` for an open one, or the default branch, `git symbolic-ref --short refs/remotes/origin/HEAD`, which prints `origin/main`), as `init` writes `since`. It may be another branch than the default one (`develop`, a release branch).
 - A preview that builds nothing: `xcmutate plan --since <base> --format json` (with `--profile pr` when the file has that profile). Its `questions` are what is still open, with the `choices` when they are known (several schemes, the destination); its `settings` say where each option comes from. Ask the user only the questions that change how the project runs, such as the scheme of the app or the simulator that may be used, and keep what the project's instructions and the file already settle.
 
 ## B. A project without run options: `init` once
@@ -206,7 +206,7 @@ Before you propose anything, find out:
 
 - `init` without `--force` stops before it builds or tries anything and writes nothing. Do not run it again, and do not pass `--force` or move `xcmutate.config.json` to `xcmutate.yml` without asking: the file is the team's. Check the profile that is there with step D instead.
 - When the profile does not fit (another base, a missing option), propose the smallest change of `xcmutate.yml` as a diff, and leave the team's comments, `exclude`, gates and other profiles as they are. Write it only when the user agrees.
-- When the user wants the options measured again, `init --dry-run` shows what `init --force` would write; show the user the difference of `run` and `profiles` before anything is written.
+- When the user wants the options measured again, run the trials once, as in step B: copy the file aside, run `init --force`, and show the user the difference of `run` and `profiles` from the copy. Nothing is committed; when the user does not want it, put the copy back. Do not run `init --dry-run` first and then `init --force`: each runs the trials, which can choose other options the second time, and the minutes are spent twice.
 
 ## D. Check the profile against the pull request
 
