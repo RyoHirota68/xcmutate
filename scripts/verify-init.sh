@@ -59,9 +59,20 @@ echo "== run --profile nightly"
 (cd "$PROJECT" && "$BIN" run --profile nightly --no-caffeinate --work-dir "$OUT/work" --reporter json --json-output "$OUT/nightly.json") >"$OUT/nightly.log" 2>&1
 check "the verdicts the fixture expects: Killed 18, Survived 5; the settings came from the profile" \
   test "$(/usr/bin/python3 -c "import json,sys; r=json.load(open(sys.argv[1])); print(r['counts'].get('Killed'), r['counts'].get('Survived'), r['settings']['profile'])" "$OUT/nightly.json")" = "18 5 nightly"
-MAP="$(yaml_json "$CONFIG" | /usr/bin/python3 -c "import json,os,sys; p=json.load(sys.stdin)['profiles']['nightly']['writeImpactMap']; p=os.path.expanduser(p); print(p if os.path.isabs(p) else os.path.join(sys.argv[1], p))" "$PROJECT")"
-check "the impact map of the nightly profile was written, outside what git tracks" bash -c "test -s '$MAP' && { case '$MAP' in '$PROJECT'/*) git -C '$PROJECT' check-ignore -q '$MAP' ;; *) true ;; esac; }"
-case "$MAP" in "$HOME"/Library/Caches/*) rm -f "$MAP" ;; esac
+# init writes the map only with selectTests: reach, which it keeps only when a trial showed it to give the same
+# verdicts in less time. On a loaded Mac it may not be faster: without the key, the profile selects no tests either,
+# and the reason must be that one. Other verdicts or a trial that did not complete are a fault on this fixture
+MAP="$(yaml_json "$CONFIG" | /usr/bin/python3 -c "import json,os,sys; p=json.load(sys.stdin)['profiles']['nightly'].get('writeImpactMap'); p=p and os.path.expanduser(p); print('' if not p else p if os.path.isabs(p) else os.path.join(sys.argv[1], p))" "$PROJECT")"
+if [ -n "$MAP" ]; then
+  check "the impact map of the nightly profile was written, outside what git tracks" bash -c "test -s '$MAP' && { case '$MAP' in '$PROJECT'/*) git -C '$PROJECT' check-ignore -q '$MAP' ;; *) true ;; esac; }"
+  case "$MAP" in "$HOME"/Library/Caches/*) rm -f "$MAP" ;; esac
+else
+  check "no impact map without selectTests: reach, only because that selection was not faster here" bash -c "yaml_json '$CONFIG' | /usr/bin/python3 -c \"import json,sys; n=json.load(sys.stdin)['profiles']['nightly']; sys.exit(0 if 'selectTests' not in n else 1)\" && grep -q 'nightly.writeImpactMap: not written: the map comes from a run with selectTests reach' '$OUT/init.err' && grep -q 'pr.tests: every mutant runs all tests, as in trial 1 (one process per mutant): --select-tests reach is not used, because the trial with --select-tests reach --shared-process off gave the same verdicts but was not faster' '$OUT/init.err'"
+  # The map is still checked on every run of this script: written by the nightly profile with the selection added
+  (cd "$PROJECT" && "$BIN" run --profile nightly --select-tests reach --write-impact-map "$OUT/impact.json" --no-caffeinate --work-dir "$OUT/work-map" --reporter json --json-output "$OUT/map.json") >"$OUT/map.log" 2>&1
+  check "the nightly profile with --select-tests reach writes the impact map" test -s "$OUT/impact.json"
+  "$BIN" clean --work-dir "$OUT/work-map" >/dev/null 2>&1 || true
+fi
 
 echo "== init again"
 cp "$CONFIG" "$OUT/config-before-again.yml"
