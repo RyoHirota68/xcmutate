@@ -1331,11 +1331,13 @@ struct ConfigJournalAndReportTests {
         #expect(innocent.culprit == nil && innocent.unresolved.isEmpty && innocent.allBuilt && lastBuilt == [[100], [100, 0, 1]])
         let guilty = RunSession.bisectLines(base: base, lines: [line(0..<2)], budget: 16, othersLeftOut: true) { mutants in !mutants.contains { $0.id == 1 } }
         #expect(guilty.culprit?.mutant.id == 1 && !guilty.allBuilt && guilty.builds == 3)
-        // The build fails without the lines' mutants: the errors may come from elsewhere, nothing is blamed by bisection
+        // The build fails without the lines' mutants: the errors come (also) from elsewhere, nothing is blamed by
+        // bisection, and the caller looks for that cause among every mutant first
         let elsewhere = RunSession.bisectLines(base: base, lines: [line(0..<4)], budget: 16) { _ in false }
         #expect(elsewhere.culprit == nil && elsewhere.unresolved.map { $0.mutants.count } == [4] && elsewhere.builds == 1)
         #expect(elsewhere.reason?.contains("the build fails without them as well") == true)
-        #expect(!elsewhere.unresolvedUnbuilt)
+        #expect(!elsewhere.unresolvedUnbuilt && elsewhere.baseFailed)
+        #expect(!innocent.baseFailed && !guilty.baseFailed)
         #expect(RunSession.bisectLines(base: base, lines: [line(0..<2)], budget: 0) { _ in true }.unresolvedUnbuilt)
     }
 
