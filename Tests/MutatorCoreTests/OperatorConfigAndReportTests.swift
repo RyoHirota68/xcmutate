@@ -1641,6 +1641,44 @@ struct ConfigJournalAndReportTests {
         #expect(session.errorLines(inLog: "/work/src/C.swift:8:5: error: a\n/elsewhere/X.swift:3:1: error: b\n/work/src/C.swift:9:1: warning: c\n") == ["C.swift:8"])
     }
 
+    /// The only mutants of lines removed with others (#406), after the build without them passed: a CompileError of its
+    /// own only when a build that passes fails with that mutant alone added; the builds it makes, and the limit.
+    @Test func mutantsRemovedTogetherAreCountedOnlyWhenTheyFailAlone() throws {
+        func culprit(_ id: Int) -> CompileCulprit {
+            CompileCulprit(mutant: ConfigJournalAndReportTests.mutant(id), attribution: .direct, detail: "d\(id)", unconfirmedLines: ["C.swift:\(id)"])
+        }
+        func check(_ ids: [Int], budget: Int = 16, fails: @escaping (Set<Int>) -> Bool) -> (direct: [Int], compiling: [Int], collateral: [Int], made: [[Int]], lastBuilt: Bool) {
+            var made: [[Int]] = []
+            let result = RunSession.confirmRemovedTogether(ids.map(culprit), budget: budget) { extra in
+                made.append(extra.map(\.id))
+                return !fails(Set(extra.map(\.id)))
+            }
+            #expect(result.builds == made.count)
+            #expect(result.collateral.allSatisfy { $0.attribution == .line } && result.direct.allSatisfy { $0.attribution == .direct && $0.unconfirmedLines.isEmpty })
+            return (result.direct.map(\.mutant.id), result.compiling.map(\.id), result.collateral.map(\.mutant.id), made, result.lastBuilt)
+        }
+        // All compile together: one build
+        let all = check([1, 2]) { _ in false }
+        #expect(all.compiling == [1, 2] && all.made == [[1, 2]] && all.lastBuilt && all.direct.isEmpty)
+        // One that fails alone, the only one: that build was it alone
+        let one = check([1]) { $0.contains(1) }
+        #expect(one.direct == [1] && one.made == [[1]] && !one.lastBuilt)
+        // 2 breaks the line of 1 as well as its own: 1 compiles, 2 fails alone
+        let breaksOther = check([1, 2]) { $0.contains(2) }
+        #expect(breaksOther.direct == [2] && breaksOther.compiling == [1] && breaksOther.made == [[1, 2], [1], [1, 2], [2]])
+        #expect(!breaksOther.lastBuilt)
+        // 2 fails only with 1: it builds alone, so it goes as collateral, and 1 is run
+        let together = check([1, 2]) { $0.isSuperset(of: [1, 2]) }
+        #expect(together.direct.isEmpty && together.compiling == [1] && together.collateral == [2] && together.made == [[1, 2], [1], [1, 2], [2]])
+        // The first fails alone, the second compiles: the last build is the one to test
+        let firstFails = check([1, 2]) { $0.contains(1) }
+        #expect(firstFails.direct == [1] && firstFails.compiling == [2] && firstFails.made == [[1, 2], [1], [2]] && firstFails.lastBuilt)
+        // The limit: none left at all, then none left for the mutants after the first ones
+        #expect(check([1, 2], budget: 0) { _ in true }.collateral == [1, 2])
+        let limited = check([1, 2, 3], budget: 3) { $0.contains(2) }
+        #expect(limited.compiling == [1] && limited.direct.isEmpty && limited.collateral == [2, 3] && limited.made.count == 3)
+    }
+
     @Test func aStatementRemovalAloneOnItsLineIsItsOwnError() throws {
         let source = """
         final class D {

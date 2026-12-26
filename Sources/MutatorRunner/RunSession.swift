@@ -668,70 +668,29 @@ public final class RunSession {
                 let droppedComparisons = observing.intersection(restIDs)
                 observing.subtract(restIDs)
                 observationDropped += droppedComparisons.count
-                var pending = rest
-                var compiling: [Mutant] = []
-                var lastBuilt = false
-                while !pending.isEmpty {
-                    guard confirmBuilds < config.maxBisectBuilds else {
-                        for culprit in pending {
-                            unconfirmedGivenUp.append(culprit.mutant)
-                            try recordCompileError(CompileCulprit(mutant: culprit.mutant, attribution: .line,
-                                                                  detail: "excluded as the only mutant of its line together with other mutants, and not checked without them (the limit of bisect builds, --max-bisect-builds, was reached): \(culprit.detail)"))
-                        }
-                        lastBuilt = false
-                        break
-                    }
-                    confirmBuilds += 1
-                    let (built, checkLog) = try build(active + compiling + pending.map(\.mutant), label: "checking \(pending.count) mutant\(pending.count == 1 ? "" : "s") removed with others for a build error on their line...")
-                    lastBuilt = built
-                    if built {
-                        // They compile: back in the run, and this build is the one to test
-                        compiling += pending.map(\.mutant)
-                        break
-                    }
-                    // It fails with them and built without. With one, it is the cause. With several, those whose own
-                    // lines fail again are the cause of their errors (the mutants removed with them are not in this
-                    // build); when no such line fails, the first is tried alone
-                    let checkText = try compileFailureText(checkLog)
-                    // An error that a comparison may have caused blames no mutant: the check is repeated without them
-                    if !observing.isEmpty, observationErrors(in: checkText, mutants: active + compiling + pending.map(\.mutant)) != nil {
-                        observationDropped += observing.count
-                        observing = []
-                        lastBuilt = false
-                        continue
-                    }
-                    if pending.count == 1 {
-                        try recordCompileError(CompileCulprit(mutant: pending[0].mutant, attribution: .direct, detail: pending[0].detail))
-                        break
-                    }
-                    let failing = errorLines(inLog: checkText)
-                    let own = pending.filter { !$0.unconfirmedLines.isDisjoint(with: failing) }
-                    if !own.isEmpty {
-                        for culprit in own { try recordCompileError(CompileCulprit(mutant: culprit.mutant, attribution: .direct, detail: culprit.detail)) }
-                        pending.removeAll { culprit in own.contains { $0.mutant.id == culprit.mutant.id } }
-                        lastBuilt = false
-                        continue
-                    }
-                    let first = pending.removeFirst()
-                    guard confirmBuilds < config.maxBisectBuilds else {
-                        pending.insert(first, at: 0)
-                        continue
-                    }
-                    confirmBuilds += 1
-                    let (alone, aloneLog) = try build(active + compiling + [first.mutant], label: "checking mutant #\(first.mutant.id), removed with others for a build error on its line...")
-                    lastBuilt = alone
-                    if !alone {
-                        let aloneText = try compileFailureText(aloneLog)
-                        if !observing.isEmpty, observationErrors(in: aloneText, mutants: active + compiling + [first.mutant]) != nil {
+                let checked = try Self.confirmRemovedTogether(rest, budget: config.maxBisectBuilds - confirmBuilds) { extra in
+                    // A failure without compiler errors stops the run; an error that a comparison may have caused blames
+                    // no mutant: the same build is made again without the comparisons
+                    while true {
+                        let (built, checkLog) = try build(active + extra, label: "checking \(extra.count) mutant\(extra.count == 1 ? "" : "s") removed with others for a build error on their line...")
+                        if built { return true }
+                        let checkText = try compileFailureText(checkLog)
+                        if !observing.isEmpty, observationErrors(in: checkText, mutants: active + extra) != nil {
                             observationDropped += observing.count
                             observing = []
-                            pending.insert(first, at: 0)
                             continue
                         }
+                        return false
                     }
-                    if alone { compiling.append(first.mutant) }
-                    else { try recordCompileError(CompileCulprit(mutant: first.mutant, attribution: .direct, detail: first.detail)) }
                 }
+                confirmBuilds += checked.builds
+                for culprit in checked.direct { try recordCompileError(culprit) }
+                for culprit in checked.collateral {
+                    unconfirmedGivenUp.append(culprit.mutant)
+                    try recordCompileError(culprit)
+                }
+                let compiling = checked.compiling
+                let lastBuilt = checked.lastBuilt
                 for m in compiling { results[m.id] = nil }
                 active += compiling
                 if !compiling.isEmpty { progress("\(compiling.count) mutant\(compiling.count == 1 ? "" : "s") removed with others compile\(compiling.count == 1 ? "s" : ""): back in the run") }
@@ -946,7 +905,7 @@ public final class RunSession {
         if !unconfirmedGivenUp.isEmpty {
             var seen: Set<String> = []
             let places = unconfirmedGivenUp.map { "\($0.file):\($0.regionLines.start)" }.filter { seen.insert($0).inserted }
-            let message = "\(unconfirmedGivenUp.count) mutant\(unconfirmedGivenUp.count == 1 ? "" : "s") alone on lines with build errors in none of their mutated branches \(unconfirmedGivenUp.count == 1 ? "was" : "were") removed without being examined: the build still failed on those lines without them, or the limit of bisect builds (--max-bisect-builds) was reached before they were checked (\(places.prefix(3).joined(separator: ", "))\(places.count > 3 ? ", …" : ""))"
+            let message = "\(unconfirmedGivenUp.count) mutant\(unconfirmedGivenUp.count == 1 ? "" : "s") alone on lines with build errors in none of their mutated branches \(unconfirmedGivenUp.count == 1 ? "was" : "were") removed without being examined: the build still failed on those lines without them, they failed only together with other mutants, or the limit of bisect builds (--max-bisect-builds) was reached before they were checked (\(places.prefix(3).joined(separator: ", "))\(places.count > 3 ? ", …" : ""))"
             progress("warning: " + message)
             warnings.append(RunWarning(kind: "compileErrorLineUnresolved", message: message))
         }
@@ -2528,6 +2487,53 @@ public final class RunSession {
             guard path.hasPrefix(rootPath) else { return true }
             return !places.contains("\(path.dropFirst(rootPath.count)):\(diagnostic.line)")
         }.joined(separator: "\n")
+    }
+
+    /// The only mutants of lines that were removed with others for errors in none of their branches, after the build
+    /// without them passed (#406). `build` builds the mutants of that build plus the given ones and says whether it
+    /// passes. All of them together first: when that passes, they compile. Otherwise they are added back one at a
+    /// time; one that fails is built with nothing else added: it fails, a CompileError of its own (`.direct`); it
+    /// builds, its error needs mutants put back before it, and it goes as collateral. A mutant is counted as examined
+    /// only on a build that differs from one that passes by that mutant alone. At most `budget` builds; what is left
+    /// then goes as collateral. `lastBuilt`: the last build was the one with every mutant of `compiling`, and passed.
+    static func confirmRemovedTogether(_ pending: [CompileCulprit], budget: Int, build: ([Mutant]) throws -> Bool) rethrows
+        -> (direct: [CompileCulprit], compiling: [Mutant], collateral: [CompileCulprit], builds: Int, lastBuilt: Bool) {
+        var direct: [CompileCulprit] = [], compiling: [Mutant] = [], collateral: [CompileCulprit] = []
+        var builds = 0
+        var lastBuilt = false
+        func limit(_ culprit: CompileCulprit) -> CompileCulprit {
+            CompileCulprit(mutant: culprit.mutant, attribution: .line,
+                           detail: "excluded as the only mutant of its line together with other mutants, and not checked without them (the limit of bisect builds, --max-bisect-builds, was reached): \(culprit.detail)")
+        }
+        guard !pending.isEmpty else { return ([], [], [], 0, false) }
+        guard builds < budget else { return ([], [], pending.map(limit), 0, false) }
+        builds += 1
+        if try build(pending.map(\.mutant)) { return ([], pending.map(\.mutant), [], builds, true) }
+        // (With one, that build was the base and this mutant alone)
+        if pending.count == 1 { return ([CompileCulprit(mutant: pending[0].mutant, attribution: .direct, detail: pending[0].detail)], [], [], builds, false) }
+        for (index, culprit) in pending.enumerated() {
+            guard builds < budget else { collateral += pending[index...].map(limit); lastBuilt = false; break }
+            builds += 1
+            if try build(compiling + [culprit.mutant]) {
+                compiling.append(culprit.mutant)
+                lastBuilt = true
+                continue
+            }
+            lastBuilt = false
+            if compiling.isEmpty {
+                direct.append(CompileCulprit(mutant: culprit.mutant, attribution: .direct, detail: culprit.detail))
+                continue
+            }
+            guard builds < budget else { collateral.append(limit(culprit)); continue }
+            builds += 1
+            if try build([culprit.mutant]) {
+                collateral.append(CompileCulprit(mutant: culprit.mutant, attribution: .line,
+                                                 detail: "excluded as the only mutant of its line together with other mutants: it builds without them, but not with those that compile (the error needs several of them together): \(culprit.detail)"))
+            } else {
+                direct.append(CompileCulprit(mutant: culprit.mutant, attribution: .direct, detail: culprit.detail))
+            }
+        }
+        return (direct, compiling, collateral, builds, lastBuilt)
     }
 
     /// Whether the build that passes differs from the failed one (`before`: its number of mutants and its comparisons)
