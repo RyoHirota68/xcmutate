@@ -36,7 +36,7 @@ processes (a row whose `shared_process` is true or false; null is a run without 
 to come from one), and in it to every mutant whose verdict did not come from a shared process (`shared_process`
 false: confirmed or run alone, whatever the verdict; without the field, every mutant not detected). A verdict that
 came from a shared process (a kill there, or a survivor with --trust-shared-survivors) keeps its place, and so does
-every verdict of a run without shared processes. In a run without them that narrowed its tests (`recheck_mutants`
+every verdict of a run without shared processes. In a run without them that rechecked survivors (`rechecked_survivors`
 above 0, or without that field `reach` in its `test_settings`), every mutant not detected waits in the same way, as
 for its recheck against all selected tests: an upper bound, as a report does not mark which survivors were rechecked
 (a survivor whose tests reach every suite ran against them all at its place), nor the kills that a recheck found. The waiting verdicts follow one another in the order being
@@ -202,7 +202,8 @@ def queue(rows, run):
     survivors of narrowed tests, rechecked against all selected tests at the end), or None."""
     if shared(rows):
         return "shared"
-    rechecks = (run or {}).get("recheck_mutants")
+    # The survivors rechecked; `recheck_mutants` also counts kills confirmed with --confirm-kills full
+    rechecks = (run or {}).get("rechecked_survivors")
     if isinstance(rechecks, int):
         return "recheck" if rechecks > 0 else None
     return "recheck" if "reach" in ((run or {}).get("test_settings") or "") else None
@@ -339,18 +340,27 @@ def replay(rows, validation_rows, runs, budgets, gaps, confirm, time_mode, left_
     results = [replay_run(run, sorted(items, key=lambda row: row["_place"]), by_run.get(run), learn, budgets, gaps, confirm, time_mode,
                           left_out.get(run, 0))
                for run, items in scored.items()]
-    totals = {}
-    for name in ORDERS:
-        totals[name] = {}
-        for budget in budgets:
-            replayed = [item for item in results if "orders" in item]
-            cells = [item["orders"][name]["budgets"][str(budget)] for item in replayed]
-            # Distinct gaps over all runs: a gap that two diffs of a project find is one
-            totals[name][str(budget)] = {"gaps": len(set().union(*(cell["found"] for cell in cells))),
-                                         "complete": sum(cell["complete"] for cell in cells),
-                                         "pending": sum(cell["pending"] for cell in cells),
-                                         "runs_with_setup_over_budget": sum(cell["setup_over_budget"] for cell in cells)}
+    def held_out(item):
+        return item["run"] in validation_runs or item.get("purpose") == "validation"
+
+    def total(items):
+        out = {}
+        for name in ORDERS:
+            out[name] = {}
+            for budget in budgets:
+                cells = [item["orders"][name]["budgets"][str(budget)] for item in items if "orders" in item]
+                # Distinct gaps over the runs: a gap that two diffs of a project find is one
+                out[name][str(budget)] = {"gaps": len(set().union(*(cell["found"] for cell in cells))),
+                                          "complete": sum(cell["complete"] for cell in cells),
+                                          "pending": sum(cell["pending"] for cell in cells),
+                                          "runs_with_setup_over_budget": sum(cell["setup_over_budget"] for cell in cells)}
+        return out
+
+    # The selection runs, and apart from them the validation runs, scored only with their labels
+    totals = total([item for item in results if not held_out(item)])
+    validation_totals = total([item for item in results if held_out(item)]) if validation_rows else None
     return {"gaps": gaps, "confirm": confirm, "time": time_mode, "budgets": budgets, "runs": results, "totals": totals,
+            "validation_totals": validation_totals,
             "rows_without_key_or_operator": sum(left_out.values())}
 
 
@@ -363,13 +373,16 @@ def markdown(summary):
              + (" (a proxy: every survivor, by declaration, without a review)" if summary["gaps"] == "survivors" else "")
              + f", confirmation {summary['confirm']}, time {summary['time']}", ""]
     budgets = summary["budgets"]
-    lines.append("| Order | " + " | ".join(f"gaps by {b}s (complete / pending)" for b in budgets) + " |")
-    lines.append("|---|" + "---|" * len(budgets))
-    for name in ORDERS:
-        cells = [summary["totals"][name][str(b)] for b in budgets]
-        lines.append(f"| {name} | " + " | ".join(f"{c['gaps']} ({c['complete']} / {c['pending']})" for c in cells) + " |")
+    for title, totals in (("Selection runs", summary["totals"]), ("Validation runs (held out)", summary["validation_totals"])):
+        if totals is None:
+            continue
+        lines.append(f"| {title}: order | " + " | ".join(f"gaps by {b}s (complete / pending)" for b in budgets) + " |")
+        lines.append("|---|" + "---|" * len(budgets))
+        for name in ORDERS:
+            cells = [totals[name][str(b)] for b in budgets]
+            lines.append(f"| {name} | " + " | ".join(f"{c['gaps']} ({c['complete']} / {c['pending']})" for c in cells) + " |")
+        lines.append("")
     over = {b: summary["totals"]["today"][str(b)]["runs_with_setup_over_budget"] for b in budgets}
-    lines.append("")
     lines.append("Runs whose setup alone takes the budget: " + ", ".join(f"{over[b]} at {b}s" for b in budgets))
     if summary["confirm"] == "today":
         lines.append("Verdicts that wait for the tool's later queues follow one another in the replayed order: an "

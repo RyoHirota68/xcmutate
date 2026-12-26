@@ -169,7 +169,7 @@
    "purpose": "selection",
    "setup_seconds": 10,
    "total_seconds": 100,
-   "recheck_mutants": 1
+   "rechecked_survivors": 1
   },
   {
    "run": "c13",
@@ -211,6 +211,16 @@
    "setup_seconds": 10,
    "total_seconds": 1000,
    "mutant_phase_seconds": 50
+  },
+  {
+   "run": "c17",
+   "project": "AppC",
+   "diff": "c17",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "rechecked_survivors": 0,
+   "test_settings": "--select-tests reach --confirm-kills full"
   }
  ]
 }

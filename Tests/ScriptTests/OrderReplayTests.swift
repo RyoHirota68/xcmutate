@@ -148,9 +148,16 @@ import Testing
         // The actionable Accepted mutant (G9) and the reused survivor (G10), which is found when the setup ends
         #expect(c2["gaps_in_run"] as? Int == 2 && Self.first(c2, "today") == 10)
         #expect(Self.budget(c2, "today", 150)["found"] as? [String] == ["AppC:G10", "AppC:G9"])
-        // G9 is found in c1 and c2: once in the totals (G1, the key gap of a2, H1, G9, G10, G11, G12)
+        // G9 is found in c1 and c2: once in the totals of the selection runs (G1, the key gap of a2, G9, G10, G11,
+        // G12); H1 of the validation run is counted apart
         let totals = ((summary["totals"] as? [String: Any])?["today"] as? [String: Any])?["600"] as? [String: Any]
-        #expect(totals?["gaps"] as? Int == 7)
+        #expect(totals?["gaps"] as? Int == 6)
+        let held = ((summary["validation_totals"] as? [String: Any])?["today"] as? [String: Any])?["600"] as? [String: Any]
+        #expect(held?["gaps"] as? Int == 1 && held?["complete"] as? Int == 2)
+        // Without their labels, the validation runs have no totals
+        #expect(try Self.replay([], validation: false)["validation_totals"] is NSNull)
+        // Kills confirmed with --confirm-kills full are no recheck of survivors
+        #expect(Self.run(summary, "c17")["waiting_queue"] is NSNull)
     }
 
     @Test func runsWhoseTimingIsNotOneWholeRunAreNotReplayed() throws {

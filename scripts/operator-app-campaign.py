@@ -353,7 +353,7 @@ def summarize(campaign):
             "workers": durations.get("workers") if isinstance(durations.get("workers"), int) else None,
             "startup_run_seconds": (durations.get("breakdown") or {}).get("startupRunSeconds"),
             "startup_run_processes": (durations.get("breakdown") or {}).get("startupRunProcesses"),
-            "recheck_mutants": (durations.get("breakdown") or {}).get("recheckMutants"),
+            "rechecked_survivors": (durations.get("confirmation") or {}).get("recheckedSurvivors"),
             "parallel_workers": (durations.get("breakdown") or {}).get("workers"),
             "mutant_phase_seconds": durations.get("mutantPhaseSeconds") if isinstance(durations.get("mutantPhaseSeconds"), (int, float)) else None,
             "final_baseline_seconds": durations.get("finalBaselineSeconds") if isinstance(durations.get("finalBaselineSeconds"), (int, float)) else None,
