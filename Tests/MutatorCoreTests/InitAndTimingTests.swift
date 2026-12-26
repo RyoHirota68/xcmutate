@@ -877,6 +877,10 @@ struct InitAndTimingTests {
             try "run:\n  runner: swiftpm\n".write(to: yaml, atomically: true, encoding: .utf8)
             let noProfile = try #require(ProjectSetup.refusalBeforeTrials(options))
             #expect(noProfile[0].contains("(run)") && noProfile[1].hasPrefix("To measure again"))
+            // Profiles without run are run options too
+            try "profiles:\n  nightly:\n    timeLimit: 3h\n".write(to: yaml, atomically: true, encoding: .utf8)
+            let profilesOnly = try #require(ProjectSetup.refusalBeforeTrials(options))
+            #expect(profilesOnly[0] == "\(yaml.path) already has run options (profiles nightly), so init built, tried and wrote nothing.")
 
             // The JSON file of an earlier version: init would replace it only with --force, so it stops before the trials
             let json = directory.appendingPathComponent("xcmutate.config.json")
