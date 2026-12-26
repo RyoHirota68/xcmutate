@@ -91,6 +91,8 @@ struct SwiftPMRunnerTests {
         let summary = try #require(SwiftPMResults.summary(xunit: xunit, log: log))
         #expect(summary.hasCrash)
         #expect(summary.failures.map(\.test) == ["crashesInSwiftTesting()"])
+        // Found by its name alone, which another module may have too: no target (#519)
+        #expect(summary.failures.map(\.target) == [nil])
         // The cut-off file holds no case; the count is what ran (it differs from the baseline, which a crash may)
         #expect(summary.totalTestCount == 2)
     }

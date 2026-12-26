@@ -112,6 +112,25 @@ enum SwiftPMResults {
     /// backtrace shows a test, the only test that was running. Otherwise no test is named: the crash is known, and
     /// which of the running tests caused it is not. That is also so when the log holds more backtraces of crashes
     /// than SwiftPM's lines about a process that died: a test printed one of them.
+    /// The module of each XCTest test that SwiftPM's lines name as crashed (`xctest -XCTest Module.Suite/test`), by
+    /// the test's identifier; a test named in two modules has none.
+    static func crashedXCTestModules(inLog log: String) -> [String: String] {
+        var modules: [String: Set<String>] = [:]
+        for line in log.split(separator: "\n") where line.contains("error: Process '") && line.contains("signal") {
+            guard let open = line.range(of: "error: Process '"), let close = line[open.upperBound...].range(of: "' ") else { continue }
+            let command = line[open.upperBound..<close.lowerBound]
+            if command.contains("--testing-library swift-testing") { continue }
+            let words = command.split(separator: " ")
+            let name = words.firstIndex(of: "-XCTest").flatMap { $0 + 1 < words.count ? words[$0 + 1] : nil }
+                ?? words.last { $0.contains("/") && !$0.hasPrefix("/") && $0.contains(".") }
+            guard let name, let slash = name.firstIndex(of: "/") else { continue }
+            let classname = String(name[..<slash])
+            let test = Case(classname: classname, name: String(name[name.index(after: slash)...]), failure: nil, skipped: false)
+            if let target = test.target { modules[test.identifier, default: []].insert(target) }
+        }
+        return modules.compactMapValues { $0.count == 1 ? $0.first : nil }
+    }
+
     static func crashes(inLog log: String) -> (crashed: Bool, xctests: [String], swiftTesting: [String], swiftTestingRunning: [String]) {
         var crashed = false
         var crashLines = 0
@@ -961,33 +980,34 @@ enum SwiftPMResults {
             return summary
         case .crashed(let cases, let open):
             // The test that was running when the process died; the tests after it did not run
-            return summary(xctest: cases, crashedXCTests: open.map { [$0.identifier] } ?? [], testing: testingFile, log: log)
+            return summary(xctest: cases, crashedXCTests: open.map { [$0.identifier] } ?? [], testing: testingFile, log: log,
+                           crashedTargets: open.flatMap { test in test.target.map { [test.identifier: $0] } } ?? [:])
         case .unreadable: return nil
         }
     }
 
     /// `crashLog`: the lines in which SwiftPM's lines about a process that died are read
     /// (`withoutCrashLinesOfPassedTests`), if not all of `log`.
-    static func summary(xctest: [Case]?, crashedXCTests: [String], testing testingFile: URL, log: String, crashLog: String? = nil) -> TestSummary? {
+    ///
+    /// `crashedTargets`: the module of a crashed XCTest test, when the caller knows it (the test that started and did
+    /// not end, with its class name); otherwise it is read from SwiftPM's line about the process (`Module.Suite/test`).
+    static func summary(xctest: [Case]?, crashedXCTests: [String], testing testingFile: URL, log: String, crashLog: String? = nil,
+                        crashedTargets: [String: String] = [:]) -> TestSummary? {
         let testing = FileManager.default.contents(atPath: testingFile.path).flatMap(cases)
         let crash = crashes(inLog: crashLog ?? log)
         guard xctest != nil || testing != nil || crash.crashed else { return nil }
         var all = (xctest ?? []) + (testing ?? [])
-        // The module of a test named by its identifier, when the result files hold it in one module only
-        let cases = all
-        func module(of test: String) -> String? {
-            let modules = Set(cases.filter { $0.identifier == test }.compactMap(\.target))
-            return modules.count == 1 ? modules.first : nil
-        }
+        // The module of a crashed test: what names the test that crashed, never a test of the same name elsewhere
+        let modules = crashedXCTestModules(inLog: crashLog ?? log).merging(crashedTargets) { _, known in known }
         var failures: [TestSummary.Failure] = []
         for test in crashedXCTests {
-            failures.append(TestSummary.Failure(test: test, message: "crashed: the test process exited with an unexpected signal", target: module(of: test)))
+            failures.append(TestSummary.Failure(test: test, message: "crashed: the test process exited with an unexpected signal", target: modules[test]))
             all.removeAll { $0.identifier == test && $0.failure != nil }
         }
         for name in crash.swiftTesting {
             let suite = all.first { $0.name == name }.map { Case(classname: $0.classname, name: name, failure: nil, skipped: false).identifier }
-            failures.append(TestSummary.Failure(test: suite ?? name, message: "crashed: the Swift Testing process exited with an unexpected signal",
-                                                target: suite.flatMap(module(of:))))
+            // Found by its name alone, which another module may have too: no target
+            failures.append(TestSummary.Failure(test: suite ?? name, message: "crashed: the Swift Testing process exited with an unexpected signal"))
         }
         // Swift Testing's process died while its tests were running, and nothing tells which of them crashed: none is
         // named (they would read as tests that detected the mutant), and the detail says how many were running

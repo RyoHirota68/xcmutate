@@ -177,9 +177,12 @@ public enum DetectionComparison {
 
     /// The `-only-testing` identifiers among which the test that detected the mutant ran, or nil when they are not
     /// known: the mutant's narrowed tests when its verdict rests on them alone (`narrowedOnly`), otherwise the run's
-    /// `--only-testing` (not when each shard chose its own tests).
+    /// `--only-testing` (not when each shard chose its own tests, nor for a result taken over by `--reuse` without
+    /// the narrowed tests of the run it comes from).
     static func testsThatRan(_ result: MutantResult, _ selection: RunReport.TestSelection?) -> [String]? {
         if result.narrowedOnly == true, let narrowed = result.selectedTests, !narrowed.isEmpty { return narrowed }
+        // A result taken over by --reuse was decided by an earlier run, which may have run other tests
+        if result.reused == true { return nil }
         guard let selection, selection.chosenPerShard != true, !selection.onlyTesting.isEmpty else { return nil }
         return selection.onlyTesting
     }
@@ -194,9 +197,12 @@ public enum DetectionComparison {
     /// is `My_Tests`), which `swift test` gives.
     static func attribution(killedBy: [String], selectedTests: [String], inTarget: [String]? = nil, ranIn: [String]? = nil) -> Bool? {
         if let inTarget, inTarget.count == killedBy.count, !inTarget.isEmpty {
-            // A selected identifier without a target (`Suite/test()`) still matches the name as `killedBy` gives it
+            // A selected identifier of more than one part without a target (`Suite/test()`) still matches the name as
+            // `killedBy` gives it; one of one part is a whole target, as below
             return zip(killedBy, inTarget).contains { failed, qualified in
-                selectedTests.contains { TestScope.covers(Self.module(of: $0), Self.module(of: qualified)) || TestScope.covers($0, failed) }
+                selectedTests.contains {
+                    TestScope.covers(Self.module(of: $0), Self.module(of: qualified)) || ($0.contains("/") && TestScope.covers($0, failed))
+                }
             }
         }
         var unknown = false

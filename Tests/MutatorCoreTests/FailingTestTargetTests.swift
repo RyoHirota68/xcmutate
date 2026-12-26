@@ -30,6 +30,46 @@ import Testing
         #expect(function.identifier == "LogicKitTests/fee()" && function.target == nil)
     }
 
+    @Test func aCrashedTestHasTheModuleThatNamesItNotThatOfATestOfTheSameNameElsewhere() throws {
+        let line = { (name: String) in "error: Process '/Xcode/usr/bin/xctest -XCTest \(name) /work/All.xctest' exited with unexpected signal code 5" }
+        #expect(SwiftPMResults.crashedXCTestModules(inLog: line("BTests.PricingTests/testA")) == ["PricingTests/testA()": "BTests"])
+        #expect(SwiftPMResults.crashedXCTestModules(inLog: line("ATests.PricingTests/testA") + "\n" + line("BTests.PricingTests/testA")) == [:])
+        // ATests' test of that name passed; BTests' crashed
+        let passed = SwiftPMResults.Case(classname: "ATests.PricingTests", name: "testA", failure: nil, skipped: false)
+        try withTemporaryDirectory { directory in
+            let testing = directory.appendingPathComponent("testing.xml")
+            let summary = try #require(SwiftPMResults.summary(xctest: [passed], crashedXCTests: ["PricingTests/testA()"], testing: testing,
+                                                              log: line("BTests.PricingTests/testA")))
+            #expect(summary.failures.map(\.target) == ["BTests"])
+            // A serial run names the test that started and did not end, with its class name
+            let serial = try #require(SwiftPMResults.summary(xctest: [passed], crashedXCTests: ["PricingTests/testA()"], testing: testing, log: "",
+                                                             crashedTargets: ["PricingTests/testA()": "BTests"]))
+            #expect(serial.failures.map(\.target) == ["BTests"])
+            let unknown = try #require(SwiftPMResults.summary(xctest: [passed], crashedXCTests: ["PricingTests/testA()"], testing: testing, log: ""))
+            #expect(unknown.failures.map(\.target) == [nil])
+        }
+    }
+
+    @Test func aReusedResultTellsNothingOfTheTestsThatRanNow() {
+        var result = MutantResult(mutant: ConfigJournalAndReportTests.mutant(0, file: "App/A.swift", op: .boundary, line: 1), status: .killed,
+                                  killedBy: ["PricingTests/a()"], durationSeconds: nil, attempts: 0, detail: nil)
+        result.reused = true
+        let selection = RunReport.TestSelection(mode: "auto", fallback: false, onlyTesting: ["AppUnitBTests"], matches: [])
+        #expect(DetectionComparison.testsThatRan(result, selection) == nil)
+        // The narrowed tests of the run it comes from still tell
+        result.selectedTests = ["AppUnitATests/PricingTests"]
+        result.narrowedOnly = true
+        #expect(DetectionComparison.testsThatRan(result, selection) == ["AppUnitATests/PricingTests"])
+    }
+
+    @Test func aSelectionOfOnePartIsAWholeTargetAlsoWhenTheTargetsAreKnown() {
+        // PricingTests is a test target; LegacyTests has a class of that name
+        #expect(DetectionComparison.attribution(killedBy: ["PricingTests/testX()"], selectedTests: ["PricingTests"],
+                                                inTarget: ["LegacyTests/PricingTests/testX()"]) == false)
+        #expect(DetectionComparison.attribution(killedBy: ["PricingTests/testX()"], selectedTests: ["PricingTests/testX()"],
+                                                inTarget: ["LegacyTests/PricingTests/testX()"]) == true)
+    }
+
     @Test func targetsAreComparedByTheirModuleNames() {
         #expect(SwiftPMResults.moduleName("Shop.Tests") == "Shop_Tests" && SwiftPMResults.moduleName("1Tests") == "_1Tests")
         #expect(DetectionComparison.module(of: "My-Tests/Suite/a-b()") == "My_Tests/Suite/a-b()")

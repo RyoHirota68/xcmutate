@@ -307,8 +307,10 @@ struct TestOnlyChangeTests {
         #expect(credit(a, inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == false)
         #expect(credit(b, inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == true)
         #expect(credit("AppUnitBTests", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == true)
-        // A selection without a target matches the name as killedBy gives it; a module name matches the target's
-        #expect(credit("PricingTests", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == true)
+        // A selection of a suite's test without a target matches the name as killedBy gives it; one of one part is
+        // a target; a module name matches the target's
+        #expect(credit("PricingTests/discounted(price:)", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == true)
+        #expect(credit("PricingTests", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == false)
         #expect(credit("My-Tests/PricingTests", inTarget: ["My_Tests/PricingTests/discounted(price:)"]) == true)
         // A list that does not match killedBy is not used
         #expect(credit(a, inTarget: ["X/a()", "Y/b()"]) == nil)
