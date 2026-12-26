@@ -1904,7 +1904,9 @@ struct InitCommand: ParsableCommand {
         mode is chosen only when it gave the same verdicts and was faster per mutant; otherwise the file says \
         sharedProcess: false. Options that make verdicts weaker \
         and gates are never chosen. The reasons are printed and kept in the file as comments. The sample is taken from the \
-        files given, --path, or the current directory below the root. Trials on a simulator use a simulator of their \
+        files given, --path, or the current directory below the root, else from the --package directory below the root \
+        as run --package takes its files, when init is started where a run takes the root by itself (a package \
+        without a file to mutate stops init). Trials on a simulator use a simulator of their \
         own, created like the booted one with its privacy settings for the app, and deleted at the end.
         """
     )
@@ -1925,7 +1927,7 @@ struct InitCommand: ParsableCommand {
     var runner: TestRunner?
     @Option(help: "Config file to write (default: <root>/\(MutatorConfig.defaultName)). A path ending in .json is written as JSON, with the reasons under `_why`.")
     var config: String?
-    @Argument(help: "Swift files (relative to the current directory) that the trials mutate: the sample is taken from them. Default: the files below --path, or below the current directory when it is inside the repository, else the whole repository.")
+    @Argument(help: "Swift files (relative to the current directory) that the trials mutate: the sample is taken from them. Default: the files below --path, or below the current directory when it is inside the repository, else those of the --package directory below the root when a run started here takes the root by itself, else the whole repository.")
     var files: [String] = []
     @Option(help: "A directory whose Swift files the trials mutate (tests, generated code and the exclude patterns left out).")
     var path: String?

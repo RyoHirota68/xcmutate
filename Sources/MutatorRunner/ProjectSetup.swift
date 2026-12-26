@@ -171,10 +171,15 @@ public enum ProjectSetup {
     /// `--root` when the root is not the one that a command started in `cwd` takes without it: the top of the git
     /// repository that `cwd` is in, else `cwd`.
     private static func rootArgument(_ options: Options) -> [String] {
-        let top = (try? Subprocess.capture(["/usr/bin/git", "-C", options.cwd.path, "rev-parse", "--show-toplevel"], timeout: 60, interruptedBy: options.stop))
+        rootIsImplied(options.root, from: options.cwd, stop: options.stop) ? [] : ["--root \(GitOwnership.shellQuoted(options.root.path))"]
+    }
+
+    /// Whether `root` is the root that a command started in `directory` takes without `--root`: the top of the git
+    /// repository that `directory` is in, else `directory`.
+    static func rootIsImplied(_ root: URL, from directory: URL, stop: RunStop?) -> Bool {
+        let top = (try? Subprocess.capture(["/usr/bin/git", "-C", directory.path, "rev-parse", "--show-toplevel"], timeout: 60, interruptedBy: stop))
             .flatMap { $0.status == 0 ? $0.output.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty : nil }
-        let implied = top.map { URL(fileURLWithPath: $0) } ?? options.cwd
-        return CanonicalPath.of(options.root) == CanonicalPath.of(implied) ? [] : ["--root \(GitOwnership.shellQuoted(options.root.path))"]
+        return CanonicalPath.of(root) == CanonicalPath.of(top.map { URL(fileURLWithPath: $0) } ?? directory)
     }
 
     private static func configArgument(_ options: Options) -> String {
@@ -1092,23 +1097,90 @@ public enum ProjectSetup {
         return parts.isEmpty ? "." : parts.joined(separator: "/")
     }
 
+    /// What the trials mutate before `--max-mutants` takes the sample from it.
+    struct Sample: Equatable {
+        /// The files given to each trial, relative to the root; empty: the files a run takes by itself.
+        var files: [String]
+        /// Where the sample comes from, for init's output.
+        var scope: String
+        /// Whether each trial is started without `--root`, so that it takes the files of the package as
+        /// `run --package` from the root does (the root is the one a run takes by itself).
+        var narrowedToPackage = false
+    }
+
     /// The Swift files that the trials mutate, relative to the root: the files given, or the files below the
     /// directory given (`--path`, or the current directory when it is below the root) that a run would mutate
-    /// (tests, generated code and the `exclude` patterns left out). Empty: the whole repository, as a run without
-    /// files. The second value says where the sample comes from.
-    static func sampleFiles(_ options: Options, exclude: [String]) throws -> (files: [String], scope: String) {
+    /// (tests, generated code and the `exclude` patterns left out). Without them, at the root, with a package below
+    /// the root (`package`, relative to the root) and a root that a run takes by itself: its files, which each trial
+    /// takes as `run --package` does when it is started at the root without `--root` (#481); they are counted here and
+    /// not given on the command line. Else empty: the whole repository, as a run with `--root` takes it.
+    static func sampleFiles(_ options: Options, exclude: [String], package: String? = nil) throws -> Sample {
         let root = CanonicalPath.of(options.root)
         func relative(_ url: URL) -> String? {
             let path = CanonicalPath.of(url)
             if path == root { return "" }
             return path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : nil
         }
+        // The files below `directory` that a run would mutate: the Swift files that git knows, selected over the whole
+        // repository as a run selects them (a test file outside the directory can make it a test directory), then
+        // narrowed to the directory as `run --package` narrows them. Standard error goes to a file of its own, so
+        // that a warning of git is not read as a path; a listing that git did not give stops init instead of reading
+        // as no file
+        // As long as a run waits for its own listing, within reason: a large checkout with many untracked files
+        let listingSeconds: TimeInterval = 1800
+        func eligible(below directory: String) throws -> [String] {
+            let errors = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-init-ls-\(UUID().uuidString).log")
+            let output = errors.deletingPathExtension().appendingPathExtension("out")
+            defer { for file in [errors, output] { try? FileManager.default.removeItem(at: file) } }
+            // The listing is read as bytes and decoded leniently, as a run reads it: a path that is not UTF-8 must not
+            // turn the whole listing into nothing
+            let listed = capture(["/bin/sh", "-c", "out=$1; shift; exec git \"$@\" >\"$out\" 2>\"$0\"", errors.path, output.path,
+                                  "-C", root, "ls-files", "-z", "-co", "--exclude-standard", "--", "*.swift"],
+                                 timeout: listingSeconds, interruptedBy: options.stop)
+            if options.stop?.isStopped == true { throw Failure(phase: "discovery", "interrupted while listing the files below \(directory)") }
+            guard listed.status == 0, !listed.timedOut, listed.launchError == nil else {
+                let why = listed.launchError ?? (listed.timedOut ? "it did not answer within \(Int(listingSeconds)) s" : "it ended with status \(listed.status)")
+                let said = ((try? String(contentsOf: errors, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                throw Failure(phase: "discovery", "git ls-files could not list the files below \(directory) (\(why)), so the sample of the trials is unknown." + (said.isEmpty ? "" : " git said: \(said)"))
+            }
+            // Each name is checked as bytes: one that is not UTF-8 is kept, decoded leniently, to be counted (a valid
+            // name may hold U+FFFD itself); the same path listed once per stage of a merge conflict is taken once
+            var paths: [String] = []
+            var seen = Set<String>()
+            var notUTF8Names = Set<String>()
+            for chunk in ((try? Data(contentsOf: output)) ?? Data()).split(separator: 0) {
+                let strict = String(data: Data(chunk), encoding: .utf8)
+                let path = strict ?? String(decoding: chunk, as: UTF8.self)
+                if strict == nil { notUTF8Names.insert(path) }
+                if seen.insert(path).inserted { paths.append(path) }
+            }
+            let included = FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }
+                .narrowed(to: directory).included
+            // A name that is not UTF-8 decodes to a path that is not on disk, and a file that git knows may be gone
+            // from the disk (deleted without git rm, a broken link): such files are left out and counted, never given
+            // to a trial or counted as files to mutate
+            notUTF8 = included.filter { notUTF8Names.contains($0) }
+            missing = included.filter { !notUTF8Names.contains($0) && !FileManager.default.fileExists(atPath: options.root.appendingPathComponent($0).path) }
+            return included.filter { !notUTF8.contains($0) && !missing.contains($0) }
+        }
+        var notUTF8: [String] = []
+        var missing: [String] = []
+        func plural(_ count: Int) -> String { "\(count) Swift file\(count == 1 ? "" : "s")" }
+        func leftOutNote() -> String {
+            (notUTF8.isEmpty ? "" : "; \(plural(notUTF8.count)) whose name is not UTF-8 left out (init cannot name them to a run)")
+                + (missing.isEmpty ? "" : "; \(plural(missing.count)) that git lists but that \(missing.count == 1 ? "is" : "are") not on disk left out (\(missing.prefix(3).joined(separator: ", "))\(missing.count > 3 ? ", ..." : ""))")
+        }
+        func outsideNote(_ package: String) -> String {
+            "outside the package \(package), which the trials build and test: they are mutated only if they are built with it, and reached only if its tests use them"
+        }
+        let packageDirectory = package.flatMap { relative(Self.packageDirectory($0, root: options.root)) }.flatMap { $0.isEmpty ? nil : $0 }
         if !options.files.isEmpty {
             let files = try options.files.map { file -> String in
                 guard let path = relative(resolved(file, options)), !path.isEmpty else { throw Failure(phase: "discovery", "\(file) is not inside the repository \(root)") }
                 return path
             }
-            return (files, "the files given (\(files.count))")
+            let outside = packageDirectory.map { directory in files.filter { !$0.hasPrefix(directory + "/") } } ?? []
+            return Sample(files: files, scope: "the files given (\(files.count))" + (outside.isEmpty ? "" : "; \(outside.count) of them " + outsideNote(packageDirectory!)))
         }
         let directory: String
         if let path = options.path {
@@ -1116,23 +1188,45 @@ public enum ProjectSetup {
             directory = found
         } else if let found = relative(options.cwd), !found.isEmpty {
             directory = found
+        } else if let packageDirectory, rootIsImplied(options.root, from: options.cwd, stop: options.stop) {
+            // Only when a run started where init was started takes this root by itself: the commands that init
+            // suggests then have no --root and take the package's files, as the trials do
+            let files = try eligible(below: packageDirectory)
+            // The trials take the package's files themselves, so init cannot leave such a file out of them: a run
+            // with --package would stop on it as well
+            guard notUTF8.isEmpty else {
+                throw Failure(phase: "discovery", "the package \(packageDirectory) has \(plural(notUTF8.count)) whose name is not UTF-8, which a run with --package takes and cannot read. Rename \(notUTF8.count == 1 ? "it" : "them"), add \(notUTF8.count == 1 ? "it" : "them") to exclude, or give files or --path <directory>")
+            }
+            guard missing.isEmpty else {
+                throw Failure(phase: "discovery", "the package \(packageDirectory) has \(plural(missing.count)) that git lists but that \(missing.count == 1 ? "is" : "are") not on disk (\(missing.prefix(3).joined(separator: ", "))\(missing.count > 3 ? ", ..." : "")), which a run with --package takes and cannot read. Restore them, or remove them with git rm, or give files or --path <directory>")
+            }
+            guard !files.isEmpty else {
+                throw Failure(phase: "discovery", "the package \(packageDirectory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out), so there is nothing to sample; the trials do not take the other packages of the repository instead. Give files or --path <directory>")
+            }
+            return Sample(files: [], scope: "the \(plural(files.count)) of the package \(packageDirectory), as a run with --package from the root takes them", narrowedToPackage: true)
         } else {
-            return ([], "the whole repository (give Swift files or --path <directory> to take it from the code you work on)")
+            return Sample(files: [], scope: "the whole repository (give Swift files or --path <directory> to take it from the code you work on)")
         }
-        guard !directory.isEmpty else { return ([], "the whole repository") }
-        let listed = capture(["git", "-C", root, "ls-files", "-z", "-co", "--exclude-standard", "--", "\(directory)/*.swift"], timeout: 120, interruptedBy: options.stop)
-        let paths = listed.output.split(separator: "\0").map(String.init).filter { $0.hasSuffix(".swift") }
-        let selection = FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }
-        guard !selection.included.isEmpty else {
+        guard !directory.isEmpty else { return Sample(files: [], scope: "the whole repository") }
+        let files = try eligible(below: directory)
+        guard !files.isEmpty else {
             throw Failure(phase: "discovery", "\(directory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out); give files or another --path")
         }
-        return (selection.included, "the \(selection.included.count) Swift files below \(directory)")
+        let outside = packageDirectory.map { package in directory == package || directory.hasPrefix(package + "/") ? 0 : files.filter { !$0.hasPrefix(package + "/") }.count } ?? 0
+        return Sample(files: files, scope: "the \(plural(files.count)) below \(directory)" + (outside == 0 ? "" : "; \(outside) of them " + outsideNote(packageDirectory!)) + leftOutNote())
+    }
+
+    /// The arguments of a trial that choose what it mutates: the root, unless the sample is narrowed to the package
+    /// (then the trial, started at the root, takes the root that a run takes by itself, and the package's files),
+    /// the container, and the files of the sample.
+    static func trialSelection(_ options: Options, facts: Facts, sample: Sample) -> [String] {
+        (sample.narrowedToPackage ? [] : ["--root", options.root.path]) + ["--\(facts.container.kind)", facts.container.path]
     }
 
     /// One trial run of the tool on the sample.
-    static func trial(_ options: Options, facts: Facts, files: [String], extra: [String], work: URL, label: String) -> Trial {
+    static func trial(_ options: Options, facts: Facts, sample: Sample, extra: [String], work: URL, label: String) -> Trial {
         let report = work.appendingPathComponent("\(label).json")
-        var arguments = [options.executable, "run", "--root", options.root.path, "--\(facts.container.kind)", facts.container.path]
+        var arguments = [options.executable, "run"] + trialSelection(options, facts: facts, sample: sample)
         arguments += facts.runner == .swiftpm ? ["--runner", TestRunner.swiftpm.rawValue] : ["--scheme", facts.scheme, "--destination", facts.destination]
         arguments += ["--max-mutants", String(options.sample),
                          "--no-caffeinate", "--work-dir", work.appendingPathComponent("work-\(label)").path, "--config", work.appendingPathComponent("config.json").path,
@@ -1144,7 +1238,7 @@ public enum ProjectSetup {
         if let cache = options.packageCache { arguments += ["--package-cache", resolved(cache, options).path] }
         if let prepare = options.prepare { arguments += ["--prepare", prepare] }
         arguments += extra
-        arguments += files
+        arguments += sample.files
         let log = work.appendingPathComponent("\(label).log")
         let started = Date()
         let outcome = (try? Subprocess.run(arguments, cwd: options.root.path, logPath: log.path, timeout: 6 * 3600, interruptedBy: options.stop))
@@ -1644,7 +1738,7 @@ public enum ProjectSetup {
         }
         mutationSettings["run"] = nil
         mutationSettings["profiles"] = nil
-        let sample = try sampleFiles(options, exclude: mutationSettings["exclude"] as? [String] ?? [])
+        let sample = try sampleFiles(options, exclude: mutationSettings["exclude"] as? [String] ?? [], package: container.kind == "package" ? container.path : nil)
 
         let discoverySeconds = Date().timeIntervalSince(started) - (prepareSeconds ?? 0)
         var buildSeconds: Double?
@@ -1691,7 +1785,7 @@ public enum ProjectSetup {
             say("the sample of the trials: \(options.sample) mutants of \(sample.scope)")
             say("trial 1: \(options.sample) mutants with one process per mutant (--shared-process off)...")
             // Explicitly: without an option the run would choose shared processes itself (`--shared-process auto`)
-            let plain = trial(options, facts: trialFacts, files: sample.files, extra: ["--shared-process", "off"], work: work, label: "plain")
+            let plain = trial(options, facts: trialFacts, sample: sample, extra: ["--shared-process", "off"], work: work, label: "plain")
             trials.append(("trial 1 (one process per mutant)", plain))
             guard plain.exitCode == 0 || plain.exitCode == 3, plain.testCount > 0 else {
                 let path = work.appendingPathComponent("plain.log").path
@@ -1708,7 +1802,7 @@ public enum ProjectSetup {
                 say("no trial 2: shared processes and --select-tests reach are not available on Linux")
             } else {
                 say("trial 2: the same mutants with \(fastOptions.joined(separator: " "))...")
-                let measured = trial(options, facts: trialFacts, files: sample.files, extra: fastOptions, work: work, label: "fast")
+                let measured = trial(options, facts: trialFacts, sample: sample, extra: fastOptions, work: work, label: "fast")
                 trials.append(("trial 2 (\(fastOptions.joined(separator: " ")))", measured))
                 fast = measured
             }
@@ -1726,7 +1820,7 @@ public enum ProjectSetup {
             // neither trial measured: trial 3 measures it for the estimate. It decides nothing, so it does not stop init
             if !onLinux, recommendation.run["sharedProcess"] as? Bool == false, plain.secondsPerMutant != nil {
                 say("trial 3, for the estimate only: the same mutants with \(reachOptions.joined(separator: " ")), as the profiles run...")
-                let reach = trial(options, facts: trialFacts, files: sample.files, extra: reachOptions, work: work, label: "reach")
+                let reach = trial(options, facts: trialFacts, sample: sample, extra: reachOptions, work: work, label: "reach")
                 trials.append(("trial 3 (\(reachOptions.joined(separator: " ")))", reach))
                 if !completed(reach) {
                     let path = work.appendingPathComponent("reach.log").path
