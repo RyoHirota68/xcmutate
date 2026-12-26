@@ -1573,13 +1573,12 @@ struct ControlRunTests {
 
     /// #491: `--resume` runs every detection of the earlier run again from the start (its checks for state left behind
     /// may not have run before the stop), and takes over the Survived. The detection run again may get another verdict.
-    /// With `--confirm-kills none`, nothing checks a detection before the final baseline: it is taken over.
+    /// With `--confirm-kills none` too: the final baseline, which the stopped run did not reach, is its check.
     @Test func resumeRunsEveryDetectionAgain() throws {
-        #expect([MutantStatus.killed, .crash, .timeout].allSatisfy { MutantExecutor.runsAgainOnResume($0, confirmation: .auto) })
-        #expect([MutantStatus.killed, .crash, .timeout].allSatisfy { MutantExecutor.runsAgainOnResume($0, confirmation: .restore) })
-        #expect([MutantStatus.killed, .crash, .timeout].allSatisfy { MutantExecutor.runsAgainOnResume($0, confirmation: .all) })
-        #expect(![MutantStatus.killed, .crash, .timeout].contains { MutantExecutor.runsAgainOnResume($0, confirmation: .none) })
-        #expect(![MutantStatus.survived, .notReached, .compileError].contains { MutantExecutor.runsAgainOnResume($0, confirmation: .auto) })
+        #expect([MutantStatus.killed, .crash, .timeout].allSatisfy { MutantExecutor.runsAgainOnResume($0, stoppedInChecks: false) })
+        // A run stopped in its checks after its last mutant (#474): taken over, with `checkNotRepeated`
+        #expect(![MutantStatus.killed, .crash, .timeout].contains { MutantExecutor.runsAgainOnResume($0, stoppedInChecks: true) })
+        #expect(![MutantStatus.survived, .notReached, .compileError].contains { MutantExecutor.runsAgainOnResume($0, stoppedInChecks: false) })
         try withTemporaryDirectory { directory in
             func project(_ first: Project.Behaviour = .fails, interruptAfter: String? = nil) -> Project {
                 let project = Project()
@@ -1607,12 +1606,12 @@ struct ControlRunTests {
             #expect(other.log == ["m0", "m2", "m3"])
             #expect((0..<4).map { changed.results[$0]?.status } == [.survived, .survived, .survived, .survived])
             #expect(changed.results[0]?.killedBy.isEmpty == true)
-            // --confirm-kills none: taken over as recorded, even where this run would give another verdict
+            // --confirm-kills none: run again too, and here it survives
             let plain = project(.passes)
             let continued = try run(plain, mutants: 4, confirmation: .none, resuming: try stopped(confirmation: .none), in: directory)
-            #expect(plain.log == ["m2", "m3"])
-            #expect(continued.resumedCount == 2)
-            #expect(continued.results[0]?.status == .killed)
+            #expect(plain.log == ["m0", "m2", "m3"])
+            #expect(continued.resumedCount == 1)
+            #expect(continued.results[0]?.status == .survived)
         }
     }
 
@@ -1661,8 +1660,8 @@ struct ControlRunTests {
     /// The fields of a result that `Judgement` does not give are taken from the record: a Killed from a run of all
     /// selected tests that stopped at its first failing test keeps `stoppedAtFirstFailure` (the report counts such
     /// results), and a pass in a shared process stays one. A record whose verdict the observations do not give, and
-    /// a pass in a shared process without --trust-shared-survivors, are not taken over. (`--confirm-kills none`, under
-    /// which a Killed of the journal is taken over: #491)
+    /// a pass in a shared process without --trust-shared-survivors, are not taken over. (The journal of a run stopped in
+    /// its checks after its last mutant, whose Killed are taken over: #474, #491)
     @Test func resumeKeepsWhatTheRecordSaysBesideTheVerdict() throws {
         try withTemporaryDirectory { directory in
             let evidence = BaselineEvidence(testCount: 4, passedTests: 4, skippedTests: 0)
@@ -1687,6 +1686,7 @@ struct ControlRunTests {
                 let journal = Journal(url: url)
                 try journal.start(fingerprint: "test")
                 for record in records { try journal.record(record) }
+                try journal.record(checksStarted: [0])
                 journal.close()
             }
             let records = [
@@ -1701,7 +1701,7 @@ struct ControlRunTests {
             ]
             try write(records)
             let trusting = Project()
-            let resumed = try run(trusting, mutants: 3, confirmation: .none, resuming: url, trustSharedSurvivors: true, in: directory)
+            let resumed = try run(trusting, mutants: 3, resuming: url, trustSharedSurvivors: true, in: directory)
             #expect(resumed.resumedCount == 2)
             #expect(trusting.log == ["m2"])
             #expect(resumed.results[0]?.status == .killed)
@@ -1716,7 +1716,7 @@ struct ControlRunTests {
 
             try write(records)
             let plain = Project()
-            let untrusted = try run(plain, mutants: 3, confirmation: .none, resuming: url, in: directory)
+            let untrusted = try run(plain, mutants: 3, resuming: url, in: directory)
             #expect(untrusted.resumedCount == 1)
             #expect(plain.log == ["m1", "m2"])
         }

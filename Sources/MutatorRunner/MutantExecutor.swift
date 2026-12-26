@@ -856,10 +856,10 @@ final class MutantExecutor: @unchecked Sendable {
     private func settled(_ mutant: Mutant) -> SettledMutant? {
         guard inputs.config.resume, let record = inputs.journal.settled[mutant.key], record.id == mutant.id, let last = record.last else { return nil }
         // A detection is run again from the start, as if it had no record: the earlier run may have stopped before the
-        // runs without mutants that check it for state left behind, and which of them covered it cannot be told from the
-        // journal (#491). It gets the checks of this run, as in a run that is not stopped. Without runs without mutants
-        // between mutants (`--confirm-kills none`) nothing checks a detection before the final baseline: taken over
-        if Self.runsAgainOnResume(record.status, confirmation: inputs.confirmation) { return nil }
+        // runs without mutants that check it for state left behind (and before the final baseline), and which of them
+        // covered it cannot be told from the journal (#491). It gets the checks of this run, as in a run that is not
+        // stopped. A run stopped in its checks after the last mutant is taken over as it is (`checkNotRepeated`, #474)
+        if Self.runsAgainOnResume(record.status, stoppedInChecks: !inputs.journal.stoppedChecks.isEmpty) { return nil }
         // The earlier run ran this mutant against the whole selection (it had survived its narrowed tests, or could
         // not be narrowed there): the observation is compared with the whole selection here too
         if last.wholeSelection == true { markUnnarrowed(mutant.id) }
@@ -882,10 +882,11 @@ final class MutantExecutor: @unchecked Sendable {
         observation.expectedTests = planned.evidence.testCount
     }
 
-    /// Whether `--resume` runs a recorded result again instead of taking it over: a detection, unless no run without
-    /// mutants follows a failing run. Survived, NotReached and CompileError are final: no such run changes them.
-    static func runsAgainOnResume(_ status: MutantStatus, confirmation: KillConfirmation) -> Bool {
-        status.isDetected && confirmation != .none
+    /// Whether `--resume` runs a recorded result again instead of taking it over: a detection, unless the earlier run
+    /// was stopped in its checks after every mutant had its result. Survived, NotReached and CompileError are final: no
+    /// run without mutants changes them.
+    static func runsAgainOnResume(_ status: MutantStatus, stoppedInChecks: Bool) -> Bool {
+        status.isDetected && !stoppedInChecks
     }
 
     /// Whether an observation taken from the journal can stand as the mutant's result.
