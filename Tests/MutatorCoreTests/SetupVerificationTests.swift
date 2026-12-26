@@ -18,10 +18,13 @@ import Testing
         // Under the tool's own run of these tests (self-mutation), the executable that this test runs is
         // instrumented too, and the per-test trace would make it write its standard error into the trace once it
         // reaches a switch, so its messages would not reach the pipe. Its records would also mix with the test
-        // process's in the same file. The trace, the infection record and the shared process are the test process's
-        // own: they are left out. The active mutant is kept, so that a mutant of the executable is still run and seen
-        // by these expectations (what the executable alone reaches is not counted as reached: NotReached, not Survived).
-        let records = [Instrumenter.traceEnvironmentVariable, Instrumenter.infectionEnvironmentVariable, Instrumenter.sharedEnvironmentVariable]
+        // process's in the same file. The trace and the infection record are the test process's own: they are left
+        // out. The active mutant (the variable of one process per mutant, or the shared region of --shared-process,
+        // where the executable reads the mutant that is on and counts its evaluations as the test process does) is
+        // kept, so that a mutant of the executable is still run and seen by these expectations. What only the
+        // executable reaches and evaluates is counted in the shared region (evaluations the executable really made),
+        // and not with one process per mutant, where its evaluations go to the trace that is left out here.
+        let records = [Instrumenter.traceEnvironmentVariable, Instrumenter.infectionEnvironmentVariable]
         process.environment = ProcessInfo.processInfo.environment.filter { variable in !records.contains { variable.key.hasPrefix($0) } }
         let out = Pipe()
         let err = Pipe()
@@ -204,7 +207,7 @@ import Testing
         let setup = try #require(AgentTaskIndex.task(named: "setup")).text
         for phrase in ["xcmutate plan --profile pr --format json", "run `xcmutate plan --profile pr --since <base> --format json`",
                        "Compare `files.mutated` with the Swift files that changed since the merge base, as `--since` counts them",
-                       "those of `files.skipped`", "Leave out the test files (`plan` only counts them", "Do not undo it with `git checkout`",
+                       "A file of `files.skipped` is in both lists", "Leave out the test files (`plan` only counts them", "Do not undo it with `git checkout`",
                        "never describe a run without `--since` (or a profile's `since`) as one of its changes",
                        "`init --dry-run` builds and runs the same trials", "stops before it builds or tries anything and writes nothing",
                        "do not pass `--force` or move `xcmutate.config.json` to `xcmutate.yml` without asking",
