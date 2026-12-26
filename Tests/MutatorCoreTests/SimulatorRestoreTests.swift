@@ -422,14 +422,19 @@ struct SimulatorRestoreTests {
     /// a simulator that is not booted.
     @Test func simulatorLaunchdIsReadOnlyFromAFinishedListing() throws {
         let udid = "TEST-SIMULATOR"
+        // ps right-aligns the pids; another simulator's launchd_sim and a process of this simulator that is not its
+        // launchd_sim come first
         let listing = """
-          1     0 /sbin/launchd
-        412     1 /Library/Developer/CoreSimulator/Volumes/iOS 27.2/launchd_sim /Users/Shared/CoreSimulator/Devices/\(udid)/data/var/run/launchd_bootstrap.plist
-        420   412 /Library/Developer/CoreSimulator/Volumes/iOS 27.2/usr/sbin/cfprefsd daemon
+            1     0 /sbin/launchd
+          305     1 /Library/Developer/CoreSimulator/Volumes/iOS 27.2/launchd_sim /Users/Shared/CoreSimulator/Devices/OTHER-SIMULATOR/data/var/run/launchd_bootstrap.plist
+          398     1 /Users/Shared/CoreSimulator/Devices/\(udid)/data/Containers/Bundle/Application/App.app/App
+          412     1 /Library/Developer/CoreSimulator/Volumes/iOS 27.2/launchd_sim /Users/Shared/CoreSimulator/Devices/\(udid)/data/var/run/launchd_bootstrap.plist
+          420   412 /Library/Developer/CoreSimulator/Volumes/iOS 27.2/usr/sbin/cfprefsd daemon
         """
         let found = try SimulatorRestore.simulatorLaunchd(udid, status: 0, timedOut: false, output: listing, timeout: 30).get()
         #expect(found.launchd == 412)
-        #expect(found.rows.count == 3)
+        #expect(found.rows.count == 5)
+        #expect(found.rows.first == "1     0 /sbin/launchd")
 
         func reason(status: Int32, timedOut: Bool, output: String) -> String? {
             if case .failure(let failure) = SimulatorRestore.simulatorLaunchd(udid, status: status, timedOut: timedOut, output: output, timeout: 30) {
