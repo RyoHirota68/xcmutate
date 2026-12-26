@@ -134,10 +134,10 @@ import Testing
         // 35 s, and its verdict stands after the final baseline, at 55 s
         let c10 = Self.run(summary, "c10")
         #expect(Self.first(c10, "today") == 55 && (Self.order(c10, "today")["total_seconds"] as? NSNumber)?.doubleValue == 55)
-        // Without shared processes, the survivor of narrowed tests waits for its recheck after the other mutants; one
-        // that ran against the whole selection keeps its place
+        // Without shared processes, a survivor of a run that rechecked survivors waits for its recheck after the other
+        // mutants
         let c12 = Self.run(summary, "c12")
-        #expect(c12["waiting_queue"] as? String == "recheck" && Self.hashes(c12, "today") == ["122", "123", "121"] && Self.first(c12, "today") == 30)
+        #expect(c12["waiting_queue"] as? String == "recheck" && Self.hashes(c12, "today") == ["122", "121"] && Self.first(c12, "today") == 25)
     }
 
     @Test func acceptedAndReusedSurvivorsAreFindingsAndAGapOfTwoDiffsCountsOnce() throws {

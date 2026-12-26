@@ -37,9 +37,9 @@ to come from one), and in it to every mutant whose verdict did not come from a s
 false: confirmed or run alone, whatever the verdict; without the field, every mutant not detected). A verdict that
 came from a shared process (a kill there, or a survivor with --trust-shared-survivors) keeps its place, and so does
 every verdict of a run without shared processes. In a run without them that narrowed its tests (`recheck_mutants`
-above 0, or without that field `reach` in its `test_settings`), the mutants not detected whose verdict rested on
-narrowed tests (`narrowed`; without the field, every mutant not detected) wait in the same way for their recheck
-against all selected tests. The waiting verdicts follow one another in the order being
+above 0, or without that field `reach` in its `test_settings`), every mutant not detected waits in the same way, as
+for its recheck against all selected tests: an upper bound, as a report does not mark which survivors were rechecked
+(a survivor whose tests reach every suite ran against them all at its place), nor the kills that a recheck found. The waiting verdicts follow one another in the order being
 replayed, which approximates the tool: it empties three queues in turn (confirmations, mutants run alone, rechecks with
 --select-tests reach), and a mutant run alone while sharing was paused runs at its place; the rows do not say which
 queue a mutant waited in. Nor do they show two other waits, which keep their places here: a kill confirmed against
@@ -212,8 +212,6 @@ def waits(row, mode):
     """Whether the verdict of a mutant waits for the queues that the tool takes after the others."""
     if mode == "shared" and "shared_process" in row:
         return row["shared_process"] is False
-    if mode == "recheck":
-        return kind(row) != "detected" and row.get("narrowed", True)
     return kind(row) != "detected"
 
 
@@ -376,7 +374,8 @@ def markdown(summary):
     if summary["confirm"] == "today":
         lines.append("Verdicts that wait for the tool's later queues follow one another in the replayed order: an "
                      "approximation, as the rows do not say which queue (confirmation, alone, recheck) each waited in, "
-                     "and kills confirmed with --confirm-kills full or sent back by a test unit keep their places.")
+                     "and kills confirmed with --confirm-kills full or sent back by a test unit keep their places. In a run "
+                     "that rechecked survivors without shared processes, every mutant not detected waits: an upper bound.")
     if summary["rows_without_key_or_operator"]:
         lines.append(f"Rows left out without a key or an operator: {summary['rows_without_key_or_operator']}")
     lines.append("")
