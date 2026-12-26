@@ -663,6 +663,9 @@ public final class RunSession {
                     return try build(candidate, label: "bisect: \(candidate.count - base.count) mutants of lines with errors...").ok
                 }
                 observing = comparisons
+                // A base that fails is no bisection of the lines: it does not take their budget, which later passes, once
+                // the cause elsewhere is gone, need
+                if outcome.baseFailed { lineBisectBuilds -= outcome.builds }
                 if let culprit = outcome.culprit {
                     try recordCompileError(CompileCulprit(mutant: culprit.mutant, attribution: .bisection,
                                                           detail: "found by bisection among the mutants of line \(culprit.line.line): \(culprit.line.description)"))
@@ -696,7 +699,7 @@ public final class RunSession {
                 }
                 // Every line builds without the comparisons and without the suspects (or the suspects go first). With comparisons, they may have
                 // failed the build: they go, and no mutant is blamed (the next build, without them, shows what is left)
-                if !comparisons.isEmpty {
+                if !comparisons.isEmpty, !outcome.baseFailed {
                     observing = []
                     observationDropped += comparisons.count
                     progress("rebuilding without the infection check of \(comparisons.count) mutants (the build fails with it, and every line with errors builds without it)...")
@@ -712,8 +715,9 @@ public final class RunSession {
             let base = active.filter { !suspectIDs.contains($0.id) }
             progress("build errors do not point to a mutant; bisecting \(suspects.count) mutants...")
             guard baseBuilt || bisectBuilds < config.maxBisectBuilds else {
-                // Lines waiting for this bisection go as collateral instead of stopping the run
-                if !pendingLines.lines.isEmpty {
+                // Lines waiting for this bisection go as collateral instead of stopping the run; not when the build
+                // without them failed, which shows that they are not the (only) cause
+                if !pendingLines.lines.isEmpty, !everyMutantSuspected {
                     try giveUp(pendingLines.lines, reason: pendingLines.reason)
                     continue
                 }
@@ -727,7 +731,8 @@ public final class RunSession {
             }
             // Without the suspects the build still fails with lines that could not be bisected: the lines go as
             // collateral (their mutants were never built without the suspects, and the project's own build is not in doubt yet)
-            if !baseOK, !pendingLines.lines.isEmpty {
+            // (Not when every mutant was suspected: the base has none, and the project does not build as it is)
+            if !baseOK, !pendingLines.lines.isEmpty, !everyMutantSuspected {
                 try giveUp(pendingLines.lines, reason: pendingLines.reason)
                 continue
             }
