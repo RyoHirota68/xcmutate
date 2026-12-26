@@ -140,16 +140,18 @@
    "purpose": "selection",
    "setup_seconds": 10,
    "total_seconds": 30,
-   "workers": null
+   "workers": 1
   },
   {
    "run": "c10",
    "project": "AppC",
    "diff": "c10",
    "purpose": "selection",
-   "setup_seconds": 30,
-   "total_seconds": 100,
-   "final_baseline_seconds": 20
+   "setup_seconds": 50,
+   "total_seconds": 120,
+   "final_baseline_seconds": 20,
+   "startup_run_seconds": 30,
+   "startup_run_processes": 3
   },
   {
    "run": "c11",

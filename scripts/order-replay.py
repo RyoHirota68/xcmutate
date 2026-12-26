@@ -10,12 +10,16 @@ Inputs are the outputs of scripts/operator-app-campaign.py (#489): --rows, one J
 diff, purpose, key, operator, status, kind, shared_process, duration_seconds, reused, review_label, gap,
 execution_order), and --runs, its --json summary, of which `runs` gives each run's setup (`setup_seconds`: generation,
 copy, builds, baseline, the runs that start shared processes, the final baseline), the final baseline alone
-(`final_baseline_seconds`, which comes after the mutants), the number of workers (`workers`) and wall-clock time
-(`total_seconds`). --validation-rows, the rows of the validation runs
+(`final_baseline_seconds`, which comes after the mutants), the runs without mutants that start shared processes
+(`startup_run_seconds` over `startup_run_processes`), the number of workers left at the end (`workers`) and wall-clock
+time (`total_seconds`). --validation-rows, the rows of the validation runs
 with their labels, are scored and never learned from.
 
 The model, one worker. Time counts from the start of the command: a run's setup first (without the final baseline,
-which comes last), then the mutants that ran, one after another, each taking its measured time. Mutants that did not run (not reached, not compiled, a verdict taken over
+which comes last, and without the start of the shared processes after the first), then the mutants that ran, one after
+another, each taking its measured time. The starts of the later shared processes (a lost process, another test unit)
+come between mutants at times the reports do not give: their time is spread evenly over the mutants that ran, an
+approximation. Mutants that did not run (not reached, not compiled, a verdict taken over
 by --reuse) are settled when the setup ends, and a reused survivor is found then. A mutant is complete when its time has passed within the budget; the
 others are pending, and a pending mutant is neither examined nor counted as a finding. A finding is a survivor
 reviewed `actionable` (--gaps reviewed; Accepted counts as a survivor, as in the campaign); its gap is the review's
@@ -56,8 +60,8 @@ that have one; without any estimate an order is today's.
 
 A run is not replayed, and is listed with the reason, when its setup or a part of it is missing (`setup_missing`), it
 has a row without a key or an operator, a mutant that ran has no time, its wall-clock time is shorter than its setup,
-it ran with several workers (`workers` above 1, or without that field own times that exceed its mutant phase: a
-one-worker replay does not model them), or the
+it ran with several workers (`workers` above 1, or own times that exceed its mutant phase, as when a worker was lost
+and the count left at the end is 1: a one-worker replay does not model them), or the
 campaign marks its timing as not that of one whole run: it stopped before its end (`incomplete` with timeLimit,
 gateDecided or interrupted: its pending mutants have no rows), is one shard, was continued with --resume, or merges
 shards. The other reasons of `incomplete` (unevaluated, collateral, skipped files, unknown keys, a check not repeated,
@@ -191,13 +195,13 @@ def waits(row):
     return kind(row) != "detected"
 
 
-def timeline(ordered, setup, scale, confirm, queued):
+def timeline(ordered, setup, scale, confirm, queued, spread=0):
     """(row, finish time) for each mutant that ran, in the order in which their verdicts come."""
     if confirm == "today" and queued:
         ordered = [row for row in ordered if not waits(row)] + [row for row in ordered if waits(row)]
     clock, out = setup, []
     for row in ordered:
-        clock += row["duration_seconds"] * scale
+        clock += row["duration_seconds"] * scale + spread
         out.append((row, clock))
     return out
 
@@ -235,7 +239,7 @@ def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode, key
     workers = run.get("workers")
     if isinstance(workers, int) and workers > 1:
         return base | {"skipped": f"{workers} workers, which one worker does not model"}
-    if workers is None and phase is not None and own > phase * 1.1 + 1:
+    if phase is not None and own > phase * 1.1 + 1:
         return base | {"skipped": "own times exceed the mutant phase: several workers, which one worker does not model"}
     scale = 1.0
     if time_mode == "wall":
@@ -245,7 +249,13 @@ def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode, key
             scale = phase / own
     final = run.get("final_baseline_seconds")
     final = final if isinstance(final, (int, float)) and 0 <= final <= setup else 0
-    start = setup - final
+    # Of the starts of shared processes, the first comes before the mutants and the later ones between them
+    startups, processes = run.get("startup_run_seconds"), run.get("startup_run_processes")
+    later = startups * (processes - 1) / processes \
+        if isinstance(startups, (int, float)) and isinstance(processes, int) and processes > 1 and running else 0
+    later = min(max(later, 0), setup - final)
+    start = setup - final - later
+    spread = later / len(running) if running else 0
     settled = [row for row in rows if not ran(row)]
     settled_at_setup = len(settled)
     # Reused verdicts are settled with the setup: a reused survivor is found then
@@ -258,7 +268,7 @@ def replay_run(name, rows, run, all_rows, budgets, gaps, confirm, time_mode, key
                      "shared_process": queued,
                      "gaps_in_run": len({finding(row, gaps) for row in rows if finding(row, gaps)}), "orders": {}}
     for name in ORDERS:
-        events = timeline(order(running, name, median, rate), start, scale, confirm, queued)
+        events = timeline(order(running, name, median, rate), start, scale, confirm, queued, spread)
         first = start if found_at_setup else next((at for row, at in events if finding(row, gaps)), None)
         per_budget = {}
         for budget in budgets:

@@ -129,9 +129,10 @@ import Testing
         // In a run with shared processes, the verdicts that came from a shared process keep their places (a kill, and
         // a survivor trusted there); those confirmed alone wait, the Accepted mutant and the kill on confirmation alike
         #expect(Self.hashes(Self.run(summary, "c2"), "today") == ["94", "96", "91", "95"])
-        // The final baseline comes after the mutants: of a setup of 30 s, 10 s before them
+        // Of a setup of 50 s, the final baseline (20 s) comes after the mutants, and the starts of the second and third
+        // shared processes (20 of 30 s) are spread over the mutants that ran: 10 s before them, the survivor at 35 s
         let c10 = Self.run(summary, "c10")
-        #expect(Self.first(c10, "today") == 15 && (Self.order(c10, "today")["total_seconds"] as? NSNumber)?.doubleValue == 35)
+        #expect(Self.first(c10, "today") == 35 && (Self.order(c10, "today")["total_seconds"] as? NSNumber)?.doubleValue == 55)
     }
 
     @Test func acceptedAndReusedSurvivorsAreFindingsAndAGapOfTwoDiffsCountsOnce() throws {
@@ -155,6 +156,7 @@ import Testing
         #expect(Self.run(summary, "c6")["skipped"] as? String == "rows without a key or an operator: 1")
         #expect(Self.run(summary, "c7")["skipped"] as? String == "setup without buildSeconds")
         #expect(Self.run(summary, "c8")["skipped"] as? String == "wall-clock time shorter than the setup")
+        // One worker left at the end, but own times that only several workers give
         #expect(Self.run(summary, "c9")["skipped"] as? String == "own times exceed the mutant phase: several workers, which one worker does not model")
         #expect(Self.run(summary, "c11")["skipped"] as? String == "2 workers, which one worker does not model")
         #expect(Self.run(summary, "c4")["skipped"] as? String == "timing not that of one whole run: continued with --resume, a merge of shards")
