@@ -65,7 +65,7 @@ final class MutantExecutor: @unchecked Sendable {
         /// `--confirm-kills`.
         var confirmation = KillConfirmation.auto
         /// `--confirm-kills restore`: the snapshot of the destination taken before the baseline (one worker only).
-        var restore: SimulatorRestore? = nil
+        var restore: (any DestinationRestoring)? = nil
         /// Several workers run on one destination (a Mac): their test processes can collide with each other.
         var sharedDestination = false
         /// With `--select-tests reach`, unless `--no-recheck-survivors`: a mutant that survives its narrowed tests is
@@ -1721,6 +1721,8 @@ final class MutantExecutor: @unchecked Sendable {
     /// interrupted.
     /// `--confirm-kills restore`: runs without mutants replaced by putting the snapshot back, and why it was not done.
     private(set) var restoredStates = 0
+    /// `restoreCalendarNotPassed` was given (once per run).
+    private var warnedCalendarNotPassed = false
     private(set) var restoreFallbacks: [String: Int] = [:]
 
     private func ensureClean(_ worker: Worker, scope wanted: ControlScope?, allowRestore: Bool = true) -> Bool {
@@ -1735,6 +1737,9 @@ final class MutantExecutor: @unchecked Sendable {
         /// Suites failed by themselves without mutants: the next attempt runs every test (what was left behind may be
         /// something that only another suite removes).
         var widen = false
+        /// `--confirm-kills restore` found a calendar of holidays that the system added after the snapshot: every test
+        /// is run, and the calendar becomes part of the snapshot once that run passes.
+        var calendarPending = false
         for attempt in 1...attempts {
             // A failing run without mutants puts every test in doubt again: the next attempt covers all of `wanted`
             guard var scope = locked({ dueControl(worker, wanted: wanted, forced: healthCheck && lastRunnerError[worker.index] != nil) }) else { return true }
@@ -1757,6 +1762,11 @@ final class MutantExecutor: @unchecked Sendable {
                     return true
                 }
                 if restored { return true }
+                if problem == SimulatorRestore.calendarAddedReason {
+                    calendarPending = true
+                    widen = true
+                    scope = .all
+                }
             }
             let number = locked { () -> Int in controlRuns += 1; return controlRuns }
             let result = control(worker, number: number, scope: scope)
@@ -1775,6 +1785,8 @@ final class MutantExecutor: @unchecked Sendable {
                 if result.passed {
                     justNotPassed[worker.index] = nil
                     ledgers[worker.index, default: .unknown].controlPassed(scope)
+                    // Only the run right after the copy was put back starts from the state that later restores give
+                    if calendarPending, attempt == 1, scope == .all { inputs.restore?.adoptPendingCalendar() }
                     // These suites pass by themselves: a later failure of exactly them needs no further check
                     if let identifiers = scope.identifiers { noteStanding(identifiers, true) }
                     lastRunnerError[worker.index] = nil
@@ -1785,7 +1797,26 @@ final class MutantExecutor: @unchecked Sendable {
                 // A run without a result (no test is known to have failed) is not evidence of state left behind: the
                 // destination was not ready (a host that was stopped a moment ago is still going down). It is run
                 // again like any other; the warning is for a test that failed (`leakWarning`)
-                switch Self.leakWarning(controlFailure(failed: result.failed), attempt: attempt, healthCheck: healthCheck, controlsApply: controlsApply) {
+                // After the copy was put back, a calendar of holidays was the only difference the comparison saw. A
+                // failure of that run may come from that calendar or from what the last mutant left outside what is
+                // compared: `restoreCalendarNotPassed` says both, and the calendar is not taken (a run without a result, as when the host was
+                // still going down, is run again like any other)
+                let afterPutBack = calendarPending && attempt == 1 && controlFailure(failed: result.failed).showsAFailedTest
+                if afterPutBack {
+                    // From here on as with auto: the next attempts run the tests that are due, not every test
+                    inputs.restore?.refusePendingCalendar()
+                    calendarPending = false
+                    widen = false
+                }
+                if afterPutBack, !warnedCalendarNotPassed {
+                    warnedCalendarNotPassed = true
+                    let culprit = justNotPassed[worker.index].map { " (of mutant #\($0.id), \($0.file):\($0.start.line), \($0.key))" } ?? ""
+                    let message = "--confirm-kills restore: after the snapshot was put back, the tests without mutants did not pass: \(Self.describe(failedControl: result)). The only difference from the snapshot that the comparison saw was a calendar of holidays that the system added after it. The cause may be that calendar (a test that depends on the simulator's calendars), state that the last run\(culprit) left and the copy neither puts back nor compares, or a test that does not give the same result from the same state. The calendar is not taken into the snapshot for the rest of the run, and while it is there, the runs without mutants after failing runs are made as with auto. The system adds that calendar to a new simulator after its first boot: a snapshot taken on a simulator that has had it for a while avoids this"
+                    cleanupProgress(message)
+                    warnings.append(RunWarning(kind: "restoreCalendarNotPassed", message: message))
+                }
+                // That warning names the last mutant as one possible cause; `stateLeak` would state it as the cause
+                switch afterPutBack ? .none : Self.leakWarning(controlFailure(failed: result.failed), attempt: attempt, healthCheck: healthCheck, controlsApply: controlsApply) {
                 case .stateLeak: warnStateLeft(worker, failed: result.failed, log: result.log, removed: removed)
                 case .possibleStateLeak: warnPossibleStateLeft(worker, what: "a run of the tests without mutants", log: result.log)
                 case .none: break

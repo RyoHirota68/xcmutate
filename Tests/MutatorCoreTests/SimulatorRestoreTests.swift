@@ -290,7 +290,7 @@ struct SimulatorRestoreTests {
             insert into Store values (1, 'Default', 0), (2, 'Other', 5), (4, 'Subscribed Calendars', 4);
             insert into Calendar values (1, 1, 'Default', null), (9, 2, 'Birthdays', null);
             """)
-        #expect(try value() == "0 0")
+        #expect(try value() == "0 0 0")
 
         // What the system does a few minutes after the first boot: the calendar of holidays, with its items. The
         // calendar counts; its items, which the system refreshes, do not
@@ -298,23 +298,99 @@ struct SimulatorRestoreTests {
             insert into Calendar values (10, 4, 'Holidays', '__HolidayCalendar__');
             insert into CalendarItem (calendar_id, summary) values (10, 'a'), (10, 'b'), (10, 'c');
             """)
-        #expect(try value() == "0 1")
+        #expect(try value() == "0 1 0")
         _ = try run("delete from CalendarItem where summary = 'a'")
-        #expect(try value() == "0 1")
+        #expect(try value() == "0 1 0")
 
         // What a test can do: an event in a calendar it may write to, in the birthdays' calendar, another subscribed
         // calendar, or removing an event
         _ = try run("insert into CalendarItem (calendar_id, summary) values (1, 'event')")
-        #expect(try value() == "1 1")
+        #expect(try value() == "1 1 0")
         _ = try run("insert into CalendarItem (calendar_id, summary) values (9, 'birthday')")
-        #expect(try value() == "2 1")
+        #expect(try value() == "2 1 0")
         _ = try run("insert into Calendar values (11, 4, 'Subscribed', 'https://example.com/feed.ics')")
-        #expect(try value() == "2 2")
+        #expect(try value() == "2 1 1")
         _ = try run("delete from CalendarItem where summary = 'event'")
-        #expect(try value() == "1 2")
+        #expect(try value() == "1 1 1")
         // Removing the calendar of holidays (with its items, as EventKit does) is noticed too
         _ = try run("delete from CalendarItem where calendar_id = 10; delete from Calendar where ROWID = 10")
-        #expect(try value() == "1 1")
+        #expect(try value() == "1 0 1")
+    }
+
+    /// A calendar of holidays that the system added waits for a run of all the tests: taken into the snapshot after
+    /// one passed, and counted as any difference for the rest of the run after one failed.
+    @Test func aCalendarOfHolidaysWaitsForARunOfAllTheTests() {
+        let directory = Scratch.unique("restore-calendar-pending")
+        let restore = SimulatorRestore(udid: "xcmutate-tests-no-such-simulator", bundleIdentifier: "dev.example.App", directory: directory)
+        #expect(restore.compareCalendar(expected: "3 0 0", now: "3 0 0") == .same)
+        #expect(restore.compareCalendar(expected: "3 0 0", now: "4 0 0") == .differs)
+        #expect(restore.differingCalendars == ["items 3 → 4, calendars of holidays 0 → 0, other subscribed calendars 0 → 0"])
+        #expect(restore.compareCalendar(expected: "3 0 0", now: "3 1 0") == .addedBySystem)
+        #expect(restore.snapshotCalendar == nil)
+        restore.adoptPendingCalendar()
+        #expect(restore.snapshotCalendar == "3 1 0")
+        // Nothing waits any more: a second adoption changes nothing
+        restore.adoptPendingCalendar()
+        #expect(restore.snapshotCalendar == "3 1 0")
+
+        let refused = SimulatorRestore(udid: "xcmutate-tests-no-such-simulator", bundleIdentifier: "dev.example.App", directory: directory)
+        #expect(refused.compareCalendar(expected: "3 0 0", now: "3 1 0") == .addedBySystem)
+        refused.refusePendingCalendar()
+        refused.adoptPendingCalendar()
+        #expect(refused.snapshotCalendar == nil)
+        #expect(refused.compareCalendar(expected: "3 0 0", now: "3 1 0") == .differs)
+        #expect(refused.differingCalendars == ["items 3 → 3, calendars of holidays 0 → 1, other subscribed calendars 0 → 0"])
+    }
+
+    /// Only a calendar of holidays that the system added stands for the snapshot; whatever a test can change does not.
+    @Test func onlyTheSystemsCalendarOfHolidaysIsAddedToTheSnapshot() {
+        #expect(SimulatorRestore.calendarFromTheSystem(expected: "3 0 1", now: "3 1 1"))
+        #expect(SimulatorRestore.calendarFromTheSystem(expected: "3 0 1", now: "3 2 1"))
+        // An event, another subscribed calendar, or removing the calendar of holidays
+        #expect(!SimulatorRestore.calendarFromTheSystem(expected: "3 0 1", now: "4 1 1"))
+        #expect(!SimulatorRestore.calendarFromTheSystem(expected: "3 0 1", now: "3 1 2"))
+        #expect(!SimulatorRestore.calendarFromTheSystem(expected: "3 1 1", now: "3 0 1"))
+        #expect(!SimulatorRestore.calendarFromTheSystem(expected: "3 1 1", now: "3 1 1"))
+        // The query of an older schema (all the items), what could not be read, and a value that is not three numbers
+        #expect(!SimulatorRestore.calendarFromTheSystem(expected: "3", now: "4"))
+        #expect(!SimulatorRestore.calendarFromTheSystem(expected: "3 0 1", now: SimulatorRestore.unreadable))
+        // A snapshot without the database: only the calendar of holidays may have come since
+        #expect(SimulatorRestore.calendarFromTheSystem(expected: nil, now: "0 1 0"))
+        #expect(!SimulatorRestore.calendarFromTheSystem(expected: nil, now: "3 1 1"))
+        #expect(!SimulatorRestore.calendarFromTheSystem(expected: nil, now: "0 1 1"))
+        #expect(!SimulatorRestore.calendarFromTheSystem(expected: "0 0", now: "0 1"))
+        #expect(!SimulatorRestore.calendarFromTheSystem(expected: "3 0 1 x", now: "3 1 1 x"))
+        #expect(!SimulatorRestore.calendarFromTheSystem(expected: "3 0 x", now: "3 1 x"))
+
+        #expect(SimulatorRestore.describeCalendar(expected: "3 0 1", now: "4 1 1")
+                == "items 3 → 4, calendars of holidays 0 → 1, other subscribed calendars 1 → 1")
+        #expect(SimulatorRestore.describeCalendar(expected: "3", now: nil) == "3 in the snapshot, none now")
+        #expect(SimulatorRestore.calendarNote([]) == "")
+        #expect(SimulatorRestore.calendarNote(["a", "b"]) == ". The Calendar when it differed: a; b")
+    }
+
+    /// A Calendar table without the external id (another runtime's schema): the first query fails, and the second
+    /// one counts as before, with values that never count as the system's.
+    @Test func calendarWithoutTheExternalIDUsesTheQueryBeforeIt() throws {
+        let sqlite = "/usr/bin/sqlite3"
+        guard FileManager.default.isExecutableFile(atPath: sqlite) else { return }
+        let directory = Scratch.unique("restore-calendar")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = directory.appendingPathComponent("Calendar.sqlitedb").path
+        _ = try Subprocess.capture([sqlite, database, """
+            create table Store (ROWID integer primary key, name text, type integer);
+            create table Calendar (ROWID integer primary key, store_id integer, title text);
+            create table CalendarItem (ROWID integer primary key, calendar_id integer);
+            insert into Store values (1, 'Default', 0), (4, 'Subscribed Calendars', 4);
+            insert into Calendar values (1, 1, 'Default'), (10, 4, 'Holidays');
+            insert into CalendarItem (calendar_id) values (1), (10), (10);
+            """], timeout: 30)
+        let first = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQuery], timeout: 30)
+        #expect(first.status != 0)
+        let second = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQueryWithoutExternalID], timeout: 30)
+        #expect(second.status == 0)
+        #expect(second.output.trimmingCharacters(in: .whitespacesAndNewlines) == "1 1")
     }
 
     /// A database without the tables of the query (another runtime's schema): sqlite3 fails, and the fingerprint
@@ -329,6 +405,8 @@ struct SimulatorRestoreTests {
         _ = try Subprocess.capture([sqlite, database, "create table CalendarItem (ROWID integer primary key, calendar_id integer)"], timeout: 30, interruptedBy: nil)
         let outcome = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQuery], timeout: 30, interruptedBy: nil)
         #expect(outcome.status != 0)
+        let older = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQueryWithoutExternalID], timeout: 30)
+        #expect(older.status != 0)
     }
 
     /// A daemon that did not end after SIGTERM is killed only while its pid still names it: its name is compared with

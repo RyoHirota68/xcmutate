@@ -238,7 +238,7 @@ struct ControlRunTests {
     }
 
     private func run(_ project: Project, mutants count: Int, confirmation: KillConfirmation = .auto, resuming earlier: URL? = nil,
-                     runner: TestRunner = .xcodebuild, destination: String = "platform=macOS", restore: SimulatorRestore? = nil,
+                     runner: TestRunner = .xcodebuild, destination: String = "platform=macOS", restore: (any DestinationRestoring)? = nil,
                      leftovers: WorkCopyLeftovers? = nil, progress: MutantExecutor.ProgressSink = .standard, trustSharedSurvivors: Bool = false,
                      in directory: URL) throws -> MutantExecutor {
         var xcode = XcodeOptions(container: [], scheme: "S", destination: destination, testPlan: nil, extraBuildArguments: [],
@@ -369,6 +369,62 @@ struct ControlRunTests {
         "hangs full recheck=false: Timeout m0 c:T/A c m0:all",
         "hangs full recheck=true: Timeout m0 c:T/A c m0:all",
     ]
+
+    /// A restore whose put-backs give the reasons of `reasons`, one per put-back (nil once they are used up).
+    final class FakeRestore: DestinationRestoring, @unchecked Sendable {
+        var reasons: [String?]
+        var calls: [String] = []
+        init(_ reasons: [String?]) { self.reasons = reasons }
+        func putBack() -> String? {
+            calls.append("putBack")
+            return reasons.isEmpty ? nil : reasons.removeFirst()
+        }
+        func adoptPendingCalendar() { calls.append("adopt") }
+        func refusePendingCalendar() { calls.append("refuse") }
+    }
+
+    /// --confirm-kills restore: a put-back that found only a calendar of holidays that the system added counts as a
+    /// fallback, every test is run without mutants, and the calendar is taken into the snapshot when that run passes.
+    /// (As in `aRecheckThatFailsOnlyOutsideTheReachIsRepeated`: the recheck of mutant 0 fails once outside its reach,
+    /// and every test is run without mutants before it is repeated.)
+    @Test func aCalendarOfHolidaysAddedByTheSystemIsTakenAfterAllTheTestsPass() throws {
+        func project() -> Project {
+            let project = Project()
+            project.recheck = true
+            project.suites = [0: "A", 1: "B"]
+            project.behaviours = [0: .failsOnceWhenEveryTestRuns, 1: .failsOnceWhenEveryTestRuns]
+            return project
+        }
+        try withTemporaryDirectory { directory in
+            let calendar = project()
+            let restore = FakeRestore([SimulatorRestore.calendarAddedReason])
+            let executor = try run(calendar, mutants: 2, restore: restore, in: directory)
+            #expect((0..<2).map { executor.results[$0]?.status } == [.survived, .killed])
+            #expect(calendar.log == ["m0", "m1", "m0:all", "c", "m0:all", "m1:all"], "\(calendar.log)")
+            #expect(restore.calls == ["putBack", "adopt"])
+            #expect(executor.restoreFallbacks == [SimulatorRestore.calendarAddedReason: 1])
+            #expect(!executor.warnings.contains { $0.kind == "restoreCalendarNotPassed" })
+
+            // Another reason: nothing is taken
+            let other = project()
+            let differs = FakeRestore(["what the copy does not cover differs from the snapshot: Calendar"])
+            _ = try run(other, mutants: 2, restore: differs, in: directory)
+            #expect(other.log == calendar.log, "\(other.log)")
+            #expect(differs.calls == ["putBack"])
+
+            // When tests fail in that run, the calendar is refused, the warning names the possible causes with the
+            // last mutant (and no stateLeak states it as the cause), once
+            let failing = project()
+            failing.controlsThatFail = [1]
+            let refused = FakeRestore([SimulatorRestore.calendarAddedReason])
+            let failed = try run(failing, mutants: 2, restore: refused, in: directory)
+            #expect(refused.calls == ["putBack", "refuse"], "\(failing.log)")
+            let warning = try #require(failed.warnings.first { $0.kind == "restoreCalendarNotPassed" })
+            #expect(warning.message.contains("A/one()") && warning.message.contains("of mutant #0"), "\(warning.message)")
+            #expect(!failed.warnings.contains { $0.kind == "stateLeak" })
+            #expect(failed.warnings.filter { $0.kind == "restoreCalendarNotPassed" }.count == 1)
+        }
+    }
 
     /// The recheck of survivors (the default with --select-tests reach): a mutant that passes the suite that reaches it is run against every test before it is
     /// reported. Mutant 0 is detected only by a test of another suite (through state that its own suite's test leaves

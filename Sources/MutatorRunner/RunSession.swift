@@ -1348,7 +1348,7 @@ public final class RunSession {
             progress("--confirm-kills restore: \(executor.restoredStates) runs without mutants replaced by putting the snapshot back; \(fallbacks) run as with auto because it could not be done")
             if fallbacks > 0 {
                 let reasons = executor.restoreFallbacks.sorted { $0.value > $1.value }.prefix(5).map { "\($0.value)× \($0.key)" }.joined(separator: "; ")
-                warnings.append(RunWarning(kind: "restoreFellBack", message: "--confirm-kills restore: \(fallbacks) times the snapshot could not stand for a run without mutants, and the tests were run instead: \(reasons)\(SimulatorRestore.pasteboardNote(restore?.differingPasteboards ?? []))"))
+                warnings.append(RunWarning(kind: "restoreFellBack", message: "--confirm-kills restore: \(fallbacks) times the snapshot could not stand for a run without mutants, and the tests were run instead: \(reasons)\(SimulatorRestore.pasteboardNote(restore?.differingPasteboards ?? []))\(SimulatorRestore.calendarNote(restore?.differingCalendars ?? []))"))
             }
         }
         if config.confirmKills == .full, executor.detectionsRunAgainstAll > 0 {
