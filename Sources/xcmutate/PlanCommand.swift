@@ -388,7 +388,7 @@ struct Planner {
                 if projectOptions.prepare == nil {
                     // A workspace's members too (CocoaPods' Pods/Pods.xcodeproj)
                     let members = kind == "workspace" ? ProjectSetup.workspaceReferences(URL(fileURLWithPath: absolute)) ?? [] : []
-                    if let missing = ([absolute] + members.map(\.path)).first(where: { WorkDirectoryGuard.gitIgnores($0, in: rootURL) }) {
+                    if let missing = ([absolute] + members.map(\.path)).first(where: { WorkDirectoryGuard.gitIgnores($0, in: rootURL, interruptedBy: nil) }) {
                         let what = missing == absolute ? "--\(kind) \(path)" : "\(missing), which the workspace \(path) refers to"
                         questions.append(.init(kind: "options", question: "\(what): git ignores it, so the run's copy of the repository does not have it. Give the command that makes it in the copy with --prepare (for example 'xcodegen generate' or 'pod install').", choices: nil))
                     }
@@ -410,7 +410,7 @@ struct Planner {
                 : nil
             let directory = URL(fileURLWithPath: Paths.canonical(URL(fileURLWithPath: workDir, relativeTo: cwd)))
             if let refusal = WorkDirectoryGuard.refusal(directory: directory, root: rootURL, copyRoot: copyRoot,
-                                                        ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: copyRoot ?? rootURL) }) {
+                                                        ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: copyRoot ?? rootURL, interruptedBy: nil) }) {
                 questions.append(.init(kind: "options", question: refusal.description, choices: nil))
             }
         }
@@ -495,7 +495,7 @@ struct Planner {
                 }
                 let destination = projectOptions.destination.first ?? (runner == .swiftpm ? "platform=macOS" : nil)
                 if let destination {
-                    options.targetPlatform = SimulatorCheck.platform(forDestination: destination)
+                    options.targetPlatform = SimulatorCheck.platform(forDestination: destination, interruptedBy: nil)
                 } else {
                     deferred.append(.init(setting: "#if os(…) branches", reason: "without a destination every branch is counted; the run leaves out the branches that are not compiled for its destination"))
                 }
