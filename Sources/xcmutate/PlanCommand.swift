@@ -547,13 +547,19 @@ struct Planner {
         }() {
             deferred.append(.init(setting: "--shared-process auto", reason: "whether shared test processes save time is decided from the baseline's times, after the build"))
         }
+        let configHasRunOptions = ((try? ConfigFile.object(at: configURL)) ?? nil).map { $0["run"] != nil || $0["profiles"] != nil } ?? false
         if plan.speed.selectTests == .none, kind == "project" || kind == "workspace" {
-            recommendations.append(.init(option: "--select-tests reach", reason: "runs only the suites that execute a mutant; worth it when one run of all tests takes more than a few seconds, which the baseline measures"))
+            if configHasRunOptions {
+                // init leaves the selection out when its trials showed other verdicts or no time saved with it: plan
+                // cannot see that, so it points to the file instead of offering the selection again
+                deferred.append(.init(setting: "--select-tests", reason: "the run options of \(configURL.lastPathComponent) select no tests by reach; init writes selectTests: reach only when its trials gave the same verdicts in less time, and the comment in the file says why it did not. Keep it out unless the comment says otherwise"))
+            } else {
+                recommendations.append(.init(option: "--select-tests reach", reason: "runs only the suites that execute a mutant; worth it when one run of all tests takes more than a few seconds, which the baseline measures"))
+            }
         }
         if let prepare = plan.projectOptions.prepare {
             deferred.append(.init(setting: "--prepare", reason: "plan does not run \(GitOwnership.shellQuoted(prepare)); what it creates (a generated project, files that git ignores) is not looked at"))
         }
-        let configHasRunOptions = ((try? ConfigFile.object(at: configURL)) ?? nil).map { $0["run"] != nil || $0["profiles"] != nil } ?? false
         if !configHasRunOptions {
             recommendations.append(.init(option: "\(ToolInfo.name) init", reason: "the repository has no run options in \(MutatorConfig.defaultName) yet; init tries the project (it builds and runs a sample of mutants, so plan does not call it) and writes the runner and the faster modes it found to be safe, for --profile pr"))
         }

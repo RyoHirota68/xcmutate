@@ -59,9 +59,15 @@ echo "== run --profile nightly"
 (cd "$PROJECT" && "$BIN" run --profile nightly --no-caffeinate --work-dir "$OUT/work" --reporter json --json-output "$OUT/nightly.json") >"$OUT/nightly.log" 2>&1
 check "the verdicts the fixture expects: Killed 18, Survived 5; the settings came from the profile" \
   test "$(/usr/bin/python3 -c "import json,sys; r=json.load(open(sys.argv[1])); print(r['counts'].get('Killed'), r['counts'].get('Survived'), r['settings']['profile'])" "$OUT/nightly.json")" = "18 5 nightly"
-MAP="$(yaml_json "$CONFIG" | /usr/bin/python3 -c "import json,os,sys; p=json.load(sys.stdin)['profiles']['nightly']['writeImpactMap']; p=os.path.expanduser(p); print(p if os.path.isabs(p) else os.path.join(sys.argv[1], p))" "$PROJECT")"
-check "the impact map of the nightly profile was written, outside what git tracks" bash -c "test -s '$MAP' && { case '$MAP' in '$PROJECT'/*) git -C '$PROJECT' check-ignore -q '$MAP' ;; *) true ;; esac; }"
-case "$MAP" in "$HOME"/Library/Caches/*) rm -f "$MAP" ;; esac
+# init writes the map only with selectTests: reach, which it keeps only when a trial showed it to give the same
+# verdicts in less time (on a loaded Mac it may not be faster): without the key, the profile selects no tests either
+MAP="$(yaml_json "$CONFIG" | /usr/bin/python3 -c "import json,os,sys; p=json.load(sys.stdin)['profiles']['nightly'].get('writeImpactMap'); p=p and os.path.expanduser(p); print('' if not p else p if os.path.isabs(p) else os.path.join(sys.argv[1], p))" "$PROJECT")"
+if [ -n "$MAP" ]; then
+  check "the impact map of the nightly profile was written, outside what git tracks" bash -c "test -s '$MAP' && { case '$MAP' in '$PROJECT'/*) git -C '$PROJECT' check-ignore -q '$MAP' ;; *) true ;; esac; }"
+  case "$MAP" in "$HOME"/Library/Caches/*) rm -f "$MAP" ;; esac
+else
+  check "no impact map without selectTests: reach, and init says why" bash -c "yaml_json '$CONFIG' | /usr/bin/python3 -c \"import json,sys; n=json.load(sys.stdin)['profiles']['nightly']; sys.exit(0 if 'selectTests' not in n else 1)\" && grep -q 'nightly.writeImpactMap: not written: the map comes from a run with selectTests reach' '$OUT/init.err'"
+fi
 
 echo "== init again"
 cp "$CONFIG" "$OUT/config-before-again.yml"

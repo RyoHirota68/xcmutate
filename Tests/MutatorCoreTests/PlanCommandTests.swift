@@ -300,6 +300,11 @@ import Testing
             let configured = try xcmutate(["plan", "--json", "--since", "HEAD"], in: directory)
             #expect(configured.status == 0, "\(configured.stdout)\(configured.stderr)")
             #expect((try configured.plan()["run"] as? [String: Any])?["arguments"] as? [String] == ["xcmutate", "run", "--since", "HEAD"])
+            // A file with run options and no selectTests: init may have left it out on purpose, so plan does not offer
+            // it again (#482); without the file it does
+            let configuredPlan = try configured.plan()
+            #expect(!((configuredPlan["recommendations"] as? [[String: Any]]) ?? []).contains { $0["option"] as? String == "--select-tests reach" }, "\(configuredPlan)")
+            #expect(((configuredPlan["deferred"] as? [[String: Any]]) ?? []).contains { $0["setting"] as? String == "--select-tests" }, "\(configuredPlan)")
 
             // A workspace that does not exist, and that no --prepare would make
             let missing = try xcmutate(["plan", "--json", "--since", "HEAD", "--workspace", "Missing.xcworkspace", "--scheme", "App", "--destination", "platform=macOS"], in: directory)
@@ -329,6 +334,7 @@ import Testing
             try FileManager.default.removeItem(at: directory.appendingPathComponent("xcmutate.yml"))
             let one = try xcmutate(["plan", "--json", "--since", "HEAD", "--destination", "platform=macOS"], in: directory).plan()
             #expect(one["status"] as? String == "ready", "\(one)")
+            #expect(((one["recommendations"] as? [[String: Any]]) ?? []).contains { $0["option"] as? String == "--select-tests reach" }, "\(one)")
             #expect((one["run"] as? [String: Any])?["arguments"] as? [String]
                     == ["xcmutate", "run", "--project", "App.xcodeproj", "--scheme", "App", "--since", "HEAD", "--destination", "platform=macOS"])
         }
