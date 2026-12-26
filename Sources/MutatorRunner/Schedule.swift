@@ -41,10 +41,16 @@ struct Schedule {
     private(set) var pausedCount = 0
     /// Per worker: the mutant whose last result was a RunnerError.
     var lastRunnerError: [Int: Item] = [:]
-    /// In the serial runs at the end: how often each mutant was put back without a result.
+    /// The workers are done running side by side: what is left runs one at a time (`beginSerialPhase`).
+    private(set) var serial = false
+    /// In the serial runs: how often each mutant was set back to run again without a result (`runAgain`).
     private var putBack: [Int: Int] = [:]
+    /// In the serial runs: mutants set back more often than `serialPutBackLimit`, in that order. They end without a
+    /// verdict (`close`).
+    private(set) var exhausted: [Mutant] = []
 
-    /// How many times a mutant can be put back in the serial runs at the end before it is left to the end of the phase.
+    /// How many times a mutant can be set back to run again without a result in the serial runs before it is given up.
+    /// (A step that moves it on, a recheck or a run against the whole selection, is not counted.)
     static let serialPutBackLimit = 3
 
     // MARK: Taking work
@@ -140,8 +146,26 @@ struct Schedule {
 
     mutating func queueConfirm(_ mutant: Mutant) { confirm.append(mutant) }
 
-    /// A run that did not give the mutant's result: it runs again first, or is pending when the run is cut short.
+    /// A run that did not give the mutant's result: it runs again first, or is pending when the run is cut short. In
+    /// the serial runs, a mutant set back more than `serialPutBackLimit` times is given up instead.
     mutating func runAgain(_ mutant: Mutant, note: String?, interrupted: Bool) {
+        if interrupted {
+            pending.append(mutant.key)
+            return
+        }
+        if serial {
+            putBack[mutant.id, default: 0] += 1
+            if putBack[mutant.id, default: 0] > Self.serialPutBackLimit {
+                exhausted.append(mutant)
+                return
+            }
+        }
+        alone.insert((mutant, note), at: 0)
+    }
+
+    /// The next run of the mutant is a step on from the last (the suites run first did not detect it: all selected
+    /// tests come next): it runs first, or is pending when the run is cut short. Not counted as set back.
+    mutating func runNext(_ mutant: Mutant, note: String?, interrupted: Bool) {
         if interrupted { pending.append(mutant.key) } else { alone.insert((mutant, note), at: 0) }
     }
 
@@ -217,31 +241,43 @@ struct Schedule {
 
     // MARK: The end of the phase
 
-    /// In the serial runs at the end, after the run of `id` gave no result and put it back in `alone`: takes it out
-    /// again to run next, up to `serialPutBackLimit` times; nil when it was not put back or the limit is reached.
-    mutating func takeBackForSerialRun(_ id: Int, settled: Bool) -> Item? {
-        guard !settled, putBack[id, default: 0] < Self.serialPutBackLimit, let index = alone.firstIndex(where: { $0.mutant.id == id }) else { return nil }
-        putBack[id, default: 0] += 1
-        return alone.remove(at: index)
+    /// The workers are done running side by side. The provisional results wait for their runs alone, before what
+    /// is queued (nothing, unless every worker was dropped), and `next` takes them and whatever their runs queue (a
+    /// run again, a recheck) one at a time, putting a mutant back `serialPutBackLimit` times at most.
+    mutating func beginSerialPhase() {
+        serial = true
+        alone = provisional + alone
     }
 
-    /// When no worker is left to run anything. Interrupted: what still waits is pending, and the queues stay as they
-    /// are. Otherwise: returns the mutants without a result (`settled` false), each once, which get no verdict, and
-    /// empties the queues.
-    mutating func close(interrupted: Bool, settled: (Int) -> Bool) -> [Mutant] {
-        let unsettled = provisional.filter { item in !settled(item.mutant.id) && !alone.contains { $0.mutant.id == item.mutant.id } }
+    /// Why a mutant ended without a verdict and without being pending.
+    enum Unrun: Equatable {
+        /// No destination is left on which the tests pass without mutants.
+        case noDestination
+        /// In the serial runs it was set back to run again more than `serialPutBackLimit` times without a result.
+        case putBackLimit
+    }
+
+    /// At the end of the phase, when nothing more is run. Interrupted: what still waits (also what was put back too
+    /// often) is pending, each key once. Otherwise: returns the mutants without a result (`settled` false), each once
+    /// and with why it was not run, and empties the queues.
+    mutating func close(interrupted: Bool, settled: (Int) -> Bool) -> [(mutant: Mutant, why: Unrun)] {
+        let waiting = shared + confirm + alone.map(\.mutant) + recheck + provisional.map(\.mutant)
+        var seen: Set<Int> = []
         if interrupted {
-            pending += shared.map(\.key) + confirm.map(\.key) + alone.map(\.mutant.key) + recheck.map(\.key) + unsettled.map(\.mutant.key)
+            var keys = Set(pending)
+            for mutant in waiting + exhausted where !settled(mutant.id) && keys.insert(mutant.key).inserted {
+                pending.append(mutant.key)
+            }
             return []
         }
-        let rest = shared + confirm + alone.map(\.mutant) + recheck + unsettled.map(\.mutant)
         shared = []
         confirm = []
         alone = []
         recheck = []
         // A mutant can wait in two places (a provisional result whose serial run queued its recheck): it ends once
-        var seen: Set<Int> = []
-        return rest.filter { !settled($0.id) && seen.insert($0.id).inserted }
+        let given = exhausted.filter { !settled($0.id) && seen.insert($0.id).inserted }.map { ($0, Unrun.putBackLimit) }
+        exhausted = []
+        return given + waiting.filter { !settled($0.id) && seen.insert($0.id).inserted }.map { ($0, Unrun.noDestination) }
     }
 
     // MARK: For the estimate of the time left
@@ -250,6 +286,7 @@ struct Schedule {
     /// handed on to a run alone), a run in a new process, and the other runs alone with the provisional results.
     var waiting: (recheck: Int, confirm: Int, alone: Int) {
         let rechecksAlone = alone.filter { rechecking.contains($0.mutant.id) }.count
-        return (recheck.count + rechecksAlone, confirm.count, alone.count - rechecksAlone + provisional.count)
+        // In the serial runs the provisional results are in `alone`
+        return (recheck.count + rechecksAlone, confirm.count, alone.count - rechecksAlone + (serial ? 0 : provisional.count))
     }
 }
