@@ -36,8 +36,13 @@ import Testing
         return config
     }
 
+    /// The selection, without its lines.
+    private func quietly(_ config: RunConfiguration) throws -> SelectedMutants {
+        try SelectedMutants.make(config) { _ in }
+    }
+
     private func everything(_ root: URL) throws -> SelectedMutants {
-        try SelectedMutants.make(configuration(root))
+        try quietly(configuration(root))
     }
 
     /// The selection and the lines that it wrote (on standard error in a run).
@@ -66,13 +71,13 @@ import Testing
     @Test func anEmptyDiffSelectsNothingButKnowsEveryKeyOfTheFiles() throws {
         try withSources(["A.swift": Self.first, "B.swift": Self.second]) { root in
             let all = try everything(root)
-            let selection = try SelectedMutants.make(configuration(root) { $0.changedLines = [:] })
+            let selection = try quietly(configuration(root) { $0.changedLines = [:] })
             #expect(selection.selected.isEmpty)
             #expect(selection.switchCount == 0)
             // Stale accepted keys are those outside every file's mutants, not only outside the diff
             #expect(selection.allKeys == all.allKeys)
             // Only the second line of B.swift changed
-            let part = try SelectedMutants.make(configuration(root) { $0.changedLines = ["B.swift": [2...2]] })
+            let part = try quietly(configuration(root) { $0.changedLines = ["B.swift": [2...2]] })
             #expect(!part.selected.isEmpty)
             #expect(part.selected.allSatisfy { $0.file == "B.swift" && $0.start.line == 2 })
             #expect(part.selected.map(\.id) == Array(0..<part.selected.count))
@@ -102,7 +107,7 @@ import Testing
     @Test func onlyWithNoKnownKeyStopsAndRetryWithNoKnownKeySelectsNothing() throws {
         try withSources(["A.swift": Self.first, "B.swift": Self.second]) { root in
             #expect(throws: RunError.self) {
-                try SelectedMutants.make(configuration(root) { $0.onlyKeys = ["A.swift::x::arith::0"] })
+                try quietly(configuration(root) { $0.onlyKeys = ["A.swift::x::arith::0"] })
             }
             let (retry, retryLines) = try make(configuration(root) { $0.onlyKeys = ["A.swift::x::arith::0"]; $0.retryingGaps = true })
             #expect(retry.selected.isEmpty)
@@ -146,9 +151,9 @@ import Testing
 
     @Test func anEmptyShardSelectsNothingAndStillDescribesTheCandidates() throws {
         try withSources(["A.swift": "func one(_ x: Int) -> Bool { x > 0 }\n"]) { root in
-            let all = try SelectedMutants.make(configuration(root, files: ["A.swift"]))
+            let all = try quietly(configuration(root, files: ["A.swift"]))
             let count = all.selected.count + 3
-            let shards = try (1...count).map { index in try SelectedMutants.make(configuration(root, files: ["A.swift"]) { $0.shard = (index, count) }) }
+            let shards = try (1...count).map { index in try quietly(configuration(root, files: ["A.swift"]) { $0.shard = (index, count) }) }
             let empty = try #require(shards.first { $0.selected.isEmpty })
             #expect(empty.shard?.candidates == all.selected.count)
             #expect(empty.shard?.count == count)

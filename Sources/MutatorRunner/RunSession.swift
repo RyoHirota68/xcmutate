@@ -348,7 +348,7 @@ public final class RunSession {
 
         // 1. Generation and selection (only reads the sources in the user's working tree; does not rewrite them)
         var start = Date()
-        let selection = try SelectedMutants.make(config)
+        let selection = try SelectedMutants.make(config, say: progress)
         warnings += selection.warnings
         let sources = selection.sources
         let selected = selection.selected

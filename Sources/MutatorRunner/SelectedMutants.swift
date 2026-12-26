@@ -26,9 +26,9 @@ struct SelectedMutants {
     var warnings: [RunWarning] = []
 
     /// Reads `config.files` and selects the mutants (with `MutantSelection`, as `xcmutate plan` does), passing the lines
-    /// of the selection to `say` as they arise (by default standard error; the tests collect them). Throws `RunError` for
+    /// of the selection to `say` as they arise (the run's progress lines; the tests collect them). Throws `RunError` for
     /// a file that cannot be read and for `--only` keys that name no mutant.
-    static func make(_ config: RunConfiguration, say: (String) -> Void = progress) throws -> SelectedMutants {
+    static func make(_ config: RunConfiguration, say: (String) -> Void) throws -> SelectedMutants {
         var selection = SelectedMutants()
         let generated: MutantSelection.Generated
         do {
