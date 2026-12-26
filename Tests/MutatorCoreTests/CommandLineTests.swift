@@ -389,6 +389,45 @@ import Testing
         }
     }
 
+    /// Two options at one file end the run with exit code 64 before anything is opened, built or run (#477): the
+    /// files keep their bytes, also when the config file's profile gives one of the paths and the command line the
+    /// other, and when the file is the accepted file at its default path, which only the run knows.
+    @Test(.enabled(if: available)) func filesThatTwoOptionsNameAreLeftAsTheyWere() throws {
+        try withRepository { directory in
+            let baseline = directory.appendingPathComponent("baseline.json")
+            let history = directory.appendingPathComponent("history.jsonl")
+            let accepted = directory.appendingPathComponent("xcmutate.accepted.json")
+            let files = [baseline: #"{"version": 1, "results": []}"# + "\n", history: #"{"commit": "abc"}"# + "\n",
+                         accepted: #"{"accepted": []}"# + "\n"]
+            for (url, text) in files { try text.write(to: url, atomically: true, encoding: .utf8) }
+            try "profiles:\n  ci:\n    baselineReport: baseline.json\n".write(to: directory.appendingPathComponent("xcmutate.yml"), atomically: true, encoding: .utf8)
+            func unchanged() throws -> Bool { try files.allSatisfy { url, text in try String(contentsOf: url, encoding: .utf8) == text } }
+            let workDirectory = directory.appendingPathComponent(".build/work")
+            for (given, message) in [
+                (["--baseline-report", "./baseline.json", "--progress-file", baseline.path], "--progress-file and --baseline-report name the same file"),
+                (["--profile", "ci", "--progress-file", "baseline.json"], "--progress-file and --baseline-report (from profile ci) name the same file"),
+                (["--history", "history.jsonl", "--report", "markdown:\(history.path)"], "--history and --report markdown name the same file"),
+                (["--progress-file", "xcmutate.accepted.json"], "--progress-file and the accepted file (from default) name the same file"),
+            ] {
+                let result = try run(runArguments(directory, given + ["Sources/A.swift"]), in: directory)
+                #expect(result.status == 64, "\(given): \(result.output)")
+                #expect(result.output.contains(message), "\(given): \(result.output)")
+                #expect(try unchanged(), "\(given)")
+                // Nothing was started: the work directory was not made
+                #expect(!FileManager.default.fileExists(atPath: workDirectory.path), "\(given)")
+            }
+            // A conflict that only the run finds and that is not the progress file's: the progress file ends with it
+            let progress = directory.appendingPathComponent("progress.jsonl")
+            let result = try run(runArguments(directory, ["--progress-file", progress.path, "--history", "xcmutate.accepted.json", "Sources/A.swift"]), in: directory)
+            #expect(result.status == 64, "\(result.output)")
+            #expect(result.output.contains("--history and the accepted file (from default) name the same file"), "\(result.output)")
+            #expect(try unchanged())
+            let last = try #require(String(contentsOf: progress, encoding: .utf8).split(separator: "\n").last)
+            let end = try #require(JSONSerialization.jsonObject(with: Data(last.utf8)) as? [String: Any])
+            #expect(end["event"] as? String == "runEnd" && end["exitCode"] as? Int == 64, "\(end)")
+        }
+    }
+
     /// An earlier report with keys of another scheme is refused instead of failing the gate for every mutant.
     @Test(.enabled(if: available)) func aBaselineReportOfAnotherKeySchemeIsRefused() throws {
         try withRepository { directory in

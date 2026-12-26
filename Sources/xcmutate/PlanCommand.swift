@@ -571,7 +571,14 @@ struct Planner {
         if runner == .xcodebuild, open.contains("destination") || open.contains("container") && projectOptions.destination.isEmpty { standIns += ["--destination", "platform=macOS"] }
         do {
             let parsed = try XCMutate.parse(["run"] + standIns + Array(arguments.dropFirst(2)))
-            if !(parsed is Run) { questions.append(.init(kind: "options", question: "the command is not a run", choices: nil)) }
+            if let run = parsed as? Run {
+                // The files of its options with the config file and the accepted file at their default paths, which
+                // `validate()` leaves out (#477); the reports at their default paths count only with --work-dir
+                try run.checkFileUses(rootURL: rootURL)
+                try run.checkProgressFileAgainstDefaultReports(cwd: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+            } else {
+                questions.append(.init(kind: "options", question: "the command is not a run", choices: nil))
+            }
         } catch {
             questions.append(.init(kind: "options", question: XCMutate.message(for: error).trimmingCharacters(in: .whitespacesAndNewlines), choices: nil))
         }

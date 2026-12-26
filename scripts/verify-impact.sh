@@ -82,8 +82,8 @@ check "the whole selection runs, and the warning names the helper" \
   test "$(json helper "r['testSelection']['onlyTesting'], any(w['kind'] == 'impactFallback' and 'Helpers.swift' in w['message'] for w in r['warnings'])")" = "[] True"
 
 echo "== 5. a map of a commit that is not in this history"
-/usr/bin/python3 -c "import json,sys; m=json.load(open(sys.argv[1])); m['commit']='0'*40; json.dump(m, open(sys.argv[2],'w'))" "$OUT/map.json" "$OUT/foreign.json"
-run foreign --since HEAD~3 --select-tests impact --impact-map "$OUT/foreign.json"
+/usr/bin/python3 -c "import json,sys; m=json.load(open(sys.argv[1])); m['commit']='0'*40; json.dump(m, open(sys.argv[2],'w'))" "$OUT/map.json" "$OUT/foreign-map.json"
+run foreign --since HEAD~3 --select-tests impact --impact-map "$OUT/foreign-map.json"
 check "the whole selection runs, and the warning says why" \
   test "$(json foreign "any(w['kind'] == 'impactFallback' and 'not an ancestor' in w['message'] for w in r['warnings'])")" = "True"
 
