@@ -263,6 +263,8 @@ struct Planner {
     /// The arguments typed after `plan`, without the options of `plan` itself.
     var typed: [String]
     var cwd: URL
+    /// The simulators, as `xcrun simctl list devices -j` lists them: read only for a destination by id.
+    var simctlJSON: () -> Data? = SimulatorCheck.deviceListJSON
 
     /// Whether the command line (not the config file) gives `option`.
     func typedOption(_ option: String) -> Bool {
@@ -493,11 +495,14 @@ struct Planner {
                     try mutatorConfig.generatorOptions(extraArid: plan.other.arid, extraDisabled: plan.other.disableOperator,
                                                        maxSwitches: plan.other.maxSwitchesPerExpression, extraEnabled: plan.other.enableOperator)
                 }
-                let destination = projectOptions.destination.first ?? (runner == .swiftpm ? "platform=macOS" : nil)
-                if let destination {
-                    options.targetPlatform = SimulatorCheck.platform(forDestination: destination, interruptedBy: nil)
-                } else {
+                // The destination as the run reads it (a shorthand expanded, swiftpm's default), so that the run makes these mutants
+                switch projectOptions.conditionalCompilationPlatform(simctlJSON: simctlJSON) {
+                case .known(let platform):
+                    options.targetPlatform = platform
+                case .noDestination:
                     deferred.append(.init(setting: "#if os(…) branches", reason: "without a destination every branch is counted; the run leaves out the branches that are not compiled for its destination"))
+                case .unknown(let destination):
+                    deferred.append(.init(setting: "#if os(…) branches", reason: "the platform of --destination \(destination) is not known here (it names no platform, or its id is not a simulator that `xcrun simctl list devices` lists), so every branch is counted, as the run counts them before its build"))
                 }
                 OperatorDeclarationSources.apply(to: &options, root: rootURL, extraFiles: targetFiles.map { rootURL.appendingPathComponent($0).path })
                 let generated = try MutantSelection.generate(files: targetFiles, root: rootURL, changedLines: changed, options: options)

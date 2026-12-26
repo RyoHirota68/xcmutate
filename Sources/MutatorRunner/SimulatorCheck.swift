@@ -159,10 +159,16 @@ public enum SimulatorCheck {
     }
 
     public static func platform(forDestination destination: String, interruptedBy stop: RunStop?) -> TargetPlatform? {
-        platform(forDestination: destination) {
-            (try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "list", "devices", "-j"], timeout: 60, interruptedBy: stop)).flatMap { $0.status == 0 ? Data($0.output.utf8) : nil }
-        }
+        platform(forDestination: destination) { deviceListJSON(interruptedBy: stop) }
     }
+
+    /// The output of `xcrun simctl list devices -j` (it only reads), or nil when it cannot be had.
+    public static func deviceListJSON(interruptedBy stop: RunStop?) -> Data? {
+        (try? Subprocess.capture(["/usr/bin/xcrun", "simctl", "list", "devices", "-j"], timeout: 60, interruptedBy: stop)).flatMap { $0.status == 0 ? Data($0.output.utf8) : nil }
+    }
+
+    /// `deviceListJSON(interruptedBy: nil)`.
+    public static func deviceListJSON() -> Data? { deviceListJSON(interruptedBy: nil) }
 
     /// The simulator that the destination names, read from `xcrun simctl list devices -j`; nil if it is not one simulator.
     public static func simulator(forDestination destination: String, interruptedBy stop: RunStop?) -> Device? {
