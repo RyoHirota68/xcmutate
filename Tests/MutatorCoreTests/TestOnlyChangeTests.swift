@@ -256,6 +256,34 @@ struct TestOnlyChangeTests {
         #expect(entry.beforeKilledBy == nil && entry.original == nil && entry.hint == nil && entry.outcome == .lost)
     }
 
+    @Test func anAddedDetectionShowsItsMutationAndWhatTheRunObservedWhenNoTestFailedOnIt() {
+        var before = Self.report([("a1", .survived, []), ("a2", .survived, []), ("a3", .survived, []), ("u1", .timeout, [])], commit: "a")
+        var after = Self.report([("a1", .crash, ["CartTests/testE()"]), ("a2", .killed, []), ("a3", .killed, ["CartTests/testF()"]),
+                                 ("u1", .survived, [])], commit: "b")
+        for index in 0..<4 {
+            before.results[index].mutant.operator = .arithmetic
+            before.results[index].mutant.original = "+"
+            before.results[index].mutant.replacement = "-"
+            after.results[index].mutant = before.results[index].mutant
+        }
+        let result = DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in nil }, selectedTests: [])
+        #expect(result.entries.map(\.outcome) == [.added, .added, .added, .lost])
+        let text = DetectionComparison.text(result)
+        // An added detection shows its mutation, as a lost one does
+        #expect(text.contains("    key: a3\n    mutation: arithmetic + -> -\n"), "\(text)")
+        #expect(text.contains("    key: u1\n    mutation: arithmetic + -> -\n"), "\(text)")
+        // A crash, and a Killed that named no test, say what the run observed; a Killed with its tests is said on its line
+        #expect(text.contains("    after: the test process crashed in CartTests/testE() (Crash)\n"), "\(text)")
+        #expect(text.contains("    after: detected (Killed); the run named no failing test\n"), "\(text)")
+        #expect(text.contains(" Survived -> Killed by CartTests/testF()\n"), "\(text)")
+        #expect(!text.contains("    after: failed in CartTests/testF()"), "\(text)")
+        // Only added and lost entries show the mutation
+        let differs = DetectionComparison.text(DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in "differs" }, selectedTests: []))
+        #expect(!differs.contains("mutation:") && !differs.contains(" by CartTests/"), "\(differs)")
+        // Exactly as many names as the limit: all of them, and no count of more
+        #expect(DetectionComparison.names((1...5).map { "T/t\($0)()" }) == "T/t1(), T/t2(), T/t3(), T/t4(), T/t5()")
+    }
+
     @Test func aWholeTargetCannotBeMatchedWithAFailureNamedWithoutItsTarget() {
         #expect(DetectionComparison.attribution(killedBy: ["ShopTests/atFifty()"], selectedTests: ["ShopTests/atFifty()"]) == true)
         #expect(DetectionComparison.attribution(killedBy: ["atFifty()"], selectedTests: ["ShopTests/atFifty()"]) == true)
