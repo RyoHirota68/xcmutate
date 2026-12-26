@@ -23,6 +23,31 @@ import Testing
         #expect(summary.failedTests == 3 && summary.totalTestCount == 3)
     }
 
+    @Test func aSwiftTestingFunctionOutsideASuiteHasItsModuleInItsIdentifierAlready() {
+        let suite = SwiftPMResults.Case(classname: "LogicKitTests.DiscountTests", name: "steps()", failure: "f", skipped: false)
+        let function = SwiftPMResults.Case(classname: "LogicKitTests", name: "fee()", failure: "f", skipped: false)
+        #expect(suite.identifier == "DiscountTests/steps()" && suite.target == "LogicKitTests")
+        #expect(function.identifier == "LogicKitTests/fee()" && function.target == nil)
+    }
+
+    @Test func targetsAreComparedByTheirModuleNames() {
+        #expect(SwiftPMResults.moduleName("Shop.Tests") == "Shop_Tests" && SwiftPMResults.moduleName("1Tests") == "_1Tests")
+        #expect(DetectionComparison.module(of: "My-Tests/Suite/a-b()") == "My_Tests/Suite/a-b()")
+        #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["Shop.Tests/PriceTests"],
+                                                inTarget: ["Shop_Tests/PriceTests/testA()"]) == true)
+    }
+
+    @Test func aSelectedWholeTargetIsMatchedWhenTheTestsThatRanHoldTheTestInItAlone() {
+        func credit(_ ranIn: [String]?) -> Bool? {
+            DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["ShopTests"], ranIn: ranIn)
+        }
+        #expect(credit(["ShopTests"]) == true)
+        #expect(credit(["ShopTests/PriceTests"]) == true)
+        #expect(credit(["OtherTests/PriceTests"]) == false)
+        #expect(credit(["ShopTests", "OtherTests"]) == nil)
+        #expect(credit(nil) == nil)
+    }
+
     @Test func aSummaryWrittenBeforeTheTargetDecodesWithoutIt() throws {
         let failure = try JSONDecoder().decode(TestSummary.Failure.self, from: Data(#"{"test": "A/b()", "message": "m"}"#.utf8))
         #expect(failure.target == nil && failure.test == "A/b()")

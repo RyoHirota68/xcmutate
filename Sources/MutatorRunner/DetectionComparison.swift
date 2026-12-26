@@ -190,7 +190,8 @@ public enum DetectionComparison {
     /// compared with those, and with the names as they are. Without it, a name matches a selected `Target/Suite` only when the tests that ran
     /// (`ranIn`: `-only-testing` identifiers) put that suite in the selected target alone: a suite of the same name
     /// in another target may have failed (#519). A selected whole target cannot be compared with a name that has no
-    /// target. Targets are compared by their module names (`My-Tests` is `My_Tests`), which `swift test` gives.
+    /// target unless the tests that ran tell in the same way. Targets are compared by their module names (`My-Tests`
+    /// is `My_Tests`), which `swift test` gives.
     static func attribution(killedBy: [String], selectedTests: [String], inTarget: [String]? = nil, ranIn: [String]? = nil) -> Bool? {
         if let inTarget, inTarget.count == killedBy.count, !inTarget.isEmpty {
             // A selected identifier without a target (`Suite/test()`) still matches the name as `killedBy` gives it
@@ -211,7 +212,14 @@ public enum DetectionComparison {
                     default: unknown = true
                     }
                 }
-                if parts.count == 1, failed.split(separator: "/").count < 3, !failed.hasPrefix(selected + "/") { unknown = true }
+                if parts.count == 1, failed.split(separator: "/").count < 3, !failed.hasPrefix(selected + "/") {
+                    // A whole target: the tests that ran tell when only that target can hold the test
+                    switch Self.targets(of: failed, in: ranIn).map({ Set($0.map { Self.module(of: $0) }) }) {
+                    case [Self.module(of: selected)]?: return true
+                    case let targets? where !targets.isEmpty && !targets.contains(Self.module(of: selected)): continue
+                    default: unknown = true
+                    }
+                }
             }
         }
         return unknown ? nil : false
@@ -219,8 +227,8 @@ public enum DetectionComparison {
 
     /// An identifier with its first part (the target) written as the module's name: `My-Tests/Suite` as `My_Tests/Suite`.
     static func module(of identifier: String) -> String {
-        guard let slash = identifier.firstIndex(of: "/") else { return identifier.replacingOccurrences(of: "-", with: "_") }
-        return identifier[..<slash].replacingOccurrences(of: "-", with: "_") + identifier[slash...]
+        guard let slash = identifier.firstIndex(of: "/") else { return SwiftPMResults.moduleName(identifier) }
+        return SwiftPMResults.moduleName(String(identifier[..<slash])) + identifier[slash...]
     }
 
     /// The targets of `ranIn` that can hold a test named without its target: a whole target, or a suite or test of

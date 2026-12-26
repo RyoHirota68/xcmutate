@@ -72,6 +72,8 @@ struct SwiftPMRunnerTests {
         #expect(summary.hasCrash)
         #expect(summary.detection.tests == ["SubtotalTests/testTaxCountsTaxableLinesOnly()"])
         #expect(summary.failedTests == 1)
+        // The module of the crashed test, from the result file that holds it (#519)
+        #expect(summary.failures.filter(\.isCrash).map(\.target) == ["LogicKitTests"])
     }
 
     /// Swift Testing: its file is cut off; the test that started and never ended is the one that crashed.

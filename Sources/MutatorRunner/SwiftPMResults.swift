@@ -40,6 +40,10 @@ enum SwiftPMResults {
         /// function outside a suite).
         var module: String { classname.split(separator: ".").first.map(String.init) ?? classname }
 
+        /// The target to name next to `identifier` (`TestSummary.Failure.target`): the module of `Module.Suite`. None for
+        /// a Swift Testing function outside a suite, whose identifier already is `Module/function()`.
+        var target: String? { classname.contains(".") ? module : nil }
+
         /// The name that `swift test --filter` matches for a Swift Testing test: `Module.Suite/test(label:)`, or
         /// `Module.test()` for a function outside a suite.
         var swiftTestingSpecifier: String {
@@ -66,7 +70,13 @@ enum SwiftPMResults {
         guard let flag = words.firstIndex(of: "--xunit-output"), flag + 1 < words.count else { return nil }
         let file = words[flag + 1].split(separator: "/").last ?? ""
         guard let match = file.wholeMatch(of: #/xunit-\d+-(.+)\.xml/#) else { return nil }
-        var module = String(match.1).map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") ? String($0) : "_" }.joined()
+        return moduleName(String(match.1))
+    }
+
+    /// The module's name of a target's name, as SwiftPM makes it: each character other than an ASCII letter, digit
+    /// or `_` becomes `_`, and a leading digit gets a `_` in front (`My-Tests` is `My_Tests`).
+    static func moduleName(_ target: String) -> String {
+        var module = target.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") ? String($0) : "_" }.joined()
         if module.first?.isNumber == true { module = "_" + module }
         return module
     }
@@ -963,14 +973,21 @@ enum SwiftPMResults {
         let crash = crashes(inLog: crashLog ?? log)
         guard xctest != nil || testing != nil || crash.crashed else { return nil }
         var all = (xctest ?? []) + (testing ?? [])
+        // The module of a test named by its identifier, when the result files hold it in one module only
+        let cases = all
+        func module(of test: String) -> String? {
+            let modules = Set(cases.filter { $0.identifier == test }.compactMap(\.target))
+            return modules.count == 1 ? modules.first : nil
+        }
         var failures: [TestSummary.Failure] = []
         for test in crashedXCTests {
-            failures.append(TestSummary.Failure(test: test, message: "crashed: the test process exited with an unexpected signal"))
+            failures.append(TestSummary.Failure(test: test, message: "crashed: the test process exited with an unexpected signal", target: module(of: test)))
             all.removeAll { $0.identifier == test && $0.failure != nil }
         }
         for name in crash.swiftTesting {
             let suite = all.first { $0.name == name }.map { Case(classname: $0.classname, name: name, failure: nil, skipped: false).identifier }
-            failures.append(TestSummary.Failure(test: suite ?? name, message: "crashed: the Swift Testing process exited with an unexpected signal"))
+            failures.append(TestSummary.Failure(test: suite ?? name, message: "crashed: the Swift Testing process exited with an unexpected signal",
+                                                target: suite.flatMap(module(of:))))
         }
         // Swift Testing's process died while its tests were running, and nothing tells which of them crashed: none is
         // named (they would read as tests that detected the mutant), and the detail says how many were running
@@ -989,7 +1006,7 @@ enum SwiftPMResults {
         failures += all.compactMap { c in
             c.failure.map { fallback in
                 TestSummary.Failure(test: c.identifier, message: messages.xctest[c.identifier] ?? messages.swiftTesting[c.name] ?? fallback,
-                                    target: c.classname.isEmpty ? nil : c.module)
+                                    target: c.target)
             }
         }
         let skipped = all.filter(\.skipped).count
