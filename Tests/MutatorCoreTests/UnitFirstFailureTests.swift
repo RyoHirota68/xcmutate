@@ -70,6 +70,26 @@ import Testing
         #expect(UnitFirstFailure.result([Self.pass(4), Self.pass(3), Self.pass(1)], expected: [4, 3], total: 7) == .fallback("test count"))
     }
 
+    @Test func onlySeveralTargetsOfOneTestPlanConfigurationWithEveryCountKnownRunOneAfterAnother() {
+        typealias Units = UnitsAndDirectLaunchTests
+        let two = Units.setup([Units.target("A", configuration: "Default"), Units.target("B", configuration: "Default")], expectedTests: 7)
+        #expect(MutantExecutor.unitCounts(two, known: [0: 4, 1: 3], total: 7) == [4, 3])
+        // A count not known yet, or counts that do not add up to the baseline
+        #expect(MutantExecutor.unitCounts(two, known: [0: 4], total: 7) == nil)
+        #expect(MutantExecutor.unitCounts(two, known: [0: 4, 1: 2], total: 7) == nil)
+        #expect(MutantExecutor.unitCounts(two, known: [0: 4, 1: 3], total: 8) == nil)
+        // One unit: the path of one unit
+        let one = Units.setup([Units.target("A", configuration: "Default")], expectedTests: 4)
+        #expect(MutantExecutor.unitCounts(one, known: [0: 4], total: 4) == nil)
+        // Two configurations
+        let configurations = Units.setup([Units.target("A", configuration: "ja"), Units.target("B", configuration: "ja"),
+                                          Units.target("A", configuration: "en"), Units.target("B", configuration: "en")], expectedTests: 7)
+        #expect(MutantExecutor.unitCounts(configurations, known: [0: 4, 1: 3, 2: 4, 3: 3], total: 7) == nil)
+        // An .xctestrun file without test-plan configurations: the order of its targets is not xcodebuild's
+        let older = Units.setup([Units.target("A", configuration: nil), Units.target("B", configuration: nil)], expectedTests: 7)
+        #expect(MutantExecutor.unitCounts(older, known: [0: 4, 1: 3], total: 7) == nil)
+    }
+
     @Test func theBreakdownSaysWhatTheRunsOneTargetAfterAnotherSavedAndWhereTheyFellBack() {
         var breakdown = RunDurations.Breakdown(startupRunSeconds: 0, startupRunProcesses: 0, wholeSelectionSeconds: 30, wholeSelectionMutants: 3,
                                                wholeSelectionReasons: [:], wholeSelectionStopped: 2, ownTestsSeconds: 0, ownTestsMutants: 0,

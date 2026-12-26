@@ -298,7 +298,11 @@ final class MutantExecutor: @unchecked Sendable {
         let suites = catalog.suites(ofTests: tests)
         guard !suites.isEmpty, standingAlone(suites) != false, let count = catalog.testCount(of: suites) else { return nil }
         // What the run against all tests would cost: up to its first failing test in the driver, or every test
-        let stops = inputs.config.stopAtFirstFailure && inputs.shared.map { $0.units.count == 1 && !$0.units[0].target.randomOrder } == true
+        // (with several units, as `stopsAtFirstFailure` decides for them: one configuration, every count known)
+        let stops = inputs.config.stopAtFirstFailure && inputs.shared.map { setup in
+            !setup.units.contains(where: \.target.randomOrder)
+                && (setup.units.count == 1 || (!directOnly && Self.unitCounts(setup, known: unitTests, total: setup.expectedTests) != nil))
+        } == true
         // Not every test has passed without mutants since the last run that did not pass: a run without mutants comes
         // before the mutant's run, of those suites or of every test
         let controlDue = controlsApply && ledgers[worker.index]?.missing(for: .all) != nil
@@ -563,10 +567,18 @@ final class MutantExecutor: @unchecked Sendable {
     /// another: nil unless there are several units of a single configuration, every unit's count is known from a run
     /// without mutants, and they add up to the tests of the baseline.
     private func unitCounts(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?)) -> [Int]? {
-        guard let setup = inputs.shared, setup.units.count > 1, setup.configurations.count == 1, planned.selected == nil else { return nil }
-        let known = locked { unitTests }
+        guard let setup = inputs.shared, planned.selected == nil else { return nil }
+        return Self.unitCounts(setup, known: locked { unitTests }, total: planned.evidence.testCount)
+    }
+
+    /// The counts of `unitCounts` from the counts known so far (`unitTests`), without the lock. Only for units taken
+    /// from the test-plan configurations of the `.xctestrun` file (each with its configuration's name), whose order is
+    /// the file's and so the order in which `xcodebuild` runs them; an older file lists its targets as the keys of a
+    /// dictionary, and their order is the tool's own.
+    static func unitCounts(_ setup: SharedProcess.Setup, known: [Int: Int], total: Int) -> [Int]? {
+        guard setup.units.count > 1, setup.configurations.count == 1, setup.units.allSatisfy({ $0.target.configurationName != nil }) else { return nil }
         let counts = setup.units.indices.compactMap { known[$0] }
-        guard counts.count == setup.units.count, setup.countsAgree(known), counts.reduce(0, +) == planned.evidence.testCount else { return nil }
+        guard counts.count == setup.units.count, setup.countsAgree(known), counts.reduce(0, +) == total else { return nil }
         return counts
     }
 
@@ -693,7 +705,7 @@ final class MutantExecutor: @unchecked Sendable {
                                             activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: limit)
         case let .killed(unit, tests, failed, seconds):
             let name = setup.units[unit].target.blueprintName
-            let failures = failed.map { TestSummary.Failure(test: $0, message: "failed with the mutant on in \(name); the run was stopped here") }
+            let failures = failed.map { TestSummary.Failure(test: $0, message: "failed with the mutant on in \(name); the run was stopped here", target: name) }
             let summary = TestSummary(result: "Failed", totalTestCount: tests, passedTests: max(tests - failed.count, 0),
                                       failedTests: failed.count, skippedTests: 0, expectedFailures: 0, failures: failures)
             observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 1, timedOut: false, summary: summary,
@@ -2581,12 +2593,19 @@ final class MutantExecutor: @unchecked Sendable {
                         // another count), and may have left state there: the tests pass again without mutants before
                         // the run under xcodebuild, whatever --confirm-kills says, so that a failure there is the
                         // mutant's and comes directly after such a run
+                        // --launch-directly, a process that ended without a result: the destination may not take
+                        // processes started by the tool any more, and the run without mutants would be one of them; the
+                        // run under xcodebuild settles that first (`settleLostLaunch`), as before
                         locked { noteRun(worker, passed: false, mutant: mutant) }
-                        guard ensureClean(worker, scope: scope) else {
-                            locked { setBack(mutant, note: note, worker: worker) }
-                            return false
+                        if lost == nil {
+                            guard ensureClean(worker, scope: scope) else {
+                                locked { setBack(mutant, note: note, worker: worker) }
+                                return false
+                            }
+                            cleanBefore = locked { ledgers[worker.index]?.isDirectlyAfterControl(of: scope) == true }
+                        } else {
+                            cleanBefore = false
                         }
-                        cleanBefore = locked { ledgers[worker.index]?.isDirectlyAfterControl(of: scope) == true }
                     }
                 }
                 func once() throws -> (MutantObservation, log: String) {
