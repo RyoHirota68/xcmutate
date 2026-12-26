@@ -195,7 +195,8 @@ import Testing
         }
         let setup = try #require(AgentTaskIndex.task(named: "setup")).text
         for phrase in ["xcmutate plan --profile pr --format json", "run `xcmutate plan --profile pr --since <base> --format json`",
-                       "Compare `files.mutated` with the production Swift files of `git diff --name-only <base>...HEAD`",
+                       "Compare `files.mutated` with the Swift files that changed since the merge base, as `--since` counts them",
+                       "those of `files.skipped`", "Leave out the test files (`plan` only counts them", "Do not undo it with `git checkout`",
                        "never describe a run without `--since` (or a profile's `since`) as one of its changes",
                        "`init --dry-run` builds and runs the same trials", "stops before it builds or tries anything and writes nothing",
                        "do not pass `--force` or move `xcmutate.config.json` to `xcmutate.yml` without asking",
