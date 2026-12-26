@@ -46,7 +46,7 @@ check "prints a YAML file and writes nothing" bash -c "grep -q '^profiles:' '$OU
 echo "== init without --force, with the JSON file of an earlier version"
 (cd "$PROJECT" && "$BIN" init --yes) >"$OUT/legacy.out" 2>"$OUT/legacy.err"
 status=$?
-check "writes nothing, keeps the JSON file, says how to move it (exit code 1)" bash -c "[ $status -eq 1 ] && [ ! -e '$CONFIG' ] && [ -e '$LEGACY' ] && grep -q 'To write it: init --force' '$OUT/legacy.err'"
+check "writes nothing, keeps the JSON file, says how to move it (exit code 1)" bash -c "[ $status -eq 1 ] && [ ! -e '$CONFIG' ] && [ -e '$LEGACY' ] && grep -q 'To write it: the same init command with --force' '$OUT/legacy.err'"
 check "stops before it builds or tries anything" bash -c "grep -q 'Nothing was built, tried or written' '$OUT/legacy.err' && ! grep -q 'building for testing\|trial 1' '$OUT/legacy.err'"
 
 echo "== init --force"
