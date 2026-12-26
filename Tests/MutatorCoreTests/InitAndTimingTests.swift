@@ -841,16 +841,19 @@ struct InitAndTimingTests {
         }
     }
 
-    /// On Linux without a default branch the profile pr holds nothing but reasons: it is a key followed only by
-    /// comments, which reads as null and is taken as an empty profile (as `RunProfile` takes it), so the file is
-    /// written; a key uncommented under it then belongs to the profile.
+    /// A profile that holds nothing but reasons (on Linux the profile pr has no key but `since`; here it is taken out)
+    /// is a key followed only by comments, which reads as null and is taken as an empty profile (as `RunProfile` takes
+    /// it), so the file is written; a key uncommented under it then belongs to the profile.
     @Test func aProfileWithoutKeysReadsBackAsAnEmptyProfile() throws {
         try withTemporaryDirectory { directory in
             var facts = ProjectSetup.Facts(container: ("package", "."), scheme: "", destination: "platform=macOS", isSimulator: false)
             facts.runner = .swiftpm
             facts.onLinux = true
             facts.impactMap = (".build/xcmutate/impact.json", "in .build, which git ignores")
-            let recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 20), fast: nil, fastOptions: Self.fastOptions)
+            var recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 20), fast: nil, fastOptions: Self.fastOptions)
+            // Without a default branch, `since: null` is the profile's only key (RequiredBaseTests)
+            #expect(recommendation.profiles["pr"]?["since"] is NSNull)
+            recommendation.profiles["pr"]?["since"] = nil
             #expect(recommendation.profiles["pr"].map { $0.keys.allSatisfy { $0.hasPrefix("_") } } == true)
             let output = try ProjectSetup.output(recommendation, target: directory.appendingPathComponent("xcmutate.yml"), legacy: nil)
             #expect(output.text.contains("\n  pr:\n    # "), "\(output.text)")

@@ -161,30 +161,100 @@ import Testing
         }
     }
 
-    /// No default branch (a repository whose only branch is `trunk`, without a remote): the profile pr has no base,
-    /// the file says why, and the plan of the profile asks for the base instead of planning a run of every file.
-    /// With `--since`, it selects the diff.
+    /// The keys that `xcmutate list` gives for the lines changed since `base`: the diff of the pull request, without
+    /// the plan.
+    private func listedKeys(since base: String, in directory: URL) throws -> [String] {
+        let listed = try xcmutate(["list", "--keys", "--since", base], in: directory)
+        try #require(listed.status == 0, "\(listed.stderr)")
+        return listed.stdout.split(separator: "\n").compactMap { line in line.split(separator: " ").last.map(String.init) }.filter { $0.contains("::") }
+    }
+
+    /// What a plan selects: its files and the keys of its mutants.
+    private func selection(_ plan: [String: Any]) -> (files: [String]?, keys: [String]?) {
+        ((plan["files"] as? [String: Any])?["mutated"] as? [String], (plan["mutants"] as? [String: Any])?["selectedKeys"] as? [String])
+    }
+
+    /// No default branch (a repository whose only branch is `trunk`, without a remote): the profile pr has
+    /// `since: null`, the file says why, and the profile asks for the base from a process that knows nothing of the
+    /// setup: `run` stops before it builds or writes anything, and `plan` asks one question instead of planning a run
+    /// of every file. With a base it selects the mutants of the diff and nothing else: an empty diff selects none, an
+    /// unknown ref is asked about again, the base that the GitHub Action gives (`origin/<base>`) selects the same
+    /// keys, and a shallow clone in which the base and HEAD share no commit says that its diff holds more.
     @Test(.enabled(if: available)) func withoutADefaultBranchThePlanAsksForTheBase() throws {
         try withPackage(branch: "trunk") { directory in
             let recommendation = try writeAsInit(in: directory)
-            #expect(recommendation.profiles["pr"]?["since"] == nil)
+            #expect(recommendation.profiles["pr"]?["since"] is NSNull)
             let written = try String(contentsOf: directory.appendingPathComponent("xcmutate.yml"), encoding: .utf8)
-            #expect(written.contains("not written: git knows no default branch"), "\(written)")
+            #expect(written.contains("\n    since: null\n") && written.contains("no default branch was found"), "\(written)")
             try commit("set up xcmutate", in: directory)
+            // trunk goes on after the branch left it (Price), so a diff against trunk itself would hold that change too
             try git(["checkout", "-q", "-b", "feature"], in: directory)
             try write(Self.function + Self.added, "Sources/Shop/Cart.swift", in: directory)
             try commit("cart", in: directory)
+            try git(["checkout", "-q", "trunk"], in: directory)
+            try write(Self.function + Self.added, "Sources/Shop/Price.swift", in: directory)
+            try commit("price on trunk", in: directory)
+            try git(["checkout", "-q", "feature"], in: directory)
+            let entries = { try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() }
+            let before = try entries()
 
+            // A new process with the profile alone: run stops before anything is built or written
+            let run = try xcmutate(["run", "--profile", "pr"], in: directory)
+            #expect(run.status == 64, "\(run.stderr)")
+            #expect(run.stderr.contains("`since` of `profiles.pr` in xcmutate.yml is null") && run.stderr.contains("xcmutate run --profile pr --since origin/<branch>"), "\(run.stderr)")
+            #expect(!run.stderr.contains("building") && !run.stderr.contains("trial"), "\(run.stderr)")
+            #expect(try entries() == before)
+            #expect(try git(["status", "--porcelain", "--ignored"], in: directory).isEmpty)
+            // plan asks for the base alone, and proposes no run
             let unscoped = try plan(["--profile", "pr"], in: directory)
             #expect(unscoped.status == 3, "\(unscoped.plan)")
-            #expect(unscoped.plan["run"] == nil && unscoped.plan["base"] == nil)
+            #expect(unscoped.plan["run"] == nil && unscoped.plan["base"] == nil && unscoped.plan["files"] == nil)
             let questions = try #require(unscoped.plan["questions"] as? [[String: Any]])
-            #expect(questions.contains { $0["kind"] as? String == "base" }, "\(questions)")
+            #expect(questions.map { $0["kind"] as? String } == ["base"], "\(questions)")
+            #expect((questions.first?["question"] as? String)?.contains("so plan proposes no run") == true, "\(questions)")
+            #expect(try entries() == before)
 
+            // With the base: the files and the exact keys of the diff since the fork point, not trunk's later change
             let scoped = try plan(["--profile", "pr", "--since", "trunk"], in: directory)
             #expect(scoped.status == 0, "\(scoped.plan)")
-            let files = try #require(scoped.plan["files"] as? [String: Any])
-            #expect(files["mutated"] as? [String] == (try changedSources(since: "trunk", in: directory)))
+            let chosen = selection(scoped.plan)
+            #expect(chosen.files == ["Sources/Shop/Cart.swift"])
+            #expect(chosen.files == (try changedSources(since: "trunk", in: directory)))
+            let keys = try listedKeys(since: "trunk", in: directory)
+            #expect(!keys.isEmpty && chosen.keys == keys, "\(chosen.keys ?? []) \(keys)")
+            #expect((scoped.plan["warnings"] as? [String])?.isEmpty == true, "\(scoped.plan["warnings"] ?? "")")
+            #expect((scoped.plan["run"] as? [String: Any])?["commandLine"] as? String == "xcmutate run --profile pr --since trunk")
+
+            // An empty diff selects nothing: it does not fall back to every file
+            let empty = try plan(["--profile", "pr", "--since", "HEAD"], in: directory)
+            #expect(empty.status == 4 && empty.plan["status"] as? String == "noCandidates", "\(empty.plan)")
+            #expect(selection(empty.plan).files == [] && selection(empty.plan).keys == [] && empty.plan["run"] == nil)
+
+            // An unknown ref is asked about again, by plan and by run, before anything is built
+            let unknown = try plan(["--profile", "pr", "--since", "origin/nosuch"], in: directory)
+            #expect(unknown.status == 3 && unknown.plan["run"] == nil, "\(unknown.plan)")
+            let unknownQuestions = try #require(unknown.plan["questions"] as? [[String: Any]])
+            #expect(unknownQuestions.map { $0["kind"] as? String } == ["base"] && (unknownQuestions.first?["question"] as? String)?.contains("git knows no commit of that name") == true, "\(unknownQuestions)")
+            let unknownRun = try xcmutate(["run", "--profile", "pr", "--since", "origin/nosuch"], in: directory)
+            #expect(unknownRun.status == 64 && unknownRun.stderr.contains("git knows no commit of that name"), "\(unknownRun.stderr)")
+            #expect(try entries() == before)
+
+            // The base that the GitHub Action gives in a pull request: origin/<base branch>, with the same keys
+            let remote = directory.deletingLastPathComponent().appendingPathComponent("origin.git")
+            try git(["clone", "-q", "--bare", directory.path, remote.path], in: directory.deletingLastPathComponent())
+            try git(["remote", "add", "origin", remote.path], in: directory)
+            try git(["fetch", "-q", "origin"], in: directory)
+            let action = try plan(["--profile", "pr", "--since", "origin/trunk"], in: directory)
+            #expect(action.status == 0 && selection(action.plan).keys == keys, "\(action.plan)")
+
+            // A shallow clone of the branch: trunk and HEAD share no commit there, so the diff against trunk itself
+            // also holds Price, and the plan says why instead of passing it off as the pull request's change
+            let shallow = directory.deletingLastPathComponent().appendingPathComponent("Shallow")
+            try git(["clone", "-q", "--depth", "1", "--no-single-branch", "--branch", "feature", "file://\(remote.path)", shallow.path], in: directory.deletingLastPathComponent())
+            let cut = try plan(["--profile", "pr", "--since", "origin/trunk"], in: shallow)
+            #expect(cut.status == 0, "\(cut.plan)")
+            #expect(selection(cut.plan).files == ["Sources/Shop/Cart.swift", "Sources/Shop/Price.swift"])
+            #expect((cut.plan["warnings"] as? [String])?.contains { $0.contains("have no common commit in this clone") && $0.contains("fetch-depth: 0") } == true, "\(cut.plan["warnings"] ?? "")")
         }
     }
 
