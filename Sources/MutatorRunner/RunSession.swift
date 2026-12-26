@@ -410,9 +410,10 @@ public final class RunSession {
         }
 
         var results: [Int: MutantResult] = [:]
-        func record(_ m: Mutant, _ status: MutantStatus, killedBy: [String] = [], duration: Double? = nil, attempts: Int = 0, detail: String? = nil) {
+        func record(_ m: Mutant, _ status: MutantStatus, killedBy: [String] = [], duration: Double? = nil, attempts: Int = 0, detail: String? = nil,
+                    attribution: CompileAttribution? = nil) {
             var result = MutantResult(mutant: m, status: status, killedBy: killedBy, durationSeconds: duration, attempts: attempts, detail: detail)
-            if status == .compileError, detail?.hasPrefix(MutantResult.collateralDetailPrefix) == true { result.collateral = true }
+            if status == .compileError { result.collateral = MutantResult.compileError(m, detail: detail, attribution: attribution).collateral }
             results[m.id] = result
         }
         var interrupted = false
@@ -542,13 +543,13 @@ public final class RunSession {
         // Those known from the previous record not to compile are removed from the start
         if config.resume {
             for mutant in selected {
-                if let detail = journal.compileErrors[mutant.key] { record(mutant, .compileError, detail: detail) }
+                if let failure = journal.compileErrors[mutant.key] { record(mutant, .compileError, detail: failure.detail, attribution: failure.resumedAttribution) }
             }
             active.removeAll { journal.compileErrors[$0.key] != nil }
         }
-        func recordCompileError(_ mutant: Mutant, _ detail: String) throws {
-            record(mutant, .compileError, detail: detail)
-            try journal.record(compileError: mutant.key, detail: detail)
+        func recordCompileError(_ culprit: CompileCulprit) throws {
+            record(culprit.mutant, .compileError, detail: culprit.detail, attribution: culprit.attribution)
+            try journal.record(compileError: culprit.mutant.key, detail: culprit.detail, attribution: culprit.attribution)
         }
         // A simulator that is not booted is booted and shut down by xcodebuild for every test run: a destination that
         // is shut down is booted once, while the build runs, and shut down again when the run ends (also after an
@@ -602,8 +603,8 @@ public final class RunSession {
                 observing.subtract(drop)
                 observationDropped += drop.count
                 let own = split.otherErrors.isEmpty ? [] : analyzeCompileErrors(in: split.otherErrors, mutants: active).culprits
-                for (mutant, diagnostic) in own { try recordCompileError(mutant, diagnostic) }
-                let removed = Set(own.map(\.0.id))
+                for culprit in own { try recordCompileError(culprit) }
+                let removed = Set(own.map(\.mutant.id))
                 active.removeAll { removed.contains($0.id) }
                 progress("rebuilding without the infection check of \(drop.count) mutants (a build error may come from it)\(own.isEmpty ? "" : " and without \(own.count) mutants that do not compile")...")
                 continue
@@ -615,8 +616,8 @@ public final class RunSession {
             let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
             let analysis = analyzeCompileErrors(in: text, mutants: active)
             if !analysis.culprits.isEmpty {
-                for (mutant, diagnostic) in analysis.culprits { try recordCompileError(mutant, diagnostic) }
-                let removed = Set(analysis.culprits.map(\.0.id))
+                for culprit in analysis.culprits { try recordCompileError(culprit) }
+                let removed = Set(analysis.culprits.map(\.mutant.id))
                 active.removeAll { removed.contains($0.id) }
                 progress("excluded \(analysis.culprits.count) mutants that do not compile")
                 continue
@@ -655,7 +656,7 @@ public final class RunSession {
                 throw RunError.stage("build", "bisect build limit (\(config.maxBisectBuilds)) reached", log: log.path)
             }
             let first = CompilerDiagnostic.errors(inLog: text).first.map { "\($0.path):\($0.line): \($0.message)" } ?? "build failed"
-            try recordCompileError(culprit, "found by bisection: \(first)")
+            try recordCompileError(CompileCulprit(mutant: culprit, attribution: .bisection, detail: "found by bisection: \(first)"))
             active.removeAll { $0.id == culprit.id }
             progress("excluded mutant #\(culprit.id) found by bisection")
         }
@@ -1941,7 +1942,7 @@ public final class RunSession {
                 if !inCopies.isEmpty { dropped.formUnion(inCopies); continue }
             }
             // An error that the usual analysis puts on a mutant without a comparison is that mutant's
-            let culprits = analyzeCompileErrors(in: line, mutants: mutants).culprits.map(\.0.id)
+            let culprits = analyzeCompileErrors(in: line, mutants: mutants).culprits.map(\.mutant.id)
             if !culprits.isEmpty, culprits.allSatisfy({ !observing.contains($0) }) { other += line; continue }
             located = false
             let onLine = observedHere.filter { $0.regionLines.contains(diagnostic.line) }
@@ -1968,12 +1969,13 @@ public final class RunSession {
     /// 3. All mutants in the declaration (function, etc.) containing the diagnostic's line (e.g. when a mutation changes a variable's type and a later line fails)
     /// 4. An error in a target file that matches none of these → the mutants of that file become suspects (`suspects`) and the caller bisects
     ///
-    /// 2 and 3 may remove innocent mutants as collateral, so the reason (detail) says so. A whole file is never removed at once
+    /// 2 and 3 may remove innocent mutants as collateral, so the reason (detail) says so; 3 is attributed as `.declaration`
+    /// (collateral, not examined), 1 and 2 as `.direct`. A whole file is never removed at once
     /// (with dozens to hundreds of mutants per file, removing too many would thin out the results).
-    func analyzeCompileErrors(in log: String, mutants: [Mutant]) -> (culprits: [(Mutant, String)], suspects: [Mutant]) {
+    func analyzeCompileErrors(in log: String, mutants: [Mutant]) -> (culprits: [CompileCulprit], suspects: [Mutant]) {
         let root = sourceDirectory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
         let byFile = Dictionary(grouping: mutants, by: \.file)
-        var culprits: [Int: (Mutant, String)] = [:]
+        var culprits: [Int: CompileCulprit] = [:]
         var suspects: [Int: Mutant] = [:]
         for diagnostic in CompilerDiagnostic.errors(inLog: log) {
             let path = URL(fileURLWithPath: diagnostic.path).standardizedFileURL.resolvingSymlinksInPath().path
@@ -1992,7 +1994,8 @@ public final class RunSession {
                     for m in fileMutants { suspects[m.id] = m }
                 } else {
                     for m in inDeclaration where culprits[m.id] == nil {
-                        culprits[m.id] = (m, "\(MutantResult.collateralDetailPrefix)\(m.scope.id) (the error is in this declaration, not on a mutated line): \(description)")
+                        culprits[m.id] = CompileCulprit(mutant: m, attribution: .declaration,
+                                                        detail: "\(MutantResult.collateralDetailPrefix)\(m.scope.id) (the error is in this declaration, not on a mutated line): \(description)")
                     }
                 }
                 continue
@@ -2011,10 +2014,10 @@ public final class RunSession {
                 }
             }
             for m in (pinpointed.isEmpty ? onLine : pinpointed) where culprits[m.id] == nil {
-                culprits[m.id] = (m, description)
+                culprits[m.id] = CompileCulprit(mutant: m, attribution: .direct, detail: description)
             }
         }
-        return (culprits.values.sorted { $0.0.id < $1.0.id }, suspects.values.sorted { $0.id < $1.id })
+        return (culprits.values.sorted { $0.mutant.id < $1.mutant.id }, suspects.values.sorted { $0.id < $1.id })
     }
 
     /// The byte offset of a (1-based) line/column (UTF-8 bytes) position in the text.

@@ -156,9 +156,18 @@ struct JournalLine: Codable {
         var components: [String: String]?
     }
 
-    struct CompileFailure: Codable {
+    struct CompileFailure: Codable, Equatable {
         var key: String
         var detail: String
+        /// Why the mutant was removed. Absent in a journal of a format before it: such a line is still read (so that the
+        /// lines after it, and whether the run finished, are known), but such a journal is not resumed (the format
+        /// version is part of the fingerprint). The detail's wording is never read for it; `resumedAttribution` says
+        /// what a line without it would count as.
+        var attribution: CompileAttribution?
+
+        /// What `--resume` takes the record for: without an attribution, removed with its declaration, which keeps a
+        /// requested gate from passing (it is not known that the mutant was examined).
+        var resumedAttribution: CompileAttribution { attribution ?? .declaration }
     }
 
     var header: Header?
@@ -191,12 +200,14 @@ final class Journal {
     /// with one line per observation, a run that died between two of them left a first failure that read as Killed.
     /// 4: the tests that the run chose are written before the baseline (`TestSelectionRecord`), and the fingerprint
     /// holds the runner (`BuildTestIdentity`).
-    static let formatVersion = 4
+    /// 5: a compile error records why the mutant was removed (`CompileFailure.attribution`), which the count of
+    /// examined mutants rests on.
+    static let formatVersion = 5
 
     private(set) var header: JournalLine.Header?
     private(set) var selection: TestSelectionRecord?
     private(set) var baseline: BaselineEvidence?
-    private(set) var compileErrors: [String: String] = [:]
+    private(set) var compileErrors: [String: JournalLine.CompileFailure] = [:]
     /// The results recorded, by key (a later record of a key replaces an earlier one: a mutant that `--resume` ran
     /// again).
     private(set) var settled: [String: SettledMutant] = [:]
@@ -228,7 +239,7 @@ final class Journal {
             if let h = line.header { header = h }
             if let s = line.selection { selection = s }
             if let b = line.baseline { baseline = b }
-            if let c = line.compileError { compileErrors[c.key] = c.detail }
+            if let c = line.compileError { compileErrors[c.key] = c }
             if let o = line.observation { olderObservationKeys.insert(o.key) }
             if let s = line.settled { settled[s.key] = s }
             if line.finished == true { finished = true }
@@ -269,9 +280,10 @@ final class Journal {
         try append(JournalLine(baseline: evidence))
     }
 
-    func record(compileError key: String, detail: String) throws {
-        compileErrors[key] = detail
-        try append(JournalLine(compileError: .init(key: key, detail: detail)))
+    func record(compileError key: String, detail: String, attribution: CompileAttribution) throws {
+        let failure = JournalLine.CompileFailure(key: key, detail: detail, attribution: attribution)
+        compileErrors[key] = failure
+        try append(JournalLine(compileError: failure))
     }
 
     /// Marks the run as complete: every mutant has been judged.
