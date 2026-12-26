@@ -4,6 +4,7 @@ only a few heavy checks at a time (fixtures, regressions, Muter and the like).
 
     scripts/heavy-slot.py acquire <label>     # waits for a free slot and a load below the limit; prints the slot
     scripts/heavy-slot.py acquire --class background <label>    # a long job, which leaves the last slot to others
+    scripts/heavy-slot.py acquire --class short <label>         # a rerun of minutes, which may take the short lane
     scripts/heavy-slot.py release             # frees the slot of the caller
     scripts/heavy-slot.py status              # every slot, its owner and whether that owner still runs
     scripts/heavy-slot.py summary             # how long requests waited and slots were held, from the log
@@ -22,22 +23,39 @@ only the first line works alongside this script: such a slot counts as taken unt
   or a shell that ended without `release`, holds nothing. `release` also accepts the script's own PID as the owner's,
   for a shell such as zsh that replaces itself with the last command of `-c`.
 - `acquire` waits (checking every few seconds) while every slot is taken, while the load average of the last minute is
-  above the limit, or, for `--class background`, while background owners hold as many slots as they may; `--no-wait`
+  above the limit, for `--class background` while background owners hold as many slots as they may, or, for a caller
+  that is not short, while the short lane (below) keeps the free slots; `--no-wait`
   exits 1 instead. Each caller holds at most one slot: `acquire` refuses a second.
 - Classes: `foreground` (the default: the checks of a pull request) and `background` (long jobs such as the parts of a
   self-mutation run). With N slots, live background owners hold at most N - XCMUTATE_HEAVY_RESERVE of them (at least
   one), so that a pull request that arrives while long jobs run finds a slot; with one slot, either class takes it. A
   slot taken without a class (by an earlier version of this script or by a shell loop) counts as foreground. No owner
   is ever interrupted: the reservation only keeps background jobs from taking the last slots.
-- Waiting callers are served in the order they arrived. Each `acquire` puts a ticket in a queue directory (the first
-  slot's path with `.queue`) and takes a slot only when the callers whose tickets are older and still wait are not
-  entitled to it: going through the queue from the oldest, each ticket that the rule above would let in takes one of
+- Short reruns: a third class, `short`, is for reruns that take minutes (`self-mutation --only` of a few mutants, the
+  unit tests, a short verify script), which are often the last step before a pull request merges. Short waiters are
+  served before the others, oldest first, so that a short rerun waits for the next slot that is freed and not for
+  every whole check that asked before it; among the others the order of arrival stays. A short caller is never held
+  back by the reservation. XCMUTATE_HEAVY_SHORT_LANE (default 0) also keeps slots for short owners: with N slots, the
+  owners that are not short hold at most N - XCMUTATE_HEAVY_SHORT_LANE, and the background limit is counted from that
+  number; the lane takes no slot that the reservation keeps (it is at most N - 1 - XCMUTATE_HEAVY_RESERVE), so that a
+  pull request still finds a slot while background jobs run. Such a lane makes short reruns start at once but leaves its slot idle between them, which
+  on a busy day costs the whole checks more than the reruns gain (scripts/heavy-slot-replay.py --short-lane on
+  scripts/fixtures/heavy-slot/short-reruns.txt). A short owner that holds its slot longer than
+  XCMUTATE_HEAVY_SHORT_MINUTES (default 30) is logged (`overrun`) when it releases the slot (not when the slot of an
+  owner that ended is reclaimed: when it ended is not known), `status` marks it while it runs, and `summary` counts
+  such owners, so that the class is not used for long checks unnoticed. An earlier version of this script serves short
+  waiters in the order of arrival and keeps no lane. Each waiter's ticket names its lane, and others judge it by that
+  lane, as they do with its reservation.
+- Waiting callers are served in the order they arrived, short waiters before the others (above). Each `acquire` puts
+  a ticket in a queue directory (the first slot's path with `.queue`) and takes a slot only when the callers served
+  before it that still wait (every short waiter, then the older others; for a short caller, the older short waiters)
+  are not entitled to it: going through them in that order, each ticket that the rule above would let in takes one of
   the free slots, and the caller takes one only if any is left for it. A background ticket that the reservation holds
   back holds nothing, so a foreground check behind it goes first, and so does a waiter whose own load limit or number
   of slots (they may differ between callers) keeps it out. A ticket goes away when its caller takes a slot, gives up
   (`--no-wait`, Ctrl-C, SIGTERM, SIGHUP) or ends; the next caller drops a ticket whose waiting process or owner no
   longer runs, and a waiter whose owner ended stops waiting. A stopped waiter (Ctrl-Z) is passed over and keeps its
-  place for when it goes on. `--no-wait` puts no ticket but still lets the older waiters go first, and so does a
+  place for when it goes on. `--no-wait` puts no ticket but still lets the waiters served before it go first, and so does a
   waiter that cannot write its ticket. A waiter that cannot queue its ticket tries again at each look, keeping the
   place it took at its first. Callers without a ticket (an earlier version of this script, a shell loop with `mkdir`)
   take a free slot as before, but an earlier version looks only once a minute, so later waiters with tickets may pass
@@ -67,6 +85,8 @@ rename it into place, so that nobody reads it half written. Without the file, th
 
 Environment: XCMUTATE_HEAVY_SLOTS (number of slots, default 4), XCMUTATE_HEAVY_MAX_LOAD (default 60),
 XCMUTATE_HEAVY_RESERVE (slots kept from background owners, default 1; 0 turns the reservation off),
+XCMUTATE_HEAVY_SHORT_LANE (slots kept for short owners, default 0), XCMUTATE_HEAVY_SHORT_MINUTES
+(how long a short owner may hold its slot before it is logged, default 30),
 XCMUTATE_HEAVY_LOCK (the first slot's path, default /tmp/xcmutate-heavy.lock; the queue, the guard file and the config
 file sit beside it), XCMUTATE_HEAVY_CONF (the config file above), XCMUTATE_HEAVY_LOG (the log, default the first slot's
 path with `.log`; empty: no log).
@@ -95,9 +115,9 @@ QUEUE = PREFIX + ".queue"
 CONF = os.environ.get("XCMUTATE_HEAVY_CONF", PREFIX + ".conf")
 CONF_KEYS = ("min", "max", "low", "high")
 QUEUE_INTERVAL = 5    # how often, at most, a waiter with a ticket looks, in seconds
-FOREGROUND, BACKGROUND = "foreground", "background"
-CLASSES = (FOREGROUND, BACKGROUND)
-REASONS = ("slots", "reserved", "queue", "load")
+FOREGROUND, BACKGROUND, SHORT = "foreground", "background", "short"
+CLASSES = (FOREGROUND, BACKGROUND, SHORT)
+REASONS = ("slots", "lane", "reserved", "queue", "load")
 
 
 def setting(name, default, kind):
@@ -224,13 +244,29 @@ def background_limit(count, reserve):
     return count - min(max(reserve, 0), count - 1)
 
 
-def refusal(kind, taken, background, count, reserve):
+def long_limit(count, lane, reserve=0):
+    """How many owners that are not short may hold slots at once: all but `lane` of `count`, and at least one more
+    than the reservation leaves to background owners, so that the lane never takes the slots that the reservation
+    keeps for pull requests."""
+    if count <= 1:
+        return count
+    return count - min(max(lane, 0), max(count - 1 - max(reserve, 0), 0))
+
+
+def refusal(kind, taken, background, count, reserve, short=0, lane=0):
     """Why a caller of class `kind` cannot take a slot now, or None when it can: "slots" when `taken` (the slots in use,
-    by any owner) reaches `count`, "reserved" when `background` (the live background owners) reaches the limit of
-    background owners. scripts/heavy-slot-replay.py decides with this too."""
+    by any owner) reaches `count`; for a caller that is not short, "lane" when the owners that are not short (`taken`
+    less `short`, the live short owners) reach the limit that the short lane leaves them; "reserved" when `background`
+    (the live background owners) reaches the limit of background owners, counted from that limit.
+    scripts/heavy-slot-replay.py decides with this too."""
     if taken >= count:
         return "slots"
-    if kind == BACKGROUND and background >= background_limit(count, reserve):
+    if kind == SHORT:
+        return None
+    longs = long_limit(count, lane, reserve)
+    if taken - short >= longs:
+        return "lane"
+    if kind == BACKGROUND and background >= background_limit(longs, reserve):
         return "reserved"
     return None
 
@@ -268,8 +304,8 @@ def zombie(pid):
 
 
 Owner = collections.namedtuple("Owner",
-                               "label pid since kind request limits holder started holder_started command adaptive",
-                               defaults=(None, None, None, None, None, None))
+                               "label pid since kind request limits holder started holder_started command adaptive lane",
+                               defaults=(None, None, None, None, None, None, None))
 
 
 def owner(path):
@@ -298,7 +334,8 @@ def parse(path):
     except ValueError:
         limits = None
     return Owner(lines[0] if lines else "(no owner file)", pid, since, kind, fields.get("request"), limits, holder,
-                 fields.get("started"), fields.get("owner-started"), fields.get("command"), fields.get("adaptive"))
+                 fields.get("started"), fields.get("owner-started"), fields.get("command"), fields.get("adaptive"),
+                 int(fields["lane"]) if fields.get("lane", "").isdigit() else None)
 
 
 def started(pid):
@@ -382,6 +419,7 @@ def owner_text(label, pid, kind, request, ticket=None, follows=False):
         command = known.get(pid, ("", None, None))[2]
         if command:
             text += f"command {' '.join(command.split())}\n"
+        text += f"lane {short_lane()}\n"
     return text
 
 
@@ -513,13 +551,24 @@ def queue(before=None):
     return [(path, info, ticket_state(info, known)) for path, info in tickets]
 
 
+def ahead_of(kind, place):
+    """The tickets (as `queue` gives them) of the waiters served before a caller of class `kind` at `place`: short
+    waiters first, oldest first, and for a caller that is not short, then the other waiters older than it."""
+    tickets = [ticket for ticket in queue() if os.path.basename(ticket[0]) != place]
+    shorts = [ticket for ticket in tickets if ticket[1].kind == SHORT
+              and (kind != SHORT or os.path.basename(ticket[0]) < place)]
+    if kind == SHORT:
+        return shorts
+    return shorts + [ticket for ticket in tickets if ticket[1].kind != SHORT and os.path.basename(ticket[0]) < place]
+
+
 def waiting(tickets):
-    """Of `tickets` (from `queue`, older than the caller's place), those of waiters that wait and are still in the
+    """Of `tickets` (from `ahead_of`, served before the caller), those of waiters that wait and are still in the
     queue, as (path, Owner). Drops those that ended and passes over those that are stopped (they keep their place for
     when they go on). Call with the guard."""
     live = []
     for path, info, state in tickets:
-        if info.pid == os.getpid():    # older than the caller's ticket, so left by a killed waiter whose PID it got
+        if info.pid == os.getpid():    # not the caller's ticket, so left by a killed waiter whose PID it got
             state = "ended"
         if state == "stopped" or not os.path.exists(path):
             continue
@@ -603,29 +652,36 @@ def pick(used, count, low):
     return (above or free or [None])[0]
 
 
-def queued_refusal(kind, used, background, ahead, count, reserve, load, low=None, every=False):
+def queued_refusal(kind, used, background, ahead, count, reserve, load, low=None, every=False, short=(), lane=0):
     """Like `refusal`, after the waiters `ahead` have taken what the rule lets them: ("queue", …) when they leave
     nothing for this caller although the slots alone would let it in. `used` holds the numbers of the slots in use (1
     for the first); `ahead`, oldest first, the class, number of slots, reservation and load limit of each waiter, which
     may differ from the caller's: a waiter whose own limits keep it out takes nothing. A caller or waiter with `every`
     (the limits of the config file) counts every slot in use, also those beyond its number; the others count only the
-    slots up to their number. Returns the reason (None: the caller may take a slot) and the slots in use once the
-    waiters ahead took theirs."""
+    slots up to their number. `short` holds the numbers of the slots of live short owners, counted the same way, and
+    `lane` is the caller's short lane; a waiter's own follows its `every` in `ahead`, the caller's when it names none. Returns the reason (None: the caller may take a slot) and the slots in use once the waiters ahead took
+    theirs."""
     def within(number, used, every):
         return len(used) if every else sum(1 for index in used if index <= number)
-    used = set(used)
-    alone = refusal(kind, within(count, used, every), background, count, reserve)
-    for other, its_count, its_reserve, its_limit, *its_every in ahead:
+    used, short = set(used), set(short)
+    alone = refusal(kind, within(count, used, every), background, count, reserve, within(count, short, every), lane)
+    for other, its_count, its_reserve, its_limit, *rest in ahead:
         if load > its_limit:
             continue
-        reason = refusal(other, within(its_count, used, bool(its_every and its_every[0])), background, its_count,
-                         its_reserve)
+        its = bool(rest and rest[0])
+        its_lane = rest[1] if len(rest) > 1 else lane
+        reason = refusal(other, within(its_count, used, its), background, its_count, its_reserve,
+                         within(its_count, short, its), its_lane)
         if reason is None:
-            used.add(pick(used, its_count, its_count if low is None else low))
+            taken = pick(used, its_count, its_count if low is None else low)
+            used.add(taken)
             background += other == BACKGROUND
+            if other == SHORT:
+                short.add(taken)
     if alone:
         return alone, used
-    return ("queue" if refusal(kind, within(count, used, every), background, count, reserve) else None), used
+    return ("queue" if refusal(kind, within(count, used, every), background, count, reserve,
+                               within(count, short, every), lane) else None), used
 
 
 def position(ticket=None):
@@ -652,7 +708,7 @@ def try_take(count, reserve, options, request, ticket=None, place=None, limit=fl
         info = owner(path)
         if info is not None:
             judged[path] = (info, stale(info))
-    tickets = queue(place)
+    tickets = ahead_of(options.kind, place)
     with Guard():
         owners = {}
         for path in all_slots(count):
@@ -666,19 +722,34 @@ def try_take(count, reserve, options, request, ticket=None, place=None, limit=fl
                 else:
                     continue    # beyond the slots in use: left in place, as before, but holds nothing
             owners[path] = info
-        used = {int(re.fullmatch(re.escape(PREFIX) + r"(\d*)", path).group(1) or 1)
-                for path, info in owners.items() if info is not None}
+        def number(path):
+            return int(re.fullmatch(re.escape(PREFIX) + r"(\d*)", path).group(1) or 1)
+        used = {number(path) for path, info in owners.items() if info is not None}
         background = sum(1 for info in owners.values() if info is not None and info.kind == BACKGROUND)
+        # Counted over the same slots as those in use (`queued_refusal`): every slot with the config file, else only
+        # those up to the caller's number
+        short = {number(path) for path, info in owners.items() if info is not None and info.kind == SHORT}
         def its_limits(info):
             """The number of slots, reservation, load limit and `every` of a waiter: the caller's own when both follow
             the config file (or the ticket names none), else those it was started with."""
             if adaptive and info.adaptive == CONF:
                 return count, info.limits[1] if info.limits else reserve, limit, True
             return (info.limits or (count, reserve, limit)) + (adaptive and not info.limits,)
-        ahead = [(info.kind or FOREGROUND,) + its_limits(info) for path, info in waiting(tickets)]
+        live = waiting(tickets)
+        # A short waiter that queued after the tickets were read goes first too: taken as waiting (whether it still
+        # runs is judged at the next look), after the short waiters read before it
+        seen = {os.path.basename(path) for path, *_ in tickets}
+        late = [(os.path.join(QUEUE, name), parse(os.path.join(QUEUE, name))) for name in ticket_names()
+                if options.kind != SHORT and name not in seen and name != place]
+        late = [(path, info) for path, info in late if info.kind == SHORT]
+        shorts = [entry for entry in live if entry[1].kind == SHORT]
+        live = shorts + late + [entry for entry in live if entry[1].kind != SHORT]
+        # Each waiter with the short lane it was started with (none in a ticket of an earlier version, which keeps none)
+        ahead = [(info.kind or FOREGROUND,) + its_limits(info) + (info.lane or 0,) for path, info in live]
         tickets = (parse(os.path.join(QUEUE, name)) for name in ticket_names())
         low = min([count] + [its_limits(info)[0] for info in tickets if info.limits and info.limits[0] >= 1])
-        reason, used = queued_refusal(options.kind, used, background, ahead, count, reserve, load, low, adaptive)
+        reason, used = queued_refusal(options.kind, used, background, ahead, count, reserve, load, low, adaptive,
+                                      short, short_lane())
         if reason:
             return None, reason
         # A slot that the waiters ahead leave, the first above `low` first (see `pick`)
@@ -711,18 +782,51 @@ def held_by_caller(slots, options):
     return held_by(slots, os.getpid()) or held_by(slots, os.getppid())
 
 
+def short_lane():
+    """The slots kept for short owners (XCMUTATE_HEAVY_SHORT_LANE), read at each look."""
+    return max(setting("XCMUTATE_HEAVY_SHORT_LANE", 0, int), 0)
+
+
+def short_seconds():
+    return setting("XCMUTATE_HEAVY_SHORT_MINUTES", 30.0, float) * 60
+
+
+def overran(info, at=None):
+    """Minutes that a short owner held its slot, when that is longer than a short rerun may take; else None."""
+    if info is None or info.kind != SHORT or not info.since:
+        return None
+    held = (time.time() if at is None else at) - info.since
+    return held / 60 if held > short_seconds() else None
+
+
+def note_overrun(info):
+    """Logs a short owner that held its slot too long, on its release (a reclaimed slot is not logged: its owner may
+    have ended long before)."""
+    minutes = overran(info)
+    if minutes is not None:
+        record("overrun", id=info.request, minutes=round(minutes, 1), **{"class": SHORT})
+    return minutes
+
+
 def explain(reason, count, reserve, load, limit, why=None):
     if reason == "slots":
         if why:    # the limits of the config file: slots beyond the limit may be in use
             return f"the limit is {count} slots now and as many are taken ({why})"
         return f"all {count} slots are taken"
+    if reason == "lane":
+        held = long_limit(count, short_lane(), reserve)
+        rest = count - held
+        return (f"checks that are not short reruns hold {held} of the {count} slots, as many as they may; the other "
+                f"{rest} {'is' if rest == 1 else 'are'} kept for short reruns (--class short, XCMUTATE_HEAVY_SHORT_LANE)")
     if reason == "reserved":
+        count = long_limit(count, short_lane(), reserve)
         held = background_limit(count, reserve)
         rest = count - held
         return (f"background checks hold {held} of the {count} slots, as many as they may; the other {rest} "
                 f"{'is' if rest == 1 else 'are'} kept for other checks (XCMUTATE_HEAVY_RESERVE)")
     if reason == "queue":
-        return "checks that asked earlier wait for the free slots (served in the order of arrival)"
+        return ("checks that asked earlier, or short reruns, wait for the free slots (short reruns first, then the "
+                "others in the order of arrival)")
     return f"the load average is {load:.0f}, above {limit:g}"
 
 
@@ -804,6 +908,11 @@ def release(options, count):
             info = owner(path)
             shutil.rmtree(path, ignore_errors=True)
             record("release", id=info.request if info else None, **{"class": info.kind if info else None})
+            minutes = note_overrun(info)
+            if minutes is not None:
+                print(f"heavy-slot: a short rerun held {path} for {minutes:.0f} minutes, longer than the "
+                      f"{short_seconds() / 60:g} of the short lane (XCMUTATE_HEAVY_SHORT_MINUTES); the next time, take "
+                      "it as foreground", file=sys.stderr)
     if not mine:
         print(f"heavy-slot: process {options.pid} holds no slot", file=sys.stderr)
         return 0
@@ -815,8 +924,9 @@ def release(options, count):
 def status(count, limit, reserve):
     load, five = load_averages()
     count, limit, reserve, adaptive, why = current_limits(count, limit, reserve, five)
-    print(f"load {load:.1f} (limit {limit:g}), {count} slots, "
-          f"at most {background_limit(count, reserve)} for background checks")
+    longs = long_limit(count, short_lane(), reserve)
+    print(f"load {load:.1f} (limit {limit:g}), {count} slots, {count - longs} kept for short reruns, "
+          f"at most {background_limit(longs, reserve)} for background checks")
     print(f"limit: {why}")
     for path in all_slots(count):
         info = owner(path)
@@ -827,10 +937,13 @@ def status(count, limit, reserve):
         else:
             held = f", {max(0, time.time() - info.since) / 60:.0f} min" if info.since else ""
             kind = info.kind or "no class: counts as foreground"
+            if not stale(info) and overran(info) is not None:
+                kind += f", over the {short_seconds() / 60:g} minutes of a short rerun"
             state = f"{'free (owner ended)' if stale(info) else 'taken'}: {info.label} (pid {info.pid}, {kind}{held})"
         print(f"{path}: {state}")
     tickets = queue()
-    print(f"queue: {len(tickets)} waiting, served in the order of arrival" if tickets else "queue: none waiting")
+    print(f"queue: {len(tickets)} waiting, short reruns first, then the others in the order of arrival" if tickets
+          else "queue: none waiting")
     for number, (_, info, running) in enumerate(tickets, 1):
         age = f", {max(0, time.time() - info.since) / 60:.0f} min" if info.since else ""
         ended = {"waiting": "", "stopped": "; stopped or unreadable: passed over until it goes on",
@@ -858,8 +971,9 @@ def read_log(path):
         if not isinstance(request, str):
             continue
         if kind == "request":
-            requests[request] = dict(kind=BACKGROUND if event.get("class") == BACKGROUND else FOREGROUND, request=at,
-                                     acquire=None, end=None, ended=None, refused=None, cancelled=False, waited=[])
+            requests[request] = dict(kind=event.get("class") if event.get("class") in CLASSES else FOREGROUND,
+                                     request=at, acquire=None, end=None, ended=None, refused=None, cancelled=False,
+                                     waited=[], overrun=False)
             continue
         entry = requests.get(request)
         if entry is None:
@@ -871,6 +985,8 @@ def read_log(path):
             entry["refused"] = event.get("reason") if event.get("reason") in REASONS else "slots"
         elif kind == "cancel":
             entry["cancelled"] = True
+        elif kind == "overrun":
+            entry["overrun"] = True
         elif kind in ("release", "reclaim") and entry["ended"] is None:
             entry["ended"] = kind
             entry["end"] = at if kind == "release" else None
@@ -903,7 +1019,8 @@ def summarize(requests):
                       total=sum(waits)),
             held=dict(median=percentile(held, 0.5), longest=max(held, default=None), total=sum(held),
                       unknown=len(acquired) - len(held)),
-            reasons={reason: reasons[reason] for reason in REASONS if reasons[reason]})
+            reasons={reason: reasons[reason] for reason in REASONS if reasons[reason]},
+            overrun=sum(1 for entry in acquired if entry["overrun"]))
     return result
 
 
@@ -933,6 +1050,9 @@ def summary(options):
         print(f"  held: median {minutes(held['median'])}, longest {minutes(held['longest'])}, "
               f"total {minutes(held['total'])}; unknown for {held['unknown']} (no release in the log, or the owner "
               "ended without one)")
+        if data["overrun"]:
+            print(f"  {data['overrun']} held the slot longer than a short rerun may "
+                  "(XCMUTATE_HEAVY_SHORT_MINUTES)")
     return 0
 
 
@@ -942,7 +1062,8 @@ def main():
     take = commands.add_parser("acquire", help="wait for a slot and take it")
     take.add_argument("label", help="who holds it and for what, e.g. 'PR 123 fixture'")
     take.add_argument("--class", dest="kind", choices=CLASSES, default=FOREGROUND,
-                      help="background: a long job, which leaves the reserved slots to others (default foreground)")
+                      help="background: a long job, which leaves the reserved slots to others; short: a rerun of minutes, "
+                           "which may also take the short lane (default foreground)")
     take.add_argument("--no-wait", action="store_true", help="exit 1 instead of waiting")
     take.add_argument("--interval", type=float, default=60, help=argparse.SUPPRESS)
     free = commands.add_parser("release", help="free the caller's slot")

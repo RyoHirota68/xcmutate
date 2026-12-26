@@ -1,0 +1,36 @@
+# The requests for slots on one Mac on a busy day (2026-12-26, 09:00 to 17:30), as arrivals: pull request checks
+# (foreground; most of them whole checks of one to three hours) and short reruns (short: `self-mutation --only` of a few mutants, the unit
+# tests, a short verify script). Holding times are those of the log; a request whose release the log does not have
+# holds 150 minutes (a whole check) or 10 (a short rerun). Served in the order of arrival, as before the class short
+# (replay this file with `short` changed to `foreground`), the short reruns wait 153 minutes on average with 4 slots,
+# about as long as they did that day.
+0 foreground 1
+1 foreground 9
+18 foreground 150
+30 foreground 33
+32 foreground 1
+47 foreground 119
+68 foreground 150
+95 short 3
+96 foreground 113
+99 foreground 160
+140 foreground 131
+150 foreground 150
+162 foreground 141
+167 short 3
+169 foreground 130
+170 short 12
+174 foreground 121
+178 foreground 150
+210 foreground 157
+236 foreground 150
+252 short 3
+260 foreground 150
+283 short 11
+310 short 11
+339 short 10
+340 short 3
+381 short 10
+459 foreground 150
+460 short 10
+473 foreground 150
