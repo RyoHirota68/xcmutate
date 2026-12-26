@@ -163,6 +163,88 @@ def keys(lines, rows):
         lines.append("")
 
 
+def markdown(text):
+    """Text for Markdown outside code spans: the characters that start emphasis, links, HTML or a table cell are escaped,
+    and the parts between backticks are kept as code."""
+    parts = one_line(text).split("`")
+    if len(parts) % 2 == 0:
+        parts = ["'".join(parts)]
+    return "`".join(part if index % 2 else re.sub(r"([\\*_\[\]<>|#~])", r"\\\1", part)
+                    for index, part in enumerate(parts))
+
+
+def witnesses(names, limit=3):
+    """At most `limit` test names, as code, and how many more there are: comparison.json keeps them all."""
+    shown = ", ".join(code(name) for name in names[:limit])
+    return shown + (f" and {len(names) - limit} more in comparison.json" if len(names) > limit else "")
+
+
+def short_code(text, limit=120):
+    """A code span of at most `limit` characters, as the reports cut a long mutated expression."""
+    text = " ".join(text.split())
+    return code(text if len(text) <= limit else text[:limit - 3] + "...")
+
+
+def detected(status, names, reused):
+    """How a run detected a mutant, from its status and the tests its report names: a Killed names tests that failed,
+    a Crash the test during which the test process crashed (a Timeout names none)."""
+    if not names:
+        text = f"the run detected it ({markdown(status or '-')}) without naming a failing test"
+    elif status == "Killed":
+        text = f"{witnesses(names)} failed on this mutation"
+    elif status == "Crash":
+        text = f"the test process crashed in {witnesses(names)} (Crash)"
+    else:
+        text = f"the run detected it ({markdown(status or '-')}) in {witnesses(names)}"
+    if reused:
+        text += " (taken over from an earlier run by `--reuse`: this run did not run the mutation)"
+    return text
+
+
+def undetected(status):
+    """What the run after observed of a mutant that it did not detect: a NotReached mutant was not run, and a Survived
+    one passed the tests that ran (with --select-tests reach, possibly only those that reach it). Both speak of the
+    tests that ran, which a selection of tests can limit."""
+    if status == "NotReached":
+        return "no test that ran reached it (NotReached), so it was not run"
+    if status == "Survived":
+        return "the tests that ran passed with it (Survived)"
+    return f"its status is {markdown(status or '-')}"
+
+
+def evidence(entry):
+    """The lines under the key of an added or lost detection (#487): where the mutation is, what it changes, and the
+    tests that failed on it in the run that detected it, as that run's report names them. A report written before the
+    fields existed gives the line, and for an added detection the tests of `killedBy`, nothing about the run before.
+    The tests are evidence about that run, not about which edit made the change."""
+    lines = []
+    where = entry["file"] + (f":{entry['line']}" if entry.get("line") else "")
+    if entry.get("original") is not None and entry.get("replacement") is not None:
+        change = " → ".join(short_code(text) if text.strip() else "(nothing)" for text in (entry["original"], entry["replacement"]))
+        lines.append(f"{code(where)} · {change}")
+    else:
+        lines.append(code(where))
+    if entry["outcome"] == "lost" and entry.get("beforeKilledBy") is not None:
+        lines.append(f"Before, {detected(entry.get('before'), entry['beforeKilledBy'], entry.get('beforeReused'))}. "
+                     f"After, {undetected(entry.get('after'))}.")
+    elif entry["outcome"] == "added":
+        lines.append(f"Now {detected(entry.get('after'), entry.get('killedBy') or [], entry.get('reused'))}.")
+    if entry["outcome"] == "lost" and entry.get("hint"):
+        lines.append(markdown(entry["hint"]))
+    return lines
+
+
+def detections(lines, rows):
+    """The keys of added or lost detections, each with its evidence, as `keys` lists them."""
+    for entry in rows[:10]:
+        lines.append("- " + code(entry["key"]))
+        lines += ["  - " + line for line in evidence(entry)]
+    if len(rows) > 10:
+        lines.append(f"- {len(rows) - 10} more in comparison.json of the artifact")
+    if rows:
+        lines.append("")
+
+
 def scope_lines(scope):
     """What the job summary and the comment say about the production files of the comparison."""
     if not scope:
@@ -194,7 +276,11 @@ def summary(result, scope=None):
                        ("undetected", "Undetected before and now")):
         rows = [entry for entry in result["entries"] if entry["outcome"] == key]
         lines += [f"**{label}: {len(rows)}**", ""]
-        keys(lines, rows)
+        if key == "lost" and any(entry.get("beforeKilledBy") for entry in rows):
+            lines += ["The tests named are those that the report of the run with the tests of the base branch names for "
+                      "the mutation. That does not show which edit lost the detection, or that no other test could "
+                      "detect it.", ""]
+        (detections if key in ("added", "lost") else keys)(lines, rows)
     unknown = sum(counts.get(key, 0) for key in ("skipped", "unmatched", "unavailable"))
     if unknown:
         lines += [f"No conclusion for {unknown} mutants (skipped, unmatched or unavailable); comparison.json gives "

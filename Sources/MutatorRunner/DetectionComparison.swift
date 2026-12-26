@@ -40,6 +40,22 @@ public enum DetectionComparison {
         public var reason: String?
         /// The tests that failed on the mutant in the run after the change.
         public var killedBy: [String]
+        /// The tests that failed on the mutant in the run before the change, as that report names them (#487). Set
+        /// only when that run detected the mutant; empty when it named no failing test (a crash or a timeout can stop
+        /// the tests before one is named). It says which tests failed then, not which edit made the loss or that no
+        /// other test could detect the mutant. Absent in results written before this field.
+        public var beforeKilledBy: [String]? = nil
+        /// True when the result of the run before, or of the run after (`reused`), was taken over from an earlier run
+        /// by `--reuse`: its tests were not run on the mutant in that run. Absent otherwise.
+        public var beforeReused: Bool? = nil
+        public var reused: Bool? = nil
+        /// The mutation, from the reports: its operator, and the text it replaces and the text it puts in place.
+        public var `operator`: String? = nil
+        public var original: String? = nil
+        public var replacement: String? = nil
+        /// A lost detection only: the input at which the original and the mutated comparison differ, when the
+        /// mutation shows it (a `boundary` mutant of a name and an integer literal; `ReportText.boundaryInput`).
+        public var hint: String? = nil
         /// With selected tests: whether one of them is among `killedBy`. Nil when no test was selected, the mutant
         /// was not detected after the change, or a selected whole target cannot be matched with a failing test that
         /// is named without its target.
@@ -109,6 +125,14 @@ public enum DetectionComparison {
             let file = (a ?? b)?.mutant.file ?? String(key[..<(key.range(of: "::")?.lowerBound ?? key.endIndex)])
             var entry = Entry(key: key, file: file, line: (a ?? b)?.mutant.start.line, before: b?.status.rawValue, after: a?.status.rawValue,
                               outcome: .unmatched, reason: nil, killedBy: a?.killedBy ?? [], bySelectedTest: nil)
+            if let mutant = (a ?? b)?.mutant {
+                entry.operator = mutant.operator.rawValue
+                entry.original = mutant.original
+                entry.replacement = mutant.replacement
+            }
+            if let b, b.status.isDetected { entry.beforeKilledBy = b.killedBy }
+            if b?.reused == true { entry.beforeReused = true }
+            if a?.reused == true { entry.reused = true }
             if let a, a.status.isDetected, !selectedTests.isEmpty {
                 entry.bySelectedTest = attribution(killedBy: a.killedBy, selectedTests: selectedTests)
             }
@@ -129,7 +153,9 @@ public enum DetectionComparison {
                     switch (b.status.isDetected, a.status.isDetected) {
                     case (false, true): entry.outcome = .added
                     case (true, true): entry.outcome = .kept
-                    case (true, false): entry.outcome = .lost
+                    case (true, false):
+                        entry.outcome = .lost
+                        entry.hint = ReportText.boundaryInput(b.mutant).map { "Test the exact boundary and assert on the result: for example \($0)." }
                     case (false, false): entry.outcome = .undetected
                     }
                 }
@@ -173,6 +199,29 @@ public enum DetectionComparison {
         return parts.joined(separator: ", ")
     }
 
+    /// At most `limit` test names, and how many more there are: the JSON result keeps them all.
+    static func names(_ tests: [String], limit: Int = 5) -> String {
+        tests.count > limit ? tests.prefix(limit).joined(separator: ", ") + " and \(tests.count - limit) more (all in the JSON result)" : tests.joined(separator: ", ")
+    }
+
+    /// How a run detected a mutant, from its status and the tests its report names: a Killed names tests that failed,
+    /// a Crash the test during which the test process crashed; a Timeout names none. A result taken over
+    /// by `--reuse` was not run, and the names come from an earlier run.
+    static func witnessed(_ status: String?, _ tests: [String], reused: Bool) -> String {
+        var text: String
+        if tests.isEmpty {
+            text = "detected (\(status ?? "-")); the run named no failing test"
+        } else {
+            switch status {
+            case MutantStatus.killed.rawValue?: text = "failed in \(names(tests))"
+            case MutantStatus.crash.rawValue?: text = "the test process crashed in \(names(tests)) (Crash)"
+            default: text = "detected (\(status ?? "-")) in \(names(tests))"
+            }
+        }
+        if reused { text += ", taken over from an earlier run by --reuse (not run in this one)" }
+        return text
+    }
+
     /// The text of the comparison.
     public static func text(_ result: Result) -> String {
         var lines: [String] = []
@@ -193,11 +242,21 @@ public enum DetectionComparison {
             lines.append("\(outcome.rawValue):")
             for entry in shown {
                 var line = "  \(entry.file)\(entry.line.map { ":\($0)" } ?? "") \(entry.before ?? "-") -> \(entry.after ?? "-")"
-                if !entry.killedBy.isEmpty, entry.outcome == .added { line += " by \(entry.killedBy.joined(separator: ", "))" }
+                if !entry.killedBy.isEmpty, entry.outcome == .added { line += " by \(names(entry.killedBy))" }
                 if let selected = entry.bySelectedTest { line += selected ? " (a selected test)" : " (not a selected test)" }
                 else if !result.selectedTests.isEmpty, entry.after.flatMap(MutantStatus.init(rawValue:))?.isDetected == true { line += " (whether by a selected test cannot be told)" }
                 lines.append(line)
                 lines.append("    key: \(entry.key)")
+                if let original = entry.original, let replacement = entry.replacement, outcome == .added || outcome == .lost {
+                    lines.append("    mutation: \(entry.operator.map { "\($0) " } ?? "")\(original.isEmpty ? "(nothing)" : ReportText.oneLine(original)) -> \(replacement.isEmpty ? "(nothing)" : ReportText.oneLine(replacement))")
+                }
+                if outcome == .added, entry.killedBy.isEmpty || entry.after != MutantStatus.killed.rawValue || entry.reused == true {
+                    lines.append("    after: " + witnessed(entry.after, entry.killedBy, reused: entry.reused == true))
+                }
+                if outcome == .lost, let before = entry.beforeKilledBy {
+                    lines.append("    before: " + witnessed(entry.before, before, reused: entry.beforeReused == true) + "; after: \(entry.after ?? "-")")
+                }
+                if let hint = entry.hint { lines.append("    hint: \(hint)") }
                 if let reason = entry.reason, outcome != .added, outcome != .lost { lines.append("    why: \(reason)") }
             }
         }

@@ -3,12 +3,15 @@
 # with the environment variables of a pull_request event, on a git repository made from Fixtures/Impact:
 #
 #   1. a pull request that adds an assertion at 100 to PriceTests: the boundary mutant of discounted(_:) goes from
-#      Survived to Killed (added), in comparison.json and in the comment; neither report is of a dirty checkout
+#      Survived to Killed (added), in comparison.json and in the comment, which names the test that fails on it now;
+#      neither report is of a dirty checkout
 #   2. a pull request that leaves testDiscount without assertions: the ternary-swap mutant of discounted(_:) goes
 #      from Killed to Survived (lost), shown apart from the boundary mutant that stays undetected; with
 #      fail-on-survived, the exit code stays 0 (the gates are not applied in this mode)
 #      2b. the same with fail-on-lost: the outputs say lost (1), the tool's exit code 0 stays in the outputs, the last
-#          step (result.sh) fails, and the comment (comment.sh, with a stand-in gh) names exactly the one lost key
+#          step (result.sh) fails, and the comment (comment.sh, with a stand-in gh) names exactly the one lost key,
+#          with the test that failed on it before (#487); the summary of a comparison.json written before that field
+#          gives the key alone, and a test name with Markdown punctuation stays code
 #   3. a pull request that also changes production code: one run as usual, no comparison
 #   4. an unknown value of the input: exit code 64 in the outputs
 #   5. a test with companions (README.md, CHANGELOG.md, docs/, changelog.d/): compared, the companions listed
@@ -130,6 +133,8 @@ run_case added
 grep -qx exit-code=0 "$tmp/output" || fail "added: $(cat "$tmp/output")"
 [[ "$(outcome added)" == "boundary Survived Killed" ]] || fail "added: $(outcome added)"
 grep -q 'Detected now, not before: 1' mutation-report/comment.md || fail "added: the comment has no comparison"
+grep -qE '^  - Now `[^`]*testDiscount[^`]*` failed on this mutation\.$' mutation-report/comment.md \
+  || fail "added: the comment does not name the test that fails on it now: $(cat mutation-report/comment.md)"
 test -s mutation-report/progress.jsonl || fail "added: no progress file"
 test -s mutation-report/progress-before.jsonl || fail "added: no progress file of the run before"
 not_dirty added
@@ -146,6 +151,15 @@ grep -qx exit-code=0 "$tmp/output" || fail "lost: fail-on-survived was applied: 
 [[ "$(outcome lost)" == "ternary-swap Killed Survived" ]] || fail "lost: $(outcome lost)"
 [[ "$(outcome undetected)" == "boundary Survived Survived" ]] || fail "lost: undetected $(outcome undetected)"
 grep -q 'Detected before, not now: 1' mutation-report/comment.md || fail "lost: the comment does not show it"
+# The test that failed on it before, from the report of the run before; none in the field of the run after (#487)
+/usr/bin/python3 - <<'PY' || fail "lost: the tests that failed on it: $(cat mutation-report/comparison.json)"
+import json
+[entry] = [e for e in json.load(open("mutation-report/comparison.json"))["entries"] if e["outcome"] == "lost"]
+assert entry["killedBy"] == [] and any("testDiscount" in name for name in entry["beforeKilledBy"]), entry
+assert entry["original"] and entry["operator"] == "ternary-swap", entry
+PY
+grep -qE '^  - Before, `[^`]*testDiscount[^`]*` failed on this mutation\. After, the tests that ran passed with it \(Survived\)\.$' mutation-report/comment.md \
+  || fail "lost: the comment does not name the test that failed on it before: $(cat mutation-report/comment.md)"
 not_dirty lost
 echo "  ok: $(outcome lost | tr '\n' ';') (lost); $(grep 'Detected\|Undetected' mutation-report/comment.md | tr '\n' ' ')"
 lost_key="$(key_of ternary-swap)"
@@ -174,6 +188,28 @@ if env "${steps[@]}" GITHUB_STEP_SUMMARY="$tmp/summary" "$root/action/result.sh"
 fi
 grep -q '::error::xcmutate: fail-on-lost: the tests of this pull request no longer detect 1 mutant' "$tmp/log-result" || fail "lost-gate: $(cat "$tmp/log-result")"
 grep -q 'Gate failed' "$tmp/summary" || fail "lost-gate: the job summary has no failed gate"
+grep -q 'failed on this mutation' "$tmp/comment.txt" || fail "lost-gate: the comment does not name the test that failed before"
+# A comparison.json of an earlier version, without the fields of #487: the key alone. A name with Markdown punctuation:
+# as code, unescaped inside it
+/usr/bin/python3 - "$root/action/compare-tests.py" <<'PY' || fail "lost-gate: the summary of an older or unusual comparison.json"
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("compare_tests", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+result = json.load(open("mutation-report/comparison.json"))
+[lost] = [e for e in result["entries"] if e["outcome"] == "lost"]
+older = json.loads(json.dumps(result))
+for entry in older["entries"]:
+    for name in ("beforeKilledBy", "operator", "original", "replacement", "hint"):
+        entry.pop(name, None)
+text = module.summary(older)
+assert "- `%s`\n  - `%s:%d`\n" % (lost["key"], lost["file"], lost["line"]) in text and "failed on this mutation" not in text, text
+for entry in result["entries"]:
+    if entry["outcome"] == "lost":
+        entry["beforeKilledBy"] = ["ShopTests/PriceTests/test_a*b[c]|<d>()"]
+text = module.summary(result)
+assert "Before, `ShopTests/PriceTests/test_a*b[c]|<d>()` failed on this mutation." in text, text
+PY
 echo "  ok: comparison-status lost, comparison-lost 1, exit-code 0, the last step fails, the comment names $lost_key"
 
 echo "== 3. a pull request that also changes production code: one run"

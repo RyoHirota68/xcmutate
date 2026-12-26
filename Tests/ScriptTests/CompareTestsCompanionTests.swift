@@ -340,4 +340,54 @@ import Testing
             #expect(result.output == "a\nTrue 1\nincomplete: xcmutate.yml\n", "\(result.output)")
         }
     }
+
+    /// The comment and the job summary give, under the key of a lost detection, the tests that failed on it in the run
+    /// with the tests of the base branch, and under an added one the tests that fail on it now (#487). Names are code,
+    /// the hint is escaped, long lists are cut, and a comparison.json written before the fields gives only the key.
+    @Test func detectionsNameTheTestsThatFailedOnThemAndOlderResultsGiveTheKeys() throws {
+        try withTemporaryDirectory { directory in
+            let result = #"""
+                {"counts": {"added": 1, "lost": 4}, "problems": [], "entries": [
+                 {"key": "Sources/Price.swift::Price.minimum::boundary::1", "file": "Sources/Price.swift", "line": 42,
+                  "before": "Killed", "after": "Survived", "outcome": "lost", "killedBy": [],
+                  "beforeKilledBy": ["PriceTests/test_min*[x]()", "A/b()", "C/d()", "E/f()"], "operator": "boundary",
+                  "original": ">=", "replacement": ">",
+                  "hint": "Test the exact boundary and assert on the result: for example min_price = 5_000, where `>=` and `>` differ."},
+                 {"key": "k2", "file": "S.swift", "line": 1, "before": "Timeout", "after": "Survived", "outcome": "lost",
+                  "killedBy": [], "beforeKilledBy": [], "original": "x()", "replacement": ""},
+                 {"key": "k3", "file": "S.swift", "line": 2, "before": "Survived", "after": "Killed", "outcome": "added",
+                  "killedBy": ["T/`odd`()"]},
+                 {"key": "k4", "file": "S.swift", "line": 3, "before": "Killed", "after": "Survived", "outcome": "lost", "killedBy": []},
+                 {"key": "k5", "file": "S.swift", "line": 4, "before": "Crash", "after": "Survived", "outcome": "lost", "killedBy": [],
+                  "beforeKilledBy": ["CartTests/testC()"], "beforeReused": true, "original": "\#(String(repeating: "x", count: 130))", "replacement": ""}]}
+                """#
+            let done = try Self.python("print(module.summary(json.loads(\(String(reflecting: result)))), end='')", in: directory)
+            #expect(done.status == 0, "\(done.output)")
+            let text = done.output
+            #expect(text.contains("""
+                - `Sources/Price.swift::Price.minimum::boundary::1`
+                  - `Sources/Price.swift:42` · `>=` → `>`
+                  - Before, `PriceTests/test_min*[x]()`, `A/b()`, `C/d()` and 1 more in comparison.json failed on this mutation. After, the tests that ran passed with it (Survived).
+                  - Test the exact boundary and assert on the result: for example min\\_price = 5\\_000, where `>=` and `>` differ.
+                - `k2`
+                  - `S.swift:1` · `x()` → (nothing)
+                  - Before, the run detected it (Timeout) without naming a failing test. After, the tests that ran passed with it (Survived).
+                - `k4`
+                  - `S.swift:3`
+
+                """), "\(text)")
+            #expect(text.contains("- `k3`\n  - `S.swift:2`\n  - Now `T/'odd'()` failed on this mutation.\n"), "\(text)")
+            #expect(text.contains("That does not show which edit lost the detection"), "\(text)")
+            #expect(text.contains("- `k5`\n  - `S.swift:4` · `\(String(repeating: "x", count: 117))...` → (nothing)\n  - Before, the test process crashed in `CartTests/testC()` (Crash) (taken over from an earlier run by `--reuse`: this run did not run the mutation). After, the tests that ran passed with it (Survived).\n"), "\(text)")
+            #expect(text.contains("**Detected before, not now: 4**") && text.contains("**Detected now, not before: 1**"), "\(text)")
+            // NotReached after the change: not run, which is not a run in which the tests passed
+            let notReached = try Self.python("""
+                print(module.evidence({"key": "k", "file": "a.swift", "line": 1, "outcome": "lost", "before": "Killed",
+                                       "after": "NotReached", "beforeKilledBy": ["T/t()"]})[1])
+                """, in: directory)
+            #expect(notReached.output == "Before, `T/t()` failed on this mutation. After, no test that ran reached it (NotReached), so it was not run.\n", "\(notReached.output)")
+            let markdown = try Self.python("print(module.markdown('a*b_c [d](e) <f> | `x*y` odd ` tick'))", in: directory)
+            #expect(markdown.output.trimmingCharacters(in: .newlines) == #"a\*b\_c \[d\](e) \<f\> \| 'x\*y' odd ' tick"#, "\(markdown.output)")
+        }
+    }
 }
