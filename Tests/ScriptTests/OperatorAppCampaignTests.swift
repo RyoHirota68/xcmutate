@@ -132,6 +132,49 @@ import Testing
         }
     }
 
+    /// The rule per project as well, each with the incomplete runs of its own.
+    @Test func comparesEachOperatorWithTheRulePerProject() throws {
+        let rows = try #require(try Self.summary()["operators_by_project"] as? [[String: Any]])
+        let returnValue = try #require(rows.first { $0["project"] as? String == "AppA" && $0["operator"] as? String == "return-value" })
+        #expect(returnValue["verdict"] as? String == "revisit: 15% of the reached are equivalent (at most 10%) (on incomplete runs: appa-1 (unevaluated, collateral), appa-2 (collateral, skippedFiles))")
+        // The validation project has no rows here
+        #expect(!rows.contains { $0["project"] as? String == "AppB" })
+    }
+
+    /// A journal that a later run in the same work directory wrote gives no order for this one.
+    @Test func ignoresTheJournalOfAnotherRun() throws {
+        try withTemporaryDirectory { directory in
+            let campaign = directory.appendingPathComponent("campaign")
+            try FileManager.default.copyItem(at: Self.fixtures, to: campaign)
+            let journal = campaign.appendingPathComponent("journals/appa-1.jsonl")
+            let text = try String(contentsOf: journal, encoding: .utf8).replacingOccurrences(of: "2026-12-27T00:00:00Z", with: "2026-12-27T01:00:00Z")
+            try text.write(to: journal, atomically: true, encoding: .utf8)
+            let result = try Self.run(["--json", "-"], campaign: campaign)
+            let summary = try #require(try JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
+            let runs = try #require(summary["runs"] as? [[String: Any]])
+            #expect(runs.first { $0["run"] as? String == "appa-1" }?["order_observed"] as? Bool == false)
+        }
+    }
+
+    /// A report of some keys only is not a run of the diff; a merge of shards adds up the times of its shards.
+    @Test func refusesAReportOfSomeKeysAndMarksMergedShards() throws {
+        try withTemporaryDirectory { directory in
+            let campaign = directory.appendingPathComponent("campaign")
+            try FileManager.default.copyItem(at: Self.fixtures, to: campaign)
+            let report = campaign.appendingPathComponent("reports/appa-2.json")
+            var fields = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: report)) as? [String: Any])
+            fields["mergedShards"] = 3
+            try JSONSerialization.data(withJSONObject: fields).write(to: report)
+            let merged = try Self.run(["--json", "-"], campaign: campaign)
+            let summary = try #require(try JSONSerialization.jsonObject(with: Data(merged.output.utf8)) as? [String: Any])
+            #expect((summary["gaps"] as? [String: Any])?["total_summed_over_shards"] as? Bool == true)
+            fields["scope"] = "retry"
+            try JSONSerialization.data(withJSONObject: fields).write(to: report)
+            let retry = try Self.run([], campaign: campaign)
+            #expect(retry.status == 1 && retry.output.contains("reports/appa-2.json: a report of scope retry holds only the mutants it was given"), "\(retry.output)")
+        }
+    }
+
     @Test func refusesARunListedTwice() throws {
         try withTemporaryDirectory { directory in
             let campaign = directory.appendingPathComponent("campaign")
@@ -183,8 +226,10 @@ import Testing
         let reused = try #require(row("contains()"))
         #expect(reused["duration_seconds"] is NSNull && reused["missing"] as? [String] == [])
         let noVersion = try #require(row("tax()"))
-        #expect(noVersion["missing"] as? [String] == ["tool_version", "execution_order"] && noVersion["gap"] as? String == "key:Sources/App/Cart.swift::tax()::boundary::0000")
-        #expect(first["run"] as? String == "appa-1" && first["test_settings"] as? String == "--select-tests reach")
+        #expect(noVersion["missing"] as? [String] == ["tool_version", "exclusions", "execution_order"] && noVersion["gap"] as? String == "key:Sources/App/Cart.swift::tax()::boundary::0000")
+        #expect(first["run"] as? String == "appa-1" && first["test_settings"] as? String == "--select-tests reach" && first["exclusions"] as? String == "Tests/UITests")
+        // Settled twice in the journal: the later record takes its place, as the tool reads it
+        #expect(Self.number(row("total()")?["execution_order"]) == 3)
         let validation = try #require(row("price()"))
         #expect(validation["purpose"] as? String == "validation" && validation["review_label"] as? String == "withheld" && validation["gap"] is NSNull)
         let withLabels = try Self.rows("--validation-rows")
