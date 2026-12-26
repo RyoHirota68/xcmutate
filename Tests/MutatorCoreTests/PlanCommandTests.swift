@@ -503,7 +503,13 @@ import Testing
             #expect(run["arguments"] as? [String] == ["xcmutate", "run"] + typed)
             let without = try xcmutate(["plan", "--json"] + typed, in: directory).plan()
             #expect((without["run"] as? [String: Any])?["arguments"] as? [String] == run["arguments"] as? [String])
-            #expect((without["estimate"] as? [String: Any])?["source"] as? String == "guide")
+            // The guide measured on macOS only: on Linux there is no estimate without a report
+            #if os(macOS)
+            let guideSource = "guide"
+            #else
+            let guideSource = "none"
+            #endif
+            #expect((without["estimate"] as? [String: Any])?["source"] as? String == guideSource)
             // The text says what the JSON says
             let text = try xcmutate(["plan"] + typed + ["--timing-report=\(report.path)"], in: directory).stdout
             let low = try #require(estimate["lowSeconds"] as? Double)
@@ -527,7 +533,7 @@ import Testing
             #expect(refused.status == 0)
             let refusedPlan = try refused.plan()
             let other = try #require(refusedPlan["estimate"] as? [String: Any])
-            #expect(other["rejected"] as? String == "it ran with --runner xcodebuild, and the planned run with swiftpm" && other["source"] as? String == "guide")
+            #expect(other["rejected"] as? String == "it ran with --runner xcodebuild, and the planned run with swiftpm" && other["source"] as? String == guideSource)
             // A container is compared as typed, relative to the directory of the command, as the report records it
             try RunTimeEstimateTests.report(root: root) { object in
                 object["reproduction"] = ["mutantArguments": [String](), "projectArguments": ["--package", "../.", "--runner", "swiftpm"], "directory": "Sources"]
