@@ -1,26 +1,27 @@
 #!/usr/bin/python3
 """Replays arrivals of heavy local checks against the slots of scripts/heavy-slot.py, with the reservation for
-foreground checks and without it, and compares how long pull requests wait, when the background jobs finish and how
+foreground checks and without it (or, with --short-lane, with the short lane and without it), and compares how long pull requests wait, when the background jobs finish and how
 many slot-minutes stay idle while a job waits.
 
     scripts/heavy-slot-replay.py <arrivals>                     # simulated, in minutes, with no time passing
     scripts/heavy-slot-replay.py --from-log [<log>]             # the requests of heavy-slot.py's log as arrivals
     scripts/heavy-slot-replay.py <arrivals> --live --seconds-per-minute 1   # the real heavy-slot.py, with sleeps
 
-Arrivals are lines `<minute> <foreground|background> <minutes held>`, with `#` for comments; the minute counts from
+Arrivals are lines `<minute> <foreground|background|short> <minutes held>`, with `#` for comments; the minute counts from
 the start of the replay. scripts/fixtures/heavy-slot/release-pilot.txt is an example: the parts of a self-mutation run
 and the pull requests that arrive meanwhile. With --from-log, a request's arrival is its time and its length the time
 it held a slot; requests that were refused, cancelled or have no release are left out, and the output says how many.
 
 The simulation decides with heavy-slot.py's own rule (`refusal`). A job that is refused waits, and every waiting job
-that the rule allows starts as soon as a slot is freed, in the order they arrived; the load limit is not simulated,
+that the rule allows starts as soon as a slot is freed, short jobs first and the others in the order they arrived; the load limit is not simulated,
 and the real script looks only once a minute, so real waits are up to a minute longer. --live runs heavy-slot.py in a
 temporary directory instead, each job a shell that takes a slot, sleeps for its length and releases it, and reads
 the times from the script's log; a minute of the arrivals lasts --seconds-per-minute seconds, the script looks every
 quarter of that, and the load limit is set out of reach, so that only the slots decide.
 
 Options: --slots N (default 4, as heavy-slot.py), --reserve R (the reservation to compare with none; default 1),
---json.
+--short-lane L (compare the short lane L with none instead, both with the reservation R), --json.
+scripts/fixtures/heavy-slot/short-reruns.txt is a day on which short reruns waited behind whole checks.
 """
 
 import argparse
@@ -71,7 +72,7 @@ def arrivals_from_log(path):
     return sorted(jobs, key=lambda job: job["arrive"]), len(requests) - len(usable)
 
 
-def simulate(jobs, count, reserve):
+def simulate(jobs, count, reserve, lane=0):
     """Starts and ends of `jobs` (minutes) under the rule of heavy-slot.py: a list of dicts with arrive, start, end."""
     pending = [dict(job) for job in jobs]
     waiting, running, done = [], [], []
@@ -84,9 +85,11 @@ def simulate(jobs, count, reserve):
             done.append(job)
         while pending and pending[0]["arrive"] <= clock:
             waiting.append(pending.pop(0))
-        for job in list(waiting):
+        # Short jobs first, as heavy-slot.py serves them; the others in the order of arrival
+        for job in sorted(waiting, key=lambda job: (job["kind"] != heavy.SHORT, job["arrive"])):
             background = sum(1 for other in running if other["kind"] == heavy.BACKGROUND)
-            if heavy.refusal(job["kind"], len(running), background, count, reserve) is None:
+            short = sum(1 for other in running if other["kind"] == heavy.SHORT)
+            if heavy.refusal(job["kind"], len(running), background, count, reserve, short, lane) is None:
                 waiting.remove(job)
                 job["start"], job["end"] = clock, clock + job["length"]
                 running.append(job)
@@ -95,7 +98,7 @@ def simulate(jobs, count, reserve):
     return sorted(done, key=lambda job: (job["arrive"], job["start"]))
 
 
-def live(jobs, count, reserve, scale):
+def live(jobs, count, reserve, scale, lane=0):
     """Runs `jobs` with the real heavy-slot.py in a temporary directory; returns them with arrive, start and end in
     minutes, read from the script's log."""
     directory = tempfile.mkdtemp(prefix="heavy-slot-replay-")
@@ -103,6 +106,7 @@ def live(jobs, count, reserve, scale):
         log = os.path.join(directory, "log")
         environment = dict(os.environ, XCMUTATE_HEAVY_LOCK=os.path.join(directory, "lock"), XCMUTATE_HEAVY_LOG=log,
                            XCMUTATE_HEAVY_SLOTS=str(count), XCMUTATE_HEAVY_RESERVE=str(reserve),
+                           XCMUTATE_HEAVY_SHORT_LANE=str(lane),
                            XCMUTATE_HEAVY_MAX_LOAD="1e12")
         for name in ("XCMUTATE_HEAVY_TEST_NOW", "XCMUTATE_HEAVY_TEST_LOAD", "XCMUTATE_HEAVY_TEST_LOAD_FILE",
                      "XCMUTATE_HEAVY_CONF"):    # the config file of the temporary slots: none
@@ -150,7 +154,7 @@ def measure(jobs, count):
                     mean=sum(values) / len(values) if values else None, longest=max(values, default=None))
     background = [job for job in jobs if job["kind"] == heavy.BACKGROUND]
     return dict(
-        foreground=waits(heavy.FOREGROUND), background=waits(heavy.BACKGROUND),
+        foreground=waits(heavy.FOREGROUND), background=waits(heavy.BACKGROUND), short=waits(heavy.SHORT),
         background_done=max((job["end"] for job in background), default=None),
         all_done=max((job["end"] for job in jobs), default=None),
         idle_slot_minutes_while_waiting=idle_while_waiting(jobs, count))
@@ -168,6 +172,7 @@ def main():
     parser.add_argument("--seconds-per-minute", type=float, default=1.0, help="with --live: a minute's length")
     parser.add_argument("--slots", type=int, default=heavy.setting("XCMUTATE_HEAVY_SLOTS", 4, int))
     parser.add_argument("--reserve", type=int, default=1, help="the reservation to compare with none (default 1)")
+    parser.add_argument("--short-lane", type=int, help="compare this short lane with none, with the reservation")
     parser.add_argument("--json", action="store_true", help="print JSON")
     options = parser.parse_args()
     if options.slots < 1 or options.seconds_per_minute <= 0:
@@ -182,12 +187,16 @@ def main():
     if not jobs:
         sys.exit("heavy-slot-replay: no arrivals")
     results = {}
-    for reserve in (options.reserve, 0):
+    if options.short_lane is not None:
+        compared = [(f"lane {lane}", options.reserve, lane) for lane in (options.short_lane, 0)]
+    else:
+        compared = [(f"reserve {reserve}", reserve, 0) for reserve in (options.reserve, 0)]
+    for name, reserve, lane in compared:
         if options.live:
-            replayed = live(jobs, options.slots, reserve, options.seconds_per_minute)
+            replayed = live(jobs, options.slots, reserve, options.seconds_per_minute, lane)
         else:
-            replayed = simulate(jobs, options.slots, reserve)
-        results[f"reserve {reserve}"] = measure(replayed, options.slots)
+            replayed = simulate(jobs, options.slots, reserve, lane)
+        results[name] = measure(replayed, options.slots)
     if options.json:
         print(json.dumps(dict(slots=options.slots, mode="live" if options.live else "simulated", jobs=len(jobs),
                               left_out=left_out, results=results), indent=2, sort_keys=True))
@@ -202,6 +211,11 @@ def main():
         ("foreground wait, mean", lambda r: number(r["foreground"]["mean"])),
         ("foreground wait, longest", lambda r: number(r["foreground"]["longest"])),
         ("background wait, mean", lambda r: number(r["background"]["mean"])),
+    ] + ([
+        ("short jobs that waited 1 min or more", lambda r: f"{r['short']['waited']} of {r['short']['jobs']}"),
+        ("short wait, mean", lambda r: number(r["short"]["mean"])),
+        ("short wait, longest", lambda r: number(r["short"]["longest"])),
+    ] if any(job["kind"] == heavy.SHORT for job in jobs) else []) + [
         ("background jobs done at", lambda r: number(r["background_done"])),
         ("all jobs done at", lambda r: number(r["all_done"])),
         ("idle slot-minutes while a job waited", lambda r: number(r["idle_slot_minutes_while_waiting"])),

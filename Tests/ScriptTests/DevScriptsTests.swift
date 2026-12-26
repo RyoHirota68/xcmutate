@@ -273,6 +273,105 @@ import Testing
         }
     }
 
+    /// A short waiter is served before the others that asked earlier, which keep their order among themselves, and a
+    /// caller that is not short does not pass a short waiter.
+    @Test func shortRerunsAreServedFirst() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let owners = try (0..<6).map { _ in try Self.owner() }
+            defer { owners.forEach { Self.stop($0) } }
+            for index in 0..<2 {
+                let taken = try Self.run(prefix, ["acquire", "PR \(index)", "--no-wait", "--pid", "\(owners[index].processIdentifier)"])
+                #expect(taken.status == 0, "\(taken.output)")
+            }
+            func wait(_ index: Int, _ kind: String) throws -> Process {
+                try Self.start(prefix, ["acquire", "\(kind) \(index)", "--class", kind, "--interval", "0.1",
+                                        "--pid", "\(owners[index].processIdentifier)"], slots: 2)
+            }
+            let first = try wait(2, "foreground")
+            defer { Self.stop(first) }
+            #expect(Self.eventually(within: 30) { Self.tickets(prefix).count == 1 })
+            let second = try wait(3, "foreground")
+            defer { Self.stop(second) }
+            #expect(Self.eventually(within: 30) { Self.tickets(prefix).count == 2 })
+            let short = try wait(4, "short")
+            defer { Self.stop(short) }
+            #expect(Self.eventually(within: 30) { Self.tickets(prefix).count == 3 })
+            let status = try Self.run(prefix, ["status"])
+            #expect(status.output.contains("queue: 3 waiting, short reruns first"), "\(status.output)")
+            // A free slot goes to the short waiter, and one caller with --no-wait does not pass it
+            _ = try Self.run(prefix, ["release", "--pid", "\(owners[0].processIdentifier)"])
+            #expect(Self.ends(short, within: 30) && short.terminationStatus == 0)
+            #expect(first.isRunning && second.isRunning)
+            _ = try Self.run(prefix, ["release", "--pid", "\(owners[1].processIdentifier)"])
+            #expect(Self.ends(first, within: 30) && first.terminationStatus == 0)
+            #expect(second.isRunning)
+            // A foreground caller does not pass a short waiter that came after it
+            let late = try wait(5, "short")
+            defer { Self.stop(late) }
+            #expect(Self.eventually(within: 30) { Self.tickets(prefix).count == 2 })
+            _ = try Self.run(prefix, ["release", "--pid", "\(owners[4].processIdentifier)"])
+            #expect(Self.ends(late, within: 30) && late.terminationStatus == 0, "\((try? String(contentsOfFile: prefix.path + ".log", encoding: .utf8)) ?? "")")
+            #expect(second.isRunning)
+        }
+    }
+
+    /// With the short lane, the owners that are not short leave its slot free, the background limit is counted from what
+    /// they may hold, a short rerun takes the lane even behind a waiter that the lane keeps out, and a short owner that
+    /// holds its slot too long is logged.
+    @Test func theShortLaneKeepsASlotForShortReruns() throws {
+        try withTemporaryDirectory { directory in
+            let prefix = directory.appendingPathComponent("lock")
+            let lane = ["XCMUTATE_HEAVY_SHORT_LANE": "1"]
+            let owners = try (0..<7).map { _ in try Self.owner() }
+            defer { owners.forEach { Self.stop($0) } }
+            func take(_ index: Int, _ kind: String) throws -> (status: Int32, output: String) {
+                try Self.run(prefix, ["acquire", "\(kind) \(index)", "--class", kind, "--no-wait",
+                                      "--pid", "\(owners[index].processIdentifier)"], slots: 4, environment: lane)
+            }
+            // Of 4 slots, 3 for checks that are not short, and of those 2 for background ones (the reservation)
+            #expect(try take(0, "background").status == 0)
+            #expect(try take(1, "background").status == 0)
+            let third = try take(2, "background")
+            #expect(third.status == 1 && third.output.contains("background checks hold 2 of the 3 slots"), "\(third.output)")
+            #expect(try take(2, "foreground").output == prefix.path + "3\n")
+            let kept = try take(3, "foreground")
+            #expect(kept.status == 1 && kept.output.contains("the other 1 is kept for short reruns"), "\(kept.output)")
+            let status = try Self.run(prefix, ["status"], slots: 4, environment: lane)
+            #expect(status.output.contains("4 slots, 1 kept for short reruns, at most 2 for background checks"), "\(status.output)")
+
+            // A foreground waiter that the lane keeps out holds nothing: a short rerun after it takes the lane
+            let waiter = try Self.start(prefix, ["acquire", "foreground 3", "--interval", "0.1",
+                                                 "--pid", "\(owners[3].processIdentifier)"], slots: 4, environment: lane)
+            defer { if waiter.isRunning { waiter.terminate() } }
+            usleep(500_000)
+            #expect(try take(4, "short").output == prefix.path + "4\n")
+            let full = try take(5, "short")
+            #expect(full.status == 1 && full.output.contains("all 4 slots are taken"), "\(full.output)")
+            // The waiter goes on when a slot that is not the lane's opens, and a short rerun may take any free slot
+            _ = try Self.run(prefix, ["release", "--pid", "\(owners[2].processIdentifier)"], slots: 4, environment: lane)
+            #expect(Self.ends(waiter, within: 30) && waiter.terminationStatus == 0)
+            _ = try Self.run(prefix, ["release", "--pid", "\(owners[0].processIdentifier)"], slots: 4, environment: lane)
+            #expect(try take(5, "short").output == prefix.path + "\n")
+
+            // A short owner that held its slot longer than XCMUTATE_HEAVY_SHORT_MINUTES is marked and logged
+            let path = prefix.path + "4/owner"
+            let text = try String(contentsOfFile: path, encoding: .utf8)
+            let hourAgo = Int(Date().timeIntervalSince1970) - 3600
+            try text.replacingOccurrences(of: #"since \d+"#, with: "since \(hourAgo)", options: .regularExpression)
+                .write(toFile: path, atomically: true, encoding: .utf8)
+            let late = try Self.run(prefix, ["status"], slots: 4, environment: lane)
+            #expect(late.output.contains("short, over the 30 minutes of a short rerun"), "\(late.output)")
+            let released = try Self.run(prefix, ["release", "--pid", "\(owners[4].processIdentifier)"], slots: 4, environment: lane)
+            #expect(released.output.contains("held \(prefix.path)4 for 60 minutes, longer than the 30"), "\(released.output)")
+            let summary = try Self.run(prefix, ["summary"], slots: 4, environment: lane)
+            #expect(summary.output.contains("short: 3 requests, 2 acquired"), "\(summary.output)")
+            #expect(summary.output.contains("1 held the slot longer than a short rerun may"), "\(summary.output)")
+            // The refused caller, and the waiter, which on a loaded Mac may look first only once every slot is taken
+            #expect(summary.output.contains(/waited or refused because of: (slots 1, lane [12]|lane 2)\n/), "\(summary.output)")
+        }
+    }
+
     /// Callers that try at the same moment never hold more than the slots, nor background owners more than their share.
     @Test func simultaneousAttemptsKeepTheLimits() throws {
         try withTemporaryDirectory { directory in
@@ -825,6 +924,30 @@ import Testing
             try "0 sideways 10\n".write(to: bad, atomically: true, encoding: .utf8)
             let refused = try #require(runProcess("/usr/bin/python3", [Self.script, bad.path]))
             #expect(refused.status != 0 && refused.output.contains("bad.txt:1"), "\(refused.output)")
+        }
+    }
+
+    /// Short jobs go before the others that wait; with --short-lane, a slot kept for them is compared with none.
+    @Test func comparesTheShortLaneWithNone() throws {
+        try withTemporaryDirectory { directory in
+            let arrivals = directory.appendingPathComponent("arrivals.txt")
+            // Two whole checks arrive at once, a third at minute 5, a short rerun at minute 10
+            try "0 foreground 60\n0 foreground 120\n5 foreground 60\n10 short 5\n"
+                .write(to: arrivals, atomically: true, encoding: .utf8)
+            let result = try #require(runProcess("/usr/bin/python3", [Self.script, arrivals.path, "--slots", "2", "--short-lane", "1", "--json"]))
+            #expect(result.status == 0, "\(result.output)")
+            let json = try #require(JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
+            let results = try #require(json["results"] as? [String: [String: Any]])
+            let lane = try #require(results["lane 1"]), none = try #require(results["lane 0"])
+            // No lane: at minute 60 the short rerun takes the freed slot before the check that waited longer
+            #expect((none["short"] as? [String: Any])?["longest"] as? Double == 50)
+            #expect((none["foreground"] as? [String: Any])?["longest"] as? Double == 60)
+            // A lane of one of two slots: the whole checks run one at a time (the third starts at minute 180, 175 after
+            // it arrived); the short rerun starts at once
+            #expect((lane["short"] as? [String: Any])?["longest"] as? Double == 0)
+            #expect((lane["foreground"] as? [String: Any])?["longest"] as? Double == 175)
+            let text = try #require(runProcess("/usr/bin/python3", [Self.script, arrivals.path, "--slots", "2", "--short-lane", "1"]))
+            #expect(text.output.contains("short wait, longest"), "\(text.output)")
         }
     }
 

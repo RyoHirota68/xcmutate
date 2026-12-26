@@ -4,7 +4,8 @@
 # mutants of its shard (FAKE_KEYS keys K0 …, split with ShardAssignment's hash; a run cut short holds half of them and
 # names the rest as pending) and records its exit status. With FAKE_STOP_BEFORE_REPORT, SIGTERM ends it without a
 # report, as in a build or baseline. FAKE_STATUS is the exit status of a run that was not cut short. A part named in the file FAKE_CUT is cut short once per
-# mention; one named in FAKE_FAIL fails once per mention (exit 1, no report). SIGTERM cuts the run short.
+# mention; one named in FAKE_FAIL fails once per mention (exit 1, no report). SIGTERM cuts the run short. While the file
+# FAKE_HOLD exists, the run goes on after FAKE_SECONDS, so that a test decides when the parts end, not the clock.
 import hashlib, json, os, signal, subprocess, sys, time
 out = os.environ["SELF_MUTATION_OUT"]; os.makedirs(out, exist_ok=True)
 repo = os.getcwd()
@@ -41,7 +42,8 @@ cut = once("FAKE_CUT")
 if once("FAKE_FAIL"):
     record("finish", "1"); sys.exit(1)
 end = time.time() + float(os.environ.get("FAKE_SECONDS", "0.5"))
-while time.time() < end and not stopped: time.sleep(0.05)
+hold = os.environ.get("FAKE_HOLD")
+while (time.time() < end or (hold and os.path.exists(hold))) and not stopped: time.sleep(0.05)
 interrupted = bool(stopped) or cut
 if stopped and os.environ.get("FAKE_STOP_BEFORE_REPORT"):
     # As a run stopped in its build or baseline: no report

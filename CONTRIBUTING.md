@@ -299,6 +299,16 @@ background jobs end and the slot-minutes left idle while a job waited: from a fi
 (`scripts/fixtures/heavy-slot/release-pilot.txt` is an example), from the log (`--from-log`), simulated or, with
 `--live`, with the real script and sleeps in a temporary directory.
 
+A rerun that takes minutes and is the last step before a merge (`self-mutation --only` of a few surviving mutants, the
+unit tests, a short verify script) takes its slot with `--class short`. Short waiters are served before the others, so
+that such a rerun waits for the next slot that is freed instead of for every whole check that asked before it; the
+others keep their order. A short owner that holds its slot longer than `XCMUTATE_HEAVY_SHORT_MINUTES` (default 30) is
+logged, marked by `status` and counted by `summary`: a whole check is not taken as short. `XCMUTATE_HEAVY_SHORT_LANE=1`
+also keeps a slot for short owners, so that they start at once; on a day of whole checks of one to three hours and
+ten short reruns (`scripts/fixtures/heavy-slot/short-reruns.txt`, 4 slots), short reruns waited 153 minutes on average
+before this class, 24 minutes with it, and 1 minute with the lane, which left its slot idle so long that the whole
+checks waited 129 minutes instead of 72; `scripts/heavy-slot-replay.py --short-lane 1` compares the two.
+
 `scripts/self-mutation-queue.py` runs a self-mutation selection split into n parts by the tool's `--shard k/n` on
 those background slots: `run <dir> --parts n -- <arguments of self-mutation.sh>` records the split (the number of
 parts, the arguments, HEAD and one build of the tool) and starts workers, each of which takes a slot, claims the next
