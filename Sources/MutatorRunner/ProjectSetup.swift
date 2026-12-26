@@ -550,11 +550,7 @@ public enum ProjectSetup {
         written += "\nrun:\n" + yamlBlock(recommendation.run, indent: 2)
         written += "\nprofiles:"
         for name in recommendation.profiles.keys.sorted() {
-            // A profile with nothing but reasons (pr on Linux without a default branch) is an empty mapping: a key
-            // followed only by comments would read as null
-            let profile = recommendation.profiles[name] ?? [:]
-            let empty = !profile.keys.contains { !$0.hasPrefix("_") }
-            written += "\n  \(ConfigFile.yamlKey(name)):\(empty ? " {}" : "")\n" + yamlBlock(profile, indent: 4)
+            written += "\n  \(ConfigFile.yamlKey(name)):\n" + yamlBlock(recommendation.profiles[name] ?? [:], indent: 4)
         }
         parts.append(written)
         return parts.joined(separator: "\n\n") + "\n"
@@ -630,6 +626,15 @@ public enum ProjectSetup {
         return old.merging(own) { $1 }.filter { !$0.key.hasPrefix("_") && !($0.value is NSNull) }
     }
 
+    /// The file's values with a profile that is null read as an empty one, as `RunProfile` reads it: a profile with
+    /// nothing but reasons (pr on Linux without a default branch) is a key followed only by comments, so that a key
+    /// added or uncommented under it is a block of that profile.
+    static func emptyProfiles(_ value: Any) -> Any {
+        guard var top = value as? [String: Any], let profiles = top["profiles"] as? [String: Any] else { return value }
+        top["profiles"] = profiles.mapValues { $0 is NSNull ? [String: Any]() : $0 }
+        return top
+    }
+
     /// The output for the recommendation. A `.json` target is written as JSON, as before. Otherwise YAML: into the
     /// YAML file that is there (keeping its other keys and comments), or into a new file; the settings of `legacy` (the
     /// JSON file of an earlier version) that the YAML file does not have are carried over, its explanations as
@@ -648,11 +653,11 @@ public enum ProjectSetup {
             .merging(["run": withoutExplanations(recommendation.run), "profiles": withoutExplanations(recommendation.profiles)]) { $1 }
         let existingText = existing == nil ? nil : try String(contentsOf: target, encoding: .utf8)
         var output = Output(file: target, text: yamlDocument(recommendation, existingText: existingText, carried: carried, notes: notes), replaces: legacy)
-        if let read = try? ConfigFile.yamlValue(output.text), sameValue(read, expected) { return output }
+        if let read = try? ConfigFile.yamlValue(output.text), sameValue(Self.emptyProfiles(read), expected) { return output }
         // A file that cannot be edited by lines (flow style, for one): written anew from its values
         output.text = yamlDocument(recommendation, existingText: nil, carried: own.merging(carried) { $1 }, notes: notes)
         output.commentsLost = existingText != nil
-        guard let read = try? ConfigFile.yamlValue(output.text), sameValue(read, expected) else {
+        guard let read = try? ConfigFile.yamlValue(output.text), sameValue(Self.emptyProfiles(read), expected) else {
             throw Failure("the file that init would write to \(target.path) does not read back as the values it is meant to hold; nothing was written")
         }
         return output

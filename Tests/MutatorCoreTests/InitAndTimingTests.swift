@@ -841,9 +841,10 @@ struct InitAndTimingTests {
         }
     }
 
-    /// On Linux without a default branch the profile pr holds nothing but reasons: it is written as an empty mapping,
-    /// so that the file reads back as what init chose (a key followed only by comments reads as null).
-    @Test func aProfileWithoutKeysIsWrittenAsAnEmptyMapping() throws {
+    /// On Linux without a default branch the profile pr holds nothing but reasons: it is a key followed only by
+    /// comments, which reads as null and is taken as an empty profile (as `RunProfile` takes it), so the file is
+    /// written; a key uncommented under it then belongs to the profile.
+    @Test func aProfileWithoutKeysReadsBackAsAnEmptyProfile() throws {
         try withTemporaryDirectory { directory in
             var facts = ProjectSetup.Facts(container: ("package", "."), scheme: "", destination: "platform=macOS", isSimulator: false)
             facts.runner = .swiftpm
@@ -852,10 +853,16 @@ struct InitAndTimingTests {
             let recommendation = ProjectSetup.recommend(facts: facts, plain: Self.trial(seconds: 20), fast: nil, fastOptions: Self.fastOptions)
             #expect(recommendation.profiles["pr"].map { $0.keys.allSatisfy { $0.hasPrefix("_") } } == true)
             let output = try ProjectSetup.output(recommendation, target: directory.appendingPathComponent("xcmutate.yml"), legacy: nil)
-            #expect(output.text.contains("\n  pr: {}\n"), "\(output.text)")
-            let read = try #require(try ConfigFile.yamlValue(output.text) as? [String: Any])
-            #expect(((read["profiles"] as? [String: Any])?["pr"] as? [String: Any])?.isEmpty == true)
-            #expect(output.text.contains("\n  nightly:\n"))
+            #expect(output.text.contains("\n  pr:\n    # "), "\(output.text)")
+            #expect(!output.commentsLost)
+            let file = directory.appendingPathComponent("xcmutate.yml")
+            try output.text.write(to: file, atomically: true, encoding: .utf8)
+            #expect(try RunProfile.expand(configAt: file, profile: "pr", given: []).arguments.contains("--runner"))
+            // A gate uncommented under it belongs to the profile
+            try output.text.replacingOccurrences(of: "    # failOnSurvived: true", with: "    failOnSurvived: true").write(to: file, atomically: true, encoding: .utf8)
+            #expect(try RunProfile.expand(configAt: file, profile: "pr", given: []).arguments.contains("--fail-on-survived"))
+            #expect(ProjectSetup.emptyProfiles(["profiles": ["pr": NSNull(), "nightly": ["timeLimit": "3h"]]]) as? NSDictionary
+                    == ["profiles": ["pr": [String: Any](), "nightly": ["timeLimit": "3h"]]] as NSDictionary)
         }
     }
 
