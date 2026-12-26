@@ -239,6 +239,10 @@ import Testing
                                 "--work-dir", path("work")]) == nil)
         #expect(refusal(base + ["--resume", "--progress-file", path("progress.jsonl"), "--history", path("history.jsonl")]) == nil)
         #expect(refusal(base + ["--report", "json:-"]) == nil)
+        // Two reports of one format write the same bytes: --json-output and --report json, or a report at the default
+        // path of its own format
+        #expect(refusal(base + ["--reporter", "json", "--json-output", out, "--report", "json:\(out)"]) == nil)
+        #expect(refusal(base + ["--work-dir", path("work"), "--reporter", "json", "--report", "json:\(path("work/report/mutation.json"))"]) == nil)
         // What is not a regular file replaces nothing: standard output and error, /dev/null
         #expect(refusal(base + ["--progress-file", "/dev/stderr", "--report", "json:/dev/stdout"]) == nil)
         #expect(refusal(base + ["--report", "json:/dev/null", "--report", "sarif:/dev/null", "--history", "/dev/null"]) == nil)

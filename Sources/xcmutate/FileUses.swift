@@ -23,6 +23,8 @@ struct FileUse: Equatable {
     var access: Access
     /// Where the path came from when it was not the command line: "profile ci", "config", "default".
     var source: String?
+    /// The format of a report: two reports of one format write the same bytes, and may share a file.
+    var format: String?
 
     var described: String { source.map { "\(role) (from \($0))" } ?? role }
 }
@@ -106,6 +108,7 @@ enum FileUses {
                 let (a, b) = (uses[i], uses[j])
                 if let role, a.role != role, b.role != role { continue }
                 if a.access == .read, b.access == .read { continue }
+                if let format = a.format, format == b.format { continue }
                 // Also a report at the baseline report, which is read before the run and replaced at its end: a run
                 // that is interrupted or reaches --time-limit writes a report of part of its mutants, whose mutants
                 // without a result the next run would take as known gaps, and the gate would pass without them
@@ -168,7 +171,7 @@ extension Run {
             guard let path = destination.path, workURL != nil || !destination.byDefault else { continue }
             let key = destination.option.hasPrefix("--report ") ? "report" : destination.option.hasPrefix("--reporter ") ? "reporter" : nil
             uses.append(FileUse(role: destination.byDefault ? "the \(destination.format) report of \(destination.option)" : destination.option,
-                                url: path, access: .replace, source: key.flatMap(source(ofKey:))))
+                                url: path, access: .replace, source: key.flatMap(source(ofKey:)), format: destination.format))
         }
         return uses
     }
