@@ -416,6 +416,15 @@ import Testing
                 // Nothing was started: the work directory was not made
                 #expect(!FileManager.default.fileExists(atPath: workDirectory.path), "\(given)")
             }
+            // A conflict that only the run finds and that is not the progress file's: the progress file ends with it
+            let progress = directory.appendingPathComponent("progress.jsonl")
+            let result = try run(runArguments(directory, ["--progress-file", progress.path, "--history", "xcmutate.accepted.json", "Sources/A.swift"]), in: directory)
+            #expect(result.status == 64, "\(result.output)")
+            #expect(result.output.contains("--history and the accepted file (from default) name the same file"), "\(result.output)")
+            #expect(try unchanged())
+            let last = try #require(String(contentsOf: progress, encoding: .utf8).split(separator: "\n").last)
+            let end = try #require(JSONSerialization.jsonObject(with: Data(last.utf8)) as? [String: Any])
+            #expect(end["event"] as? String == "runEnd" && end["exitCode"] as? Int == 64, "\(end)")
         }
     }
 

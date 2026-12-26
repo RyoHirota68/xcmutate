@@ -23,6 +23,10 @@ struct FileUse: Equatable {
     var access: Access
     /// Where the path came from when it was not the command line: "profile ci", "config", "default".
     var source: String?
+    /// An input read whole before anything is built (`--baseline-report`), or an output written only at the end (the
+    /// reports): such an input may be replaced by such an output, a report that refreshes the baseline it was
+    /// compared with.
+    var settledBeforeTheRun = false
 
     var described: String { source.map { "\(role) (from \($0))" } ?? role }
 }
@@ -44,6 +48,10 @@ enum FileUses {
     }
 
     static func identity(of url: URL) -> Identity? {
+        // Standard output and error and the like, as typed: what they lead to (a file that the shell redirected them
+        // to) is not a file of an option
+        let typed = url.absoluteURL.standardizedFileURL.path
+        if typed.hasPrefix("/dev/") || typed.hasPrefix("/proc/self/fd/") { return nil }
         let canonical = resolved(url.absoluteURL.path)
         var info = stat()
         var inode: [UInt64]?
@@ -92,14 +100,18 @@ enum FileUses {
 
     /// The first pair of uses that cannot share a file, as a message for a usage error, or nil. Two inputs may share
     /// one; one use is never in conflict with itself (`--history` is read and appended to by design).
-    static func conflict(among uses: [FileUse]) -> String? {
+    static func conflict(among uses: [FileUse], involving role: String? = nil) -> String? {
         let identities = uses.map { identity(of: $0.url) }
         for i in uses.indices {
             guard let first = identities[i] else { continue }
             for j in uses.indices where j > i {
                 guard let second = identities[j], first.isSame(as: second) else { continue }
                 let (a, b) = (uses[i], uses[j])
+                if let role, a.role != role, b.role != role { continue }
                 if a.access == .read, b.access == .read { continue }
+                // A report that refreshes the baseline report: read before the run, replaced at its end
+                if a.access == .read || b.access == .read, a.settledBeforeTheRun, b.settledBeforeTheRun,
+                   (a.access == .read ? b : a).access == .replace { continue }
                 let path = first.canonical
                 if a.access == .read || b.access == .read {
                     let (input, output) = a.access == .read ? (a, b) : (b, a)
@@ -134,7 +146,8 @@ extension Run {
             uses.append(FileUse(role: "the accepted file", url: rootURL.appendingPathComponent(AcceptedFile.defaultName), access: .read, source: "default"))
         }
         if let baselineReport {
-            uses.append(FileUse(role: "--baseline-report", url: url(baselineReport), access: .read, source: source(ofKey: "baselineReport")))
+            uses.append(FileUse(role: "--baseline-report", url: url(baselineReport), access: .read, source: source(ofKey: "baselineReport"),
+                                settledBeforeTheRun: true))
         }
         if let retryUnresolved {
             uses.append(FileUse(role: "--retry-unresolved", url: url(retryUnresolved), access: .read))
@@ -159,7 +172,7 @@ extension Run {
             guard let path = destination.path, workURL != nil || !destination.byDefault else { continue }
             let key = destination.option.hasPrefix("--report ") ? "report" : destination.option.hasPrefix("--reporter ") ? "reporter" : nil
             uses.append(FileUse(role: destination.byDefault ? "the \(destination.format) report of \(destination.option)" : destination.option,
-                                url: path, access: .replace, source: key.flatMap(source(ofKey:))))
+                                url: path, access: .replace, source: key.flatMap(source(ofKey:)), settledBeforeTheRun: true))
         }
         return uses
     }

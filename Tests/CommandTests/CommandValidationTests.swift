@@ -228,6 +228,11 @@ import Testing
         // What may be: two inputs at one file, distinct outputs, several reports at their default paths, the history and
         // the progress file of a resumed run alone
         #expect(refusal(base + ["--baseline-report", baseline, "--retry-unresolved", path("link.json")]) == nil)
+        // A report that refreshes the baseline report it was compared with: read before the run, replaced at its end.
+        // Not the history, which appends to it, nor the progress file (above), written from the start
+        #expect(refusal(base + ["--baseline-report", baseline, "--report", "json:\(dotted)"]) == nil)
+        #expect(refusal(base + ["--baseline-report", baseline, "--history", baseline])?
+            .contains("--history and --baseline-report name the same file") == true)
         #expect(refusal(base + ["--baseline-report", baseline, "--progress-file", path("progress.jsonl"), "--history", path("history.jsonl"),
                                 "--report", "json:\(out)", "--report", "sarif:\(path("out.sarif"))", "--reporter", "json", "--reporter", "markdown",
                                 "--work-dir", path("work")]) == nil)
@@ -279,6 +284,11 @@ import Testing
         let message = try check(["--reporter", "json", "--progress-file", progress])
         #expect(message?.contains("--progress-file and the json report of --reporter json (from default) may name the same file") == true, "\(message ?? "")")
         #expect(try check(["--reporter", "markdown", "--progress-file", progress]) == nil)
+        // Another spelling of the same file, on a volume that ignores case
+        if FileUses.ignoresCase(directory.path) {
+            #expect(try check(["--reporter", "json", "--progress-file", work.appendingPathComponent("Report/Mutation.json").path])?
+                .contains("may name the same file") == true)
+        }
         #expect(try check(["--reporter", "json", "--progress-file", work.appendingPathComponent("progress.jsonl").path]) == nil)
         // With --work-dir, the reports at their default paths are checked with the other files
         #expect(try check(["--reporter", "json", "--progress-file", progress, "--work-dir", directory.appendingPathComponent("other").path]) == nil)

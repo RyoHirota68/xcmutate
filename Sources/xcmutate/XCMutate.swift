@@ -1242,10 +1242,11 @@ struct Run: ParsableCommand {
 
     /// Refuses two uses of one file (`FileUses`): with `rootURL`, also the config file and the accepted file at their
     /// default paths; with `workURL`, also the reports at theirs. A given `--work-dir` counts without `workURL`.
-    func checkFileUses(rootURL: URL?, workURL: URL? = nil) throws {
+    /// With `involving`, only the conflicts of the use with that role.
+    func checkFileUses(rootURL: URL?, workURL: URL? = nil, involving role: String? = nil) throws {
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let work = workURL ?? workDir.map { URL(fileURLWithPath: Paths.canonical(URL(fileURLWithPath: $0, relativeTo: cwd))) }
-        if let problem = FileUses.conflict(among: try fileUses(cwd: cwd, rootURL: rootURL, workURL: work)) {
+        if let problem = FileUses.conflict(among: try fileUses(cwd: cwd, rootURL: rootURL, workURL: work), involving: role) {
             throw ValidationError(problem)
         }
     }
@@ -1256,13 +1257,14 @@ struct Run: ParsableCommand {
     func checkProgressFileAgainstDefaultReports(cwd: URL) throws {
         guard let progressFile = reports.progressFile, workDir == nil,
               let progress = FileUses.identity(of: URL(fileURLWithPath: progressFile, relativeTo: cwd)) else { return }
-        let reportDirectory = URL(fileURLWithPath: progress.canonical).deletingLastPathComponent()
-        guard reportDirectory.lastPathComponent == "report",
-              WorkDirectoryInfo.read(reportDirectory.deletingLastPathComponent())?.tool == ToolInfo.name else { return }
-        let name = URL(fileURLWithPath: progress.canonical).lastPathComponent
-        let destinations = try Self.reportDestinations(reporter: reporter, report: report, jsonOutput: jsonOutput,
-                                                       workURL: reportDirectory.deletingLastPathComponent(), cwd: cwd)
-        if let same = destinations.first(where: { $0.byDefault && $0.path?.lastPathComponent == name }) {
+        // The work directory that would hold it as `report/<name>`, compared as the files are (case, hard links)
+        let work = URL(fileURLWithPath: progress.canonical).deletingLastPathComponent().deletingLastPathComponent()
+        guard WorkDirectoryInfo.read(work)?.tool == ToolInfo.name else { return }
+        let destinations = try Self.reportDestinations(reporter: reporter, report: report, jsonOutput: jsonOutput, workURL: work, cwd: cwd)
+        if let same = destinations.first(where: { destination in
+            guard destination.byDefault, let path = destination.path, let report = FileUses.identity(of: path) else { return false }
+            return report.isSame(as: progress)
+        }) {
             throw ValidationError("--progress-file and the \(same.format) report of \(same.option) (from default) may name the same file (\(progress.canonical)), the default path of that report in a work directory of \(ToolInfo.name): only one of them would be left; give one of them another path")
         }
     }
@@ -1271,7 +1273,8 @@ struct Run: ParsableCommand {
         // Before the progress file is opened (and emptied): it must not be a file that the run reads, nor share one
         // with another output (#477). The reports at their default paths are checked once the work directory is chosen
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        try checkFileUses(rootURL: RunSelection.root(given: root, cwd: cwd))
+        let rootURL = RunSelection.root(given: root, cwd: cwd)
+        try checkFileUses(rootURL: rootURL, involving: "--progress-file")
         try checkProgressFileAgainstDefaultReports(cwd: cwd)
         // The progress file is written from the start: a run that stops early ends it with its exit code too
         if let progressFile = reports.progressFile {
@@ -1283,6 +1286,8 @@ struct Run: ParsableCommand {
             }
         }
         do {
+            // The other conflicts once the progress file is open, which then ends with their exit code (64)
+            try checkFileUses(rootURL: rootURL)
             try runAndReport()
             RunProgress.finish(exitCode: 0)
         } catch let exit as ExitCode {
