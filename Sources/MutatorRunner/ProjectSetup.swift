@@ -158,6 +158,19 @@ public enum ProjectSetup {
         "--prepare \(GitOwnership.shellQuoted(command))"
     }
 
+    /// What a command that init suggests needs besides the profile, to read the file init wrote or would write and to
+    /// prepare the copy as init did: `--root` when the root is not the current directory, `--config` when the file is
+    /// not one that a run finds at the root by its name, and the `--prepare` command given to init. Empty or starting
+    /// with a space.
+    static func suggestedArguments(_ options: Options) -> String {
+        var words: [String] = []
+        if CanonicalPath.of(options.root) != CanonicalPath.of(options.cwd) { words.append("--root \(GitOwnership.shellQuoted(options.root.path))") }
+        let found = [ConfigFile.yamlName, ConfigFile.yamlAlternativeName, ConfigFile.jsonName].map { CanonicalPath.of(options.root.appendingPathComponent($0)) }
+        if !found.contains(CanonicalPath.of(options.configFile)) { words.append("--config \(GitOwnership.shellQuoted(options.configFile.path))") }
+        if let prepare = options.prepare { words.append(prepareArguments(prepare)) }
+        return words.map { " " + $0 }.joined()
+    }
+
     /// What one trial run on the sample gave.
     public struct Trial: Sendable, Equatable {
         public var exitCode: Int32
@@ -1437,8 +1450,11 @@ public enum ProjectSetup {
         guard let existing = try? ConfigFile.object(at: target), existing["run"] != nil || existing["profiles"] != nil else { return nil }
         let profiles = (existing["profiles"] as? [String: Any])?.keys.sorted() ?? []
         let held = (existing["run"] != nil ? ["run"] : []) + (profiles.isEmpty ? [] : ["profiles \(profiles.joined(separator: ", "))"])
+        let pr = (existing["profiles"] as? [String: Any])?["pr"] as? [String: Any]
         let check = profiles.contains("pr")
-            ? "To check what the profile pr selects, without building: \(ToolInfo.name) plan --profile pr\(options.prepare.map { " " + Self.prepareArguments($0) } ?? "") (add --since <base> when the pull request's base is not the profile's). "
+            ? (pr?["since"] == nil
+                ? "To check what the profile pr selects, without building: \(ToolInfo.name) plan --profile pr --since <base of the pull request>\(suggestedArguments(options)) (the profile has no base). "
+                : "To check what the profile pr selects, without building: \(ToolInfo.name) plan --profile pr\(suggestedArguments(options)) (add --since <base> when the pull request's base is not the profile's). ")
             : ""
         return [
             "\(target.path) already has run options (\(held.joined(separator: "; "))), so init built, tried and wrote nothing.",
@@ -1741,11 +1757,11 @@ public enum ProjectSetup {
                 say("removed \(old.path): its settings are in \(output.file.lastPathComponent) now")
             }
             if output.commentsLost { say("the comments of \(output.file.lastPathComponent) could not be kept: it was written anew from its values") }
-            let prepare = options.prepare.map { " " + Self.prepareArguments($0) } ?? ""
+            let arguments = Self.suggestedArguments(options)
             let since = recommendation.profiles["pr"]?["since"] as? String
             let base = since.map { "the profile pr compares with \($0); for a pull request with another base, add --since <base>" }
                 ?? "the profile pr has no base (git knows no default branch): add --since <base of the pull request>, or the run mutates every file"
-            say("written: \(output.file.path). Run: \(ToolInfo.name) run --profile pr\(prepare) (or --profile nightly\(prepare)); \(base). To check what it selects first, without building: \(ToolInfo.name) plan --profile pr\(since == nil ? " --since <base of the pull request>" : "")\(prepare). \(documentation)")
+            say("written: \(output.file.path). Run: \(ToolInfo.name) run --profile pr\(arguments) (or --profile nightly\(arguments)); \(base). To check what it selects first, without building: \(ToolInfo.name) plan --profile pr\(since == nil ? " --since <base of the pull request>" : "")\(arguments). \(documentation)")
             return 0
         } catch {
             sayTimings()

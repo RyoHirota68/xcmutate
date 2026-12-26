@@ -864,6 +864,16 @@ struct InitAndTimingTests {
             let prepared = try #require(ProjectSetup.refusalBeforeTrials(options))
             #expect(prepared[1].hasPrefix("To check what the profile pr selects, without building: xcmutate plan --profile pr --prepare 'xcodegen generate' (add --since"))
             options.prepare = nil
+            // Another file than the one a run finds at the root, and another root than the current directory: the
+            // commands that init suggests name them
+            var elsewhere = options
+            elsewhere.configFile = directory.appendingPathComponent("ci/mutation.yml")
+            elsewhere.cwd = directory.appendingPathComponent("ci")
+            #expect(ProjectSetup.suggestedArguments(elsewhere) == " --root \(GitOwnership.shellQuoted(directory.path)) --config \(GitOwnership.shellQuoted(elsewhere.configFile.path))")
+            #expect(ProjectSetup.suggestedArguments(options) == "")
+            elsewhere.configFile = directory.appendingPathComponent("xcmutate.yaml")
+            elsewhere.prepare = "make"
+            #expect(ProjectSetup.suggestedArguments(elsewhere) == " --root \(GitOwnership.shellQuoted(directory.path)) --prepare make")
             // perform says it and returns 1 without building or trying: the executable for the trials does not exist,
             // and no work directory is made
             var said: [String] = []
@@ -878,6 +888,10 @@ struct InitAndTimingTests {
             #expect(ProjectSetup.refusalBeforeTrials(options) == nil)
             options.force = false
 
+            // A profile pr without since: the plan it suggests has --since
+            try "profiles:\n  pr:\n    selectTests: reach\n".write(to: yaml, atomically: true, encoding: .utf8)
+            let noBase = try #require(ProjectSetup.refusalBeforeTrials(options))
+            #expect(noBase[1].hasPrefix("To check what the profile pr selects, without building: xcmutate plan --profile pr --since <base of the pull request> (the profile has no base). "))
             // A file without the profile pr has no plan to suggest
             try "run:\n  runner: swiftpm\n".write(to: yaml, atomically: true, encoding: .utf8)
             let noProfile = try #require(ProjectSetup.refusalBeforeTrials(options))
