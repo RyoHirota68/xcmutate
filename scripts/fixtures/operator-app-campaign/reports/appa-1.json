@@ -1,0 +1,144 @@
+{
+ "root": "/work/appa",
+ "durations": {
+  "copySeconds": 5,
+  "buildSeconds": 100,
+  "buildCount": 2,
+  "baselineSeconds": 30,
+  "generationSeconds": 2,
+  "finalBaselineSeconds": 20,
+  "breakdown": {
+   "startupRunSeconds": 10
+  },
+  "totalSeconds": 400
+ },
+ "results": [
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::total()::boundary::0000",
+    "operator": "boundary",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 10
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::discount()::boundary::0000",
+    "operator": "boundary",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Survived",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 12
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::discountLimit()::boundary::0000",
+    "operator": "boundary",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Survived",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 8
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::rounding()::boundary::0000",
+    "operator": "boundary",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Survived",
+   "killedBy": [],
+   "attempts": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::load()::guard-removal::0000",
+    "operator": "guard-removal",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Survived",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 5
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::save()::guard-removal::0000",
+    "operator": "guard-removal",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "CompileError",
+   "killedBy": [],
+   "attempts": 1,
+   "detail": "error"
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::saveAll()::guard-removal::0000",
+    "operator": "guard-removal",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "CompileError",
+   "killedBy": [],
+   "attempts": 1,
+   "detail": "error",
+   "collateral": true
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::isEmpty()::equality-flip::0000",
+    "operator": "equality-flip",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "NotReached",
+   "killedBy": [],
+   "attempts": 1
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::contains()::equality-flip::0000",
+    "operator": "equality-flip",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 3,
+   "reused": true
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::matches()::equality-flip::0000",
+    "operator": "equality-flip",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "RunnerError",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 4
+  }
+ ],
+ "tool": {
+  "name": "xcmutate",
+  "version": "0.22.0"
+ },
+ "scope": "diff",
+ "startedAt": "2026-12-27T00:00:00Z",
+ "finishedAt": "2026-12-27T00:10:00Z"
+}

@@ -1,0 +1,46 @@
+{
+ "root": "/work/appb",
+ "durations": {
+  "copySeconds": 6,
+  "buildSeconds": 120,
+  "buildCount": 1,
+  "baselineSeconds": 40,
+  "generationSeconds": 1,
+  "totalSeconds": 250
+ },
+ "results": [
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::price()::boundary::0000",
+    "operator": "boundary",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Survived",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 7
+  },
+  {
+   "mutant": {
+    "key": "Sources/App/Cart.swift::priceCap()::boundary::0000",
+    "operator": "boundary",
+    "file": "Sources/App/Cart.swift",
+    "id": 0
+   },
+   "status": "Killed",
+   "killedBy": [],
+   "attempts": 1,
+   "durationSeconds": 9
+  }
+ ],
+ "interrupted": true,
+ "timeLimitReached": true,
+ "tool": {
+  "name": "xcmutate",
+  "version": "0.22.0"
+ },
+ "scope": "diff",
+ "startedAt": "2026-12-27T00:00:00Z",
+ "finishedAt": "2026-12-27T00:10:00Z"
+}
