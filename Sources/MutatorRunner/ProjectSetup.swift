@@ -506,7 +506,10 @@ public enum ProjectSetup {
         if let fallbacks = trial.restoreFallbacks, fallbacks > 0 {
             return "the trial ran \(fallbacks) run\(fallbacks == 1 ? "" : "s") without mutants instead of putting the simulator back"
         }
-        guard let restored = trial.restoredStates, restored > 0 else {
+        guard let restored = trial.restoredStates else {
+            return "the report of the trial has no count of states put back, so putting the simulator back was not shown to work here"
+        }
+        guard restored > 0 else {
             return "the trial did not put the simulator back once (no detection needed it), so it was not shown to work here"
         }
         return nil
@@ -524,9 +527,8 @@ public enum ProjectSetup {
     static func reachChoice(plain: Trial, reach: Trial?) -> ReachChoice {
         let name = "the trial with \(reachOptions.joined(separator: " "))"
         guard let reach else {
-            return ReachChoice(kept: false, reason: plain.secondsPerMutant == nil
-                ? "no mutant of trial 1 was run, so there was no trial with --select-tests reach and one process per mutant"
-                : "there was no trial with --select-tests reach and one process per mutant")
+            let why = plain.executed == 0 ? "no mutant of trial 1 was run, so " : plain.secondsPerMutant == nil ? "trial 1 gave no time per mutant, so " : ""
+            return ReachChoice(kept: false, reason: "\(why)there was no trial with --select-tests reach and one process per mutant")
         }
         switch compare(reference: plain, candidate: reach, name: name) {
         case .rejected(let reason):

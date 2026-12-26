@@ -114,6 +114,11 @@ struct InitAndTimingTests {
         #expect(failed.profiles["pr"]?["selectTests"] == nil)
         #expect(failed.estimate.contains("(measured in the trial with --shared-process off, every mutant against all tests, as the profiles run. In it 10 of 10 mutants were run, 40.0 s each;"))
         #expect(ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: differing, fastOptions: Self.fastOptions).choice.hasSuffix("--select-tests reach is not used: there was no trial with --select-tests reach and one process per mutant"))
+        // Without a trial 3 because trial 1 ran no mutant, or gave no time per mutant: said as such
+        #expect(ProjectSetup.reachChoice(plain: Self.trial(seconds: 0, executed: 0), reach: nil).reason == "no mutant of trial 1 was run, so there was no trial with --select-tests reach and one process per mutant")
+        var untimed = plain
+        untimed.secondsPerMutant = nil
+        #expect(ProjectSetup.reachChoice(plain: untimed, reach: nil).reason == "trial 1 gave no time per mutant, so there was no trial with --select-tests reach and one process per mutant")
         // Written: trial 2's, whatever trial 3 gave
         let written = ProjectSetup.recommend(facts: Self.facts(), plain: plain, fast: Self.trial(seconds: 50), fastOptions: Self.fastOptions, reach: reach)
         #expect(written.profiles["pr"]?["sharedProcess"] as? String == "auto")
@@ -186,7 +191,7 @@ struct InitAndTimingTests {
         #expect(success.choice.hasPrefix("--select-tests reach with shared processes and --confirm-kills restore, as in trial 2: the same verdicts as trial 1 for the 10 judged mutants of the sample (10 of them run); the times are trial 2's"))
         for (restored, fallbacks, unavailable, reason) in [
             (0, 0, false, "the trial did not put the simulator back once (no detection needed it), so it was not shown to work here"),
-            (nil, nil, false, "the trial did not put the simulator back once (no detection needed it), so it was not shown to work here"),
+            (nil, nil, false, "the report of the trial has no count of states put back, so putting the simulator back was not shown to work here"),
             (3, 1, false, "the trial ran 1 run without mutants instead of putting the simulator back"),
             (3, 0, true, "putting the simulator back was not available in the trial: no snapshot"),
         ] as [(Int?, Int?, Bool, String)] {
