@@ -4,7 +4,8 @@
   "copySeconds": 4,
   "buildSeconds": 80,
   "buildCount": 1,
-  "generationSeconds": 0
+  "generationSeconds": 0,
+  "totalSeconds": 300
  },
  "results": [
   {

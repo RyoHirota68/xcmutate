@@ -9,7 +9,8 @@
   "finalBaselineSeconds": 20,
   "breakdown": {
    "startupRunSeconds": 10
-  }
+  },
+  "totalSeconds": 400
  },
  "results": [
   {
