@@ -68,6 +68,10 @@ if [ -n "$MAP" ]; then
   case "$MAP" in "$HOME"/Library/Caches/*) rm -f "$MAP" ;; esac
 else
   check "no impact map without selectTests: reach, only because that selection was not faster here" bash -c "yaml_json '$CONFIG' | /usr/bin/python3 -c \"import json,sys; n=json.load(sys.stdin)['profiles']['nightly']; sys.exit(0 if 'selectTests' not in n else 1)\" && grep -q 'nightly.writeImpactMap: not written: the map comes from a run with selectTests reach' '$OUT/init.err' && grep -q 'pr.tests: every mutant runs all tests, as in trial 1 (one process per mutant): --select-tests reach is not used, because the trial with --select-tests reach --shared-process off gave the same verdicts but was not faster' '$OUT/init.err'"
+  # The map is still checked on every run of this script: written by the nightly profile with the selection added
+  (cd "$PROJECT" && "$BIN" run --profile nightly --select-tests reach --write-impact-map "$OUT/impact.json" --no-caffeinate --work-dir "$OUT/work-map" --reporter json --json-output "$OUT/map.json") >"$OUT/map.log" 2>&1
+  check "the nightly profile with --select-tests reach writes the impact map" test -s "$OUT/impact.json"
+  "$BIN" clean --work-dir "$OUT/work-map" >/dev/null 2>&1 || true
 fi
 
 echo "== init again"
