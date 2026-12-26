@@ -615,7 +615,9 @@ final class MutantExecutor: @unchecked Sendable {
             observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 0, timedOut: false, summary: summary,
                                             activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: timeout(for: planned.selected))
         } else if single.status == "fail", !single.failed.isEmpty {
-            let failures = single.failed.map { TestSummary.Failure(test: $0, message: "failed with the mutant on; the run was stopped here") }
+            // The run has one unit (`stopsAtFirstFailure`): its target holds the failing test
+            let failures = single.failed.map { TestSummary.Failure(test: $0, message: "failed with the mutant on; the run was stopped here",
+                                                                   target: setup.units.count == 1 ? setup.units[0].target.blueprintName : nil) }
             let summary = TestSummary(result: "Failed", totalTestCount: single.tests, passedTests: max(single.tests - single.failed.count, 0),
                                       failedTests: single.failed.count, skippedTests: 0, expectedFailures: 0, failures: failures)
             observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 1, timedOut: false, summary: summary,
@@ -908,6 +910,26 @@ final class MutantExecutor: @unchecked Sendable {
         store(mutant, record.status, killedBy: record.killedBy, duration: record.durationSeconds, attempts: record.attempts, detail: record.detail,
               selected: record.selectedTests, sharedProcess: record.sharedProcess, directLaunch: record.directLaunch,
               stoppedAtFirstFailure: record.stoppedAtFirstFailure)
+        results[mutant.id]?.killedByInTarget = Self.inTargets(record.killedBy, record.observations.last.map { [$0] } ?? [])
+    }
+
+    /// `killedBy` with the target of each test, from the failures of the given observations (the run that gave the
+    /// verdict, whose summary `killedBy` comes from): a test that failed in two targets is listed in each. Nil unless
+    /// every failure of each test names its target.
+    static func inTargets(_ killedBy: [String], _ observations: [MutantObservation]) -> [String]? {
+        guard !killedBy.isEmpty else { return nil }
+        // Each failure's test with its target, or nil when it names none (a name that already holds its target is kept)
+        var targets: [String: Set<String?>] = [:]
+        // The failures that `killedBy` comes from (`TestSummary.detection`): after a crash, only those of the crash
+        for failure in observations.flatMap({ summary in summary.summary.map { $0.hasCrash ? $0.failures.filter(\.isCrash) : $0.failures } ?? [] }) {
+            targets[failure.test, default: []].insert(failure.target.map { failure.targetInTest == true ? failure.test : "\($0)/\(failure.test)" })
+        }
+        var named: [String] = []
+        for test in killedBy {
+            guard let found = targets[test], !found.isEmpty, !found.contains(nil) else { return nil }
+            named += found.compactMap { $0 }.sorted()
+        }
+        return named
     }
 
     /// Call with the lock held.
@@ -1968,6 +1990,8 @@ final class MutantExecutor: @unchecked Sendable {
                 guard own.count == units.count, unitTests.count == units.count, setup.countsAgree(unitTests) else { continue }
                 settled.insert(mutant.id)
                 var failed: [String] = []
+                // The units' targets of each failing test
+                var failedIn: [String: [String]] = [:]
                 var seconds = 0.0
                 var killed = false
                 var reached = false
@@ -1977,7 +2001,11 @@ final class MutantExecutor: @unchecked Sendable {
                         killed = true
                         reached = true
                         seconds += time
-                        for name in names where !failed.contains(name) { failed.append(name) }
+                        for name in names {
+                            if !failed.contains(name) { failed.append(name) }
+                            let target = units[unit].target.blueprintName
+                            if failedIn[name, default: []].contains(target) == false { failedIn[name, default: []].append(target) }
+                        }
                     case let .survived(_, time):
                         reached = true
                         seconds += time
@@ -2009,7 +2037,9 @@ final class MutantExecutor: @unchecked Sendable {
                     mutantSeconds += seconds
                     let summary = TestSummary(result: "Failed", totalTestCount: tests, passedTests: max(tests - failed.count, 0), failedTests: max(failed.count, 1),
                                               skippedTests: 0, expectedFailures: 0,
-                                              failures: failed.map { TestSummary.Failure(test: $0, message: "failed with the mutant on in a shared process") })
+                                              failures: failed.flatMap { name in
+                                                  (failedIn[name] ?? []).map { TestSummary.Failure(test: name, message: "failed with the mutant on in a shared process", target: $0) }
+                                              })
                     var observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: 1, exitStatus: 65, timedOut: false, summary: summary,
                                                         activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: inputs.timeout)
                     observation.sharedProcess = true

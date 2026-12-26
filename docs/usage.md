@@ -717,7 +717,7 @@ xcmutate compare before.json after.json --test ShopTests/PriceTests
 
 Make both runs with the same files, options and test selection. A test that exists only after the change cannot be selected in the run before it, so select the whole suite or the target in both, or nothing. Mutants are matched by stable key, and two claims are reported separately:
 
-- **A selected test detects a mutant**: the run after the change detected it and its `killedBy` names one of the tests given with `--test`. `xcodebuild` names a failing test without its target (`PriceTests/testDiscount()`, or `totalAtThresholdPaysShipping()` for a function outside a type) and `swift test` with it; both are matched. A crash or a timeout names no test, and the output counts those apart. A selected whole target cannot be matched with a name that has no target, and the output says so.
+- **A selected test detects a mutant**: the run after the change detected it and its `killedBy` names one of the tests given with `--test`. `killedBy` names a failing test without its target (`PriceTests/testDiscount()`, or `totalAtThresholdPaysShipping()` for a function outside a type), and two test targets can each hold a suite of that name. The first part of each test given is its target, as in `--only-testing`. When the report gives each failing test with its target (`killedByInTarget`), the tests given are compared with those. Otherwise a name is matched with a test given as `Target/Suite` only when the tests that ran put that suite in that target alone: the mutant's narrowed tests when its verdict rests on them (`narrowedOnly`), or the run's `--only-testing`; when they do not, whether a selected test detected the mutant cannot be told, and the output says so. A crash or a timeout names no test, and the output counts those apart. A selected whole target is matched in the same way.
 - **The change adds detection**: the mutant was undetected (Survived or NotReached) before and is detected after. This needs identical production sources: git compares the file at the two reports' commits in the root that the after report names (or `--root`).
 
 A mutant that cannot be compared is counted under one of three outcomes, each with its reason:
@@ -740,7 +740,7 @@ Each entry of `--format json` has these fields. The last seven are optional, and
 | `before`, `after` | The status in each report, absent when the report has no result for the key |
 | `outcome`, `reason` | The outcome above, and why for an outcome that is not compared |
 | `killedBy` | The tests that failed on the mutant in the run after the change (empty when it was not detected then, or when no test was named) |
-| `bySelectedTest` | With `--test`: whether one of `killedBy` is a selected test, absent when it cannot be told |
+| `bySelectedTest` | With `--test`: whether one of `killedBy` is a selected test, absent when it cannot be told (a suite of that name may be in another test target, [above](#compare)) |
 | `beforeKilledBy` | The tests that failed on the mutant in the run before the change, present only when that run detected it; empty when that run named no test |
 | `beforeReused`, `reused` | `true` when the result of the run before, or of the run after, was taken over from an earlier run by `--reuse`; absent otherwise |
 | `operator`, `original`, `replacement` | The mutation: its operator, the text it replaces and the text it puts in its place (empty for a removal) |

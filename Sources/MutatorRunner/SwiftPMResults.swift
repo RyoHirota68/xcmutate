@@ -40,6 +40,10 @@ enum SwiftPMResults {
         /// function outside a suite).
         var module: String { classname.split(separator: ".").first.map(String.init) ?? classname }
 
+        /// The target to name next to `identifier` (`TestSummary.Failure.target`): the module of `Module.Suite`. None for
+        /// a Swift Testing function outside a suite, whose identifier already is `Module/function()`.
+        var target: String? { classname.contains(".") ? module : nil }
+
         /// The name that `swift test --filter` matches for a Swift Testing test: `Module.Suite/test(label:)`, or
         /// `Module.test()` for a function outside a suite.
         var swiftTestingSpecifier: String {
@@ -66,7 +70,13 @@ enum SwiftPMResults {
         guard let flag = words.firstIndex(of: "--xunit-output"), flag + 1 < words.count else { return nil }
         let file = words[flag + 1].split(separator: "/").last ?? ""
         guard let match = file.wholeMatch(of: #/xunit-\d+-(.+)\.xml/#) else { return nil }
-        var module = String(match.1).map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") ? String($0) : "_" }.joined()
+        return moduleName(String(match.1))
+    }
+
+    /// The module's name of a target's name, as SwiftPM makes it: each character other than an ASCII letter, digit
+    /// or `_` becomes `_`, and a leading digit gets a `_` in front (`My-Tests` is `My_Tests`).
+    static func moduleName(_ target: String) -> String {
+        var module = target.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") ? String($0) : "_" }.joined()
         if module.first?.isNumber == true { module = "_" + module }
         return module
     }
@@ -102,6 +112,25 @@ enum SwiftPMResults {
     /// backtrace shows a test, the only test that was running. Otherwise no test is named: the crash is known, and
     /// which of the running tests caused it is not. That is also so when the log holds more backtraces of crashes
     /// than SwiftPM's lines about a process that died: a test printed one of them.
+    /// The module of each XCTest test that SwiftPM's lines name as crashed (`xctest -XCTest Module.Suite/test`), by
+    /// the test's identifier; a test named in two modules has none.
+    static func crashedXCTestModules(inLog log: String) -> [String: String] {
+        var modules: [String: Set<String>] = [:]
+        for line in log.split(separator: "\n") where line.contains("error: Process '") && line.contains("signal") {
+            guard let open = line.range(of: "error: Process '"), let close = line[open.upperBound...].range(of: "' ") else { continue }
+            let command = line[open.upperBound..<close.lowerBound]
+            if command.contains("--testing-library swift-testing") { continue }
+            let words = command.split(separator: " ")
+            let name = words.firstIndex(of: "-XCTest").flatMap { $0 + 1 < words.count ? words[$0 + 1] : nil }
+                ?? words.last { $0.contains("/") && !$0.hasPrefix("/") && $0.contains(".") }
+            guard let name, let slash = name.firstIndex(of: "/") else { continue }
+            let classname = String(name[..<slash])
+            let test = Case(classname: classname, name: String(name[name.index(after: slash)...]), failure: nil, skipped: false)
+            if let target = test.target { modules[test.identifier, default: []].insert(target) }
+        }
+        return modules.compactMapValues { $0.count == 1 ? $0.first : nil }
+    }
+
     static func crashes(inLog log: String) -> (crashed: Bool, xctests: [String], swiftTesting: [String], swiftTestingRunning: [String]) {
         var crashed = false
         var crashLines = 0
@@ -951,25 +980,36 @@ enum SwiftPMResults {
             return summary
         case .crashed(let cases, let open):
             // The test that was running when the process died; the tests after it did not run
-            return summary(xctest: cases, crashedXCTests: open.map { [$0.identifier] } ?? [], testing: testingFile, log: log)
+            return summary(xctest: cases, crashedXCTests: open.map { [$0.identifier] } ?? [], testing: testingFile, log: log,
+                           crashedTargets: open.flatMap { test in test.target.map { [test.identifier: $0] } } ?? [:])
         case .unreadable: return nil
         }
     }
 
     /// `crashLog`: the lines in which SwiftPM's lines about a process that died are read
     /// (`withoutCrashLinesOfPassedTests`), if not all of `log`.
-    static func summary(xctest: [Case]?, crashedXCTests: [String], testing testingFile: URL, log: String, crashLog: String? = nil) -> TestSummary? {
+    ///
+    /// `crashedTargets`: the module of a crashed XCTest test, when the caller knows it (the test that started and did
+    /// not end, with its class name); otherwise it is read from SwiftPM's line about the process (`Module.Suite/test`).
+    static func summary(xctest: [Case]?, crashedXCTests: [String], testing testingFile: URL, log: String, crashLog: String? = nil,
+                        crashedTargets: [String: String] = [:]) -> TestSummary? {
         let testing = FileManager.default.contents(atPath: testingFile.path).flatMap(cases)
         let crash = crashes(inLog: crashLog ?? log)
         guard xctest != nil || testing != nil || crash.crashed else { return nil }
         var all = (xctest ?? []) + (testing ?? [])
+        // The module of a crashed test: what names the test that crashed, never a test of the same name elsewhere
+        let modules = crashedXCTestModules(inLog: crashLog ?? log).merging(crashedTargets) { _, known in known }
         var failures: [TestSummary.Failure] = []
         for test in crashedXCTests {
-            failures.append(TestSummary.Failure(test: test, message: "crashed: the test process exited with an unexpected signal"))
+            // A failure of that name in another module is dropped with the crash: then the name has no single target
+            let others = all.contains { $0.identifier == test && $0.failure != nil && $0.target != modules[test] }
+            failures.append(TestSummary.Failure(test: test, message: "crashed: the test process exited with an unexpected signal",
+                                                target: others ? nil : modules[test]))
             all.removeAll { $0.identifier == test && $0.failure != nil }
         }
         for name in crash.swiftTesting {
             let suite = all.first { $0.name == name }.map { Case(classname: $0.classname, name: name, failure: nil, skipped: false).identifier }
+            // Found by its name alone, which another module may have too: no target
             failures.append(TestSummary.Failure(test: suite ?? name, message: "crashed: the Swift Testing process exited with an unexpected signal"))
         }
         // Swift Testing's process died while its tests were running, and nothing tells which of them crashed: none is
@@ -986,9 +1026,14 @@ enum SwiftPMResults {
             failures.append(TestSummary.Failure(test: "?", message: "crashed: a test process exited with an unexpected signal"))
         }
         let messages = failureMessages(inLog: log)
+        // Only Swift Testing's result file names a function outside a suite by its module alone (`Module/function()`);
+        // a class name without a module (XCTest's console on Linux, an `@objc` name) says nothing of the target
+        let functionsOutsideSuites = Set((testing ?? []).filter { !$0.classname.isEmpty && !$0.classname.contains(".") }.map { "\($0.classname)/\($0.name)" })
         failures += all.compactMap { c in
             c.failure.map { fallback in
-                TestSummary.Failure(test: c.identifier, message: messages.xctest[c.identifier] ?? messages.swiftTesting[c.name] ?? fallback)
+                let outside = functionsOutsideSuites.contains("\(c.classname)/\(c.name)")
+                return TestSummary.Failure(test: c.identifier, message: messages.xctest[c.identifier] ?? messages.swiftTesting[c.name] ?? fallback,
+                                           target: outside ? c.module : c.target, targetInTest: outside ? true : nil)
             }
         }
         let skipped = all.filter(\.skipped).count

@@ -134,7 +134,8 @@ public enum DetectionComparison {
             if b?.reused == true { entry.beforeReused = true }
             if a?.reused == true { entry.reused = true }
             if let a, a.status.isDetected, !selectedTests.isEmpty {
-                entry.bySelectedTest = attribution(killedBy: a.killedBy, selectedTests: selectedTests)
+                entry.bySelectedTest = attribution(killedBy: a.killedBy, selectedTests: selectedTests, inTarget: a.killedByInTarget,
+                                                   ranIn: testsThatRan(a, after.testSelection))
             }
             if notRunBefore.contains(key) || notRunAfter.contains(key) {
                 entry.outcome = .skipped
@@ -174,21 +175,85 @@ public enum DetectionComparison {
                       detectedUnattributed: entries.filter { $0.after.flatMap(MutantStatus.init(rawValue:))?.isDetected == true && $0.bySelectedTest == nil }.count)
     }
 
+    /// The `-only-testing` identifiers among which the test that detected the mutant ran, or nil when they are not
+    /// known: the mutant's narrowed tests when its verdict rests on them alone (`narrowedOnly`), otherwise the run's
+    /// `--only-testing` (not when each shard chose its own tests, nor for a result taken over by `--reuse` without
+    /// the narrowed tests of the run it comes from).
+    static func testsThatRan(_ result: MutantResult, _ selection: RunReport.TestSelection?) -> [String]? {
+        if result.narrowedOnly == true, let narrowed = result.selectedTests, !narrowed.isEmpty { return narrowed }
+        // A result taken over by --reuse was decided by an earlier run, which may have run other tests
+        if result.reused == true { return nil }
+        guard let selection, selection.chosenPerShard != true, !selection.onlyTesting.isEmpty else { return nil }
+        return selection.onlyTesting
+    }
+
     /// Whether a failing test of `killedBy` is one of the selected tests: true, false, or nil when it cannot be told.
-    /// `xcodebuild` names a failing test without its target (`Suite/test()`, or `test()` for a Swift Testing function
-    /// outside a type), `swift test` with it; a selected identifier is compared both ways. A selected whole target
-    /// cannot be compared with a name that has no target.
-    static func attribution(killedBy: [String], selectedTests: [String]) -> Bool? {
+    /// `killedBy` names a failing test without its target (`Suite/test()`, or `test()` for a Swift Testing function
+    /// outside a type). With `inTarget` (`killedByInTarget`: each test with its target) the selected identifiers are
+    /// compared with those. Without it, a name matches a selected `Target/Suite` only when the tests that ran
+    /// (`ranIn`: `-only-testing` identifiers) put that suite in the selected target alone: a suite of the same name
+    /// in another target may have failed (#519). A selected whole target cannot be compared with a name that has no
+    /// target unless the tests that ran tell in the same way. A target that matches only as a module name (`My-Tests`
+    /// is `My_Tests`, as `swift test` names it) cannot be told from it unless the tests that ran name the target itself.
+    static func attribution(killedBy: [String], selectedTests: [String], inTarget: [String]? = nil, ranIn: [String]? = nil) -> Bool? {
+        // A selected identifier is one of `-only-testing`: its first part is the target
+        if let inTarget, !inTarget.isEmpty {
+            // `xcodebuild` names a target as the project does, `swift test` by its module (`My-Tests` is `My_Tests`), and
+            // the report does not say which ran: a match only of the module names cannot be told from two targets
+            // whose names differ in such characters
+            if inTarget.contains(where: { qualified in selectedTests.contains { TestScope.covers($0, qualified) } }) { return true }
+            // Only as module names: the tests that ran may still tell, below
+            if !inTarget.contains(where: { qualified in selectedTests.contains { TestScope.covers(Self.module(of: $0), Self.module(of: qualified)) } }) {
+                return false
+            }
+        }
         var unknown = false
         for failed in killedBy {
+            // A name of three parts or more is taken to hold its target, as it was before #519 (a suite nested in a suite
+            // is the other name of that length)
+            let withTarget = failed.split(separator: "/").count >= 3
             for selected in selectedTests {
-                if TestScope.covers(selected, failed) { return true }
+                if withTarget, TestScope.covers(selected, failed) { return true }
                 let parts = selected.split(separator: "/")
-                if parts.count >= 2, TestScope.covers(parts.dropFirst().joined(separator: "/"), failed) { return true }
-                if parts.count == 1, failed.split(separator: "/").count < 3, !failed.hasPrefix(selected + "/") { unknown = true }
+                // A name that may have no target (`Suite/test()`, `test()`, or `swift test`'s `Module/function()`)
+                // reads the same in every target that has a suite or function of that name: only the tests that ran
+                // tell which target it is in. A whole target can hold any such name
+                let named = parts.count == 1 ? !withTarget
+                    : TestScope.covers(parts.dropFirst().joined(separator: "/"), failed) || (!withTarget && TestScope.covers(selected, failed))
+                guard named else { continue }
+                // The tests that ran name a target as the selection does, or by its module (the narrowed tests of
+                // `swift test`): a match of module names alone cannot be told
+                let target = String(parts[0])
+                guard let found = Self.targets(of: failed, in: ranIn), !found.isEmpty else { unknown = true; continue }
+                if found == [target] { return true }
+                if !Set(found.map { Self.module(of: $0) }).contains(Self.module(of: target)) { continue }
+                unknown = true
             }
         }
         return unknown ? nil : false
+    }
+
+    /// An identifier with its first part (the target) written as the module's name: `My-Tests/Suite` as `My_Tests/Suite`.
+    static func module(of identifier: String) -> String {
+        guard let slash = identifier.firstIndex(of: "/") else { return SwiftPMResults.moduleName(identifier) }
+        return SwiftPMResults.moduleName(String(identifier[..<slash])) + identifier[slash...]
+    }
+
+    /// The targets of `ranIn` that can hold a test named without its target: a whole target, or a suite or test of
+    /// it that covers the name. nil when the tests that ran are not known.
+    static func targets(of failed: String, in ranIn: [String]?) -> Set<String>? {
+        guard let ranIn else { return nil }
+        var targets: Set<String> = []
+        for identifier in ranIn {
+            let parts = identifier.split(separator: "/")
+            guard let target = parts.first else { continue }
+            // The identifier without its target covers the name, or the whole identifier does (`swift test`'s
+            // `Module/function()`)
+            if parts.count == 1 || TestScope.covers(parts.dropFirst().joined(separator: "/"), failed) || TestScope.covers(identifier, failed) {
+                targets.insert(String(target))
+            }
+        }
+        return targets
     }
 
     static func describe(_ selection: RunReport.TestSelection) -> String {
@@ -230,7 +295,7 @@ public enum DetectionComparison {
         lines.append("  added detection \(c["added"] ?? 0), detected in both \(c["kept"] ?? 0), lost \(c["lost"] ?? 0), undetected in both \(c["undetected"] ?? 0)")
         lines.append("  not compared: unavailable \(c["unavailable"] ?? 0), skipped \(c["skipped"] ?? 0), unmatched \(c["unmatched"] ?? 0)")
         if !result.selectedTests.isEmpty {
-            lines.append("  selected tests (\(result.selectedTests.joined(separator: ", "))): detected \(result.detectedBySelectedTests) after the change; \(result.detectedOtherwise) more detected by other tests or without a named test" + (result.detectedUnattributed > 0 ? "; \(result.detectedUnattributed) detected where it cannot be told (a whole target was selected and the failing test is named without its target)" : ""))
+            lines.append("  selected tests (\(result.selectedTests.joined(separator: ", "))): detected \(result.detectedBySelectedTests) after the change; \(result.detectedOtherwise) more detected by other tests or without a named test" + (result.detectedUnattributed > 0 ? "; \(result.detectedUnattributed) detected where it cannot be told (the failing test is named without its target, and the run does not tell which target it is in)" : ""))
         }
         for problem in result.problems { lines.append("  not comparable: \(problem)") }
         for note in result.notes { lines.append("  note: \(note)") }

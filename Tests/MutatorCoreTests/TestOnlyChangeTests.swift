@@ -162,8 +162,10 @@ struct TestOnlyChangeTests {
     @Test func addedDetectionNeedsTheSameSourcesAndTheSameTests() {
         let before = Self.report([("k1", .survived, []), ("k2", .killed, ["CartTests/testA()"]), ("k3", .notReached, []), ("k4", .compileError, []),
                                   ("k5", .survived, []), ("k6", .killed, ["CartTests/testA()"])], commit: "a")
-        let after = Self.report([("k1", .killed, ["CartTests/testNew()"]), ("k2", .killed, ["CartTests/testA()"]), ("k3", .timeout, []), ("k4", .compileError, []),
+        var after = Self.report([("k1", .killed, ["CartTests/testNew()"]), ("k2", .killed, ["CartTests/testA()"]), ("k3", .timeout, []), ("k4", .compileError, []),
                                  ("k6", .survived, []), ("k7", .survived, [])], commit: "b")
+        // The run named the target of the failing test (#519)
+        after.results[0].killedByInTarget = ["AppTests/CartTests/testNew()"]
         let same = DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in nil }, selectedTests: ["AppTests/CartTests/testNew()"])
         let outcomes = Dictionary(uniqueKeysWithValues: same.entries.map { ($0.key, $0.outcome) })
         #expect(outcomes == ["k1": .added, "k2": .kept, "k3": .added, "k4": .skipped, "k5": .unmatched, "k6": .lost, "k7": .unmatched])
@@ -285,12 +287,59 @@ struct TestOnlyChangeTests {
     }
 
     @Test func aWholeTargetCannotBeMatchedWithAFailureNamedWithoutItsTarget() {
-        #expect(DetectionComparison.attribution(killedBy: ["ShopTests/atFifty()"], selectedTests: ["ShopTests/atFifty()"]) == true)
-        #expect(DetectionComparison.attribution(killedBy: ["atFifty()"], selectedTests: ["ShopTests/atFifty()"]) == true)
-        #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["ShopTests/PriceTests"]) == true)
+        // `swift test`'s name of a function outside a suite, or a suite ShopTests of another target (#519)
+        #expect(DetectionComparison.attribution(killedBy: ["ShopTests/atFifty()"], selectedTests: ["ShopTests/atFifty()"]) == nil)
+        #expect(DetectionComparison.attribution(killedBy: ["ShopTests/atFifty()"], selectedTests: ["ShopTests/atFifty()"], ranIn: ["ShopTests"]) == true)
+        // A name without its target: another target may hold a suite or function of the same name (#519)
+        #expect(DetectionComparison.attribution(killedBy: ["atFifty()"], selectedTests: ["ShopTests/atFifty()"]) == nil)
+        #expect(DetectionComparison.attribution(killedBy: ["atFifty()"], selectedTests: ["ShopTests/atFifty()"], ranIn: ["ShopTests"]) == true)
+        #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["ShopTests/PriceTests"]) == nil)
         #expect(DetectionComparison.attribution(killedBy: ["ShopTests/PriceTests/testA()"], selectedTests: ["ShopTests"]) == true)
         #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["ShopTests"]) == nil)
         #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["ShopTests/CartTests"]) == false)
         #expect(!TestScope.covers("ShopTests/Price", "ShopTests/PriceTests"))
+    }
+
+    @Test func aSuiteOfTheSameNameInAnotherTargetIsNotCreditedToTheSelectedOne() {
+        let a = "AppUnitATests/PricingTests", b = "AppUnitBTests/PricingTests"
+        func credit(_ selected: String, inTarget: [String]? = nil, ranIn: [String]? = nil) -> Bool? {
+            DetectionComparison.attribution(killedBy: ["PricingTests/discounted(price:)"], selectedTests: [selected], inTarget: inTarget, ranIn: ranIn)
+        }
+        // The run named the failing test's target: compared with it
+        #expect(credit(a, inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == false)
+        #expect(credit(b, inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == true)
+        #expect(credit("AppUnitBTests", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == true)
+        // The first part of a selection is its target, also when it reads like the suite; one of one part is a
+        // target; a match of module names alone (swift test names the module) cannot be told
+        #expect(credit("PricingTests/discounted(price:)", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == false)
+        #expect(credit("PricingTests", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == false)
+        #expect(credit("My-Tests/PricingTests", inTarget: ["My_Tests/PricingTests/discounted(price:)"]) == nil)
+        // Failed in another target only
+        #expect(credit(a, inTarget: ["X/PricingTests/discounted(price:)", "Y/PricingTests/discounted(price:)"]) == false)
+        // Without it: the tests that ran tell when the suite of that name is in one target only
+        #expect(credit(a, ranIn: [a, b]) == nil)
+        #expect(credit(a, ranIn: [b]) == false)
+        #expect(credit(b, ranIn: [b]) == true)
+        #expect(credit(b, ranIn: ["AppUnitBTests"]) == true)
+        #expect(credit(b, ranIn: ["AppUnitATests", "AppUnitBTests"]) == nil)
+        #expect(credit(b, ranIn: ["AppUnitBTests/OtherTests"]) == nil)
+        #expect(credit(b) == nil)
+    }
+
+    @Test func theTestsThatRanAreTheNarrowedOnesWhenTheVerdictRestsOnThemAlone() {
+        var report = Self.report([("k1", .killed, ["PricingTests/testA()"])], commit: "b", only: ["AppUnitATests", "AppUnitBTests"])
+        let selection = report.testSelection
+        #expect(DetectionComparison.testsThatRan(report.results[0], selection) == ["AppUnitATests", "AppUnitBTests"])
+        report.results[0].selectedTests = ["AppUnitBTests/PricingTests"]
+        // Narrowed, but rechecked against the whole selection: the run's selection
+        #expect(DetectionComparison.testsThatRan(report.results[0], selection) == ["AppUnitATests", "AppUnitBTests"])
+        report.results[0].narrowedOnly = true
+        #expect(DetectionComparison.testsThatRan(report.results[0], selection) == ["AppUnitBTests/PricingTests"])
+        report.results[0].selectedTests = nil
+        report.testSelection?.onlyTesting = []
+        #expect(DetectionComparison.testsThatRan(report.results[0], report.testSelection) == nil)
+        report.testSelection?.onlyTesting = ["AppUnitBTests"]
+        report.testSelection?.chosenPerShard = true
+        #expect(DetectionComparison.testsThatRan(report.results[0], report.testSelection) == nil)
     }
 }

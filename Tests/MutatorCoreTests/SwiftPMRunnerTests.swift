@@ -57,8 +57,9 @@ struct SwiftPMRunnerTests {
         let summary = try #require(SwiftPMResults.summary(xunit: xunit, log: log))
         #expect(summary.failedTests == 2)
         #expect(summary.totalTestCount == 3)
-        #expect(summary.failures.contains(.init(test: "SubtotalTests/testTaxCountsTaxableLinesOnly()", message: "XCTAssertEqual failed: (\"0\") is not equal to (\"30\")")))
-        #expect(summary.failures.contains(.init(test: "DiscountTests/discountSteps(subtotal:expected:)", message: "Expectation failed: Pricing.discount(for: subtotal) == expected")))
+        // With the test target, the module of the test's class name (#519)
+        #expect(summary.failures.contains(.init(test: "SubtotalTests/testTaxCountsTaxableLinesOnly()", message: "XCTAssertEqual failed: (\"0\") is not equal to (\"30\")", target: "LogicKitTests")))
+        #expect(summary.failures.contains(.init(test: "DiscountTests/discountSteps(subtotal:expected:)", message: "Expectation failed: Pricing.discount(for: subtotal) == expected", target: "LogicKitTests")))
         #expect(!summary.hasCrash)
     }
 
@@ -71,6 +72,8 @@ struct SwiftPMRunnerTests {
         #expect(summary.hasCrash)
         #expect(summary.detection.tests == ["SubtotalTests/testTaxCountsTaxableLinesOnly()"])
         #expect(summary.failedTests == 1)
+        // The module of the crashed test, from the result file that holds it (#519)
+        #expect(summary.failures.filter(\.isCrash).map(\.target) == ["LogicKitTests"])
     }
 
     /// Swift Testing: its file is cut off; the test that started and never ended is the one that crashed.
@@ -88,6 +91,8 @@ struct SwiftPMRunnerTests {
         let summary = try #require(SwiftPMResults.summary(xunit: xunit, log: log))
         #expect(summary.hasCrash)
         #expect(summary.failures.map(\.test) == ["crashesInSwiftTesting()"])
+        // Found by its name alone, which another module may have too: no target (#519)
+        #expect(summary.failures.map(\.target) == [nil])
         // The cut-off file holds no case; the count is what ran (it differs from the baseline, which a crash may)
         #expect(summary.totalTestCount == 2)
     }
