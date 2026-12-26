@@ -340,6 +340,14 @@ def judge_self_mutation(out=None, head=None):
     results = report["results"]
     counts = result_counts(results)
     pending = report.get("pendingKeys") or []
+    # The check for state left by earlier runs was stopped (`stoppedCheck`), or the run that --resume continued had
+    # one that cannot be repeated (`checksNotRepeated`): every mutant may have a result, but not a finished check, and
+    # --resume cannot complete it (#474)
+    unchecked = report.get("stoppedCheck") or report.get("checksNotRepeated")
+    if unchecked and not pending:
+        return 1, (f"{prefix}: INCOMPLETE, every mutant has a result but the check for state left by earlier runs"
+                   f" did not finish ({'stopped in ' + str(report.get('stoppedCheck')) if report.get('stoppedCheck') else 'not repeated after --resume'}):"
+                   f" {counts}{ended}; not a finished check: run it again without --resume")
     cut = [reason for reason, present in [
         ("interrupted", report.get("interrupted")),
         ("the time limit was reached", report.get("timeLimitReached")),

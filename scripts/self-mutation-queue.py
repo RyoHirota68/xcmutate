@@ -242,10 +242,16 @@ def part_state(plan, directory, index, cut=0):
             return FAILED, (f"ended {cut} times before it recorded an exit status (see part-{index}/queue-part.log);"
                             " --retry-failed starts it again")
         return INTERRUPTED, "ended before it recorded an exit status"
+    if report.get("checksNotRepeated"):
+        # A run that --resume continued after a stop in the last check, which it cannot repeat (#474)
+        return FAILED, ("its last check could not be repeated after --resume (checksNotRepeated);"
+                        " --retry-failed starts it again")
     if report.get("interrupted") or report.get("pendingKeys"):
         if cut >= CUT_LIMIT:
             return FAILED, (f"cut short {cut} times without a signal to its worker (see part-{index}/queue-part.log);"
                             " --retry-failed starts it again")
+        if report.get("stoppedCheck"):
+            return INTERRUPTED, f"stopped in its last check (exit {status}); started again (--resume cannot complete it)"
         return INTERRUPTED, f"cut short (exit {status}); continued with --resume"
     if record.get("head") != plan["head"] or (report.get("commit") or {}).get("sha") != plan["head"]:
         return FAILED, "made at another commit than the plan's"
@@ -516,13 +522,15 @@ def mode_of(plan, directory, index, state):
         # Killed without its report (SIGKILL, a reboot): the journal holds what it observed, which --resume keeps
         return "resume" if journal_has_observations(directory, index) else "restart"
     # As scripts/self-mutation-record.py decides whether a run can be continued
-    resumable = isinstance(report, dict) and bool(report.get("interrupted") or report.get("pendingKeys"))
+    # (A run stopped in its last check is started again: --resume cannot complete that check, #474)
+    resumable = (isinstance(report, dict) and bool(report.get("interrupted") or report.get("pendingKeys"))
+                 and not report.get("stoppedCheck"))
     return "resume" if resumable else "restart"
 
 
 def journal_has_observations(directory, index):
     """Whether the tool's journal of the part (<part>/work/journal/observations.jsonl) records a mutant of the part's
-    last start: its header was written at or after the start that selection.json records (a start from the beginning
+    last start, and the run had not reached its last checks: its header was written at or after the start that selection.json records (a start from the beginning
     rewrites that time; the journal of an earlier attempt stays until the new run reaches its own)."""
     path = part_directory(directory, index)
     started = (read_json(os.path.join(path, "selection.json")) or {}).get("startedAt")
@@ -539,13 +547,18 @@ def journal_has_observations(directory, index):
     if not isinstance(started, str) or not isinstance(begun, str) or begun < started:
         return False
     # A mutant's result is one line {"settled": {...}} (journal format 3); a half-written last line does not count
-    def settled(line):
+    def record(line):
         try:
-            record = json.loads(line)
+            found = json.loads(line)
         except ValueError:
-            return False
-        return isinstance(record, dict) and "settled" in record
-    return any(settled(line) for line in lines[1:])
+            return {}
+        return found if isinstance(found, dict) else {}
+    records = [record(line) for line in lines[1:]]
+    # A run that reached the checks after its last mutant (`checksStarted`, `stoppedCheck`) and was killed there is
+    # started again: --resume cannot complete those checks (#474)
+    if any("checksStarted" in found or "stoppedCheck" in found for found in records):
+        return False
+    return any("settled" in found for found in records)
 
 
 def claim(plan, directory, worker):

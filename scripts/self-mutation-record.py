@@ -12,6 +12,24 @@ whether the tool was built from HEAD (builtFromHead, see built_from_head; `resum
 """
 import datetime, json, os, subprocess, sys
 path, report, action, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+
+
+def journal_reached_checks(journal):
+    """Whether the tool's journal records that its run reached the checks after its last mutant (`checksStarted` or
+    `stoppedCheck`, #474): a run killed there left no report, and --resume cannot complete those checks."""
+    try:
+        with open(journal) as f:
+            lines = f.readlines()
+    except OSError:
+        return False
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and ("checksStarted" in record or "stoppedCheck" in record):
+            return True
+    return False
 def commit(ref):
     r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"], capture_output=True, text=True)
     return r.stdout.strip() or None
@@ -54,6 +72,7 @@ elif action == "resume":
         arguments = data["arguments"]
     except (OSError, ValueError, KeyError, TypeError):
         refuse(f"nothing to resume: no readable {path}; start the run without --resume")
+    done = None
     try:
         with open(report) as f:
             done = json.load(f)
@@ -61,6 +80,12 @@ elif action == "resume":
         finished = not done.get("interrupted") and not done.get("pendingKeys")
     except (OSError, ValueError, AttributeError):
         finished = False
+    # A run stopped in its last check, or one that --resume already continued after such a stop: --resume cannot
+    # complete that check (#474)
+    if (isinstance(done, dict) and (done.get("stoppedCheck") or done.get("checksNotRepeated"))) \
+            or (done is None and journal_reached_checks(os.path.join(os.path.dirname(report), "work", "journal", "observations.jsonl"))):
+        refuse(f"the recorded run was stopped in its check for state left by earlier runs, which --resume cannot"
+               f" complete ({report}); start the run without --resume")
     if finished:
         refuse(f"nothing to resume: the recorded run left no mutant to run ({report})")
     head = commit("HEAD")

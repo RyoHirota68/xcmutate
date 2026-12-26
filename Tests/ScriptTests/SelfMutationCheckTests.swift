@@ -191,6 +191,23 @@ func repositoryIsAGitWorkTree() -> Bool {
         }
     }
 
+    /// A run stopped in its check for state left by earlier runs, and one that --resume continued after such a stop,
+    /// have every mutant's result and no pending key, and are still not a finished check: --resume cannot complete it,
+    /// so the check says to run again without it (#474).
+    @Test(arguments: [#"{"interrupted": true, "timeLimitReached": true, "stoppedCheck": "finalBaseline"}"#,
+                      #"{"checksNotRepeated": ["worker 2"]}"#])
+    func aReportWithAnUnfinishedLastCheckFails(json: String) throws {
+        let fields = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        try withTemporaryDirectory { out in
+            let run = try Self.selfMutation(["Sources/MutatorCore/DiffFilter.swift"], out: out,
+                                            report: try Self.report(["Killed"], fields))
+            #expect(run.status == 0)
+            let judged = try Self.judge(out)
+            #expect(judged.status == 1)
+            #expect(judged.output.contains("INCOMPLETE") && judged.output.contains("run it again without --resume"), "\(judged.output)")
+        }
+    }
+
     /// A run of the check with no mutant has not run the tool on anything: it does not pass (run-checks.py goes on
     /// to the fallback file). A part of a run split by hand with --since, whose files changed no line with a mutant,
     /// has nothing to judge and passes; without --since, no mutant fails.

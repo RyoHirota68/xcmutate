@@ -151,7 +151,7 @@ public struct SARIFReport: Encodable {
         }
         var notes = report.unexamined
         // The same conditions as `complete` of the agent report
-        if report.timeLimitReached == true, report.pendingKeys.isEmpty, report.interrupted {
+        if report.timeLimitReached == true, report.pendingKeys.isEmpty, report.interrupted, report.stoppedCheck == nil {
             notes.append("The time limit was reached (--time-limit)")
         } else if (report.interrupted && report.timeLimitReached != true) || (!report.interrupted && !report.pendingKeys.isEmpty) {
             notes.append(report.gateDecidedEarly == true

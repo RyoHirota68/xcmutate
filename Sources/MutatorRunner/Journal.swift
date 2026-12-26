@@ -179,8 +179,24 @@ struct JournalLine: Codable {
     /// cannot be continued (the fingerprint, which holds the format, refuses it before that).
     var observation: MutantObservation?
     var settled: SettledMutant?
-    /// Written after the last mutant of a run that was not interrupted.
+    /// Written when every mutant has a result and every required check reached its outcome (`RunEnd`).
     var finished: Bool?
+    /// Written when every mutant has a result, before the checks for state left by earlier runs start on these
+    /// workers (no phase), with the warnings `stateLeak` given so far. A run that ends without `finished` or
+    /// `stoppedCheck` after it (it died, or failed) left them unchecked.
+    var checksStarted: StoppedCheck?
+    /// Written when the run was stopped after its last mutant, before the check for state left by earlier runs reached
+    /// an outcome on these workers (`RunEnd.uncheckedWorkers`).
+    var stoppedCheck: StoppedCheck?
+
+    struct StoppedCheck: Codable, Equatable {
+        /// Where the run was stopped; nil when it ended without saying so (`checksStarted` without an end).
+        var phase: RunEnd.Phase?
+        var workers: [Int]
+        /// The warnings `stateLeak` that the run had given by then: a resumed run cannot see that state again, so it
+        /// reports them as they were.
+        var stateLeaks: [RunWarning]? = nil
+    }
 }
 
 /// Append-only record of a run, written one mutant at a time so that an interrupted run keeps what it has.
@@ -217,8 +233,16 @@ final class Journal {
     var hasOlderObservations: Bool { !olderObservationKeys.isEmpty }
     /// The number of mutants the journal records a result for, in either form.
     var recordedCount: Int { settled.count + olderObservationKeys.subtracting(settled.keys).count }
-    /// The run that wrote the journal judged every mutant (it was not interrupted and did not die).
+    /// The run that wrote the journal judged every mutant and completed its checks (it was not stopped and did not die).
     private(set) var finished = false
+    /// The checks that runs of this journal were stopped in after their last mutant, in order; the last one without a
+    /// phase when the checks were started and the run ended without saying how.
+    var stoppedChecks: [JournalLine.StoppedCheck] {
+        closedChecks + (openChecks.map { [$0] } ?? [])
+    }
+    private var closedChecks: [JournalLine.StoppedCheck] = []
+    /// The `checksStarted` that no end has followed yet.
+    private var openChecks: JournalLine.StoppedCheck?
 
     init(url: URL) {
         self.url = url
@@ -242,7 +266,9 @@ final class Journal {
             if let c = line.compileError { compileErrors[c.key] = c }
             if let o = line.observation { olderObservationKeys.insert(o.key) }
             if let s = line.settled { settled[s.key] = s }
-            if line.finished == true { finished = true }
+            if line.finished == true { finished = true; openChecks = nil }
+            if let started = line.checksStarted { closeOpenChecks(); openChecks = started }
+            if let c = line.stoppedCheck { closedChecks.append(c); openChecks = nil }
             offset = newline + 1
             validEnd = offset
         }
@@ -264,6 +290,10 @@ final class Journal {
         settled = [:]
         olderObservationKeys = []
         finished = false
+        closedChecks = []
+        openChecks = nil
+        // The copies of logs that a stopped run kept for --resume belong to the journal that is discarded now
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent().appendingPathComponent("stopped-logs"))
         let h = JournalLine.Header(tool: ToolInfo.name, toolVersion: ToolInfo.version, fingerprint: fingerprint,
                                    startedAt: ISO8601DateFormatter().string(from: Date()), components: components)
         try append(JournalLine(header: h))
@@ -286,10 +316,35 @@ final class Journal {
         try append(JournalLine(compileError: failure))
     }
 
-    /// Marks the run as complete: every mutant has been judged.
+    /// Marks the run as complete: every mutant has been judged and every required check reached its outcome. The
+    /// journal counts as finished only once the line is written.
     func recordFinished() throws {
-        finished = true
         try append(JournalLine(finished: true))
+        finished = true
+        openChecks = nil
+    }
+
+    /// Records that every mutant has a result and the checks of these workers start now, with the warnings
+    /// `stateLeak` given so far.
+    func record(checksStarted workers: [Int], stateLeaks: [RunWarning] = []) throws {
+        let started = JournalLine.StoppedCheck(phase: nil, workers: workers, stateLeaks: stateLeaks.isEmpty ? nil : stateLeaks)
+        try append(JournalLine(checksStarted: started))
+        closeOpenChecks()
+        openChecks = started
+    }
+
+    /// Checks that were started and never ended (the run died) stay unchecked when a later run of the journal (one that
+    /// `--resume` continued) starts its own.
+    private func closeOpenChecks() {
+        if let open = openChecks { closedChecks.append(open) }
+        openChecks = nil
+    }
+
+    /// Records that the run was stopped after its last mutant, before the check of these workers had an outcome.
+    func record(stoppedCheck: JournalLine.StoppedCheck) throws {
+        try append(JournalLine(stoppedCheck: stoppedCheck))
+        closedChecks.append(stoppedCheck)
+        openChecks = nil
     }
 
     /// Records a mutant's result: one line, written and synchronized at once.

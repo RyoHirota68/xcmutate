@@ -189,6 +189,12 @@ public enum ShardMerge {
         merged.warnings = warnings
         merged.gateDecidedEarly = nil
         merged.gateDecision = nil
+        // A shard stopped in its last check stays so in the merge (its keys are not pending, its check has no outcome)
+        merged.stoppedCheck = ordered.compactMap(\.stoppedCheck).first
+        let notRepeated = ordered.flatMap { report in
+            (report.checksNotRepeated ?? []).map { place in report.shard.map { "\(place) (shard \($0.index)/\($0.count))" } ?? place }
+        }
+        merged.checksNotRepeated = notRepeated.isEmpty ? nil : notRepeated
         merged.pendingKeys = ordered.flatMap(\.pendingKeys).sorted()
         merged.resumedCount = try add(ordered.map(\.resumedCount), "resumed results")
         let reuses = ordered.compactMap(\.reuse)

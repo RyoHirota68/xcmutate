@@ -413,6 +413,12 @@ public struct RunReport: Codable, Sendable {
     public var gateDecidedEarly: Bool?
     /// With `gateDecidedEarly`: how the result was decided ("fails: …" or "passes: …").
     public var gateDecision: String?
+    /// The check that the run was stopped in after its last mutant (`interrupted` is true, and `pendingKeys` may be
+    /// empty): `settlingDestinations` or `finalBaseline`. Absent otherwise.
+    public var stoppedCheck: String?
+    /// With `--resume`: the destinations (by worker) of the earlier run whose check for state left by earlier runs was
+    /// stopped and cannot be repeated, so the results of that run on them stand without it. Absent otherwise.
+    public var checksNotRepeated: [String]?
     /// Whether the run ends with `ExitCodes.interrupted` after its reports are written. A run that `--time-limit` cut
     /// short ends like a run that finished (the limit is a budget, not a failure), and so does a run cut short because
     /// the gates' result was decided: it ends with that result.
@@ -868,6 +874,14 @@ public struct RunReport: Codable, Sendable {
             lines.append("\(skippedFiles.count) files could not be mutated: \(files.prefix(5).joined(separator: ", "))\(files.count > 5 ? ", …" : "")")
         }
         if timeLimitReached == true, !pendingKeys.isEmpty { lines.append("\(pendingKeys.count) mutants were not run before the time limit (--time-limit)") }
+        // Every mutant has a result, but the check that would have said whether state left by earlier runs affected them
+        // was not completed: the results are not yet those of a whole run (#474)
+        if timeLimitReached == true, pendingKeys.isEmpty, let stoppedCheck {
+            lines.append("the check for state left by earlier runs (\(stoppedCheck == RunEnd.Phase.finalBaseline.rawValue ? "the final baseline" : "settling the destinations")) was not completed before the time limit (--time-limit)")
+        }
+        if let checksNotRepeated, !checksNotRepeated.isEmpty {
+            lines.append("the check for state left by earlier runs on \(checksNotRepeated.joined(separator: ", ")) was stopped in the run that --resume continued and cannot be repeated; run again without --resume")
+        }
         let unknownKeys = warnings.filter { $0.kind == "unknownKey" }.count
         if unknownKeys > 0 { lines.append("\(unknownKeys) keys given with --only name no mutant") }
         return lines

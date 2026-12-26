@@ -104,7 +104,8 @@ def completeness(report):
     report = report or {}
     return dict(interrupted=bool(report.get("interrupted")), timeLimitReached=bool(report.get("timeLimitReached")),
                 gateDecidedEarly=bool(report.get("gateDecidedEarly")), sampled=bool(report.get("sampling")),
-                shard=bool(report.get("shard")), pending=len(report.get("pendingKeys") or []))
+                shard=bool(report.get("shard")), pending=len(report.get("pendingKeys") or []),
+                stoppedCheck=bool(report.get("stoppedCheck")), checksNotRepeated=bool(report.get("checksNotRepeated")))
 
 
 # --- compare ---------------------------------------------------------------------------------------------------------

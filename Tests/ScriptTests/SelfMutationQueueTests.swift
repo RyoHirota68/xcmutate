@@ -518,6 +518,53 @@ import Testing
         }
     }
 
+    /// A part stopped in its last check (`stoppedCheck`) is started again, not continued: --resume cannot complete
+    /// that check. A part whose report says that a resume could not repeat it (`checksNotRepeated`) is failed (#474).
+    @Test func aPartStoppedInItsLastCheckStartsAgain() throws {
+        try withTemporaryDirectory { directory in
+            let queue = directory.appendingPathComponent("queue")
+            let environment = Self.environment(directory, seconds: 0.1)
+            let first = try Self.run(["run", queue.path, "--parts", "1", "--workers", "1", "--", "Sources/A.swift"], environment)
+            #expect(first.status == 0, "\(first.output)")
+            let path = queue.appendingPathComponent("part-1/report.json")
+            var report = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any])
+            report["interrupted"] = true
+            report["timeLimitReached"] = true
+            report["stoppedCheck"] = "finalBaseline"
+            try JSONSerialization.data(withJSONObject: report).write(to: path)
+            #expect(try Self.states(queue, environment) == ["1": "interrupted"])
+            let again = try Self.run(["run", queue.path, "--workers", "1"], environment)
+            #expect(again.status == 0, "\(again.output)")
+            let modes = try Self.events(queue).filter { $0["event"] as? String == "start" }.compactMap { $0["mode"] as? String }
+            #expect(modes == ["start", "restart"], "\(modes)")
+
+            // Killed in its last checks, without a report: its journal says that it reached them, so it is not resumed
+            let journal = queue.appendingPathComponent("part-1/work/journal/observations.jsonl")
+            let selection = queue.appendingPathComponent("part-1/selection.json")
+            let started = try #require((try JSONSerialization.jsonObject(with: Data(contentsOf: selection)) as? [String: Any])?["startedAt"] as? String)
+            try FileManager.default.createDirectory(at: journal.deletingLastPathComponent(), withIntermediateDirectories: true)
+            func hasObservations(_ lines: [String]) throws -> String {
+                try Data((["{\"header\":{\"startedAt\":\"\(started)\"}}"] + lines).joined(separator: "\n").appending("\n").utf8).write(to: journal)
+                let code = """
+                import importlib.util, sys
+                spec = importlib.util.spec_from_file_location("queue", sys.argv[1])
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                print(module.journal_has_observations(sys.argv[2], 1))
+                """
+                let result = try #require(runProcess("/usr/bin/python3", ["-I", "-c", code, try Self.script(of: environment), queue.path]))
+                return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            #expect(try hasObservations([#"{"settled":{"key":"k"}}"#]) == "True")
+            #expect(try hasObservations([#"{"settled":{"key":"k"}}"#, #"{"checksStarted":{"workers":[0]}}"#]) == "False")
+
+            var resumed = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any])
+            resumed["checksNotRepeated"] = ["worker 2"]
+            try JSONSerialization.data(withJSONObject: resumed).write(to: path)
+            #expect(try Self.states(queue, environment) == ["1": "failed"])
+        }
+    }
+
     /// A worker that is killed leaves its part running in its shell, which keeps the slot and the claim until the
     /// part ends; then the split goes on.
     @Test func aPartOutlivesItsKilledWorkerAndKeepsItsSlot() throws {

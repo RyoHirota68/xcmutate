@@ -9,7 +9,7 @@ public struct JSONReport: Encodable {
 
     enum CodingKeys: String, CodingKey {
         case version, keyVersion, inlinableBodies, tool, startedAt, finishedAt, commit, scope, score, reachedScore, scoreInterval, scoreChange, unevaluatedCount, counts, fileScores, declarations, declarationsIncomplete, root, files, skippedFiles,
-             excluded, macroTargetFiles, baseline, durations, testSelection, acceptance, generator, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, settings, reproduction, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
+             excluded, macroTargetFiles, baseline, durations, testSelection, acceptance, generator, interrupted, timeLimitReached, gateDecidedEarly, gateDecision, stoppedCheck, checksNotRepeated, settings, reproduction, sampling, shard, mergedShards, pendingKeys, resumedCount, reuse,
              filesGiven, retry, results, ignored, ignoredByReason, warnings
     }
 
@@ -41,6 +41,8 @@ public struct JSONReport: Encodable {
         try c.encodeIfPresent(report.timeLimitReached, forKey: .timeLimitReached)
         try c.encodeIfPresent(report.gateDecidedEarly, forKey: .gateDecidedEarly)
         try c.encodeIfPresent(report.gateDecision, forKey: .gateDecision)
+        try c.encodeIfPresent(report.stoppedCheck, forKey: .stoppedCheck)
+        try c.encodeIfPresent(report.checksNotRepeated, forKey: .checksNotRepeated)
         try c.encodeIfPresent(report.settings, forKey: .settings)
         try c.encodeIfPresent(report.reproduction, forKey: .reproduction)
         try c.encodeIfPresent(report.sampling, forKey: .sampling)
@@ -119,7 +121,7 @@ public struct AgentReport: Encodable {
     /// --only named a mutant. When false, a gap list without gaps does not mean that the selection has none.
     public var complete: Bool
     /// When `complete` is false: why, from `interrupted`, `timeLimit`, `gateDecided`, `sampled`, `shard`,
-    /// `unevaluated`, `collateral`, `skippedFiles` and `unknownKeys`. Absent when complete.
+    /// `unevaluated`, `collateral`, `skippedFiles`, `unknownKeys` and `checkNotRepeated`. Absent when complete.
     public var incompleteReasons: [String]?
     /// `--max-mutants`: present when fewer mutants were examined than the selection holds.
     public var sampling: Sampling?
@@ -229,6 +231,7 @@ public struct AgentReport: Encodable {
         if report.collateralCount > 0 { reasons.append("collateral") }
         if !report.skippedFiles.isEmpty { reasons.append("skippedFiles") }
         if report.warnings.contains(where: { $0.kind == "unknownKey" }) { reasons.append("unknownKeys") }
+        if report.checksNotRepeated?.isEmpty == false { reasons.append("checkNotRepeated") }
         // --retry-unresolved: the conditions of its exit code 7
         reasons += RetryUnresolved.incompleteness(report).map(\.reason)
         complete = reasons.isEmpty

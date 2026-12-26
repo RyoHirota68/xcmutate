@@ -53,6 +53,13 @@ struct ShardTests {
         #expect(Set(merged.results.map(\.mutant.id)).count == 40)
         // One shard: the same as the run
         #expect(try ShardMerge.merge(Self.named([Self.shard(1, of: 1)])).results.count == 40)
+        // A shard stopped in its last check, or resumed after one, keeps the merge from counting as a whole run (#474)
+        var checked = (1...2).map { Self.shard($0, of: 2) }
+        #expect(try ShardMerge.merge(Self.named(checked)).checksNotRepeated == nil)
+        checked[1].stoppedCheck = "finalBaseline"
+        checked[1].checksNotRepeated = ["worker 2"]
+        let unfinished = try ShardMerge.merge(Self.named(checked))
+        #expect(unfinished.stoppedCheck == "finalBaseline" && unfinished.checksNotRepeated == ["worker 2 (shard 2/2)"])
         // The marker of @inlinable bodies stays only when every shard has it
         var shards = (1...2).map { Self.shard($0, of: 2) }
         shards[0].inlinableBodies = true
