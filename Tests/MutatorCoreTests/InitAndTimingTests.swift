@@ -265,6 +265,28 @@ struct InitAndTimingTests {
             } throws: { error in
                 "\(error)".contains("the package App/Cart has 1 Swift file that git lists but that is not on disk (App/Cart/Gone.swift)") && !"\(error)".contains("UTF-8")
             }
+            // Up to three of them are all named; a fourth is only counted
+            let more = ["Gone2", "Gone3", "Gone4"].map { root.appendingPathComponent("App/Cart/\($0).swift") }
+            try "func gone() -> Int { 1 }".write(to: gone, atomically: true, encoding: .utf8)
+            for file in more.prefix(2) { try "func gone() -> Int { 1 }".write(to: file, atomically: true, encoding: .utf8) }
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
+            for file in [gone] + more.prefix(2) { try fm.removeItem(at: file) }
+            let three = "3 Swift files that git lists but that are not on disk left out (App/Cart/Gone.swift, App/Cart/Gone2.swift, App/Cart/Gone3.swift)"
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "App/Cart"), exclude: []).scope == "the 2 Swift files below App/Cart; \(three)")
+            #expect {
+                try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart")
+            } throws: { error in
+                "\(error)".contains("has 3 Swift files that git lists but that are not on disk (App/Cart/Gone.swift, App/Cart/Gone2.swift, App/Cart/Gone3.swift), which")
+            }
+            try "func gone() -> Int { 1 }".write(to: more[2], atomically: true, encoding: .utf8)
+            _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "App/Cart/Gone4.swift"])
+            try fm.removeItem(at: more[2])
+            #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "App/Cart"), exclude: []).scope.hasSuffix("4 Swift files that git lists but that are not on disk left out (App/Cart/Gone.swift, App/Cart/Gone2.swift, App/Cart/Gone3.swift, ...)"))
+            #expect {
+                try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart")
+            } throws: { error in
+                "\(error)".contains("has 4 Swift files that git lists but that are not on disk (App/Cart/Gone.swift, App/Cart/Gone2.swift, App/Cart/Gone3.swift, ...), which")
+            }
             _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
 
             // A file name that is not UTF-8 does not empty the listing: the files given to the trials leave it out and
