@@ -109,8 +109,13 @@ import Testing
     @Test func targetsAreComparedByTheirModuleNames() {
         #expect(SwiftPMResults.moduleName("Shop.Tests") == "Shop_Tests" && SwiftPMResults.moduleName("1Tests") == "_1Tests")
         #expect(DetectionComparison.module(of: "My-Tests/Suite/a-b()") == "My_Tests/Suite/a-b()")
+        // swift test's module of the target Shop.Tests, or a target Shop_Tests of an Xcode project: cannot be told
         #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["Shop.Tests/PriceTests"],
+                                                inTarget: ["Shop_Tests/PriceTests/testA()"]) == nil)
+        #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["Shop_Tests/PriceTests"],
                                                 inTarget: ["Shop_Tests/PriceTests/testA()"]) == true)
+        #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["Other/PriceTests"],
+                                                inTarget: ["Shop_Tests/PriceTests/testA()"]) == false)
     }
 
     @Test func aSelectedWholeTargetIsMatchedWhenTheTestsThatRanHoldTheTestInItAlone() {

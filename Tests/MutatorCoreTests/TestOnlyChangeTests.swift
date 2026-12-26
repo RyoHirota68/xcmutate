@@ -310,10 +310,10 @@ struct TestOnlyChangeTests {
         #expect(credit(b, inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == true)
         #expect(credit("AppUnitBTests", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == true)
         // The first part of a selection is its target, also when it reads like the suite; one of one part is a
-        // target; a module name matches the target's
+        // target; a match of module names alone (swift test names the module) cannot be told
         #expect(credit("PricingTests/discounted(price:)", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == false)
         #expect(credit("PricingTests", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == false)
-        #expect(credit("My-Tests/PricingTests", inTarget: ["My_Tests/PricingTests/discounted(price:)"]) == true)
+        #expect(credit("My-Tests/PricingTests", inTarget: ["My_Tests/PricingTests/discounted(price:)"]) == nil)
         // A list that does not match killedBy is not used
         #expect(credit(a, inTarget: ["X/a()", "Y/b()"]) == nil)
         // Without it: the tests that ran tell when the suite of that name is in one target only
