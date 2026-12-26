@@ -131,7 +131,11 @@ struct SwiftPMRunnerTests {
         let shared = try run(["run", "--package", ".", "--runner", "swiftpm", "--select-tests", "auto", "--test-plan", "P"])
         #expect(shared.0 == 64 && shared.1.contains("does not support --select-tests auto, --test-plan / --only-test-configuration yet"))
         let simulator = try run(["run", "--package", ".", "--runner", "swiftpm", "--destination", "platform=iOS Simulator,name=iPhone 16"])
-        #expect(simulator.0 == 64 && simulator.1.contains("runs the tests on this Mac"))
+        #if os(macOS)
+        #expect(simulator.0 == 64 && simulator.1.contains("runs the tests on this Mac: leave out --destination, or give 'platform=macOS'."))
+        #else
+        #expect(simulator.0 == 64 && simulator.1.contains("runs the tests on this machine:"))
+        #endif
     }
 }
 

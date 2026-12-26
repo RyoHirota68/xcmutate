@@ -405,6 +405,11 @@ import Testing
         #expect(simulator.inactive == [6, 8, 22, 24])
         let tv = lines(TargetPlatform(os: "tvOS", isSimulator: true))
         #expect(tv.made == [8, 13, 15, 20])
+        // Linux (`--runner swiftpm --destination 'platform=Linux'`): neither UIKit nor tvOS, and `canImport(Glibc)` is
+        // not known (another C library, Musl, has another module)
+        let linux = lines(TargetPlatform(os: "Linux"))
+        #expect(linux.made == [8, 13, 15, 22, 24])
+        #expect(linux.inactive == [3, 6, 20])
     }
 
     @Test func conditionsAreEvaluatedOnlyWhereThePlatformDecides() {
@@ -434,6 +439,64 @@ import Testing
         #expect(value("arch(arm64)", phone) == nil)
         #expect(value("swift(>=5.9)", phone) == nil)
         #expect(value("os(Plan9)", phone) == nil)
+        let linux = TargetPlatform(os: "Linux")
+        #expect(value("os(Linux)", linux) == true)
+        #expect(value("os(macOS)", linux) == false)
+        #expect(value("!os(macOS)", linux) == true)
+        #expect(value("os(Linux)", mac) == false)
+        #expect(value("canImport(UIKit)", linux) == false)
+        #expect(value("canImport(AppKit)", linux) == false)
+        #expect(value("canImport(UIKit)", mac) == false)
+        #expect(value("canImport(AppKit)", mac) == true)
+        #expect(value("canImport(UIKit)", TargetPlatform(os: "watchOS")) == true)
+        #expect(value("canImport(UIKit)", TargetPlatform(os: "visionOS", isSimulator: true)) == true)
+        #expect(value("canImport(UIKit)", TargetPlatform(os: "iOS", isMacCatalyst: true)) == true)
+        #expect(value("canImport(Glibc)", linux) == nil)
+        #expect(value("targetEnvironment(simulator)", linux) == false)
+        #expect(value("targetEnvironment(macCatalyst)", linux) == false)
+    }
+
+    /// Identical branches have keys told apart by order (`#2`). The order counts the branches that the platform does not
+    /// compile too, so that a key names the same branch for every platform, and the keys of `list` without one.
+    @Test func identicalBranchesKeepTheirKeysOnEveryPlatform() {
+        // Declarations, whose place among the members does not go into the key
+        let source = """
+        #if os(macOS)
+        func f(_ n: Int) -> Bool {
+            return n > 1
+        }
+        #else
+        func f(_ n: Int) -> Bool {
+            return n > 1
+        }
+        #endif
+
+        """
+        func keys(_ platform: TargetPlatform?) -> [Int: String] {
+            var options = GeneratorOptions(operators: [.boundary])
+            options.targetPlatform = platform
+            let result = MutantGenerator(options: options).generate(source: source, filePath: "P.swift")
+            return Dictionary(uniqueKeysWithValues: result.mutants.map { ($0.start.line, $0.key) })
+        }
+        let every = keys(nil), mac = keys(TargetPlatform(os: "macOS")), linux = keys(TargetPlatform(os: "Linux"))
+        #expect(every.count == 2 && every[3] != every[7] && every[7]?.hasSuffix("#2") == true)
+        #expect(mac == [3: every[3]!])
+        #expect(linux == [7: every[7]!])
+        // The same input twice is no collision of the hash: no warning
+        #expect(MutantGenerator(options: GeneratorOptions(operators: [.boundary])).generate(source: source, filePath: "P.swift").warnings.isEmpty)
+
+        // A third identical one gets #3, on every platform and in a branch that is not compiled
+        let three = source.replacingOccurrences(of: "#endif", with: "#endif\n#if os(iOS)\nfunc f(_ n: Int) -> Bool {\n    return n > 1\n}\n#endif")
+        for platform in [nil, TargetPlatform(os: "iOS"), TargetPlatform(os: "macOS")] {
+            var options = GeneratorOptions(operators: [.boundary])
+            options.targetPlatform = platform
+            let result = MutantGenerator(options: options).generate(source: three, filePath: "P.swift")
+            let expected = [3: every[3]!, 7: every[7]!, 12: every[3]! + "#3"].filter { line, _ in
+                platform == nil || (platform?.os == "macOS" ? line == 3 : line != 3)
+            }
+            #expect(Dictionary(uniqueKeysWithValues: result.mutants.map { ($0.start.line, $0.key) }) == expected, "\(String(describing: platform))")
+            #expect(result.warnings.isEmpty)
+        }
     }
 
     @Test func thePlatformComesFromTheDestination() {
@@ -441,5 +504,8 @@ import Testing
         #expect(TargetPlatform(destinationPlatform: "iOS Simulator") == TargetPlatform(os: "iOS", isSimulator: true))
         #expect(TargetPlatform(destinationPlatform: "macOS", variant: "Mac Catalyst") == TargetPlatform(os: "iOS", isMacCatalyst: true))
         #expect(TargetPlatform(destinationPlatform: "Plan 9") == nil)
+        #expect(TargetPlatform(destinationPlatform: "Linux") == TargetPlatform(os: "Linux"))
+        #expect(TargetPlatform(destinationPlatform: "Linux", variant: "Mac Catalyst") == nil)
+        #expect(TargetPlatform(destinationPlatform: "Linux Simulator") == nil)
     }
 }

@@ -3,8 +3,10 @@
 # manifest that scripts/self-mutation-evidence.py validates) and says what the run decides.
 #
 # A run on Linux decides only Killed. Its other verdicts, and code that Linux does not compile, are left to a run on
-# macOS (scripts/self-mutation-linux.py says why and lists the keys). The job summary shows both, and the artifact
-# `self-mutation-linux` (the input `name`) holds the merged result, the keys left to macOS and the times of this run.
+# macOS (scripts/self-mutation-linux.py says why and lists the keys). The mutants of code that only Linux compiles,
+# which no run on macOS makes, are run apart in the job `linux-only` with `#if` evaluated for Linux, and decided there
+# (#457). The job summary shows all of it, and the artifact `self-mutation-linux` (the input `name`) holds the merged
+# result, the keys left to macOS, the result of code that only Linux compiles and the times of this run.
 #
 # Started by hand (`gh workflow run self-mutation-linux.yml -f arguments="--since <sha>"`) or by another workflow
 # (`uses: ./.github/workflows/self-mutation-linux.yml`), such as a pull request's run of its changed lines (#394).
@@ -70,6 +72,8 @@ jobs:
     outputs:
       head: ${{ steps.plan.outputs.head }}
       parts: ${{ steps.plan.outputs.parts }}
+      # The number of mutants of code that only Linux compiles in the selection
+      linux_only: ${{ steps.linux-only.outputs.count }}
       # The attempt that made the plan: a rerun of the failed jobs keeps it, a rerun of all jobs makes a new one
       attempt: ${{ github.run_attempt }}
     env:
@@ -108,12 +112,21 @@ jobs:
           echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "parts=$(python3 -c "import json; print(json.dumps(list(range(1, $PARTS + 1))))")" >> "$GITHUB_OUTPUT"
 
+      # The mutants that the tool makes with `#if` evaluated for Linux where it makes none for macOS, in the plan's
+      # selection
+      - name: List the mutants of code that only Linux compiles
+        id: linux-only
+        run: |
+          scripts/self-mutation-linux.py linux-only-keys "$QUEUE" --json "$QUEUE/linux-only-plan.json"
+          echo "count=$(python3 -c "import json, sys; print(len(json.load(open(sys.argv[1]))['keys']))" "$QUEUE/linux-only-plan.json")" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v7
         with:
           overwrite: true
           name: ${{ inputs.name }}-plan
           path: |
             ${{ env.QUEUE }}/plan.json
+            ${{ env.QUEUE }}/linux-only-plan.json
             ${{ env.QUEUE }}/xcmutate
           if-no-files-found: error
           retention-days: 7
@@ -176,8 +189,62 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The mutants of code that only Linux compiles, with `#if` evaluated for Linux and --only their keys: a few in a
+  # selection (a dozen in the whole tool), in one job
+  linux-only:
+    needs: plan
+    if: ${{ needs.plan.outputs.linux_only != '0' }}
+    name: ${{ inputs.name }} linux-only
+    runs-on: ubuntu-latest
+    container: swift:${{ inputs.swift }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.head }}
+          fetch-depth: 0
+
+      - name: Install python3, and let git trust the clone
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends python3
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.name }}-plan
+          path: ${{ env.QUEUE }}
+
+      - name: Run the mutants of code that only Linux compiles
+        run: |
+          chmod +x "$QUEUE/xcmutate"
+          scripts/self-mutation-linux.py run-linux-only "$QUEUE/linux-only-plan.json" "$QUEUE/linux-only"
+
+      - name: Keep the result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          overwrite: true
+          name: ${{ inputs.name }}-plan${{ needs.plan.outputs.attempt }}-linux-only
+          path: |
+            ${{ env.QUEUE }}/linux-only/selection.json
+            ${{ env.QUEUE }}/linux-only/report.json
+            ${{ env.QUEUE }}/linux-only/report.md
+            ${{ env.QUEUE }}/linux-only/gaps.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Keep the logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          overwrite: true
+          name: ${{ inputs.name }}-plan${{ needs.plan.outputs.attempt }}-linux-only-logs-attempt-${{ github.run_attempt }}
+          path: ${{ env.QUEUE }}/linux-only/work/logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
   merge:
-    needs: [plan, part]
+    needs: [plan, part, linux-only]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     name: ${{ inputs.name }} merge
     runs-on: ubuntu-latest
@@ -234,6 +301,34 @@ jobs:
             --keys "$QUEUE/left-to-macos.txt" | tee "$QUEUE/summary.txt"
           { echo '```'; cat "$QUEUE/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      # The run of code that only Linux compiles: no artifact when the selection has no such mutant (the job was
+      # skipped) or the job gave none; the next step then says so
+      - uses: actions/download-artifact@v8
+        if: ${{ !cancelled() && needs.linux-only.result != 'skipped' }}
+        continue-on-error: true
+        with:
+          name: ${{ inputs.name }}-plan${{ needs.plan.outputs.attempt }}-linux-only
+          path: ${{ env.QUEUE }}/linux-only
+
+      # No check counts these verdicts yet: a job `linux-only` that failed (it is red itself) is said here and does not
+      # fail the merge of the parts. A result of a job that passed and that classify refuses does
+      - name: What the run of code that only Linux compiles decides
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          LINUX_ONLY: ${{ needs.linux-only.result }}
+        run: |
+          status=0
+          scripts/self-mutation-linux.py classify-linux-only "$QUEUE/linux-only-plan.json" "$QUEUE/linux-only" \
+            --json "$QUEUE/linux-only.json" > "$QUEUE/linux-only-summary.txt" 2>&1 || status=$?
+          if [ "$status" -ne 0 ] && [ "$LINUX_ONLY" != success ]; then
+            echo "Code that only Linux compiles: no result, the job linux-only ended with $LINUX_ONLY" >> "$QUEUE/linux-only-summary.txt"
+            status=0
+          fi
+          cat "$QUEUE/linux-only-summary.txt"
+          { echo '```'; cat "$QUEUE/linux-only-summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       # Only the jobs of this call (named with the input name): a caller's run holds its own jobs too
       - name: The times of this run
         if: ${{ !cancelled() }}
@@ -258,6 +353,11 @@ jobs:
             ${{ env.QUEUE }}/linux.json
             ${{ env.QUEUE }}/left-to-macos.txt
             ${{ env.QUEUE }}/summary.txt
+            ${{ env.QUEUE }}/linux-only-plan.json
+            ${{ env.QUEUE }}/linux-only/selection.json
+            ${{ env.QUEUE }}/linux-only/report.json
+            ${{ env.QUEUE }}/linux-only.json
+            ${{ env.QUEUE }}/linux-only-summary.txt
             ${{ env.QUEUE }}/times.json
           if-no-files-found: warn
           retention-days: 30

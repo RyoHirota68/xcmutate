@@ -343,6 +343,19 @@ keys is counted as Killed or Survived from Linux, and `scripts/run-checks.py --j
 `scripts/release-readiness.py` do not take a run with `--runner swiftpm` for the check of macOS. `scripts/self-mutation-linux.py compare <run on macOS> <run on Linux>`
 checks the Linux decisions against a run of the same selection and sources on macOS, key by key, with the times of
 both.
+Code that only Linux compiles (`#if os(Linux)`, `#if !os(macOS)`, the `#else` of `#if os(macOS)`; a dozen mutants in
+the whole tool) gets no mutant in those parts, nor in any run on macOS. The workflow's job `linux-only` runs it apart
+(#457): the plan lists, with the plan's tool and selection, the mutants that `xcmutate list --destination 'platform=Linux'`
+makes where `--destination 'platform=macOS'` leaves the candidate out as a branch of `#if` that macOS does not compile (compared by place and replacement; a mutant at a place that macOS leaves out for another reason, or does not list, is named and not run) (`scripts/self-mutation-linux.py linux-only-keys`; a selection with
+an option other than files and `--since` is not listed, and the summary says so), and the job runs them with
+`--runner swiftpm --destination 'platform=Linux'`, the same files or `--since` and `--only <key>…` (`run-linux-only`). `classify-linux-only` takes the
+result only when it is whole, made at the plan's commit, with `#if` evaluated for Linux and with exactly the listed keys,
+and decides Killed, Survived and NotReached there: no test on macOS can run code that macOS does not compile, so the
+tests that run on Linux are all the tests that can reach it, with the suites that self-mutation leaves out on either
+platform. Crash, Timeout, CompileError and the other verdicts are listed as not decided; a run that ended with exit 7 because a
+mutant could not be run (RunnerError, NotActivated) is taken too, with those mutants among them. A job `linux-only`
+that failed is red itself, and the merge job's summary says that it gave no result. No check counts these
+verdicts yet; a Survived there is a gap of the tool's tests, handled as one on macOS is.
 `scripts/self-mutation-split-replay.py` replays a selection (the reports of earlier runs, or a made-up
 one with slow outliers) split into 3, 4, 6, 12 and 24 parts on the slots and compares the wall time, the machine time
 and the slot-minutes left idle at the end. Both scripts describe the details.

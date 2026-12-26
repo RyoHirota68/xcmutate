@@ -212,7 +212,9 @@ struct CommonOptions: ParsableArguments {
 
     /// Processes all files. IDs are sequential from 0 across files.
     /// - Parameter packageDirectory: from `packageDirectory(_:)`: the files that --since chooses are those below it.
-    func processAll(packageDirectory: String? = nil, observeInfection: Bool = false) throws -> [FileResult] {
+    /// - Parameter targetPlatform: the platform for which `#if` is evaluated, as in a run (`list --destination`);
+    ///   nil: every branch of `#if` gets its mutants.
+    func processAll(packageDirectory: String? = nil, observeInfection: Bool = false, targetPlatform: TargetPlatform? = nil) throws -> [FileResult] {
         let changed = try since.map { try GitDiff.changedLines(since: $0, root: rootURL) }
         var files = files
         if files.isEmpty {
@@ -238,6 +240,7 @@ struct CommonOptions: ParsableArguments {
             if files.isEmpty { warn("--since \(since): no Swift file that would be mutated has changed under \(packageDirectory.map { rootURL.appendingPathComponent($0).path } ?? rootURL.path).") }
         }
         var options = try generatorOptions()
+        options.targetPlatform = targetPlatform
         OperatorDeclarationSources.apply(to: &options, root: rootURL, extraFiles: files)
         let processor = FileProcessor(options: options, observeInfection: observeInfection)
         var results: [FileResult] = []
@@ -279,9 +282,13 @@ struct List: ParsableCommand {
           \(ToolInfo.name) list --since origin/main
           \(ToolInfo.name) list --since origin/main --package Shop
           \(ToolInfo.name) list --keys Sources/App/Cart.swift
+          \(ToolInfo.name) list --since origin/main --destination 'platform=iOS Simulator'
         """)
 
     @OptionGroup var common: CommonOptions
+
+    @Option(help: "Leave out, as a run with this destination does, the mutants in branches of `#if` that its platform does not compile ('platform=macOS', 'platform=iOS Simulator', 'platform=Linux'; macOS, or a simulator's UDID). Without it, every branch of `#if` gets its mutants.")
+    var destination: String?
 
     @Option(help: "The --package of the run: a subdirectory limits the files that --since chooses to that directory, as run does (without --root and without file arguments). Paths and keys stay relative to the root.")
     var package: String?
@@ -295,8 +302,24 @@ struct List: ParsableCommand {
     @Flag(name: .customLong("keys"), help: "Text format: end every line with the stable key of the mutant (what run --only and accept take).")
     var showKeys = false
 
+    func validate() throws {
+        _ = try platform()
+    }
+
+    /// The platform of `--destination`, for which `#if` is evaluated; nil without it.
+    func platform() throws -> TargetPlatform? {
+        guard let destination else { return nil }
+        guard let expanded = SimulatorCheck.expandingShorthand(destination) else {
+            throw ValidationError(SimulatorCheck.unknownShorthand(destination))
+        }
+        guard let platform = SimulatorCheck.platform(forDestination: expanded, interruptedBy: nil) else {
+            throw ValidationError("--destination \(destination): its platform is not known (a 'platform=' of macOS, iOS, tvOS, watchOS, visionOS, their simulators, or Linux; an 'id=' of a simulator that `xcrun simctl list devices` shows).")
+        }
+        return platform
+    }
+
     func run() throws {
-        let results = try common.processAll(packageDirectory: try common.packageDirectory(package))
+        let results = try common.processAll(packageDirectory: try common.packageDirectory(package), targetPlatform: try platform())
         switch format {
         case .json:
             try printJSON(Manifest(results: results))
@@ -1040,6 +1063,19 @@ struct Run: ParsableCommand {
         false
         #endif
     }
+    /// What `--history` adds for the platform of `#if`: a run for Linux makes other mutants than one for macOS (the code
+    /// that only one of them compiles), so its scores are a series of their own. The series of the other platforms keep
+    /// the targets they had.
+    static func historyPlatform(_ platform: TargetPlatform?) -> [String] {
+        platform?.os == "Linux" ? ["platform Linux"] : []
+    }
+
+    /// The platforms for which `--runner swiftpm` evaluates `#if`, given as its `--destination`. The tests run on this
+    /// machine: on a Mac only macOS, whose branches are the ones compiled. On Linux macOS too, the default, so that a
+    /// run there makes the mutants of a run on macOS, key for key, or Linux, whose branches are the ones compiled there.
+    static func swiftPMPlatforms(onMacOS: Bool) -> [TargetPlatform] {
+        onMacOS ? [TargetPlatform(os: "macOS")] : [TargetPlatform(os: "macOS"), TargetPlatform(os: "Linux")]
+    }
     /// The process sharing given on the command line or by the config file; nil when none was.
     var requestedSharing: ExecutionPolicy.ProcessSharing? {
         if speed.sharedProcessOff { return .off }
@@ -1113,8 +1149,11 @@ struct Run: ParsableCommand {
         }
         if runner == .swiftpm {
             guard package != nil else { throw ValidationError("--runner swiftpm needs --package <directory of the Swift package>.") }
-            guard destination.allSatisfy({ SimulatorCheck.platform(forDestination: $0, interruptedBy: nil)?.os == "macOS" && SimulatorCheck.platform(forDestination: $0, interruptedBy: nil)?.isMacCatalyst == false }), destination.count == 1 else {
-                throw ValidationError("--runner swiftpm runs the tests on this Mac: leave out --destination, or give 'platform=macOS'.")
+            guard destination.count == 1, let platform = SimulatorCheck.platform(forDestination: destination[0], interruptedBy: nil),
+                  Self.swiftPMPlatforms(onMacOS: Self.onMacOS).contains(platform) else {
+                throw ValidationError(Self.onMacOS
+                    ? "--runner swiftpm runs the tests on this Mac: leave out --destination, or give 'platform=macOS'."
+                    : "--runner swiftpm runs the tests on this machine: leave out --destination, or give 'platform=macOS' (the same, the default: `#if` is evaluated for macOS, so that the mutants are those of a run on macOS) or 'platform=Linux' (`#if` is evaluated for Linux: the branches that Linux compiles get the mutants).")
             }
             var unsupported: [String] = []
             #if !os(macOS)
@@ -1568,7 +1607,8 @@ struct Run: ParsableCommand {
                             + ScoreHistory.generatorDescription(operators: config.generatorOptions.operators.map(\.rawValue),
                                                                 aridCalls: config.generatorOptions.aridCallPatterns,
                                                                 excludedDeclarations: config.generatorOptions.excludedDeclarationPatterns,
-                                                                maxSwitches: config.generatorOptions.maxSwitchesPerExpression))
+                                                                maxSwitches: config.generatorOptions.maxSwitchesPerExpression)
+                            + Self.historyPlatform(config.generatorOptions.targetPlatform))
     }
 }
 

@@ -370,7 +370,8 @@ public struct Mutant: Codable, Hashable, Sendable {
 
 /// What a run is built for, as far as `#if os(…)`, `#if targetEnvironment(…)` and `#if canImport(UIKit / AppKit)` ask.
 public struct TargetPlatform: Sendable, Equatable, Hashable {
-    /// The name that `os(…)` takes: `iOS`, `macOS`, `tvOS`, `watchOS`, `visionOS`.
+    /// The name that `os(…)` takes: `iOS`, `macOS`, `tvOS`, `watchOS`, `visionOS`, or `Linux` (`--runner swiftpm`
+    /// with `--destination 'platform=Linux'`, on Linux).
     public var os: String
     public var isSimulator: Bool
     public var isMacCatalyst: Bool
@@ -381,8 +382,14 @@ public struct TargetPlatform: Sendable, Equatable, Hashable {
         self.isMacCatalyst = isMacCatalyst
     }
 
-    /// From the `platform` field of an `xcodebuild -destination` value (`iOS Simulator`, `macOS`), or nil if it is not one that is known.
+    /// From the `platform` field of an `xcodebuild -destination` value (`iOS Simulator`, `macOS`), or of
+    /// `--destination 'platform=Linux'`, or nil if it is not one that is known.
     public init?(destinationPlatform platform: String, variant: String? = nil) {
+        if platform == "Linux" {
+            guard variant == nil else { return nil }
+            self.init(os: "Linux")
+            return
+        }
         let simulator = platform.hasSuffix(" Simulator")
         let name = simulator ? String(platform.dropLast(" Simulator".count)) : platform
         guard ["iOS", "macOS", "tvOS", "watchOS", "visionOS"].contains(name) else { return nil }

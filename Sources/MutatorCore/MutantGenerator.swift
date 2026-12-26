@@ -100,14 +100,28 @@ public struct MutantGenerator: Sendable {
         var ignored: [IgnoredMutant] = []
         var usedKeys: [String: [String]] = [:]
         var keyWarnings: [GenerationWarning] = []
+        // Without a platform every branch of `#if` gets its mutants (`list`, `instrument`)
+        var everyBranch = options
+        everyBranch.targetPlatform = nil
 
-        for candidate in candidates {
-            let startLoc = converter.location(for: AbsolutePosition(utf8Offset: candidate.point.start))
-            let endLoc = converter.location(for: AbsolutePosition(utf8Offset: candidate.point.end))
-            let start = SourcePosition(line: startLoc.line, column: startLoc.column)
-            let end = SourcePosition(line: endLoc.line, column: endLoc.column)
-            let declPath = DeclPath.of(candidate.node)
+        /// The key of a mutant. Two with the same hash input (identical declarations in the branches of an `#if`) are
+        /// told apart by order: the second gets `#2`.
+        func assignKey(_ hashInput: String, file: String, declPath: String, op: MutationOperator, line: Int) -> String {
+            let key = StableKey.make(file: file, declPath: declPath, hashInput: hashInput, op: op)
+            guard let earlier = usedKeys[key] else {
+                usedKeys[key] = [hashInput]
+                return key
+            }
+            // With another input the hash collided, which must not pass unnoticed
+            if !earlier.contains(hashInput) {
+                keyWarnings.append(GenerationWarning(line: line, message: "stable key collision: \(key) also names another mutant of this file; the later one gets a numbered key (please report this)"))
+            }
+            usedKeys[key, default: []].append(hashInput)
+            return key + "#\(earlier.count + 1)"
+        }
 
+        /// Why a candidate is not made with these options, and the mutated expression when it is.
+        func decide(_ candidate: Candidate, start: SourcePosition, options: GeneratorOptions) -> (IgnoreReason?, String?) {
             // The project's own choice comes first, so that the report names it
             var reason: IgnoreReason? = DeclarationPatterns.excludes(DeclPath.components(of: candidate.node), patterns: options.excludedDeclarationPatterns)
                 ? .excludedDeclaration : nil
@@ -121,15 +135,35 @@ public struct MutantGenerator: Sendable {
             if reason == nil, disabled.isDisabled(line: start.line, operator: candidate.op) {
                 reason = .disabledByComment
             }
-
             var mutatedExpression: String?
             if reason == nil {
                 let raw = Self.applyEdits(bytes: bytes, region: candidate.region, edits: candidate.edits)
                 mutatedExpression = Flattener.flatten(raw)
                 if mutatedExpression == nil { reason = .cannotFlatten }
             }
+            return (reason, mutatedExpression)
+        }
 
+        func hashInput(_ candidate: Candidate, mutated: String) -> String {
+            StableKey.hashInput(
+                signatures: DeclPath.signatures(of: candidate.node), syntaxPath: SyntaxPath.of(candidate.node), op: candidate.op,
+                original: StableKey.normalized(candidate.keyOriginal ?? Self.text(bytes, candidate.region)), replacement: mutated)
+        }
+
+        for candidate in candidates {
+            let startLoc = converter.location(for: AbsolutePosition(utf8Offset: candidate.point.start))
+            let endLoc = converter.location(for: AbsolutePosition(utf8Offset: candidate.point.end))
+            let start = SourcePosition(line: startLoc.line, column: startLoc.column)
+            let end = SourcePosition(line: endLoc.line, column: endLoc.column)
+            let declPath = DeclPath.of(candidate.node)
+
+            let (reason, mutatedExpression) = decide(candidate, start: start, options: options)
             if let reason {
+                // A mutant of a branch of `#if` that this platform does not compile still takes its place in the order of
+                // identical keys, so that a key names the same code whichever platform `#if` was evaluated for
+                if reason == .inactiveIfConfig, case (nil, let mutated?) = decide(candidate, start: start, options: everyBranch) {
+                    _ = assignKey(hashInput(candidate, mutated: mutated), file: filePath, declPath: declPath, op: candidate.op, line: start.line)
+                }
                 ignored.append(IgnoredMutant(
                     operator: candidate.op, file: filePath, enclosingDecl: declPath,
                     point: candidate.point, start: start,
@@ -138,21 +172,7 @@ public struct MutantGenerator: Sendable {
             }
 
             let originalExpression = Self.text(bytes, candidate.region)
-            let hashInput = StableKey.hashInput(
-                signatures: DeclPath.signatures(of: candidate.node), syntaxPath: SyntaxPath.of(candidate.node), op: candidate.op,
-                original: StableKey.normalized(candidate.keyOriginal ?? originalExpression), replacement: mutatedExpression!)
-            var key = StableKey.make(file: filePath, declPath: declPath, hashInput: hashInput, op: candidate.op)
-            if let earlier = usedKeys[key] {
-                // The same key again. With the same hash input these are identical declarations (the branches of an `#if`),
-                // told apart by order; with another input the hash collided, which must not pass unnoticed.
-                if !earlier.contains(hashInput) {
-                    keyWarnings.append(GenerationWarning(line: start.line, message: "stable key collision: \(key) also names another mutant of this file; the later one gets a numbered key (please report this)"))
-                }
-                usedKeys[key, default: []].append(hashInput)
-                key += "#\(earlier.count + 1)"
-            } else {
-                usedKeys[key] = [hashInput]
-            }
+            let key = assignKey(hashInput(candidate, mutated: mutatedExpression!), file: filePath, declPath: declPath, op: candidate.op, line: start.line)
 
             let regionStart = converter.location(for: AbsolutePosition(utf8Offset: candidate.region.start)).line
             let regionEnd = converter.location(for: AbsolutePosition(utf8Offset: candidate.region.end)).line
