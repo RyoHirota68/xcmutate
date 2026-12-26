@@ -203,9 +203,10 @@ def detected(status, names, reused):
 
 def undetected(status):
     """What the run after observed of a mutant that it did not detect: a NotReached mutant was not run, and a Survived
-    one passed the tests that ran (with --select-tests reach, possibly only those that reach it)."""
+    one passed the tests that ran (with --select-tests reach, possibly only those that reach it). Both speak of the
+    tests that ran, which a selection of tests can limit."""
     if status == "NotReached":
-        return "no test reached it (NotReached), so it was not run"
+        return "no test that ran reached it (NotReached), so it was not run"
     if status == "Survived":
         return "the tests that ran passed with it (Survived)"
     return f"its status is {markdown(status or '-')}"

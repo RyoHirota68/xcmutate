@@ -385,7 +385,7 @@ import Testing
                 print(module.evidence({"key": "k", "file": "a.swift", "line": 1, "outcome": "lost", "before": "Killed",
                                        "after": "NotReached", "beforeKilledBy": ["T/t()"]})[1])
                 """, in: directory)
-            #expect(notReached.output == "Before, `T/t()` failed on this mutation. After, no test reached it (NotReached), so it was not run.\n", "\(notReached.output)")
+            #expect(notReached.output == "Before, `T/t()` failed on this mutation. After, no test that ran reached it (NotReached), so it was not run.\n", "\(notReached.output)")
             let markdown = try Self.python("print(module.markdown('a*b_c [d](e) <f> | `x*y` odd ` tick'))", in: directory)
             #expect(markdown.output.trimmingCharacters(in: .newlines) == #"a\*b\_c \[d\](e) \<f\> \| 'x\*y' odd ' tick"#, "\(markdown.output)")
         }
