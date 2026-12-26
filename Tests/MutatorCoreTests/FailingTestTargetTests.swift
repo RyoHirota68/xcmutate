@@ -79,6 +79,62 @@ import Testing
         }
     }
 
+    /// SwiftPM's line for a process that died by a signal: the test after `-XCTest`, or else the last word that reads
+    /// as `Module.Suite/test` (not a path from the root, not a word without a `/` or a `.`); a Swift Testing process and
+    /// a line of another kind name no XCTest test.
+    @Test func aCrashedXCTestIsReadFromTheLineOfItsProcessOnly() {
+        let crash = { (command: String) in "error: Process '\(command)' exited with unexpected signal code 5" }
+        // After -XCTest, even when a later word reads as a test too
+        #expect(SwiftPMResults.crashedXCTestModules(inLog: crash("xctest -XCTest ATests.Suite/testA .build/debug/All.xctest")) == ["Suite/testA()": "ATests"])
+        // -XCTest as the last word: the other words are read
+        #expect(SwiftPMResults.crashedXCTestModules(inLog: crash("xctest ATests.Suite/testA -XCTest")) == ["Suite/testA()": "ATests"])
+        // Without -XCTest: the last word that reads as a test, past a path from the root and words without a / or a .
+        #expect(SwiftPMResults.crashedXCTestModules(inLog: crash("xctest ATests.Suite/testA /work/All.xctest a/b x.y")) == ["Suite/testA()": "ATests"])
+        // A line without a signal, a Swift Testing process, and a process without a test name none, and do not stop the
+        // lines after them
+        let log = ["error: Process 'xctest -XCTest BTests.Suite/testB' exited with code 1",
+                   crash("xctest --testing-library swift-testing CTests.Suite/testC"),
+                   crash("xctest"),
+                   crash("xctest -XCTest ATests.Suite/testA")].joined(separator: "\n")
+        #expect(SwiftPMResults.crashedXCTestModules(inLog: log) == ["Suite/testA()": "ATests"])
+    }
+
+    @Test func aModuleNameReplacesEveryCharacterOutsideASCIILettersDigitsAndTheUnderscore() {
+        #expect(SwiftPMResults.moduleName("Shöp_Tests") == "Sh_p_Tests")
+    }
+
+    @Test func aCrashKeepsItsTargetWhenAnotherTestFailedInAnotherModule() throws {
+        let line = "error: Process 'xctest -XCTest BTests.PricingTests/testA /work/All.xctest' exited with unexpected signal code 5"
+        let other = SwiftPMResults.Case(classname: "ATests.CartTests", name: "testB", failure: "failed", skipped: false)
+        try withTemporaryDirectory { directory in
+            let summary = try #require(SwiftPMResults.summary(xctest: [other], crashedXCTests: ["PricingTests/testA()"],
+                                                              testing: directory.appendingPathComponent("testing.xml"), log: line))
+            #expect(summary.failures.first { $0.test == "PricingTests/testA()" }?.target == "BTests")
+        }
+    }
+
+    @Test func aSwiftTestingCaseWithoutAClassNameIsNoFunctionNamedWithItsModule() throws {
+        let testing = SwiftPMRunnerTests.passingTesting.replacingOccurrences(
+            of: "</testsuite>", with: "  <testcase classname=\"\" name=\"fee()\" time=\"0.1\"><failure message=\"Expectation failed\" /></testcase>\n  </testsuite>")
+        let xunit = try SwiftPMRunnerTests.write(SwiftPMRunnerTests.passingXCTest, testing)
+        let summary = try #require(SwiftPMResults.summary(xunit: xunit, log: ""))
+        let fee = try #require(summary.failures.first { $0.test.hasSuffix("fee()") })
+        #expect(fee.target == nil && fee.targetInTest == nil)
+    }
+
+    /// Each selected identifier and each failing test is tried in turn: one that does not settle it leaves the next
+    /// one to.
+    @Test func everySelectedTestAndEveryFailureIsTriedInTurn() {
+        // The first selection does not name the suite
+        #expect(DetectionComparison.attribution(killedBy: ["Suite/t()"], selectedTests: ["T/Other", "T/Suite"], ranIn: ["T/Suite"]) == true)
+        // The first selection is in a target that did not run the suite
+        #expect(DetectionComparison.attribution(killedBy: ["Suite/t()"], selectedTests: ["A/Suite", "T/Suite"], ranIn: ["T/Suite"]) == true)
+        // The first selection matches the target that ran only as a module name
+        #expect(DetectionComparison.attribution(killedBy: ["Suite/t()"], selectedTests: ["My_Tests/Suite", "My-Tests/Suite"], ranIn: ["My-Tests/Suite"]) == true)
+        // The first failure cannot be placed by the tests that ran; the second can
+        #expect(DetectionComparison.attribution(killedBy: ["Other/a()", "Suite/t()"], selectedTests: ["T"], ranIn: ["T/Suite"]) == true)
+    }
+
     @Test func aReusedResultTellsNothingOfTheTestsThatRanNow() {
         var result = MutantResult(mutant: ConfigJournalAndReportTests.mutant(0, file: "App/A.swift", op: .boundary, line: 1), status: .killed,
                                   killedBy: ["PricingTests/a()"], durationSeconds: nil, attempts: 0, detail: nil)
