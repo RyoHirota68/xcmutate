@@ -1431,7 +1431,7 @@ public enum ProjectSetup {
             let replaced = (legacy["run"] != nil ? ["run"] : []) + (profiles.isEmpty ? [] : ["profiles \(profiles.joined(separator: ", "))"])
             return [
                 "\(old.path) is the config file of versions up to 0.14. init would write \(target.lastPathComponent) instead, with its settings (\(moved.joined(separator: ", ").nonEmpty ?? "none")) carried over\(replaced.isEmpty ? "" : "; its run options (\(replaced.joined(separator: "; "))) would be replaced by those of init"), and remove \(old.lastPathComponent), so that there is one config file. It does that only with --force. Nothing was built, tried or written.",
-                "To see the file init would write, after its trials: init --dry-run. To write it: init --force (\(old.lastPathComponent) is removed then; git still has it). To keep the JSON file: init --config \(old.lastPathComponent). \(documentation)",
+                "To write it: init --force, which runs the trials once (\(old.lastPathComponent) is removed then; git still has it). init --dry-run runs the same trials and only prints the file, so running it before --force measures twice. To keep the JSON file: init --config \(old.lastPathComponent). \(documentation)",
             ]
         }
         guard let existing = try? ConfigFile.object(at: target), existing["run"] != nil || existing["profiles"] != nil else { return nil }
@@ -1442,7 +1442,7 @@ public enum ProjectSetup {
             : ""
         return [
             "\(target.path) already has run options (\(held.joined(separator: "; "))), so init built, tried and wrote nothing.",
-            "\(check)To measure again and see what init would write: init --dry-run. To replace them: init --force (the other keys of the file\(ConfigFile.format(of: target) == .yaml ? " and its comments" : "") are kept). \(documentation)",
+            "\(check)To measure again and replace them: copy the file aside to compare with it, then init --force (the other keys of the file\(ConfigFile.format(of: target) == .yaml ? " and its comments" : "") are kept). init --dry-run runs the same trials and only prints the file, so running it before --force measures twice. \(documentation)",
         ]
     }
 
