@@ -190,44 +190,35 @@ public enum DetectionComparison {
     /// Whether a failing test of `killedBy` is one of the selected tests: true, false, or nil when it cannot be told.
     /// `killedBy` names a failing test without its target (`Suite/test()`, or `test()` for a Swift Testing function
     /// outside a type). With `inTarget` (`killedByInTarget`: each test with its target) the selected identifiers are
-    /// compared with those, and with the names as they are. Without it, a name matches a selected `Target/Suite` only when the tests that ran
+    /// compared with those. Without it, a name matches a selected `Target/Suite` only when the tests that ran
     /// (`ranIn`: `-only-testing` identifiers) put that suite in the selected target alone: a suite of the same name
     /// in another target may have failed (#519). A selected whole target cannot be compared with a name that has no
     /// target unless the tests that ran tell in the same way. Targets are compared by their module names (`My-Tests`
     /// is `My_Tests`), which `swift test` gives.
     static func attribution(killedBy: [String], selectedTests: [String], inTarget: [String]? = nil, ranIn: [String]? = nil) -> Bool? {
+        // A selected identifier is one of `-only-testing`: its first part is the target
         if let inTarget, inTarget.count == killedBy.count, !inTarget.isEmpty {
-            // A selected identifier of more than one part without a target (`Suite/test()`) still matches the name as
-            // `killedBy` gives it; one of one part is a whole target, as below
-            return zip(killedBy, inTarget).contains { failed, qualified in
-                selectedTests.contains {
-                    TestScope.covers(Self.module(of: $0), Self.module(of: qualified)) || ($0.contains("/") && TestScope.covers($0, failed))
-                }
-            }
+            return inTarget.contains { qualified in selectedTests.contains { TestScope.covers(Self.module(of: $0), Self.module(of: qualified)) } }
         }
         var unknown = false
         for failed in killedBy {
+            // A name of three parts or more is taken to hold its target, as it was before #519 (a suite nested in a suite
+            // is the other name of that length)
+            let withTarget = failed.split(separator: "/").count >= 3
             for selected in selectedTests {
+                if withTarget, TestScope.covers(selected, failed) { return true }
                 let parts = selected.split(separator: "/")
-                // A whole target and a name that may have no target (`Suite/test()`, `test()`): a suite of the target's
-                // name in another target reads the same, so only the tests that ran tell. That includes `swift test`'s
-                // `Module/function()` for a function outside a suite, which then cannot be told either
-                if parts.count == 1, failed.split(separator: "/").count < 3 {
-                    switch Self.targets(of: failed, in: ranIn).map({ Set($0.map { Self.module(of: $0) }) }) {
-                    case [Self.module(of: selected)]?: return true
-                    case let targets? where !targets.isEmpty && !targets.contains(Self.module(of: selected)): continue
-                    default: unknown = true
-                    }
-                    continue
-                }
-                if TestScope.covers(selected, failed) { return true }
-                if parts.count >= 2, TestScope.covers(parts.dropFirst().joined(separator: "/"), failed) {
-                    let target = Self.module(of: String(parts[0]))
-                    switch Self.targets(of: failed, in: ranIn).map({ Set($0.map { Self.module(of: $0) }) }) {
-                    case [target]?: return true
-                    case let targets? where !targets.isEmpty && !targets.contains(target): continue
-                    default: unknown = true
-                    }
+                // A name that may have no target (`Suite/test()`, `test()`, or `swift test`'s `Module/function()`)
+                // reads the same in every target that has a suite or function of that name: only the tests that ran
+                // tell which target it is in. A whole target can hold any such name
+                let named = parts.count == 1 ? !withTarget
+                    : TestScope.covers(parts.dropFirst().joined(separator: "/"), failed) || (!withTarget && TestScope.covers(selected, failed))
+                guard named else { continue }
+                let target = Self.module(of: String(parts[0]))
+                switch Self.targets(of: failed, in: ranIn).map({ Set($0.map { Self.module(of: $0) }) }) {
+                case [target]?: return true
+                case let targets? where !targets.isEmpty && !targets.contains(target): continue
+                default: unknown = true
                 }
             }
         }

@@ -287,7 +287,9 @@ struct TestOnlyChangeTests {
     }
 
     @Test func aWholeTargetCannotBeMatchedWithAFailureNamedWithoutItsTarget() {
-        #expect(DetectionComparison.attribution(killedBy: ["ShopTests/atFifty()"], selectedTests: ["ShopTests/atFifty()"]) == true)
+        // `swift test`'s name of a function outside a suite, or a suite ShopTests of another target (#519)
+        #expect(DetectionComparison.attribution(killedBy: ["ShopTests/atFifty()"], selectedTests: ["ShopTests/atFifty()"]) == nil)
+        #expect(DetectionComparison.attribution(killedBy: ["ShopTests/atFifty()"], selectedTests: ["ShopTests/atFifty()"], ranIn: ["ShopTests"]) == true)
         // A name without its target: another target may hold a suite or function of the same name (#519)
         #expect(DetectionComparison.attribution(killedBy: ["atFifty()"], selectedTests: ["ShopTests/atFifty()"]) == nil)
         #expect(DetectionComparison.attribution(killedBy: ["atFifty()"], selectedTests: ["ShopTests/atFifty()"], ranIn: ["ShopTests"]) == true)
@@ -307,9 +309,9 @@ struct TestOnlyChangeTests {
         #expect(credit(a, inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == false)
         #expect(credit(b, inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == true)
         #expect(credit("AppUnitBTests", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == true)
-        // A selection of a suite's test without a target matches the name as killedBy gives it; one of one part is
-        // a target; a module name matches the target's
-        #expect(credit("PricingTests/discounted(price:)", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == true)
+        // The first part of a selection is its target, also when it reads like the suite; one of one part is a
+        // target; a module name matches the target's
+        #expect(credit("PricingTests/discounted(price:)", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == false)
         #expect(credit("PricingTests", inTarget: ["AppUnitBTests/PricingTests/discounted(price:)"]) == false)
         #expect(credit("My-Tests/PricingTests", inTarget: ["My_Tests/PricingTests/discounted(price:)"]) == true)
         // A list that does not match killedBy is not used

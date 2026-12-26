@@ -75,8 +75,11 @@ import Testing
         // PricingTests is a test target; LegacyTests has a class of that name
         #expect(DetectionComparison.attribution(killedBy: ["PricingTests/testX()"], selectedTests: ["PricingTests"],
                                                 inTarget: ["LegacyTests/PricingTests/testX()"]) == false)
+        // A function testX() of the target PricingTests: the target named first, not the class of LegacyTests
         #expect(DetectionComparison.attribution(killedBy: ["PricingTests/testX()"], selectedTests: ["PricingTests/testX()"],
-                                                inTarget: ["LegacyTests/PricingTests/testX()"]) == true)
+                                                inTarget: ["LegacyTests/PricingTests/testX()"]) == false)
+        #expect(DetectionComparison.attribution(killedBy: ["PricingTests/testX()"], selectedTests: ["PricingTests/testX()"]) == nil)
+        #expect(DetectionComparison.attribution(killedBy: ["PricingTests/testX()"], selectedTests: ["PricingTests/testX()"], ranIn: ["LegacyTests"]) == false)
         // Without the targets: only the tests that ran tell
         #expect(DetectionComparison.attribution(killedBy: ["PricingTests/testX()"], selectedTests: ["PricingTests"]) == nil)
         #expect(DetectionComparison.attribution(killedBy: ["PricingTests/testX()"], selectedTests: ["PricingTests"], ranIn: ["LegacyTests"]) == false)
