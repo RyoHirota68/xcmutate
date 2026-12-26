@@ -1142,8 +1142,17 @@ public enum ProjectSetup {
                 throw Failure(phase: "discovery", "git ls-files could not list the files below \(directory) (\(why)), so the sample of the trials is unknown." + (said.isEmpty ? "" : " git said: \(said)"))
             }
             let paths = String(decoding: (try? Data(contentsOf: output)) ?? Data(), as: UTF8.self).split(separator: "\0").map(String.init)
-            return FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }
+            let included = FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }
                 .narrowed(to: directory).included
+            // A name that is not UTF-8 decodes to a path that is not on disk: it is left out and counted, never given
+            // to a trial or counted as a file to mutate
+            let unnamed = included.filter { $0.contains("\u{FFFD}") || !FileManager.default.fileExists(atPath: options.root.appendingPathComponent($0).path) }
+            unnamedCount = unnamed.count
+            return included.filter { !unnamed.contains($0) }
+        }
+        var unnamedCount = 0
+        func unnamedNote() -> String {
+            unnamedCount == 0 ? "" : "; \(unnamedCount) Swift file\(unnamedCount == 1 ? "" : "s") whose name is not UTF-8 left out (init cannot name them to a run)"
         }
         func outsideNote(_ package: String) -> String {
             "outside the package \(package), which the trials build and test: they are mutated only if they are built with it, and reached only if its tests use them"
@@ -1170,7 +1179,7 @@ public enum ProjectSetup {
             guard !files.isEmpty else {
                 throw Failure(phase: "discovery", "the package \(packageDirectory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out), so there is nothing to sample; the trials do not take the other packages of the repository instead. Give files or --path <directory>")
             }
-            return Sample(files: [], scope: "the \(files.count) Swift files of the package \(packageDirectory), as a run with --package from the root takes them", narrowedToPackage: true)
+            return Sample(files: [], scope: "the \(files.count) Swift files of the package \(packageDirectory), as a run with --package from the root takes them" + unnamedNote(), narrowedToPackage: true)
         } else {
             return Sample(files: [], scope: "the whole repository (give Swift files or --path <directory> to take it from the code you work on)")
         }
@@ -1180,7 +1189,7 @@ public enum ProjectSetup {
             throw Failure(phase: "discovery", "\(directory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out); give files or another --path")
         }
         let outside = packageDirectory.map { package in directory == package || directory.hasPrefix(package + "/") ? 0 : files.filter { !$0.hasPrefix(package + "/") }.count } ?? 0
-        return Sample(files: files, scope: "the \(files.count) Swift files below \(directory)" + (outside == 0 ? "" : "; \(outside) of them " + outsideNote(packageDirectory!)))
+        return Sample(files: files, scope: "the \(files.count) Swift files below \(directory)" + (outside == 0 ? "" : "; \(outside) of them " + outsideNote(packageDirectory!)) + unnamedNote())
     }
 
     /// The arguments of a trial that choose what it mutates: the root, unless the sample is narrowed to the package

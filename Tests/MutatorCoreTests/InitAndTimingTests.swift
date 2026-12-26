@@ -229,17 +229,25 @@ struct InitAndTimingTests {
                 #expect(try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "Integration/Mock").scope.hasPrefix("the \(runTakes.count) Swift files"))
             }
 
-            // A file name that is not UTF-8 elsewhere in the repository does not empty the listing (where the file
+            // A file name that is not UTF-8 does not empty the listing, and is left out of the sample and counted (where the file
             // system takes such a name: APFS refuses it, ext4 takes it)
             try fm.createDirectory(atPath: root.path + "/Legacy", withIntermediateDirectories: true)
-            var bytes: [UInt8] = Array((root.path + "/Legacy/Caf").utf8) + [0xE9] + Array(".swift".utf8) + [0]
+            let prefix: [UInt8] = Array((root.path + "/App/Cart/Caf").utf8)
+            let suffix: [UInt8] = Array(".swift".utf8)
+            var bytes: [UInt8] = prefix
+            bytes.append(0xE9)
+            bytes.append(contentsOf: suffix)
+            bytes.append(0)
             let made = bytes.withUnsafeMutableBufferPointer { buffer in
                 buffer.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buffer.count) { creat($0, 0o644) }
             }
             if made >= 0 {
                 close(made)
                 _ = runProcess("/usr/bin/git", ["-C", root.path, "add", "-A"])
-                #expect(try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart").scope.hasPrefix("the 2 Swift files of the package App/Cart"))
+                let package = try ProjectSetup.sampleFiles(options(cwd: root), exclude: [], package: "App/Cart")
+                #expect(package.scope.hasPrefix("the 2 Swift files of the package App/Cart") && package.scope.hasSuffix("; 1 Swift file whose name is not UTF-8 left out (init cannot name them to a run)"))
+                #expect(try ProjectSetup.sampleFiles(options(cwd: root, path: "App/Cart"), exclude: []).files == ["App/Cart/Cart.swift", "App/Cart/Price.swift"])
+                _ = bytes.withUnsafeBufferPointer { buffer in buffer.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buffer.count) { unlink($0) } }
             }
 
             // A directory whose name holds a pattern character is a literal path for git
