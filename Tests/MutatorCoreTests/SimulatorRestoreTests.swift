@@ -418,6 +418,43 @@ struct SimulatorRestoreTests {
         #expect(SimulatorRestore.daemonName("/usr/sbin/notcfprefsd") == nil)
     }
 
+    /// The simulator's launchd is looked up only in a listing that `ps` finished; otherwise the reason names `ps`, not
+    /// a simulator that is not booted.
+    @Test func simulatorLaunchdIsReadOnlyFromAFinishedListing() throws {
+        let udid = "TEST-SIMULATOR"
+        // ps right-aligns the pids; another simulator's launchd_sim and a process of this simulator that is not its
+        // launchd_sim come first
+        let listing = """
+            1     0 /sbin/launchd
+          305     1 /Library/Developer/CoreSimulator/Volumes/iOS 27.2/launchd_sim /Users/Shared/CoreSimulator/Devices/OTHER-SIMULATOR/data/var/run/launchd_bootstrap.plist
+          398     1 /Users/Shared/CoreSimulator/Devices/\(udid)/data/Containers/Bundle/Application/App.app/App
+          412     1 /Library/Developer/CoreSimulator/Volumes/iOS 27.2/launchd_sim /Users/Shared/CoreSimulator/Devices/\(udid)/data/var/run/launchd_bootstrap.plist
+          420   412 /Library/Developer/CoreSimulator/Volumes/iOS 27.2/usr/sbin/cfprefsd daemon
+        """
+        let found = try SimulatorRestore.simulatorLaunchd(udid, status: 0, timedOut: false, output: listing, timeout: 30).get()
+        #expect(found.launchd == 412)
+        #expect(found.rows.count == 5)
+        #expect(found.rows.first == "1     0 /sbin/launchd")
+
+        func reason(status: Int32, timedOut: Bool, output: String) -> String? {
+            if case .failure(let failure) = SimulatorRestore.simulatorLaunchd(udid, status: status, timedOut: timedOut, output: output, timeout: 30) {
+                return failure.description
+            }
+            return nil
+        }
+        #expect(reason(status: 143, timedOut: true, output: listing) == "the process list (ps) did not answer within 30 seconds")
+        #expect(reason(status: 1, timedOut: false, output: listing) == "the process list (ps) ended with status 1")
+        #expect(reason(status: 0, timedOut: false, output: "  1     0 /sbin/launchd\n")
+                == "the launchd of simulator \(udid) was not found (is it booted?)")
+    }
+
+    @Test func captureOutcomeTellsATimeLimit() throws {
+        let stopped = try Subprocess.captureOutcome(["/bin/sleep", "10"], timeout: 0.5, interruptedBy: nil)
+        #expect(stopped.outcome.timedOut)
+        let finished = try Subprocess.captureOutcome(["/bin/echo", "done"], timeout: 30, interruptedBy: nil)
+        #expect(!finished.outcome.timedOut && finished.outcome.status == 0 && finished.output == "done\n")
+    }
+
     #if canImport(Darwin)
     @Test func processInfoComesFromTheKernel() throws {
         let me = try #require(SimulatorRestore.processInfo(getpid()))
