@@ -4,7 +4,12 @@
   "copySeconds": 5,
   "buildSeconds": 100,
   "buildCount": 2,
-  "baselineSeconds": 30
+  "baselineSeconds": 30,
+  "generationSeconds": 2,
+  "finalBaselineSeconds": 20,
+  "breakdown": {
+   "startupRunSeconds": 10
+  }
  },
  "results": [
   {

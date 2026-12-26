@@ -4,7 +4,8 @@
   "copySeconds": 6,
   "buildSeconds": 120,
   "buildCount": 1,
-  "baselineSeconds": 40
+  "baselineSeconds": 40,
+  "generationSeconds": 1
  },
  "results": [
   {
@@ -31,5 +32,7 @@
    "attempts": 1,
    "durationSeconds": 9
   }
- ]
+ ],
+ "interrupted": true,
+ "timeLimitReached": true
 }

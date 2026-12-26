@@ -2,8 +2,9 @@ import Foundation
 import Testing
 
 /// scripts/operator-app-campaign.py on the runs of scripts/fixtures/operator-app-campaign: two selection runs of one
-/// project, with a mutant without a time, a reused verdict, compile errors of both kinds, two survivors of one gap and
-/// operators with too few observations, and a validation run of another project.
+/// project, with a mutant without a time, a reused verdict, an accepted mutant, compile errors of both kinds, two
+/// survivors of one gap, an unevaluated mutant and operators with too few observations, and a validation run of another
+/// project that reached its time limit.
 @Suite struct OperatorAppCampaignTests {
     static let script = repositoryRoot.appendingPathComponent("scripts/operator-app-campaign.py").path
     static let fixtures = repositoryRoot.appendingPathComponent("scripts/fixtures/operator-app-campaign")
@@ -59,28 +60,54 @@ import Testing
         let review = try #require(boundary["review"] as? [String: Any])
         #expect(Self.number(review["actionable"]) == 3 && Self.number(review["unreviewed"]) == 1)
         let gaps = try #require(summary["gaps"] as? [String: Any])
-        // Setup 135 + 84 s (the second run has no baseline time), mutants 39 + 87 s
-        #expect(Self.number(gaps["distinct"]) == 2 && Self.number(gaps["setup_seconds"]) == 219 && Self.number(gaps["mutant_seconds"]) == 126)
+        // Setup 2 + 5 + 100 + 30 + 20 (final baseline) + 10 (startup runs) s and 0 + 4 + 80 s (the second run has no
+        // baseline time), mutants 39 + 108 s
+        #expect(Self.number(gaps["distinct"]) == 2 && Self.number(gaps["setup_seconds"]) == 251 && Self.number(gaps["mutant_seconds"]) == 147)
         #expect(summary["reviews_not_found"] as? [String] == ["AppA\tSources/App/Cart.swift::gone()::boundary::0000"])
     }
 
     /// The rule of docs/operators.md: too few reached mutants decide nothing; a share of equivalent mutants above 10%
     /// asks for a revisit; unreviewed survivors that could cross it leave the review incomplete.
+    /// Mutants removed with another one were not built alone, so they bound the share that does not compile from above;
+    /// an accepted mutant is equivalent. Every verdict names the selection run that covers only part of its selection.
     @Test func comparesEachOperatorWithTheRule() throws {
         let operators = try Self.operators()
+        let note = " (on incomplete runs: appa-1 (unevaluated))"
         func verdict(_ name: String) -> String { operators[name]?["verdict"] as? String ?? "" }
-        #expect(verdict("boundary") == "too few observations (6 reached, the rule needs 20)")
-        #expect(verdict("logical-connector") == "meets the rule")
-        #expect(verdict("return-value") == "revisit: 15% of the reached are equivalent (at most 10%)")
+        #expect(verdict("boundary") == "too few observations (6 reached, the rule needs 20)" + note)
+        #expect(verdict("logical-connector") == "meets the rule" + note)
+        #expect(verdict("return-value") == "revisit: 15% of the reached are equivalent (at most 10%)" + note)
         #expect(verdict("negation-removal").hasPrefix("review incomplete: 2 unreviewed survivors"))
-        #expect(Self.number(operators["logical-connector"]?["compile_share"]).map { abs($0 - 1.0 / 21) < 1e-9 } == true)
+        #expect(verdict("condition-negation") == "unknown: up to 9.1% may not compile (2 removed with another mutant were not built alone; at most 5.0%)" + note)
+        #expect(Self.number(operators["logical-connector"]?["compile_share"]).map { abs($0 - 1.0 / 22) < 1e-9 } == true)
+        let accepted = try #require(operators["logical-connector"]?["review"] as? [String: Any])
+        #expect(Self.number(accepted["equivalent"]) == 1 && Self.number(accepted["unreviewed"]) == 0)
+    }
+
+    /// The runs table names why a report covers only part of its selection; a validation run's reasons decide no verdict.
+    @Test func marksTheRunsThatCoverPartOfTheirSelection() throws {
+        let runs = try #require(try Self.summary()["runs"] as? [[String: Any]])
+        let reasons = Dictionary(uniqueKeysWithValues: runs.map { ($0["run"] as? String ?? "", $0["incomplete"] as? [String] ?? []) })
+        #expect(reasons == ["appa-1": ["unevaluated"], "appa-2": [], "appb-1": ["timeLimit"]])
+    }
+
+    @Test func refusesARunWithoutAProjectOrADiff() throws {
+        try withTemporaryDirectory { directory in
+            let campaign = directory.appendingPathComponent("campaign")
+            try FileManager.default.copyItem(at: Self.fixtures, to: campaign)
+            let runs = campaign.appendingPathComponent("runs.tsv")
+            let text = try String(contentsOf: runs, encoding: .utf8).replacingOccurrences(of: "\tcheckout-rules\t", with: "\t\t")
+            try text.write(to: runs, atomically: true, encoding: .utf8)
+            let result = try Self.run([], campaign: campaign)
+            #expect(result.status == 1 && result.output.contains("runs.tsv line 3: no diff"), "\(result.output)")
+        }
     }
 
     /// One row per mutant; a value that the inputs do not hold is null and named in `missing`, except the time and the
     /// order of a mutant that did not run. The labels of the validation run stay out of these rows.
     @Test func exportsARowPerMutantWithWhatIsMissing() throws {
         let rows = try Self.rows("--rows")
-        #expect(rows.count == 76)
+        #expect(rows.count == 99)
         func row(_ name: String) -> [String: Any]? { rows.first { ($0["key"] as? String)?.contains("::\(name)::") == true } }
         let first = try #require(row("discountLimit()"))
         #expect(Self.number(first["execution_order"]) == 0 && first["gap"] as? String == "G1" && first["review_label"] as? String == "actionable")
