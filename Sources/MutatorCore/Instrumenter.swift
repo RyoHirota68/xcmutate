@@ -473,7 +473,8 @@ public enum Instrumenter {
     private static func renderSwitch(_ node: RegionNode, bytes: [UInt8], observing: Set<Int>, into out: inout [UInt8], branches: inout [Int: ByteRange], copies: inout [Int: ByteRange]) {
         if let statement = node.mutants.first(where: \.isStatement) {
             precondition(node.mutants.count == 1, "a statement mutant must not share its range with other mutants")
-            if statement.operator.replacesStatement {
+            switch statement.operator.instrumentation {
+            case .statementReplacement:
                 // Statement replacement: `if __xcmutate.isOn(ID) { mutated version } else { original statement }`
                 out.append(contentsOf: Array("if \(switchCall(statement)) { ".utf8))
                 let start = out.count
@@ -482,9 +483,7 @@ public enum Instrumenter {
                 out.append(contentsOf: Array(" } else { ".utf8))
                 render(range: node.range, children: node.children, bytes: bytes, observing: observing, into: &out, branches: &branches, copies: &copies)
                 out.append(contentsOf: Array(" }".utf8))
-                return
-            }
-            if statement.operator.guardsCase {
+            case .caseGuard:
                 // Case removal: add ` where !__xcmutate.isOn(ID)` after each pattern (falls through to default)
                 precondition(node.children.isEmpty, "a case pattern must not contain other mutants")
                 var cursor = node.range.start
@@ -494,12 +493,14 @@ public enum Instrumenter {
                     cursor = offset
                 }
                 out.append(contentsOf: bytes[cursor..<node.range.end])
-                return
+            case .statementRemoval:
+                // Statement removal / emptying the body: `if !__xcmutate.isOn(ID) { statement }` (no newline is added)
+                out.append(contentsOf: Array("if !\(switchCall(statement)) { ".utf8))
+                render(range: node.range, children: node.children, bytes: bytes, observing: observing, into: &out, branches: &branches, copies: &copies)
+                out.append(contentsOf: Array(" }".utf8))
+            case .expression:
+                preconditionFailure("an expression mutant is not a statement mutant")
             }
-            // Statement removal / emptying the body: `if !__xcmutate.isOn(ID) { statement }` (no newline is added)
-            out.append(contentsOf: Array("if !\(switchCall(statement)) { ".utf8))
-            render(range: node.range, children: node.children, bytes: bytes, observing: observing, into: &out, branches: &branches, copies: &copies)
-            out.append(contentsOf: Array(" }".utf8))
             return
         }
         out.append(contentsOf: Array("(".utf8))
