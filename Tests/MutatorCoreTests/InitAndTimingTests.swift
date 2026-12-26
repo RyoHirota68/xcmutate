@@ -208,6 +208,11 @@ struct InitAndTimingTests {
                 "\(error)".contains("the package AppTests has no Swift file that a run would mutate") && "\(error)".contains("do not take the other packages")
             }
 
+            // Started outside the root (init --root): the commands it suggests have --root, which takes the whole
+            // repository, so the sample does too
+            let outside = try ProjectSetup.sampleFiles(options(cwd: fm.temporaryDirectory), exclude: [], package: "App/Cart")
+            #expect(!outside.narrowedToPackage && outside.files.isEmpty && outside.scope.hasPrefix("the whole repository"))
+
             // A directory whose name holds a pattern character is a literal path for git
             for (path, text) in [("Kits/Kit[v2]/Sources/Kit/Kit.swift", "func kit() -> Int { 1 }")] {
                 let url = root.appendingPathComponent(path)

@@ -1111,9 +1111,9 @@ public enum ProjectSetup {
     /// The Swift files that the trials mutate, relative to the root: the files given, or the files below the
     /// directory given (`--path`, or the current directory when it is below the root) that a run would mutate
     /// (tests, generated code and the `exclude` patterns left out). Without them, at the root, with a package below
-    /// the root (`package`, relative to the root): its files, which each trial takes as `run --package` does when it
-    /// is started at the root without `--root` (#481); they are counted here and not given on the command line. Else
-    /// empty: the whole repository, as a run without files.
+    /// the root (`package`, relative to the root) and a root that a run takes by itself: its files, which each trial
+    /// takes as `run --package` does when it is started at the root without `--root` (#481); they are counted here and
+    /// not given on the command line. Else empty: the whole repository, as a run with `--root` takes it.
     static func sampleFiles(_ options: Options, exclude: [String], package: String? = nil) throws -> Sample {
         let root = CanonicalPath.of(options.root)
         func relative(_ url: URL) -> String? {
@@ -1151,7 +1151,9 @@ public enum ProjectSetup {
             directory = found
         } else if let found = relative(options.cwd), !found.isEmpty {
             directory = found
-        } else if let packageDirectory, rootIsImplied(options.root, from: options.root, stop: options.stop) {
+        } else if let packageDirectory, rootIsImplied(options.root, from: options.cwd, stop: options.stop) {
+            // Only when a run started where init was started takes this root by itself: the commands that init
+            // suggests then have no --root and take the package's files, as the trials do
             let files = try eligible(below: packageDirectory)
             guard !files.isEmpty else {
                 throw Failure(phase: "discovery", "the package \(packageDirectory) has no Swift file that a run would mutate (tests, generated code and the exclude patterns are left out), so there is nothing to sample; the trials do not take the other packages of the repository instead. Give files or --path <directory>")
