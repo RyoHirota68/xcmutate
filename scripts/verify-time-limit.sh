@@ -137,14 +137,14 @@ rmdir "$FRESH" 2>/dev/null || true
 
 echo "== 9. --resume of a run with narrowed tests in shared processes"
 # What a shared process killed with narrowed tests was run again by --resume: at the start of a run it is not known
-# yet which mutants may be narrowed, and the observation was compared with the number of all tests. Since #491 every
-# detection is run again (the stopped run may not have checked it for state left behind): exactly those run.
+# yet which mutants may be narrowed, and the observation was compared with the number of all tests. (The run finished:
+# its checks were made, so its detections are taken over too, #491)
 run narrowed --select-tests reach --shared-process
 CHECK="the run with --select-tests reach --shared-process finishes"
 check test "$status" = 0
 run narrowed-resume --select-tests reach --shared-process --resume
-CHECK="--resume takes the other results over and runs the detections again, with the same verdicts"
-check bash -c "[ '$status' = 0 ] && [ \"\$(/usr/bin/python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); b=json.load(open(sys.argv[2])); s=lambda r: sorted((x[\"mutant\"][\"key\"], x[\"status\"]) for x in r[\"results\"]); d=sum(x[\"status\"] in (\"Killed\", \"Crash\", \"Timeout\") for x in a[\"results\"]); print(b[\"durations\"][\"executedMutants\"] == d > 0, s(a) == s(b), b[\"resumedCount\"] > 0)' '$OUT/narrowed.json' '$OUT/narrowed-resume.json')\" = 'True True True' ]"
+CHECK="--resume takes every result over and runs no mutant again, with the same verdicts"
+check bash -c "[ '$status' = 0 ] && [ \"\$(/usr/bin/python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); b=json.load(open(sys.argv[2])); s=lambda r: sorted((x[\"mutant\"][\"key\"], x[\"status\"]) for x in r[\"results\"]); print(b[\"durations\"][\"executedMutants\"], s(a) == s(b), b[\"resumedCount\"] > 0)' '$OUT/narrowed.json' '$OUT/narrowed-resume.json')\" = '0 True True' ]"
 
 echo "== 10. a run that is cut short at several moments, and --resume: the verdicts of a run that was not cut short"
 # A failure of narrowed tests used to be written to the journal before the check that decides whether it is a

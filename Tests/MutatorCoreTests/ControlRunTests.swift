@@ -1607,14 +1607,12 @@ struct ControlRunTests {
             #expect(other.log == ["m2", "m3", "m0"])
             #expect((0..<4).map { changed.results[$0]?.status } == [.survived, .survived, .survived, .survived])
             #expect(changed.results[0]?.killedBy.isEmpty == true)
-            // Stopped again before the detection's run (it comes after the mutants without a result): the report keeps the
-            // earlier verdict and says so; it is not pending, and the next --resume runs it again
+            // Stopped again before the detection's run (it comes after the mutants without a result): it is pending
             let again = project(interruptAfter: "m3")
             let cut = try run(again, mutants: 4, resuming: try stopped(), in: directory)
             #expect(again.log == ["m2", "m3"])
-            #expect(cut.results[0]?.status == .killed)
-            #expect(cut.results[0]?.detail?.contains("not run again before this run was stopped") == true)
-            #expect(cut.results[3] == nil)
+            #expect(cut.results[0] == nil && cut.results[1]?.status == .survived)
+            #expect(cut.pending.contains(ConfigJournalAndReportTests.mutant(0).key))
 
             // --confirm-kills none: run again too, and here it survives
             let plain = project(.passes)

@@ -144,8 +144,8 @@ final class MutantExecutor: @unchecked Sendable {
     /// (Settable for the tests of `warnStateLeft`, which add a warning of another kind for a mutant.)
     var warnings: [RunWarning] = []
     private(set) var resumedCount = 0
-    /// The detections of the earlier run that this run runs again (#491), by mutant id.
-    private var rerunRecords: [Int: SettledMutant] = [:]
+    /// The detections of the earlier run that this run runs again (#491).
+    private var rerunIDs: Set<Int> = []
     private(set) var narrowedCount = 0
     private(set) var unnarrowedCount = 0
     /// Of `unnarrowedCount`: mutants whose reaching suites are all the suites of the selection.
@@ -862,7 +862,7 @@ final class MutantExecutor: @unchecked Sendable {
         // covered it cannot be told from the journal (#491). It gets the checks of this run, as in a run that is not
         // stopped. A result of a run stopped in its checks after its last mutant is taken over (`checkNotRepeated`, #474)
         if Self.runsAgainOnResume(record.status, beforeChecks: inputs.journal.settledBeforeChecks.contains(mutant.key)) {
-            rerunRecords[mutant.id] = record
+            rerunIDs.insert(mutant.id)
             return nil
         }
         // The earlier run ran this mutant against the whole selection (it had survived its narrowed tests, or could
@@ -892,16 +892,6 @@ final class MutantExecutor: @unchecked Sendable {
     /// CompileError are final: no run without mutants changes them.
     static func runsAgainOnResume(_ status: MutantStatus, beforeChecks: Bool) -> Bool {
         status.isDetected && !beforeChecks
-    }
-
-    /// The result of a detection of the earlier run that this run was to run again and had not when it was stopped:
-    /// the earlier verdict, saying so. A stopped run is no source for `--reuse` and confirms no gate, and the next
-    /// `--resume` runs it again; without it, the stopped report would count it as not run.
-    static func notRunAgain(_ record: SettledMutant) -> SettledMutant {
-        var record = record
-        let note = "from the run that was resumed; not run again before this run was stopped (--resume runs it again)"
-        record.detail = record.detail.map { "\($0); \(note)" } ?? note
-        return record
     }
 
     /// Whether an observation taken from the journal can stand as the mutant's result.
@@ -1050,7 +1040,7 @@ final class MutantExecutor: @unchecked Sendable {
         }
         // The detections that are run again after the mutants without a result, so that each resumed part of a run
         // that a time limit cuts short gets further (#491)
-        toRun = toRun.filter { rerunRecords[$0.id] == nil } + toRun.filter { rerunRecords[$0.id] != nil }
+        toRun = toRun.filter { !rerunIDs.contains($0.id) } + toRun.filter { rerunIDs.contains($0.id) }
         total = toRun.count
         started = Date()
         let given = Set(active.map(\.id))
@@ -1079,12 +1069,6 @@ final class MutantExecutor: @unchecked Sendable {
         group.wait()
         if let failure { throw failure }
         locked {
-            // (Not after a decided gate, whose result rests on what was in when it was decided)
-            if runStop.isStopped, gateDecision == nil {
-                for mutant in toRun where results[mutant.id] == nil {
-                    if let record = rerunRecords[mutant.id] { store(mutant, Self.notRunAgain(record)) }
-                }
-            }
             if let warning = Self.moreInFirstRunWarning(sentBack: sentBack, classes: classes, mutants: toRun) { warnings.append(warning) }
         }
 

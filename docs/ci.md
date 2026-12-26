@@ -544,7 +544,7 @@ In the order in which they should be tried:
 1. `--since`: only the changed lines. This is what makes a pull-request run short at all.
 2. Narrow the tests (`--select-tests reach`, with `--shared-process`) when a run of all tests takes more than a few seconds: [speed.md](speed.md).
 3. `--time-limit 45m`: when the time is up, the running tests are stopped, the mutants that have a verdict are reported, and the others are listed in the report as not run (`pendingKeys`, `timeLimitReached: true`, a `timeLimit` warning).
-   - The exit code is 0 without a gate. With a gate it is the gate's own code if the results so far already fail it (a survivor is a survivor), and otherwise 7, because a run that did not finish cannot confirm a gate.
+   - The exit code is 0 without a gate. With a gate it is the gate's own code if the results so far already fail it (a survivor is a survivor; `--fail-under` when the score could not reach it even if every mutant not run were detected), and otherwise 7, because a run that did not finish cannot confirm a gate.
    - Set the limit below the job's `timeout-minutes`, so that the job ends with a report instead of being canceled without one.
    - The limit counts from the start of the run and must leave room for the build and the two runs of the tests without mutants. If it is reached before the first mutant, there is no report and the exit code is 2.
    - `--resume` continues a run that the limit cut short, in the same work directory. When the limit stopped the check after the last mutant (`stoppedCheck`), a resumed run cannot repeat that check and a gate on it ends with 7: run again without `--resume`.
