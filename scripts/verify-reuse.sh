@@ -192,7 +192,7 @@ row["ok"] = row["single"]["same"] and row["pair"]["same"] and counted(row["singl
     and counted(row["pair"]["reused"], want_two, row["killed"])
 if first == "probe":
     # Both arms were given a store of this state made with other options: the tool must refuse it for that reason
-    options = "the tool, Xcode or the options for building and testing differ from the earlier run"
+    options = "the tool, the toolchain, the runner or the options for building and testing differ from the earlier run"
     row["ok"] = row["ok"] and row["before"]["hit"] and row["single"]["refusal"] == options and row["pair"]["refusal"] == options
 print(json.dumps(row))
 PY

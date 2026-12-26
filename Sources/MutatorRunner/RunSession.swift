@@ -451,8 +451,8 @@ public final class RunSession {
         }
 
         // Record (journal): start anew, or continue from the previous run with --resume
-        let fingerprint = RunFingerprint.compute(copyRoot: layout.copyRoot, parts: fingerprintParts(selected), ignoring: config.fingerprintIgnoredPaths)
-        let fingerprintComponents = RunFingerprint.components(copyRoot: layout.copyRoot, parts: fingerprintParts(selected), ignoring: config.fingerprintIgnoredPaths)
+        // One reading of the repository for the fingerprint and for what it says changed
+        let (fingerprint, fingerprintComponents) = RunFingerprint.snapshot(copyRoot: layout.copyRoot, parts: fingerprintParts(selected), ignoring: config.fingerprintIgnoredPaths)
         if config.resume {
             guard journal.load(), let header = journal.header else {
                 throw RunError.stage("resume", "no journal of an earlier run in \(journal.url.path); run without --resume", log: nil)
@@ -671,6 +671,7 @@ public final class RunSession {
 
         // Test selection
         var runXcode = xcode
+        var impactMapDigest: String?
         if policy.testSelection == .auto {
             let testPaths = (try? WorkCopy.listFiles(root: config.root))?.filter { $0.hasSuffix(".swift") && TestSelector.isTestPath($0) } ?? []
             let testFiles = testPaths.compactMap { path in
@@ -702,6 +703,7 @@ public final class RunSession {
                                                     unmatchedFiles: unmatched.isEmpty ? nil : unmatched)
         } else if case let .impact(mapURL) = policy.testSelection {
             let summary = impactSelection(map: mapURL, xctestrun: xctestrun)
+            impactMapDigest = summary.mapDigest
             if let suites = summary.suites {
                 runXcode.options.onlyTesting = suites
                 let message = "--select-tests impact: \(suites.count) suites chosen from the map of commit \(summary.commit.prefix(10)) for \(summary.changedFiles.count) changed files\(summary.newSuites.isEmpty ? "" : " (with suites the map does not know: \(summary.newSuites.joined(separator: ", ")))"). The results hold among these suites; a test outside them may still reach or detect a mutant (a full run is the reference)"
@@ -721,6 +723,15 @@ public final class RunSession {
             testSelection = RunReport.TestSelection(mode: manual ? "manual" : "all", fallback: false, onlyTesting: config.xcode.onlyTesting,
                                                     skipTesting: config.xcode.skipTesting.isEmpty ? nil : config.xcode.skipTesting, matches: [])
         }
+
+        // The journal holds the tests that were chosen, and what from: a run that is continued must choose the same ones
+        // from the same data, whatever the number of tests that its baseline then runs
+        let selectionRecord = TestSelectionRecord(mode: BuildTestIdentity(config: config).selection.rawValue, onlyTesting: runXcode.options.onlyTesting,
+                                                  fallback: testSelection?.fallback ?? false, mapDigest: impactMapDigest)
+        if config.resume, let refusal = TestSelectionRecord.resumeRefusal(earlier: journal.selection, now: selectionRecord, baselineRecorded: journal.baseline != nil) {
+            throw RunError.stage("resume", "the tests chosen for this run differ from those of the run being resumed (\(refusal)); its results cannot be continued. Run without --resume", log: nil)
+        }
+        if journal.selection == nil { try journal.record(selection: selectionRecord) }
 
         #if !os(macOS)
         // XCTest on Linux writes the lines that start and end a test to standard output: no record of which tests
@@ -884,8 +895,9 @@ public final class RunSession {
         var reuseDeclarations: [String: String] = [:]
         var reuseStore: ReuseStore?
         if config.reuse {
-            let xcodeVersion = (try? Subprocess.capture(["xcodebuild", "-version"], timeout: 120)).map { $0.output.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
-            reuseEnvironment = Reuse.environment(config: config, policy: policy, xcodeVersion: xcodeVersion)
+            // Without the version of the toolchain nothing is known to be built as before: nothing is reused or kept
+            let toolchain = BuildTestIdentity.toolchain(runner: config.xcode.runner, cwd: config.xcode.workingDirectory)
+            reuseEnvironment = toolchain.map { Reuse.environment(config: config, toolchain: $0) } ?? ""
             let state = ReuseState.scan(root: layout.copyRoot, ignoring: config.fingerprintIgnoredPaths)
             reuseState = state
             for mutant in selected {
@@ -894,9 +906,10 @@ public final class RunSession {
             reuseStore = ReuseStore.load(reuseStoreURL)
             let candidates = active.filter { reached.contains($0.id) }
             let candidateKeys = Set(candidates.map(\.key))
-            let decision = Reuse.decide(store: reuseStore, environment: reuseEnvironment, state: state,
-                                        declarations: reuseDeclarations.filter { candidateKeys.contains($0.key) },
-                                        baselineTests: TestCaseList.load(baselineBundle), confirmation: config.confirmKills)
+            let decision = toolchain == nil ? Reuse.Decision(refusal: "the version of the toolchain (\(config.xcode.runner == .swiftpm ? "swift --version" : "xcodebuild -version")) could not be read")
+                : Reuse.decide(store: reuseStore, environment: reuseEnvironment, state: state,
+                               declarations: reuseDeclarations.filter { candidateKeys.contains($0.key) },
+                               baselineTests: TestCaseList.load(baselineBundle), confirmation: config.confirmKills)
             for result in Reuse.replay(decision, store: reuseStore, mutants: candidates) { results[result.mutant.id] = result }
             let reusedIDs = Set(results.values.filter { $0.reused == true }.map(\.mutant.id))
             active.removeAll { reusedIDs.contains($0.id) }
@@ -1373,7 +1386,7 @@ public final class RunSession {
 
         // Keep what this run killed for later runs (--reuse). A run whose final baseline failed, or did not take place
         // because the run was interrupted, is not a source of results
-        if config.reuse, let state = reuseState, !interrupted, !warnings.contains(where: { $0.kind == "stateLeak" }) {
+        if config.reuse, let state = reuseState, !reuseEnvironment.isEmpty, !interrupted, !warnings.contains(where: { $0.kind == "stateLeak" }) {
             let store = Reuse.updated(reuseStore, environment: reuseEnvironment, state: state, results: selected.compactMap { results[$0.id] },
                                       declarations: reuseDeclarations, commit: commit.flatMap { $0.dirty ? nil : $0.sha },
                                       confirmation: config.confirmKills)
@@ -1418,14 +1431,20 @@ public final class RunSession {
 
     /// The configuration of this run and the list of mutants that go into the record fingerprint.
     func fingerprintParts(_ selected: [Mutant]) -> [String] {
-        let x = config.xcode
+        let identity = BuildTestIdentity(config: config)
         var parts = config.fingerprintParts
         // The same text as `RunFingerprint.rootComponent`, which chooses the work directory of a --resume
         parts.append("root=\(config.root.path)")
-        parts.append("xcode=\(x.container)|\(x.scheme ?? "")|\(x.destination)|\(x.testPlan ?? "")|\(x.extraBuildArguments)|\(x.extraTestArguments)|\(x.onlyTesting)|\(x.skipTesting)|\(x.buildSettings)|\(x.workingDirectory ?? "")")
-        parts.append("prepare=\(config.prepareCommand ?? "")")
+        parts.append("xcode=" + identity.invocationText)
+        parts.append("prepare=\(identity.prepare ?? "")")
         parts.append("timeout=\(config.timeoutFactor)x+\(config.timeoutConstant)")
-        parts.append(policy.selectionFingerprint)
+        // The contents of an impact map too, so that a map changed in place is refused before the build; the suites
+        // that it comes to are compared after the build (`TestSelectionRecord`)
+        var map = ""
+        if case let .impact(url) = policy.testSelection {
+            map = "|impact=\(url.path)|map=\((try? Data(contentsOf: url)).map(BuildTestIdentity.digest) ?? "unreadable")"
+        }
+        parts.append("selectTests=\(identity.selectionText)\(map)")
         parts.append("confirmKills=\(config.confirmKills.rawValue)")
         // What an observation in the journal holds and when it is written (2: only settled runs, with the suites
         // they were narrowed to). A journal of another form is not continued
@@ -1563,19 +1582,23 @@ public final class RunSession {
     }
 
     /// `--select-tests impact`: the suites for the files changed since the map's commit, or why all tests run.
-    func impactSelection(map url: URL, xctestrun: URL) -> (suites: [String]?, commit: String, changedFiles: [String], newSuites: [String], reasons: [String]) {
-        guard let data = try? Data(contentsOf: url), let map = try? JSONDecoder().decode(ImpactMap.self, from: data) else {
-            return (nil, "", [], [], ["the impact map \(url.path) could not be read"])
+    /// `mapDigest`: SHA-256 of the bytes that the suites were chosen from (nil if the map could not be read), which
+    /// `--resume` compares (`TestSelectionRecord`).
+    func impactSelection(map url: URL, xctestrun: URL) -> (suites: [String]?, commit: String, changedFiles: [String], newSuites: [String], reasons: [String], mapDigest: String?) {
+        guard let data = try? Data(contentsOf: url) else { return (nil, "", [], [], ["the impact map \(url.path) could not be read"], nil) }
+        let digest = BuildTestIdentity.digest(data)
+        guard let map = try? JSONDecoder().decode(ImpactMap.self, from: data) else {
+            return (nil, "", [], [], ["the impact map \(url.path) could not be read"], digest)
         }
-        guard map.version == ImpactMap.formatVersion else { return (nil, map.commit, [], [], ["the impact map has format version \(map.version), this tool reads \(ImpactMap.formatVersion)"]) }
+        guard map.version == ImpactMap.formatVersion else { return (nil, map.commit, [], [], ["the impact map has format version \(map.version), this tool reads \(ImpactMap.formatVersion)"], digest) }
         let root = config.root.path
         guard let ancestor = try? Subprocess.capture(["git", "-C", root, "merge-base", "--is-ancestor", map.commit, "HEAD"], timeout: 60), ancestor.status == 0 else {
-            return (nil, map.commit, [], [], ["the map's commit \(map.commit.prefix(10)) is not an ancestor of HEAD in this clone (fetch the history, or make a new map)"])
+            return (nil, map.commit, [], [], ["the map's commit \(map.commit.prefix(10)) is not an ancestor of HEAD in this clone (fetch the history, or make a new map)"], digest)
         }
         var changed: Set<String> = []
         for arguments in [["diff", "--name-only", "--no-renames", map.commit, "HEAD"], ["diff", "--name-only", "--no-renames", "HEAD"], ["ls-files", "--others", "--exclude-standard"]] {
             guard let out = try? Subprocess.capture(["git", "-C", root, "-c", "core.quotepath=false"] + arguments, timeout: 120), out.status == 0 else {
-                return (nil, map.commit, [], [], ["git could not list the files changed since \(map.commit.prefix(10))"])
+                return (nil, map.commit, [], [], ["git could not list the files changed since \(map.commit.prefix(10))"], digest)
             }
             changed.formUnion(out.output.split(whereSeparator: \.isNewline).map(String.init))
         }
@@ -1583,10 +1606,10 @@ public final class RunSession {
         let files = changed.sorted()
         switch map.selection(changed: files, source: { try? String(contentsOf: self.config.root.appendingPathComponent($0), encoding: .utf8) }, testTargets: targets) {
         case let .suites(suites, newSuites):
-            if suites.isEmpty { return (nil, map.commit, files, [], ["none of the changed files is in the map or declares tests"]) }
-            return (suites, map.commit, files, newSuites, [])
+            if suites.isEmpty { return (nil, map.commit, files, [], ["none of the changed files is in the map or declares tests"], digest) }
+            return (suites, map.commit, files, newSuites, [], digest)
         case let .all(reasons):
-            return (nil, map.commit, files, [], reasons)
+            return (nil, map.commit, files, [], reasons, digest)
         }
     }
 

@@ -172,23 +172,10 @@ public struct ExecutionPolicy: Equatable, Sendable {
         }
     }
 
-    /// The parts of the run's identity that come from the policy, in the text that `--resume` and `--reuse` compare
-    /// (unchanged from before the policy, so that earlier work directories and stores still match).
-    var selectionFingerprint: String {
-        "selectTests=\(testSelection == .auto)|reach=\(narrowsByReach)|impact=\(impactMapPath)"
-    }
-
-    var reuseSelectionPart: String {
-        "selectTests=\(testSelection == .auto)|\(narrowsByReach)"
-    }
-
+    /// The part of the run's identity for `--resume` that comes from the process sharing (the selection of tests is
+    /// in `BuildTestIdentity`, which `--resume` and `--reuse` share).
     var processSharingFingerprint: String {
         processSharing == .auto ? "auto" : String(processSharing == .on)
-    }
-
-    private var impactMapPath: String {
-        if case let .impact(map) = testSelection { return map.path }
-        return ""
     }
 }
 
