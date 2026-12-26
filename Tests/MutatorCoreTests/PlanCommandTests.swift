@@ -478,6 +478,70 @@ import Testing
         }
     }
 
+    /// The estimate (#417): from a comparable report given with --timing-report, with the time limit compared and a
+    /// warning when the fixed costs alone reach it; text and JSON say the same; the run's command is the one without
+    /// --timing-report, and a report that does not fit is refused with the reason while the plan stays ready.
+    @Test(.enabled(if: available)) func theEstimateComesFromAComparableReportAndNeverChangesTheRun() throws {
+        try withRepository { directory in
+            try append(Self.added + "func many(_ a: Int, _ b: Int) -> Int {\n    return a + b * 2 - 1\n}\n", to: "Sources/Lib/A.swift", in: directory)
+            let root = directory.resolvingSymlinksInPath().path
+            let report = directory.deletingLastPathComponent().appendingPathComponent("last.json")
+            try RunTimeEstimateTests.report(root: root).write(to: report)
+            // One process per mutant, as the report's run: --shared-process auto would choose from the number of mutants
+            let typed = ["--since", "HEAD", "--package", ".", "--runner", "swiftpm", "--shared-process", "off", "--time-limit", "2m"]
+            let result = try xcmutate(["plan", "--json"] + typed + ["--timing-report", report.path], in: directory)
+            #expect(result.status == 0, "\(result.stdout)\(result.stderr)")
+            let plan = try result.plan()
+            let estimate = try #require(plan["estimate"] as? [String: Any])
+            #expect(estimate["source"] as? String == "report" && estimate["rejected"] == nil)
+            #expect(estimate["afterBuild"] as? Bool == false && estimate["lowSeconds"] as? Double != nil)
+            let budget = try #require(estimate["budget"] as? [String: Any])
+            #expect(budget["verdict"] as? String == "fixedCostsExceed" && budget["fixedSeconds"] as? Double == 160 && budget["beforeMutantsSeconds"] as? Double == 130)
+            #expect((plan["warnings"] as? [String])?.contains { $0.hasPrefix("--time-limit 2m: what the run spends before its first mutant (estimated 2 min) reaches the limit") } == true)
+            // The estimate never changes the run
+            let run = try #require(plan["run"] as? [String: Any])
+            #expect(run["arguments"] as? [String] == ["xcmutate", "run"] + typed)
+            let without = try xcmutate(["plan", "--json"] + typed, in: directory).plan()
+            #expect((without["run"] as? [String: Any])?["arguments"] as? [String] == run["arguments"] as? [String])
+            #expect((without["estimate"] as? [String: Any])?["source"] as? String == "guide")
+            // The text says what the JSON says
+            let text = try xcmutate(["plan"] + typed + ["--timing-report=\(report.path)"], in: directory).stdout
+            let low = try #require(estimate["lowSeconds"] as? Double)
+            let high = try #require(estimate["highSeconds"] as? Double)
+            let range = RunTimeEstimate.duration(low) == RunTimeEstimate.duration(high) ? "about \(RunTimeEstimate.duration(low))"
+                : "\(RunTimeEstimate.duration(low)) to \(RunTimeEstimate.duration(high))"
+            #expect(text.contains("Estimate: \(range) (from the report \(report.path)"), "\(text)")
+            #expect(text.contains("Time limit 2m: what comes before the first mutant (2 min"), "\(text)")
+            // Over the limit: a bounded command with --max-mutants right after run, never after a `--` of the typed files
+            let files = ["--", "Sources/Lib/A.swift"]
+            let over = try xcmutate(["plan", "--json", "--since", "HEAD", "--package", ".", "--runner", "swiftpm", "--shared-process", "off", "--time-limit", "180", "--timing-report", report.path] + files, in: directory).plan()
+            let selected = try #require((over["mutants"] as? [String: Any])?["selected"] as? Int)
+            try #require(selected >= 2, "\(over)")
+            let bounded = try #require(((over["estimate"] as? [String: Any])?["budget"] as? [String: Any])?["bounded"] as? [String: Any])
+            #expect(bounded["maxMutants"] as? Int == 1 && bounded["leftOut"] as? Int == selected - 1)
+            let boundedArguments = try #require(bounded["arguments"] as? [String])
+            #expect(boundedArguments.prefix(4) == ["xcmutate", "run", "--max-mutants", "1"] && boundedArguments.suffix(2) == files[...], "\(boundedArguments)")
+            // A report of another runner: refused with the reason, and the plan stays ready with the guide's range
+            try RunTimeEstimateTests.report(runner: "xcodebuild", root: root).write(to: report)
+            let refused = try xcmutate(["plan", "--json"] + typed + ["--timing-report", report.path], in: directory)
+            #expect(refused.status == 0)
+            let refusedPlan = try refused.plan()
+            let other = try #require(refusedPlan["estimate"] as? [String: Any])
+            #expect(other["rejected"] as? String == "it ran with --runner xcodebuild, and the planned run with swiftpm" && other["source"] as? String == "guide")
+            // A container is compared as typed, relative to the directory of the command, as the report records it
+            try RunTimeEstimateTests.report(root: root) { object in
+                object["reproduction"] = ["mutantArguments": [String](), "projectArguments": ["--package", "../.", "--runner", "swiftpm"], "directory": "Sources"]
+            }.write(to: report)
+            let fromBelow = try xcmutate(["plan", "--json", "--since", "HEAD", "--package", "../.", "--runner", "swiftpm", "--shared-process", "off", "--timing-report", report.path],
+                                         in: directory.appendingPathComponent("Sources")).plan()
+            #expect((fromBelow["estimate"] as? [String: Any])?["source"] as? String == "report", "\(fromBelow["estimate"] ?? "")")
+            // A file that is not there: refused, not a failure of the plan
+            let missing = try xcmutate(["plan", "--json"] + typed + ["--timing-report", "nowhere.json"], in: directory)
+            let missingEstimate = try missing.plan()["estimate"] as? [String: Any]
+            #expect(missing.status == 0 && missingEstimate?["rejected"] as? String == "it cannot be read")
+        }
+    }
+
     static let pbxproj = "// !$*UTF8*$!\n{\n\tobjects = {\n\t};\n}\n"
 
     /// The fields of the JSON that a program may rely on (planVersion 1).

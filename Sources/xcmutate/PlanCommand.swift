@@ -16,6 +16,12 @@ struct Plan: ParsableCommand {
         Nothing is built or run: no xcodebuild, no swift build, no --prepare, no work directory, no simulator. Counts \
         are taken before the build, so mutants that do not compile and the tests' reach are not known yet.
 
+        With the mutants known, the plan estimates the time of the run: from the JSON report of an earlier run of \
+        the same project with the same runner, destination and modes, given with --timing-report, or else from the \
+        agent guide's rough ranges where they apply, and otherwise says that it does not know and how to measure. \
+        With --time-limit, it says what the limit does to the run and, where the estimate allows, offers a separate \
+        command with --max-mutants. The estimate never changes the run's command.
+
         Exit status: 0 ready, 3 needs input (a question to answer or an option to fix), 4 no mutants to examine, \
         64 a mistake in the options.
 
@@ -23,6 +29,7 @@ struct Plan: ParsableCommand {
           \(ToolInfo.name) plan --since origin/main
           \(ToolInfo.name) plan --profile pr --format json
           \(ToolInfo.name) plan --since origin/main --package Shop --runner swiftpm
+          \(ToolInfo.name) plan --profile pr --time-limit 10m --timing-report last-run.json
         """)
 
     @OptionGroup(title: "What to mutate") var target: TargetOptions
@@ -43,6 +50,9 @@ struct Plan: ParsableCommand {
     /// arguments, so that `run` reads the config file again as `plan` did.
     @InvocationContext var invocation: Invocation
 
+    @Option(help: ArgumentHelp("The JSON report of an earlier run of this project (--report json:<file>) to estimate the time from. It is used only when it records the same runner, destination, test selection and process modes as the planned run, and is otherwise refused with the reason.", valueName: "file"))
+    var timingReport: String?
+
     /// Exit statuses of `plan`.
     enum Exit {
         static let needsInput: Int32 = 3
@@ -59,11 +69,11 @@ struct Plan: ParsableCommand {
                 result += arguments[index...]
                 break
             }
-            if argument == "--json" || argument.hasPrefix("--format=") {
+            if argument == "--json" || argument.hasPrefix("--format=") || argument.hasPrefix("--timing-report=") {
                 index += 1
                 continue
             }
-            if argument == "--format" {
+            if argument == "--format" || argument == "--timing-report" {
                 index += 2
                 continue
             }
@@ -119,6 +129,8 @@ struct PlanDocument: Encodable {
     /// What has to be answered (or fixed) before the plan is ready.
     var questions: [Question]
     var warnings: [String]
+    /// The estimated time of the run, when the mutants are known (docs/usage.md).
+    var estimate: RunTimeEstimate.Estimate?
     /// Only in a ready plan.
     var run: RunCommand?
 
@@ -241,6 +253,7 @@ struct PlanDocument: Encodable {
             lines.append("Decided by the run:")
             lines += deferred.map { "  \($0.setting): \($0.reason)" }
         }
+        if let estimate { lines += RunTimeEstimate.lines(estimate) }
         for warning in warnings { lines.append("Warning: \(warning)") }
         if !questions.isEmpty {
             lines.append("Needed before the run:")
@@ -452,6 +465,8 @@ struct Planner {
         var files: PlanDocument.Files?
         var mutants: PlanDocument.Mutants?
         var selectionKnown = false
+        /// The platform of the destination, as a report's `generator` names it (nil: no destination yet).
+        var plannedPlatform: String?
         let since = target.since
         if since == nil, target.files.isEmpty {
             // Never the whole repository in place of a base that was not given
@@ -499,12 +514,14 @@ struct Planner {
                 switch projectOptions.conditionalCompilationPlatform(runner: runner, simctlJSON: simctlJSON) {
                 case .known(let platform):
                     options.targetPlatform = platform
+                    plannedPlatform = RunTimeEstimate.platformDescription(platform)
                 case .noDestination:
                     deferred.append(.init(setting: "#if os(…) branches", reason: "without a destination every branch is counted; the run leaves out the branches that are not compiled for its destination"))
                 case .unknown(let destination, let simulatorsRead):
                     let why = simulatorsRead
                         ? "it names no platform, or its id is not a simulator that `xcrun simctl list devices` lists"
                         : "`xcrun simctl list devices` could not be read, which says the platform of an id"
+                    plannedPlatform = RunTimeEstimate.platformDescription(nil)
                     deferred.append(.init(setting: "#if os(…) branches", reason: "the platform of --destination \(destination) is not known here (\(why)), so every branch is counted, as the run counts them before its build"))
                 }
                 OperatorDeclarationSources.apply(to: &options, root: rootURL, extraFiles: targetFiles.map { rootURL.appendingPathComponent($0).path })
@@ -602,9 +619,91 @@ struct Planner {
         let run = status == PlanDocument.Status.ready
             ? PlanDocument.RunCommand(arguments: arguments, commandLine: arguments.map(GitOwnership.shellQuoted).joined(separator: " "))
             : nil
+
+        // 7. The estimate: read only, and never part of the command
+        var estimate: RunTimeEstimate.Estimate?
+        if let mutants, status != PlanDocument.Status.noCandidates {
+            // As a report records it: the path as typed, relative to the directory the command runs in (an absolute
+            // path, which a report does not compare, as the root sees it)
+            let canonicalRoot = Paths.canonical(rootURL), here = Paths.canonical(cwd)
+            let directory: String? = here == canonicalRoot ? "" : here.hasPrefix(canonicalRoot + "/") ? String(here.dropFirst(canonicalRoot.count + 1)) : nil
+            let container = kind.flatMap { kind in
+                path.flatMap { path in
+                    path.hasPrefix("/") || directory == nil ? try? rootPaths.relative(path, mustExist: false) : RunTimeEstimate.relative(path, in: directory ?? "")
+                }.map { RunTimeEstimate.Measured.Container(kind: kind, path: RunTimeEstimate.relative($0, in: "")) }
+            }
+            let speed = plan.speed
+            // As the run decides it: off, then auto, then on; without any, off with --launch-directly or on Linux
+            let sharing = speed.sharedProcessOff ? "off" : speed.sharedProcessAuto ? "auto" : speed.sharedProcess ? "on"
+                : speed.launchDirectly || !Run.onMacOS ? "off" : "auto"
+            // The options that decide which tests run and how they are built, as the run would take them; a scheme
+            // that plan found counts, one that is still asked for is not known
+            let scheme = projectOptions.scheme ?? added.first { $0.arguments.first == "--scheme" }.map { $0.arguments[1] }
+            var projectValues: [String: [String]] = ["--test-plan": projectOptions.testPlan.map { [$0] } ?? [],
+                                                     "--only-test-configuration": projectOptions.onlyTestConfiguration,
+                                                     "--build-arg": projectOptions.buildArg, "--test-arg": projectOptions.testArg]
+            if let scheme { projectValues["--scheme"] = [scheme] } else if runner == .swiftpm { projectValues["--scheme"] = [] }
+            var planned = RunTimeEstimate.Planned(
+                root: Paths.canonical(rootURL), container: container, runner: runner.rawValue, platform: plannedPlatform,
+                // As the run records it: `manual` with --only-testing or --skip-testing; at least one worker per destination
+                selectionMode: speed.selectTests == .none ? (projectOptions.onlyTesting.isEmpty && projectOptions.skipTesting.isEmpty ? "all" : "manual") : speed.selectTests.rawValue,
+                onlyTesting: projectOptions.onlyTesting, skipTesting: projectOptions.skipTesting, projectValues: projectValues, sharedProcess: sharing,
+                workers: max(speed.workers ?? 0, projectOptions.destination.count, 1), launchDirectly: speed.launchDirectly,
+                selected: mutants.selected, maxMutantsGiven: plan.limits.maxMutants != nil, sharded: plan.limits.shard != nil,
+                timeLimit: plan.limits.timeLimit.flatMap { text in TimeLimit.parse(text).map { (text, $0) } },
+                hasGate: plan.reports.failUnder != nil || plan.reports.failOnSurvived || plan.reports.baselineReport != nil,
+                stopsWhenGateDecided: plan.reports.stopWhenGateDecided, onLinux: {
+                    #if os(macOS)
+                    false
+                    #else
+                    true
+                    #endif
+                }())
+            if projectOptions.scheme == nil, scheme != nil { planned.discovered.insert("--scheme") }
+            var measured: RunTimeEstimate.Measured?
+            var rejected: String?
+            var notCompared: [String] = []
+            var compared: [String] = []
+            if let report = plan.timingReport {
+                let url = URL(fileURLWithPath: report, relativeTo: cwd)
+                do {
+                    guard let data = FileManager.default.contents(atPath: url.path) else { throw RunTimeEstimate.Rejection("it cannot be read") }
+                    var read = try RunTimeEstimate.read(report: data)
+                    read.root = read.root.map { Paths.canonical(URL(fileURLWithPath: $0)) }
+                    // Whether the report's commit is in this repository: git reads its objects, nothing is built
+                    // (only an object name: a value of the file is never passed to git as an option)
+                    let commitInRepository = read.commit.map { sha in
+                        sha.count >= 7 && sha.allSatisfy(\.isHexDigit) && (try? GitDiff.git(["-C", rootURL.path, "cat-file", "-e", sha + "^{commit}"])) != nil
+                    }
+                    (notCompared, compared) = try RunTimeEstimate.compatibility(of: read, with: planned, commitInRepository: commitInRepository)
+                    measured = read
+                } catch let rejection as RunTimeEstimate.Rejection {
+                    rejected = rejection.reason
+                }
+            }
+            var made = RunTimeEstimate.estimate(planned: planned, measured: measured, report: plan.timingReport, rejected: rejected)
+            made.assumptions = compared + made.assumptions + notCompared.map { "not compared with the report: \($0)" }
+            if let run, var bounded = made.budget?.bounded {
+                // Right after `run`, never after a `--` of the typed arguments; checked by the parser of run as the
+                // command of the plan is
+                let arguments = Array(run.arguments.prefix(2)) + ["--max-mutants", String(bounded.maxMutants)] + run.arguments.dropFirst(2)
+                if let parsed = try? XCMutate.parseAsRoot(try XCMutate.withProfile(XCMutate.rewrittenArguments(Array(arguments.dropFirst())))),
+                   let parsedRun = parsed as? Run, parsedRun.limits.maxMutants == bounded.maxMutants {
+                    bounded.arguments = arguments
+                    bounded.commandLine = arguments.map(GitOwnership.shellQuoted).joined(separator: " ")
+                    made.budget?.bounded = bounded
+                } else {
+                    made.budget?.bounded = nil
+                }
+            }
+            if let budget = made.budget, budget.verdict == "fixedCostsExceed" {
+                warnings.append("--time-limit \(budget.limit): what the run spends before its first mutant (estimated \(budget.beforeMutantsSeconds.map(RunTimeEstimate.duration) ?? "")) reaches the limit, so the run would stop before any mutant gets a verdict")
+            }
+            estimate = made
+        }
         return PlanDocument(status: status, summary: summary, workingDirectory: cwd.path, root: rootURL.path,
                             project: .init(kind: kind, path: path, runner: runner.rawValue, runnerSource: runnerSource),
                             base: base, files: files, mutants: mutants, settings: settings, recommendations: recommendations,
-                            deferred: deferred, questions: questions, warnings: warnings, run: run)
+                            deferred: deferred, questions: questions, warnings: warnings, estimate: estimate, run: run)
     }
 }

@@ -143,9 +143,8 @@ extension GeneratorOptions {
     /// `ScoreHistory.generatorDescription` of these options: what the report's and the impact map's `generator` hold.
     /// With the platform, which decides the branches of `#if` that get mutants.
     public var settingsDescription: [String] {
-        let platform = targetPlatform.map { "platform \($0.os)\($0.isSimulator ? " simulator" : "")\($0.isMacCatalyst ? " catalyst" : "")" }
-        return ScoreHistory.generatorDescription(operators: operators.map(\.rawValue), aridCalls: aridCallPatterns,
-                                                 excludedDeclarations: excludedDeclarationPatterns, maxSwitches: maxSwitchesPerExpression)
-            + [platform ?? "platform unknown"]
+        ScoreHistory.generatorDescription(operators: operators.map(\.rawValue), aridCalls: aridCallPatterns,
+                                          excludedDeclarations: excludedDeclarationPatterns, maxSwitches: maxSwitchesPerExpression)
+            + [RunTimeEstimate.platformDescription(targetPlatform)]
     }
 }
