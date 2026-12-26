@@ -168,6 +168,33 @@ struct JournalLine: Codable {
         /// What `--resume` takes the record for: without an attribution, removed with its declaration, which keeps a
         /// requested gate from passing (it is not known that the mutant was examined).
         var resumedAttribution: CompileAttribution { attribution ?? .declaration }
+
+        init(key: String, detail: String, attribution: CompileAttribution?) {
+            self.key = key
+            self.detail = detail
+            self.attribution = attribution
+        }
+
+        private enum CodingKeys: String, CodingKey { case key, detail, attribution, line }
+
+        /// `line` is written as `declaration` with `line: true`: a tool of an earlier version, which does not know
+        /// `line` and would stop reading the journal at it (and cut the file there), reads it as removed with its
+        /// declaration, which is collateral too.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = try c.decode(String.self, forKey: .key)
+            detail = try c.decode(String.self, forKey: .detail)
+            attribution = try c.decodeIfPresent(CompileAttribution.self, forKey: .attribution)
+            if attribution == .declaration, try c.decodeIfPresent(Bool.self, forKey: .line) == true { attribution = .line }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(key, forKey: .key)
+            try c.encode(detail, forKey: .detail)
+            try c.encodeIfPresent(attribution == .line ? .declaration : attribution, forKey: .attribution)
+            if attribution == .line { try c.encode(true, forKey: .line) }
+        }
     }
 
     var header: Header?

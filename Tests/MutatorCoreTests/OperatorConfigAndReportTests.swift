@@ -565,6 +565,27 @@ struct ConfigJournalAndReportTests {
                              selectedTests: nil)
     }
 
+    /// #401: a mutant removed with its line is written as removed with its declaration plus `line: true`, which a tool
+    /// of an earlier version reads (as collateral) instead of stopping at it; this version reads it back as `line`.
+    @Test func theJournalWritesALineRemovalSoThatEarlierVersionsReadIt() throws {
+        let line = JournalLine.CompileFailure(key: "k", detail: "d", attribution: .line)
+        let data = try JSONEncoder().encode(line)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["attribution"] as? String == "declaration" && object["line"] as? Bool == true)
+        #expect(try JSONDecoder().decode(JournalLine.CompileFailure.self, from: data).attribution == .line)
+        // What an earlier version decodes: the attribution alone
+        struct Earlier: Decodable { var attribution: String? }
+        #expect(try JSONDecoder().decode(Earlier.self, from: data).attribution == "declaration")
+        for attribution in [CompileAttribution.direct, .declaration, .bisection] {
+            let other = JournalLine.CompileFailure(key: "k", detail: "d", attribution: attribution)
+            let encoded = try JSONEncoder().encode(other)
+            #expect(String(decoding: encoded, as: UTF8.self).contains("\"line\"") == false)
+            #expect(try JSONDecoder().decode(JournalLine.CompileFailure.self, from: encoded) == other)
+        }
+        let none = try JSONDecoder().decode(JournalLine.CompileFailure.self, from: Data(#"{"key":"k","detail":"d","line":true}"#.utf8))
+        #expect(none.attribution == nil)
+    }
+
     @Test func journalSurvivesATruncatedLastLine() throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
