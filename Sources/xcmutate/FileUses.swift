@@ -28,21 +28,66 @@ struct FileUse: Equatable {
 }
 
 enum FileUses {
-    /// What tells two paths apart: the path with its symbolic links resolved (with those of the existing parent for a
-    /// file that does not exist yet), and for an existing file its device and inode, which a hard link shares.
+    /// What tells two paths apart: the path with its symbolic links resolved one component at a time (so that `..`
+    /// after a link goes to the parent of the link's target, as the kernel does), compared without case and with one
+    /// Unicode form on a volume that ignores case; for an existing file also its device and inode, which a hard link
+    /// shares. Nil for an existing path that is not a regular file (`/dev/stdout`, a pipe): what is written there
+    /// replaces nothing, and two writers there are not two files.
     struct Identity: Equatable {
         var canonical: String
+        var key: String
         var inode: [UInt64]?
 
         func isSame(as other: Identity) -> Bool {
-            canonical == other.canonical || (inode != nil && inode == other.inode)
+            key == other.key || (inode != nil && inode == other.inode)
         }
     }
 
-    static func identity(of url: URL) -> Identity {
+    static func identity(of url: URL) -> Identity? {
+        let canonical = resolved(url.absoluteURL.path)
         var info = stat()
-        let inode = stat(url.path, &info) == 0 ? [UInt64(info.st_dev), UInt64(info.st_ino)] : nil
-        return Identity(canonical: CanonicalPath.of(url), inode: inode)
+        var inode: [UInt64]?
+        if stat(canonical, &info) == 0 {
+            guard info.st_mode & S_IFMT == S_IFREG else { return nil }
+            inode = [UInt64(truncatingIfNeeded: info.st_dev), UInt64(truncatingIfNeeded: info.st_ino)]
+        }
+        let nfc = canonical.precomposedStringWithCanonicalMapping
+        return Identity(canonical: canonical, key: ignoresCase(canonical) ? nfc.lowercased() : nfc, inode: inode)
+    }
+
+    /// The path with `.`, `..` and symbolic links resolved from the root down, also those of links whose target does
+    /// not exist yet; the part that does not exist is kept as written.
+    static func resolved(_ path: String) -> String {
+        var pending = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        var current = "/"
+        var links = 0
+        while !pending.isEmpty {
+            let component = pending.removeFirst()
+            if component == "." { continue }
+            if component == ".." {
+                current = (current as NSString).deletingLastPathComponent
+                continue
+            }
+            let next = current == "/" ? "/" + component : current + "/" + component
+            var info = stat()
+            if links < 40, lstat(next, &info) == 0, info.st_mode & S_IFMT == S_IFLNK,
+               let target = try? FileManager.default.destinationOfSymbolicLink(atPath: next) {
+                links += 1
+                if target.hasPrefix("/") { current = "/" }
+                pending = target.split(separator: "/", omittingEmptySubsequences: true).map(String.init) + pending
+                continue
+            }
+            current = next
+        }
+        return current
+    }
+
+    /// Whether the volume of the deepest existing directory of `path` ignores case (APFS and HFS+ by default).
+    static func ignoresCase(_ path: String) -> Bool {
+        var existing = URL(fileURLWithPath: path)
+        while !FileManager.default.fileExists(atPath: existing.path), existing.path != "/" { existing = existing.deletingLastPathComponent() }
+        let sensitive = (try? existing.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames
+        return sensitive == false
     }
 
     /// The first pair of uses that cannot share a file, as a message for a usage error, or nil. Two inputs may share
@@ -50,10 +95,12 @@ enum FileUses {
     static func conflict(among uses: [FileUse]) -> String? {
         let identities = uses.map { identity(of: $0.url) }
         for i in uses.indices {
-            for j in uses.indices where j > i && identities[i].isSame(as: identities[j]) {
+            guard let first = identities[i] else { continue }
+            for j in uses.indices where j > i {
+                guard let second = identities[j], first.isSame(as: second) else { continue }
                 let (a, b) = (uses[i], uses[j])
                 if a.access == .read, b.access == .read { continue }
-                let path = identities[i].canonical
+                let path = first.canonical
                 if a.access == .read || b.access == .read {
                     let (input, output) = a.access == .read ? (a, b) : (b, a)
                     return "\(output.described) and \(input.described) name the same file (\(path)): the run would write over its input; give \(output.role) another path"

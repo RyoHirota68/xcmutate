@@ -1250,11 +1250,29 @@ struct Run: ParsableCommand {
         }
     }
 
+    /// The work directory that the run will use is chosen only after the progress file is opened (choosing it takes
+    /// its lock). A progress file at a report's default path in any of the tool's work directories would empty the
+    /// report of an earlier run there, which may be this run's: refused before it is opened.
+    func checkProgressFileAgainstDefaultReports(cwd: URL) throws {
+        guard let progressFile = reports.progressFile, workDir == nil,
+              let progress = FileUses.identity(of: URL(fileURLWithPath: progressFile, relativeTo: cwd)) else { return }
+        let reportDirectory = URL(fileURLWithPath: progress.canonical).deletingLastPathComponent()
+        guard reportDirectory.lastPathComponent == "report",
+              WorkDirectoryInfo.read(reportDirectory.deletingLastPathComponent())?.tool == ToolInfo.name else { return }
+        let name = URL(fileURLWithPath: progress.canonical).lastPathComponent
+        let destinations = try Self.reportDestinations(reporter: reporter, report: report, jsonOutput: jsonOutput,
+                                                       workURL: reportDirectory.deletingLastPathComponent(), cwd: cwd)
+        if let same = destinations.first(where: { $0.byDefault && $0.path?.lastPathComponent == name }) {
+            throw ValidationError("--progress-file and the \(same.format) report of \(same.option) (from default) may name the same file (\(progress.canonical)), the default path of that report in a work directory of \(ToolInfo.name): only one of them would be left; give one of them another path")
+        }
+    }
+
     func run() throws {
         // Before the progress file is opened (and emptied): it must not be a file that the run reads, nor share one
         // with another output (#477). The reports at their default paths are checked once the work directory is chosen
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         try checkFileUses(rootURL: RunSelection.root(given: root, cwd: cwd))
+        try checkProgressFileAgainstDefaultReports(cwd: cwd)
         // The progress file is written from the start: a run that stops early ends it with its exit code too
         if let progressFile = reports.progressFile {
             let url = URL(fileURLWithPath: progressFile, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
@@ -1442,6 +1460,10 @@ struct Run: ParsableCommand {
                 throw ExitCode(ExitCodes.infrastructure)
             }
         }
+        // The reports at their default paths, as soon as the work directory is known, before old work directories are
+        // removed or anything is built: the report of a recheck must not replace the report it rechecks (its gaps
+        // without a result would be lost), nor any other input or output
+        try checkFileUses(rootURL: rootURL, workURL: workURL)
         let removeAfter = cleanUnusedAfter ?? Self.defaultCleanUnusedAfter
         for removed in WorkDirectoryInfo.removeUnused(olderThanDays: removeAfter, keeping: [workURL]) {
             let root = removed.entry.info.map { "root \($0.root)" } ?? "root unknown"
@@ -1462,10 +1484,6 @@ struct Run: ParsableCommand {
             }
         }
         let outputs = try reportOutputs(workURL: workURL, cwd: cwd)
-        // The reports at their default paths, now that the work directory is known, before anything is built: the
-        // report of a recheck must not replace the report it rechecks (its gaps without a result would be lost), nor
-        // any other input or output
-        try checkFileUses(rootURL: rootURL, workURL: workURL)
         var copyRoot: URL?
         if copyScope == .gitRoot,
            let top = try? GitDiff.git(["-C", rootURL.path, "rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines), !top.isEmpty {

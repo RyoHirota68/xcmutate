@@ -97,7 +97,7 @@ import Testing
     /// Two options at one file (#477) are refused by the plan as by the run: a question, no command, and the files
     /// as they were.
     @Test(.enabled(if: available)) func aPlanOffersNoRunWhoseOptionsShareAFile() throws {
-        try withRepository(extra: ["baseline.json": "{}\n"]) { directory in
+        try withRepository(extra: ["baseline.json": "{}\n", "xcmutate.accepted.json": "{\"accepted\": []}\n"]) { directory in
             try append(Self.added, to: "Sources/Lib/A.swift", in: directory)
             let result = try xcmutate(["plan", "--format", "json", "--since", "HEAD", "--package", ".", "--runner", "swiftpm",
                                        "--baseline-report", "baseline.json", "--progress-file", "./baseline.json"], in: directory)
@@ -108,6 +108,12 @@ import Testing
             #expect(questions.contains { $0["kind"] as? String == "options"
                 && ($0["question"] as? String)?.contains("--progress-file and --baseline-report name the same file") == true }, "\(questions)")
             #expect(try String(contentsOf: directory.appendingPathComponent("baseline.json"), encoding: .utf8) == "{}\n")
+            // The accepted file at its default path, which the plan knows from the root
+            let accepted = try xcmutate(["plan", "--format", "json", "--since", "HEAD", "--package", ".", "--runner", "swiftpm",
+                                         "--progress-file", "xcmutate.accepted.json"], in: directory).plan()
+            #expect(accepted["run"] == nil)
+            #expect((accepted["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?
+                .contains("--progress-file and the accepted file (from default) name the same file") == true } == true, "\(accepted)")
         }
     }
 

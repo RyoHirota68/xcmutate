@@ -211,10 +211,10 @@ run nokey --retry-unresolved "$OUT/no-key.json"
 check "a result without a key: exit code 64, not a report" test "$status $(grep -c 'not a xcmutate JSON report' "$OUT/nokey.log")" = "64 1"
 run overwrite --retry-unresolved "$OUT/diff.json" --report "json:$OUT/diff.json"
 check "a report to the same file as the earlier report: exit code 64, and the earlier report is kept" \
-  test "$status $(grep -c 'would be written to the same file' "$OUT/overwrite.log") $(json diff "r['scope']")" = "64 1 diff"
+  test "$status $(grep -c 'write over its input' "$OUT/overwrite.log") $(json diff "r['scope']")" = "64 1 diff"
 run progress-same --retry-unresolved "$OUT/diff.json" --progress-file "$OUT/diff.json"
 check "a progress file at the earlier report: exit code 64, and the earlier report is kept" \
-  test "$status $(grep -c 'names the same file' "$OUT/progress-same.log") $(json diff "r['scope']")" = "64 1 diff"
+  test "$status $(grep -c 'name the same file' "$OUT/progress-same.log") $(json diff "r['scope']")" = "64 1 diff"
 run conflict --retry-unresolved "$OUT/diff.json" --since main
 check "--since with it: exit code 64" test "$status $(grep -c 'leave out --since' "$OUT/conflict.log")" = "64 1"
 
