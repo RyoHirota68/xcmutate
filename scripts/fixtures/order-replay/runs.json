@@ -1,0 +1,60 @@
+{
+ "runs": [
+  {
+   "run": "a1",
+   "project": "AppA",
+   "diff": "d1",
+   "purpose": "selection",
+   "setup_seconds": 100,
+   "total_seconds": 300
+  },
+  {
+   "run": "a2",
+   "project": "AppA",
+   "diff": "d2",
+   "purpose": "selection",
+   "setup_seconds": 50,
+   "total_seconds": 120
+  },
+  {
+   "run": "a3",
+   "project": "AppA",
+   "diff": "d3",
+   "purpose": "selection",
+   "setup_seconds": 40,
+   "total_seconds": 40
+  },
+  {
+   "run": "a4",
+   "project": "AppA",
+   "diff": "d4",
+   "purpose": "selection",
+   "setup_seconds": 400,
+   "total_seconds": 401
+  },
+  {
+   "run": "a5",
+   "project": "AppA",
+   "diff": "d5",
+   "purpose": "selection",
+   "setup_seconds": null,
+   "total_seconds": null
+  },
+  {
+   "run": "a6",
+   "project": "AppA",
+   "diff": "d6",
+   "purpose": "selection",
+   "setup_seconds": 30,
+   "total_seconds": 40
+  },
+  {
+   "run": "v1",
+   "project": "AppB",
+   "diff": "v",
+   "purpose": "validation",
+   "setup_seconds": 20,
+   "total_seconds": 30
+  }
+ ]
+}

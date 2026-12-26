@@ -1,0 +1,2 @@
+{"diff": "v", "duration_seconds": 5, "execution_order": null, "gap": "H1", "key": "App/Held.swift::Held.check()::boundary::71", "operator": "boundary", "project": "AppB", "purpose": "validation", "reused": false, "review_label": "actionable", "run": "v1", "status": "Survived"}
+{"diff": "v", "duration_seconds": 1, "execution_order": null, "gap": null, "key": "App/Held.swift::Held.loop()::loop-control::72", "operator": "loop-control", "project": "AppB", "purpose": "validation", "reused": false, "review_label": "not a survivor", "run": "v1", "status": "Killed"}
