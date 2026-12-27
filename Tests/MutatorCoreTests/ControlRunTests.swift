@@ -77,6 +77,11 @@ struct ControlRunTests {
             case failsTheFirstTimeOnly
             /// The first run of the mutant ends without a test result (RunnerError); every later run fails.
             case runnerErrorThenFails
+            /// The first run is stopped because one test did not end in the time allowed for a single test (a busy
+            /// machine); every later run passes.
+            case oneTestStopsOnce
+            /// Every run is stopped because one test does not end (the mutant makes it hang).
+            case oneTestNeverEnds
         }
         /// How often each mutant was run.
         var runs: [Int: Int] = [:]
@@ -149,6 +154,8 @@ struct ControlRunTests {
         var log: [String] = []
         /// The run is stopped (as by Ctrl-C) once a run with a mutant logged as this has ended.
         var interruptAfter: String?
+        /// The run is stopped (as by Ctrl-C) during the run without mutants with this number in the log (from 1).
+        var interruptDuringControl: Int?
         let stop = RunStop()
         var journal: URL?
         var flakedOnce: Set<Int> = []
@@ -261,6 +268,13 @@ struct ControlRunTests {
                     stopped.stoppedBeforeTests = true
                     return (stopped, "log")
                 }
+            case .oneTestStopsOnce, .oneTestNeverEnds:
+                if behaviours[mutant.id] == .oneTestNeverEnds || runs[mutant.id] == 1 {
+                    var stopped = MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: -1, timedOut: true, summary: nil, activated: true,
+                                                    runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60)
+                    stopped.stoppedInTest = true
+                    return (stopped, "log")
+                }
             case .crashesWhileBRuns:
                 var summary = TestSummary(result: "Failed", totalTestCount: 2, passedTests: 1, failedTests: 1, skippedTests: 0, expectedFailures: 0,
                                           failures: [.init(test: "\(suite ?? "A")/one()", message: "Crash: the test host crashed")])
@@ -304,6 +318,7 @@ struct ControlRunTests {
             if workerControls[worker] == 1, worker > 0 { return (true, [], "log", 0.1) }
             log.append("c" + (only.map { ":" + $0.joined(separator: "+") } ?? ""))
             controlCount += 1
+            if controlCount == interruptDuringControl { _ = stop.interrupt() }
             if controlsStopPassing { return (false, ["A/one()"], "log", 0.1) }
             if failNextControl || controlsThatFail.contains(controlCount) {
                 failNextControl = false
@@ -1745,6 +1760,36 @@ struct ControlRunTests {
             #expect(executor.results[0]?.attempts == 2)
             // The time of a mutant that was stopped twice is that of both runs (the first was left out)
             #expect(abs((executor.results[1]?.durationSeconds ?? 0) - 0.2) < 0.001)
+        }
+    }
+
+    /// A run that is stopped because one test did not end in the time allowed for a single test is repeated once, as
+    /// one stopped before its first test: a test that was slow once on a busy machine is not a Timeout (a detection);
+    /// a test that the mutant hangs is, the second time.
+    @Test func aRunStoppedInATestIsRepeatedOnce() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.behaviours = [0: .oneTestStopsOnce, 1: .oneTestNeverEnds]
+            let executor = try run(project, mutants: 2, in: directory)
+            #expect((0..<2).map { executor.results[$0]?.status } == [.survived, .timeout])
+            #expect(project.log == ["m0", "c", "m0", "m1", "c", "m1"])
+            #expect(executor.results[0]?.attempts == 2)
+        }
+    }
+
+    /// The run is stopped (an interrupt) while the mutant's suite runs by itself without mutants, after it failed with
+    /// the mutant: whether the suite passes by itself is not known, so the failure is not a result, and the mutant is
+    /// left as not run.
+    @Test func aRunStoppedWhileTheSuitesRunByThemselvesLeavesTheMutantNotRun() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.suites = [0: "A", 1: "A"]
+            project.behaviours = [0: .fails, 1: .fails]
+            project.interruptDuringControl = 1
+            let executor = try run(project, mutants: 2, in: directory)
+            #expect((0..<2).map { executor.results[$0]?.status } == [nil, nil])
+            #expect(executor.pending.contains(ConfigJournalAndReportTests.mutant(0).key))
+            #expect(project.log == ["m0", "c:T/A"])
         }
     }
 
