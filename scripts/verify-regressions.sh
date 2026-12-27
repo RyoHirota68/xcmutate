@@ -46,7 +46,7 @@ OUT="${OUT:-$REPO/.build/regression}"
 CHECKER="${CHECKER:-$REPO/scripts/check-regression.py}"
 
 # The fixtures, in the default order. Each has a function fixture_<name> below with all its runs.
-FIXTURES="StateLeak WorkCopyLeftover SharedState Shapes StateAcrossSuites FlakyOutsideReach DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment InfectionWitness CodableDecoding"
+FIXTURES="StateLeak WorkCopyLeftover SharedState Shapes StateAcrossSuites FlakyOutsideReach DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment InfectionWitness CodableDecoding OwnLeftover"
 
 usage() { echo "usage: $0 [--list] [--first \"<fixture> ...\"] [<fixture>]"; }
 ONLY=""
@@ -199,6 +199,13 @@ fixture_DependentSuites() {
 
 # What a mutant's run leaves behind is removed by another suite only: the suites of the next mutant fail by themselves
 # until every test has been run once.
+# The mutant's own passing run of some tests leaves a file that fails an earlier test in its run of all tests (#535)
+fixture_OwnLeftover() {
+  run OwnLeftover one-process-per-mutant OwnLeftover
+  run OwnLeftover reach OwnLeftover --select-tests reach
+  run OwnLeftover reach-shared OwnLeftover --select-tests reach --shared-process
+}
+
 fixture_LeftoverElsewhere() {
   run LeftoverElsewhere one-process-per-mutant LeftoverElsewhere
   run LeftoverElsewhere reach LeftoverElsewhere --select-tests reach

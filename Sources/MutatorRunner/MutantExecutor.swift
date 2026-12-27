@@ -2853,8 +2853,11 @@ final class MutantExecutor: @unchecked Sendable {
         // that repeats; a test that does not always pass (one that measures time on a loaded machine) does not.
         let outsideReach = locked { schedule.isRechecking(mutant.id) } && planned.selected == nil
             && outcome.map { inputs.selector?.failedOnlyOutsideReach(of: mutant.id, failed: $0.killedBy) == true } == true
+        // The mutant passed a run of some of the tests before this run of all of them: its narrowed tests (this is the
+        // recheck), or the suites run first
+        let afterOwnRun = planned.selected == nil && locked { schedule.isRechecking(mutant.id) || firstRunMade.contains(mutant.id) }
         let repeatAfterControl = ConfirmationPolicy.repeatsAfterControl(controlsApply: controlsApply, status: outcome?.status, confirmation: inputs.confirmation,
-                                                                        cleanAtRun: cleanAtRun, failedOnlyOutsideReach: outsideReach)
+                                                                        cleanAtRun: cleanAtRun, failedOnlyOutsideReach: outsideReach, afterOwnPassingRun: afterOwnRun)
         if repeatAfterControl, let first = outcome {
             guard ensureClean(worker, scope: scope) else {
                 locked { setBack(mutant, note: note, worker: worker) }

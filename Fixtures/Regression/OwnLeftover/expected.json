@@ -1,0 +1,7 @@
+{
+  "comment": "The only mutant makes ZDraftTests leave its file behind, which no test of that run notices: a run of all tests passes, and the file fails ADraftCheckTests only in the next run (the run without mutants after the mutant reports it: stateLeak). With --select-tests reach, the mutant first passes its narrowed tests (both suites), and the recheck against all tests then fails on the file that this run left. That failure is repeated after a run without mutants, which removes the file, and the repeat passes: Survived, as with one process per mutant (#535). Before, the first failure of the recheck was taken as a detection.",
+  "statuses": {
+    "removesDrafts()::boolean-literal": "Survived"
+  },
+  "warnings": ["stateLeak"]
+}

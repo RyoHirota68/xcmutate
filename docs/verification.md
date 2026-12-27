@@ -72,6 +72,7 @@ Reviews and adversarial tests of the tool found wrong results of the following k
 | Kind of problem | What went wrong before the fix | Reproduction |
 |---|---|---|
 | State left behind by a failing run | A file that one mutant's run left behind failed the next mutant's tests, which was reported as Killed | `StateLeak`, `LeftoverElsewhere` |
+| State left behind by the mutant's own passing run | With `--select-tests reach`, the narrowed tests of a mutant passed and left a file; the recheck against all tests failed on it in a test that runs before them, which was reported as Killed | `OwnLeftover` |
 | A file that a crashed test left in the work copy | Every run without mutants after it failed, the destination was dropped and the remaining mutants were RunnerError | `WorkCopyLeftover` |
 | State left inside a shared process | A singleton that one mutant no longer emptied failed the next mutant's tests | `SharedState` |
 | Workers on one Mac | Two test processes that ran side by side failed each other | `SharedState` with `--workers` |
