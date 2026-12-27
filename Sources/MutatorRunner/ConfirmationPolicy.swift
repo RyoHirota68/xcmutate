@@ -42,11 +42,24 @@ enum ConfirmationPolicy {
     /// - `--confirm-kills all` and the run did not come right after one (`cleanAtRun` false);
     /// - it crashed (a test host dies for many reasons besides the mutant, and Crash is given although the number of
     ///   tests differs);
-    /// - it was the recheck of a survivor and only tests of suites that do not reach the mutant failed.
+    /// - it was the recheck of a survivor and only tests of suites that do not reach the mutant failed;
+    /// - it was the run against all selected tests of a mutant that passed a run of some of them just before (the
+    ///   recheck of a survivor of its narrowed tests, or the run after the suites run first: `afterOwnPassingRun`),
+    ///   and it did not come right after a passing run without mutants. The mutant's own passing run may have left
+    ///   state on the destination that fails a test which ran before it in a run of all tests: a test that writes a
+    ///   file and removes it only when the mutated code says so, while a test of an earlier suite fails on the file.
+    ///   A single run of all tests never shows that failure (#535).
     static func repeatsAfterControl(controlsApply: Bool, status: MutantStatus?, confirmation: KillConfirmation, cleanAtRun: Bool,
-                                    failedOnlyOutsideReach: Bool) -> Bool {
+                                    failedOnlyOutsideReach: Bool, afterOwnPassingRun: Bool = false) -> Bool {
         guard controlsApply, let status, status.isDetected else { return false }
-        return (confirmation == .all && !cleanAtRun) || status == .crash || failedOnlyOutsideReach
+        return ((confirmation == .all || afterOwnPassingRun) && !cleanAtRun) || status == .crash || failedOnlyOutsideReach
+    }
+
+    /// Whether a run follows the same mutant's passing run of some of the tests (`afterOwnPassingRun` of
+    /// `repeatsAfterControl`): a run against all selected tests (`narrowed` false) that is the recheck of a survivor of
+    /// its narrowed tests, or that comes after the suites run first, which passed (`passedSuitesRunFirst`).
+    static func followsOwnPassingRun(narrowed: Bool, rechecking: Bool, passedSuitesRunFirst: Bool) -> Bool {
+        !narrowed && (rechecking || passedSuitesRunFirst)
     }
 
     /// A run made while workers ran side by side (`provisional`) that timed out, or that detected the mutant where

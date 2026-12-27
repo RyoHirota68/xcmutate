@@ -465,20 +465,21 @@ struct ControlRunTests {
     /// --confirm-kills restore: a put-back that found only a calendar of holidays that the system added counts as a
     /// fallback, every test is run without mutants, and the calendar is taken into the snapshot when that run passes.
     /// (As in `aRecheckThatFailsOnlyOutsideTheReachIsRepeated`: the recheck of mutant 0 fails once outside its reach,
-    /// and every test is run without mutants before it is repeated.)
+    /// and every test is run without mutants before it is repeated. Mutant 1 survives, so that this is the only run
+    /// without mutants.)
     @Test func aCalendarOfHolidaysAddedByTheSystemIsTakenAfterAllTheTestsPass() throws {
         func project() -> Project {
             let project = Project()
             project.recheck = true
             project.suites = [0: "A", 1: "B"]
-            project.behaviours = [0: .failsOnceWhenEveryTestRuns, 1: .failsOnceWhenEveryTestRuns]
+            project.behaviours = [0: .failsOnceWhenEveryTestRuns, 1: .passes]
             return project
         }
         try withTemporaryDirectory { directory in
             let calendar = project()
             let restore = FakeRestore([SimulatorRestore.calendarAddedReason])
             let executor = try run(calendar, mutants: 2, restore: restore, in: directory)
-            #expect((0..<2).map { executor.results[$0]?.status } == [.survived, .killed])
+            #expect((0..<2).map { executor.results[$0]?.status } == [.survived, .survived])
             #expect(calendar.log == ["m0", "m1", "m0:all", "c", "m0:all", "m1:all"], "\(calendar.log)")
             #expect(restore.calls == ["putBack", "adopt"])
             #expect(executor.restoreFallbacks == [SimulatorRestore.calendarAddedReason: 1])
@@ -545,22 +546,24 @@ struct ControlRunTests {
 
     /// A test of a suite that does not reach the mutant, and that does not always pass, fails in the recheck of a survivor. The run is
     /// repeated after a passing run without mutants; it passes, and the mutant is Survived. A test of the reach that
-    /// fails in the recheck is a detection at once, and so is one outside the reach without the confirmation.
+    /// fails in the recheck is a detection when it fails again after a passing run without mutants (the recheck of
+    /// mutant 1 comes right after the passing recheck of mutant 0, not after such a run: #535), and one outside the
+    /// reach is a detection at once without the confirmation.
     @Test func aRecheckThatFailsOnlyOutsideTheReachIsRepeated() throws {
         try withTemporaryDirectory { directory in
             let project = Project()
             project.recheck = true
             project.suites = [0: "A", 1: "B"]
-            project.behaviours = [0: .failsOnceWhenEveryTestRuns, 1: .failsOnceWhenEveryTestRuns]
+            project.behaviours = [0: .failsOnceWhenEveryTestRuns, 1: .failsOnlyWhenEveryTestRuns]
             let executor = try run(project, mutants: 2, in: directory)
             // Mutant 0 is reached by suite A: B/one() is outside its reach. Mutant 1 is reached by suite B: B/one()
-            // reaches it, and its failure is a detection
+            // reaches it, and its failure, repeated after a passing run without mutants, is a detection
             #expect((0..<2).map { executor.results[$0]?.status } == [.survived, .killed])
-            #expect(project.log == ["m0", "m1", "m0:all", "c", "m0:all", "m1:all"])
+            #expect(project.log == ["m0", "m1", "m0:all", "c", "m0:all", "m1:all", "c", "m1:all"])
             #expect(executor.recheckedSurvivors == 2)
             #expect(executor.recheckedDetected == 1)
             #expect(executor.recheckFailuresNotRepeated == 1)
-            #expect(executor.confirmationRuns == 1)
+            #expect(executor.confirmationRuns == 2)
             #expect(executor.unconfirmedKills == 1)
             #expect(executor.results[0]?.detail?.contains("only tests of suites that do not reach it failed (B/one()") == true)
             #expect(executor.results[0]?.attempts == 2)
@@ -579,7 +582,7 @@ struct ControlRunTests {
             let restored = try run(restoring, mutants: 2, restore: restore, in: directory)
             #expect((0..<2).map { restored.results[$0]?.status } == [.survived, .killed])
             #expect(restoring.log == project.log)
-            #expect(restored.restoredStates == 0 && restored.restoreFallbacks.values.reduce(0, +) == 1, "\(restored.restoreFallbacks)")
+            #expect(restored.restoredStates == 0 && restored.restoreFallbacks.values.reduce(0, +) == 2, "\(restored.restoreFallbacks)")
             let clean = "the tests had passed without mutants or the destination had been put back (--confirm-kills restore)"
             #expect(restored.results[0]?.detail?.contains("and the run right after \(clean) passed") == true, "\(restored.results[0]?.detail ?? "")")
             #expect(restored.warnings.first { $0.kind == "unconfirmedKill" }?.message.contains("Run again right after \(clean), it passed.") == true)

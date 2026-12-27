@@ -1,0 +1,19 @@
+{
+  "comment": "The mutants of rule(size:) are evaluated once per process, so each runs by itself against all tests. The condition-constant mutant is detected by ZDraftTests. The boolean-literal mutant makes ZDraftTests leave its file behind, which no test of the same run notices: a run of all tests passes, and the file fails ADraftCheckTests only in the next run (the run without mutants after the mutant reports it: stateLeak). Survived, as with one process per mutant.",
+  "statuses": {
+    "Drafts.rule(size:)::condition-constant": "Killed",
+    "Drafts.rule(size:)::boundary": [
+      "Survived",
+      "NotReached"
+    ],
+    "Drafts.rule(size:)::boolean-literal": "Survived"
+  },
+  "details": {
+    "Drafts.rule(size:)::condition-constant": [
+      "ZDraftTests/testWritesADraft()"
+    ]
+  },
+  "warnings": [
+    "stateLeak"
+  ]
+}

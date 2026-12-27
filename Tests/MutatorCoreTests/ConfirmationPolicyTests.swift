@@ -38,9 +38,23 @@ import Testing
         }
     }
 
+    @Test func aRunOfAllTestsAfterTheMutantsOwnPassingRunOfSomeOfThem() {
+        // The recheck of a survivor of its narrowed tests, and the run after the suites run first passed
+        #expect(ConfirmationPolicy.followsOwnPassingRun(narrowed: false, rechecking: true, passedSuitesRunFirst: false))
+        #expect(ConfirmationPolicy.followsOwnPassingRun(narrowed: false, rechecking: false, passedSuitesRunFirst: true))
+        #expect(ConfirmationPolicy.followsOwnPassingRun(narrowed: false, rechecking: true, passedSuitesRunFirst: true))
+        // A first run against all selected tests follows no run of the mutant
+        #expect(!ConfirmationPolicy.followsOwnPassingRun(narrowed: false, rechecking: false, passedSuitesRunFirst: false))
+        // A narrowed run (the mutant's own tests, or the suites run first) is not a run of all tests
+        #expect(!ConfirmationPolicy.followsOwnPassingRun(narrowed: true, rechecking: true, passedSuitesRunFirst: false))
+        #expect(!ConfirmationPolicy.followsOwnPassingRun(narrowed: true, rechecking: false, passedSuitesRunFirst: true))
+    }
+
     @Test func aRunRepeatedAfterAControl() {
-        func repeats(_ status: MutantStatus?, _ confirmation: KillConfirmation = .auto, controls: Bool = true, clean: Bool = true, outside: Bool = false) -> Bool {
-            ConfirmationPolicy.repeatsAfterControl(controlsApply: controls, status: status, confirmation: confirmation, cleanAtRun: clean, failedOnlyOutsideReach: outside)
+        func repeats(_ status: MutantStatus?, _ confirmation: KillConfirmation = .auto, controls: Bool = true, clean: Bool = true, outside: Bool = false,
+                     ownRun: Bool = false) -> Bool {
+            ConfirmationPolicy.repeatsAfterControl(controlsApply: controls, status: status, confirmation: confirmation, cleanAtRun: clean, failedOnlyOutsideReach: outside,
+                                                   afterOwnPassingRun: ownRun)
         }
         // A detection right after a passing run without mutants is the result, with `auto`
         #expect(!repeats(.killed))
@@ -57,6 +71,18 @@ import Testing
         #expect(!repeats(.killed, .all, controls: false, clean: false))
         for status: MutantStatus? in [nil, .survived, .notActivated, .runnerError] {
             #expect(!repeats(status, .all, clean: false, outside: true))
+        }
+        // After the mutant's own passing run of some of the tests (a recheck, or after the suites run first), in every
+        // mode that confirms detections (#535); not when a passing run without mutants came in between, not where
+        // those runs do not count, and not for what was not detected
+        for confirmation in KillConfirmation.allCases where confirmation != .none {
+            #expect(repeats(.killed, confirmation, clean: false, ownRun: true))
+            #expect(repeats(.timeout, confirmation, clean: false, ownRun: true))
+            #expect(!repeats(.killed, confirmation, clean: true, ownRun: true))
+        }
+        #expect(!repeats(.killed, .none, controls: false, clean: false, ownRun: true))
+        for status: MutantStatus? in [nil, .survived, .notActivated, .runnerError] {
+            #expect(!repeats(status, clean: false, ownRun: true))
         }
         // Timeout is a detection: repeated like Killed
         #expect(repeats(.timeout, .all, clean: false))
