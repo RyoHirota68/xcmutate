@@ -4328,6 +4328,53 @@
           "expected": "NotReached"
         }
       ]
+    },
+    {
+      "id": "F1",
+      "section": "11",
+      "title": "構成が1つでターゲットが2つ: 同じ宣言のほかのミュータントを検出したターゲット B のスイートを先に、B のプロセスで流す（#528）",
+      "file": "SampleApp/Units/UnitFirstCases.swift",
+      "mutants": [
+        {
+          "marker": "F1",
+          "operator": "condition-constant",
+          "expected": "NotReached"
+        },
+        {
+          "marker": "F1",
+          "operator": "boundary",
+          "original": ">",
+          "expected": "NotReached"
+        },
+        {
+          "marker": "F1-return",
+          "operator": "return-value",
+          "expected": "NotReached"
+        },
+        {
+          "marker": "F1-return",
+          "operator": "arithmetic",
+          "original": "+",
+          "expected": "NotReached"
+        },
+        {
+          "marker": "F1-return",
+          "operator": "arithmetic",
+          "original": "-",
+          "expected": "NotReached"
+        },
+        {
+          "marker": "F1-return",
+          "operator": "arithmetic",
+          "original": "*",
+          "expected": "NotReached"
+        },
+        {
+          "marker": "F1-default",
+          "operator": "return-value",
+          "expected": "NotReached"
+        }
+      ]
     }
   ],
   "baseline": [

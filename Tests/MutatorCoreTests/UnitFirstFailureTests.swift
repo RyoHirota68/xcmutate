@@ -108,4 +108,37 @@ import Testing
         breakdown.unitFallbacks = ["no result": 1, "not activated": 2, "test count": 1]
         #expect(breakdown.unitNote == "; 4 runs one target after another made again under xcodebuild (2 not activated, 1 no result, 1 test count)")
     }
+
+    @Test func theSuitesRunFirstRunInTheirUnitOnlyWhenOneUnitHoldsThemAllAndItsCountIsKnown() {
+        typealias Units = UnitsAndDirectLaunchTests
+        let two = Units.setup([Units.target("AppATests", configuration: "Default"), Units.target("AppBTests", configuration: "Default")], expectedTests: 9)
+        let counts = ["AppATests/SlowTests": 5, "AppBTests/FareTests": 1, "AppBTests/TollTests": 2]
+        func unit(_ selected: [String], setup: SharedProcess.Setup? = nil, known: [Int: Int] = [0: 6, 1: 3], expected: Int) -> MutantExecutor.UnitHolding? {
+            MutantExecutor.unitHoldingAll(selected, setup: setup ?? two, known: known, expectedTests: expected,
+                                          testCount: { ids in ids.reduce(0) { $0 + (counts[$1] ?? 0) } })
+        }
+        // In the second target: run there, without the target's name
+        #expect(unit(["AppBTests/FareTests"], expected: 1) == .init(unit: 1, only: ["FareTests"]))
+        #expect(unit(["AppBTests/FareTests", "AppBTests/TollTests"], expected: 3) == .init(unit: 1, only: ["FareTests", "TollTests"]))
+        #expect(unit(["AppATests/SlowTests"], expected: 5) == .init(unit: 0, only: ["SlowTests"]))
+        // In two targets: under xcodebuild
+        #expect(unit(["AppATests/SlowTests", "AppBTests/FareTests"], expected: 6) == nil)
+        #expect(unit(["AppBTests/FareTests", "AppATests/SlowTests"], expected: 6) == nil)
+        // The unit's driver has not run its tests without mutants yet
+        #expect(unit(["AppBTests/FareTests"], known: [0: 6], expected: 1) == nil)
+        // Another number of tests than the run expects
+        #expect(unit(["AppBTests/FareTests"], expected: 2) == nil)
+        // In no target of the run, or nothing
+        #expect(unit(["OtherTests/FareTests"], expected: 0) == nil)
+        #expect(unit([], expected: 0) == nil)
+        // A target whose name begins with another's is not taken for it
+        #expect(MutantExecutor.unitHoldingAll(["AppBTestsMore/FareTests"], setup: two, known: [0: 6, 1: 3], expectedTests: 0, testCount: { _ in 0 }) == nil)
+        // Several test-plan configurations: xcodebuild would run the suites in each of them
+        let configurations = Units.setup([Units.target("AppATests", configuration: "ja"), Units.target("AppBTests", configuration: "ja"),
+                                          Units.target("AppATests", configuration: "en"), Units.target("AppBTests", configuration: "en")], expectedTests: 9)
+        #expect(unit(["AppBTests/FareTests"], setup: configurations, known: [0: 6, 1: 3, 2: 6, 3: 3], expected: 1) == nil)
+        // An .xctestrun file without test-plan configurations: one run of every target, as with one configuration
+        let older = Units.setup([Units.target("AppATests", configuration: nil), Units.target("AppBTests", configuration: nil)], expectedTests: 9)
+        #expect(unit(["AppBTests/FareTests"], setup: older, expected: 1) == .init(unit: 1, only: ["FareTests"]))
+    }
 }
