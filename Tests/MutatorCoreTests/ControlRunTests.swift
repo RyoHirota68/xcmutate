@@ -702,6 +702,12 @@ struct ControlRunTests {
         #expect(!selector.failedOnlyOutsideReach(of: 5, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
         // A failure that is not named Suite/test is not known to be outside
         #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["ObservableThrottleTest"]))
+        // A switch also evaluated outside every test (at launch): what it set is there for every suite, none is outside (#559)
+        var atLaunch = reach
+        atLaunch.outside = [0]
+        let launched = ReachSelector(reach: atLaunch, suites: selector.suites, totalTestCount: 5)
+        #expect(!launched.failedOnlyOutsideReach(of: 0, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
+        #expect(launched.failedOnlyOutsideReach(of: 1, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
     }
 
     /// A suite that passes in a run of all tests and fails when it is run by itself (it needs what

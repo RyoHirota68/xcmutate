@@ -50,6 +50,15 @@ import Testing
         #expect(!ConfirmationPolicy.followsOwnPassingRun(narrowed: true, rechecking: false, passedSuitesRunFirst: true))
     }
 
+    /// A failure only outside the reach is repeated in a run against all selected tests, a recheck or not, except the
+    /// run of `--confirm-kills full` after a detection by narrowed tests (#559).
+    @Test func aFailureOnlyOutsideTheReach() {
+        #expect(ConfirmationPolicy.repeatsFailureOutsideReach(narrowed: false, confirmingAgainstAll: false, failedOnlyOutsideReach: true))
+        #expect(!ConfirmationPolicy.repeatsFailureOutsideReach(narrowed: false, confirmingAgainstAll: true, failedOnlyOutsideReach: true))
+        #expect(!ConfirmationPolicy.repeatsFailureOutsideReach(narrowed: true, confirmingAgainstAll: false, failedOnlyOutsideReach: true))
+        #expect(!ConfirmationPolicy.repeatsFailureOutsideReach(narrowed: false, confirmingAgainstAll: false, failedOnlyOutsideReach: false))
+    }
+
     @Test func aRunRepeatedAfterAControl() {
         func repeats(_ status: MutantStatus?, _ confirmation: KillConfirmation = .auto, controls: Bool = true, clean: Bool = true, outside: Bool = false,
                      ownRun: Bool = false) -> Bool {

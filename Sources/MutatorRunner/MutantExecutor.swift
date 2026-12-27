@@ -2886,13 +2886,15 @@ final class MutantExecutor: @unchecked Sendable {
         // besides the mutant (another process stopping the app on a shared simulator, a simulator being restarted),
         // crashes are few, and Crash is the one verdict that is given although the number of tests differs.
         // A run against all selected tests that failed only in suites that do not reach the mutant is repeated too,
-        // whatever sent the mutant there (the recheck of a survivor, or a run alone: `uneven`, `launch`, `allSuites`,
-        // `unnarrowed`): a test outside the reach can detect the mutant through state that a test of the reach leaves
-        // in the process (code that runs once per process), and that repeats; a test that does not always pass (one
-        // that measures time on a loaded machine) does not (#559).
-        let rechecking = locked { schedule.isRechecking(mutant.id) }
-        let outsideReach = planned.selected == nil
-            && outcome.map { inputs.selector?.failedOnlyOutsideReach(of: mutant.id, failed: $0.killedBy) == true } == true
+        // whatever sent the mutant there: the recheck of a survivor, or a run alone (`uneven`, `allSuites`,
+        // `unnarrowed`; not code also evaluated at launch, nor the run of --confirm-kills full:
+        // `repeatsFailureOutsideReach`). A test outside the reach can detect the mutant through state that a test of the
+        // reach leaves in the process (code that runs once per process), and that repeats; a test that does not always
+        // pass (one that measures time on a loaded machine) does not (#559).
+        let (rechecking, confirmingAgainstAll) = locked { (schedule.isRechecking(mutant.id), schedule.isConfirmingAgainstAll(mutant.id)) }
+        let outsideReach = ConfirmationPolicy.repeatsFailureOutsideReach(
+            narrowed: planned.selected != nil, confirmingAgainstAll: confirmingAgainstAll,
+            failedOnlyOutsideReach: outcome.map { inputs.selector?.failedOnlyOutsideReach(of: mutant.id, failed: $0.killedBy) == true } == true)
         // The mutant passed a run of some of the tests before this run of all of them: its narrowed tests (this is the
         // recheck), or the suites run first
         let afterOwnRun = locked {

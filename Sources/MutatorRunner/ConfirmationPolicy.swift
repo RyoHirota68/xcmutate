@@ -43,7 +43,7 @@ enum ConfirmationPolicy {
     /// - it crashed (a test host dies for many reasons besides the mutant, and Crash is given although the number of
     ///   tests differs);
     /// - it was a run against all selected tests (the recheck of a survivor, or a run alone for another reason) and
-    ///   only tests of suites that do not reach the mutant failed (#559);
+    ///   only tests of suites that do not reach the mutant failed (`repeatsFailureOutsideReach`, #559);
     /// - it was the run against all selected tests of a mutant that passed a run of some of them just before (the
     ///   recheck of a survivor of its narrowed tests, or the run after the suites run first: `afterOwnPassingRun`),
     ///   and it did not come right after a passing run without mutants. The mutant's own passing run may have left
@@ -54,6 +54,14 @@ enum ConfirmationPolicy {
                                     failedOnlyOutsideReach: Bool, afterOwnPassingRun: Bool = false) -> Bool {
         guard controlsApply, let status, status.isDetected else { return false }
         return ((confirmation == .all || afterOwnPassingRun) && !cleanAtRun) || status == .crash || failedOnlyOutsideReach
+    }
+
+    /// Whether a failure of a run only in suites that do not reach the mutant is repeated after a passing run without
+    /// mutants (`failedOnlyOutsideReach` of `repeatsAfterControl`): a run against all selected tests (`narrowed`
+    /// false), the recheck of a survivor or a run alone for another reason (#559). Not the run of `--confirm-kills full`
+    /// after a detection by narrowed tests (`confirmingAgainstAll`): that run decides by itself.
+    static func repeatsFailureOutsideReach(narrowed: Bool, confirmingAgainstAll: Bool, failedOnlyOutsideReach: Bool) -> Bool {
+        !narrowed && !confirmingAgainstAll && failedOnlyOutsideReach
     }
 
     /// Whether a run follows the same mutant's passing run of some of the tests (`afterOwnPassingRun` of
