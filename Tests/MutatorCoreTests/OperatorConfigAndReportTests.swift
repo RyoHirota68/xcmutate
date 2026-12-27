@@ -1632,6 +1632,20 @@ struct ConfigJournalAndReportTests {
             #expect(both.map(\.unconfirmedLines) == [["C.swift:8", "C.swift:9"]], "\(log)")
             #expect(RunSession.revisit(both, failingLines: ["C.swift:9"]).collateral.count == 1)
         }
+        // Confirmed by an error in its branch before an error on a later line of its own, outside the branch: it stays
+        // confirmed, with the first error as its detail (the diagnostics are read in the order of their lines)
+        var spanning = mutants
+        spanning[3].regionLines = LineSpan(start: 8, end: 9)
+        #expect(position.hasPrefix("8:"), "\(position)")
+        let confirmedFirst = session.analyzeCompileErrors(in: "/work/src/C.swift:\(position): error: own\n/work/src/C.swift:9:1: error: later\n",
+                                                          mutants: spanning).culprits
+        #expect(confirmedFirst.map(\.mutant.id) == [3] && confirmedFirst.map(\.unconfirmedLines) == [[]])
+        #expect(confirmedFirst.first?.detail == "C.swift:\(position): own")
+        // Each unconfirmed culprit is revisited, whatever comes before it: one kept, the next made collateral
+        let first = CompileCulprit(mutant: mutants[0], attribution: .direct, detail: "a", unconfirmedLines: ["C.swift:4"])
+        let second = CompileCulprit(mutant: mutants[3], attribution: .direct, detail: "b", unconfirmedLines: ["C.swift:8"])
+        let mixed = RunSession.revisit([first, second], failingLines: ["C.swift:8"])
+        #expect(mixed.kept == [first] && mixed.collateral.map(\.mutant.id) == [mutants[3].id])
         // Confirmed without a build only when the build that passes lacks this mutant alone, with the same comparisons
         #expect(RunSession.confirmedAlone(before: (active: 10, observing: [1]), active: 9, observing: [1]))
         #expect(!RunSession.confirmedAlone(before: (active: 10, observing: [1]), active: 8, observing: [1]))
