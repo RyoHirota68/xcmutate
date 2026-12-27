@@ -1731,6 +1731,166 @@ public enum SharedProcessChoice {
         return (starts, nil)
     }
 
+    /// The verdicts of an earlier report (`--baseline-report`), as the chance that a mutant is detected (#539).
+    public struct EarlierVerdicts: Equatable, Sendable {
+        /// By stable key: true when the mutant was detected (Killed, Crash, Timeout), false when it was not (Survived,
+        /// Accepted). A mutant without either (NotReached, a build error, RunnerError, NotActivated) is not counted.
+        public private(set) var byKey: [String: Bool]
+        /// The report, as the option named it (for the reason).
+        public var source: String
+        /// The fewest verdicts from which the share of detected mutants of a file, or of the report, is used.
+        public static let minimumVerdicts = 20
+        private var byFile: [String: (detected: Int, verdicts: Int)] = [:]
+        private var detected = 0
+
+        public init(byKey: [String: Bool], source: String) {
+            self.byKey = byKey
+            self.source = source
+            for (key, wasDetected) in byKey {
+                let file = Self.file(ofKey: key)
+                byFile[file, default: (0, 0)].verdicts += 1
+                if wasDetected {
+                    byFile[file, default: (0, 0)].detected += 1
+                    detected += 1
+                }
+            }
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.byKey == rhs.byKey && lhs.source == rhs.source }
+
+        /// The verdicts of a JSON report; nil when it is not one, when its keys are of another scheme (they would
+        /// match nothing), or when it holds no verdict.
+        public static func read(_ data: Data, source: String) -> EarlierVerdicts? {
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let results = json["results"] as? [[String: Any]],
+                  json["keyVersion"] as? Int == MutantKeyScheme.version else { return nil }
+            var byKey: [String: Bool] = [:]
+            for result in results {
+                guard let raw = result["status"] as? String, let status = MutantStatus(rawValue: raw),
+                      let key = (result["mutant"] as? [String: Any])?["key"] as? String else { continue }
+                if status.isDetected {
+                    byKey[key] = true
+                } else if status == .survived || status == .accepted {
+                    byKey[key] = false
+                }
+            }
+            return byKey.isEmpty ? nil : EarlierVerdicts(byKey: byKey, source: source)
+        }
+
+        /// The file of a stable key (`path::declaration::operator::hash`).
+        static func file(ofKey key: String) -> String {
+            key.components(separatedBy: "::").first ?? key
+        }
+
+        /// The chance that the mutant with this key is detected: 1 or 0 from its own verdict, else the share of
+        /// detected mutants of its file, else that of the whole report, each from at least `minimumVerdicts`
+        /// verdicts. Nil when there is none of these.
+        public func chance(key: String) -> Double? {
+            if let own = byKey[key] { return own ? 1 : 0 }
+            if let file = byFile[Self.file(ofKey: key)], file.verdicts >= Self.minimumVerdicts { return Double(file.detected) / Double(file.verdicts) }
+            if byKey.count >= Self.minimumVerdicts { return Double(detected) / Double(byKey.count) }
+            return nil
+        }
+    }
+
+    /// What one mutant costs in each mode, for the rule with chances (`decide(costs:earlier:trustSurvivors:source:)`).
+    public struct MutantCost: Equatable, Sendable {
+        /// Its run with one process per mutant: a launch in each unit it runs in, and the tests it runs.
+        public var alone: Double
+        /// Its run in the shared processes: the tests it runs there, without launches.
+        public var inShared: Double
+        /// The chance that it is detected (`EarlierVerdicts.chance(key:)`).
+        public var chance: Double
+
+        public init(alone: Double, inShared: Double, chance: Double) {
+            self.alone = alone
+            self.inShared = inShared
+            self.chance = chance
+        }
+    }
+
+    /// The tests of the units, from the baseline, to charge one mutant's runs (`MutantCost`).
+    public struct UnitTimes: Equatable, Sendable {
+        /// The target of each unit, in order (a target appears once per configuration). Empty or one: one unit.
+        public var targets: [String]
+        /// All selected tests of all units together (each unit runs its own target's).
+        public var wholeSeconds: Double
+        /// The baseline's time of each suite, by `-only-testing:` identifier (`<target>/<suite>`); empty without
+        /// suite times.
+        public var suiteSeconds: [String: Double]
+
+        public init(targets: [String], wholeSeconds: Double, suiteSeconds: [String: Double]) {
+            self.targets = targets
+            self.wholeSeconds = wholeSeconds
+            self.suiteSeconds = suiteSeconds
+        }
+
+        var units: Int { max(targets.count, 1) }
+
+        /// These suites, run in each unit whose target holds one of them: their time over those units, and how many
+        /// units that is. Nil when a suite has no time, or (several units) is in none of the units' targets.
+        func narrowed(_ suites: [String]) -> (seconds: Double, units: Int)? {
+            guard !suites.isEmpty, suites.allSatisfy({ suiteSeconds[$0] != nil }) else { return nil }
+            guard targets.count > 1 else { return (suites.reduce(0) { $0 + suiteSeconds[$1]! }, 1) }
+            guard suites.allSatisfy({ suite in targets.contains { suite.hasPrefix($0 + "/") } }) else { return nil }
+            var seconds = 0.0
+            var units = 0
+            for target in targets {
+                let own = suites.filter { $0.hasPrefix(target + "/") }
+                guard !own.isEmpty else { continue }
+                units += 1
+                seconds += own.reduce(0) { $0 + suiteSeconds[$1]! }
+            }
+            return (seconds, units)
+        }
+
+        /// One mutant's cost. `alone`: the suites that its run with one process per mutant is narrowed to (nil: the
+        /// whole selection, in every unit); `shared`: the same in the shared processes. A selection that cannot be
+        /// charged (`narrowed`) is charged as the whole selection.
+        public func cost(alone: [String]?, shared: [String]?, launchSeconds launch: Double, chance: Double) -> MutantCost {
+            let byItself = alone.flatMap(narrowed).map { Double($0.units) * launch + $0.seconds } ?? Double(units) * launch + wholeSeconds
+            let inShared = shared.flatMap(narrowed)?.seconds ?? wholeSeconds
+            return MutantCost(alone: byItself, inShared: inShared, chance: chance)
+        }
+    }
+
+    /// The start that `choice` was weighed against: a launch and the two runs without mutants, in each unit.
+    static func startSeconds(of choice: RunDurations.SharedProcessChoice) -> Double {
+        let second = choice.secondRunSeconds ?? choice.startupRunSeconds
+        return choice.perUnit == true ? Double(choice.units) * choice.launchSeconds + choice.startupRunSeconds + second
+            : Double(choice.units) * (choice.startupRunSeconds + second + choice.launchSeconds)
+    }
+
+    /// The rule with the chance that each mutant is detected (#539), against the start of `earlier` (the rule without
+    /// chances, whose numbers it keeps).
+    ///
+    /// A detected mutant costs its run in a shared process instead of its run alone. A mutant that passes in a shared
+    /// process is run again in a process of its own (unless `--trust-shared-survivors`), so it costs its run in the
+    /// shared process on top of its run alone. The runs without mutants after a detection are charged the same in
+    /// both modes (shared processes often need fewer: this errs towards one process per mutant). What shared
+    /// processes save on a mutant is therefore `alone − inShared − (1 − chance) × alone`, or `alone − inShared` with
+    /// trusted survivors. Nil when `earlier` has no launch to charge.
+    public static func decide(costs: [MutantCost], earlier: RunDurations.SharedProcessChoice, trustSurvivors: Bool, source: String) -> RunDurations.SharedProcessChoice? {
+        guard earlier.launchSeconds > 0 else { return nil }
+        let start = startSeconds(of: earlier)
+        var saving = 0.0
+        var expected = 0.0
+        for cost in costs {
+            saving += cost.alone - cost.inShared - (trustSurvivors ? 0 : (1 - cost.chance) * cost.alone)
+            expected += cost.chance
+        }
+        var choice = earlier
+        choice.used = saving >= start
+        choice.expectedDetections = expected
+        choice.savingSeconds = saving
+        let rule = trustSurvivors ? "each mutant's run alone − its run in a shared process"
+            : "each mutant's run alone − its run in a shared process − (1 − its chance of detection) × its run alone again, as a survivor"
+        let numbers = String(format: "%d mutant%@, %.1f expected to be detected from %@: %@ = %.0f s %@ %.0f s for the start",
+                             costs.count, costs.count == 1 ? "" : "s", expected, source, rule, saving, choice.used ? "≥" : "<", start)
+        choice.reason = choice.used ? "shared processes: what they save on the mutants, with the detections that an earlier report expects, outweighs their start (\(numbers))"
+            : "one process per mutant: what shared processes would save on the mutants, with the detections that an earlier report expects, does not outweigh their start (\(numbers))"
+        return choice
+    }
+
     /// The same rule with each unit charged its own start (`unitStarts`): a launch and the two runs of its target's
     /// tests, summed over the units.
     public static func decide(mutants: Int, launchSeconds: Double?, starts: [UnitStart], narrowed: Bool) -> RunDurations.SharedProcessChoice {
