@@ -57,9 +57,6 @@ import Testing
         #expect(!ConfirmationPolicy.repeatsFailureOutsideReach(narrowed: false, confirmingAgainstAll: true, failedOnlyOutsideReach: true))
         #expect(!ConfirmationPolicy.repeatsFailureOutsideReach(narrowed: true, confirmingAgainstAll: false, failedOnlyOutsideReach: true))
         #expect(!ConfirmationPolicy.repeatsFailureOutsideReach(narrowed: false, confirmingAgainstAll: false, failedOnlyOutsideReach: false))
-        #expect(!ConfirmationPolicy.repeatsFailureOutsideReach(narrowed: false, confirmingAgainstAll: false, evaluatedAtLaunch: true, failedOnlyOutsideReach: true))
-        // A recheck is repeated whatever a unit saw at launch, as before #559
-        #expect(ConfirmationPolicy.repeatsFailureOutsideReach(narrowed: false, confirmingAgainstAll: false, evaluatedAtLaunch: true, rechecking: true, failedOnlyOutsideReach: true))
         // Told as a failure outside the reach, except after the mutant passed the suites run first with no passing run
         // without mutants since (the caller passes that as `afterOwnPassingRun`)
         #expect(ConfirmationPolicy.tellsFailureOutsideReach(repeated: true, rechecking: false, afterOwnPassingRun: false))

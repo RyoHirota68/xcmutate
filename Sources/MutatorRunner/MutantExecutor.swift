@@ -935,9 +935,6 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Why a shared process sent a mutant back to run against all tests ("launch", "uneven").
     private var sentBack: [Int: String] = [:]
-    /// Mutants that a shared process saw evaluated before the tests started ("launch"), in any unit: no failure is
-    /// outside their reach (#559).
-    private var evaluatedAtLaunch: Set<Int> = []
 
     /// Shared processes whose second run without mutants at the start ran only the suites of their mutants.
     private(set) var narrowedGates = 0
@@ -2198,7 +2195,6 @@ final class MutantExecutor: @unchecked Sendable {
                     // With several units it is run against all tests only if no other unit detects it (`settle`)
                     if units.count == 1 { markUnnarrowed(mutant.id) } else { sentBackBy[mutant.id, default: [:]][unit] = reason }
                     sentBack[mutant.id] = reason
-                    if reason == "launch" { evaluatedAtLaunch.insert(mutant.id) }
                 }
                 switch verdict {
                 case .notRun:
@@ -2890,16 +2886,14 @@ final class MutantExecutor: @unchecked Sendable {
         // besides the mutant (another process stopping the app on a shared simulator, a simulator being restarted),
         // crashes are few, and Crash is the one verdict that is given although the number of tests differs.
         // A run against all selected tests that failed only in suites that do not reach the mutant is repeated too,
-        // whatever sent the mutant there: the recheck of a survivor, or a run alone (`uneven`, `unnarrowed`; not code
-        // also evaluated at launch unless it is a recheck, nor the run of --confirm-kills full:
+        // whatever sent the mutant there: the recheck of a survivor, or a run alone (`uneven`, `unnarrowed`, `launch`;
+        // not the run of --confirm-kills full:
         // `repeatsFailureOutsideReach`). A test outside the reach can detect the mutant through state that a test of the
         // reach leaves in the process (code that runs once per process), and that repeats; a test that does not always
         // pass (one that measures time on a loaded machine) does not (#559).
-        let (rechecking, confirmingAgainstAll, atLaunch) = locked {
-            (schedule.isRechecking(mutant.id), schedule.isConfirmingAgainstAll(mutant.id), evaluatedAtLaunch.contains(mutant.id))
-        }
+        let (rechecking, confirmingAgainstAll) = locked { (schedule.isRechecking(mutant.id), schedule.isConfirmingAgainstAll(mutant.id)) }
         let outsideReach = ConfirmationPolicy.repeatsFailureOutsideReach(
-            narrowed: planned.selected != nil, confirmingAgainstAll: confirmingAgainstAll, evaluatedAtLaunch: atLaunch, rechecking: rechecking,
+            narrowed: planned.selected != nil, confirmingAgainstAll: confirmingAgainstAll,
             failedOnlyOutsideReach: outcome.map { inputs.selector?.failedOnlyOutsideReach(of: mutant.id, failed: $0.killedBy) == true } == true)
         // The mutant passed a run of some of the tests before this run of all of them: its narrowed tests (this is the
         // recheck), or the suites run first
