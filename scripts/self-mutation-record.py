@@ -4,6 +4,7 @@
     self-mutation-record.py <selection.json> <report.json> start <argument>...   # a new run: its arguments, HEAD, --since
     self-mutation-record.py <selection.json> <report.json> resume                # checks the record; prints the arguments
     self-mutation-record.py <selection.json> <report.json> finish <status>       # the exit status of xcmutate run
+    self-mutation-record.py <selection.json> <report.json> plan <plan.json> <status> <argument>...   # self-mutation.sh --plan
 
 `resume` refuses (exit 2) when there is no record, when the recorded run left no mutant to run, or when HEAD or the
 commit that --since names moved since the run started. Otherwise it prints the recorded arguments, each followed by a
@@ -13,6 +14,10 @@ whether the tool was built from HEAD (builtFromHead, see built_from_head; `resum
 `finish` of a run of chosen mutants (--only) also appends the run, its selection and the result of each mutant, to
 only-runs.jsonl next to selection.json, which the next run does not remove: scripts/release-readiness.py reads from it
 every such run, also those whose reports a later run replaced (#542).
+
+`plan` appends what `xcmutate plan` said a run with these arguments would mutate to plans.jsonl next to selection.json:
+the keys of the selected mutants, HEAD, the commit of --since, whether the tool was built from HEAD and whether the
+tree had changes that git does not ignore, and the plan's status and exit status (#558). selection.json is not changed.
 """
 import datetime, json, os, subprocess, sys
 path, report, action, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
@@ -52,6 +57,10 @@ def built_from_head():
         return True
     built = os.environ.get("SELF_MUTATION_BUILT_FROM")
     return bool(built) and built == commit("HEAD")
+def dirty():
+    """Whether the tree has changes that git does not ignore (tracked or not), or None when git cannot tell."""
+    r = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True)
+    return bool(r.stdout.strip()) if r.returncode == 0 else None
 def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 def write(data):
@@ -127,3 +136,33 @@ elif action == "finish":
             done = kept
         with open(os.path.join(os.path.dirname(os.path.abspath(path)), "only-runs.jsonl"), "a") as f:
             f.write(json.dumps({"selection": data, "report": done}, sort_keys=True) + "\n")
+elif action == "plan":
+    plan_file, status, arguments = args[0], int(args[1]), args[2:]
+    try:
+        with open(plan_file) as f:
+            plan = json.load(f)
+    except (OSError, ValueError):
+        plan = None
+    mutants = plan.get("mutants") if isinstance(plan, dict) and isinstance(plan.get("mutants"), dict) else {}
+    files = plan.get("files") if isinstance(plan, dict) and isinstance(plan.get("files"), dict) else {}
+    ref = since(arguments)
+    head, clean_now = commit("HEAD"), dirty()
+    # As self-mutation.sh found them before the build: a tree that was dirty then, or a HEAD that moved since, makes
+    # the plan no plan of this HEAD on a clean tree
+    before = {"0": False, "1": True}.get(os.environ.get("SELF_MUTATION_PLAN_DIRTY", ""))
+    if before is None or clean_now is None or os.environ.get("SELF_MUTATION_PLAN_HEAD") != head:
+        was_dirty = None
+    else:
+        was_dirty = before or clean_now
+    entry = {"arguments": arguments, "head": head, "since": ref, "sinceCommit": commit(ref) if ref else None,
+             "builtFromHead": built_from_head(), "dirty": was_dirty, "exitStatus": status,
+             # Whose options the plan had: HEAD's scripts/self-mutation.sh, which is this one when nothing else is
+             # named (a change to it makes the tree dirty), or which SELF_MUTATION_TREE checked against this one's
+             "runOptionsOf": "head",
+             "status": plan.get("status") if isinstance(plan, dict) else None,
+             "tool": plan.get("tool") if isinstance(plan, dict) else None,
+             "keys": mutants.get("selectedKeys"), "candidates": mutants.get("candidates"),
+             "selected": mutants.get("selected"), "maxMutants": mutants.get("maxMutants"), "shard": mutants.get("shard"),
+             "skipped": files.get("skipped"), "finishedAt": now()}
+    with open(os.path.join(os.path.dirname(os.path.abspath(path)), "plans.jsonl"), "a") as f:
+        f.write(json.dumps(entry, sort_keys=True) + "\n")

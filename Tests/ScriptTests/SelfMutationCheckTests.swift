@@ -43,6 +43,12 @@ func repositoryIsAGitWorkTree() -> Bool {
     if os.environ.get("FAKE_WAIT"):
         time.sleep(60)
         finish(99)
+    if args[:1] == ["plan"] and os.environ.get("FAKE_PLAN_HOOK"):
+        import subprocess
+        subprocess.run(os.environ["FAKE_PLAN_HOOK"], shell=True, check=True)
+    if args[:1] == ["plan"] and os.environ.get("FAKE_PLAN"):
+        with open(os.environ["FAKE_PLAN"]) as f:
+            sys.stdout.write(f.read())
     finish(int(os.environ.get("FAKE_STATUS", "0")))
     """#
 
@@ -148,6 +154,96 @@ func repositoryIsAGitWorkTree() -> Bool {
             #expect(statuses == ["Survived", "Killed"])
             #expect((lines.first?["selection"] as? [String: Any])?["exitStatus"] as? Int == 0)
             #expect((((lines.first?["report"] as? [String: Any])?["results"] as? [[String: Any]])?.first?["mutant"] as? [String: Any])?["file"] == nil)
+        }
+    }
+
+    /// --plan runs `xcmutate plan` with the options that the run would get, writes no report and leaves selection.json,
+    /// and appends the keys of the plan, HEAD and the commit of --since to plans.jsonl (#558).
+    @Test func plansTheRunAndKeepsTheKeysOfItsMutants() throws {
+        try withTemporaryDirectory { out in
+            let key = "Sources/A.swift::f()::op::1"
+            let plan = out.appendingPathComponent("fake-plan.json")
+            try Self.write(["status": "ready", "tool": ["name": "xcmutate", "version": "0"],
+                       "mutants": ["selectedKeys": [key], "candidates": 1, "selected": 1], "files": ["skipped": [String: String]()]],
+                      to: plan)
+            let run = try Self.selfMutation(["--plan", "--since", "HEAD"], out: out, report: nil,
+                                            environment: ["FAKE_PLAN": plan.path])
+            #expect(run.status == 0, "\(run.output)")
+            let call = try #require(run.calls.first)
+            #expect(run.calls.count == 1 && call.first == "plan", "\(run.calls)")
+            for option in ["--root", "--package", "--scheme", "--destination", "--shared-process", "--select-tests", "--skip-testing",
+                           "--work-dir", "--format", "--since"] {
+                #expect(call.contains(option), "\(option): \(call)")
+            }
+            #expect(!call.contains { $0.hasPrefix("json:") || $0 == "--report" || $0 == "--reporter" }, "\(call)")
+            #expect(!FileManager.default.fileExists(atPath: out.appendingPathComponent("selection.json").path))
+            let lines = try String(contentsOf: out.appendingPathComponent("plans.jsonl"), encoding: .utf8).split(separator: "\n")
+            let first = try #require(lines.first)
+            let entry = try #require(try JSONSerialization.jsonObject(with: Data(first.utf8)) as? [String: Any])
+            let head = try Self.head
+            #expect(lines.count == 1)
+            #expect(entry["keys"] as? [String] == [key] && entry["status"] as? String == "ready" && entry["exitStatus"] as? Int == 0)
+            #expect(entry["head"] as? String == head && entry["sinceCommit"] as? String == head)
+            #expect(entry["arguments"] as? [String] == ["--since", "HEAD"])
+            // The fake tool is no build of HEAD
+            #expect(entry["builtFromHead"] as? Bool == false)
+            // --plan plans a new run: no --resume
+            let resumed = try Self.selfMutation(["--plan", "--resume"], out: out, report: nil)
+            #expect(resumed.status == 64 && resumed.calls.isEmpty, "\(resumed.output)")
+
+            // SELF_MUTATION_TREE plans in another worktree, whose own scripts may have no --plan: HEAD, the commit of
+            // --since and whether the tree is clean are that worktree's, and nothing is written into it
+            // (its own script gives the run the same options, as the probe of the worktree's script checks)
+            let tree = out.appendingPathComponent("tree")
+            let scripts = tree.appendingPathComponent("scripts")
+            try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
+            for name in ["self-mutation.sh", "self-mutation-record.py"] {
+                try FileManager.default.copyItem(at: repositoryRoot.appendingPathComponent("scripts/\(name)"),
+                                                 to: scripts.appendingPathComponent(name))
+            }
+            func commit(_ message: String) throws {
+                for arguments in [["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q",
+                                                  "-m", message]] {
+                    let done = try #require(runProcess("/usr/bin/git", ["-C", tree.path] + arguments))
+                    #expect(done.status == 0, "\(done.output)")
+                }
+            }
+            #expect(try #require(runProcess("/usr/bin/git", ["-C", tree.path, "init", "-q"])).status == 0)
+            try ".build/\n".write(to: tree.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+            try commit("head")
+            let treeHead = try #require(runProcess("/usr/bin/git", ["-C", tree.path, "rev-parse", "HEAD"]))
+                .output.trimmingCharacters(in: .whitespacesAndNewlines)
+            let elsewhere = out.appendingPathComponent("elsewhere")
+            let planned = try Self.selfMutation(["--plan", "--since", "HEAD"], out: elsewhere, report: nil,
+                                                environment: ["FAKE_PLAN": plan.path, "SELF_MUTATION_TREE": tree.path])
+            #expect(planned.status == 0, "\(planned.output)")
+            let other = try String(contentsOf: elsewhere.appendingPathComponent("plans.jsonl"), encoding: .utf8)
+            let otherEntry = try #require(try JSONSerialization.jsonObject(with: Data(other.utf8)) as? [String: Any])
+            #expect(otherEntry["head"] as? String == treeHead && otherEntry["sinceCommit"] as? String == treeHead)
+            #expect(otherEntry["dirty"] as? Bool == false && otherEntry["runOptionsOf"] as? String == "head", "\(otherEntry)")
+            // A HEAD that moved during the build or the plan makes the record no record of a clean tree at HEAD
+            let moved = try Self.selfMutation(["--plan", "--since", "HEAD"], out: elsewhere, report: nil,
+                                              environment: ["FAKE_PLAN": plan.path, "SELF_MUTATION_TREE": tree.path,
+                                                            "FAKE_PLAN_HOOK": "git -c user.name=t -c user.email=t@example.invalid"
+                                                                + " commit -q --allow-empty -m moved"])
+            #expect(moved.status == 0, "\(moved.output)")
+            let movedLine = try #require(try String(contentsOf: elsewhere.appendingPathComponent("plans.jsonl"), encoding: .utf8)
+                .split(separator: "\n").last)
+            let movedEntry = try #require(try JSONSerialization.jsonObject(with: Data(movedLine.utf8)) as? [String: Any])
+            #expect(movedEntry["dirty"] is NSNull, "\(movedEntry)")
+            // ... but not when the worktree's own script runs with other options than this one's plan would get
+            let own = scripts.appendingPathComponent("self-mutation.sh")
+            try String(contentsOf: own, encoding: .utf8).replacingOccurrences(of: "platform=macOS", with: "platform=iOS")
+                .write(to: own, atomically: true, encoding: .utf8)
+            try commit("another destination")
+            let refused = try Self.selfMutation(["--plan", "--since", "HEAD"], out: elsewhere, report: nil,
+                                                environment: ["FAKE_PLAN": plan.path, "SELF_MUTATION_TREE": tree.path])
+            #expect(refused.status == 65 && refused.calls.isEmpty, "\(refused.output)")
+            #expect(refused.output.contains("runs with other options"), "\(refused.output)")
+            // ... and only for --plan
+            let notPlanned = try Self.selfMutation(["--since", "HEAD"], out: elsewhere, report: nil,
+                                                   environment: ["SELF_MUTATION_TREE": tree.path])
+            #expect(notPlanned.status == 64 && notPlanned.calls.isEmpty, "\(notPlanned.output)")
         }
     }
 

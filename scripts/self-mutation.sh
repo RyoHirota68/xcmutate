@@ -43,15 +43,38 @@
 # inputs changed (docs/usage.md, "Interrupting and resuming"). The build and the baseline run again; the mutants
 # with a result in the journal are not run again. `scripts/run-checks.py --judge-self-mutation` judges the result.
 # A signal to the script's process group stops the tool, and the script still records its exit status.
+#
+#   scripts/self-mutation.sh --plan                           # the keys of the mutants that the run would make
+#
+# --plan (first, with the arguments of a run, or none for the lines the branch changed) builds the tool the same way and
+# runs `xcmutate plan` with the options that the run would get, without building the package or running a test. It
+# appends the keys of the mutants that the run would examine, with HEAD, the commit of --since and whether the tree was
+# clean, to plans.jsonl next to selection.json; scripts/release-readiness.py compares them with those of a run on an
+# earlier head of the same pull request (#558). The reports and selection.json of the last run are left as they are.
+# SELF_MUTATION_TREE=<worktree> plans in that worktree instead of this one, with this script and its record: the plan of
+# a head whose own scripts have no --plan (a head merged before #558), without changing a file of that worktree, so
+# that its tree stays clean. The tool is built from that worktree's HEAD. The options of the run are that worktree's:
+# its own scripts/self-mutation.sh runs first with a stand-in for the tool that only writes down the options it gets,
+# and the plan goes on only when they are the options that this script gives the plan.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
+if [ -n "${SELF_MUTATION_TREE:-}" ]; then
+  [ "${1:-}" = "--plan" ] || { echo "self-mutation: SELF_MUTATION_TREE is only for --plan"; exit 64; }
+  cd "$SELF_MUTATION_TREE" || exit 64
+  [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] || {
+    echo "self-mutation: SELF_MUTATION_TREE is not the top of a git worktree: $SELF_MUTATION_TREE"
+    exit 64
+  }
+else
+  cd "$SCRIPTS/.."
+fi
 OUT="${SELF_MUTATION_OUT:-$PWD/.build/self-mutation}"
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 mkdir -p "$OUT"
 RECORD="$OUT/selection.json"
 
 # record start <argument>... | record resume | record finish <status>: selection.json (scripts/self-mutation-record.py)
-record() { /usr/bin/python3 "$PWD/scripts/self-mutation-record.py" "$RECORD" "$OUT/report.json" "$@"; }
+record() { /usr/bin/python3 "$SCRIPTS/self-mutation-record.py" "$RECORD" "$OUT/report.json" "$@"; }
 
 # One run at a time in $OUT: a second one would remove the reports, rewrite selection.json and replace the copy of the
 # tool before the tool's own lock on the work directory stops it. flock(2) on .lock, through descriptor 9: the lock
@@ -73,6 +96,13 @@ runner_of() {
   done
   echo "$runner"
 }
+
+PLAN=""
+if [ "${1:-}" = "--plan" ]; then
+  PLAN=1
+  shift
+  [ "${1:-}" = "--resume" ] && { echo "self-mutation: --plan plans a new run and cannot be given --resume"; exit 64; }
+fi
 
 RESUME=()
 if [ "${1:-}" = "--resume" ]; then
@@ -102,14 +132,32 @@ else
     fi
     set -- "${ONLY_RUNNER[@]+"${ONLY_RUNNER[@]}"}" --since "$MERGE_BASE"
   fi
-  # The reports of an earlier run must not be taken for those of this one when this one stops before writing its own
-  rm -f "$OUT/report.json" "$OUT/report.md" "$OUT/gaps.json"
-  record start "$@" || exit 1
+  if [ -z "$PLAN" ]; then
+    # The reports of an earlier run must not be taken for those of this one when this one stops before writing its own
+    rm -f "$OUT/report.json" "$OUT/report.md" "$OUT/gaps.json"
+    record start "$@" || exit 1
+  fi
+fi
+
+# The plan records HEAD and whether the tree was clean as they were before the build: a change during the build or the
+# plan (a checkout, a stash) makes the record say so (scripts/self-mutation-record.py)
+if [ -n "$PLAN" ]; then
+  export SELF_MUTATION_PLAN_HEAD SELF_MUTATION_PLAN_DIRTY
+  SELF_MUTATION_PLAN_HEAD="$(git rev-parse HEAD 2>/dev/null)"
+  if STATE="$(git status --porcelain 2>/dev/null)"; then
+    SELF_MUTATION_PLAN_DIRTY="$([ -n "$STATE" ] && echo 1 || echo 0)"
+  else
+    SELF_MUTATION_PLAN_DIRTY=""
+  fi
 fi
 
 BIN="${XCMUTATE_BIN:-}"
 if [ -z "$BIN" ]; then
-  swift build --product xcmutate >/dev/null 9>&- || { echo "swift build failed"; record finish 1; exit 1; }
+  swift build --product xcmutate >/dev/null 9>&- || {
+    echo "swift build failed"
+    [ -n "$PLAN" ] || record finish 1
+    exit 1
+  }
   # A copy: the run builds this package again in its work copy, but a `swift build` here must not replace the running
   # tool (nor a run with another SELF_MUTATION_OUT, which has its own copy)
   cp .build/debug/xcmutate "$OUT/xcmutate"
@@ -133,6 +181,48 @@ if [ "$(runner_of "$@")" = swiftpm ]; then
 else
   # Another value of --runner is the tool's to refuse
   TARGET=(--scheme xcmutate-Package --destination 'platform=macOS' --shared-process --select-tests reach)
+fi
+
+# The plan of the run: the same options, the mutants it would make (no reports, no build of the package, no test)
+if [ -n "$PLAN" ]; then
+  if [ -n "${SELF_MUTATION_TREE:-}" ]; then
+    # The options that the worktree's own script gives `xcmutate run`, from a stand-in that writes them down
+    PROBE="$(mktemp -d)"
+    printf '#!/usr/bin/python3\nimport json, os, sys\njson.dump(sys.argv[1:], open(os.environ["SELF_MUTATION_PROBE"], "w"))\n' \
+      > "$PROBE/xcmutate"
+    chmod +x "$PROBE/xcmutate"
+    env -u SELF_MUTATION_TREE SELF_MUTATION_PROBE="$PROBE/run.json" SELF_MUTATION_OUT="$PROBE/out" \
+      XCMUTATE_BIN="$PROBE/xcmutate" /bin/bash "$PWD/scripts/self-mutation.sh" "$@" >/dev/null 2>&1 9>&-
+    printf '%s\0' plan --root . --package . "${TARGET[@]+"${TARGET[@]}"}" --work-dir "$OUT/work" "${SKIP[@]}" \
+      --format json "$@" > "$PROBE/plan.args"
+    /usr/bin/python3 - "$PROBE/run.json" "$PROBE/plan.args" <<'PY' || { rm -rf "$PROBE"; exit 65; }
+import json, sys
+def options(arguments, valued):
+    kept, skip = [], False
+    for a in arguments[1:]:
+        if skip:
+            skip = False
+        elif a in valued:
+            skip = True
+        else:
+            kept.append(a)
+    return kept
+try:
+    run = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    sys.exit("self-mutation: the worktree's own scripts/self-mutation.sh gave the tool no options of a run")
+plan = open(sys.argv[2], "rb").read().decode().split("\0")[:-1]
+if run[:1] != ["run"] or options(run, {"--work-dir", "--reporter", "--report"}) != options(plan, {"--work-dir", "--format"}):
+    sys.exit(f"self-mutation: the worktree's own scripts/self-mutation.sh runs with other options: {run}")
+PY
+    rm -rf "$PROBE"
+  fi
+  "$BIN" plan --root . --package . "${TARGET[@]+"${TARGET[@]}"}" --work-dir "$OUT/work" "${SKIP[@]}" --format json "$@" \
+    > "$OUT/plan.json" 9>&-
+  STATUS=$?
+  record plan "$OUT/plan.json" "$STATUS" "$@" || exit 1
+  echo "self-mutation: plan finished with status $STATUS; keys in $OUT/plans.jsonl"
+  exit "$STATUS"
 fi
 
 # The scheme of a package with several products is <package>-Package
