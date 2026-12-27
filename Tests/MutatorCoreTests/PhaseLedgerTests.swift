@@ -38,11 +38,14 @@ import Testing
         ledger.settled(4, via: .newProcess)
         ledger.settled(5, via: .alone(stoppedWholeSelection: true))
         ledger.settled(6, via: .alone(stoppedWholeSelection: false))
-        #expect(ledger.sharedKilled == 2)
-        #expect(ledger.killedInsteadOfAlone == 1)
+        // Two of each flag set against one unset, so that counting the unset ones instead gives another number
+        ledger.settled(10, via: .shared(.detected, insteadOfAlone: true))
+        ledger.settled(11, via: .alone(stoppedWholeSelection: true))
+        #expect(ledger.sharedKilled == 3)
+        #expect(ledger.killedInsteadOfAlone == 2)
         #expect(ledger.sharedTimeouts == 1)
         #expect(ledger.confirmedDirectly == 1)
-        #expect(ledger.breakdown.wholeSelectionStopped == 1)
+        #expect(ledger.breakdown.wholeSelectionStopped == 2)
         // Settling counts no run
         #expect(ledger.mutantSeconds == 0 && ledger.aloneRuns == 0 && ledger.sharedPasses == 0)
     }
@@ -74,5 +77,41 @@ import Testing
         ledger.lostProcess()
         #expect(ledger.breakdown.startupRunSeconds == 7 && ledger.breakdown.startupRunProcesses == 2 && ledger.breakdown.lostProcesses == 1)
         #expect(ledger.mutantSeconds == 0 && ledger.aloneRuns == 0)
+    }
+
+    /// What a run of a mutant by itself counts as (`MutantExecutor.aloneKind`): every way the inputs decide it.
+    @Test func aRunAloneIsCountedByWhatItRanAgainst() {
+        let own = ["T/A"], first = ["T/B"]
+        let cases: [(rechecking: Bool, selected: [String]?, firstSuites: [String]?, expected: PhaseLedger.Alone)] = [
+            (true, nil, nil, .recheck),
+            (true, own, first, .recheck),
+            (false, nil, nil, .wholeSelection(reason: "r")),
+            (false, nil, first, .wholeSelection(reason: "r")),
+            (false, own, nil, .ownTests),
+            (false, own, first, .ownTests),
+            (false, first, first, .wholeSelection(reason: "r")),
+        ]
+        for c in cases {
+            #expect(MutantExecutor.aloneKind(rechecking: c.rechecking, selected: c.selected, firstSuites: c.firstSuites, reason: "r") == c.expected,
+                    "\(c)")
+        }
+    }
+
+    /// Whether a run alone stopped at its first failing test, and whether that is a run against the whole selection cut
+    /// short (`MutantExecutor.stoppedAtFirstFailure`): only a detection by all tests stopped, and a recheck is not cut
+    /// short for the breakdown.
+    @Test func onlyADetectionByAllTestsStopsAndOnlyOutsideARecheckIsCounted() {
+        let cases: [(stopped: Bool, status: MutantStatus, selected: [String]?, rechecking: Bool, result: Bool, wholeSelection: Bool)] = [
+            (true, .killed, nil, false, true, true),
+            (true, .killed, nil, true, true, false),
+            (false, .killed, nil, false, false, false),
+            (true, .survived, nil, false, false, false),
+            (true, .crash, nil, false, false, false),
+            (true, .killed, ["T/A"], false, false, false),
+        ]
+        for c in cases {
+            let got = MutantExecutor.stoppedAtFirstFailure(lastRunStopped: c.stopped, status: c.status, selected: c.selected, rechecking: c.rechecking)
+            #expect(got.result == c.result && got.wholeSelection == c.wholeSelection, "\(c)")
+        }
     }
 }

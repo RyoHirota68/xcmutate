@@ -445,12 +445,32 @@ final class MutantExecutor: @unchecked Sendable {
     }
 
     /// Call with the lock held. What a run of `mutant` by itself with the tests `selected` (nil: the whole selection) ran
-    /// against, for `ledger`: the run of the suites run first (`chooseFirstSuites`) is a run against the whole selection.
+    /// against, for `ledger` (`aloneKind(rechecking:selected:firstSuites:reason:)`).
     private func aloneKind(_ mutant: Mutant, selected: [String]?) -> PhaseLedger.Alone {
-        if schedule.isRechecking(mutant.id) || schedule.isConfirmingAgainstAll(mutant.id) { return .recheck }
-        let ranFirst = firstSuites(of: mutant.id).map { selected == $0.suites } == true
+        Self.aloneKind(rechecking: schedule.isRechecking(mutant.id) || schedule.isConfirmingAgainstAll(mutant.id), selected: selected,
+                       firstSuites: firstSuites(of: mutant.id)?.suites,
+                       reason: sentBack[mutant.id] ?? Self.wholeSelectionReason(inputs.selector, mutant.id))
+    }
+
+    /// What a run of a mutant by itself with the tests `selected` (nil: the whole selection) ran against, for `ledger`:
+    /// a run that rechecks a survivor or confirms a detection against all tests (`rechecking`) is a recheck; a run of all
+    /// tests, or of the suites run first (`firstSuites`, `chooseFirstSuites`), is a run against the whole selection, for
+    /// `reason`; any other run is against the mutant's own tests.
+    static func aloneKind(rechecking: Bool, selected: [String]?, firstSuites: [String]?, reason: @autoclosure () -> String) -> PhaseLedger.Alone {
+        if rechecking { return .recheck }
+        let ranFirst = firstSuites.map { selected == $0 } == true
         guard selected == nil || ranFirst else { return .ownTests }
-        return .wholeSelection(reason: sentBack[mutant.id] ?? Self.wholeSelectionReason(inputs.selector, mutant.id))
+        return .wholeSelection(reason: reason())
+    }
+
+    /// Of a run of a mutant by itself that gave it `status` with the tests `selected` (nil: the whole selection), and
+    /// whose last run stopped at its first failing test (`lastRunStopped`): whether its result keeps
+    /// `stoppedAtFirstFailure` (a detection by all tests), and whether that counts as a run against the whole selection
+    /// cut short (`breakdown.wholeSelectionStopped`), which a recheck or a confirmation against all tests (`rechecking`)
+    /// is not.
+    static func stoppedAtFirstFailure(lastRunStopped: Bool, status: MutantStatus, selected: [String]?, rechecking: Bool) -> (result: Bool, wholeSelection: Bool) {
+        let stopped = lastRunStopped && status == .killed && selected == nil
+        return (stopped, stopped && !rechecking)
     }
 
     /// Call with the lock held. A run gave the mutant `status`, with the tests `selected` (nil: the whole selection).
@@ -2960,8 +2980,9 @@ final class MutantExecutor: @unchecked Sendable {
                 if outcome.status == .killed { self.note(gain: true) }
                 if outcome.status == .crash || outcome.status == .timeout { self.note(gain: false) }
             }
-            let stopped = observed.last?.stoppedAtFirstFailure == true && outcome.status == .killed && planned.selected == nil
-            let stoppedWholeSelection = stopped && !schedule.isRechecking(mutant.id) && !schedule.isConfirmingAgainstAll(mutant.id) && planned.selected == nil
+            let (stopped, stoppedWholeSelection) = Self.stoppedAtFirstFailure(
+                lastRunStopped: observed.last?.stoppedAtFirstFailure == true, status: outcome.status, selected: planned.selected,
+                rechecking: schedule.isRechecking(mutant.id) || schedule.isConfirmingAgainstAll(mutant.id))
             // Now the runs are the mutant's result: written to the journal together, as one record
             try settleResult(mutant, observed, evidence: planned.evidence, status: outcome.status, killedBy: outcome.killedBy, detail: outcome.detail,
                              duration: outcome.duration, attempts: attempt, selected: planned.selected,

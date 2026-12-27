@@ -98,6 +98,9 @@ struct ControlRunTests {
         /// What a run leaves for B is removed only by a run in which suite A runs too (A cleans up, B does not).
         var onlyARemovesTheLeftover = false
         var recheck = false
+        /// A run of every test that fails reports that it stopped at its first failing test (as the runs of the shared
+        /// process's driver and of the tool's own launches do).
+        var stopsAtFirstFailure = false
         /// A run is narrowed as the executor selected it, instead of by how often the mutant was run (the second run
         /// taken for the recheck or the full confirmation).
         var followsSelection = false
@@ -278,7 +281,9 @@ struct ControlRunTests {
                 return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: -1, timedOut: true, summary: nil, activated: true,
                                           runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
             }
-            return (observation(mutant, attempt: attempt, failed: failed, tests: suite == nil ? 4 : 2), "log")
+            var observed = observation(mutant, attempt: attempt, failed: failed, tests: suite == nil ? 4 : 2)
+            if stopsAtFirstFailure, suite == nil, failed != nil { observed.stoppedAtFirstFailure = true }
+            return (observed, "log")
         }
 
         func control(worker: Int, only: [String]?) -> (passed: Bool, failed: [String], log: String, seconds: Double) {
@@ -816,6 +821,25 @@ struct ControlRunTests {
                 #expect(executor.breakdown.ownTestsMutants == 1 && executor.breakdown.recheckMutants == 1 && executor.breakdown.wholeSelectionMutants == 0)
                 expectRunCountersMatchTheLog(executor, project, "workers=\(workers)")
             }
+        }
+    }
+
+    /// A detection by every test that stopped at its first failing test is counted in `wholeSelectionStopped` when its
+    /// result is settled; a recheck that stops there keeps the flag on its result but is not counted, and neither is a
+    /// survivor (#472).
+    @Test func aStoppedRunOfEveryTestIsCountedWhenItsResultIsSettled() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.recheck = true
+            project.stopsAtFirstFailure = true
+            project.suites = [1: "A"]
+            project.behaviours = [0: .fails, 1: .failsOnlyWhenEveryTestRuns, 2: .passes]
+            let executor = try run(project, mutants: 3, in: directory)
+            #expect(executor.results[0]?.status == .killed && executor.results[0]?.stoppedAtFirstFailure == true, "\(project.log)")
+            #expect(executor.results[1]?.status == .killed && executor.results[1]?.stoppedAtFirstFailure == true, "\(project.log)")
+            #expect(executor.results[2]?.status == .survived && executor.results[2]?.stoppedAtFirstFailure == nil, "\(project.log)")
+            #expect(executor.breakdown.wholeSelectionStopped == 1, "\(project.log)")
+            expectRunCountersMatchTheLog(executor, project, "\(project.log)")
         }
     }
 
