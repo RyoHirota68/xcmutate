@@ -25,8 +25,8 @@
 #
 # Output, in a new directory (one that already has runs/ is refused): <output-dir>/runs/<part>-<config>-<round>/
 # <phase>/ holds the command, the log, the JSON report, the progress file and run.json (start, end, exit status) of
-# each run; <output-dir>/summary.md and summary.json are written by scripts/benchmark/report.py, which exits with 1 when a run failed, an edit is missing, extra or
-# duplicated, or a verdict differs from Fixtures/Benchmark/expected.json.
+# each run; <output-dir>/summary.md and summary.json are written by scripts/benchmark/report.py, which exits with 1
+# when a run failed, an edit is missing, extra or duplicated, or a verdict differs from Fixtures/Benchmark/expected.json.
 set -uo pipefail
 
 if [[ $# -lt 2 ]]; then
