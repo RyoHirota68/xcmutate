@@ -197,14 +197,17 @@ final class MutantExecutor: @unchecked Sendable {
 
         /// Whether the process that ended without a result counts against the destination, after the run under
         /// xcodebuild gave `status`: not when the mutant crashed or hung there as well (it is the mutant's doing).
-        static func counts(after status: MutantStatus) -> Bool { status != .crash && status != .timeout }
+        /// `hostEnded`: xcodebuild's host ended unexpectedly in that run, whatever the verdict (a test that failed
+        /// before the crash makes it a Killed; one before the switch was evaluated, a RunnerError). The mutant crashes
+        /// the host there too, maybe after another test than in the driver's run: not counted either.
+        static func counts(after status: MutantStatus, hostEnded: Bool = false) -> Bool { status != .crash && status != .timeout && !hostEnded }
     }
 
     /// Call after the run under xcodebuild that followed a process started by the tool that ended without a result.
     /// At the third such loss in a row on `worker`: with `--launch-directly`, the worker leaves its runs to
     /// xcodebuild; with shared processes, only its runs stopped at the first failing test (`launchFirstFailuresByXcodebuild`).
-    private func settleLostLaunch(_ worker: Worker, reason: String, status: MutantStatus) {
-        guard LaunchLosses.counts(after: status), !runStop.isStopped else { return }
+    private func settleLostLaunch(_ worker: Worker, reason: String, status: MutantStatus, hostEnded: Bool) {
+        guard LaunchLosses.counts(after: status, hostEnded: hostEnded), !runStop.isStopped else { return }
         locked {
             guard launchLosses.shouldDisable(worker: worker.index, fallback: "no result") else { return }
             if directOnly { disableDirectLaunch(worker, reason: reason) } else { launchFirstFailuresByXcodebuild(worker, reason: reason) }
@@ -2687,7 +2690,7 @@ final class MutantExecutor: @unchecked Sendable {
                                                   watch: inputs.timeouts?.watch(for: planned.selected))
                     if let reason = lost {
                         lost = nil
-                        settleLostLaunch(worker, reason: reason, status: Judgement.classify(run.0, baseline: planned.evidence).status)
+                        settleLostLaunch(worker, reason: reason, status: Judgement.classify(run.0, baseline: planned.evidence).status, hostEnded: run.0.crashedIn != nil)
                     }
                     return run
                 }

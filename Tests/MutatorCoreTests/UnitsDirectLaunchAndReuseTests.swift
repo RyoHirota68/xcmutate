@@ -449,6 +449,8 @@ struct UnitsAndDirectLaunchTests {
         #expect(!MutantExecutor.LaunchLosses.isLoss("test count") && !MutantExecutor.LaunchLosses.isLoss(nil))
         #expect(!MutantExecutor.LaunchLosses.counts(after: .timeout) && !MutantExecutor.LaunchLosses.counts(after: .crash))
         #expect(MutantExecutor.LaunchLosses.counts(after: .killed) && MutantExecutor.LaunchLosses.counts(after: .survived))
+        // xcodebuild's host ended unexpectedly too, after a failing test (Killed) or before the switch (RunnerError)
+        #expect(!MutantExecutor.LaunchLosses.counts(after: .killed, hostEnded: true) && !MutantExecutor.LaunchLosses.counts(after: .runnerError, hostEnded: true))
     }
 
     @Test func theStatisticsOfLaunchingDirectlyAddUp() {
