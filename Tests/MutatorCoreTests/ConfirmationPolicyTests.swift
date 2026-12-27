@@ -58,7 +58,8 @@ import Testing
         #expect(!ConfirmationPolicy.repeatsFailureOutsideReach(narrowed: true, confirmingAgainstAll: false, failedOnlyOutsideReach: true))
         #expect(!ConfirmationPolicy.repeatsFailureOutsideReach(narrowed: false, confirmingAgainstAll: false, failedOnlyOutsideReach: false))
         #expect(!ConfirmationPolicy.repeatsFailureOutsideReach(narrowed: false, confirmingAgainstAll: false, evaluatedAtLaunch: true, failedOnlyOutsideReach: true))
-        // Told as a failure outside the reach, except after the mutant passed the suites run first
+        // Told as a failure outside the reach, except after the mutant passed the suites run first with no passing run
+        // without mutants since (the caller passes that as `afterOwnPassingRun`)
         #expect(ConfirmationPolicy.tellsFailureOutsideReach(repeated: true, rechecking: false, afterOwnPassingRun: false))
         #expect(ConfirmationPolicy.tellsFailureOutsideReach(repeated: true, rechecking: true, afterOwnPassingRun: true))
         #expect(!ConfirmationPolicy.tellsFailureOutsideReach(repeated: true, rechecking: false, afterOwnPassingRun: true))

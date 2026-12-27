@@ -68,9 +68,10 @@ enum ConfirmationPolicy {
     }
 
     /// Whether a failure outside the reach that passed when repeated (`repeatsFailureOutsideReach`) is told as such. Not
-    /// after the mutant passed the suites run first, by themselves (`afterOwnPassingRun` without `rechecking`): what
-    /// that run left behind is the likelier cause, and the mutant is told as a failure that came from state left by an
-    /// earlier run (the fixture LeftoverAfterSuitesFirst).
+    /// after the mutant passed the suites run first, by themselves, with no passing run without mutants since
+    /// (`afterOwnPassingRun` without `rechecking`): what that run left behind is a cause too, and the mutant is told as a
+    /// failure that came from state left by an earlier run or from a test that does not always pass (the fixture
+    /// LeftoverAfterSuitesFirst).
     static func tellsFailureOutsideReach(repeated: Bool, rechecking: Bool, afterOwnPassingRun: Bool) -> Bool {
         repeated && (rechecking || !afterOwnPassingRun)
     }

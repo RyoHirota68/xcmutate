@@ -2909,6 +2909,9 @@ final class MutantExecutor: @unchecked Sendable {
         }
         let repeatAfterControl = ConfirmationPolicy.repeatsAfterControl(controlsApply: controlsApply, status: outcome?.status, confirmation: inputs.confirmation,
                                                                         cleanAtRun: cleanAtRun, failedOnlyOutsideReach: outsideReach, afterOwnPassingRun: afterOwnRun)
+        // What the mutant's own passing run left can have caused this failure: no passing run without mutants came between
+        // (taken before the repeat, which comes right after one)
+        let ownLeftoverPossible = afterOwnRun && !cleanAtRun
         if repeatAfterControl, let first = outcome {
             guard ensureClean(worker, scope: scope) else {
                 setBackAfterRun()
@@ -2921,7 +2924,7 @@ final class MutantExecutor: @unchecked Sendable {
                     if second.status.isDetected {
                         outcome?.detail = (second.detail.map { $0 + "; " } ?? "") + "confirmed: failed again right after the tests had passed without mutants"
                     } else if second.status == .survived,
-                              ConfirmationPolicy.tellsFailureOutsideReach(repeated: outsideReach, rechecking: rechecking, afterOwnPassingRun: afterOwnRun) {
+                              ConfirmationPolicy.tellsFailureOutsideReach(repeated: outsideReach, rechecking: rechecking, afterOwnPassingRun: ownLeftoverPossible) {
                         unconfirmedKills += 1
                         if rechecking { recheckFailuresNotRepeated += 1 }
                         let tests = first.killedBy.prefix(3).joined(separator: ", ")
@@ -2935,8 +2938,12 @@ final class MutantExecutor: @unchecked Sendable {
                     } else if second.status == .survived, firstSuites(of: mutant.id).map({ planned.selected == $0.suites }) != true {
                         // (After a run of the suites run first, the mutant goes on to the run of all tests, which decides)
                         unconfirmedKills += 1
-                        outcome?.detail = "the first run failed (\(first.detail ?? first.status.rawValue)), the run right after the tests had passed without mutants passed: the first failure came from state left by an earlier run"
-                        warn(about: mutant, RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(first.killedBy.prefix(3).joined(separator: ", "))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from state that an earlier run left behind.", key: mutant.key))
+                        // Only tests outside the reach failed, after the mutant passed the suites run first: what that run
+                        // left is one cause, a test that does not always pass is the other, and neither was seen
+                        let cause = outsideReach ? "state left by an earlier run (the mutant's own run of the suites run first), or a test outside its reach that does not always pass"
+                            : "state left by an earlier run"
+                        outcome?.detail = "the first run failed (\(first.detail ?? first.status.rawValue)), the run right after the tests had passed without mutants passed: the first failure came from \(cause)"
+                        warn(about: mutant, RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(first.killedBy.prefix(3).joined(separator: ", "))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from \(outsideReach ? "state that an earlier run left behind (its own run of the suites run first), or from a test outside its reach that does not always pass" : "state that an earlier run left behind").", key: mutant.key))
                     }
                 }
             }
