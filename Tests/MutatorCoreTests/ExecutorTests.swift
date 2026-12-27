@@ -27,6 +27,8 @@ import Testing
             case failsAndLeavesLastingState
             /// The test host dies with this mutant on, every time, and leaves state that fails the next run without mutants.
             case crashesAndLeavesState
+            /// The run cannot be made at all: an error that ends the mutant phase (the runner throws it).
+            case throwsAnError
         }
 
         let lock = NSLock()
@@ -116,6 +118,7 @@ import Testing
                 return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 65, timedOut: false, summary: summary(failed: true, crashed: true),
                                           activated: true, runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
             case .failsWhenNotAlone: if !alone { failed = true }
+            case .throwsAnError: throw CocoaError(.fileWriteUnknown)
             case .crashes, .crashesOnce:
                 if behaviours[mutant.id] == .crashes || crashedOnce.insert(mutant.id).inserted {
                     return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 65, timedOut: false, summary: summary(failed: true, crashed: true),
@@ -242,6 +245,19 @@ import Testing
             // The destination has not passed without mutants since mutant 0, but the run is over: nothing more runs
             #expect(executor.settleDestinations().isEmpty)
             #expect(model.log == ["m0", "c"])
+        }
+    }
+
+    /// An error on one worker ends the mutant phase: the other worker takes no more mutants once it has finished the
+    /// one it is running, and the error is what the run ends with.
+    @Test func anErrorOnOneWorkerStopsTheOthers() throws {
+        try withTemporaryDirectory { directory in
+            let model = Model()
+            model.behaviours = [0: .throwsAnError]
+            #expect(throws: CocoaError.self) { _ = try run(model, mutants: 40, workers: 2, in: directory) }
+            // Each run takes 20 ms: the other worker would run the other 39 mutants without the error's stop
+            let runs = model.log.filter { $0.hasPrefix("m") }
+            #expect(runs.count < 10, "\(runs)")
         }
     }
 

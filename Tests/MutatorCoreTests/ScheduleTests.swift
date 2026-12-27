@@ -124,6 +124,21 @@ import Testing
         }
     }
 
+    /// The next run of a mutant (a dropped destination's, or a step on from its first suites) runs first, or is
+    /// pending when the run is cut short.
+    @Test(arguments: [false, true]) func theNextRunOfAMutantRunsFirstOrIsPending(interrupted: Bool) {
+        var schedule = Schedule()
+        schedule.queueAlone(m(1), note: nil)
+        schedule.runNext(m(0), note: "next", interrupted: interrupted)
+        if interrupted {
+            #expect(schedule.pending == [m(0).key])
+            #expect(drain(&schedule) == ["alone:1"])
+        } else {
+            #expect(schedule.pending.isEmpty)
+            #expect(drain(&schedule) == ["alone:0(next)", "alone:1"])
+        }
+    }
+
     @Test func runsInANewProcessBecomeRunsAloneWhenTheToolStopsStartingHosts() {
         var schedule = Schedule()
         schedule.queueConfirm(m(0))
