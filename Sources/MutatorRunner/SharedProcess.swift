@@ -1683,4 +1683,72 @@ public enum SharedProcessChoice {
             : .init(used: false, mutants: mutants, launchSeconds: launch, startupRunSeconds: startupRunSeconds, secondRunSeconds: secondRunSeconds, units: units,
                     reason: "one process per mutant: too few mutants for the start of a shared process to pay off (\(numbers))")
     }
+
+    /// The tests that the start of one unit's first shared process runs without mutants, from the baseline.
+    public struct UnitStart: Equatable, Sendable {
+        /// The unit-test target of the unit.
+        public var target: String
+        /// The first run: every selected test of the target.
+        public var firstSeconds: Double
+        /// The second run: the suites of the target that the mutants reach (`MutantExecutor.narrowedGate`), or the
+        /// whole target when nothing is narrowed or no mutant has a test in it (the unit still starts once, to count
+        /// its tests).
+        public var secondSeconds: Double
+    }
+
+    /// Each unit's start, from the time of each suite in the baseline (by `-only-testing:` identifier,
+    /// `<target>/<suite>`). A unit runs only the tests of its own target. A suite's time in the result bundle is that
+    /// of one configuration (Xcode gives the mean over the configurations that ran it), so a target that two
+    /// configurations run is charged once in each of their units. Nil, with the reason, when a suite cannot be put
+    /// in one of the targets or a target has no suite time: the caller then charges each unit the whole selection.
+    ///
+    /// - Parameters:
+    ///   - targets: the target of each unit, in the order of the units (a target appears once per configuration).
+    ///   - narrowed: the suites that the mutants reach, when the second run is narrowed to them; nil: not narrowed.
+    public static func unitStarts(targets: [String], suiteSeconds: [String: Double], narrowed: [String]?) -> (starts: [UnitStart]?, unresolved: String?) {
+        guard !targets.isEmpty else { return (nil, "no unit is known") }
+        let known = Set(targets)
+        var own: [String: [String: Double]] = [:]
+        for (identifier, seconds) in suiteSeconds {
+            let target = identifier.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+            guard identifier.contains("/"), known.contains(target) else {
+                return (nil, "the baseline's suite \(identifier) is in none of the units' targets")
+            }
+            own[target, default: [:]][identifier] = seconds
+        }
+        var starts: [UnitStart] = []
+        for target in targets {
+            guard let suites = own[target], !suites.isEmpty else { return (nil, "the baseline gives no suite time for \(target)") }
+            let first = suites.values.reduce(0, +)
+            var second = first
+            if let narrowed {
+                let reached = Set(narrowed.filter { $0.hasPrefix(target + "/") })
+                // A reached suite without a time of its own: the whole target, as a run of all its tests would take
+                if !reached.isEmpty, reached.allSatisfy({ suites[$0] != nil }) { second = reached.reduce(0) { $0 + suites[$1]! } }
+            }
+            starts.append(UnitStart(target: target, firstSeconds: first, secondSeconds: second))
+        }
+        return (starts, nil)
+    }
+
+    /// The same rule with each unit charged its own start (`unitStarts`): a launch and the two runs of its target's
+    /// tests, summed over the units.
+    public static func decide(mutants: Int, launchSeconds: Double?, starts: [UnitStart], narrowed: Bool) -> RunDurations.SharedProcessChoice {
+        let first = starts.reduce(0) { $0 + $1.firstSeconds }
+        let second = starts.reduce(0) { $0 + $1.secondSeconds }
+        let units = max(starts.count, 1)
+        guard let launch = launchSeconds, launch > 0 else {
+            return .init(used: false, mutants: mutants, launchSeconds: 0, startupRunSeconds: first, secondRunSeconds: narrowed ? second : nil, units: units,
+                         reason: "one process per mutant: the baseline does not show what a launch of the test host costs, so a saving cannot be estimated", perUnit: true)
+        }
+        let saving = Double(mutants) * launch
+        let start = Double(units) * launch + first + second
+        let numbers = String(format: "%d mutant%@ × %.1f s per launch = %.0f s %@ %d unit%@ × %.1f s launch + %.1f s + %.1f s of the tests without mutants of each unit's own target = %.0f s",
+                             mutants, mutants == 1 ? "" : "s", launch, saving, saving >= start ? "≥" : "<", units, units == 1 ? "" : "s", launch, first, second, start)
+        return saving >= start
+            ? .init(used: true, mutants: mutants, launchSeconds: launch, startupRunSeconds: first, secondRunSeconds: narrowed ? second : nil, units: units,
+                    reason: "shared processes: the launches they save are expected to outweigh their start (\(numbers))", perUnit: true)
+            : .init(used: false, mutants: mutants, launchSeconds: launch, startupRunSeconds: first, secondRunSeconds: narrowed ? second : nil, units: units,
+                    reason: "one process per mutant: too few mutants for the start of a shared process to pay off (\(numbers))", perUnit: true)
+    }
 }

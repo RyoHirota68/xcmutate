@@ -718,6 +718,74 @@ struct LimitsAndReportingTests {
         #expect(SharedProcessChoice.decide(mutants: 100, launchSeconds: nil, startupRunSeconds: 1, units: 1).used == false)
     }
 
+    /// Several units: each unit's shared process runs only its own target's tests at its start, so the tests are
+    /// charged once per unit of their target, not the whole selection once per unit.
+    @Test func eachUnitIsChargedTheTestsOfItsOwnTarget() throws {
+        // One target: the whole selection, as with the rule for one unit
+        let one = try #require(SharedProcessChoice.unitStarts(targets: ["T"], suiteSeconds: ["T/A": 2, "T/B": 29], narrowed: nil).starts)
+        #expect(one == [.init(target: "T", firstSeconds: 31, secondSeconds: 31)])
+        #expect(SharedProcessChoice.decide(mutants: 13, launchSeconds: 5, starts: one, narrowed: false).used
+                == SharedProcessChoice.decide(mutants: 13, launchSeconds: 5, startupRunSeconds: 31, units: 1).used)
+        #expect(SharedProcessChoice.decide(mutants: 14, launchSeconds: 5, starts: one, narrowed: false).used
+                == SharedProcessChoice.decide(mutants: 14, launchSeconds: 5, startupRunSeconds: 31, units: 1).used)
+
+        // Four targets of uneven size, one configuration: 46 s of tests in all
+        let suites: [String: Double] = ["A/Small": 1, "B/Small": 2, "C/Medium": 3, "D/Slow": 30, "D/Slower": 10]
+        let four = try #require(SharedProcessChoice.unitStarts(targets: ["A", "B", "C", "D"], suiteSeconds: suites, narrowed: nil).starts)
+        #expect(four.map(\.firstSeconds) == [1, 2, 3, 40])
+        #expect(four.map(\.secondSeconds) == [1, 2, 3, 40])
+        // 4 × 5 s + 46 s + 46 s = 112 s: 23 mutants pay for it. Charging each unit the whole selection,
+        // 4 × (2 × 46 s + 5 s) = 388 s, asked for 78
+        #expect(SharedProcessChoice.decide(mutants: 22, launchSeconds: 5, starts: four, narrowed: false).used == false)
+        let chosen = SharedProcessChoice.decide(mutants: 23, launchSeconds: 5, starts: four, narrowed: false)
+        #expect(chosen.used == true)
+        #expect(chosen.perUnit == true)
+        #expect(chosen.units == 4)
+        #expect(chosen.startupRunSeconds == 46)
+        #expect(chosen.secondRunSeconds == nil)
+        #expect(chosen.reason == "shared processes: the launches they save are expected to outweigh their start (23 mutants × 5.0 s per launch = 115 s ≥ 4 units × 5.0 s launch + 46.0 s + 46.0 s of the tests without mutants of each unit's own target = 112 s)")
+        #expect(SharedProcessChoice.decide(mutants: 77, launchSeconds: 5, startupRunSeconds: 46, units: 4).used == false)
+
+        // Two configurations of two targets: a suite's time is that of one configuration, so each target is charged
+        // once in each configuration's unit
+        let configurations = try #require(SharedProcessChoice.unitStarts(targets: ["A", "B", "A", "B"], suiteSeconds: ["A/S": 4, "B/S": 6], narrowed: nil).starts)
+        #expect(configurations.map(\.firstSeconds) == [4, 6, 4, 6])
+        #expect(SharedProcessChoice.decide(mutants: 12, launchSeconds: 5, starts: configurations, narrowed: false).reason.contains("4 units × 5.0 s launch + 20.0 s + 20.0 s"))
+
+        // The same suite name in two targets: the identifiers name the target
+        let twins = try #require(SharedProcessChoice.unitStarts(targets: ["A", "B"], suiteSeconds: ["A/Common": 1, "B/Common": 7], narrowed: nil).starts)
+        #expect(twins.map(\.firstSeconds) == [1, 7])
+
+        // A narrowed second run: the reached suites of each target; a target without one still runs all its tests
+        // twice (its unit starts once to count them), and a reached suite without a time counts as the whole target
+        let narrowed = try #require(SharedProcessChoice.unitStarts(targets: ["A", "B", "C", "D"], suiteSeconds: suites, narrowed: ["C/Medium", "D/Slower"]).starts)
+        #expect(narrowed.map(\.secondSeconds) == [1, 2, 3, 10])
+        let unknown = try #require(SharedProcessChoice.unitStarts(targets: ["C", "D"], suiteSeconds: ["C/Medium": 3, "D/Slow": 30, "D/Slower": 10], narrowed: ["D/Gone"]).starts)
+        #expect(unknown.map(\.secondSeconds) == [3, 40])
+        let narrowedChoice = SharedProcessChoice.decide(mutants: 20, launchSeconds: 5, starts: narrowed, narrowed: true)
+        #expect(narrowedChoice.secondRunSeconds == 16)
+        #expect(narrowedChoice.used == true)
+
+        // Times that cannot be put in the units' targets: none of this, the caller keeps the whole selection per unit
+        let missing = SharedProcessChoice.unitStarts(targets: ["A", "B", "E"], suiteSeconds: ["A/S": 1, "B/S": 1], narrowed: nil)
+        #expect(missing.starts == nil)
+        #expect(missing.unresolved == "the baseline gives no suite time for E")
+        #expect(SharedProcessChoice.unitStarts(targets: ["A"], suiteSeconds: ["A/S": 1, "X/S": 1], narrowed: nil).unresolved == "the baseline's suite X/S is in none of the units' targets")
+        #expect(SharedProcessChoice.unitStarts(targets: ["A"], suiteSeconds: ["S": 1], narrowed: nil).starts == nil)
+        #expect(SharedProcessChoice.unitStarts(targets: [], suiteSeconds: ["A/S": 1], narrowed: nil).starts == nil)
+        // Without a launch time there is nothing to weigh
+        #expect(SharedProcessChoice.decide(mutants: 100, launchSeconds: nil, starts: four, narrowed: false).used == false)
+    }
+
+    /// A choice that an earlier version wrote (without `perUnit`) is still read on --resume.
+    @Test func aSavedChoiceWithoutPerUnitIsRead() throws {
+        let old = #"{"used":true,"mutants":3,"launchSeconds":5,"startupRunSeconds":1,"units":1,"reason":"r"}"#
+        let choice = try JSONDecoder().decode(RunDurations.SharedProcessChoice.self, from: Data(old.utf8))
+        #expect(choice.used == true)
+        #expect(choice.perUnit == nil)
+        #expect(choice.secondRunSeconds == nil)
+    }
+
     /// A host that the tool started and that a test sent to the background: runningboardd ends it when a background
     /// task has not finished (seen on an app with 6,900 tests: the code without a number in parentheses was not
     /// recognized, and the warning said only that simctl does not say how the app ended).
