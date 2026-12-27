@@ -97,6 +97,39 @@ struct TestOnlyChangeTests {
         #expect(file.sharedDeclarations == ["func makeCart at the merge base"])
     }
 
+    /// Which members of a test type count as offered to other files, member by member, and a removed file.
+    @Test func theMembersThatATestTypeOffersAreReadOneByOne() {
+        // A struct's methods named test… are not XCTest tests; a member after a test, a stored property or an
+        // initializer is still read
+        let suite = TestDeclarations.scan(source: """
+        import Testing
+        @Suite struct S { @Test func t() {}; func testHelper() {}; let sut = 1; static func make() {}; init() {}; static var sample: Int { 1 } }
+        """)
+        #expect(suite.sharedDeclarations == ["S.testHelper", "S.make", "S.sample"])
+        // In a class: a class method named test… is no test, a stored class property is read as the text says (the
+        // scan does not compile it), a deinit offers nothing
+        let tests = TestDeclarations.scan(source: """
+        import XCTest
+        final class C: XCTestCase { var value = 0; class func testShared() {}; class var limit = 1; deinit {}; func testA() {} }
+        """)
+        #expect(tests.sharedDeclarations == ["C.testShared", "C.limit"])
+        // An extension of a type declared in this file that holds no tests is offered whole; one of a test class
+        // declared here is read member by member, with its methods named test… as tests only when it is a class
+        let extensions = TestDeclarations.scan(source: """
+        import XCTest
+        struct Fixture { var total = 0 }
+        extension Fixture { static var sample: Fixture { Fixture() } }
+        final class PriceTests: XCTestCase { func testA() {} }
+        extension PriceTests { func testB() {}; static func make() {} }
+        @Suite struct Spec { @Test func t() {} }
+        extension Spec { func testLike() {} }
+        """)
+        #expect(extensions.sharedDeclarations == ["struct Fixture", "extension Fixture", "PriceTests.make", "Spec.testLike"])
+        // A removed file is no helper
+        let removed = TestScope.testFile(path: "AppTests/OldTests.swift", source: nil, target: nil)
+        #expect(removed.removed && !removed.helper)
+    }
+
     static let map = ImpactMap(tool: "0", commit: "abc", dirty: false,
                                suites: ["AppTests/CartTests", "AppTests/PriceTests"],
                                files: ["App/Cart.swift": ["AppTests/CartTests"], "App/Price.swift": ["AppTests/CartTests", "AppTests/PriceTests"],
