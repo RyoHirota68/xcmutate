@@ -1314,18 +1314,36 @@ def same_code(source, commit, head, before):
 
 
 def only_runs(directories):
-    """[(report, selection, plain, whole)] of the runs of scripts/self-mutation.sh given with --self-mutation-dir that
+    """[(report, selection, plain, whole, logged)] of the runs of scripts/self-mutation.sh given with
+    --self-mutation-dir (a folder of its reports, or its only-runs.jsonl, which keeps every run of --only: logged) that
     ran chosen mutants (--only) at a commit (its full SHA), on a clean tree, with the tool built from it (not with
     --runner swiftpm, whose Survived is no result). plain: given nothing but --only; whole: it ran every chosen mutant
-    and recorded its end. Only a detection of a plain and whole run can count; any of them can show that a mutant was
-    not detected (also one with another option, such as a timeout, or one cut short)."""
-    found = []
+    and recorded its end. Only a detection of a plain, whole and logged run can count: the log also holds the runs
+    whose reports a later run replaced, which may not have detected it. Any of them can show that a mutant was not
+    detected (also one with another option, such as a timeout, or one cut short)."""
+    found, kept_runs = [], []
     run_checks = load("run-checks") if directories else None
     for directory in directories:
-        kept = read_report_folder(os.path.abspath(directory))
-        if not kept:
+        if os.path.isfile(directory) and directory.endswith(".jsonl"):
+            try:
+                with open(directory, encoding="utf-8") as f:
+                    lines = f.readlines()
+            except OSError as error:
+                raise Failure(f"--self-mutation-dir {directory}: {error.strerror}")
+            for text in lines:
+                try:
+                    entry = json.loads(text)
+                except ValueError:
+                    continue
+                if (isinstance(entry, dict) and isinstance(entry.get("report"), dict)
+                        and isinstance(entry.get("selection"), dict)
+                        and isinstance(entry["report"].get("results"), list)):
+                    kept_runs.append((entry["report"], entry["selection"], True))
             continue
-        report, selection = kept
+        kept = read_report_folder(os.path.abspath(directory))
+        if kept:
+            kept_runs.append((*kept, False))
+    for report, selection, logged in kept_runs:
         if run_checks.self_mutation_runner(selection.get("arguments")) == "swiftpm":
             continue
         head, arguments = selection.get("head"), selection.get("arguments")
@@ -1337,7 +1355,7 @@ def only_runs(directories):
                 and commit.get("sha") == head and commit.get("dirty") is False and not commit.get("configChanged")):
             continue
         whole = whole_run_at(report, selection, head) and isinstance(selection.get("exitStatus"), int)
-        found.append((report, selection, plain, whole))
+        found.append((report, selection, plain, whole, logged))
     return found
 
 
@@ -1362,7 +1380,7 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
     Anything else leaves no item: the row stays as it was."""
     if not target["label"].startswith("#") or source is None:
         return []
-    head, found = target["head"], []
+    head, found, unplaced = target["head"], [], []
     for path in paths:
         try:
             with open(path, encoding="utf-8") as f:
@@ -1379,7 +1397,11 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
             earlier, line = record.get("head"), record.get("line") or ""
             since, ended = record.get("since") or record.get("baseCommit"), record.get("ended")
             ended = normal_time(ended) if isinstance(ended, str) else None
-            if not isinstance(earlier, str) or earlier == head or not isinstance(since, str) or not since or not ended:
+            if not isinstance(earlier, str) or earlier == head or not isinstance(since, str) or not since:
+                continue
+            if not ended:
+                # Not placed in time: it may be newer than any other
+                unplaced.append(("", earlier, since))
                 continue
             # An earlier head of this pull request: a commit that its merged head has, or one that main does not have
             # (a head before a rebase); a commit of main that the merged head does not have, such as the candidate, is
@@ -1396,13 +1418,18 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
                                    lambda: (git("merge-base", target["since"], earlier) or "").strip() or None)
             except Failure:
                 continue
-            if not base or base != fork:
+            if base is None or fork is None:
+                # git cannot read its head: it may be a newer run of this pull request
+                unplaced.append((ended, earlier, since))
+                continue
+            if base != fork:
                 continue
             # (2) the same code as the merged head
             try:
                 if not same_code(source, earlier, head, target["since"]):
                     continue
             except Failure:
+                unplaced.append((ended, earlier, since))
                 continue
             found.append((ended, path, number, record, earlier, line, since, base))
     if not found:
@@ -1417,6 +1444,11 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
     def unusable(why):
         return [item("self-mutation", "incomplete", f"the newest whole run at the merged head's code, on"
                      f" {earlier[:12]}, {why}", at=ended, **common)]
+    # A run since the same commit that git cannot place, which may be newer, keeps the older one from deciding
+    newer = [u for u in unplaced if u[2] in (since, base) and (not u[0] or u[0] > ended)]
+    if newer:
+        return unusable(f"is not shown to be the newest: git cannot place the run on {newer[0][1][:12]} since the same"
+                        " commit (fetch its head, or give its line a time)")
     try:
         current = contains(source, earlier, FAILS_ON_SURVIVED)
     except Failure:
@@ -1470,7 +1502,7 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
         return any(k in after and k not in before for k in killers)
     for key in survived:
         results, weak = [], []
-        for report, selection, plain, whole in runs:
+        for report, selection, plain, whole, logged in runs:
             if key not in only_keys(selection.get("arguments")):
                 continue
             result = next((r for r in report.get("results") or [] if isinstance(r, dict)
@@ -1481,7 +1513,7 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
                 # Any clean run that did not detect it, whatever its options or time
                 weak.append((selection["head"], result))
             try:
-                if (not plain or not whole or (normal_time(report.get("startedAt")) or "") < ended
+                if (not plain or not whole or not logged or (normal_time(report.get("startedAt")) or "") < ended
                         or not same_code(source, selection["head"], head, target["since"])
                         or (result.get("status") in DETECTED and not new_killer(selection["head"], result))):
                     continue

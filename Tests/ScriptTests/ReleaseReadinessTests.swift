@@ -1202,7 +1202,7 @@ import Testing
             }
             func onlyRun(_ status: String = "Killed", head: String? = nil, started: String = "2026-12-30T11:40:00Z",
                          finished: String = "2026-12-30T11:50:00Z", arguments: [String] = ["--only", detected],
-                         interrupted: Bool = false) throws -> String {
+                         interrupted: Bool = false, logged: Bool = true) throws -> String {
                 let folder = directory.appendingPathComponent(UUID().uuidString)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let at = head ?? only
@@ -1211,6 +1211,13 @@ import Testing
                     "pendingKeys": [String](), "startedAt": started, "finishedAt": finished,
                     "results": [["status": status, "mutant": ["key": detected], "killedBy": ["BTests/addedLater()"]]]]
                 let selection: [String: Any] = ["head": at, "builtFromHead": true, "exitStatus": 0, "arguments": arguments]
+                if logged {
+                    // A line of only-runs.jsonl, as scripts/self-mutation-record.py appends it
+                    let log = folder.appendingPathComponent("only-runs.jsonl")
+                    let line = try JSONSerialization.data(withJSONObject: ["report": report, "selection": selection])
+                    try (String(decoding: line, as: UTF8.self) + "\n").write(to: log, atomically: true, encoding: .utf8)
+                    return log.path
+                }
                 try JSONSerialization.data(withJSONObject: report).write(to: folder.appendingPathComponent("report.json"))
                 try JSONSerialization.data(withJSONObject: selection).write(to: folder.appendingPathComponent("selection.json"))
                 return folder.path
@@ -1260,6 +1267,17 @@ import Testing
                                                   onlyRun()]) == "incomplete")
             #expect(try status([record()], runs: [onlyRun("Survived", started: "2026-12-30T11:00:00Z",
                                                           finished: "2026-12-30T11:10:00Z"), onlyRun()]) == "incomplete")
+            // A detection only in a folder of reports, which a later run replaces: the log of every run is needed; a
+            // miss in such a folder still decides
+            #expect(try status([record()], runs: [onlyRun(logged: false)]) == "incomplete")
+            #expect(try status([record()], runs: [onlyRun("Survived", logged: false), onlyRun()]) == "incomplete")
+            // A newer whole run since the same commit that git cannot place keeps the older one from deciding
+            let lost = "0e0e" + String(repeating: "0", count: 36)
+            #expect(try status([record(result: "passed", survived: nil),
+                                record(change: ["head": lost, "ended": "2026-12-30T11:35:00Z"])], runs: [],
+                               facts: ["merge base \(base) \(lost)": NSNull(), "merge base \(Self.pullSince) \(lost)": NSNull(),
+                                       "contains \(Self.pullHead) \(lost)": false, "contains \(candidate) \(lost)": false])
+                    == "incomplete")
             // ... a run cut short, and a run at a head that git cannot read (the replay has no fact of it)
             #expect(try status([record()], runs: [onlyRun("Survived", interrupted: true), onlyRun()]) == "incomplete")
             let unknown = "0d0d" + String(repeating: "0", count: 36)

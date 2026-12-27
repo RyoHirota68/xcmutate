@@ -196,9 +196,11 @@ calls.
    NotReached at the candidate still counts. Of the whole runs on earlier heads with that code, the newest decides,
    whatever it says: when it does not count, or one of its survivors is neither detected nor explained, it gives an
    incomplete line, not a pass from an older one of them (runs on the merged head and other runs of the same change
-   count as described above). The runs of `--only` are read from the folders of `scripts/self-mutation.sh` given with
-   `--self-mutation-dir` (their `report.json` and `selection.json`): keep that folder after such a run, as
-   `results.jsonl` is kept. Every line of code of the merged head was mutated in a whole run with the same code, each
+   count as described above); so does one since the same commit whose head git cannot place. The runs of `--only` are
+   read from `only-runs.jsonl`, which `scripts/self-mutation.sh` appends each of them to (in `.build/self-mutation`,
+   or `SELF_MUTATION_OUT`), given with `--self-mutation-dir`: keep that file, as `results.jsonl` is kept. Only a
+   detection recorded there counts, since it also holds the runs whose reports a later run replaced; a folder of
+   reports given with `--self-mutation-dir` can only show that a mutant was not detected. Every line of code of the merged head was mutated in a whole run with the same code, each
    survivor of it was detected later by a new test with the same code or explained, and what later tests may change is
    run again at the candidate, so the row rests on no less evidence than a whole run on the merged head would give.
    A later commit that rewrites or removes a test that killed one of those mutants is caught only in part
