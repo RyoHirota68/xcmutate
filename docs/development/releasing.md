@@ -157,8 +157,17 @@ calls.
    a pull request: on that commit, compared with its parent). A job of `checks.yml` that checked out the head with
    that commit as `base` counts, and so does a line of `.build/checks/results.jsonl` given with `--local`, on a clean
    tree with the tool built from the head; a run that failed only on Survived mutants counts as passed when the
-   description of the pull request explains each of them; of the local lines at one head, the newest decides. A pull
-   request that changes only tests gets no row, and no pull request's run mutates the lines of earlier ones again.
+   description of the pull request explains each of them; of the local lines at one head, the newest decides. A local
+   line on an earlier head of the pull request counts as one on its head when the two changed the same: the same
+   patch-id (`git patch-id --verbatim`) of the diff from each head's merge base with that line's base to the head, as
+   when the pull request was rebased onto a later `main` before its merge without a change of its own lines
+   ([#534](https://github.com/RyoHirota68/xcmutate/issues/534)). A resolved conflict or any other changed line gives
+   another patch-id, and that line does not count. The newest of the matching lines decides, and the description
+   explains its survivors in the same way. Such a run had the tests of `main` at its own merge base, so the commits of
+   `main` after that one, which its head did not have, count as later commits below. When the merged head is not in
+   the clone, the row says so (`git fetch origin pull/<number>/head`). A run of `checks.yml` counts only on the head
+   itself. A pull request that changes only tests gets no row, and no pull request's run mutates the lines of earlier
+   ones again.
    A later commit that rewrites or removes a test that killed one of those mutants is caught only in part
    ([#435](https://github.com/RyoHirota68/xcmutate/issues/435)): `scripts/run-checks.py` records the tests that
    detected each mutant (`killed` in `results.jsonl`: Killed, Crash or Timeout), and the report lists, per pull

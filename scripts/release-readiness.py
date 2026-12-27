@@ -43,7 +43,11 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   counts as passed when the description of the pull request explains each of them, as scripts/verify-pr.py reads it
   (a line of a run-checks.py before #403 records no keys: they come from the report that the same run kept next to
   results.jsonl, when it is provably that run's);
-  of the local lines on the head, the newest decides, as in results.json. A run that goes on (given the head, or a
+  of the local lines on the head, the newest decides, as in results.json. A local line on an earlier head counts as
+  one on the head when the two changed the same (#534): the same `git patch-id --verbatim` of the diff from each one's
+  merge base to it, as after a rebase onto a later main that changed none of the pull request's lines; the newest of
+  those lines decides, and the commits of main after its merge base count as later for the tests changed later
+  (below). A run of checks.yml counts only on the head itself. A run that goes on (given the head, or a
   branch now at it) is running. Each is decided as a check on the candidate is, and the commands start only those
   without a run. A head whose run-checks.py passed self-mutation whatever survived (before #226) counts only
   through the run at the candidate. A run at the candidate since that commit also stands for the pull request (it mutates those lines
@@ -1109,13 +1113,59 @@ def pull_targets(source, facts, candidate):
 # that changed, so it is never a pull request's self-mutation
 FALLBACK_LINE = "only shows that the tool runs on its source"
 FALLBACK_REASON = "it ran on the fallback file"
+
+
+def rebased(same):
+    """What a reason adds for a run on an earlier head of the same change."""
+    return f" (on {same['head'][:12]}, the same change before a rebase: same patch-id)" if same else ""
 OLD_RUNNER_REASON = "the head's scripts/run-checks.py passes self-mutation whatever survives (before #226)"
 
 
-def local_pull_items(paths, target, explains, head=None, others=None):
+def change_id(source, since, head):
+    """The patch-id of what a head changed since a commit: `git diff <merge base of the two> <head>` through
+    `git patch-id --verbatim` (stable, and with every whitespace kept). A rebase that changed none of those lines gives
+    the same id; a resolved conflict, an added commit or a changed line gives another. None when git cannot tell (a
+    commit not in the clone) or the head changed nothing since it."""
+    def compute():
+        base = git("merge-base", since, head)
+        if not base:
+            return None
+        diff = subprocess.run(["git", "-C", REPO, "diff", "--no-color", "--no-ext-diff", base.strip(), head],
+                              capture_output=True)
+        if diff.returncode != 0 or not diff.stdout:
+            return None
+        ids = subprocess.run(["git", "-C", REPO, "patch-id", "--verbatim"], input=diff.stdout, capture_output=True)
+        words = ids.stdout.decode(errors="replace").split() if ids.returncode == 0 else []
+        return {"base": base.strip(), "id": words[0]} if words else None
+    if not (since and head):
+        return None
+    try:
+        return source.fact(f"change {since} {head}", compute)
+    except Failure:
+        # A replayed file without that fact: not known, so not the same change
+        return None
+
+
+def same_change(source, target, record):
+    """For a line of results.jsonl on another head than the target's: {head, since} of that run when it changed the
+    same as the pull request (the same patch-id since each one's merge base: the head was rebased onto a later main
+    without a change of its own lines), else None. `since` is the merge base that the run compared with."""
+    theirs = change_id(source, record.get("since") or record.get("baseCommit"), record.get("head"))
+    if not theirs:
+        return None
+    ours = change_id(source, target["since"], target["head"])
+    if not ours or ours["id"] != theirs["id"]:
+        return None
+    return {"head": record["head"], "since": theirs["base"]}
+
+
+def local_pull_items(paths, target, explains, head=None, others=None, source=None):
     """Evidence for one target from results.jsonl: a whole run of self-mutation on its head (or `head`, the candidate),
     --since its merge base. At the candidate, `others` tells whether the survivors of a run are all on lines that
-    later pull requests changed (later_survivors)."""
+    later pull requests changed (later_survivors). With `source`, a run on an earlier head of the pull request counts
+    as one on its head when it changed the same since its own merge base (same_change: the head was only rebased, as
+    when the pull request was brought up to date with main before its merge)."""
+    at_head = head is None
     head = head or target["head"]
     items = []
     for path in paths:
@@ -1129,18 +1179,27 @@ def local_pull_items(paths, target, explains, head=None, others=None):
                 record = json.loads(text)
             except ValueError:
                 continue
-            if not isinstance(record, dict) or record.get("check") != "self-mutation" or record.get("head") != head:
+            if not isinstance(record, dict) or record.get("check") != "self-mutation":
                 continue
+            same = None
+            if record.get("head") != head:
+                if not (at_head and source is not None and isinstance(record.get("head"), str)):
+                    continue
+                same = same_change(source, target, record)
+                if not same:
+                    continue
             toolchain = ", ".join(t for t in (record.get("toolchain") or {}).values() if t) or None
             # A line written before results.jsonl recorded --since: its base given as a commit (or a branch at it)
             since = record.get("since") or record.get("baseCommit")
             common = dict(source=f"local record {os.path.basename(path)}:{number}", commit=record.get("head"),
                           toolchain=toolchain, inputs={"base": record.get("base"), "since": since},
                           at=record.get("ended"), minutes=record.get("minutes"))
+            if same:
+                common["sameChange"] = same
             line = record.get("line") or ""
             # A run compared with another commit is another pull request's (at the candidate) or no one's: first, so
             # that it never hides this pull request's run as the newest
-            if since != target["since"]:
+            if not same and since != target["since"]:
                 items.append(item("self-mutation", "stale", f"compared with {str(since)[:12]}, not with"
                                   f" {target['since_is']} {str(target['since'])[:12]}", **common))
             elif record.get("dirty"):
@@ -1152,20 +1211,20 @@ def local_pull_items(paths, target, explains, head=None, others=None):
                 items.append(item("self-mutation", "incomplete", f"{FALLBACK_REASON}, not on the lines that changed"
                                   " (that run's scripts found no change of code)", **common))
             elif record.get("result") == "passed":
-                items.append(item("self-mutation", "passed", line or "passed", killed=killed_by(path, record),
-                                  **common))
+                items.append(item("self-mutation", "passed", (line or "passed") + rebased(same),
+                                  killed=killed_by(path, record), **common))
             elif record.get("result") == "interrupted" or "INCOMPLETE" in line or record.get("exit") == 130:
                 items.append(item("self-mutation", "incomplete", f"not finished: {line}", **common))
             elif survived_explained(record["survived"] if "survived" in record else legacy_survived(path, record),
                                     target["body"], explains):
                 items.append(item("self-mutation", "passed", f"{line.split(' (Survived:')[0]}; the pull request explains"
-                                  " each survivor", killed=killed_by(path, record), **common))
+                                  f" each survivor{rebased(same)}", killed=killed_by(path, record), **common))
             elif others and (theirs := others(survivor_spans(local_results(path, record), line))):
                 items.append(item("self-mutation", "passed", f"{line.split(' (Survived:')[0]}; {theirs[0]}",
                                   handed=theirs[1],
                                   killed=killed_by(path, record), **common))
             else:
-                items.append(item("self-mutation", "failed", line or "failed", **common))
+                items.append(item("self-mutation", "failed", (line or "failed") + rebased(same), **common))
     # As scripts/verify-pr.py reads results.json (the newest result of a check for a commit): of the runs on the head
     # with its merge base, the newest decides; an earlier failure that a later run at the same head replaced before the
     # merge does not stop the release
@@ -1174,7 +1233,8 @@ def local_pull_items(paths, target, explains, head=None, others=None):
     newest = max(counted, key=lambda i: i.get("at") or "", default=None)
     if newest and newest["status"] == "passed" and newest.get("killed") is None:
         # A pass that records no killing tests keeps those of an earlier pass of the same run's head and base (#435)
-        earlier = [i for i in counted if i["status"] == "passed" and isinstance(i.get("killed"), dict)]
+        earlier = [i for i in counted if i["status"] == "passed" and isinstance(i.get("killed"), dict)
+                   and i.get("commit") == newest.get("commit")]
         if earlier:
             newest["killed"] = max(earlier, key=lambda i: i.get("at") or "")["killed"]
     return [i for i in items if i not in counted or i is newest]
@@ -1687,7 +1747,7 @@ def pull_items(source, facts, candidate, local, unread, batches=()):
         # incomplete evidence of this row (a pass decides over it), not of the whole report
         truncated = ([item("self-mutation", "incomplete", f"not every run of checks.yml since {start} could be"
                            f" listed ({warning})", source="checks.yml runs", at=None)] if warning else [])
-        evidence = (local_pull_items(local, target, explains) + github_pull_items(source, listed, target, unread)
+        evidence = (local_pull_items(local, target, explains, source=source) + github_pull_items(source, listed, target, unread)
                     + batch_pull_items(batches, target)
                     + truncated)
         if target["runner"] is not True:
@@ -1704,6 +1764,11 @@ def pull_items(source, facts, candidate, local, unread, batches=()):
         status, reason, decided = decide("self-mutation", evidence, [])
         if status == "missing":
             reason = f"no self-mutation of {target['head'][:12]} since {target['since_is']} {target['since'][:12]}"
+            if target["label"].startswith("#") and not change_id(source, target["since"], target["head"]):
+                # Runs on its earlier heads (before a rebase) are matched by what the head changed, which git
+                # cannot tell without the head
+                reason += (f"; {target['head'][:12]} is not in this clone, so runs on earlier heads of the same change"
+                           f" were not looked for (git fetch origin pull/{target['label'][1:]}/head)")
         # A run at the candidate since the same commit mutates those lines with every test of the candidate (and the
         # lines changed after them): it answers a failure on the head once a later pull request added the tests or
         # accepted the equivalent mutants, and stands for a run on the head that is missing or did not finish; it never
@@ -2163,9 +2228,12 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         # those of the head itself)
         number = int(pull["check"][1:]) if pull["check"].startswith("#") else None
         own = set(batch.get("prs") or []) | ({number} if number is not None else set())
-        since_then = first_parents(source, batch.get("base") or pull["since"], candidate)
+        # A run on an earlier head of the same change (before a rebase) had the tests of main at its own merge base:
+        # the commits of main after that one, which its head did not have, count as later too
+        same = newest.get("sameChange") or {}
+        since_then = first_parents(source, batch.get("base") or same.get("since") or pull["since"], candidate)
         later = [c for c in since_then or [] if c["commit"] != pull["commit"]
-                 and not contains(source, pull["head"], c["commit"])]
+                 and not contains(source, same.get("head") or pull["head"], c["commit"])]
         changed = [(c, test_names_changed(source, c["parent"], c["commit"]) if c["parent"] else None) for c in later]
         try:
             changed = [(c, got) for c, got in changed if not got or not own
@@ -2187,7 +2255,7 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
             killed = killed_of(artifact_results(source, newest["artifact"]))
             if killed is None:
                 killed = next((e["killed"] for e in passes[1:] if isinstance(e.get("killed"), dict)
-                               and not e.get("batch")), None)
+                               and not e.get("batch") and e.get("commit") == newest.get("commit")), None)
         if killed is None:
             unchecked.append(pull["check"])
             continue

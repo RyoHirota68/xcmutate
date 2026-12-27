@@ -1014,6 +1014,81 @@ import Testing
         #expect(timing["pulls_to_run"] as? [String] == ["#501", "5ca1ab1e0000"])
     }
 
+    /// A pull request brought up to date with main before its merge gets a new head without a change of its own lines:
+    /// a local run on the earlier head counts when what it changed since its merge base has the same patch-id as what
+    /// the merged head changed since its own (#534). The description explains its survivors as for a run on the head,
+    /// and the tests that main changed after the earlier merge base count as changed later (#435).
+    @Test func aRunOnAnEarlierHeadOfTheSameChangeCounts() throws {
+        try Self.withTemporaryDirectory { directory in
+            let earlier = "e0e0" + String(repeating: "0", count: 36), other = "f0f0" + String(repeating: "0", count: 36)
+            let earlierSince = "ba5e" + String(repeating: "0", count: 36)
+            let a1 = String(repeating: "a1", count: 20), b2 = String(repeating: "b2", count: 20)
+            func replay(_ facts: [String: Any], _ name: String) throws -> String {
+                let path = try Self.replayFile(name, in: directory)
+                var answers = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [String: Any])
+                var merged = answers["facts"] as? [String: Any] ?? [:]
+                merged["change \(Self.pullSince) \(Self.pullHead)"] = ["base": Self.pullSince, "id": "1d"]
+                merged["change \(earlierSince) \(earlier)"] = ["base": earlierSince, "id": "1d"]
+                merged["change \(earlierSince) \(other)"] = ["base": earlierSince, "id": "2d"]
+                for commit in [a1, b2, Self.fixture.candidate] { merged["contains \(earlier) \(commit)"] = false }
+                merged.merge(facts) { $1 }
+                answers["facts"] = merged
+                let file = directory.appendingPathComponent("replay-\(UUID().uuidString).json")
+                try JSONSerialization.data(withJSONObject: answers).write(to: file)
+                return file.path
+            }
+            func on(_ head: String, _ record: String) -> String {
+                record.replacingOccurrences(of: Self.pullHead, with: head)
+            }
+            func judged(_ lines: [String], facts: [String: Any] = [:], replay name: String = "per-pull") throws -> Result {
+                let path = directory.appendingPathComponent("results-\(UUID().uuidString).jsonl")
+                try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
+                return try Self.run(replay(facts, name), ["--local", path.path])
+            }
+            func row(_ lines: [String]) throws -> [String: Any] { try #require(try judged(lines).pulls["#501"]) }
+
+            let counted = try row([on(earlier, Self.pullRecord(since: earlierSince))])
+            #expect(counted["status"] as? String == "passed", "\(counted)")
+            #expect((counted["reason"] as? String)?.contains("on e0e000000000, the same change before a rebase") == true,
+                    "\(counted)")
+            // Another change, a head whose change git cannot tell, or a run that would not count on the head either
+            #expect(try row([on(other, Self.pullRecord(since: earlierSince))])["status"] as? String == "missing")
+            let unknown = "c0c0" + String(repeating: "0", count: 36)
+            #expect(try row([on(unknown, Self.pullRecord(since: earlierSince))])["status"] as? String == "missing")
+            #expect(try row([on(earlier, Self.pullRecord(since: earlierSince, dirty: true))])["status"] as? String == "stale")
+            #expect(try row([on(earlier, Self.pullRecord(since: earlierSince, builtFromHead: false))])["status"] as? String
+                    == "incomplete")
+            // The description explains the survivors of the earlier head's run, as it would those of the head's
+            let note = "self-mutation: 2 mutants: 1 Killed, 1 Survived (Survived: add a test, ...)"
+            let explained = try row([on(earlier, Self.pullRecord(result: "failed", since: earlierSince,
+                                                                 survived: ["Sources/A.swift::f()::op::1"], line: note))])
+            #expect(explained["status"] as? String == "passed", "\(explained)")
+            #expect((explained["reason"] as? String)?.contains("explains each survivor") == true)
+            #expect(try row([on(earlier, Self.pullRecord(result: "failed", since: earlierSince,
+                                                         survived: ["Sources/A.swift::f()::op::2"], line: note))])["status"]
+                    as? String == "failed")
+            // The newest run of the same change decides, on whichever head
+            let later = { (record: String) in record.replacingOccurrences(of: "2026-12-30T11:30:00Z", with: "2026-12-30T11:45:00Z") }
+            #expect(try row([on(earlier, Self.pullRecord(result: "failed", since: earlierSince)), later(Self.pullRecord())])["status"]
+                    as? String == "passed")
+            #expect(try row([Self.pullRecord(), later(on(earlier, Self.pullRecord(result: "failed", since: earlierSince)))])["status"]
+                    as? String == "failed")
+
+            // A test that main changed in b2, which the merged head has and the earlier head did not
+            let key = "Sources/A.swift::f()::op::1"
+            let killing = { (record: String) in record.replacingOccurrences(of: "\"exit\"", with: "\"killed\":{\"\(key)\":"
+                + "[\"ATests/keepsTheLine()\"]},\"exit\"") }
+            let testsChanged: [String: Any] = ["contains \(Self.pullHead) \(b2)": true]
+            func retests(_ result: Result) -> [[String: Any]] {
+                (result.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
+            }
+            #expect(retests(try judged([killing(Self.pullRecord())], facts: testsChanged, replay: "per-pull-tests-changed")).isEmpty)
+            let fromEarlier = try judged([killing(on(earlier, Self.pullRecord(since: earlierSince)))], facts: testsChanged,
+                                         replay: "per-pull-tests-changed")
+            #expect(retests(fromEarlier).first?["keys"] as? [String] == [key], "\(retests(fromEarlier))")
+        }
+    }
+
     /// A local run counts for a pull request only on its head, on a clean tree, with the tool built from it and --since
     /// its merge base; survivors count as passed only when the description explains each one, as verify-pr.py reads it.
     @Test func aLocalRunCountsForThePullRequestItRanOn() throws {
@@ -1719,11 +1794,13 @@ import Testing
             #expect(result.output.contains("no answer for"))
         }
         // Every command it can run reads: `gh api` without a method (GET; also for an artifact's zip), `gh repo view`,
-        // git show, ls-tree, rev-parse, diff --name-only, log, blame and merge-base, and checks-for-change.py
-        // --release-names
+        // git show, ls-tree, rev-parse, diff, log, blame, merge-base and patch-id (which reads a diff from its input and
+        // writes nothing), and checks-for-change.py --release-names
         let source = try String(contentsOfFile: Self.script, encoding: .utf8)
         let allowed = ["[self.gh, \"repo\", \"view\"", "[self.gh, \"api\", \"-H\", \"Accept: application/vnd.github+json\", path]",
                        "[self.gh, \"api\", path]", "[\"git\", \"-C\", REPO, *args]", "[\"git\", \"-C\", REPO, \"merge-base\", \"--is-ancestor\"",
+                       "[\"git\", \"-C\", REPO, \"diff\", \"--no-color\", \"--no-ext-diff\"",
+                       "[\"git\", \"-C\", REPO, \"patch-id\", \"--verbatim\"]",
                        "[sys.executable, \"-I\", path, \"--release-names\"]"]
         let calls = source.components(separatedBy: "\n").filter { $0.contains("subprocess.run(") }
         #expect(calls.count == allowed.count)
@@ -1732,6 +1809,6 @@ import Testing
         }
         let gitCalls = source.components(separatedBy: "git(\"").dropFirst().map { $0.prefix { $0 != "\"" } }
         #expect(!gitCalls.isEmpty)
-        #expect(Set(gitCalls).isSubset(of: ["show", "ls-tree", "rev-parse", "diff", "log", "blame"]), "\(Set(gitCalls))")
+        #expect(Set(gitCalls).isSubset(of: ["show", "ls-tree", "rev-parse", "diff", "log", "blame", "merge-base"]), "\(Set(gitCalls))")
     }
 }
