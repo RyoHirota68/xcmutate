@@ -75,6 +75,8 @@ struct ControlRunTests {
             /// The first run of the mutant fails (a test that does not always pass, on a loaded destination); every
             /// later run passes.
             case failsTheFirstTimeOnly
+            /// The first run of the mutant ends without a test result (RunnerError); every later run fails.
+            case runnerErrorThenFails
         }
         /// How often each mutant was run.
         var runs: [Int: Int] = [:]
@@ -275,6 +277,12 @@ struct ControlRunTests {
                                           runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
             case .failsTheFirstTimeOnly:
                 if runs[mutant.id] == 1 { failed = "\(suite ?? "A")/one()" }
+            case .runnerErrorThenFails:
+                if runs[mutant.id] == 1 {
+                    return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 1, timedOut: false, summary: nil, activated: true,
+                                              runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
+                }
+                failed = "\(suite ?? "A")/one()"
             case .passesAndLeavesAFile:
                 if let leftoversRoot { FileManager.default.createFile(atPath: leftoversRoot.appendingPathComponent("m\(mutant.id).out").path, contents: Data()) }
             case .hangs:
@@ -1040,6 +1048,23 @@ struct ControlRunTests {
             #expect(executor.pending.isEmpty)
             #expect(executor.recheckedSurvivors == 4)
             #expect(executor.serialConfirmations == 4)
+        }
+    }
+
+    /// A mutant whose run side by side ends without a result and is detected when run once more is deferred to the
+    /// serial runs (`--confirm-kills all`), like a detection at the first try: the RunnerError of the first try is not
+    /// settled as its result.
+    @Test func aDetectionAtTheSecondTryIsDeferredToTheSerialRuns() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.behaviours = [0: .runnerErrorThenFails]
+            let executor = try run(project, mutants: 1, confirmation: .all, workers: 2, in: directory)
+            #expect(executor.results[0]?.status == .killed, "\(executor.results[0]?.detail ?? "") \(project.log)")
+            #expect(executor.serialConfirmations == 1, "\(project.log)")
+            // Settled once, by the serial run
+            #expect(executor.executedCount == 1, "\(project.log)")
+            #expect(project.log.filter { $0 == "m0" }.count == 3, "\(project.log)")
+            #expect(executor.pending.isEmpty)
         }
     }
 
