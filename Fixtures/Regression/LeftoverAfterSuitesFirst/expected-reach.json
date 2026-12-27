@@ -1,0 +1,23 @@
+{
+  "comment": "With --select-tests reach, once ZDraftTests has detected the condition-constant mutant, the other mutants of rule(size:) first run that suite by itself. The boolean-literal mutant passes it and leaves its file behind; the run of all tests that follows fails ADraftCheckTests on that file. That failure is repeated after a run without mutants, which removes the file, and the repeat passes: Survived, as with one process per mutant (#535). Before, the first failure was taken as a detection. The detail and the warning unconfirmedKill show that the run of all tests failed once, so the case did happen.",
+  "statuses": {
+    "Drafts.rule(size:)::condition-constant": "Killed",
+    "Drafts.rule(size:)::boundary": [
+      "Survived",
+      "NotReached"
+    ],
+    "Drafts.rule(size:)::boolean-literal": "Survived"
+  },
+  "details": {
+    "Drafts.rule(size:)::condition-constant": [
+      "ZDraftTests/testWritesADraft()"
+    ],
+    "Drafts.rule(size:)::boolean-literal": [
+      "the first run failed (ADraftCheckTests/testNoDraftIsLeft()"
+    ]
+  },
+  "warnings": [
+    "stateLeak",
+    "unconfirmedKill"
+  ]
+}
