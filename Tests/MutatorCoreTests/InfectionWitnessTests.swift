@@ -328,4 +328,32 @@ struct InfectionWitnessTests {
             #expect(InfectionRecord.parse(try String(contentsOfFile: plainRecord, encoding: .utf8)).infected == [boundary])
         }
     }
+
+    /// The edges of the trace that each decide whether a mark is attributed: one trace per edge, each with a result
+    /// that the other side of the edge would change.
+    @Test func eachEdgeOfTheTraceDecidesTheAttribution() {
+        let m = Self.m
+        let allTests = "Test Suite 'All tests' passed at 2026-12-24 01:00:00.000."
+        func parse(_ lines: [String]) -> InfectionWitness { InfectionWitness.parse(lines.joined(separator: "\n")) }
+        // A process line with spaces around it still starts the process
+        #expect(parse(["  \(m) P 100 ", Self.start("testA"), "\(m) I 4 100", Self.pass("testA")]) == InfectionWitness(tests: [4: "PriceTests/testA"]))
+        // Process 0 is no process: the test stays in the process before it
+        #expect(parse(["\(m) P 100", allTests, "\(m) P 0", Self.start("testA"), "\(m) I 4 100", Self.pass("testA")]) == InfectionWitness(tests: [4: "PriceTests/testA"]))
+        // A mark with an empty field, or written by process 0, is garbled: it taints the test and names no switch
+        #expect(parse(["\(m) P 100", Self.start("testA"), "\(m) I 4  100", Self.pass("testA")]) == InfectionWitness())
+        #expect(parse(["\(m) P 100", Self.start("testA"), "\(m) I 4 0", Self.pass("testA")]) == InfectionWitness())
+        // A process that begins inside a test ends that test's window, even when the process before had ended
+        #expect(parse(["\(m) P 100", allTests, Self.start("testA"), "\(m) I 4 100", "\(m) P 200", Self.pass("testA")]) == InfectionWitness(unattributed: [4]))
+        // A malformed line about a test, a Swift Testing suite line or a Swift Testing test line inside a test ends its window
+        #expect(parse(["\(m) P 100", Self.start("testA"), "\(m) I 4 100", "Test Case '-[Broken]' started.", Self.pass("testA")]) == InfectionWitness(unattributed: [4]))
+        #expect(parse(["\(m) P 100", Self.start("testA"), "\(m) I 4 100", "◇ Suite S started.", Self.pass("testA")]) == InfectionWitness(unattributed: [4]))
+        #expect(parse(["\(m) P 100", allTests, "◇ Test run started.", Self.start("testA"), "\(m) I 4 100", "◇ Test f() started.", Self.pass("testA")]) == InfectionWitness(unattributed: [4]))
+        // The end of a Swift Testing run ends its process: a process that begins after it does not overlap it
+        #expect(parse(["\(m) P 100", allTests, "◇ Test run started.", "✔ Test run with 1 test passed after 0.001 seconds.",
+                       "\(m) P 200", Self.start("testA"), "\(m) I 4 200", Self.pass("testA")]) == InfectionWitness(tests: [4: "PriceTests/testA"]))
+        // Once a process began while another was open, that one and every later one stay unattributed, also after an
+        // earlier process writes again during a later one
+        #expect(parse(["\(m) P 10", "\(m) P 11", Self.start("testB"), "\(m) I 5 11", Self.pass("testB"), allTests,
+                       "\(m) P 12", "\(m) P 10"]) == InfectionWitness(unattributed: [5]))
+    }
 }

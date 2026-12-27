@@ -389,4 +389,23 @@ struct TestReachTests {
         let records = text[third.upperBound...].split(separator: "\n").filter { $0 == "\(Instrumenter.testTraceMarker) R \(big)" }
         #expect(records.count == 2)
     }
+
+    /// The edges of the lines that end a test process or name a test, and records before a test's extra lines.
+    @Test func theLinesAboutTestsAtTheirEdges() {
+        // Only the end of the outermost suite ends a process, whether it passed or failed
+        #expect(!TestReach.endsOutermostSuite("Test Suite 'All tests' started at 2026-12-24 01:00:00.000."))
+        #expect(TestReach.endsOutermostSuite("Test Suite 'Selected tests' failed at 2026-12-24 01:00:00.000."))
+        // A Linux line about a test with output glued in front of it is not at the line's start
+        #expect(TestReach.xcTestLine("noise Test Case 'CartTests.testA' started at 2026-12-24 01:00:00.000")
+                == .boundary(suite: "CartTests", test: "testA", state: "started at 2026-12-24 01:00:00.000", atLineStart: false))
+        #expect(TestReach.xcTestLine("Test Case 'CartTests.testA' started at 2026-12-24 01:00:00.000")
+                == .boundary(suite: "CartTests", test: "testA", state: "started at 2026-12-24 01:00:00.000", atLineStart: true))
+        // Records followed by another line of a test (a measurement) before its end are not that test's
+        let reach = TestReach.parse("""
+        \(Instrumenter.testTraceMarker) R 5
+        Test Case '-[AppTests.PerfTests testSpeed]' measured [Time, seconds] average: 0.001
+        Test Case '-[AppTests.PerfTests testSpeed]' passed (0.1 seconds).
+        """)
+        #expect(reach.reached == [5] && reach.outside == [5] && reach.tests.isEmpty)
+    }
 }
