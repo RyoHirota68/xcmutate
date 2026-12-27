@@ -1,0 +1,227 @@
+{
+ "runs": [
+  {
+   "run": "a1",
+   "project": "AppA",
+   "diff": "d1",
+   "purpose": "selection",
+   "setup_seconds": 100,
+   "total_seconds": 300
+  },
+  {
+   "run": "a2",
+   "project": "AppA",
+   "diff": "d2",
+   "purpose": "selection",
+   "setup_seconds": 50,
+   "total_seconds": 120
+  },
+  {
+   "run": "a3",
+   "project": "AppA",
+   "diff": "d3",
+   "purpose": "selection",
+   "setup_seconds": 40,
+   "total_seconds": 40
+  },
+  {
+   "run": "a4",
+   "project": "AppA",
+   "diff": "d4",
+   "purpose": "selection",
+   "setup_seconds": 400,
+   "total_seconds": 401
+  },
+  {
+   "run": "a5",
+   "project": "AppA",
+   "diff": "d5",
+   "purpose": "selection",
+   "setup_seconds": null,
+   "total_seconds": null
+  },
+  {
+   "run": "a6",
+   "project": "AppA",
+   "diff": "d6",
+   "purpose": "selection",
+   "setup_seconds": 30,
+   "total_seconds": 40
+  },
+  {
+   "run": "v1",
+   "project": "AppB",
+   "diff": "v",
+   "purpose": "validation",
+   "setup_seconds": 20,
+   "total_seconds": 30
+  },
+  {
+   "run": "c1",
+   "project": "AppC",
+   "diff": "c1",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100
+  },
+  {
+   "run": "c2",
+   "project": "AppC",
+   "diff": "c2",
+   "purpose": "selection",
+   "setup_seconds": 15,
+   "total_seconds": 100,
+   "final_baseline_seconds": 5
+  },
+  {
+   "run": "c3",
+   "project": "AppC",
+   "diff": "c3",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "incomplete": [
+    "timeLimit",
+    "unevaluated"
+   ]
+  },
+  {
+   "run": "c4",
+   "project": "AppC",
+   "diff": "c4",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "resumed": 3,
+   "merged_shards": 2
+  },
+  {
+   "run": "c5",
+   "project": "AppC",
+   "diff": "c5",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "incomplete": [
+    "unevaluated",
+    "collateral"
+   ]
+  },
+  {
+   "run": "c6",
+   "project": "AppC",
+   "diff": "c6",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100
+  },
+  {
+   "run": "c7",
+   "project": "AppC",
+   "diff": "c7",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "setup_missing": [
+    "buildSeconds"
+   ]
+  },
+  {
+   "run": "c8",
+   "project": "AppC",
+   "diff": "c8",
+   "purpose": "selection",
+   "setup_seconds": 100,
+   "total_seconds": 90
+  },
+  {
+   "run": "c9",
+   "project": "AppC",
+   "diff": "c9",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 30,
+   "workers": 1
+  },
+  {
+   "run": "c10",
+   "project": "AppC",
+   "diff": "c10",
+   "purpose": "selection",
+   "setup_seconds": 50,
+   "total_seconds": 120,
+   "final_baseline_seconds": 20,
+   "startup_run_seconds": 30,
+   "startup_run_processes": 3
+  },
+  {
+   "run": "c11",
+   "project": "AppC",
+   "diff": "c11",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "workers": 2
+  },
+  {
+   "run": "c12",
+   "project": "AppC",
+   "diff": "c12",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "rechecked_survivors": 1
+  },
+  {
+   "run": "c13",
+   "project": "AppC",
+   "diff": "c13",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "incomplete": [
+    "sampled"
+   ]
+  },
+  {
+   "run": "c14",
+   "project": "AppC",
+   "diff": "c14",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "incomplete": [
+    "sampled"
+   ]
+  },
+  {
+   "run": "c15",
+   "project": "AppC",
+   "diff": "c15",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "workers": 1,
+   "parallel_workers": 2
+  },
+  {
+   "run": "c16",
+   "project": "AppC",
+   "diff": "c16",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 1000,
+   "mutant_phase_seconds": 50
+  },
+  {
+   "run": "c17",
+   "project": "AppC",
+   "diff": "c17",
+   "purpose": "selection",
+   "setup_seconds": 10,
+   "total_seconds": 100,
+   "rechecked_survivors": null,
+   "test_settings": "--select-tests reach --no-recheck-survivors"
+  }
+ ]
+}

@@ -223,6 +223,7 @@ import Testing
         func row(_ name: String) -> [String: Any]? { rows.first { ($0["key"] as? String)?.contains("::\(name)::") == true } }
         let first = try #require(row("discountLimit()"))
         #expect(Self.number(first["execution_order"]) == 0 && first["gap"] as? String == "G1" && first["review_label"] as? String == "actionable")
+        #expect(first["kind"] as? String == "survived" && first["shared_process"] is NSNull)
         let untimed = try #require(row("rounding()"))
         #expect(untimed["missing"] as? [String] == ["duration_seconds", "execution_order"] && untimed["review_label"] as? String == "unreviewed")
         let reused = try #require(row("contains()"))
