@@ -169,9 +169,11 @@ calls.
    of context gives another diff, and that line does not count. It never replaces a run on the head and decides only
    when it is newer than every other pass or failure of the row (on the head, local or on GitHub, or of its batch); of the matching lines the newest decides, and the description explains its survivors in
    the same way. Such a run had the tests of `main` at its own merge base, so the commits of
-   `main` after that one, which its head did not have, count as later commits below; the code that `main` changed
-   between the two merge bases is treated as that of pull requests merged after it, whose runs do not mutate its lines
-   again either. Its scripts, too, must fail self-mutation on a Survived mutant (#226). When the merged head is not in
+   `main` after that one, which its head did not have, count as later commits below. When `main` changed code between
+   the two merge bases (the files of (2) below), the run does not count: that code is the tool that makes and judges
+   the mutants of the pull request's lines, so the merged head may have mutants that the run did not make, or tests
+   that no longer detect what it detected. A pass of such a run leaves the row incomplete, and a failure of it still
+   fails the row ([#557](https://github.com/RyoHirota68/xcmutate/issues/557)). Its scripts, too, must fail self-mutation on a Survived mutant (#226). When the merged head is not in
    the clone, the row says so (`git fetch origin pull/<number>/head`). A run of `checks.yml` counts only on the head
    itself. A pull request that changes only tests gets no row, and no pull request's run mutates the lines of earlier
    ones again.
@@ -185,8 +187,11 @@ calls.
    on; for an older line, the report kept next to `results.jsonl`). (2) A and the merged head hold the same
    `Sources/`, `Package.swift`, `Package.resolved`, `xcmutate.accepted.json`, config files (`xcmutate.yml`,
    `xcmutate.yaml`, `xcmutate.config.json`) and `scripts/self-mutation.sh`: the diff between them touches none of
-   these and both have the same merge base, or what each one changed of them since its merge base is the same diff and
-   `main` changed none of them between the two merge bases (after a rebase, the same files alone are not enough).
+   these and both have the same merge base, or what each one changed of them since its merge base is the same diff,
+   made with the fixed options above, and `main` changed none of them between the two merge bases (after a rebase,
+   the same files alone are not enough). A newest whole run whose merge base `main` changed code after leaves the row
+   incomplete, as a run of the same change does ([#557](https://github.com/RyoHirota68/xcmutate/issues/557)), and
+   a detection by a run of `--only` at such a head counts for nothing, while a miss there still decides as below.
    (3) Each mutant that Survived on A is detected (Killed, Crash, Timeout or Accepted) by the newest run of `--only`
    that names it, given nothing but `--only`, made after the run on A at a head B with the same code, by a test added
    after A (no function of its name in `Tests/` at A), and no run of `--only` at B, or at another head with the same
