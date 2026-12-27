@@ -178,13 +178,15 @@ calls.
    ([#542](https://github.com/RyoHirota68/xcmutate/issues/542)); if one is missing, the row has no evidence from it:
    (1) a local line records the whole run on A, over the pull request's diff at A (compared with A's merge base with
    `main`), on a clean tree, with the tool built from A, whose scripts fail on survivors, and it passed or failed only
-   on Survived mutants whose keys it recorded; (2) A and the merged head hold the same `Sources/`, `Package.swift` and
-   `Package.resolved`: the diff between them touches none of these, or, after a rebase onto a later `main`, what each
+   on Survived mutants whose keys it recorded, with the tests that killed each mutant; (2) A and the merged head hold
+   the same `Sources/`, `Package.swift`, `Package.resolved`, `xcmutate.accepted.json`, `xcmutate.yml` and
+   `scripts/self-mutation.sh`: the diff between them touches none of these, or, after a rebase onto a later `main`, what each
    one changed of them since its merge base is the same diff, as above; (3) each mutant that Survived on A is detected
-   (Killed, Crash, Timeout or Accepted) by the newest run of `--only` that names it, made after the run on A at a head
-   with the same code, or the description explains it; (4) the mutants that its tests killed on A, whose killing tests
-   changed from A to the merged head or in a commit of `main` after A's merge base, are run again at the candidate as
-   below. The runs of `--only` are read from the folders of `scripts/self-mutation.sh` given with
+   (Killed, Crash, Timeout or Accepted) by the newest run of `--only` that names it (given nothing but `--only`), made
+   after the run on A at a head B with the same code, or the description explains it; (4) the mutants killed on A or
+   detected on B, whose killing tests changed from A or B to the merged head or in a commit of `main` after A's merge
+   base, are run again at the candidate as below. Of the whole runs at that code, the newest decides: when one of its
+   survivors is neither detected nor explained, the row gets an incomplete line from it, not an older pass. The runs of `--only` are read from the folders of `scripts/self-mutation.sh` given with
    `--self-mutation-dir` (its `report.json` and `selection.json`): keep that folder after such a run, as
    `results.jsonl` is kept. Every line of code of the merged head was mutated in a whole run with the same code, and
    each survivor of it was detected later with the same code or explained, so no verdict rests on less evidence than

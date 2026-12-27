@@ -1177,7 +1177,8 @@ import Testing
                     "merge base \(base) \(earlier)": base, "merge base \(candidate) \(earlier)": base,
                     "contains \(earlier) 4dffaf741c4934ddf5e05de591dc251b84b4bdc8": true,
                     "code diff \(earlier) \(Self.pullHead)": "", "code diff \(only) \(Self.pullHead)": "",
-                    "test names changed \(earlier) \(Self.pullHead)": [String]()]
+                    "test names changed \(earlier) \(Self.pullHead)": [String](),
+                    "test names changed \(only) \(Self.pullHead)": [String]()]
                 for commit in [String(repeating: "a1", count: 20), String(repeating: "b2", count: 20), candidate] {
                     facts["contains \(earlier) \(commit)"] = false
                 }
@@ -1191,16 +1192,16 @@ import Testing
                 object.merge(change) { $1 }
                 return String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
             }
-            func onlyRun(_ status: String = "Killed", head: String? = nil, started: String = "2026-12-30T11:40:00Z") throws -> String {
+            func onlyRun(_ status: String = "Killed", head: String? = nil, started: String = "2026-12-30T11:40:00Z",
+                         arguments: [String] = ["--only", detected]) throws -> String {
                 let folder = directory.appendingPathComponent(UUID().uuidString)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let at = head ?? only
                 let report: [String: Any] = [
                     "commit": ["sha": at, "dirty": false], "interrupted": false, "unevaluatedCount": 0,
                     "pendingKeys": [String](), "startedAt": started, "finishedAt": "2026-12-30T11:50:00Z",
-                    "results": [["status": status, "mutant": ["key": detected]]]]
-                let selection: [String: Any] = ["head": at, "builtFromHead": true, "exitStatus": 0,
-                                                "arguments": ["--only", detected]]
+                    "results": [["status": status, "mutant": ["key": detected], "killedBy": ["BTests/addedLater()"]]]]
+                let selection: [String: Any] = ["head": at, "builtFromHead": true, "exitStatus": 0, "arguments": arguments]
                 try JSONSerialization.data(withJSONObject: report).write(to: folder.appendingPathComponent("report.json"))
                 try JSONSerialization.data(withJSONObject: selection).write(to: folder.appendingPathComponent("selection.json"))
                 return folder.path
@@ -1226,12 +1227,22 @@ import Testing
                     "\(counted)")
             // A whole run that passed needs no run of --only
             #expect(try status([record(result: "passed", survived: nil)], runs: []) == "passed")
-            // (3) A survivor that no run of --only detects, that ran before the whole run, or none at all
-            #expect(try status([record()], runs: [onlyRun("Survived")]) == "missing")
-            #expect(try status([record()], runs: [onlyRun(started: "2026-12-30T11:00:00Z")]) == "missing")
-            #expect(try status([record()], runs: []) == "missing")
+            // (3) A survivor that no run of --only detects, that ran before the whole run, at another code, with another
+            // option, or none at all: the whole run proves nothing more
+            #expect(try status([record()], runs: [onlyRun("Survived")]) == "incomplete")
+            #expect(try status([record()], runs: [onlyRun(started: "2026-12-30T11:00:00Z")]) == "incomplete")
+            #expect(try status([record()], runs: []) == "incomplete")
             #expect(try status([record()], runs: [onlyRun()], facts: ["code diff \(only) \(Self.pullHead)": "Sources/A.swift\n"])
-                    == "missing")
+                    == "incomplete")
+            #expect(try status([record()], runs: [onlyRun(arguments: ["--only", detected, "--timeout-factor", "0.01"])])
+                    == "incomplete")
+            // The newest whole run at that code decides: a later one with a survivor that nothing detects
+            #expect(try status([record(result: "passed", survived: nil),
+                                record(change: ["ended": "2026-12-30T11:45:00Z"])], runs: [onlyRun()]) == "incomplete")
+            // A line without its base, its end or its killing tests
+            #expect(try status([record(change: ["since": NSNull(), "baseCommit": NSNull()])], runs: [onlyRun()]) == "missing")
+            #expect(try status([record(change: ["ended": NSNull()])], runs: [onlyRun()]) == "missing")
+            #expect(try status([record(change: ["killed": NSNull()])], runs: [onlyRun()]) == "missing")
             // (2) The code changed after the whole run
             #expect(try status([record()], runs: [onlyRun()], facts: ["code diff \(earlier) \(Self.pullHead)": "Sources/A.swift\n"])
                     == "missing")
@@ -1251,6 +1262,11 @@ import Testing
                                       facts: ["test names changed \(earlier) \(Self.pullHead)": ["keepsTheLine"]])
             let rows = (retested.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
             #expect(rows.first?["keys"] as? [String] == [killed], "\(rows)")
+            // A test that killed a survivor in the run of --only and that the merged head does not have
+            let dropped = try judged([record()], runs: [onlyRun()],
+                                     facts: ["test names changed \(only) \(Self.pullHead)": ["addedLater"]])
+            let droppedRows = (dropped.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
+            #expect(droppedRows.first?["keys"] as? [String] == [detected], "\(droppedRows)")
             let untouched = try judged([record()], runs: [onlyRun()])
             #expect(((untouched.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []).isEmpty)
         }

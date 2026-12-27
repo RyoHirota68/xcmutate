@@ -49,8 +49,8 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   request's lines (also a run of another head with the same diff); it decides only when it is newer than every other
   pass or failure of the row, and the commits of
   main after its merge base count as later for the tests changed later (below). A run of checks.yml counts only on the head itself. A whole run on an earlier head also counts with the
-  runs of --only for its survivors after it, when nothing of Sources/, Package.swift or Package.resolved changed from
-  that head on and each
+  runs of --only for its survivors after it, when nothing of CODE_PATHS (the code, the accepted mutants, the config,
+  scripts/self-mutation.sh) changed from that head on and each
   survivor is detected by such a run at a head with the same code, or explained (#542, whole_then_only_items; the
   runs are read from the folders given with --self-mutation-dir). A run that goes on (given the head, or a
   branch now at it) is running. Each is decided as a check on the candidate is, and the commands start only those
@@ -1287,11 +1287,13 @@ def local_pull_items(paths, target, explains, head=None, others=None, source=Non
     return [i for i in items if i not in counted or any(i is k for k in kept)]
 
 
-# What self-mutation builds and mutates: a pull request may change none of it after its whole run for that run to stand,
+# What self-mutation builds and mutates, and what decides its run (the accepted mutants, the config, the tests it leaves
+# out): a pull request may change none of it after its whole run for that run to stand,
 # with runs of --only for its survivors (#542). Its other changes are tests and their inputs (Tests/, Fixtures/,
 # scripts/fixtures/: read as changed tests, retest_items), or files that no test of self-mutation reads (documents, the
 # other scripts, whose tests self-mutation leaves out)
-CODE_PATHS = ("Sources/", "Package.swift", "Package.resolved")
+CODE_PATHS = ("Sources/", "Package.swift", "Package.resolved", "xcmutate.accepted.json", "xcmutate.yml",
+              "scripts/self-mutation.sh")
 
 
 def same_code(source, commit, head, candidate):
@@ -1312,8 +1314,8 @@ def same_code(source, commit, head, candidate):
 
 def only_runs(directories):
     """[(report, selection, directory)] of the runs of scripts/self-mutation.sh given with --self-mutation-dir that ran
-    chosen mutants (--only) whole, at any commit, on a clean tree, with the tool built from it (not with
-    --runner swiftpm, whose Survived is no result)."""
+    chosen mutants (--only, and no other argument) whole, at any commit, on a clean tree, with the tool built from it
+    (not with --runner swiftpm, whose Survived is no result)."""
     found = []
     run_checks = load("run-checks") if directories else None
     for directory in directories:
@@ -1323,9 +1325,14 @@ def only_runs(directories):
         report, selection = kept
         if run_checks.self_mutation_runner(selection.get("arguments")) == "swiftpm":
             continue
-        head = selection.get("head")
+        head, arguments = selection.get("head"), selection.get("arguments")
+        # Nothing but the keys: another option (a timeout, the tests to run) could change what it decides
+        keys = only_keys(arguments)
+        if not (isinstance(arguments, list) and keys and len(arguments) == len(keys) * 2
+                and all(a == "--only" for a in arguments[0::2])):
+            continue
         if (isinstance(head, str) and whole_run_at(report, selection, head) and selection.get("builtFromHead") is True
-                and isinstance(selection.get("exitStatus"), int) and only_keys(selection.get("arguments"))):
+                and isinstance(selection.get("exitStatus"), int)):
             found.append((report, selection, directory))
     return found
 
@@ -1335,19 +1342,19 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
     and the runs of --only after it (#542), counted only when all of these hold:
     (1) the run on A mutated the whole diff of the pull request at A (compared with A's merge base with main), on a
         clean tree, with the tool built from A, whose scripts fail on a Survived mutant, and it passed or failed only
-        on Survived mutants whose keys it recorded;
-    (2) A and the merged head hold the same code (same_code: from A on, nothing of Sources/, Package.swift or
-        Package.resolved changed);
+        on Survived mutants whose keys it recorded, with the tests that killed each mutant;
+    (2) A and the merged head hold the same code (same_code: from A on, nothing of CODE_PATHS changed);
     (3) each mutant that Survived on A is detected (Killed, Crash, Timeout or Accepted) by the newest run of --only
-        that names it, made after the run on A at a head with the same code as the merged head, or the description
+        that names it, made after the run on A at a head B with the same code as the merged head, or the description
         explains it as scripts/verify-pr.py reads it;
-    (4) the mutants that its tests killed on A whose killing tests changed from A on are run again at the candidate:
-        the item names A (testsFrom), and retest_items reads the tests changed from A to the merged head as well as
-        the commits of main after A's merge base.
-    Anything else leaves no item: the row stays as it was."""
+    (4) the mutants killed on A, and those detected on a head B, whose killing tests changed from A (or B) to the
+        merged head or in a commit of main after A's merge base, are run again at the candidate: the item names those
+        heads (testsFrom) and the killing tests of both (killed), which retest_items reads.
+    Of the whole runs on heads with the same code, the newest decides: when it does not meet (3), the row gets an
+    incomplete item from it, never an older pass. Anything else leaves no item: the row stays as it was."""
     if not target["label"].startswith("#") or source is None:
         return []
-    head, items = target["head"], []
+    head, found = target["head"], []
     for path in paths:
         try:
             with open(path, encoding="utf-8") as f:
@@ -1362,7 +1369,10 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
             if not isinstance(record, dict) or record.get("check") != "self-mutation":
                 continue
             earlier, line = record.get("head"), record.get("line") or ""
-            if not isinstance(earlier, str) or earlier == head or record.get("dirty") or record.get("builtFromHead") is not True:
+            since, ended = record.get("since") or record.get("baseCommit"), record.get("ended")
+            ended = normal_time(ended) if isinstance(ended, str) else None
+            if (not isinstance(earlier, str) or earlier == head or not isinstance(since, str) or not since or not ended
+                    or record.get("dirty") or record.get("builtFromHead") is not True):
                 continue
             if record.get("fallback") or FALLBACK_LINE in line or "INCOMPLETE" in line or record.get("exit") == 130:
                 continue
@@ -1374,8 +1384,10 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
                     continue
             else:
                 continue
+            killed = killed_by(path, record)
+            if not isinstance(killed, dict):
+                continue
             # (1) the whole diff of the pull request at A: compared with A's merge base with main
-            since = record.get("since") or record.get("baseCommit")
             try:
                 base = source.fact(f"merge base {since} {earlier}", lambda: (git("merge-base", since, earlier) or "").strip() or None)
                 fork = source.fact(f"merge base {candidate} {earlier}", lambda: (git("merge-base", candidate, earlier) or "").strip() or None)
@@ -1387,45 +1399,54 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
             # (2) the same code as the merged head
             if not same_code(source, earlier, head, candidate):
                 continue
-            # (3) every survivor detected by a later run of --only at a head with the same code, or explained
-            ended = normal_time(record.get("ended")) or ""
-            detected, explained, at, missing = [], [], ended, []
-            for key in survived:
-                newest = None
-                for report, selection, directory in runs:
-                    if key not in only_keys(selection.get("arguments")):
-                        continue
-                    if (normal_time(report.get("startedAt")) or "") < ended:
-                        continue
-                    result = next((r.get("status") for r in report.get("results") or [] if isinstance(r, dict)
-                                   and isinstance(r.get("mutant"), dict) and r["mutant"].get("key") == key), None)
-                    if result is None or not same_code(source, selection["head"], head, candidate):
-                        continue
-                    stamp = normal_time(report.get("finishedAt")) or ""
-                    if newest is None or stamp > newest[0]:
-                        newest = (stamp, result, selection["head"])
-                if newest and newest[1] in DETECTED:
-                    detected.append(newest[2][:12])
-                    at = max(at, newest[0])
-                elif survived_explained([key], target["body"], explains):
-                    explained.append(key)
-                else:
-                    missing.append(key)
-            if missing:
+            found.append((ended, path, number, record, earlier, line, since, base, survived, killed))
+    if not found:
+        return []
+    # The newest whole run at that code decides
+    ended, path, number, record, earlier, line, since, base, survived, killed = max(found, key=lambda f: f[0])
+    common = dict(source=f"local record {os.path.basename(path)}:{number}", commit=earlier,
+                  inputs={"base": record.get("base"), "since": since}, minutes=record.get("minutes"),
+                  sameChange={"head": earlier, "since": base})
+    # (3) every survivor detected by a later run of --only at a head with the same code, or explained
+    detected, explained, missing, at, heads, killed = [], [], [], ended, [earlier], dict(killed)
+    for key in survived:
+        newest = None
+        for report, selection, directory in runs:
+            if key not in only_keys(selection.get("arguments")):
                 continue
-            parts = [f"whole run on {earlier[:12]}: {line.split(' (Survived:')[0]}"]
-            if detected:
-                parts.append(f"{len(detected)} survivor{'s' if len(detected) != 1 else ''} detected by --only on"
-                             f" {', '.join(sorted(set(detected)))}")
-            if explained:
-                parts.append(f"{len(explained)} explained by the pull request")
-            parts.append("the same Sources/, Package.swift and Package.resolved since")
-            items.append(item("self-mutation", "passed", "; ".join(parts),
-                              source=f"local record {os.path.basename(path)}:{number}", commit=earlier,
-                              inputs={"base": record.get("base"), "since": since}, at=at or record.get("ended"),
-                              minutes=record.get("minutes"), killed=killed_by(path, record),
-                              sameChange={"head": earlier, "since": base}, testsFrom=earlier))
-    return items
+            if (normal_time(report.get("startedAt")) or "") < ended:
+                continue
+            result = next((r for r in report.get("results") or [] if isinstance(r, dict)
+                           and isinstance(r.get("mutant"), dict) and r["mutant"].get("key") == key), None)
+            if result is None or not same_code(source, selection["head"], head, candidate):
+                continue
+            stamp = normal_time(report.get("finishedAt")) or ""
+            if newest is None or stamp > newest[0]:
+                newest = (stamp, result, selection["head"])
+        if newest and newest[1].get("status") in DETECTED:
+            detected.append(newest[2][:12])
+            at = max(at, newest[0])
+            # Its killing tests, at that head: run again at the candidate when they changed from there on (4)
+            killers = newest[1].get("killedBy")
+            killed[key] = [t for t in killers if isinstance(t, str)] if isinstance(killers, list) else []
+            if newest[2] not in heads:
+                heads.append(newest[2])
+        elif survived_explained([key], target["body"], explains):
+            explained.append(key)
+        else:
+            missing.append(key)
+    if missing:
+        return [item("self-mutation", "incomplete", f"whole run on {earlier[:12]}: {len(missing)} of its survivors"
+                     f" were neither detected by a later run of --only at a head with the same code nor explained"
+                     f" ({', '.join(missing)})", at=ended, **common)]
+    parts = [f"whole run on {earlier[:12]}: {line.split(' (Survived:')[0]}"]
+    if detected:
+        parts.append(f"{len(detected)} survivor{'s' if len(detected) != 1 else ''} detected by --only on"
+                     f" {', '.join(sorted(set(detected)))}")
+    if explained:
+        parts.append(f"{len(explained)} explained by the pull request")
+    parts.append("the same code since")
+    return [item("self-mutation", "passed", "; ".join(parts), at=at, killed=killed, testsFrom=heads, **common)]
 
 
 def branch_head(source, branch):
@@ -2439,10 +2460,10 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
             rows.append(dict(row, status="incomplete", reason=f"GitHub did not tell which pull request merged a"
                              f" commit after it ({error}): make the report again"))
             continue
-        if newest.get("testsFrom"):
-            # A whole run on an earlier head with runs of --only after it (#542): the tests that the pull request
-            # itself changed from that head to its merged head count as changed later too
-            changed.append(({"commit": pull["head"]}, test_names_changed(source, newest["testsFrom"], pull["head"])))
+        for earlier in newest.get("testsFrom") or []:
+            # A whole run on an earlier head with runs of --only after it (#542): the tests that changed from that
+            # head (or the head of a run of --only) to the merged head count as changed later too
+            changed.append(({"commit": pull["head"]}, test_names_changed(source, earlier, pull["head"])))
         if since_then is None or any(names is None for _, names in changed):
             rows.append(dict(row, status="incomplete", reason="git could not tell which tests the commits after it"
                              " changed: make the report again"))
