@@ -102,10 +102,22 @@ func concurrently<Item: Sendable, Result: Sendable>(_ items: [Item], width: Int,
 /// while the file is open keeps it open for writing for as long as it runs, and running the script then fails with
 /// ETXTBSY ("Text file busy").
 func writeExecutable(_ text: String, to url: URL) throws {
-    let descriptor = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o755)
+    try writeClosedOnExec(Array(text.utf8), to: url, mode: 0o755)
+}
+
+/// Copies a file of the repository that a test may run as a program (a script of scripts/), with its permissions,
+/// through a descriptor with `O_CLOEXEC`, for the reason of writeExecutable: `FileManager.copyItem` writes through
+/// an inheritable descriptor too (#549).
+func copyExecutable(from source: URL, to target: URL) throws {
+    let mode = try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int ?? 0o644
+    try writeClosedOnExec(Array(try Data(contentsOf: source)), to: target, mode: mode_t(mode & 0o7777))
+}
+
+private func writeClosedOnExec(_ bytes: [UInt8], to url: URL, mode: mode_t) throws {
+    let descriptor = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode)
     guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     defer { close(descriptor) }
-    var rest = Array(text.utf8)[...]
+    var rest = bytes[...]
     while !rest.isEmpty {
         let written = rest.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
         if written < 0 {
@@ -114,5 +126,5 @@ func writeExecutable(_ text: String, to url: URL) throws {
         }
         rest = rest.dropFirst(written)
     }
-    guard fchmod(descriptor, 0o755) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    guard fchmod(descriptor, mode) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
 }
