@@ -172,9 +172,20 @@ import Testing
             let held = try WorkDirectoryLock.acquire(directory("cccc.noindex"), purpose: "run")
             defer { held.release() }
             #expect(WorkDirectoryInfo.removeUnused(olderThanDays: 0, keeping: [], cacheRoot: cache, now: now).isEmpty)
-            let removed = WorkDirectoryInfo.removeUnused(olderThanDays: 14, keeping: [directory("dddd.noindex")], cacheRoot: cache, now: now)
+            // The size is measured before the directory is removed, by what the test gives instead of `du` (whose
+            // 5 seconds a loaded Mac may exceed, #560); a directory whose size is not known is removed all the same
+            var measured: [String] = []
+            let removed = WorkDirectoryInfo.removeUnused(olderThanDays: 14, keeping: [directory("dddd.noindex")], cacheRoot: cache,
+                                                         now: now) { url in
+                #expect(FileManager.default.fileExists(atPath: url.appendingPathComponent("DerivedData/file").path))
+                measured.append(url.lastPathComponent)
+                return url.lastPathComponent == "aaaa.noindex" ? 4096 : nil
+            }
+            #expect(measured.sorted() == ["aaaa-2.noindex", "aaaa.noindex"])
             #expect(removed.map(\.entry.url.lastPathComponent).sorted() == ["aaaa-2.noindex", "aaaa.noindex"])
-            #expect(removed.allSatisfy { $0.unusedDays == 15 && ($0.entry.sizeBytes ?? 0) > 0 && $0.entry.info?.root == "/gone" })
+            #expect(removed.allSatisfy { $0.unusedDays == 15 && $0.entry.info?.root == "/gone" })
+            #expect(Dictionary(uniqueKeysWithValues: removed.map { ($0.entry.url.lastPathComponent, $0.entry.sizeBytes) })
+                    == ["aaaa.noindex": 4096, "aaaa-2.noindex": nil])
             let left = Set(try FileManager.default.contentsOfDirectory(atPath: cache.path))
             #expect(left == ["bbbb.noindex", "cccc.noindex", "dddd.noindex", "verify.noindex", "eeee.noindex", "ffff.noindex", "9999.noindex", "impact-App-aaaa.json"])
             #expect(FileManager.default.fileExists(atPath: base.appendingPathComponent("elsewhere/DerivedData/file").path))
