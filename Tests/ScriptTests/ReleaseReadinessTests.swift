@@ -1031,6 +1031,7 @@ import Testing
                 merged["change \(earlierSince) \(earlier)"] = ["base": earlierSince, "id": "1d"]
                 merged["change \(earlierSince) \(other)"] = ["base": earlierSince, "id": "2d"]
                 for commit in [a1, b2, Self.fixture.candidate] { merged["contains \(earlier) \(commit)"] = false }
+                merged["contains \(earlier) 4dffaf741c4934ddf5e05de591dc251b84b4bdc8"] = true
                 merged.merge(facts) { $1 }
                 answers["facts"] = merged
                 let file = directory.appendingPathComponent("replay-\(UUID().uuidString).json")
@@ -1058,6 +1059,10 @@ import Testing
             #expect(try row([on(earlier, Self.pullRecord(since: earlierSince, dirty: true))])["status"] as? String == "stale")
             #expect(try row([on(earlier, Self.pullRecord(since: earlierSince, builtFromHead: false))])["status"] as? String
                     == "incomplete")
+            // The earlier head's scripts passed self-mutation whatever survived (before #226): its line proves nothing
+            let oldScripts = try #require(try judged([on(earlier, Self.pullRecord(since: earlierSince))],
+                                                     facts: ["contains \(earlier) 4dffaf741c4934ddf5e05de591dc251b84b4bdc8": false]).pulls["#501"])
+            #expect(oldScripts["status"] as? String == "incomplete", "\(oldScripts)")
             // The description explains the survivors of the earlier head's run, as it would those of the head's
             let note = "self-mutation: 2 mutants: 1 Killed, 1 Survived (Survived: add a test, ...)"
             let explained = try row([on(earlier, Self.pullRecord(result: "failed", since: earlierSince,

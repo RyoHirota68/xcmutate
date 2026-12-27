@@ -164,7 +164,9 @@ calls.
    ([#534](https://github.com/RyoHirota68/xcmutate/issues/534)). A resolved conflict or any other changed line gives
    another patch-id, and that line does not count. The newest of the matching lines decides, and the description
    explains its survivors in the same way. Such a run had the tests of `main` at its own merge base, so the commits of
-   `main` after that one, which its head did not have, count as later commits below. When the merged head is not in
+   `main` after that one, which its head did not have, count as later commits below; the code that `main` changed
+   between the two merge bases is treated as that of pull requests merged after it, whose runs do not mutate its lines
+   again either. Its scripts, too, must fail self-mutation on a Survived mutant (#226). When the merged head is not in
    the clone, the row says so (`git fetch origin pull/<number>/head`). A run of `checks.yml` counts only on the head
    itself. A pull request that changes only tests gets no row, and no pull request's run mutates the lines of earlier
    ones again.

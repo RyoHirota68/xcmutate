@@ -1139,11 +1139,15 @@ def change_id(source, since, head):
         return {"base": base.strip(), "id": words[0]} if words else None
     if not (since and head):
         return None
-    try:
-        return source.fact(f"change {since} {head}", compute)
-    except Failure:
-        # A replayed file without that fact: not known, so not the same change
-        return None
+
+    def recorded():
+        try:
+            return source.fact(f"change {since} {head}", compute)
+        except Failure:
+            # A replayed file without that fact: not known, so not the same change
+            return None
+    # Read once for every row and line of results.jsonl that asks (each takes three runs of git)
+    return cached(("change", since, head), recorded)
 
 
 def same_change(source, target, record):
@@ -1187,6 +1191,17 @@ def local_pull_items(paths, target, explains, head=None, others=None, source=Non
                     continue
                 same = same_change(source, target, record)
                 if not same:
+                    continue
+                # The line was written by the earlier head's scripts: they must fail self-mutation on a Survived mutant
+                # too (#226), whatever the merged head's do
+                try:
+                    current = contains(source, same["head"], FAILS_ON_SURVIVED)
+                except Failure:
+                    current = False
+                if not current:
+                    items.append(item("self-mutation", "incomplete", f"{OLD_RUNNER_REASON}{rebased(same)}",
+                                      source=f"local record {os.path.basename(path)}:{number}",
+                                      commit=record.get("head"), at=record.get("ended"), sameChange=same))
                     continue
             toolchain = ", ".join(t for t in (record.get("toolchain") or {}).values() if t) or None
             # A line written before results.jsonl recorded --since: its base given as a commit (or a branch at it)
