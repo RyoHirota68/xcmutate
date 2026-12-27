@@ -1314,10 +1314,11 @@ def same_code(source, commit, head, before):
 
 
 def only_runs(directories):
-    """[(report, selection, plain)] of the runs of scripts/self-mutation.sh given with --self-mutation-dir that ran
-    chosen mutants (--only) whole, at any commit, on a clean tree, with the tool built from it (not with --runner
-    swiftpm, whose Survived is no result). plain: given nothing but --only, so that its detection can count; a run
-    with another option (a timeout, the tests to run) can only show that a mutant was not detected."""
+    """[(report, selection, plain, whole)] of the runs of scripts/self-mutation.sh given with --self-mutation-dir that
+    ran chosen mutants (--only) at a commit (its full SHA), on a clean tree, with the tool built from it (not with
+    --runner swiftpm, whose Survived is no result). plain: given nothing but --only; whole: it ran every chosen mutant
+    and recorded its end. Only a detection of a plain and whole run can count; any of them can show that a mutant was
+    not detected (also one with another option, such as a timeout, or one cut short)."""
     found = []
     run_checks = load("run-checks") if directories else None
     for directory in directories:
@@ -1331,9 +1332,12 @@ def only_runs(directories):
         keys = only_keys(arguments)
         plain = (isinstance(arguments, list) and len(arguments) == len(keys) * 2
                  and all(a == "--only" for a in arguments[0::2]))
-        if (keys and isinstance(head, str) and whole_run_at(report, selection, head)
-                and selection.get("builtFromHead") is True and isinstance(selection.get("exitStatus"), int)):
-            found.append((report, selection, plain))
+        commit = report.get("commit") if isinstance(report.get("commit"), dict) else {}
+        if not (keys and isinstance(head, str) and SHA.match(head) and selection.get("builtFromHead") is True
+                and commit.get("sha") == head and commit.get("dirty") is False and not commit.get("configChanged")):
+            continue
+        whole = whole_run_at(report, selection, head) and isinstance(selection.get("exitStatus"), int)
+        found.append((report, selection, plain, whole))
     return found
 
 
@@ -1395,7 +1399,10 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
             if not base or base != fork:
                 continue
             # (2) the same code as the merged head
-            if not same_code(source, earlier, head, target["since"]):
+            try:
+                if not same_code(source, earlier, head, target["since"]):
+                    continue
+            except Failure:
                 continue
             found.append((ended, path, number, record, earlier, line, since, base))
     if not found:
@@ -1463,7 +1470,7 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
         return any(k in after and k not in before for k in killers)
     for key in survived:
         results, weak = [], []
-        for report, selection, plain in runs:
+        for report, selection, plain, whole in runs:
             if key not in only_keys(selection.get("arguments")):
                 continue
             result = next((r for r in report.get("results") or [] if isinstance(r, dict)
@@ -1473,9 +1480,12 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
             if result.get("status") not in DETECTED:
                 # Any clean run that did not detect it, whatever its options or time
                 weak.append((selection["head"], result))
-            if (not plain or (normal_time(report.get("startedAt")) or "") < ended
-                    or not same_code(source, selection["head"], head, target["since"])
-                    or (result.get("status") in DETECTED and not new_killer(selection["head"], result))):
+            try:
+                if (not plain or not whole or (normal_time(report.get("startedAt")) or "") < ended
+                        or not same_code(source, selection["head"], head, target["since"])
+                        or (result.get("status") in DETECTED and not new_killer(selection["head"], result))):
+                    continue
+            except Failure:
                 continue
             results.append((normal_time(report.get("finishedAt")) or "", result, selection["head"]))
         newest = max(results, key=lambda r: r[0], default=None)
@@ -1484,10 +1494,19 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
             # any head with the same code that has a test that detected it
             killers = {test_function(t) for t in newest[1].get("killedBy") or [] if isinstance(t, str)}
             def vetoes(commit):
+                """Whether a miss at a head decides: at the same head, at a head that git cannot read (whether it
+                has the test and the code is not known), or at one with the same code and a test that detected it."""
                 if commit == newest[2]:
                     return True
-                declared = test_functions(source, commit)
-                return (declared is None or bool(killers & set(declared))) and same_code(source, commit, head, target["since"])
+                try:
+                    declared = test_functions(source, commit)
+                    if declared is None:
+                        return True
+                    if not killers & set(declared):
+                        return False
+                    return same_code(source, commit, head, target["since"])
+                except Failure:
+                    return True
             miss = next((r for h, r in weak if vetoes(h)), None)
             if miss is not None:
                 newest = (newest[0], miss, newest[2])
@@ -2570,10 +2589,15 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         # a head, the tests that changed from that head to the merged head count as changed later too; for the
         # mutants that no test reached on it, any test that changed from it on
         groups = newest.get("testsFrom") if isinstance(newest.get("testsFrom"), dict) else {}
-        own = {h: test_names_changed(source, h, pull["head"]) for h in groups}
+        def names_since(commit):
+            try:
+                return test_names_changed(source, commit, pull["head"])
+            except Failure:
+                return None
+        own = {h: names_since(h) for h in groups}
         reach = newest.get("reach") if isinstance(newest.get("reach"), dict) else {}
         if reach.get("keys") and reach.get("head") not in own:
-            own[reach["head"]] = test_names_changed(source, reach["head"], pull["head"])
+            own[reach["head"]] = names_since(reach["head"])
         if since_then is None or any(names is None for _, names in changed) or any(n is None for n in own.values()):
             rows.append(dict(row, status="incomplete", reason="git could not tell which tests the commits after it"
                              " changed: make the report again"))

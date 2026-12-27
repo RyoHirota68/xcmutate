@@ -1201,12 +1201,13 @@ import Testing
                 return String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
             }
             func onlyRun(_ status: String = "Killed", head: String? = nil, started: String = "2026-12-30T11:40:00Z",
-                         finished: String = "2026-12-30T11:50:00Z", arguments: [String] = ["--only", detected]) throws -> String {
+                         finished: String = "2026-12-30T11:50:00Z", arguments: [String] = ["--only", detected],
+                         interrupted: Bool = false) throws -> String {
                 let folder = directory.appendingPathComponent(UUID().uuidString)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let at = head ?? only
                 let report: [String: Any] = [
-                    "commit": ["sha": at, "dirty": false], "interrupted": false, "unevaluatedCount": 0,
+                    "commit": ["sha": at, "dirty": false], "interrupted": interrupted, "unevaluatedCount": 0,
                     "pendingKeys": [String](), "startedAt": started, "finishedAt": finished,
                     "results": [["status": status, "mutant": ["key": detected], "killedBy": ["BTests/addedLater()"]]]]
                 let selection: [String: Any] = ["head": at, "builtFromHead": true, "exitStatus": 0, "arguments": arguments]
@@ -1259,6 +1260,12 @@ import Testing
                                                   onlyRun()]) == "incomplete")
             #expect(try status([record()], runs: [onlyRun("Survived", started: "2026-12-30T11:00:00Z",
                                                           finished: "2026-12-30T11:10:00Z"), onlyRun()]) == "incomplete")
+            // ... a run cut short, and a run at a head that git cannot read (the replay has no fact of it)
+            #expect(try status([record()], runs: [onlyRun("Survived", interrupted: true), onlyRun()]) == "incomplete")
+            let unknown = "0d0d" + String(repeating: "0", count: 36)
+            #expect(try status([record()], runs: [onlyRun("Survived", head: unknown), onlyRun()]) == "incomplete")
+            // A head that is not a full SHA is not read
+            #expect(try status([record()], runs: [onlyRun(head: "--output=x")]) == "incomplete")
             // The newest whole run at that code decides, also when it does not count: a later one with a survivor that
             // nothing detects, or one that failed for another reason
             #expect(try status([record(result: "passed", survived: nil),
