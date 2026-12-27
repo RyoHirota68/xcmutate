@@ -2920,7 +2920,8 @@ final class MutantExecutor: @unchecked Sendable {
                 if let second = outcome {
                     if second.status.isDetected {
                         outcome?.detail = (second.detail.map { $0 + "; " } ?? "") + "confirmed: failed again right after the tests had passed without mutants"
-                    } else if second.status == .survived, outsideReach {
+                    } else if second.status == .survived,
+                              ConfirmationPolicy.tellsFailureOutsideReach(repeated: outsideReach, rechecking: rechecking, afterOwnPassingRun: afterOwnRun) {
                         unconfirmedKills += 1
                         if rechecking { recheckFailuresNotRepeated += 1 }
                         let tests = first.killedBy.prefix(3).joined(separator: ", ")
