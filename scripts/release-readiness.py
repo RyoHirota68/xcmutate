@@ -1222,13 +1222,13 @@ def local_pull_items(paths, target, explains, head=None, others=None, source=Non
                     current = False
                 if not current:
                     items.append(item("self-mutation", "incomplete", f"{OLD_RUNNER_REASON}{rebased(same)}",
-                                      source=f"local record {os.path.basename(path)}:{number}",
+                                      source=f"local record {os.path.basename(path)}:{number}", record=f"{os.path.abspath(path)}:{number}",
                                       commit=record.get("head"), at=record.get("ended"), sameChange=same))
                     continue
             toolchain = ", ".join(t for t in (record.get("toolchain") or {}).values() if t) or None
             # A line written before results.jsonl recorded --since: its base given as a commit (or a branch at it)
             since = record.get("since") or record.get("baseCommit")
-            common = dict(source=f"local record {os.path.basename(path)}:{number}", commit=record.get("head"),
+            common = dict(source=f"local record {os.path.basename(path)}:{number}", record=f"{os.path.abspath(path)}:{number}", commit=record.get("head"),
                           toolchain=toolchain, inputs={"base": record.get("base"), "since": since},
                           at=record.get("ended"), minutes=record.get("minutes"))
             if same:
@@ -1314,9 +1314,10 @@ def same_code(source, commit, head, before):
 
 
 def only_runs(directories):
-    """[(report, selection, directory)] of the runs of scripts/self-mutation.sh given with --self-mutation-dir that ran
-    chosen mutants (--only, and no other argument) whole, at any commit, on a clean tree, with the tool built from it
-    (not with --runner swiftpm, whose Survived is no result)."""
+    """[(report, selection, plain)] of the runs of scripts/self-mutation.sh given with --self-mutation-dir that ran
+    chosen mutants (--only) whole, at any commit, on a clean tree, with the tool built from it (not with --runner
+    swiftpm, whose Survived is no result). plain: given nothing but --only, so that its detection can count; a run
+    with another option (a timeout, the tests to run) can only show that a mutant was not detected."""
     found = []
     run_checks = load("run-checks") if directories else None
     for directory in directories:
@@ -1327,14 +1328,12 @@ def only_runs(directories):
         if run_checks.self_mutation_runner(selection.get("arguments")) == "swiftpm":
             continue
         head, arguments = selection.get("head"), selection.get("arguments")
-        # Nothing but the keys: another option (a timeout, the tests to run) could change what it decides
         keys = only_keys(arguments)
-        if not (isinstance(arguments, list) and keys and len(arguments) == len(keys) * 2
-                and all(a == "--only" for a in arguments[0::2])):
-            continue
-        if (isinstance(head, str) and whole_run_at(report, selection, head) and selection.get("builtFromHead") is True
-                and isinstance(selection.get("exitStatus"), int)):
-            found.append((report, selection, directory))
+        plain = (isinstance(arguments, list) and len(arguments) == len(keys) * 2
+                 and all(a == "--only" for a in arguments[0::2]))
+        if (keys and isinstance(head, str) and whole_run_at(report, selection, head)
+                and selection.get("builtFromHead") is True and isinstance(selection.get("exitStatus"), int)):
+            found.append((report, selection, plain))
     return found
 
 
@@ -1351,8 +1350,10 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
     (4) the mutants killed on A, and those detected on a head B, whose killing tests changed from A (or B) to the
         merged head or in a commit of main after A's merge base, are run again at the candidate: the item names those
         heads (testsFrom) and the killing tests of both (killed), which retest_items reads.
-    Of the whole runs on heads with the same code, the newest decides: when it does not meet (3), the row gets an
-    incomplete item from it, never an older pass. Anything else leaves no item: the row stays as it was."""
+    Of the whole runs on earlier heads (not the merged head) with the same code, the newest decides whatever it says:
+    when it does not count or does not meet (3), it gives an incomplete item, never a pass from an older one of them.
+    The runs on the merged head and the other runs of the same change are read by local_pull_items as before.
+    Anything else leaves no item: the row stays as it was."""
     if not target["label"].startswith("#") or source is None:
         return []
     head, found = target["head"], []
@@ -1392,7 +1393,7 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
     # The newest whole run at that code decides, whatever it says: one that does not count leaves the row incomplete,
     # never an older pass
     ended, path, number, record, earlier, line, since, base = max(found, key=lambda f: f[0])
-    common = dict(source=f"local record {os.path.basename(path)}:{number}", commit=earlier,
+    common = dict(source=f"local record {os.path.basename(path)}:{number}", record=f"{os.path.abspath(path)}:{number}", commit=earlier,
                   inputs={"base": record.get("base"), "since": since}, minutes=record.get("minutes"),
                   sameChange={"head": earlier, "since": base}, wholeThenOnly=True)
 
@@ -1431,23 +1432,26 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
         except Failure:
             return False
     for key in survived:
-        results = []
-        for report, selection, directory in runs:
+        results, weak = [], {}
+        for report, selection, plain in runs:
             if key not in only_keys(selection.get("arguments")):
-                continue
-            if (normal_time(report.get("startedAt")) or "") < ended:
                 continue
             result = next((r for r in report.get("results") or [] if isinstance(r, dict)
                            and isinstance(r.get("mutant"), dict) and r["mutant"].get("key") == key), None)
-            if (result is None or not same_code(source, selection["head"], head, target["since"])
+            if result is None:
+                continue
+            if result.get("status") not in DETECTED:
+                # Any clean run at a head that did not detect it, whatever its options or time
+                weak.setdefault(selection["head"], result)
+            if (not plain or (normal_time(report.get("startedAt")) or "") < ended
+                    or not same_code(source, selection["head"], head, target["since"])
                     or not other_tests(selection["head"])):
                 continue
             results.append((normal_time(report.get("finishedAt")) or "", result, selection["head"]))
         newest = max(results, key=lambda r: r[0], default=None)
-        if newest:
+        if newest and newest[2] in weak:
             # At the newest run's head, a run that did not detect it decides over one that did (as at the candidate)
-            weak = [r for r in results if r[2] == newest[2] and r[1].get("status") not in DETECTED]
-            newest = weak[-1] if weak else newest
+            newest = (newest[0], weak[newest[2]], newest[2])
         if newest and newest[1].get("status") in DETECTED:
             detected.append(newest[2][:12])
             at = max(at, newest[0])
@@ -1988,8 +1992,12 @@ def pull_items(source, facts, candidate, local, unread, batches=(), directories=
                     + truncated)
         # A whole run that counts with the runs of --only after it stands for its own line read as a run of the same
         # change (a rebase after it): that line's survivors are answered there
-        counted = {e["source"] for e in evidence if e.get("wholeThenOnly") and e["status"] == "passed"}
-        evidence = [e for e in evidence if e.get("wholeThenOnly") or not e.get("sameChange") or e.get("source") not in counted]
+        # (by the file's whole path and the line: every worktree's file is named results.jsonl)
+        counted = {e["record"] for e in evidence if e.get("wholeThenOnly") and e["status"] == "passed"}
+        evidence = [e for e in evidence if e.get("wholeThenOnly") or not e.get("sameChange") or e.get("record") not in counted]
+        for e in evidence:
+            # A local path stays out of the report
+            e.pop("record", None)
         # A run of the same change on another head decides only when it is newer than every other pass or failure of
         # the row (on the head itself, local or on GitHub, or of its batch, which had the head's tests)
         on_head = [normal_time(e.get("at")) or "" for e in evidence

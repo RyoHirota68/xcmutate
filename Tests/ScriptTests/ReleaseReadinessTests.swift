@@ -1244,6 +1244,11 @@ import Testing
             #expect(try status([record()], runs: [onlyRun("Survived"), onlyRun(finished: "2026-12-30T11:55:00Z")]) == "incomplete")
             #expect(try status([record()], runs: [onlyRun("Survived"), onlyRun(head: second, finished: "2026-12-30T11:55:00Z")])
                     == "passed")
+            // ... also a run at that head with another option, or from before the whole run
+            #expect(try status([record()], runs: [onlyRun("Survived", arguments: ["--only", detected, "--timeout-factor", "5"]),
+                                                  onlyRun()]) == "incomplete")
+            #expect(try status([record()], runs: [onlyRun("Survived", started: "2026-12-30T11:00:00Z",
+                                                          finished: "2026-12-30T11:10:00Z"), onlyRun()]) == "incomplete")
             // The newest whole run at that code decides, also when it does not count: a later one with a survivor that
             // nothing detects, or one that failed for another reason
             #expect(try status([record(result: "passed", survived: nil),

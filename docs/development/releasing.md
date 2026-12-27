@@ -183,12 +183,14 @@ calls.
    `xcmutate.yaml`, `xcmutate.config.json`) and `scripts/self-mutation.sh`: the diff between them touches none of these, or, after a rebase onto a later `main`, what each
    one changed of them since its merge base is the same diff, as above; (3) each mutant that Survived on A is detected
    (Killed, Crash, Timeout or Accepted) by the newest run of `--only` that names it (given nothing but `--only`), made
-   after the run on A at a head B with the same code and other tests than A, where no run at B left it undetected, or
+   after the run on A at a head B with the same code and other tests than A, where no run of `--only` at B (with any
+   options, at any time) left it undetected, or
    the description explains it; (4) the mutants killed on A or
    detected on B, whose killing tests changed from A or B to the merged head or in a commit of `main` after A's merge
-   base, are run again at the candidate as below. Of the whole runs at that code, the newest decides, whatever it says:
-   when it does not count (another failure, no keys or killing tests recorded) or one of its survivors is neither
-   detected nor explained, the row gets an incomplete line from it, not an older pass. A merge base is taken with
+   base, are run again at the candidate as below. Of the whole runs on earlier heads with that code, the newest decides,
+   whatever it says: when it does not count (another failure, no keys or killing tests recorded) or one of its
+   survivors is neither detected nor explained, it gives an incomplete line, not a pass from an older one of them
+   (runs on the merged head and other runs of the same change count as described above). A merge base is taken with
    `main` before the merge, so this also holds for a pull request merged with a merge commit. The runs of `--only` are read from the folders of `scripts/self-mutation.sh` given with
    `--self-mutation-dir` (its `report.json` and `selection.json`): keep that folder after such a run, as
    `results.jsonl` is kept. Every line of code of the merged head was mutated in a whole run with the same code, and
