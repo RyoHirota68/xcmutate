@@ -418,6 +418,30 @@ struct UnitsAndDirectLaunchTests {
         #expect(!reset && !next)
     }
 
+    /// #529: with shared processes, a run stopped at its first failing test is started by whoever starts the shared
+    /// processes, until its worker lost three such runs in a row; then by xcodebuild, whatever starts the shared
+    /// processes. With `--launch-directly` the tool always starts it (that worker's own fallback is elsewhere).
+    @Test func firstFailureRunsGoToXcodebuildOnlyOnTheWorkerThatLostThem() {
+        typealias E = MutantExecutor
+        #expect(E.firstFailureLauncher(directOnly: false, sessionLauncher: .direct, byXcodebuild: false) == .direct)
+        #expect(E.firstFailureLauncher(directOnly: false, sessionLauncher: .direct, byXcodebuild: true) == .xcodebuild)
+        #expect(E.firstFailureLauncher(directOnly: false, sessionLauncher: .xcodebuild, byXcodebuild: false) == .xcodebuild)
+        #expect(E.firstFailureLauncher(directOnly: true, sessionLauncher: .xcodebuild, byXcodebuild: true) == .direct)
+    }
+
+    /// #529: only a process that the tool started says anything about the destination; one without a result is a
+    /// loss (settled later), one with a result breaks the series.
+    @Test func onlyFirstFailureRunsInProcessesTheToolStartedCount() {
+        #expect(MutantExecutor.firstFailureLoss(launcher: .direct, noResult: true) == true)
+        #expect(MutantExecutor.firstFailureLoss(launcher: .direct, noResult: false) == false)
+        #expect(MutantExecutor.firstFailureLoss(launcher: .xcodebuild, noResult: true) == nil)
+        #expect(MutantExecutor.firstFailureLoss(launcher: .xcodebuild, noResult: false) == nil)
+        // Three settled losses in a row on one worker switch it; a run with a result in between starts the count again
+        var losses = MutantExecutor.LaunchLosses()
+        let series = [true, true, false, true, true, true].map { losses.shouldDisable(worker: 0, fallback: $0 ? "no result" : nil) }
+        #expect(series == [false, false, false, false, false, true])
+    }
+
     /// A process started by the tool that ended without a result counts against the destination only when the run
     /// under xcodebuild that follows neither crashes nor hangs: a mutant that hangs everywhere says nothing about it.
     @Test func aLostLaunchCountsOnlyWhenXcodebuildDoesNotCrashOrHangToo() {
@@ -425,6 +449,8 @@ struct UnitsAndDirectLaunchTests {
         #expect(!MutantExecutor.LaunchLosses.isLoss("test count") && !MutantExecutor.LaunchLosses.isLoss(nil))
         #expect(!MutantExecutor.LaunchLosses.counts(after: .timeout) && !MutantExecutor.LaunchLosses.counts(after: .crash))
         #expect(MutantExecutor.LaunchLosses.counts(after: .killed) && MutantExecutor.LaunchLosses.counts(after: .survived))
+        // xcodebuild's host ended unexpectedly too, after a failing test (Killed) or before the switch (RunnerError)
+        #expect(!MutantExecutor.LaunchLosses.counts(after: .killed, hostEnded: true) && !MutantExecutor.LaunchLosses.counts(after: .runnerError, hostEnded: true))
     }
 
     @Test func theStatisticsOfLaunchingDirectlyAddUp() {

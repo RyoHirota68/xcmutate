@@ -197,17 +197,70 @@ final class MutantExecutor: @unchecked Sendable {
 
         /// Whether the process that ended without a result counts against the destination, after the run under
         /// xcodebuild gave `status`: not when the mutant crashed or hung there as well (it is the mutant's doing).
-        static func counts(after status: MutantStatus) -> Bool { status != .crash && status != .timeout }
+        /// `hostEnded`: xcodebuild's host ended unexpectedly in that run, whatever the verdict (a test that failed
+        /// before the crash makes it a Killed; one before the switch was evaluated, a RunnerError). The mutant crashes
+        /// the host there too, maybe after another test than in the driver's run: not counted either.
+        static func counts(after status: MutantStatus, hostEnded: Bool = false) -> Bool { status != .crash && status != .timeout && !hostEnded }
     }
 
     /// Call after the run under xcodebuild that followed a process started by the tool that ended without a result.
-    private func settleLostLaunch(_ worker: Worker, reason: String, status: MutantStatus) {
-        guard LaunchLosses.counts(after: status), !runStop.isStopped else { return }
+    /// At the third such loss in a row on `worker`: with `--launch-directly`, the worker leaves its runs to
+    /// xcodebuild; with shared processes, only its runs stopped at the first failing test (`launchFirstFailuresByXcodebuild`).
+    private func settleLostLaunch(_ worker: Worker, reason: String, status: MutantStatus, hostEnded: Bool) {
+        guard LaunchLosses.counts(after: status, hostEnded: hostEnded), !runStop.isStopped else { return }
         locked {
-            if launchLosses.shouldDisable(worker: worker.index, fallback: "no result") { disableDirectLaunch(worker, reason: reason) }
+            guard launchLosses.shouldDisable(worker: worker.index, fallback: "no result") else { return }
+            if directOnly { disableDirectLaunch(worker, reason: reason) } else { launchFirstFailuresByXcodebuild(worker, reason: reason) }
         }
     }
     private var launchLosses = LaunchLosses()
+    /// With shared processes: workers whose runs stopped at the first failing test are launched by xcodebuild, after
+    /// three such runs in a row in processes that the tool started ended without a result (#529).
+    private var firstFailureByXcodebuild: Set<Int> = []
+
+    /// Who starts the process of a run stopped at its first failing test: the tool with `--launch-directly`; with
+    /// shared processes, whoever starts them, unless the worker's own runs of this kind were lost too often.
+    static func firstFailureLauncher(directOnly: Bool, sessionLauncher: SharedProcess.Launcher, byXcodebuild: Bool) -> SharedProcess.Launcher {
+        if directOnly { return .direct }
+        return byXcodebuild ? .xcodebuild : sessionLauncher
+    }
+
+    /// What a run stopped at its first failing test, with shared processes, says about whether `launchLosses` should
+    /// count: nil when the tool did not start its process (xcodebuild did); true when that process ended without a
+    /// result (it did not launch, crashed or hung), settled by the run under xcodebuild that follows; false when it
+    /// gave a result, which shows that the destination still takes such hosts. Only these runs count: a shared process
+    /// that gives results says nothing about them, and the switch (`launchFirstFailuresByXcodebuild`) is about them alone.
+    static func firstFailureLoss(launcher: SharedProcess.Launcher, noResult: Bool) -> Bool? {
+        launcher == .direct ? noResult : nil
+    }
+
+    /// With shared processes: counts a run stopped at its first failing test (`firstFailureLoss`). A loss is not counted
+    /// here but handed on in `lost`, for `settleLostLaunch` once the run under xcodebuild has said whether the mutant
+    /// crashes or hangs there too; a run with a result breaks the worker's series.
+    private func countFirstFailureLaunch(_ worker: Worker, launcher: SharedProcess.Launcher, noResult: Bool, outcome: SharedProcess.SessionResult,
+                                         lost: inout String?) {
+        guard !directOnly, let loss = Self.firstFailureLoss(launcher: launcher, noResult: noResult) else { return }
+        if loss {
+            lost = "three runs in a row of a mutant against all selected tests, in processes that the tool started, ended without a result, and the runs under xcodebuild that followed did not crash or hang (last: \(SharedProcess.exitDescription(outcome.exitCode)); log: \(outcome.log))"
+        } else {
+            locked { _ = launchLosses.shouldDisable(worker: worker.index, fallback: nil) }
+        }
+    }
+
+    /// Call with the lock held. `firstFailureLauncher` for `worker`.
+    private func firstFailureLauncher(_ worker: Worker) -> SharedProcess.Launcher {
+        Self.firstFailureLauncher(directOnly: directOnly, sessionLauncher: sessionLauncher, byXcodebuild: firstFailureByXcodebuild.contains(worker.index))
+    }
+
+    /// Call with the lock held. With shared processes: later runs of mutants against all selected tests on `worker`
+    /// are launched by xcodebuild, still stopped at the first failing test; shared processes keep their launcher.
+    private func launchFirstFailuresByXcodebuild(_ worker: Worker, reason: String) {
+        guard firstFailureByXcodebuild.insert(worker.index).inserted else { return }
+        let on = workers.count > 1 ? " on worker \(worker.index + 1)" : ""
+        let message = "the tool stops starting the test host itself for mutants that run by themselves against all selected tests\(on): xcodebuild starts those runs from here on, still stopped at the first failing test. Shared processes are not affected, nor are the results; each such mutant costs a launch by xcodebuild instead. Why: \(reason)\(reason.hasSuffix(".") ? "" : ".")"
+        progress(message)
+        warnings.append(RunWarning(kind: "directLaunchUnavailable", message: message))
+    }
     /// With `--launch-directly`, mutants run one per process: the driver is there, shared processes are not.
     private var directOnly: Bool { inputs.shared != nil && !inputs.sharedSessions }
     /// Workers that passed the run without mutants (index 0 always).
@@ -588,15 +641,15 @@ final class MutantExecutor: @unchecked Sendable {
     /// One run of `mutant` against all selected tests by the driver, with the mutant on from the start, stopped at the
     /// first failing test. Returns the observation when the driver gave an answer: every test passed (as many as in
     /// the baseline), or tests failed with the switch evaluated as active. nil: run it under xcodebuild instead.
-    /// `lost`: with `--launch-directly`, why the process ended without a result (a crash or a hang); whether that
-    /// counts against the destination is decided by the run under xcodebuild that follows (`settleLostLaunch`).
+    /// `lost`: why a process that the tool started ended without a result (a crash, a hang, a launch that failed);
+    /// whether that counts against the destination is decided by the run under xcodebuild that follows (`settleLostLaunch`).
     /// `noResult`: a process that the tool started ended without a result (it did not launch, crashed or hung), so a
     /// run without mutants in such a process may not work either.
     private func runToFirstFailure(_ mutant: Mutant, worker: Worker, planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?),
                                    attempt: Int, lost: inout String?, noResult: inout Bool) throws -> (MutantObservation, log: String)? {
         guard let setup = inputs.shared else { return nil }
-        if setup.units.count > 1 { return try runUnitsToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt, noResult: &noResult) }
-        let launcher = directOnly ? .direct : locked { sessionLauncher }
+        if setup.units.count > 1 { return try runUnitsToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt, lost: &lost, noResult: &noResult) }
+        let launcher = locked { firstFailureLauncher(worker) }
         let directory = inputs.session.sessionsDirectory.appendingPathComponent("first-failure-w\(worker.index)")
         let trace = inputs.session.tracesDirectory.appendingPathComponent("\(mutant.id)-first-failure.trace")
         try? FileManager.default.removeItem(at: trace)
@@ -612,6 +665,7 @@ final class MutantExecutor: @unchecked Sendable {
         let activated = Trace.read(trace).activated.contains(mutant.id)
         if launcher == .direct { giveUpAfterBackground(outcome, worker: worker, directory: directory, name: "direct-launch-first-failure-\(mutant.id)") }
         if launcher == .direct, outcome.unusable != nil || outcome.ending != .done || outcome.events.single == nil { noResult = true }
+        countFirstFailureLaunch(worker, launcher: launcher, noResult: noResult, outcome: outcome, lost: &lost)
         let expected = planned.evidence.testCount
         // --launch-directly: what the run showed, and why a run that gives no verdict is made again under xcodebuild
         if directOnly {
@@ -676,12 +730,13 @@ final class MutantExecutor: @unchecked Sendable {
     /// switch evaluated there (`UnitFirstFailure`). nil: run it under xcodebuild instead (a crash, a hang, another
     /// count, a failure without the record of the switch in that unit, an interruption).
     private func runUnitsToFirstFailure(_ mutant: Mutant, worker: Worker, planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?),
-                                        attempt: Int, noResult: inout Bool) throws -> (MutantObservation, log: String)? {
+                                        attempt: Int, lost: inout String?, noResult: inout Bool) throws -> (MutantObservation, log: String)? {
         guard let setup = inputs.shared, let expected = unitCounts(planned: planned) else { return nil }
-        let launcher = locked { sessionLauncher }
+        let launcher = locked { firstFailureLauncher(worker) }
         let limit = timeout(for: nil)
         var runs: [UnitFirstFailure.UnitRun] = []
         var log = ""
+        var last: SharedProcess.SessionResult?
         for unit in setup.units.indices {
             let directory = inputs.session.sessionsDirectory.appendingPathComponent("first-failure-w\(worker.index)-u\(unit)")
             let trace = inputs.session.tracesDirectory.appendingPathComponent("\(mutant.id)-first-failure-u\(unit).trace")
@@ -695,6 +750,7 @@ final class MutantExecutor: @unchecked Sendable {
             // A host started by the tool that went to the background: xcodebuild starts them from here on
             if launcher == .direct { giveUpAfterBackground(outcome, worker: worker, directory: directory, name: "direct-launch-first-failure-\(mutant.id)-u\(unit)") }
             log = outcome.log
+            last = outcome
             let single = outcome.events.single
             runs.append(UnitFirstFailure.UnitRun(finished: outcome.unusable == nil && outcome.ending == .done && single != nil, status: single?.status,
                                                  tests: single?.tests ?? 0, failed: single?.failed ?? [], activated: Trace.read(trace).activated.contains(mutant.id),
@@ -703,6 +759,9 @@ final class MutantExecutor: @unchecked Sendable {
             if launcher == .direct, !runs[runs.count - 1].finished { noResult = true }
             break
         }
+        // One mutant counts once, whichever target ended without a result: its earlier targets that finished do not
+        // break the series, since a destination that takes one target's host and not the next would never reach three
+        if let outcome = last { countFirstFailureLaunch(worker, launcher: launcher, noResult: noResult, outcome: outcome, lost: &lost) }
         let verdict = UnitFirstFailure.result(runs, expected: expected, total: planned.evidence.testCount)
         var observation: MutantObservation
         switch verdict {
@@ -2631,7 +2690,7 @@ final class MutantExecutor: @unchecked Sendable {
                                                   watch: inputs.timeouts?.watch(for: planned.selected))
                     if let reason = lost {
                         lost = nil
-                        settleLostLaunch(worker, reason: reason, status: Judgement.classify(run.0, baseline: planned.evidence).status)
+                        settleLostLaunch(worker, reason: reason, status: Judgement.classify(run.0, baseline: planned.evidence).status, hostEnded: run.0.crashedIn != nil)
                     }
                     return run
                 }
