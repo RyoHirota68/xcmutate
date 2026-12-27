@@ -1161,6 +1161,217 @@ import Testing
         #expect(result.output.split(separator: "\n").last == "[true, true, false, false, false, null]", "\(result.output)")
     }
 
+    /// A whole run on an earlier head counts with runs of --only for its survivors when, from that head on, the pull
+    /// request changed no code (#542): each survivor is detected by a later run of --only at a head with the same code,
+    /// or explained, and the tests that changed from that head on are read as changed later (#435).
+    @Test func aWholeRunCountsWithRunsOfOnlyAfterTestOnlyChanges() throws {
+        try Self.withTemporaryDirectory { directory in
+            let earlier = "a0a0" + String(repeating: "0", count: 36), only = "0b0b" + String(repeating: "0", count: 36)
+            let base = "ba5e" + String(repeating: "0", count: 36), candidate = Self.fixture.candidate
+            let explained = "Sources/A.swift::f()::op::1", detected = "Sources/A.swift::f()::op::2"
+            let killed = "Sources/A.swift::f()::op::3", second = "0c0c" + String(repeating: "0", count: 36)
+            let line = "self-mutation: 3 mutants: 1 Killed, 2 Survived (Survived: add a test, accept an equivalent mutant,"
+                + " or explain it in the pull request: its stable key, then \"Reason:\" and why; see reports/self-mutation/report.md)"
+            let paths = "Sources/ Package.swift Package.resolved xcmutate.accepted.json xcmutate.yml xcmutate.yaml"
+                + " xcmutate.config.json scripts/self-mutation.sh"
+            func facts(_ change: [String: Any]) -> [String: Any] {
+                var facts: [String: Any] = [
+                    "merge base \(base) \(earlier)": base, "merge base \(Self.pullSince) \(earlier)": base,
+                    "contains \(earlier) 4dffaf741c4934ddf5e05de591dc251b84b4bdc8": true,
+                    "code diff \(earlier) \(Self.pullHead)": "", "code diff \(only) \(Self.pullHead)": "",
+                    "test names changed \(earlier) \(Self.pullHead)": ["addedLater"],
+                    "test names changed \(only) \(Self.pullHead)": [String](),
+                    "test names changed \(earlier) \(only)": ["addedLater"], "test names changed \(earlier) \(second)": ["addedLater"],
+                    "code diff \(second) \(Self.pullHead)": "", "test names changed \(second) \(Self.pullHead)": [String]()]
+                for commit in [String(repeating: "a1", count: 20), String(repeating: "b2", count: 20), candidate] {
+                    facts["contains \(earlier) \(commit)"] = false
+                }
+                // The code that each head changed since its merge base: the same base, other diffs (so the diff between
+                // the heads decides)
+                for (commit, id) in [(Self.pullHead, "h"), (earlier, "a"), (only, "o"), (second, "s")] {
+                    facts["change \(Self.pullSince) \(commit) \(paths)"] = ["base": base, "id": id]
+                }
+                // An earlier head that main does not have, and the tests declared at each head
+                facts["contains \(Self.pullHead) \(earlier)"] = false
+                facts["contains \(candidate) \(earlier)"] = false
+                facts["test functions \(earlier)"] = ["keepsTheLine"]
+                facts["test functions \(only)"] = ["keepsTheLine", "addedLater"]
+                facts["test functions \(second)"] = ["keepsTheLine", "addedLater"]
+                return facts.merging(change) { $1 }
+            }
+            func record(result: String = "failed", survived: [String]? = [explained, detected], change: [String: Any] = [:]) -> String {
+                var object = try! JSONSerialization.jsonObject(with: Data(Self.pullRecord(
+                    result: result, since: base, survived: survived, line: result == "failed" ? line : nil).utf8)) as! [String: Any]
+                object["head"] = earlier
+                object["killed"] = [killed: ["ATests/keepsTheLine()"]]
+                object.merge(change) { $1 }
+                return String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
+            }
+            func onlyRun(_ status: String = "Killed", head: String? = nil, started: String = "2026-12-30T11:40:00Z",
+                         finished: String = "2026-12-30T11:50:00Z", arguments: [String] = ["--only", detected],
+                         interrupted: Bool = false, logged: Bool = true) throws -> String {
+                let folder = directory.appendingPathComponent(UUID().uuidString)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let at = head ?? only
+                let report: [String: Any] = [
+                    "commit": ["sha": at, "dirty": false], "interrupted": interrupted, "unevaluatedCount": 0,
+                    "pendingKeys": [String](), "startedAt": started, "finishedAt": finished,
+                    "results": [["status": status, "mutant": ["key": detected], "killedBy": ["BTests/addedLater()"]]]]
+                let selection: [String: Any] = ["head": at, "builtFromHead": true, "exitStatus": 0, "arguments": arguments]
+                if logged {
+                    // A line of only-runs.jsonl, as scripts/self-mutation-record.py appends it
+                    let log = folder.appendingPathComponent("only-runs.jsonl")
+                    let line = try JSONSerialization.data(withJSONObject: ["report": report, "selection": selection])
+                    try (String(decoding: line, as: UTF8.self) + "\n").write(to: log, atomically: true, encoding: .utf8)
+                    return log.path
+                }
+                try JSONSerialization.data(withJSONObject: report).write(to: folder.appendingPathComponent("report.json"))
+                try JSONSerialization.data(withJSONObject: selection).write(to: folder.appendingPathComponent("selection.json"))
+                return folder.path
+            }
+            func judged(_ lines: [String], runs: [String], facts change: [String: Any] = [:],
+                        replay name: String = "per-pull") throws -> Result {
+                let path = try Self.replayFile(name, in: directory)
+                var answers = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [String: Any])
+                answers["facts"] = (answers["facts"] as? [String: Any] ?? [:]).merging(facts(change)) { $1 }
+                let replay = directory.appendingPathComponent("replay-\(UUID().uuidString).json")
+                try JSONSerialization.data(withJSONObject: answers).write(to: replay)
+                let results = directory.appendingPathComponent("results-\(UUID().uuidString).jsonl")
+                try (lines.joined(separator: "\n") + "\n").write(to: results, atomically: true, encoding: .utf8)
+                return try Self.run(replay.path, ["--local", results.path] + runs.flatMap { ["--self-mutation-dir", $0] })
+            }
+            func status(_ lines: [String], runs: [String], facts change: [String: Any] = [:]) throws -> String? {
+                try judged(lines, runs: runs, facts: change).pulls["#501"]?["status"] as? String
+            }
+
+            let counted = try #require(try judged([record()], runs: [onlyRun()]).pulls["#501"])
+            #expect(counted["status"] as? String == "passed", "\(counted)")
+            #expect((counted["reason"] as? String)?.contains("1 survivor detected by --only on 0b0b00000000; 1 explained") == true,
+                    "\(counted)")
+            // A whole run that passed needs no run of --only
+            #expect(try status([record(result: "passed", survived: nil)], runs: []) == "passed")
+            // (3) A survivor that no run of --only detects, that ran before the whole run, at another code, with another
+            // option, or none at all: the whole run proves nothing more
+            #expect(try status([record()], runs: [onlyRun("Survived")]) == "incomplete")
+            #expect(try status([record()], runs: [onlyRun(started: "2026-12-30T11:00:00Z")]) == "incomplete")
+            #expect(try status([record()], runs: []) == "incomplete")
+            #expect(try status([record()], runs: [onlyRun()], facts: ["code diff \(only) \(Self.pullHead)": "Sources/A.swift\n"])
+                    == "incomplete")
+            #expect(try status([record()], runs: [onlyRun(arguments: ["--only", detected, "--timeout-factor", "0.01"])])
+                    == "incomplete")
+            // A run of --only with the tests of the whole run says nothing new; at one head, a run that did not detect
+            // it decides over a later one that did; a later head with more tests decides
+            #expect(try status([record()], runs: [onlyRun(head: earlier)]) == "incomplete")
+            #expect(try status([record()], runs: [onlyRun("Survived"), onlyRun(finished: "2026-12-30T11:55:00Z")]) == "incomplete")
+            // ... or at another head with the same code that has the test that detected it; a head without that test
+            // does not
+            #expect(try status([record()], runs: [onlyRun("Survived"), onlyRun(head: second, finished: "2026-12-30T11:55:00Z")])
+                    == "incomplete")
+            #expect(try status([record()], runs: [onlyRun("Survived"), onlyRun(head: second, finished: "2026-12-30T11:55:00Z")],
+                               facts: ["test functions \(only)": ["keepsTheLine"]]) == "passed")
+            // ... also a run at that head with another option, or from before the whole run
+            #expect(try status([record()], runs: [onlyRun("Survived", arguments: ["--only", detected, "--timeout-factor", "5"]),
+                                                  onlyRun()]) == "incomplete")
+            #expect(try status([record()], runs: [onlyRun("Survived", started: "2026-12-30T11:00:00Z",
+                                                          finished: "2026-12-30T11:10:00Z"), onlyRun()]) == "incomplete")
+            // A detection only in a folder of reports, which a later run replaces: the log of every run is needed; a
+            // miss in such a folder still decides
+            #expect(try status([record()], runs: [onlyRun(logged: false)]) == "incomplete")
+            #expect(try status([record()], runs: [onlyRun("Survived", logged: false), onlyRun()]) == "incomplete")
+            // A newer whole run since the same commit that git cannot place keeps the older one from deciding
+            let lost = "0e0e" + String(repeating: "0", count: 36)
+            #expect(try status([record(result: "passed", survived: nil),
+                                record(change: ["head": lost, "ended": "2026-12-30T11:35:00Z"])], runs: [],
+                               facts: ["merge base \(base) \(lost)": NSNull(), "merge base \(Self.pullSince) \(lost)": NSNull(),
+                                       "contains \(Self.pullHead) \(lost)": false, "contains \(candidate) \(lost)": false])
+                    == "incomplete")
+            // ... a run cut short, and a run at a head that git cannot read (the replay has no fact of it)
+            #expect(try status([record()], runs: [onlyRun("Survived", interrupted: true), onlyRun()]) == "incomplete")
+            let unknown = "0d0d" + String(repeating: "0", count: 36)
+            #expect(try status([record()], runs: [onlyRun("Survived", head: unknown), onlyRun()]) == "incomplete")
+            // A head that is not a full SHA is not read
+            #expect(try status([record()], runs: [onlyRun(head: "--output=x")]) == "incomplete")
+            // The newest whole run at that code decides, also when it does not count: a later one with a survivor that
+            // nothing detects, or one that failed for another reason
+            #expect(try status([record(result: "passed", survived: nil),
+                                record(change: ["ended": "2026-12-30T11:45:00Z"])], runs: [onlyRun()]) == "incomplete")
+            #expect(try status([record(result: "passed", survived: nil),
+                                record(change: ["ended": "2026-12-30T11:35:00Z",
+                                                "line": "self-mutation: FAILED (exit 1): the build failed"])], runs: [])
+                    == "incomplete")
+            // A line without its base or its end cannot be placed; one without its killing tests does not count
+            #expect(try status([record(change: ["since": NSNull(), "baseCommit": NSNull()])], runs: [onlyRun()]) == "missing")
+            #expect(try status([record(change: ["ended": NSNull()])], runs: [onlyRun()]) == "missing")
+            #expect(try status([record(change: ["killed": NSNull()])], runs: [onlyRun()]) == "incomplete")
+            // Rebased onto a later main without a change of its code: the whole run counts with the run of --only, and
+            // its own line, read as a run of the same change, does not keep the row failed
+            let rebased: [String: Any] = [
+                "code diff \(earlier) \(Self.pullHead)": "Sources/B.swift\n",
+                "change \(Self.pullSince) \(Self.pullHead) \(paths)": ["base": Self.pullSince, "id": "c0de"],
+                "change \(Self.pullSince) \(earlier) \(paths)": ["base": base, "id": "c0de"],
+                "change \(Self.pullSince) \(only) \(paths)": ["base": base, "id": "c0de"],
+                "code diff \(base) \(Self.pullSince)": "",
+                "change \(Self.pullSince) \(Self.pullHead)": ["base": Self.pullSince, "id": "1d"],
+                "change \(base) \(earlier)": ["base": base, "id": "1d"]]
+            let afterRebase = try #require(try judged([record()], runs: [onlyRun()], facts: rebased).pulls["#501"])
+            #expect(afterRebase["status"] as? String == "passed", "\(afterRebase)")
+            // ... nor when main changed code between the two merge bases
+            #expect(try status([record()], runs: [onlyRun()],
+                               facts: rebased.merging(["code diff \(base) \(Self.pullSince)": "Sources/C.swift\n"]) { $1 })
+                    == "failed")
+            // A folder of reports holds the log of its runs of --only
+            let logged = try onlyRun()
+            #expect(try status([record()], runs: [URL(fileURLWithPath: logged).deletingLastPathComponent().path]) == "passed")
+            // ... but not on the same files alone: after a rebase, a line of main that the rebase kept as it was is a
+            // change of the merged head, and the whole run's own line (the same whole change) keeps its survivors
+            var kept = rebased
+            kept["code diff \(earlier) \(Self.pullHead)"] = ""
+            kept["change \(Self.pullSince) \(Self.pullHead) \(paths)"] = ["base": Self.pullSince, "id": "other"]
+            let keptRow = try #require(try judged([record()], runs: [onlyRun()], facts: kept).pulls["#501"])
+            #expect(keptRow["status"] as? String == "failed", "\(keptRow)")
+            // (2) The code changed after the whole run
+            #expect(try status([record()], runs: [onlyRun()], facts: ["code diff \(earlier) \(Self.pullHead)": "Sources/A.swift\n"])
+                    == "missing")
+            // (1) Not the whole diff of the pull request: not that pull request's run. Scripts that pass whatever survives,
+            // or a run that does not count: the newest run at that code proves nothing
+            #expect(try status([record()], runs: [onlyRun()], facts: ["merge base \(base) \(earlier)": String(repeating: "9", count: 40)])
+                    == "missing")
+            #expect(try status([record()], runs: [onlyRun()], facts: ["contains \(earlier) 4dffaf741c4934ddf5e05de591dc251b84b4bdc8": false])
+                    == "incomplete")
+            #expect(try status([record(change: ["dirty": true])], runs: [onlyRun()]) == "incomplete")
+            #expect(try status([record(change: ["builtFromHead": false])], runs: [onlyRun()]) == "incomplete")
+            #expect(try status([record(survived: nil)], runs: [onlyRun()]) == "incomplete")
+            // A line that failed for another reason than its survivors
+            #expect(try status([record(change: ["line": "self-mutation: FAILED (exit 1): 3 mutants: 1 Killed, 2 Survived"])],
+                               runs: [onlyRun()]) == "incomplete")
+            // A detection by a test that the whole run had already, which let it survive there
+            #expect(try status([record()], runs: [onlyRun()], facts: ["test functions \(earlier)": ["keepsTheLine", "addedLater"]])
+                    == "incomplete")
+            // A whole run on a commit of main that the merged head does not have (the candidate) is no head of it
+            #expect(try status([record()], runs: [onlyRun()], facts: ["contains \(candidate) \(earlier)": true]) == "missing")
+            // (4) A test that the pull request changed after the whole run: what it killed is run again at the candidate
+            let retested = try judged([record()], runs: [onlyRun()],
+                                      facts: ["test names changed \(earlier) \(Self.pullHead)": ["keepsTheLine", "addedLater"]])
+            let rows = (retested.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
+            #expect(rows.first?["keys"] as? [String] == [killed], "\(rows)")
+            // A test that killed a survivor in the run of --only and that the merged head does not have
+            let dropped = try judged([record()], runs: [onlyRun()],
+                                     facts: ["test names changed \(only) \(Self.pullHead)": ["addedLater"]])
+            let droppedRows = (dropped.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
+            #expect(droppedRows.first?["keys"] as? [String] == [detected], "\(droppedRows)")
+            // The mutants that no test reached in the whole run, when tests changed after it: run again at the candidate,
+            // where NotReached still counts; without their keys the whole run does not count
+            let notReached = "Sources/A.swift::f()::op::4"
+            let reaching = try judged([record(change: ["notReached": [notReached]])], runs: [onlyRun()])
+            let reachingRows = (reaching.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
+            #expect(reachingRows.first?["keys"] as? [String] == [notReached], "\(reachingRows)")
+            #expect(try status([record(change: ["line": line.replacingOccurrences(of: "2 Survived", with: "2 Survived, 1 NotReached")])],
+                               runs: [onlyRun()]) == "incomplete")
+            let untouched = try judged([record()], runs: [onlyRun()])
+            #expect(((untouched.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []).isEmpty)
+        }
+    }
+
     /// A local run counts for a pull request only on its head, on a clean tree, with the tool built from it and --since
     /// its merge base; survivors count as passed only when the description explains each one, as verify-pr.py reads it.
     @Test func aLocalRunCountsForThePullRequestItRanOn() throws {
@@ -1871,7 +2082,7 @@ import Testing
         let source = try String(contentsOfFile: Self.script, encoding: .utf8)
         let allowed = ["[self.gh, \"repo\", \"view\"", "[self.gh, \"api\", \"-H\", \"Accept: application/vnd.github+json\", path]",
                        "[self.gh, \"api\", path]", "[\"git\", \"-C\", REPO, *args]", "[\"git\", \"-C\", REPO, \"merge-base\", \"--is-ancestor\"",
-                       "[\"git\", \"-C\", REPO, *CHANGE_DIFF, base.strip(), head]",
+                       "[\"git\", \"-C\", REPO, *CHANGE_DIFF, base.strip(), head, \"--\", *paths]",
                        "[sys.executable, \"-I\", path, \"--release-names\"]"]
         let calls = source.components(separatedBy: "\n").filter { $0.contains("subprocess.run(") }
         #expect(calls.count == allowed.count)

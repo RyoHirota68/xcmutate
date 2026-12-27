@@ -121,6 +121,36 @@ func repositoryIsAGitWorkTree() -> Bool {
         return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
+    /// A run of chosen mutants appends its selection and the result of each mutant to only-runs.jsonl, which the next
+    /// run does not remove (#542); a run of the whole diff does not.
+    @Test func keepsEveryRunOfChosenMutantsInALog() throws {
+        try withTemporaryDirectory { out in
+            let recordScript = repositoryRoot.appendingPathComponent("scripts/self-mutation-record.py").path
+            let selection = out.appendingPathComponent("selection.json").path
+            let report = out.appendingPathComponent("report.json")
+            func run(_ arguments: [String], status: String) throws {
+                let started = try #require(runProcess("/usr/bin/python3", [recordScript, selection, report.path, "start"] + arguments))
+                #expect(started.status == 0, "\(started.output)")
+                try JSONSerialization.data(withJSONObject: [
+                    "commit": ["sha": try Self.head, "dirty": false], "interrupted": false, "results": [
+                        ["status": status, "mutant": ["key": "Sources/A.swift::f()::op::1", "file": "A.swift"],
+                         "killedBy": ["T/t()"]]]]).write(to: report)
+                let finished = try #require(runProcess("/usr/bin/python3", [recordScript, selection, report.path, "finish", "0"]))
+                #expect(finished.status == 0, "\(finished.output)")
+            }
+            try run(["--only", "Sources/A.swift::f()::op::1"], status: "Survived")
+            try run(["--only=Sources/A.swift::f()::op::1"], status: "Killed")
+            try run(["--since", "HEAD"], status: "Killed")
+            let lines = try String(contentsOf: out.appendingPathComponent("only-runs.jsonl"), encoding: .utf8)
+                .split(separator: "\n").map { try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]) }
+            #expect(lines.count == 2)
+            let statuses = lines.compactMap { (($0["report"] as? [String: Any])?["results"] as? [[String: Any]])?.first?["status"] as? String }
+            #expect(statuses == ["Survived", "Killed"])
+            #expect((lines.first?["selection"] as? [String: Any])?["exitStatus"] as? Int == 0)
+            #expect((((lines.first?["report"] as? [String: Any])?["results"] as? [[String: Any]])?.first?["mutant"] as? [String: Any])?["file"] == nil)
+        }
+    }
+
     /// A run cut short, then continued with --resume: the second call has the arguments of the first, with --resume,
     /// and only the complete report passes.
     @Test func resumesTheRecordedSelectionAndOnlyTheWholeRunPasses() throws {

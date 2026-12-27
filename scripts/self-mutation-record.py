@@ -9,6 +9,10 @@
 commit that --since names moved since the run started. Otherwise it prints the recorded arguments, each followed by a
 NUL. SELF_MUTATION_NOTE and SELF_MUTATION_CHECK_BASE, set by scripts/run-checks.py, are recorded with `start`, and
 whether the tool was built from HEAD (builtFromHead, see built_from_head; `resume` keeps it only when true again).
+
+`finish` of a run of chosen mutants (--only) also appends the run, its selection and the result of each mutant, to
+only-runs.jsonl next to selection.json, which the next run does not remove: scripts/release-readiness.py reads from it
+every such run, also those whose reports a later run replaced (#542).
 """
 import datetime, json, os, subprocess, sys
 path, report, action, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
@@ -108,3 +112,18 @@ elif action == "finish":
     data["exitStatus"] = int(args[0])
     data["finishedAt"] = now()
     write(data)
+    if any(a == "--only" or str(a).startswith("--only=") for a in data.get("arguments") or []):
+        try:
+            with open(report) as f:
+                done = json.load(f)
+        except (OSError, ValueError):
+            done = None
+        if isinstance(done, dict):
+            kept = {k: done.get(k) for k in ("commit", "interrupted", "unevaluatedCount", "pendingKeys", "stoppedCheck",
+                                             "checksNotRepeated", "startedAt", "finishedAt")}
+            kept["results"] = [{"mutant": {"key": r["mutant"].get("key")}, "status": r.get("status"),
+                                "killedBy": r.get("killedBy")} for r in done.get("results") or []
+                               if isinstance(r, dict) and isinstance(r.get("mutant"), dict)]
+            done = kept
+        with open(os.path.join(os.path.dirname(os.path.abspath(path)), "only-runs.jsonl"), "a") as f:
+            f.write(json.dumps({"selection": data, "report": done}, sort_keys=True) + "\n")

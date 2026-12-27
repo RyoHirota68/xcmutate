@@ -175,6 +175,35 @@ calls.
    the clone, the row says so (`git fetch origin pull/<number>/head`). A run of `checks.yml` counts only on the head
    itself. A pull request that changes only tests gets no row, and no pull request's run mutates the lines of earlier
    ones again.
+   A whole run on an earlier head A also counts with runs of `--only` for its survivors, when all of these hold
+   ([#542](https://github.com/RyoHirota68/xcmutate/issues/542)); if one is missing, the row has no evidence from it.
+   (1) A local line records the whole run on A, a head of the pull request (a commit that the merged head has, or one
+   that `main` does not have, as before a rebase), over the pull request's diff at A (compared with A's merge base with
+   `main` before the merge), on a clean tree, with the tool built from A, whose scripts fail on survivors. The run
+   passed, or failed only on Survived mutants whose keys it recorded, and it recorded the tests that killed each mutant
+   and, when tests changed after it, the keys of its NotReached mutants (`scripts/run-checks.py` records them from #542
+   on; for an older line, the report kept next to `results.jsonl`). (2) A and the merged head hold the same
+   `Sources/`, `Package.swift`, `Package.resolved`, `xcmutate.accepted.json`, config files (`xcmutate.yml`,
+   `xcmutate.yaml`, `xcmutate.config.json`) and `scripts/self-mutation.sh`: the diff between them touches none of
+   these and both have the same merge base, or what each one changed of them since its merge base is the same diff and
+   `main` changed none of them between the two merge bases (after a rebase, the same files alone are not enough).
+   (3) Each mutant that Survived on A is detected (Killed, Crash, Timeout or Accepted) by the newest run of `--only`
+   that names it, given nothing but `--only`, made after the run on A at a head B with the same code, by a test added
+   after A (no function of its name in `Tests/` at A), and no run of `--only` at B, or at another head with the same
+   code that has that test, or at a head that git cannot read (with any options, at any time, also cut short), left it
+   undetected; or the description explains it. (4) The mutants killed on A (or detected on B) whose killing tests
+   changed from A (or B) to the merged head, or in a commit of `main` after A's merge base, are run again at the
+   candidate as below; so are the mutants NotReached on A when any test changed from A to the merged head, for which
+   NotReached at the candidate still counts. Of the whole runs on earlier heads with that code, the newest decides,
+   whatever it says: when it does not count, or one of its survivors is neither detected nor explained, it gives an
+   incomplete line, not a pass from an older one of them (runs on the merged head and other runs of the same change
+   count as described above); so does a newer one whose head git cannot place. The runs of `--only` are
+   read from `only-runs.jsonl`, which `scripts/self-mutation.sh` appends each of them to (in `.build/self-mutation`,
+   or `SELF_MUTATION_OUT`), given with `--self-mutation-dir` (that file, or the folder that holds it): keep that file, as `results.jsonl` is kept. Only a
+   detection recorded there counts, since it also holds the runs whose reports a later run replaced; a folder of
+   reports given with `--self-mutation-dir` can only show that a mutant was not detected. Every line of code of the merged head was mutated in a whole run with the same code, each
+   survivor of it was detected later by a new test with the same code or explained, and what later tests may change is
+   run again at the candidate, so the row rests on no less evidence than a whole run on the merged head would give.
    A later commit that rewrites or removes a test that killed one of those mutants is caught only in part
    ([#435](https://github.com/RyoHirota68/xcmutate/issues/435)): `scripts/run-checks.py` records the tests that
    detected each mutant (`killed` in `results.jsonl`: Killed, Crash or Timeout), and the report lists, per pull
