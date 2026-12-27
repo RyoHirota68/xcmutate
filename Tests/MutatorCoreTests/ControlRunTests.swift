@@ -132,6 +132,8 @@ struct ControlRunTests {
         /// The run of a mutant during which the run's `stop` is pulled (the time limit is reached): its first run that
         /// `when` accepts, given the mutant, how often it has run, and its selection.
         var stopWhen: ((_ mutant: Int, _ run: Int, _ selected: [String]?) -> Bool)?
+        /// The mutant whose run pulled the stop (the first, when `stopWhen` accepts more than one run).
+        var stoppedDuring: Int?
         private var workerControls: [Int: Int] = [:]
         /// The runs without mutants with these numbers (from 1) fail, whatever else happens (A/one(), or no test with
         /// `controlFailuresNameNoTest`).
@@ -203,6 +205,7 @@ struct ControlRunTests {
             if let stopWhen, stopWhen(mutant.id, runs[mutant.id, default: 0], selected) {
                 _ = stop.reachTimeLimit()
                 log.append("stop")
+                if stoppedDuring == nil { stoppedDuring = mutant.id }
             }
             if worker == workerThatLosesARunOfEveryTest, followsSelection, selected == nil {
                 workerThatStopsWorking = worker
@@ -1026,7 +1029,9 @@ struct ControlRunTests {
                         return
                     }
                     #expect(project.stop.isStopped)
-                    #expect(statuses.contains("pending"), "\(name)")
+                    let stopped = try #require(project.stoppedDuring)
+                    // The run that the stop cut short is not a result, whichever run it was
+                    #expect(statuses[stopped] == "pending", "#\(stopped) \(statuses) \(name)")
                     let journal = Journal(url: try #require(project.journal))
                     _ = journal.load()
                     let recorded = Set(journal.settled.keys)
