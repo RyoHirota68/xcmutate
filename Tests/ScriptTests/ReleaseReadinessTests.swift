@@ -1079,6 +1079,15 @@ import Testing
             #expect(try row([Self.pullRecord(), later(on(earlier, Self.pullRecord(result: "failed", since: earlierSince)))])["status"]
                     as? String == "failed")
 
+            // A pass on the head itself on GitHub (at 09:45) decides over an older failure on the earlier head, not over
+            // a newer one
+            let at = { (time: String, record: String) in record.replacingOccurrences(of: "2026-12-30T11:30:00Z", with: time) }
+            let failedEarlier = { (time: String) in at(time, on(earlier, Self.pullRecord(result: "failed", since: earlierSince))) }
+            #expect(try judged([failedEarlier("2026-12-26T08:00:00Z")], replay: "per-pull-github").pulls["#501"]?["status"]
+                    as? String == "passed")
+            #expect(try judged([failedEarlier("2026-12-26T10:00:00Z")], replay: "per-pull-github").pulls["#501"]?["status"]
+                    as? String == "failed")
+
             // A test that main changed in b2, which the merged head has and the earlier head did not
             let key = "Sources/A.swift::f()::op::1"
             let killing = { (record: String) in record.replacingOccurrences(of: "\"exit\"", with: "\"killed\":{\"\(key)\":"
@@ -1092,6 +1101,57 @@ import Testing
                                          replay: "per-pull-tests-changed")
             #expect(retests(fromEarlier).first?["keys"] as? [String] == [key], "\(retests(fromEarlier))")
         }
+    }
+
+    /// The id of what a head changed is the same after a rebase that changed none of its lines, whatever the git config
+    /// says about diffs, and differs when a line of context or a binary file's contents differ (#534).
+    @Test func whatAHeadChangedSurvivesARebaseOnly() throws {
+        let code = #"""
+        import importlib.util, json, os, subprocess, sys, tempfile
+        spec = importlib.util.spec_from_file_location("rr", sys.argv[1])
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        repo = tempfile.mkdtemp()
+        def git(*args):
+            return subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        def write(name, text):
+            with open(os.path.join(repo, name), "wb") as f:
+                f.write(text if isinstance(text, bytes) else text.encode())
+        def commit(message):
+            git("add", "-A"); git("commit", "-q", "-m", message); return git("rev-parse", "HEAD")
+        lines = [f"line {n}" for n in range(1, 21)]
+        git("init", "-q", "-b", "main")
+        git("config", "diff.context", "0")
+        write("f.swift", "\n".join(lines) + "\n"); write("blob.dat", b"\x00\x01")
+        base = commit("base")
+        def change(at, text, blob=None):
+            copy = list(lines)
+            for n, t in zip(at, text): copy[n] = t
+            write("f.swift", "\n".join(copy) + "\n")
+            if blob is not None: write("blob.dat", blob)
+        # The pull request changes line 10 and the binary file
+        git("checkout", "-q", "-b", "pr", base); change([9], ["changed 10"], b"\x00\x02"); earlier = commit("pr")
+        # main changes line 1, far from it: a rebase changes none of the pull request's lines
+        git("checkout", "-q", "main"); change([0], ["main 1"]); far = commit("far")
+        git("checkout", "-q", "-b", "rebased", far); change([0, 9], ["main 1", "changed 10"], b"\x00\x02"); rebased = commit("pr")
+        # main changes line 8, a line of the pull request's context
+        git("checkout", "-q", "-b", "near", base); change([7], ["main 8"]); near = commit("near")
+        git("checkout", "-q", "-b", "context", near); change([7, 9], ["main 8", "changed 10"], b"\x00\x02"); context = commit("pr")
+        # The same lines, another binary content
+        git("checkout", "-q", "-b", "binary", far); change([0, 9], ["main 1", "changed 10"], b"\x00\x03"); binary = commit("pr")
+        m.REPO = repo
+        class Source:
+            def fact(self, key, compute): return compute()
+        ids = {name: m.change_id(Source(), since, head)
+               for name, since, head in [("earlier", base, earlier), ("rebased", far, rebased),
+                                         ("context", near, context), ("binary", far, binary)]}
+        print(json.dumps([ids["earlier"]["id"] == ids["rebased"]["id"], ids["rebased"]["base"] == far,
+                          ids["earlier"]["id"] == ids["context"]["id"], ids["earlier"]["id"] == ids["binary"]["id"],
+                          m.change_id(Source(), far, far)]))
+        """#
+        let result = try #require(runProcess("/usr/bin/python3", ["-c", code, Self.script]))
+        #expect(result.status == 0, "\(result.output)")
+        #expect(result.output.split(separator: "\n").last == "[true, true, false, false, null]", "\(result.output)")
     }
 
     /// A local run counts for a pull request only on its head, on a clean tree, with the tool built from it and --since
@@ -1799,13 +1859,12 @@ import Testing
             #expect(result.output.contains("no answer for"))
         }
         // Every command it can run reads: `gh api` without a method (GET; also for an artifact's zip), `gh repo view`,
-        // git show, ls-tree, rev-parse, diff, log, blame, merge-base and patch-id (which reads a diff from its input and
-        // writes nothing), and checks-for-change.py --release-names
+        // git show, ls-tree, rev-parse, diff (also with the fixed options of CHANGE_DIFF), log, blame and merge-base, and
+        // checks-for-change.py --release-names
         let source = try String(contentsOfFile: Self.script, encoding: .utf8)
         let allowed = ["[self.gh, \"repo\", \"view\"", "[self.gh, \"api\", \"-H\", \"Accept: application/vnd.github+json\", path]",
                        "[self.gh, \"api\", path]", "[\"git\", \"-C\", REPO, *args]", "[\"git\", \"-C\", REPO, \"merge-base\", \"--is-ancestor\"",
-                       "[\"git\", \"-C\", REPO, \"diff\", \"--no-color\", \"--no-ext-diff\"",
-                       "[\"git\", \"-C\", REPO, \"patch-id\", \"--verbatim\"]",
+                       "[\"git\", \"-C\", REPO, *CHANGE_DIFF, base.strip(), head]",
                        "[sys.executable, \"-I\", path, \"--release-names\"]"]
         let calls = source.components(separatedBy: "\n").filter { $0.contains("subprocess.run(") }
         #expect(calls.count == allowed.count)

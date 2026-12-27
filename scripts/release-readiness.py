@@ -44,10 +44,10 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   (a line of a run-checks.py before #403 records no keys: they come from the report that the same run kept next to
   results.jsonl, when it is provably that run's);
   of the local lines on the head, the newest decides, as in results.json. A local line on an earlier head counts as
-  one on the head when the two changed the same (#534): the same `git patch-id --verbatim` of the diff from each one's
-  merge base to it, as after a rebase onto a later main that changed none of the pull request's lines; the newest of
-  those lines decides, and the commits of main after its merge base count as later for the tests changed later
-  (below). A run of checks.yml counts only on the head itself. A run that goes on (given the head, or a
+  one on the head when the two changed the same (#534): the same diff from each one's merge base to it apart from the
+  line numbers of hunks and the blob ids (change_id), as after a rebase onto a later main that changed none of the pull
+  request's lines; it decides only when it is newer than every pass or failure on the head itself, and the commits of
+  main after its merge base count as later for the tests changed later (below). A run of checks.yml counts only on the head itself. A run that goes on (given the head, or a
   branch now at it) is running. Each is decided as a check on the candidate is, and the commands start only those
   without a run. A head whose run-checks.py passed self-mutation whatever survived (before #226) counts only
   through the run at the candidate. A run at the candidate since that commit also stands for the pull request (it mutates those lines
@@ -104,6 +104,7 @@ Exit status: 0 every item passed, 1 something is not passed, 2 usage, 3 an answe
 
 import argparse
 import datetime
+import hashlib
 import importlib.util
 import io
 import json
@@ -1121,22 +1122,33 @@ def rebased(same):
 OLD_RUNNER_REASON = "the head's scripts/run-checks.py passes self-mutation whatever survives (before #226)"
 
 
+# The diff that change_id hashes: the same text whatever the user's git config says about diffs
+CHANGE_DIFF = ["-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.suppressBlankEmpty=false",
+               "-c", "diff.relative=false", "-c", "core.quotePath=true", "diff", "--no-color", "--no-ext-diff",
+               "--no-textconv", "--binary", "--full-index", "--no-renames", "-U3", "--diff-algorithm=myers",
+               "--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/", "-O/dev/null"]
+# The line numbers of a hunk's header, which a rebase moves
+HUNK_NUMBERS = re.compile(rb"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
+
+
 def change_id(source, since, head):
-    """The patch-id of what a head changed since a commit: `git diff <merge base of the two> <head>` through
-    `git patch-id --verbatim` (stable, and with every whitespace kept). A rebase that changed none of those lines gives
-    the same id; a resolved conflict, an added commit or a changed line gives another. None when git cannot tell (a
-    commit not in the clone) or the head changed nothing since it."""
+    """What a head changed since a commit, as an id: the diff from the merge base of the two to the head, made with
+    fixed options whatever the git config (three lines of context, no textconv or external diff, the contents of
+    binary files, no renames), without what a rebase changes by itself (the blob ids of its `index` lines and the line
+    numbers of its hunks), hashed whole. As `git patch-id --verbatim`, a rebase that changed none of those lines gives
+    the same id; unlike it, a binary file's contents count too. A resolved conflict, an added commit, a changed line
+    or a changed line of context gives another. None when git cannot tell (a commit not in the clone) or the head
+    changed nothing since it."""
     def compute():
         base = git("merge-base", since, head)
         if not base:
             return None
-        diff = subprocess.run(["git", "-C", REPO, "diff", "--no-color", "--no-ext-diff", base.strip(), head],
-                              capture_output=True)
+        diff = subprocess.run(["git", "-C", REPO, *CHANGE_DIFF, base.strip(), head], capture_output=True)
         if diff.returncode != 0 or not diff.stdout:
             return None
-        ids = subprocess.run(["git", "-C", REPO, "patch-id", "--verbatim"], input=diff.stdout, capture_output=True)
-        words = ids.stdout.decode(errors="replace").split() if ids.returncode == 0 else []
-        return {"base": base.strip(), "id": words[0]} if words else None
+        lines = [HUNK_NUMBERS.sub(b"@@ @@", line) for line in diff.stdout.split(b"\n")
+                 if not line.startswith(b"index ")]
+        return {"base": base.strip(), "id": hashlib.sha256(b"\n".join(lines)).hexdigest()}
     if not (since and head):
         return None
 
@@ -1146,7 +1158,7 @@ def change_id(source, since, head):
         except Failure:
             # A replayed file without that fact: not known, so not the same change
             return None
-    # Read once for every row and line of results.jsonl that asks (each takes three runs of git)
+    # Read once for every row and line of results.jsonl that asks (each takes two runs of git)
     return cached(("change", since, head), recorded)
 
 
@@ -1765,6 +1777,13 @@ def pull_items(source, facts, candidate, local, unread, batches=()):
         evidence = (local_pull_items(local, target, explains, source=source) + github_pull_items(source, listed, target, unread)
                     + batch_pull_items(batches, target)
                     + truncated)
+        # A run on an earlier head of the same change decides only when it is newer than every pass or failure on the
+        # head itself (a later run there, local or on GitHub, had the head's tests)
+        on_head = [normal_time(e.get("at")) or "" for e in evidence
+                   if e["status"] in ("passed", "failed") and not e.get("sameChange") and e.get("commit") == target["head"]]
+        if on_head:
+            evidence = [e for e in evidence if not (e.get("sameChange") and e["status"] in ("passed", "failed")
+                                                    and (normal_time(e.get("at")) or "") <= max(on_head))]
         if target["runner"] is not True:
             # Its scripts passed self-mutation whatever survived (or GitHub did not tell whether they do): what they
             # said is not evidence, and only the run at the candidate (below) decides the row
