@@ -38,6 +38,18 @@ import Testing
         }
     }
 
+    @Test func aRunOfAllTestsAfterTheMutantsOwnPassingRunOfSomeOfThem() {
+        // The recheck of a survivor of its narrowed tests, and the run after the suites run first passed
+        #expect(ConfirmationPolicy.followsOwnPassingRun(narrowed: false, rechecking: true, passedSuitesRunFirst: false))
+        #expect(ConfirmationPolicy.followsOwnPassingRun(narrowed: false, rechecking: false, passedSuitesRunFirst: true))
+        #expect(ConfirmationPolicy.followsOwnPassingRun(narrowed: false, rechecking: true, passedSuitesRunFirst: true))
+        // A first run against all selected tests follows no run of the mutant
+        #expect(!ConfirmationPolicy.followsOwnPassingRun(narrowed: false, rechecking: false, passedSuitesRunFirst: false))
+        // A narrowed run (the mutant's own tests, or the suites run first) is not a run of all tests
+        #expect(!ConfirmationPolicy.followsOwnPassingRun(narrowed: true, rechecking: true, passedSuitesRunFirst: false))
+        #expect(!ConfirmationPolicy.followsOwnPassingRun(narrowed: true, rechecking: false, passedSuitesRunFirst: true))
+    }
+
     @Test func aRunRepeatedAfterAControl() {
         func repeats(_ status: MutantStatus?, _ confirmation: KillConfirmation = .auto, controls: Bool = true, clean: Bool = true, outside: Bool = false,
                      ownRun: Bool = false) -> Bool {

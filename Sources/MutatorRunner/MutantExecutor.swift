@@ -2855,7 +2855,10 @@ final class MutantExecutor: @unchecked Sendable {
             && outcome.map { inputs.selector?.failedOnlyOutsideReach(of: mutant.id, failed: $0.killedBy) == true } == true
         // The mutant passed a run of some of the tests before this run of all of them: its narrowed tests (this is the
         // recheck), or the suites run first
-        let afterOwnRun = planned.selected == nil && locked { schedule.isRechecking(mutant.id) || firstRunMade.contains(mutant.id) }
+        let afterOwnRun = locked {
+            ConfirmationPolicy.followsOwnPassingRun(narrowed: planned.selected != nil, rechecking: schedule.isRechecking(mutant.id),
+                                                    passedSuitesRunFirst: firstRunMade.contains(mutant.id))
+        }
         let repeatAfterControl = ConfirmationPolicy.repeatsAfterControl(controlsApply: controlsApply, status: outcome?.status, confirmation: inputs.confirmation,
                                                                         cleanAtRun: cleanAtRun, failedOnlyOutsideReach: outsideReach, afterOwnPassingRun: afterOwnRun)
         if repeatAfterControl, let first = outcome {

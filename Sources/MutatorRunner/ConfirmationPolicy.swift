@@ -55,6 +55,13 @@ enum ConfirmationPolicy {
         return ((confirmation == .all || afterOwnPassingRun) && !cleanAtRun) || status == .crash || failedOnlyOutsideReach
     }
 
+    /// Whether a run follows the same mutant's passing run of some of the tests (`afterOwnPassingRun` of
+    /// `repeatsAfterControl`): a run against all selected tests (`narrowed` false) that is the recheck of a survivor of
+    /// its narrowed tests, or that comes after the suites run first, which passed (`passedSuitesRunFirst`).
+    static func followsOwnPassingRun(narrowed: Bool, rechecking: Bool, passedSuitesRunFirst: Bool) -> Bool {
+        !narrowed && (rechecking || passedSuitesRunFirst)
+    }
+
     /// A run made while workers ran side by side (`provisional`) that timed out, or that detected the mutant where
     /// detections are confirmed serially (`confirmsSerially`), is decided by one more run alone at the end.
     static func defersUntilSerial(provisional: Bool, status: MutantStatus, confirmsSerially: Bool) -> Bool {
