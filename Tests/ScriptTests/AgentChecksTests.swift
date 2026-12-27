@@ -32,7 +32,7 @@ import Testing
             for path in AgentChecksTests.copied {
                 let target = root.appendingPathComponent(path)
                 try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try fm.copyItem(at: repositoryRoot.appendingPathComponent(path), to: target)
+                try copyExecutable(from: repositoryRoot.appendingPathComponent(path), to: target)   // some are run from here (#549)
             }
             try write("Tests/SomeTests.swift", "@Test func one() {\n    #expect(1 == 1)\n}\n")
             try write("Fixtures/Some/expected.json", "{}\n")

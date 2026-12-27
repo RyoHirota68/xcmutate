@@ -563,7 +563,7 @@ func repositoryIsAGitWorkTree() -> Bool {
             }
             for file in ["scripts/run-checks.py", "scripts/self-mutation.sh", "scripts/self-mutation-record.py",
                          "scripts/checks-for-change.py", "Sources/MutatorCore/DiffFilter.swift"] {
-                try files.copyItem(at: repositoryRoot.appendingPathComponent(file), to: repository.appendingPathComponent(file))
+                try copyExecutable(from: repositoryRoot.appendingPathComponent(file), to: repository.appendingPathComponent(file))
             }
             // git, the check and the scripts it runs read this repository, whatever GIT_DIR, GIT_WORK_TREE or
             // GIT_INDEX_FILE the tests were started with (a git hook, git rebase -x)

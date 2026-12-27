@@ -23,8 +23,8 @@ import Testing
         try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
         for name in ["self-mutation-queue.py", "heavy-slot.py", "self-mutation-record.py", "run-checks.py",
                      "self-mutation-evidence.py"] {
-            try FileManager.default.copyItem(at: repositoryRoot.appendingPathComponent("scripts/\(name)"),
-                                             to: scripts.appendingPathComponent(name))
+            try copyExecutable(from: repositoryRoot.appendingPathComponent("scripts/\(name)"),
+                               to: scripts.appendingPathComponent(name))
         }
         try ".build/\n".write(to: repository.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
         for arguments in [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "scripts"]] {

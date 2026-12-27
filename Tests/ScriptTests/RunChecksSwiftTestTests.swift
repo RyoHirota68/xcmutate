@@ -65,8 +65,8 @@ import Testing
         let checkout = directory.appendingPathComponent("checkout")
         let scripts = checkout.appendingPathComponent("scripts")
         try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: repositoryRoot.appendingPathComponent("scripts/run-checks.py"),
-                                         to: scripts.appendingPathComponent("run-checks.py"))
+        try copyExecutable(from: repositoryRoot.appendingPathComponent("scripts/run-checks.py"),
+                           to: scripts.appendingPathComponent("run-checks.py"))
         try ".build/\n".write(to: checkout.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
         _ = try VerifyPRRunTests.git(checkout, ["init", "-q"])
         _ = try VerifyPRRunTests.git(checkout, ["add", "-A"])

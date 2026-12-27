@@ -20,7 +20,7 @@ import Testing
         let repository = directory.appendingPathComponent("repo")
         try FileManager.default.createDirectory(at: repository.appendingPathComponent("scripts"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: repository.appendingPathComponent("Sources"), withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: script, to: repository.appendingPathComponent("scripts/self-mutation-linux.py"))
+        try copyExecutable(from: script, to: repository.appendingPathComponent("scripts/self-mutation-linux.py"))
         try "let a = 1\n".write(to: repository.appendingPathComponent("Sources/A.swift"), atomically: true, encoding: .utf8)
         _ = try git(repository, ["init", "-q"])
         _ = try git(repository, ["add", "-A"])
