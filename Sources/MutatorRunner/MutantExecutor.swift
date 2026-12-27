@@ -667,7 +667,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func firstSuitesUnit(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?), mutant: Mutant) -> UnitHolding? {
         guard let setup = inputs.shared, setup.units.count > 1, let selected = planned.selected, selected == firstSuites(of: mutant.id)?.suites,
               let selector = inputs.selector else { return nil }
-        return Self.unitHoldingAll(selected, targets: setup.units.map(\.target.blueprintName), known: locked { unitTests },
+        return Self.unitHoldingAll(selected, setup: setup, known: locked { unitTests },
                                    expectedTests: planned.evidence.testCount, testCount: { selector.testCount(of: $0) })
     }
 
@@ -679,13 +679,14 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// The unit whose target holds every one of `selected` (`-only-testing:` identifiers, `<target>/<suite>`), and
     /// those identifiers without the target's name. nil when they are in more than one unit, when that unit's driver
-    /// has not run its tests without mutants yet (no count in `known`), or when their number of tests is not
-    /// `expectedTests`. The suites run by themselves in either launcher, so only the launcher differs from a run of
+    /// has not run its tests without mutants yet (no count in `known`), when their number of tests is not
+    /// `expectedTests`, or when the run has several test-plan configurations (`xcodebuild` would run the suites in
+    /// each of them, and the driver in one). The suites run by themselves in either launcher, so only the launcher differs from a run of
     /// them under `xcodebuild` with `-only-testing`.
-    static func unitHoldingAll(_ selected: [String], targets: [String], known: [Int: Int], expectedTests: Int,
+    static func unitHoldingAll(_ selected: [String], setup: SharedProcess.Setup, known: [Int: Int], expectedTests: Int,
                                testCount: ([String]) -> Int?) -> UnitHolding? {
-        guard !selected.isEmpty else { return nil }
-        for (unit, target) in targets.enumerated() {
+        guard setup.configurations.count == 1 else { return nil }
+        for (unit, target) in setup.units.map(\.target.blueprintName).enumerated() {
             let prefix = target + "/"
             guard selected.contains(where: { $0.hasPrefix(prefix) }) else { continue }
             guard selected.allSatisfy({ $0.hasPrefix(prefix) }), known[unit] != nil, testCount(selected) == expectedTests else { return nil }
