@@ -120,6 +120,29 @@ The tool was run repeatedly on a large production iOS app while it was developed
 
 The times of these runs are in [speed.md](speed.md#a-large-production-app).
 
+## Pull requests that change only tests, on an iOS app
+
+`scripts/verify-ios-test-scope.sh <UDID>` checks `test-scope`, `compare` and the action's [`test-only-pull-requests: compare`](ci.md#pull-requests-that-change-only-tests) on an iOS app that hosts its tests, on a simulator of its own. It was run with Xcode 27.2 on an iPhone simulator with iOS 27.2. The app is a disposable git repository made from the settings of `Fixtures/SampleApp`: an app target, a local Swift package and two unit-test targets, `SampleAppUnitATests` with XCTest and `SampleAppUnitBTests` with Swift Testing, each with a suite named `PricingTests`. There are no UI tests. It has three production files: free shipping above 50 in the app, a discount from 512 in the package, and a receipt label that only another suite, `ReceiptTests`, reaches. The XCTest suite checks free shipping on both sides of 50 and only calls the discount at 512; the Swift Testing suite checks the discount on both sides of 512 with parameterized tests and only calls free shipping at 50.
+
+The commits: `main`; `boundary`, which changes only the tests (the XCTest suite asserts free shipping at 50, and the parameterized test gets the argument 512); `weakened`, which changes only the tests after `boundary` (the assertion at 50 becomes a call and the argument 512 is removed, while the other target's suite still reaches both values); and `changed`, which adds a function to the app's production file after `boundary`.
+
+| Case | Result |
+|------|--------|
+| A run of whole files with `--select-tests reach --write-impact-map` on `main` | The map records the receipt for `ReceiptTests`, and the two other files as reached by an unknown suite (`*`): both targets have a suite named `PricingTests`, and the names of the tests in the trace carry no target ([#519](https://github.com/RyoHirota68/xcmutate/issues/519)) |
+| `test-scope --since` with the map, on `boundary` and on `weakened` | Both `PricingTests` suites, and the shipping and discount files only; the receipt is left out |
+| On each of the three commits, a run scoped as `test-scope` says (`--only-testing` both suites) and a run of every test, on the same two files and options | Both baselines pass; each of the 4 mutants gets the same verdict in both |
+| `compare` of `main` and `boundary` | added 2: the two boundary mutants, each by a selected test; kept 2, among them the ternary of the shipping fee |
+| `compare` of `boundary` and `weakened` | lost 2: the same two keys; kept 2 |
+| `compare` of the runs of every test | The same added and lost keys |
+| `compare --test` with the suite of one target | That target's boundary mutant is by a selected test. The boundary mutant that the other target's suite detects is counted as by a selected test as well, which is wrong ([#519](https://github.com/RyoHirota68/xcmutate/issues/519)); the script reports it as a known issue |
+| `compare` of `main` and `changed` | The mutants of the changed file are unavailable because its source differs; the discount's boundary mutant is still added |
+| `compare` of a run of every test on `main` and the scoped run on `boundary` | Nothing added; every mutant unavailable because the runs selected tests differently |
+| The action, `boundary` into `main`, with the map | Two runs; `comparison-scope` `partial`, 2 of 3 files; the two boundary mutants added, and the comment says that the comparison is partial; the last step passes |
+| The action, `weakened` into `boundary`, with the map and `fail-on-lost` | The map is not used, with that reason: every file, `comparison-scope` `full`. Two runs; `comparison-status` `lost`, `comparison-lost` 2 (the two boundary mutants), the tool's exit code 0; the last step fails with the error of `fail-on-lost` |
+| The action, a malformed `xcmutate.accepted.json` with a test, with `fail-on-lost` | One run as usual, which cannot read the file either and ends with exit code 1; `comparison-status` `incomplete`, with the reason; the last step fails, the job summary says that the comparison is incomplete, and nothing says passed. A comparison that is incomplete after runs that passed was not produced here (`scripts/verify-action-gate.py` checks that decision without runs) |
+
+In the run that passed, each run of the two files took 36 to 48 s with the build, which the runs share in one work directory, the map's run of three files 117 s, and each case of the action with two runs 79 to 86 s. The whole check took 578 s on a loaded Mac (a load average around 100). The action was run on this Mac through its scripts (`action/run.sh`, `action/result.sh`) with the environment of a `pull_request` event, not in a workflow on GitHub.
+
 ## What has not been verified
 
 [limitations.md](limitations.md#not-yet-verified) lists what has not been tried (toolchains, platforms, parts of the GitHub Action, some options) and the [known issues](limitations.md#known-issues).

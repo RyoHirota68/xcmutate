@@ -761,6 +761,8 @@ Each entry of `--format json` has these fields. The last seven are optional, and
 | `compare` after `Price.swift` changed between the runs | added 0; the mutants of `Price.swift` unavailable or unmatched | under 1 s |
 | `test-scope` with a changed helper and a new suite | fallback to both files, with both reasons | under 1 s |
 
+`scripts/verify-ios-test-scope.sh` runs both commands and the action's comparison on a small iOS app with an XCTest target and a Swift Testing target on a simulator; [verification.md](verification.md#pull-requests-that-change-only-tests-on-an-ios-app) has its results.
+
 On the free-shipping example, whose tests are `@Test` functions outside a type, the map does not help: its run of whole files records both files as `*`, because the tests that reach them cannot be named as suites. `test-scope` then falls back to both production files, and the run with the two changed tests gives 3 mutants: the boundary mutant Killed and the 2 mutants of `Price.swift` NotReached among the selected tests (5 s with `--runner swiftpm`, 12 s with `xcodebuild`, the build already in the work directory).
 
 ## accept

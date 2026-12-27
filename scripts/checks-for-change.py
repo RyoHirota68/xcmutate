@@ -100,6 +100,7 @@ CHECKS = {
     "time-limit": ("scripts/verify-time-limit.sh", "run"),
     "impact": ("scripts/verify-impact.sh", "run"),
     "test-scope": ("scripts/verify-test-scope.sh", "run"),
+    "ios-test-scope": ("scripts/verify-ios-test-scope.sh <UDID>", "run"),
     "retry-unresolved": ("scripts/verify-retry-unresolved.sh", "run"),
     "init": ("scripts/verify-init.sh", "run"),
     "init-fixture": ("xcmutate init on a copy of Fixtures/SampleApp with a simulator of your own", "run"),
@@ -171,7 +172,7 @@ RUN_ROW = ("What a run does: operators, embedding, verdicts, test selection, the
 # change a verdict or what a run does, never for a change of messages or comments only
 LONG = {"fixture", "fixture-one-process", "fixture-units", "fixture-units-shared", "fixture-crash-reports",
         "fixture-restore", "fixture-guards", "generated-programs", "public-corpus", "self-mutation", "muter",
-        "muter-shared", "compare-reports", "measure-load"}
+        "muter-shared", "compare-reports", "measure-load", "ios-test-scope"}
 # What a change of comments and of the text of help and progress lines alone does not get: the long checks, and the
 # regressions, which compare the JSON report of each fixture with its expected.json (the text of warnings and errors,
 # which a report can hold, is code)
@@ -249,8 +250,8 @@ RULES = [
       "Fixtures/Impact/*", ".github/workflows/verify-ios-impact.yml"], ["impact", "Impact"], ["impact"]),
     ("`test-scope`, `compare`",
      ["Sources/MutatorRunner/TestScope.swift", "Sources/MutatorRunner/DetectionComparison.swift",
-      "Sources/xcmutate/TestOnlyCommands.swift", "scripts/verify-test-scope.sh"], ["testScope", "TestScope"],
-     ["test-scope"]),
+      "Sources/xcmutate/TestOnlyCommands.swift", "scripts/verify-test-scope.sh", "scripts/verify-ios-test-scope.sh"],
+     ["testScope", "TestScope"], ["test-scope", "ios-test-scope"]),
     ("`--retry-unresolved`",
      ["Sources/MutatorRunner/RetryUnresolved.swift", "scripts/verify-retry-unresolved.sh"],
      ["retryUnresolved", "RetryUnresolved", "retryingGaps"], ["retry-unresolved"]),
@@ -263,6 +264,10 @@ RULES = [
      ["fixture-restore"]),
     ("`examples/ci.sh`, `examples/ci-services/`",
      ["examples/ci.sh", "examples/ci-services/*", "scripts/verify-ci-services.sh"], [], ["ci-services"]),
+    # verify-ios-test-scope.sh runs the action's comparison on an iOS app, from a copy of the fixture's local package
+    ("The comparison of `test-only-pull-requests` on an iOS app",
+     ["action/compare-tests.py", "action/comparison-gate.sh", "Fixtures/SampleApp/Packages/SampleKit/Package.swift"], [],
+     ["ios-test-scope"]),
     ("`action.yml`, `action/`, `examples/`",
      ["action.yml", "action/*", "examples/*", "scripts/verify-action.sh", "scripts/verify-action-compare.sh",
       "scripts/verify-action-gate.py", "scripts/verify-action-scope.py"], [],

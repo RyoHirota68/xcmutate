@@ -388,11 +388,12 @@ and the slot-minutes left idle at the end. Both scripts describe the details.
 | The agent report (`--reporter agent`), unknown `--only` keys, `incompleteReasons` | `scripts/verify-agent-report.sh` |
 | Interrupting, `--time-limit`, `--resume`, `--max-mutants` | `scripts/verify-time-limit.sh` |
 | `--select-tests impact`, `--write-impact-map` | `scripts/verify-impact.sh` |
-| `test-scope`, `compare` | `scripts/verify-test-scope.sh` |
+| `test-scope`, `compare` | `scripts/verify-test-scope.sh`, and `scripts/verify-ios-test-scope.sh <SIMULATOR-UDID>` (an iOS app with an XCTest and a Swift Testing target, and the action's comparison on it; 10 to 20 minutes) |
 | `--retry-unresolved` | `scripts/verify-retry-unresolved.sh` |
 | `init`, run options in the config file | `scripts/verify-init.sh`, and `init` on the fixture app with a simulator of your own |
 | `--confirm-kills restore` | The full fixture check with `--confirm-kills restore` on a simulator of your own |
 | `examples/ci.sh`, `examples/ci-services/` | `scripts/verify-ci-services.sh <SIMULATOR-UDID> <checkout of xcmutate-action-test>`; say in the pull request that the examples were not run on the services |
+| The comparison of `test-only-pull-requests` on an iOS app | `scripts/verify-ios-test-scope.sh <SIMULATOR-UDID>`, for `action/compare-tests.py`, `action/comparison-gate.sh` and the fixture's `Packages/SampleKit/Package.swift`, which it copies |
 | `action.yml`, `action/`, `examples/` | `scripts/verify-action.sh`, and for `action/run.sh`, `action/compare-tests.py`, `action/comparison-gate.sh`, `action/result.sh` and `action/comment.sh` also `scripts/verify-action-compare.sh` (CI runs it as well); say in the pull request that the change was not run on GitHub, or where it was |
 | `scripts/make-release.sh`, `scripts/publish-release.py`, `scripts/assemble-release.py`, `packaging/`, `.github/workflows/release.yml`, `Package.swift` | `scripts/make-release.sh`, `scripts/verify-publish-release.py` and `scripts/verify-assemble-release.py` (CI runs these two as well) |
 | `Fixtures/SampleApp` | `swift test` and the full fixture check |
