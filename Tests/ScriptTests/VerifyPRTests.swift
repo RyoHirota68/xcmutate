@@ -154,7 +154,7 @@ import Testing
     @Test(arguments: [
         ("pr-294.diff", [String](), [String]()),
         ("pr-292.diff", ["fixture", "self-mutation"], ["regressions"]),
-        ("pr-291.diff", ["fixture", "fixture-units", "fixture-units-shared", "self-mutation", "compare-reports", "swiftpm-runner"],
+        ("pr-291.diff", ["fixture", "fixture-units", "fixture-units-shared", "fixture-unit-order", "self-mutation", "compare-reports", "swiftpm-runner"],
          ["regressions"]),
         ("docs-only.diff", [], []),
         ("release-script.diff", ["public-corpus"], []),

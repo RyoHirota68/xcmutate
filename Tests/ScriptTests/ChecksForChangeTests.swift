@@ -50,7 +50,7 @@ import Testing
         (["Sources/MutatorCore/StableKey.swift"], "fixture self-mutation"),
         (["Sources/MutatorRunner/Judgement.swift"], "fixture self-mutation"),
         (["Sources/MutatorCore/Instrumenter.swift"], "fixture self-mutation"),
-        (["Sources/MutatorRunner/SharedProcess.swift"], "fixture fixture-units fixture-units-shared self-mutation compare-reports"),
+        (["Sources/MutatorRunner/SharedProcess.swift"], "fixture fixture-units fixture-units-shared fixture-unit-order self-mutation compare-reports"),
         (["Sources/MutatorCore/Resources/notes.txt"], ""),
         // Generated texts and the version: literals without a mutant
         (["Sources/MutatorRunner/ToolInfo.swift", "Sources/MutatorRunner/AgentGuideText.swift",
@@ -63,7 +63,7 @@ import Testing
         (["Fixtures/muter/README.md"], "muter muter-shared compare-reports"),
         (["scripts/verify-muter-fixtures.sh"], "muter muter-shared compare-reports"),
         (["Fixtures/SampleApp/expected.json"], "fixture fixture-one-process compare-reports"),
-        (["Fixtures/SampleApp/SampleApp.xctestplan"], "fixture fixture-one-process fixture-units fixture-units-shared compare-reports"),
+        (["Fixtures/SampleApp/SampleApp.xctestplan"], "fixture fixture-one-process fixture-units fixture-units-shared fixture-unit-order compare-reports"),
         (["changelog.d/210.md", "scripts/collect-changelog.py"], ""),
         (["action.yml"], "action"),
         (["scripts/check-agent-report.py"], "agent-report"),

@@ -17,6 +17,7 @@
 # Dummy identifiers
 ^identifier: .*[Aa]{8}-0000-0000-0000-
 ^identifier: Fixtures/SampleApp/Units\.xctestplan:
+^identifier: Fixtures/SampleApp/UnitOrder(Reversed)?\.xctestplan:[0-9]+: +"id" : "5E0F3B6A-0B5C-4E0B-9A54-6B1A7C0D120[12]",$
 ^path or address: Sources/MutatorRunner/WorkDirectories\.swift:[0-9]+:.*`/private/tmp/x`
 ^path or address: Sources/xcmutate/XCMutate\.swift:[0-9]+:.*`/private/tmp/x`
 # The token of the tap in the release workflow (a variable, no value)

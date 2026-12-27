@@ -35,14 +35,14 @@ Whether tests passed or failed is taken from the exit code of `xcodebuild`, the 
 
 ## A fixture app with an expected result for every mutant
 
-`Fixtures/SampleApp` is an iOS app made of small cases. Each case was written to produce a known result, and `expected.json` records that result before the tool runs. There are 526 expectations:
+`Fixtures/SampleApp` is an iOS app made of small cases. Each case was written to produce a known result, and `expected.json` records that result before the tool runs. There are 530 expectations:
 
 | Expectation | Count |
 |---|---:|
-| Mutants with an expected verdict | 457 |
+| Mutants with an expected verdict | 461 |
 | …Killed (crashes included) | 369 |
 | …Survived | 56 |
-| …NotReached | 25 |
+| …NotReached | 29 |
 | …Timeout | 4 |
 | …CompileError | 3 |
 | Candidates that must be ignored, each with its reason | 69 |

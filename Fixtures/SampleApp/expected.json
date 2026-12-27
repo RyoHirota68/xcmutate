@@ -4276,6 +4276,58 @@
           "unitsExpected": "Killed"
         }
       ]
+    },
+    {
+      "id": "O1",
+      "section": "11",
+      "title": "構成が1つでターゲットが2つ: キャッシュした値をターゲット A のテストだけが確かめる",
+      "file": "SampleApp/Units/UnitOrderCases.swift",
+      "mutants": [
+        {
+          "marker": "O1",
+          "operator": "return-value",
+          "expected": "NotReached"
+        }
+      ]
+    },
+    {
+      "id": "O2",
+      "section": "11",
+      "title": "キャッシュした値をターゲット B のテストだけが確かめる（A は読むだけ）",
+      "file": "SampleApp/Units/UnitOrderCases.swift",
+      "mutants": [
+        {
+          "marker": "O2",
+          "operator": "return-value",
+          "expected": "NotReached"
+        }
+      ]
+    },
+    {
+      "id": "O3",
+      "section": "11",
+      "title": "キャッシュした値を両方のターゲットが読むが、どちらも検出しない",
+      "file": "SampleApp/Units/UnitOrderCases.swift",
+      "mutants": [
+        {
+          "marker": "O3",
+          "operator": "return-value",
+          "expected": "NotReached"
+        }
+      ]
+    },
+    {
+      "id": "O4",
+      "section": "11",
+      "title": "両方のターゲットに同じ名前のクラスがあり、B のものだけが検出する",
+      "file": "SampleApp/Units/UnitOrderCases.swift",
+      "mutants": [
+        {
+          "marker": "O4",
+          "operator": "return-value",
+          "expected": "NotReached"
+        }
+      ]
     }
   ],
   "baseline": [

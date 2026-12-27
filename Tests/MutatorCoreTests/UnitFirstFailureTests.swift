@@ -1,0 +1,111 @@
+import Foundation
+import Testing
+@testable import MutatorRunner
+
+/// A mutant run alone against all selected tests, one test target (unit) after another: which runs give a verdict, and
+/// which go to `xcodebuild`.
+@Suite struct UnitFirstFailureTests {
+    typealias Run = UnitFirstFailure.UnitRun
+
+    static func pass(_ tests: Int, activated: Bool = true, seconds: Double = 1) -> Run {
+        Run(finished: true, status: "pass", tests: tests, failed: [], activated: activated, seconds: seconds)
+    }
+    static func fail(_ tests: Int, _ failed: [String], activated: Bool = true, seconds: Double = 1) -> Run {
+        Run(finished: true, status: "fail", tests: tests, failed: failed, activated: activated, seconds: seconds)
+    }
+
+    @Test func aUnitStepsOnOnlyOnAFullPassAndStopsOnlyOnANamedFailureWithItsOwnActivation() {
+        #expect(UnitFirstFailure.step(Self.pass(4), expected: 4) == .next)
+        // A pass without the record of the switch in this unit still steps on: another unit may evaluate it
+        #expect(UnitFirstFailure.step(Self.pass(4, activated: false), expected: 4) == .next)
+        #expect(UnitFirstFailure.step(Self.pass(3), expected: 4) == .fallback("test count"))
+        #expect(UnitFirstFailure.step(Self.pass(5), expected: 4) == .fallback("test count"))
+        #expect(UnitFirstFailure.step(Self.fail(2, ["A/testOne()"]), expected: 4) == .killed)
+        #expect(UnitFirstFailure.step(Self.fail(2, ["A/testOne()"], activated: false), expected: 4) == .fallback("not activated"))
+        #expect(UnitFirstFailure.step(Self.fail(2, []), expected: 4) == .fallback("unclear failure"))
+        #expect(UnitFirstFailure.step(Run(finished: true, status: "error", tests: 2, failed: [], activated: true, seconds: 1), expected: 4) == .fallback("unclear failure"))
+        #expect(UnitFirstFailure.step(Run(finished: true, status: nil, tests: 0, failed: [], activated: true, seconds: 1), expected: 4) == .fallback("unclear failure"))
+        // A crash, a hang or a launch that failed: whatever the driver said before
+        #expect(UnitFirstFailure.step(Run(finished: false, status: "fail", tests: 2, failed: ["A/testOne()"], activated: true, seconds: 1), expected: 4) == .fallback("no result"))
+        #expect(UnitFirstFailure.step(Run(finished: false, status: "pass", tests: 4, failed: [], activated: true, seconds: 1), expected: 4) == .fallback("no result"))
+    }
+
+    @Test func theFirstOrTheLastUnitDetects() {
+        // The first unit detects: the second is not launched
+        #expect(UnitFirstFailure.result([Self.fail(2, ["A/testOne()"], seconds: 3)], expected: [4, 3], total: 7)
+                == .killed(unit: 0, tests: 2, failed: ["A/testOne()"], seconds: 3))
+        // The last unit detects, after the first passed without evaluating the switch: the tests that ran in both count
+        #expect(UnitFirstFailure.result([Self.pass(4, activated: false, seconds: 2), Self.fail(1, ["B/u2()"], seconds: 1.5)], expected: [4, 3], total: 7)
+                == .killed(unit: 1, tests: 5, failed: ["B/u2()"], seconds: 3.5))
+        // The same suite name in two targets: the failing names are those of the unit that failed
+        #expect(UnitFirstFailure.result([Self.pass(4), Self.fail(3, ["Shared/testValue()"])], expected: [4, 3], total: 7)
+                == .killed(unit: 1, tests: 7, failed: ["Shared/testValue()"], seconds: 2))
+    }
+
+    @Test func survivedNeedsEveryUnitPassedWithItsCountAndTheSwitchEvaluated() {
+        #expect(UnitFirstFailure.result([Self.pass(4, seconds: 2), Self.pass(3, activated: false, seconds: 1)], expected: [4, 3], total: 7)
+                == .survived(tests: 7, seconds: 3))
+        #expect(UnitFirstFailure.result([Self.pass(4, activated: false), Self.pass(3)], expected: [4, 3], total: 7) == .survived(tests: 7, seconds: 2))
+        // A pass in one unit establishes nothing: the other unit did not run (an interruption between the units)
+        #expect(UnitFirstFailure.result([Self.pass(4)], expected: [4, 3], total: 7) == .fallback("no result"))
+        // No unit evaluated the switch (a value cached before the mutant could take effect would look like this)
+        #expect(UnitFirstFailure.result([Self.pass(4, activated: false), Self.pass(3, activated: false)], expected: [4, 3], total: 7) == .fallback("not activated"))
+        // Another count in the second unit
+        #expect(UnitFirstFailure.result([Self.pass(4), Self.pass(2)], expected: [4, 3], total: 7) == .fallback("test count"))
+    }
+
+    @Test func aFailureWithoutTheSwitchInItsUnitOrAnythingUnclearGoesToXcodebuild() {
+        // The second unit fails, but its trace does not show the switch evaluated there: not a detection, even though
+        // the first unit evaluated it
+        #expect(UnitFirstFailure.result([Self.pass(4), Self.fail(3, ["B/u2()"], activated: false)], expected: [4, 3], total: 7) == .fallback("not activated"))
+        #expect(UnitFirstFailure.result([Self.pass(4), Run(finished: false, status: nil, tests: 0, failed: [], activated: true, seconds: 1)], expected: [4, 3], total: 7)
+                == .fallback("no result"))
+        #expect(UnitFirstFailure.result([], expected: [4, 3], total: 7) == .fallback("no result"))
+    }
+
+    @Test func theCountsMustBeThoseOfSeveralUnitsThatAddUpToTheBaseline() {
+        #expect(UnitFirstFailure.result([Self.pass(4), Self.pass(3)], expected: [4, 3], total: 8) == .fallback("test count"))
+        #expect(UnitFirstFailure.result([Self.pass(4)], expected: [4], total: 4) == .fallback("test count"))
+        // More runs than units cannot happen; they are not taken
+        #expect(UnitFirstFailure.result([Self.pass(4), Self.pass(3), Self.pass(1)], expected: [4, 3], total: 7) == .fallback("test count"))
+    }
+
+    @Test func onlySeveralTargetsOfOneTestPlanConfigurationWithEveryCountKnownRunOneAfterAnother() {
+        typealias Units = UnitsAndDirectLaunchTests
+        let two = Units.setup([Units.target("A", configuration: "Default"), Units.target("B", configuration: "Default")], expectedTests: 7)
+        #expect(MutantExecutor.unitCounts(two, known: [0: 4, 1: 3], total: 7) == [4, 3])
+        // A count not known yet, or counts that do not add up to the baseline
+        #expect(MutantExecutor.unitCounts(two, known: [0: 4], total: 7) == nil)
+        #expect(MutantExecutor.unitCounts(two, known: [0: 4, 1: 2], total: 7) == nil)
+        #expect(MutantExecutor.unitCounts(two, known: [0: 4, 1: 3], total: 8) == nil)
+        // One unit: the path of one unit
+        let one = Units.setup([Units.target("A", configuration: "Default")], expectedTests: 4)
+        #expect(MutantExecutor.unitCounts(one, known: [0: 4], total: 4) == nil)
+        // Two configurations
+        let configurations = Units.setup([Units.target("A", configuration: "ja"), Units.target("B", configuration: "ja"),
+                                          Units.target("A", configuration: "en"), Units.target("B", configuration: "en")], expectedTests: 7)
+        #expect(MutantExecutor.unitCounts(configurations, known: [0: 4, 1: 3, 2: 4, 3: 3], total: 7) == nil)
+        // An .xctestrun file without test-plan configurations: the order of its targets is not xcodebuild's
+        let older = Units.setup([Units.target("A", configuration: nil), Units.target("B", configuration: nil)], expectedTests: 7)
+        #expect(MutantExecutor.unitCounts(older, known: [0: 4, 1: 3], total: 7) == nil)
+    }
+
+    @Test func theBreakdownSaysWhatTheRunsOneTargetAfterAnotherSavedAndWhereTheyFellBack() {
+        var breakdown = RunDurations.Breakdown(startupRunSeconds: 0, startupRunProcesses: 0, wholeSelectionSeconds: 30, wholeSelectionMutants: 3,
+                                               wholeSelectionReasons: [:], wholeSelectionStopped: 2, ownTestsSeconds: 0, ownTestsMutants: 0,
+                                               recheckSeconds: 0, recheckMutants: 0, controlSeconds: 0, finalBaselineSeconds: 0, lostProcesses: 0,
+                                               otherSeconds: 0, totalSeconds: 30)
+        #expect(breakdown.unitNote == "")
+        breakdown.unitLaunchesSkipped = 1
+        breakdown.unitFallbacks = ["not activated": 1, "no result": 2]
+        #expect(breakdown.unitNote == "; 1 test target launch skipped after a detection in an earlier target; 3 runs one target after another made again under xcodebuild (2 no result, 1 not activated)")
+        breakdown.unitLaunchesSkipped = 2
+        breakdown.unitFallbacks = ["test count": 1]
+        #expect(breakdown.unitNote == "; 2 test target launches skipped after a detection in an earlier target; 1 run one target after another made again under xcodebuild (1 test count)")
+        #expect(breakdown.line.contains("2 stopped at the first failing test; 2 test target launches skipped"))
+        // No launch skipped: no word about it; the reasons by count first, then by name
+        breakdown.unitLaunchesSkipped = 0
+        breakdown.unitFallbacks = ["no result": 1, "not activated": 2, "test count": 1]
+        #expect(breakdown.unitNote == "; 4 runs one target after another made again under xcodebuild (2 not activated, 1 no result, 1 test count)")
+    }
+}

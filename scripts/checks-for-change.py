@@ -82,6 +82,7 @@ CHECKS = {
     "fixture-one-process": ("scripts/verify-fixture.sh <UDID>", "run"),
     "fixture-units": ("scripts/verify-fixture-units.sh <UDID>", "run"),
     "fixture-units-shared": ("scripts/verify-fixture-units.sh <UDID> --shared-process", "run"),
+    "fixture-unit-order": ("scripts/verify-fixture-unit-order.sh <UDID>", "run"),
     "fixture-crash-reports": ("scripts/verify-fixture.sh <UDID> --shared-process --remove-crash-reports", "run"),
     "fixture-restore": ("scripts/verify-fixture.sh <UDID> --confirm-kills restore", "run"),
     "fixture-guards": ("scripts/verify-fixture-guards.sh <UDID>", "run"),
@@ -143,8 +144,8 @@ SHARED_PROCESSES = [
     "Sources/MutatorRunner/SharedProcess*.swift", "Sources/MutatorRunner/SimulatorWorkers.swift",
     "Sources/MutatorRunner/DestinationBoot.swift", "Sources/MutatorRunner/MutantExecutor.swift",
     "Sources/MutatorRunner/Xcode.swift", "Sources/MutatorRunner/SimulatorCheck.swift",
-    "scripts/verify-fixture-units.sh", "scripts/verify-direct-workers.sh",
-    "Fixtures/SampleApp/SampleAppUnit*", "Fixtures/SampleApp/*.xctestplan",
+    "scripts/verify-fixture-units.sh", "scripts/verify-direct-workers.sh", "scripts/verify-fixture-unit-order.sh",
+    "Fixtures/SampleApp/SampleAppUnit*", "Fixtures/SampleApp/*.xctestplan", "Fixtures/SampleApp/SampleApp/Units/*",
 ]
 RUN_ORDER = [
     "Sources/MutatorRunner/RunSession.swift", "Sources/MutatorRunner/MutantExecutor.swift",
@@ -170,7 +171,7 @@ RUN_ROW = ("What a run does: operators, embedding, verdicts, test selection, the
 
 # The checks that take long on a runner (most of them a simulator and an hour or more): only for a change that can
 # change a verdict or what a run does, never for a change of messages or comments only
-LONG = {"fixture", "fixture-one-process", "fixture-units", "fixture-units-shared", "fixture-crash-reports",
+LONG = {"fixture", "fixture-one-process", "fixture-units", "fixture-units-shared", "fixture-unit-order", "fixture-crash-reports",
         "fixture-restore", "fixture-guards", "generated-programs", "public-corpus", "self-mutation", "muter",
         "muter-shared", "compare-reports", "measure-load", "ios-test-scope"}
 # What a change of comments and of the text of help and progress lines alone does not get: the long checks, and the
@@ -222,8 +223,8 @@ RULES = [
      VERDICT_WORDS + ["selectTests", "TestSelection"], ["muter"]),
     ("Shared processes, starting test hosts, workers",
      SHARED_PROCESSES, ["sharedProcess", "SharedProcess", "launchDirectly", "workers", "Workers", "testHost"],
-     ["fixture-one-process", "fixture", "fixture-units", "fixture-units-shared", "muter", "muter-shared",
-      "compare-reports"]),
+     ["fixture-one-process", "fixture", "fixture-units", "fixture-units-shared", "fixture-unit-order", "muter",
+      "muter-shared", "compare-reports"]),
     ("The order of runs, the runs without mutants, timeouts (anything whose cost grows with the length of the tests)",
      RUN_ORDER, ["timeout", "Timeout", "control", "Control", "baseline", "Baseline"],
      ["measure-load"]),

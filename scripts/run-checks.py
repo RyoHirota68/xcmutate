@@ -84,6 +84,7 @@ CHECKS = {
     "fixture-one-process": (fixture("fixture-one-process"), 75),
     "fixture-units": (units("fixture-units"), 15),
     "fixture-units-shared": (units("fixture-units-shared", "--shared-process"), 15),
+    "fixture-unit-order": (dict(command=["scripts/verify-fixture-unit-order.sh", "{udid}"], simulator=True, xcodegen=True), 25),
     "fixture-crash-reports": (fixture("fixture-crash-reports", "--shared-process", "--remove-crash-reports"), 20),
     "fixture-restore": (fixture("fixture-restore", "--confirm-kills", "restore"), 75),
     "fixture-guards": (dict(command=["scripts/verify-fixture-guards.sh", "{udid}"], simulator=True, xcodegen=True), 70),
