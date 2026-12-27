@@ -162,7 +162,8 @@ DIFF_ACCEPT = "application/vnd.github.diff"
 REQUIRED_FALLBACK = ["linux (swift 6.3)", "linux (swift 6.4)"]
 MACOS_JOB = "unit-tests"
 # Checks of the group "CI runs these" that have a job of their own; swift-test and links are the unit tests
-CI_JOBS = {"publish-release": "release-publish", "action-compare": "compare"}
+CI_JOBS = {"publish-release": "release-publish", "action-compare": "compare",
+           "benchmark-report": "repository-checks"}
 # How many pages of 100 runs of checks.yml it reads at most: others dispatch it too
 CHECKS_PAGES = 10
 # The scripts that decide a plan: those of the base branch must, not those of a branch that changes them

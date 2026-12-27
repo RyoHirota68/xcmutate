@@ -1,6 +1,6 @@
-# How xcmutate differs from Muter
+# How xcmutate differs from Muter and swift-mutation-testing
 
-[Muter](https://github.com/muter-mutation-testing/muter) is the established mutation testing tool for Swift, and xcmutate learned from its design, its issue tracker and its test data. Both embed all mutants in one build as switches, and both work on a copy of the project. The comparison rests on Muter's README, its operator page and the notes of its release 17 (2026-11-25), and on runs of both tools on one iOS app ([Measured against Muter](#measured-against-muter)).
+[Muter](https://github.com/muter-mutation-testing/muter) is the established mutation testing tool for Swift, and xcmutate learned from its design, its issue tracker and its test data. Both embed all mutants in one build as switches, and both work on a copy of the project. The comparison rests on Muter's README, its operator page and the notes of its release 17 (2026-11-25), and on runs of both tools on one iOS app ([Measured against Muter](#measured-against-muter)). [swift-mutation-testing](#swift-mutation-testing) is compared from its documentation and from runs of xcmutate alone.
 
 What xcmutate does:
 
@@ -114,9 +114,75 @@ Other mutation testing tools reuse the results of earlier runs. As their documen
 
 xcmutate's `--reuse` takes over only a Killed, and only while no product file changed at all. `--select-tests impact` reuses no verdict: it takes from an earlier run only which suites ran which file, to choose the tests, and runs everything it reports. That is slower than reusing results, and its results hold among the chosen suites.
 
+## swift-mutation-testing
+
+[swift-mutation-testing](https://github.com/ericodx/swift-mutation-testing) is another mutation testing tool for Swift packages and Xcode projects. This project does not run it. What follows rests on its documentation at release `v1.7.1` (2026-11-06, commit `603509a`), read on 2026-12-27, and on runs of xcmutate alone ([below](#xcmutate-on-the-benchmark-fixture)). Its `main` branch was 38 commits ahead of the release on that day; the table of measurements quoted here is the same there.
+
+What its documentation describes, beside xcmutate:
+
+- Both build once with every mutant behind a runtime switch. swift-mutation-testing builds each mutant that it cannot put behind a switch ("incompatible") on its own; xcmutate removes mutants that do not compile and builds again ([usage.md](usage.md#mutants-that-do-not-compile)).
+- Which tests a mutant runs. Its unmutated run records a coverage map, and a mutant runs only the tests that reached its function; a mutant that no test reaches is reported as "no coverage" without a run. xcmutate's baseline records which switches the tests evaluate (NotReached), and `--select-tests reach` narrows a mutant's tests to the suites that reach it.
+- Reusing earlier runs. It keeps a result cache keyed by the SHA-256 of the source and test files, with the coverage map, and keeps built sandboxes between runs so that the next build is incremental; `--no-cache` turns the cache off. xcmutate's `--reuse` takes over only a Killed, and only while no product file changed ([Reusing earlier runs](#reusing-earlier-runs)); its work directory keeps DerivedData.
+- Operators. It has seven, in tiers; its default tier runs three (`LogicalOperatorReplacement`, `NegateConditional`, `SwapTernary`). `RelationalOperatorReplacement`, which negates `==` and `!=`, is in the `experimental` tier. xcmutate's `equality-flip` makes the same edit and is on by default.
+- Pull requests. Its usage guide describes no option that limits a run to the lines of a diff; its GitHub Actions example runs over the sources with the result cache restored, with gates against a committed baseline (`--max-new-survivors`, `--max-score-drop`). xcmutate mutates the lines of a diff (`--since`).
+
+### What swift-mutation-testing has published
+
+The only measured times in its documentation are those of its operator campaign ([`Docs/OPERATORS.md`](https://github.com/ericodx/swift-mutation-testing/blob/603509a9345c419e85d5ec48f3f558fd8aee1741/Docs/OPERATORS.md#projects)): five Swift packages, run on 2026-10-04 and 05 with a development build, Swift 6.4 and macOS 26.6.2 on an Apple M4 Max, with `--no-cache --operator-tier experimental` (all seven operators) and fifteen parallel runs.
+
+| Project | Mutants | Killed / survived / timeouts / no coverage / unviable | Wall time |
+|---|---|---|---|
+| swift-algorithms | 1112 | 857 / 121 / 30 / 7 / 97 | 16 min |
+| swift-argument-parser | 822 | 474 / 221 / 3 / 33 / 91 | 18 min |
+| swift-log | 209 | 156 / 36 / 2 / 9 / 6 | 1 min |
+| swift-cpd | 987 | 880 / 76 / 21 / 0 / 10 | 15 min |
+| swift-mutation-testing | 1275 | 1001 / 239 / 12 / 0 / 23 | 146 min |
+
+The page says: "There is no Xcode app in this campaign." The README and the usage guide show an example output of an app (147 mutants, "Total duration: 5m 12s") and an example table of phases; they do not say what they were measured on, so they are not used here.
+
+### xcmutate on the benchmark fixture
+
+`Fixtures/Benchmark` is a small iOS app with one app-hosted test target that holds an XCTest case and Swift Testing suites. Its `Bench/Checkout.swift` has five functions with one `==` or `!=` each, and one of them has a test that calls it without an assertion that tells `==` from `!=`. [`scripts/benchmark-xcmutate.sh`](../scripts/benchmark-xcmutate.sh) runs xcmutate on it in two parts:
+
+- **matched**: the base commit with `equality-flip` only. These are the five edits that `RelationalOperatorReplacement` documents for `==` and `!=`.
+- **pr**: a change on top of the base (`Fixtures/Benchmark/pr.patch`: a new function and its test, without a test at the limit), with `--since` the base and the default operators.
+
+Each configuration of each round starts in a new copy of the fixture with a new work directory and runs three times: cold (nothing built, nothing kept), an unchanged repeat, and a repeat after the missing assertion is added. All three pass `--reuse`, and the work directory keeps DerivedData, so the repeats build incrementally and take over the Killed results. [`scripts/benchmark/report.py`](../scripts/benchmark/report.py) checks every run against `Fixtures/Benchmark/expected.json`: a run that fails, an edit that is missing, extra or made twice, or a verdict other than the expected one fails the benchmark, and a group with a failed run gets no median.
+
+Measured on 2026-12-27 with xcmutate 0.22.0 (built from commit `91119d5`), Xcode 27.2 and an iPhone 18 Pro simulator with iOS 27.2, on a Mac with an Apple M4 Pro and 48 GB that other work was using at the same time (load averages of 126 to 360 during the runs). Three rounds, every second one in the opposite order of configurations. Times are wall times of the tool from start to exit, in seconds; building xcmutate, creating the simulator and generating the project are not included.
+
+| Part | Configuration | Run | Times by round | Median | Verdicts | Results taken over by `--reuse` |
+|---|---|---|---|---|---|---|
+| matched | one process per mutant (`--shared-process off`) | cold | 100, 33, 32 | 33 | 4 Killed, 1 Survived | 0 |
+| | | repeat | 17, 11, 12 | 12 | 4 Killed, 1 Survived | 4 |
+| | | after the assertion | 14, 13, 11 | 13 | 5 Killed | 4 |
+| matched | `--shared-process` | cold | 15, 19, 14 | 15 | 4 Killed, 1 Survived | 0 |
+| | | repeat | 12, 12, 12 | 12 | 4 Killed, 1 Survived | 4 |
+| | | after the assertion | 8, 8, 12 | 8 | 5 Killed | 4 |
+| pr | `--since` | cold | 17, 17, 19 | 17 | 3 Killed, 1 Survived | 0 |
+| | | repeat | 14, 14, 16 | 14 | 3 Killed, 1 Survived | 3 |
+| | | after the assertion | 10, 9, 10 | 10 | 4 Killed | 0 |
+| pr | `--since --select-tests reach --shared-process` | cold | 18, 17, 17 | 17 | 3 Killed, 1 Survived | 0 |
+| | | repeat | 24, 15, 15 | 15 | 3 Killed, 1 Survived | 3 |
+| | | after the assertion | 26, 10, 9 | 10 | 4 Killed | 0 |
+
+- Every run made the edits of `expected.json`, none missing, extra or twice, with the expected verdicts. In the matched part the survivor is `==` to `!=` in `isSingleItem`; in the pr part it is `>=` to `>` at the new limit. The added assertion killed it in every round.
+- The first cold run (100 s) was the first run on a simulator created with `scripts/temp-simulator.sh` just before the script started: its build took 29 s and its mutant phase 47 s, against 5 to 6 s and 20 to 21 s in the other two rounds. Why was not looked into. In the cold runs of one process per mutant, the mutant phase took 21 s (median) for five mutants; with `--shared-process` it took 2 s.
+- After the assertion, the pr part takes over nothing: the edited test file is the one whose test killed the other three mutants, and `--reuse` runs a mutant again when a file that declares its killing test changed. In the matched part the assertion is in a file of its own, and the four Killed results are taken over.
+- The medians of the repeats are 8 to 15 s (single runs up to 26 s), mostly the incremental build (3 s), the baseline (3 s) and the final baseline. On five mutants those fixed costs are most of a run.
+
+The summaries and the exact commands of these runs are in [a comment on #486](https://github.com/RyoHirota68/xcmutate/issues/486). To run it again, boot a simulator and run:
+
+```bash
+scripts/benchmark-xcmutate.sh <SIMULATOR-UDID> <output-dir> --rounds 3
+```
+
+These numbers and those of swift-mutation-testing do not describe equal workloads: one is a five-mutant iOS app with app-hosted tests and a simulator, the others are Swift packages of hundreds of mutants with all seven operators on fifteen workers, on another machine. That the matched edits are the same rests on swift-mutation-testing's documentation of its operator, not on a run of it. Larger apps, other machines and GitHub-hosted runners were not measured.
+
 ## What was not compared
 
-- Speed on more than one app. The measurements above are of one small iOS app with app-hosted XCTest, on one kind of runner, with a cold build cache. Muter's parallel workers (Swift Package Manager only), UI tests and Swift packages were not measured. [speed.md](speed.md) has measurements of xcmutate alone on two of the sample projects that ship with Muter.
+- Muter's speed on more than one app. The measurements against Muter are of one small iOS app with app-hosted XCTest, on one kind of runner, with a cold build cache. Muter's parallel workers (Swift Package Manager only), UI tests and Swift packages were not measured. [speed.md](speed.md) has measurements of xcmutate alone on two of the sample projects that ship with Muter.
+- swift-mutation-testing in a run of its own: this project does not run it, and its times above are those it published ([swift-mutation-testing](#swift-mutation-testing)).
 - Whether Muter has an equivalent of the checks, gates and files named above. Its README does not describe one; its source was not read again for this page.
 
 ## Where the facts about Muter come from

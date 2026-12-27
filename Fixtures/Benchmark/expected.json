@@ -1,0 +1,26 @@
+{
+  "comment": "The edits each part of scripts/benchmark-xcmutate.sh must make, joined by path, line, column, original and replacement, and the verdict each must get before and after the marked assertion is added. Any missing, extra or duplicate edit, and any other verdict, fails the benchmark.",
+  "parts": {
+    "matched": {
+      "description": "Bench/Checkout.swift at the base commit with equality-flip only (matched.xcmutate.yml)",
+      "assertion": "matched",
+      "edits": [
+        {"path": "Bench/Checkout.swift", "line": 17, "column": 22, "original": "==", "replacement": "!=", "before": "Killed", "after": "Killed"},
+        {"path": "Bench/Checkout.swift", "line": 21, "column": 25, "original": "==", "replacement": "!=", "before": "Killed", "after": "Killed"},
+        {"path": "Bench/Checkout.swift", "line": 25, "column": 26, "original": "!=", "replacement": "==", "before": "Killed", "after": "Killed"},
+        {"path": "Bench/Checkout.swift", "line": 29, "column": 25, "original": "==", "replacement": "!=", "before": "Survived", "after": "Killed"},
+        {"path": "Bench/Checkout.swift", "line": 33, "column": 25, "original": "!=", "replacement": "==", "before": "Killed", "after": "Killed"}
+      ]
+    },
+    "pr": {
+      "description": "the lines that pr.patch changes, with the default operators (--since the base commit)",
+      "assertion": "pr",
+      "edits": [
+        {"path": "Bench/Checkout.swift", "line": 33, "column": 12, "original": "order.region == .domestic", "replacement": "false", "before": "Killed", "after": "Killed"},
+        {"path": "Bench/Checkout.swift", "line": 33, "column": 25, "original": "==", "replacement": "!=", "before": "Killed", "after": "Killed"},
+        {"path": "Bench/Checkout.swift", "line": 34, "column": 36, "original": ">=", "replacement": ">", "before": "Survived", "after": "Killed"},
+        {"path": "Bench/Checkout.swift", "line": 36, "column": 16, "original": "false", "replacement": "true", "before": "Killed", "after": "Killed"}
+      ]
+    }
+  }
+}
