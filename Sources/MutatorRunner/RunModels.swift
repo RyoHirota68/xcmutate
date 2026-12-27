@@ -140,6 +140,9 @@ public struct RunDurations: Codable, Sendable {
     public var buildCount: Int = 0
     public var baselineSeconds: Double = 0
     public var finalBaselineSeconds: Double = 0
+    /// Time of every run of a mutant, summed over workers and processes, also of runs that did not give the mutant its
+    /// result: a narrowed run before a recheck or `--confirm-kills full`, a run in a shared process before a run alone or
+    /// a confirmation, a confirmation in a new process that did not pass, a run deferred to the serial runs at the end.
     public var mutantSeconds: Double = 0
     public var executedMutants: Int = 0
     public var totalSeconds: Double = 0
@@ -159,14 +162,14 @@ public struct RunDurations: Codable, Sendable {
         /// The two runs without mutants at the start of shared processes (the processes that made them).
         public var startupRunSeconds: Double
         public var startupRunProcesses: Int
-        /// Mutants run by themselves against all selected tests, other than rechecks: by reason, `launch` (a shared
+        /// Runs of a mutant by itself against all selected tests, other than rechecks: by reason, `launch` (a shared
         /// process found the switch evaluated before the tests started), `uneven` (evaluated unequally often in two runs),
         /// `allSuites` (the suites of the tests that reach it are all the suites, so narrowing to them is the whole
         /// selection), `unnarrowed` (the tests that reach it are not known for certain), `selection` (no narrowing asked for).
         public var wholeSelectionSeconds: Double
         public var wholeSelectionMutants: Int
         public var wholeSelectionReasons: [String: Int]
-        /// Of those, the ones whose run was stopped at its first failing test (Killed).
+        /// Of those, the mutants whose verdict came from a run stopped at its first failing test (Killed).
         public var wholeSelectionStopped: Int = 0
         /// Of those, the ones that first ran the suites of tests that detected mutants of their declaration before
         /// (`--no-killer-suites-first` leaves that out), and how many of them those suites detected. The time of such a
@@ -181,11 +184,12 @@ public struct RunDurations: Codable, Sendable {
         /// `not activated`). (Absent when there were none, and from reports of earlier versions.)
         public var unitLaunchesSkipped: Int? = nil
         public var unitFallbacks: [String: Int]? = nil
-        /// Mutants run by themselves against their own narrowed tests (after a crash or a hang of a shared process,
-        /// for a confirmation, or without shared processes).
+        /// Runs of a mutant by itself against its own narrowed tests (after a crash or a hang of a shared process,
+        /// for a confirmation, or without shared processes), also those followed by a recheck or a deferral.
         public var ownTestsSeconds: Double
         public var ownTestsMutants: Int
-        /// Mutants run against all selected tests because they passed their narrowed tests, or for `--confirm-kills full`.
+        /// Runs of a mutant against all selected tests because it passed its narrowed tests, or for `--confirm-kills full`:
+        /// by itself, or in a new process started by the tool.
         public var recheckSeconds: Double
         public var recheckMutants: Int
         /// Runs without mutants between mutants (`durations.confirmation.controlSeconds`).
@@ -400,11 +404,17 @@ public struct RunDurations: Codable, Sendable {
     public struct SharedProcessStatistics: Codable, Sendable {
         public var processes: Int
         public var seconds: Double
-        /// Killed in a shared process (final).
+        /// Mutants whose verdict came from a shared process with the mutant detected (Killed or Crash, final). A detection
+        /// there that is then run against the whole selection (`--confirm-kills full`) is counted where its verdict
+        /// comes from.
         public var killed: Int
-        /// Passed in a shared process (run again alone unless survivors are trusted).
+        /// Runs in a shared process in which the mutant's tests passed (a mutant at most once). Each is confirmed in a new
+        /// process started by the tool, run against the whole selection or run alone, unless survivors are trusted.
         public var passed: Int
-        /// Mutants run in a process of their own (including the confirmations of `passed`).
+        /// Runs of a mutant in a process of its own (the confirmations of `passed` under `xcodebuild` included), also
+        /// those that did not give the mutant its result: a narrowed run before a recheck, a run deferred to the serial
+        /// runs at the end. Repeats inside one run (after a run without result, after a run without mutants, of the
+        /// suites run first) are part of it.
         public var alone: Int
         public var trustedSurvivors: Bool
         /// Units (test-plan configuration × test target) that each shared process round covers.

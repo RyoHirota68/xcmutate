@@ -157,17 +157,25 @@ final class MutantExecutor: @unchecked Sendable {
     /// Of `unnarrowedCount`: mutants whose reaching suites are all the suites of the selection.
     private(set) var allSuitesCount = 0
     private(set) var executedCount = 0
-    private(set) var mutantSeconds = 0.0
-    private(set) var sharedKilled = 0
-    /// Of `sharedKilled`: mutants that a unit could not run in its shared process (switch evaluated before the tests or
-    /// unequally often) and that another unit detected; without that detection they would have run alone against all tests.
-    private(set) var killedInsteadOfAlone = 0
-    private(set) var sharedSurvived = 0
+    /// The counters of the mutant phase (#472): each counts runs or settled mutants, as `PhaseLedger` says.
+    private var ledger = PhaseLedger()
+    /// Runs: the time of every run of a mutant, summed over workers.
+    var mutantSeconds: Double { ledger.mutantSeconds }
+    /// Settled mutants: verdicts that came from a shared process with the mutant detected.
+    var sharedKilled: Int { ledger.sharedKilled }
+    /// Settled mutants: of `sharedKilled`, mutants that a unit could not run in its shared process (switch evaluated
+    /// before the tests or unequally often) and that another unit detected; without that detection they would have run
+    /// alone against all tests.
+    var killedInsteadOfAlone: Int { ledger.killedInsteadOfAlone }
+    /// Runs: runs in a shared process in which the mutant's tests passed (each mutant at most once).
+    var sharedSurvived: Int { ledger.sharedPasses }
     private(set) var sharedProcesses = 0
     private(set) var sharedSeconds = 0.0
-    private(set) var aloneCount = 0
-    /// Mutants whose tests passed in a shared process and passed again in a new process started by the tool.
-    private(set) var confirmedDirectly = 0
+    /// Runs: runs of a mutant in a process of its own.
+    var aloneCount: Int { ledger.aloneRuns }
+    /// Settled mutants: verdicts that came from a pass in a new process started by the tool, after a pass in a shared
+    /// process.
+    var confirmedDirectly: Int { ledger.confirmedDirectly }
     /// Shared processes that the tool started itself, without `xcodebuild`.
     private(set) var directSessions = 0
     /// Mutants that were run alone because shared processes were paused.
@@ -436,6 +444,15 @@ final class MutantExecutor: @unchecked Sendable {
         case queued
     }
 
+    /// Call with the lock held. What a run of `mutant` by itself with the tests `selected` (nil: the whole selection) ran
+    /// against, for `ledger`: the run of the suites run first (`chooseFirstSuites`) is a run against the whole selection.
+    private func aloneKind(_ mutant: Mutant, selected: [String]?) -> PhaseLedger.Alone {
+        if schedule.isRechecking(mutant.id) || schedule.isConfirmingAgainstAll(mutant.id) { return .recheck }
+        let ranFirst = firstSuites(of: mutant.id).map { selected == $0.suites } == true
+        guard selected == nil || ranFirst else { return .ownTests }
+        return .wholeSelection(reason: sentBack[mutant.id] ?? Self.wholeSelectionReason(inputs.selector, mutant.id))
+    }
+
     /// Call with the lock held. A run gave the mutant `status`, with the tests `selected` (nil: the whole selection).
     /// `provisional`: workers ran side by side; `note` goes with a deferred mutant to its run alone at the end.
     private func conclude(_ mutant: Mutant, status: MutantStatus, selected: [String]?, provisional: Bool, note: String?) -> Next {
@@ -455,8 +472,8 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Shared processes that were started without the two runs without mutants.
     private(set) var ungatedSessions = 0
-    /// Mutants that a shared process reported as Timeout.
-    private(set) var sharedTimeouts = 0
+    /// Settled mutants: verdicts of Timeout that came from a shared process.
+    var sharedTimeouts: Int { ledger.sharedTimeouts }
     private var remaining = RemainingTime()
     /// Shared processes that are running, by worker: when each started, and how many mutants had a result then.
     /// Their time is added to `remaining.shared` only when they end; until then the estimate counts it as it stands.
@@ -600,20 +617,8 @@ final class MutantExecutor: @unchecked Sendable {
     }
 
     /// Where the time of the mutant phase went (`RunDurations.Breakdown`), as measured while it ran.
-    private(set) var breakdown = Breakdown()
-    struct Breakdown {
-        var startupRunSeconds = 0.0
-        var startupRunProcesses = 0
-        var wholeSelectionSeconds = 0.0
-        var wholeSelectionMutants = 0
-        var wholeSelectionReasons: [String: Int] = [:]
-        var wholeSelectionStopped = 0
-        var ownTestsSeconds = 0.0
-        var ownTestsMutants = 0
-        var recheckSeconds = 0.0
-        var recheckMutants = 0
-        var lostProcesses = 0
-    }
+    var breakdown: Breakdown { ledger.breakdown }
+    typealias Breakdown = PhaseLedger.Breakdown
     /// Whether a run of `mutant` alone goes to the driver and stops at its first failing test: with shared processes
     /// (the driver works on this project), against all selected tests (or the suites run first, `chooseFirstSuites`),
     /// in one unit, not in random order, not while workers run side by side unless each has a simulator of its own
@@ -1151,13 +1156,14 @@ final class MutantExecutor: @unchecked Sendable {
     }
 
     /// Call with the lock held. The one way a run becomes a mutant's result (#384, step 3): the result is written to the
-    /// journal, as one record, stored, and reported on the progress output (which counts it in `executedCount`).
+    /// journal, as one record, stored, counted in `ledger` by where its verdict came from (`settlement`), and reported on
+    /// the progress output (which counts it in `executedCount`).
     /// Nothing provisional comes here: what is still to be decided is queued instead (`Schedule`).
     /// - Parameters:
     ///   - how: how it ran, for the progress line; `plain`: the line says nothing about it (one way only).
     private func settleResult(_ mutant: Mutant, _ observations: [MutantObservation], evidence: BaselineEvidence, status: MutantStatus, killedBy: [String] = [],
                         detail: String?, duration: Double, attempts: Int, selected: [String]?, sharedProcess: Bool? = nil, directLaunch: Bool? = nil,
-                        stoppedAtFirstFailure: Bool? = nil, how: String, plain: Bool = false) throws {
+                        stoppedAtFirstFailure: Bool? = nil, via settlement: PhaseLedger.Settlement, how: String, plain: Bool = false) throws {
         var record = SettledMutant(key: mutant.key, id: mutant.id, observations: observations, evidence: evidence, status: status, killedBy: killedBy,
                                    detail: detail, durationSeconds: duration, attempts: attempts, selectedTests: selected, sharedProcess: sharedProcess,
                                    directLaunch: directLaunch, stoppedAtFirstFailure: stoppedAtFirstFailure)
@@ -1165,6 +1171,7 @@ final class MutantExecutor: @unchecked Sendable {
         try inputs.journal.record(record)
         mutantWarnings[mutant.id] = nil
         store(mutant, record)
+        ledger.settled(mutant.id, via: settlement)
         report(mutant, status, seconds: duration, how: how, plain: plain)
     }
 
@@ -1233,6 +1240,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func forget(_ mutant: Mutant) {
         guard let result = results.removeValue(forKey: mutant.id) else { return }
         executedCount -= 1
+        ledger.unsettled(mutant.id)
         if inputs.selector != nil {
             if result.selectedTests == nil {
                 unnarrowedCount -= 1
@@ -2235,12 +2243,11 @@ final class MutantExecutor: @unchecked Sendable {
                     remaining.throughShared += 1
                     canaryDone = true
                     let planned = plan(mutant)
+                    ledger.ran(.shared(.timedOut), seconds: hung.seconds)
                     // A destination that shares the CPU with others is slower: with workers side by side, decided by
                     // one more run alone at the end
                     guard conclude(mutant, status: .timeout, selected: planned.selected, provisional: workers.count > 1 && parallelPhase,
                                    note: "did not finish in time in a shared process while \(workers.count) workers were running") == .settle else { continue }
-                    sharedTimeouts += 1
-                    mutantSeconds += hung.seconds
                     var observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: 1, exitStatus: -1, timedOut: true, summary: nil,
                                                         activated: true, runnerErrorPattern: nil, durationSeconds: hung.seconds, timeoutSeconds: hung.limit)
                     observation.sharedProcess = true
@@ -2249,7 +2256,7 @@ final class MutantExecutor: @unchecked Sendable {
                     try settleResult(mutant, [observation], evidence: planned.evidence, status: judged.status,
                                detail: (judged.detail.map { $0 + " " } ?? "") + "in a shared process, directly after the same tests had passed there without mutants",
                                duration: hung.seconds, attempts: 1, selected: planned.selected, sharedProcess: true,
-                               how: "shared process \(index)")
+                               via: .shared(.timedOut, insteadOfAlone: false), how: "shared process \(index)")
                     continue
                 }
                 guard own.count == units.count, unitTests.count == units.count, setup.countsAgree(unitTests) else { continue }
@@ -2287,6 +2294,7 @@ final class MutantExecutor: @unchecked Sendable {
                 canaryDone = true
                 let planned = plan(mutant)
                 let tests = planned.evidence.testCount
+                ledger.ran(.shared(killed ? .detected : .passed), seconds: seconds)
                 if killed {
                     let next = conclude(mutant, status: .killed, selected: planned.selected, provisional: workers.count > 1 && parallelPhase,
                                         note: "failed in a shared process while \(workers.count) workers were running")
@@ -2296,10 +2304,8 @@ final class MutantExecutor: @unchecked Sendable {
                         if !sentBackHere.isEmpty { markUnnarrowed(mutant.id) }
                         continue
                     }
-                    sharedKilled += 1
                     note(gain: true)
                     if next == .queued { continue }
-                    mutantSeconds += seconds
                     let summary = TestSummary(result: "Failed", totalTestCount: tests, passedTests: max(tests - failed.count, 0), failedTests: max(failed.count, 1),
                                               skippedTests: 0, expectedFailures: 0,
                                               failures: failed.flatMap { name in
@@ -2313,8 +2319,8 @@ final class MutantExecutor: @unchecked Sendable {
                     var detail = judged.detail
                     var how = "shared process \(index)"
                     if !sentBackHere.isEmpty {
-                        // Without this detection it would have been run alone against all tests
-                        killedInsteadOfAlone += 1
+                        // Without this detection it would have been run alone against all tests (counted as
+                        // `killedInsteadOfAlone` when it settles)
                         sentBack[mutant.id] = nil
                         // The configuration only where the units have more than one
                         let named = Set(units.map(\.target.configurationName)).count > 1
@@ -2324,10 +2330,9 @@ final class MutantExecutor: @unchecked Sendable {
                     }
                     try settleResult(mutant, [observation], evidence: planned.evidence, status: judged.status, killedBy: judged.killedBy, detail: detail,
                                duration: seconds, attempts: 1, selected: planned.selected, sharedProcess: true,
-                               how: how)
+                               via: .shared(.detected, insteadOfAlone: !sentBackHere.isEmpty), how: how)
                     continue
                 }
-                sharedSurvived += 1
                 // Passed its narrowed tests: the run against every test is also the run in a new process
                 if conclude(mutant, status: .survived, selected: planned.selected, provisional: false, note: nil) != .settle { continue }
                 guard inputs.config.trustSharedSurvivors else {
@@ -2340,7 +2345,6 @@ final class MutantExecutor: @unchecked Sendable {
                     }
                     continue
                 }
-                mutantSeconds += seconds
                 let summary = TestSummary(result: "Passed", totalTestCount: tests, passedTests: tests, failedTests: 0,
                                           skippedTests: 0, expectedFailures: 0, failures: [])
                 var observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: 1, exitStatus: 0, timedOut: false, summary: summary,
@@ -2351,7 +2355,7 @@ final class MutantExecutor: @unchecked Sendable {
                 try settleResult(mutant, [observation], evidence: planned.evidence, status: judged.status,
                            detail: "passed in a shared process; not run again alone (--trust-shared-survivors)", duration: seconds, attempts: 1,
                            selected: planned.selected, sharedProcess: true,
-                           how: "shared process \(index), not confirmed")
+                           via: .shared(.passed, insteadOfAlone: false), how: "shared process \(index), not confirmed")
             }
         }
 
@@ -2487,11 +2491,10 @@ final class MutantExecutor: @unchecked Sendable {
                     }
                     remaining.shared.add(Date().timeIntervalSince(sessionStart), count: before - todo.count)
                     if gate == .full, let first = events.controls[1] {
-                        breakdown.startupRunSeconds += first.seconds + (events.controls[2]?.seconds ?? 0)
-                        breakdown.startupRunProcesses += 1
+                        ledger.startupRuns(seconds: first.seconds + (events.controls[2]?.seconds ?? 0))
                     }
                     if outcome.ending == .exited || outcome.ending == .timedOut {
-                        breakdown.lostProcesses += 1
+                        ledger.lostProcess()
                         // The process was lost to a crash or a hang
                         note(gain: false)
                         if Self.sharingUnfavourable(recentOutcomes) { paused = true }
@@ -2637,10 +2640,10 @@ final class MutantExecutor: @unchecked Sendable {
         }
         try locked {
             noteRun(worker, passed: problem == nil, mutant: mutant)
+            // A run that ended without a pass is a run too: the mutant goes on to a run alone
+            ledger.ran(.newProcess(wholeSelection: whole), seconds: seconds)
             if whole {
                 remaining.recheck.add(seconds)
-                breakdown.recheckSeconds += seconds
-                breakdown.recheckMutants += 1
             } else {
                 remaining.confirm.add(seconds)
                 remaining.confirmed += 1
@@ -2658,10 +2661,8 @@ final class MutantExecutor: @unchecked Sendable {
             observation.directLaunch = true
             stamp(&observation, planned)
             let judged = Judgement.classify(observation, baseline: planned.evidence)
-            mutantSeconds += seconds
-            confirmedDirectly += 1
             try settleResult(mutant, [observation], evidence: planned.evidence, status: judged.status, killedBy: judged.killedBy, detail: judged.detail,
-                       duration: seconds, attempts: 1, selected: planned.selected, sharedProcess: false, directLaunch: true,
+                       duration: seconds, attempts: 1, selected: planned.selected, sharedProcess: false, directLaunch: true, via: .newProcess,
                        how: (workers.count > 1 ? "worker \(worker.index + 1), " : "") + (whole ? "new process, every test" : "new process"))
         }
     }
@@ -2707,6 +2708,14 @@ final class MutantExecutor: @unchecked Sendable {
         var stoppedRunSeconds = 0.0
         /// The observations of this call, written to the journal when the mutant gets its result from them.
         var observed: [MutantObservation] = []
+        /// Sets the mutant back to run again. A run of this call that already had an outcome (`outcome`) is counted
+        /// as a run (#472): it was made, although it gives no result.
+        func setBackAfterRun() {
+            locked {
+                if let outcome { ledger.ran(.alone(aloneKind(mutant, selected: planned.selected)), seconds: outcome.duration) }
+                setBack(mutant, note: note, worker: worker)
+            }
+        }
         // A run of all selected tests goes to the driver and stops at its first failing test, as long as the driver
         // gives an answer (a pass of every test, or failing tests); anything else is run under xcodebuild as before
         var stopEarly = stopsAtFirstFailure(planned: planned, mutant: mutant, provisional: provisional)
@@ -2758,7 +2767,7 @@ final class MutantExecutor: @unchecked Sendable {
                         let clean = ensureClean(worker, scope: scope)
                         locked { _ = xcodebuildControlNext.remove(worker.index) }
                         guard clean else {
-                            locked { setBack(mutant, note: note, worker: worker) }
+                            setBackAfterRun()
                             return false
                         }
                         cleanBefore = locked { ledgers[worker.index]?.isDirectlyAfterControl(of: scope) == true }
@@ -2787,7 +2796,7 @@ final class MutantExecutor: @unchecked Sendable {
                     progress("#\(mutant.id): \(run.0.stoppedInTest == true ? "one test did not end within the time allowed for a single test" : "no test had started when the limit for starting the host was reached"); running it once more before that counts")
                     locked { noteRun(worker, passed: false, mutant: mutant) }
                     guard ensureClean(worker, scope: scope) else {
-                        locked { setBack(mutant, note: note, worker: worker) }
+                        setBackAfterRun()
                         return false
                     }
                     attempt += 1
@@ -2813,7 +2822,15 @@ final class MutantExecutor: @unchecked Sendable {
                 // choosing the suites of the next run without mutants (a name without its suite chooses none)
                 let suspects = judged.status == .crash ? observation.summary?.runningAtCrash ?? [] : []
                 locked { noteRun(worker, passed: judged.status == .survived || judged.status == .notActivated, mutant: mutant, failed: judged.killedBy + suspects) }
-                if locked({ deferIfProvisional(mutant, status: judged.status, provisional: provisional, note: note) }) {
+                let deferred = locked { () -> Bool in
+                    let kind = aloneKind(mutant, selected: planned.selected)
+                    guard deferIfProvisional(mutant, status: judged.status, provisional: provisional, note: note) else { return false }
+                    // A run with an outcome, which the serial runs at the end decide: counted as a run (#472). The time of
+                    // a run of the suites run first stays with the run that gives the result
+                    ledger.ran(.alone(kind), seconds: (outcome?.duration ?? 0) + observation.durationSeconds + stoppedRunSeconds)
+                    return true
+                }
+                if deferred {
                     let why = judged.status == .timeout ? "timed out" : "was detected (\(judged.status.rawValue))"
                     progress("#\(mutant.id) \(why) while \(workers.count) workers were running; it will be run again alone at the end")
                     return false
@@ -2839,7 +2856,7 @@ final class MutantExecutor: @unchecked Sendable {
             if standing != .alone {
                 // Not known yet, or the failure may have had another cause (state left behind, suites that need
                 // others): the run is not a result. The mutant is run again, against what `plan` now says.
-                locked { setBack(mutant, note: note, worker: worker) }
+                setBackAfterRun()
                 return
             }
         }
@@ -2863,7 +2880,7 @@ final class MutantExecutor: @unchecked Sendable {
                                                                         cleanAtRun: cleanAtRun, failedOnlyOutsideReach: outsideReach, afterOwnPassingRun: afterOwnRun)
         if repeatAfterControl, let first = outcome {
             guard ensureClean(worker, scope: scope) else {
-                locked { setBack(mutant, note: note, worker: worker) }
+                setBackAfterRun()
                 return
             }
             guard try observe() else { return }
@@ -2915,21 +2932,7 @@ final class MutantExecutor: @unchecked Sendable {
         }
         if let earlier = locked({ firstRunSeconds.removeValue(forKey: mutant.id) }) { outcome.duration += earlier }
         try locked {
-            mutantSeconds += outcome.duration
-            aloneCount += 1
-            // The runs of the mutant itself (the runs without mutants before it are counted with the others)
-            if schedule.isRechecking(mutant.id) || schedule.isConfirmingAgainstAll(mutant.id) {
-                breakdown.recheckSeconds += outcome.duration
-                breakdown.recheckMutants += 1
-            } else if planned.selected == nil || ranFirst {
-                breakdown.wholeSelectionSeconds += outcome.duration
-                breakdown.wholeSelectionMutants += 1
-                let reason = sentBack[mutant.id] ?? Self.wholeSelectionReason(inputs.selector, mutant.id)
-                breakdown.wholeSelectionReasons[reason, default: 0] += 1
-            } else {
-                breakdown.ownTestsSeconds += outcome.duration
-                breakdown.ownTestsMutants += 1
-            }
+            ledger.ran(.alone(aloneKind(mutant, selected: planned.selected)), seconds: outcome.duration)
             if schedule.isRechecking(mutant.id) {
                 remaining.recheck.add(Date().timeIntervalSince(aloneStart))
             } else {
@@ -2958,12 +2961,13 @@ final class MutantExecutor: @unchecked Sendable {
                 if outcome.status == .crash || outcome.status == .timeout { self.note(gain: false) }
             }
             let stopped = observed.last?.stoppedAtFirstFailure == true && outcome.status == .killed && planned.selected == nil
-            if stopped, !schedule.isRechecking(mutant.id), !schedule.isConfirmingAgainstAll(mutant.id), planned.selected == nil { breakdown.wholeSelectionStopped += 1 }
+            let stoppedWholeSelection = stopped && !schedule.isRechecking(mutant.id) && !schedule.isConfirmingAgainstAll(mutant.id) && planned.selected == nil
             // Now the runs are the mutant's result: written to the journal together, as one record
             try settleResult(mutant, observed, evidence: planned.evidence, status: outcome.status, killedBy: outcome.killedBy, detail: outcome.detail,
                              duration: outcome.duration, attempts: attempt, selected: planned.selected,
                              sharedProcess: Self.aloneSharedProcess(sharedProcesses: inputs.shared != nil, directOnly: directOnly),
                              directLaunch: Self.aloneDirectLaunch(directOnly: directOnly, lastRun: observed.last), stoppedAtFirstFailure: stopped ? true : nil,
+                             via: .alone(stoppedWholeSelection: stoppedWholeSelection),
                              how: (workers.count > 1 && parallelPhase ? "worker \(worker.index + 1)" : directOnly && observed.last?.directLaunch == true ? "started by the tool" : "alone")
                                 + (note.map { ": \($0)" } ?? ""),
                              plain: (inputs.shared == nil || (directOnly && observed.last?.directLaunch != true)) && workers.count == 1)
