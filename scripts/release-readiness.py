@@ -1181,7 +1181,15 @@ def same_change(source, target, record):
     ours = change_id(source, target["since"], target["head"])
     if not ours or ours["id"] != theirs["id"]:
         return None
-    return {"head": record["head"], "since": theirs["base"]}
+    same = {"head": record["head"], "since": theirs["base"]}
+    if ours["base"] != theirs["base"]:
+        # Main changed code between the merge bases: the run stands for no run of the merged head (#557)
+        try:
+            if main_changed_code(source, theirs["base"], ours["base"]):
+                same["main"] = MAIN_CHANGED_CODE
+        except Failure:
+            same["main"] = "git could not tell what main changed between the merge bases"
+    return same
 
 
 def local_pull_items(paths, target, explains, head=None, others=None, source=None):
@@ -1225,6 +1233,10 @@ def local_pull_items(paths, target, explains, head=None, others=None, source=Non
                                       source=f"local record {os.path.basename(path)}:{number}", record=f"{os.path.abspath(path)}:{number}",
                                       commit=record.get("head"), at=record.get("ended"), sameChange=same))
                     continue
+            # A run of the same change that cannot stand for the merged head (#557) still fails it when it failed: only
+            # a pass of it is held back, after the newest run is chosen, so that it neither hides a newer failure nor
+            # lets an older one decide
+            held = same.get("main") if same else None
             toolchain = ", ".join(t for t in (record.get("toolchain") or {}).values() if t) or None
             # A line written before results.jsonl recorded --since: its base given as a commit (or a branch at it)
             since = record.get("since") or record.get("baseCommit")
@@ -1234,6 +1246,7 @@ def local_pull_items(paths, target, explains, head=None, others=None, source=Non
             if same:
                 common["sameChange"] = same
             line = record.get("line") or ""
+            mark = len(items)
             # A run compared with another commit is another pull request's (at the candidate) or no one's: first, so
             # that it never hides this pull request's run as the newest
             if not same and since != target["since"]:
@@ -1262,6 +1275,8 @@ def local_pull_items(paths, target, explains, head=None, others=None, source=Non
                                   killed=killed_by(path, record), **common))
             else:
                 items.append(item("self-mutation", "failed", (line or "failed") + rebased(same), **common))
+            if held and len(items) > mark and items[-1]["status"] == "passed":
+                items[-1]["held"] = item("self-mutation", "incomplete", f"{held}{rebased(same)}", **common)
     # As scripts/verify-pr.py reads results.json (the newest result of a check for a commit): of the runs on the head
     # with its merge base, the newest decides; an earlier failure that a later run at the same head replaced before the
     # merge does not stop the release
@@ -1284,7 +1299,7 @@ def local_pull_items(paths, target, explains, head=None, others=None, source=Non
         kept.append(newest)
     if len(kept) == 2 and (normal_time(kept[1].get("at")) or "") <= (normal_time(kept[0].get("at")) or ""):
         kept.pop()
-    return [i for i in items if i not in counted or any(i is k for k in kept)]
+    return [i.pop("held") if i.get("held") else i for i in items if i not in counted or any(i is k for k in kept)]
 
 
 # What self-mutation builds and mutates, and what decides its run (the accepted mutants, the config, the tests it leaves
@@ -1296,30 +1311,50 @@ CODE_PATHS = ("Sources/", "Package.swift", "Package.resolved", "xcmutate.accepte
               "xcmutate.yaml", "xcmutate.config.json", "scripts/self-mutation.sh")
 
 
-def same_code(source, commit, head, before):
-    """Whether two heads of a pull request hold the same code (CODE_PATHS) and the same change of it: what each one
-    changed of it since its merge base with `before` (main before the merge) is the same diff (change_id of
-    CODE_PATHS), or, with the same merge base, the diff between them touches none of it. (After a rebase, the same
-    files are not enough: a line that main changed and the rebase kept as it was is a change of the later head.)"""
+
+def code_relation(source, commit, head, before):
+    """How an earlier head of a pull request relates to its merged head in the code (CODE_PATHS): None when they do
+    not make the same change of it; "main" when they do, but main changed some of it between their merge bases; else
+    []. The same change: what each one changed of it since its merge base with `before` (main before the merge) is the
+    same diff (change_id of CODE_PATHS), or, with the same merge base, the diff between them touches none of it. The
+    same files are not enough: a line that main changed and the rebase kept as it was is a change of the later head.
+    Code that main changed between the merge bases may change which mutants the merged head makes of the pull
+    request's lines and what its tests detect (the tool that self-mutation runs is the code itself): a run before such
+    a rebase stands for no run of the merged head (#557)."""
     if commit == head:
-        return True
+        return []
     ours, theirs = change_id(source, before, head, CODE_PATHS), change_id(source, before, commit, CODE_PATHS)
     if not (ours and theirs):
-        return False
+        return None
     if ours["base"] != theirs["base"]:
-        # Rebased: the same change, on bases between which main changed none of the code either (otherwise the
-        # merged head runs that change with other code than the whole run did)
         if ours["id"] != theirs["id"]:
-            return False
-        between = source.fact(f"code diff {theirs['base']} {ours['base']}",
-                              lambda: git("diff", "--name-only", "--no-renames", theirs["base"], ours["base"], "--",
-                                          *CODE_PATHS))
-        return between is not None and not between.strip()
+            return None
+        return "main" if main_changed_code(source, theirs["base"], ours["base"]) else []
     if ours["id"] == theirs["id"]:
-        return True
+        return []
     names = source.fact(f"code diff {commit} {head}",
                         lambda: git("diff", "--name-only", "--no-renames", commit, head, "--", *CODE_PATHS))
-    return names is not None and not names.strip()
+    return [] if names is not None and not names.strip() else None
+
+
+def main_changed_code(source, earlier, later):
+    """Whether main changed a file of CODE_PATHS from one merge base to a later one; Failure when git cannot tell."""
+    names = source.fact(f"code diff {earlier} {later}",
+                        lambda: git("diff", "--name-only", "--no-renames", earlier, later, "--", *CODE_PATHS))
+    if names is None:
+        raise Failure(f"git could not compare {earlier[:12]} with {later[:12]}")
+    return bool(names.strip())
+
+
+def same_code(source, commit, head, before):
+    """Whether two heads of a pull request make the same change of the code (code_relation), whatever main changed
+    between their merge bases."""
+    return code_relation(source, commit, head, before) is not None
+
+
+MAIN_CHANGED_CODE = ("main changed code (Sources/, the package files, the accepted mutants, the config or"
+                     " scripts/self-mutation.sh) between its merge base and the merged head's, which may change the"
+                     " mutants of its lines and what detects them: run self-mutation on the merged head")
 
 
 def only_runs(directories):
@@ -1381,7 +1416,8 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
     (1) the run on A mutated the whole diff of the pull request at A (compared with A's merge base with main), on a
         clean tree, with the tool built from A, whose scripts fail on a Survived mutant, and it passed or failed only
         on Survived mutants whose keys it recorded, with the tests that killed each mutant;
-    (2) A and the merged head hold the same code (same_code: from A on, nothing of CODE_PATHS changed);
+    (2) A and the merged head make the same change of the code (same_code: what each changed of CODE_PATHS since its
+        merge base is the same diff, or, with the same merge base, nothing of it changed from A on);
     (3) each mutant that Survived on A is detected (Killed, Crash, Timeout or Accepted) by the newest run of --only
         that names it, made after the run on A at a head B with the same code as the merged head, or the description
         explains it as scripts/verify-pr.py reads it;
@@ -1440,19 +1476,20 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
                 continue
             if base != fork:
                 continue
-            # (2) the same code as the merged head
+            # (2) the same change of the code as the merged head
             try:
-                if not same_code(source, earlier, head, target["since"]):
-                    continue
+                relation = code_relation(source, earlier, head, target["since"])
             except Failure:
                 unplaced.append((ended, earlier, since))
                 continue
-            found.append((ended, path, number, record, earlier, line, since, base))
+            if relation is None:
+                continue
+            found.append((ended, path, number, record, earlier, line, since, base, relation))
     if not found:
         return []
     # The newest whole run at that code decides, whatever it says: one that does not count leaves the row incomplete,
     # never an older pass
-    ended, path, number, record, earlier, line, since, base = max(found, key=lambda f: f[0])
+    ended, path, number, record, earlier, line, since, base, relation = max(found, key=lambda f: f[0])
     common = dict(source=f"local record {os.path.basename(path)}:{number}", record=f"{os.path.abspath(path)}:{number}", commit=earlier,
                   inputs={"base": record.get("base"), "since": since}, minutes=record.get("minutes"),
                   sameChange={"head": earlier, "since": base}, wholeThenOnly=True)
@@ -1466,6 +1503,8 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
     if newer:
         return unusable(f"is not shown to be the newest: git cannot place the run on {newer[0][1][:12]}, which may be"
                         " a newer one of this pull request (fetch its head, or give its line a time)")
+    if relation == "main":
+        return unusable(f"ran before {MAIN_CHANGED_CODE}")
     try:
         current = contains(source, earlier, FAILS_ON_SURVIVED)
     except Failure:
@@ -1531,8 +1570,9 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
                 weak.append((selection["head"], result))
             try:
                 if (not plain or not whole or not logged or (normal_time(report.get("startedAt")) or "") < ended
-                        or not same_code(source, selection["head"], head, target["since"])
                         or (result.get("status") in DETECTED and not new_killer(selection["head"], result))):
+                    continue
+                if code_relation(source, selection["head"], head, target["since"]) != []:
                     continue
             except Failure:
                 continue
@@ -1544,7 +1584,8 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
             killers = {test_function(t) for t in newest[1].get("killedBy") or [] if isinstance(t, str)}
             def vetoes(commit):
                 """Whether a miss at a head decides: at the same head, at a head that git cannot read (whether it
-                has the test and the code is not known), or at one with the same code and a test that detected it."""
+                has the test and the code is not known), or at one with the same change of the code and a test that
+                detected it, also when main changed code under it (#557: which the merged head gives is not known)."""
                 if commit == newest[2]:
                     return True
                 try:

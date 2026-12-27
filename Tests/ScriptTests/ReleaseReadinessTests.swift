@@ -1030,6 +1030,8 @@ import Testing
                 merged["change \(Self.pullSince) \(Self.pullHead)"] = ["base": Self.pullSince, "id": "1d"]
                 merged["change \(earlierSince) \(earlier)"] = ["base": earlierSince, "id": "1d"]
                 merged["change \(earlierSince) \(other)"] = ["base": earlierSince, "id": "2d"]
+                // Main changed no code between the two merge bases (#557)
+                merged["code diff \(earlierSince) \(Self.pullSince)"] = ""
                 for commit in [a1, b2, Self.fixture.candidate] { merged["contains \(earlier) \(commit)"] = false }
                 merged["contains \(earlier) 4dffaf741c4934ddf5e05de591dc251b84b4bdc8"] = true
                 merged.merge(facts) { $1 }
@@ -1104,6 +1106,28 @@ import Testing
             let fromEarlier = try judged([killing(on(earlier, Self.pullRecord(since: earlierSince)))], facts: testsChanged,
                                          replay: "per-pull-tests-changed")
             #expect(retests(fromEarlier).first?["keys"] as? [String] == [key], "\(retests(fromEarlier))")
+
+            // Main changed code between the two merge bases (#557): the code is the tool that makes and judges the
+            // mutants of the pull request's lines, so the run before the rebase stands for no run of the merged head
+            for file in ["Sources/Other.swift", "Sources/MutatorCore/Operators.swift", "xcmutate.yml", "scripts/self-mutation.sh"] {
+                let row = try judged([killing(on(earlier, Self.pullRecord(since: earlierSince)))],
+                                     facts: ["code diff \(earlierSince) \(Self.pullSince)": "\(file)\n"])
+                #expect(row.pulls["#501"]?["status"] as? String == "incomplete", "\(file): \(row.pulls)")
+                #expect((row.pulls["#501"]?["reason"] as? String)?.contains("main changed code") == true, "\(row.pulls)")
+            }
+            // ... nor when git cannot tell what main changed there
+            #expect(try judged([on(earlier, Self.pullRecord(since: earlierSince))],
+                               facts: ["code diff \(earlierSince) \(Self.pullSince)": NSNull()]).pulls["#501"]?["status"]
+                    as? String == "incomplete")
+            // ... where a newer pass of such a run leaves the row incomplete, not an older failure of it
+            #expect(try judged([on(earlier, Self.pullRecord(result: "failed", since: earlierSince)),
+                                later(on(earlier, Self.pullRecord(since: earlierSince)))],
+                               facts: ["code diff \(earlierSince) \(Self.pullSince)": "Sources/Other.swift\n"])
+                    .pulls["#501"]?["status"] as? String == "incomplete")
+            // ... and a failure of such a run still fails the row: a newer failure is not hidden behind an older pass
+            #expect(try judged([Self.pullRecord(), later(on(earlier, Self.pullRecord(result: "failed", since: earlierSince)))],
+                               facts: ["code diff \(earlierSince) \(Self.pullSince)": "Sources/Other.swift\n"])
+                    .pulls["#501"]?["status"] as? String == "failed")
         }
     }
 
@@ -1315,9 +1339,30 @@ import Testing
                 "change \(base) \(earlier)": ["base": base, "id": "1d"]]
             let afterRebase = try #require(try judged([record()], runs: [onlyRun()], facts: rebased).pulls["#501"])
             #expect(afterRebase["status"] as? String == "passed", "\(afterRebase)")
-            // ... nor when main changed code between the two merge bases
+            // A miss at a head of the same change whose merge base main changed code after still decides over a
+            // detection (#557): which of the two the merged head would give is not known; a head of another change does not
+            let otherBase = "0b5e" + String(repeating: "0", count: 36)
+            let missAt: (String) -> [String: Any] = { id in
+                ["change \(Self.pullSince) \(second) \(paths)": ["base": otherBase, "id": id],
+                 "code diff \(otherBase) \(base)": "Sources/C.swift\n"]
+            }
+            let missThenHit = [try onlyRun("Survived", head: second, finished: "2026-12-30T11:45:00Z"), try onlyRun()]
+            #expect(try status([record()], runs: missThenHit, facts: missAt("h")) == "incomplete")
+            #expect(try status([record()], runs: missThenHit, facts: missAt("x")) == "passed")
+            // ... nor when main changed code between the two merge bases (#557): the whole run's own line (the same
+            // whole change) then keeps its survivors and the row fails; a pass of it leaves the row incomplete
             #expect(try status([record()], runs: [onlyRun()],
                                facts: rebased.merging(["code diff \(base) \(Self.pullSince)": "Sources/C.swift\n"]) { $1 })
+                    == "failed")
+            let passedBefore = try #require(try judged([record(result: "passed", survived: nil)], runs: [],
+                                                       facts: rebased.merging(["code diff \(base) \(Self.pullSince)": "Sources/C.swift\n"]) { $1 })
+                                                .pulls["#501"])
+            #expect(passedBefore["status"] as? String == "incomplete", "\(passedBefore)")
+            #expect((passedBefore["reason"] as? String)?.contains("main changed code") == true, "\(passedBefore)")
+            // ... but not when the pull request's own change of the code differs after the rebase
+            #expect(try status([record()], runs: [onlyRun()],
+                               facts: rebased.merging(["change \(Self.pullSince) \(Self.pullHead) \(paths)":
+                                                        ["base": Self.pullSince, "id": "c0dd"]]) { $1 })
                     == "failed")
             // A folder of reports holds the log of its runs of --only
             let logged = try onlyRun()
