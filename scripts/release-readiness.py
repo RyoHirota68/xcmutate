@@ -1347,9 +1347,11 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
     (3) each mutant that Survived on A is detected (Killed, Crash, Timeout or Accepted) by the newest run of --only
         that names it, made after the run on A at a head B with the same code as the merged head, or the description
         explains it as scripts/verify-pr.py reads it;
+    (3) counts a detection only by a test that changed from A to B: with A's tests the mutant survived on A;
     (4) the mutants killed on A, and those detected on a head B, whose killing tests changed from A (or B) to the
-        merged head or in a commit of main after A's merge base, are run again at the candidate: the item names those
-        heads (testsFrom) and the killing tests of both (killed), which retest_items reads.
+        merged head or in a commit of main after A's merge base, and, when any test changed from A to the merged
+        head, the mutants NotReached on A, are run again at the candidate: the item names the head of each key's
+        killing tests (testsFrom), those tests (killed) and the NotReached keys (reach), which retest_items reads.
     Of the whole runs on earlier heads (not the merged head) with the same code, the newest decides whatever it says:
     when it does not count or does not meet (3), it gives an incomplete item, never a pass from an older one of them.
     The runs on the merged head and the other runs of the same change are read by local_pull_items as before.
@@ -1421,16 +1423,32 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
     killed = killed_by(path, record)
     if not isinstance(killed, dict):
         return unusable("recorded no tests that killed its mutants")
+    # A test that the pull request changed after A may reach a mutant that no test reached on A: those are run again
+    # at the candidate (4), so their keys are needed
+    try:
+        after = test_names_changed(source, earlier, head)
+    except Failure:
+        after = None
+    if after is None:
+        return unusable("git could not tell which tests changed after it")
+    reach = not_reached_of(path, record) if after else []
+    if reach is None:
+        return unusable("recorded no keys of its NotReached mutants, which the tests changed after it may reach")
     # (3) every survivor detected by a later run of --only at a head with the same code, or explained
-    detected, explained, missing, at, heads, killed = [], [], [], ended, [earlier], dict(killed)
-    def other_tests(commit):
-        """Whether a head of a run of --only has other tests than A: a run with A's tests says nothing new."""
-        if commit == earlier:
+    detected, explained, missing, at, killed = [], [], [], ended, dict(killed)
+    # Which head each key's killing tests are from: the tests that changed from there on are run again (4)
+    heads = {earlier: sorted(killed)}
+    def new_killer(commit, result):
+        """Whether a test that detected it at a head of a run of --only changed from A to that head: with A's tests,
+        which let it survive on A, a detection says nothing new."""
+        killers = [test_function(t) for t in result.get("killedBy") or [] if isinstance(t, str)]
+        if commit == earlier or not killers or None in killers:
             return False
         try:
-            return bool(test_names_changed(source, earlier, commit))
+            names = test_names_changed(source, earlier, commit)
         except Failure:
             return False
+        return bool(names) and ("*" in names or any(k in names for k in killers))
     for key in survived:
         results, weak = [], {}
         for report, selection, plain in runs:
@@ -1445,7 +1463,7 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
                 weak.setdefault(selection["head"], result)
             if (not plain or (normal_time(report.get("startedAt")) or "") < ended
                     or not same_code(source, selection["head"], head, target["since"])
-                    or not other_tests(selection["head"])):
+                    or (result.get("status") in DETECTED and not new_killer(selection["head"], result))):
                 continue
             results.append((normal_time(report.get("finishedAt")) or "", result, selection["head"]))
         newest = max(results, key=lambda r: r[0], default=None)
@@ -1458,8 +1476,7 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
             # Its killing tests, at that head: run again at the candidate when they changed from there on (4)
             killers = newest[1].get("killedBy")
             killed[key] = [t for t in killers if isinstance(t, str)] if isinstance(killers, list) else []
-            if newest[2] not in heads:
-                heads.append(newest[2])
+            heads.setdefault(newest[2], []).append(key)
         elif survived_explained([key], target["body"], explains):
             explained.append(key)
         else:
@@ -1475,7 +1492,8 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
     if explained:
         parts.append(f"{len(explained)} explained by the pull request")
     parts.append("the same code since")
-    return [item("self-mutation", "passed", "; ".join(parts), at=at, killed=killed, testsFrom=heads, **common)]
+    return [item("self-mutation", "passed", "; ".join(parts), at=at, killed=killed, testsFrom=heads,
+                 reach={"head": earlier, "keys": reach}, **common)]
 
 
 def branch_head(source, branch):
@@ -1577,6 +1595,20 @@ def killed_by(path, record):
     return {r["mutant"]["key"]: [t for t in r.get("killedBy") or [] if isinstance(t, str)] for r in results
             if isinstance(r, dict) and r.get("status") in ("Killed", "Crash", "Timeout") and isinstance(r.get("mutant"), dict)
             and isinstance(r["mutant"].get("key"), str)}
+
+
+def not_reached_of(path, record):
+    """The stable keys of the NotReached mutants of a line of results.jsonl: its own record (#542), else the report its
+    run kept; none when its line counts none; None when nothing tells."""
+    if isinstance(record.get("notReached"), list):
+        return [k for k in record["notReached"] if isinstance(k, str)]
+    if " NotReached" not in (record.get("line") or ""):
+        return []
+    results = kept_results(path, record)
+    if results is None:
+        return None
+    return [r["mutant"]["key"] for r in results if isinstance(r, dict) and r.get("status") == "NotReached"
+            and isinstance(r.get("mutant"), dict) and isinstance(r["mutant"].get("key"), str)]
 
 
 # How scripts/run-checks.py ends the line of a run that failed only because mutants Survived (from #403)
@@ -1995,9 +2027,6 @@ def pull_items(source, facts, candidate, local, unread, batches=(), directories=
         # (by the file's whole path and the line: every worktree's file is named results.jsonl)
         counted = {e["record"] for e in evidence if e.get("wholeThenOnly") and e["status"] == "passed"}
         evidence = [e for e in evidence if e.get("wholeThenOnly") or not e.get("sameChange") or e.get("record") not in counted]
-        for e in evidence:
-            # A local path stays out of the report
-            e.pop("record", None)
         # A run of the same change on another head decides only when it is newer than every other pass or failure of
         # the row (on the head itself, local or on GitHub, or of its batch, which had the head's tests)
         on_head = [normal_time(e.get("at")) or "" for e in evidence
@@ -2042,6 +2071,9 @@ def pull_items(source, facts, candidate, local, unread, batches=(), directories=
                              or (at_candidate[0] == "running" and status != "passed")):
             status, reason, decided = (at_candidate[0], f"at the candidate since {target['since_is']}"
                                        f" {target['since'][:12]}: {at_candidate[1]}", at_candidate[2])
+        for e in evidence + later:
+            # A local path stays out of the report
+            e.pop("record", None)
         rows.append({"check": target["label"], "status": status, "reason": reason, "decided_by": decided,
                      "head": target["head"], "since": target["since"], "commit": target["commit"], "url": target["url"],
                      "evidence": sorted(evidence + later, key=lambda e: e.get("at") or "")})
@@ -2497,16 +2529,20 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
             rows.append(dict(row, status="incomplete", reason=f"GitHub did not tell which pull request merged a"
                              f" commit after it ({error}): make the report again"))
             continue
-        for earlier in newest.get("testsFrom") or []:
-            # A whole run on an earlier head with runs of --only after it (#542): the tests that changed from that
-            # head (or the head of a run of --only) to the merged head count as changed later too
-            changed.append(({"commit": pull["head"]}, test_names_changed(source, earlier, pull["head"])))
-        if since_then is None or any(names is None for _, names in changed):
+        # A whole run on an earlier head with runs of --only after it (#542): for the keys whose killing tests are from
+        # a head, the tests that changed from that head to the merged head count as changed later too; for the
+        # mutants that no test reached on it, any test that changed from it on
+        groups = newest.get("testsFrom") if isinstance(newest.get("testsFrom"), dict) else {}
+        own = {h: test_names_changed(source, h, pull["head"]) for h in groups}
+        reach = newest.get("reach") if isinstance(newest.get("reach"), dict) else {}
+        if reach.get("keys") and reach.get("head") not in own:
+            own[reach["head"]] = test_names_changed(source, reach["head"], pull["head"])
+        if since_then is None or any(names is None for _, names in changed) or any(n is None for n in own.values()):
             rows.append(dict(row, status="incomplete", reason="git could not tell which tests the commits after it"
                              " changed: make the report again"))
             continue
         names = {n for _, got in changed for n in got}
-        if not names:
+        if not names and not any(own.values()):
             continue
         if not isinstance(killed, dict):
             # Read only now that a test changed: the artifact of the run, else an earlier pass at the same head and
@@ -2519,25 +2555,32 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
             unchecked.append(pull["check"])
             continue
         # A mutant whose killing tests are not named (or not as a function) is run again whenever a test changed
-        keys = sorted(k for k, tests in killed.items() if "*" in names or not tests
-                      or any(test_function(t) is None or test_function(t) in names for t in tests))
+        def hit(tests, got):
+            return bool(got) and ("*" in got or not tests
+                                  or any(test_function(t) is None or test_function(t) in got for t in tests))
+        keys = sorted(k for k, tests in killed.items() if hit(tests, names)
+                      or any(k in ks and hit(tests, own[h]) for h, ks in groups.items()))
+        reached = sorted(set(reach.get("keys") or []) - set(keys)) if own.get(reach.get("head")) else []
+        keys = sorted(keys + reached)
         if not keys:
             continue
         by = sorted(c["commit"][:12] for c, got in changed if got and ("*" in got or any(
-            test_function(t) in got for k in keys for t in killed[k] or [])))
+            test_function(t) in got for k in keys for t in killed.get(k) or [])))
+        by += [f"{h[:12]}..{pull['head'][:12]}" for h, got in own.items() if got and (
+            (h == reach.get("head") and reached) or any(k in keys and hit(killed.get(k) or [], got) for k in groups.get(h, [])))]
         row["keys"] = keys
         covering = sorted((r for r in reruns if set(keys) <= set(only_keys(r[1].get("arguments")))),
                           key=lambda r: (r[0] or {}).get("finishedAt") or r[1].get("finishedAt") or "")
         if not covering:
             rows.append(dict(row, status="missing", reason=f"{len(keys)} mutant{'s' if len(keys) != 1 else ''} that"
-                             f" its tests killed, whose tests changed later ({', '.join(by) or 'a fixture of Tests/'}):"
-                             " run them again at the candidate"))
+                             f" its tests killed{' or did not reach' if reached else ''}, whose tests changed later"
+                             f" ({', '.join(by) or 'a fixture of Tests/'}): run them again at the candidate"))
             continue
         # A mutant that a run at the candidate did not detect stays so: a later run at the same commit does not hide it
         def weak_of(run):
             got = {r["mutant"]["key"]: r.get("status") for r in (run[0] or {}).get("results") or []
                    if isinstance(r, dict) and isinstance(r.get("mutant"), dict)}
-            return [(k, got[k]) for k in keys if got.get(k) in ("Survived", "NotReached")]
+            return [(k, got[k]) for k in keys if got.get(k) == "Survived" or (got.get(k) == "NotReached" and k not in reached)]
         failing = [r for r in covering if weak_of(r)]
         report, selection, directory = (failing or covering)[-1]
         if report is None:
@@ -2552,7 +2595,8 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         evidence = item("retest", "passed", "", source=f"self-mutation directory {os.path.basename(directory)}",
                         commit=candidate, at=report["finishedAt"])
         gone = [k for k in keys if k not in results]
-        weak = [k for k in keys if results.get(k) in ("Survived", "NotReached")]
+        # A mutant that no test reached on the earlier head may stay so at the candidate
+        weak = [k for k in keys if results.get(k) == "Survived" or (results.get(k) == "NotReached" and k not in reached)]
         odd = [k for k in keys if k in results and results[k] not in DETECTED + ("Survived", "NotReached")]
         if weak:
             status, reason = "failed", (f"{len(weak)} of its mutants are no longer detected at the candidate"

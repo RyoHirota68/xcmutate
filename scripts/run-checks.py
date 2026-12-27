@@ -178,6 +178,16 @@ def survived_keys(out=None):
             and isinstance(r.get("mutant"), dict) and isinstance(r["mutant"].get("key"), str)]
 
 
+def not_reached_keys(out=None):
+    """The stable keys of the NotReached mutants of self-mutation's report, or None without a report: a test that a
+    pull request adds after the run may reach them (release-readiness.py, #542)."""
+    report = self_mutation_report(out)
+    if report is None:
+        return None
+    return [r["mutant"]["key"] for r in report["results"] if isinstance(r, dict) and r.get("status") == "NotReached"
+            and isinstance(r.get("mutant"), dict) and isinstance(r["mutant"].get("key"), str)]
+
+
 def survived_lines(out=None):
     """{stable key: [file, first line, last line]} of the Survived mutants of self-mutation's report: a run at the
     candidate since a merged pull request's merge base also mutates the lines of later pull requests, and
@@ -961,6 +971,9 @@ def write_record(record, name, status, start, minutes, line, before, interrupted
             killed = killed_tests()
             if killed is not None:
                 entry["killed"] = killed
+            not_reached = not_reached_keys()
+            if not_reached is not None:
+                entry["notReached"] = not_reached
     os.makedirs(OUT, exist_ok=True)
     with open(RELEASE_RESULTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, sort_keys=True) + "\n")

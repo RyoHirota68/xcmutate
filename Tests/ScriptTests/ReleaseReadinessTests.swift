@@ -1177,7 +1177,7 @@ import Testing
                     "merge base \(base) \(earlier)": base, "merge base \(Self.pullSince) \(earlier)": base,
                     "contains \(earlier) 4dffaf741c4934ddf5e05de591dc251b84b4bdc8": true,
                     "code diff \(earlier) \(Self.pullHead)": "", "code diff \(only) \(Self.pullHead)": "",
-                    "test names changed \(earlier) \(Self.pullHead)": [String](),
+                    "test names changed \(earlier) \(Self.pullHead)": ["addedLater"],
                     "test names changed \(only) \(Self.pullHead)": [String](),
                     "test names changed \(earlier) \(only)": ["addedLater"], "test names changed \(earlier) \(second)": ["addedLater"],
                     "code diff \(second) \(Self.pullHead)": "", "test names changed \(second) \(Self.pullHead)": [String]()]
@@ -1288,9 +1288,12 @@ import Testing
             // A line that failed for another reason than its survivors
             #expect(try status([record(change: ["line": "self-mutation: FAILED (exit 1): 3 mutants: 1 Killed, 2 Survived"])],
                                runs: [onlyRun()]) == "incomplete")
+            // A detection by a test that did not change after the whole run, which let it survive there
+            #expect(try status([record()], runs: [onlyRun()], facts: ["test names changed \(earlier) \(only)": ["other"]])
+                    == "incomplete")
             // (4) A test that the pull request changed after the whole run: what it killed is run again at the candidate
             let retested = try judged([record()], runs: [onlyRun()],
-                                      facts: ["test names changed \(earlier) \(Self.pullHead)": ["keepsTheLine"]])
+                                      facts: ["test names changed \(earlier) \(Self.pullHead)": ["keepsTheLine", "addedLater"]])
             let rows = (retested.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
             #expect(rows.first?["keys"] as? [String] == [killed], "\(rows)")
             // A test that killed a survivor in the run of --only and that the merged head does not have
@@ -1298,6 +1301,14 @@ import Testing
                                      facts: ["test names changed \(only) \(Self.pullHead)": ["addedLater"]])
             let droppedRows = (dropped.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
             #expect(droppedRows.first?["keys"] as? [String] == [detected], "\(droppedRows)")
+            // The mutants that no test reached in the whole run, when tests changed after it: run again at the candidate,
+            // where NotReached still counts; without their keys the whole run does not count
+            let notReached = "Sources/A.swift::f()::op::4"
+            let reaching = try judged([record(change: ["notReached": [notReached]])], runs: [onlyRun()])
+            let reachingRows = (reaching.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
+            #expect(reachingRows.first?["keys"] as? [String] == [notReached], "\(reachingRows)")
+            #expect(try status([record(change: ["line": line.replacingOccurrences(of: "2 Survived", with: "2 Survived, 1 NotReached")])],
+                               runs: [onlyRun()]) == "incomplete")
             let untouched = try judged([record()], runs: [onlyRun()])
             #expect(((untouched.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []).isEmpty)
         }

@@ -178,16 +178,19 @@ calls.
    ([#542](https://github.com/RyoHirota68/xcmutate/issues/542)); if one is missing, the row has no evidence from it:
    (1) a local line records the whole run on A, over the pull request's diff at A (compared with A's merge base with
    `main`), on a clean tree, with the tool built from A, whose scripts fail on survivors, and it passed or failed only
-   on Survived mutants whose keys it recorded, with the tests that killed each mutant; (2) A and the merged head hold
+   on Survived mutants whose keys it recorded, with the tests that killed each mutant (and, when tests changed after
+   it, the keys of its NotReached mutants: `scripts/run-checks.py` records them from #542 on, else the report kept
+   next to `results.jsonl`); (2) A and the merged head hold
    the same `Sources/`, `Package.swift`, `Package.resolved`, `xcmutate.accepted.json`, the config files (`xcmutate.yml`,
    `xcmutate.yaml`, `xcmutate.config.json`) and `scripts/self-mutation.sh`: the diff between them touches none of these, or, after a rebase onto a later `main`, what each
    one changed of them since its merge base is the same diff, as above; (3) each mutant that Survived on A is detected
    (Killed, Crash, Timeout or Accepted) by the newest run of `--only` that names it (given nothing but `--only`), made
-   after the run on A at a head B with the same code and other tests than A, where no run of `--only` at B (with any
-   options, at any time) left it undetected, or
-   the description explains it; (4) the mutants killed on A or
-   detected on B, whose killing tests changed from A or B to the merged head or in a commit of `main` after A's merge
-   base, are run again at the candidate as below. Of the whole runs on earlier heads with that code, the newest decides,
+   after the run on A at a head B with the same code, by a test that changed from A to B, where no run of `--only` at
+   B (with any options, at any time) left it undetected, or
+   the description explains it; (4) the mutants killed on A (or
+   detected on B), whose killing tests changed from A (or B) to the merged head or in a commit of `main` after A's
+   merge base, and, when any test changed from A to the merged head, the mutants that were NotReached on A, are run
+   again at the candidate as below (where NotReached still counts for the latter). Of the whole runs on earlier heads with that code, the newest decides,
    whatever it says: when it does not count (another failure, no keys or killing tests recorded) or one of its
    survivors is neither detected nor explained, it gives an incomplete line, not a pass from an older one of them
    (runs on the merged head and other runs of the same change count as described above). A merge base is taken with
