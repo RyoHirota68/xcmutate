@@ -1169,16 +1169,18 @@ import Testing
             let earlier = "a0a0" + String(repeating: "0", count: 36), only = "0b0b" + String(repeating: "0", count: 36)
             let base = "ba5e" + String(repeating: "0", count: 36), candidate = Self.fixture.candidate
             let explained = "Sources/A.swift::f()::op::1", detected = "Sources/A.swift::f()::op::2"
-            let killed = "Sources/A.swift::f()::op::3"
+            let killed = "Sources/A.swift::f()::op::3", second = "0c0c" + String(repeating: "0", count: 36)
             let line = "self-mutation: 3 mutants: 1 Killed, 2 Survived (Survived: add a test, accept an equivalent mutant,"
                 + " or explain it in the pull request: its stable key, then \"Reason:\" and why; see reports/self-mutation/report.md)"
             func facts(_ change: [String: Any]) -> [String: Any] {
                 var facts: [String: Any] = [
-                    "merge base \(base) \(earlier)": base, "merge base \(candidate) \(earlier)": base,
+                    "merge base \(base) \(earlier)": base, "merge base \(Self.pullSince) \(earlier)": base,
                     "contains \(earlier) 4dffaf741c4934ddf5e05de591dc251b84b4bdc8": true,
                     "code diff \(earlier) \(Self.pullHead)": "", "code diff \(only) \(Self.pullHead)": "",
                     "test names changed \(earlier) \(Self.pullHead)": [String](),
-                    "test names changed \(only) \(Self.pullHead)": [String]()]
+                    "test names changed \(only) \(Self.pullHead)": [String](),
+                    "test names changed \(earlier) \(only)": ["addedLater"], "test names changed \(earlier) \(second)": ["addedLater"],
+                    "code diff \(second) \(Self.pullHead)": "", "test names changed \(second) \(Self.pullHead)": [String]()]
                 for commit in [String(repeating: "a1", count: 20), String(repeating: "b2", count: 20), candidate] {
                     facts["contains \(earlier) \(commit)"] = false
                 }
@@ -1193,13 +1195,13 @@ import Testing
                 return String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
             }
             func onlyRun(_ status: String = "Killed", head: String? = nil, started: String = "2026-12-30T11:40:00Z",
-                         arguments: [String] = ["--only", detected]) throws -> String {
+                         finished: String = "2026-12-30T11:50:00Z", arguments: [String] = ["--only", detected]) throws -> String {
                 let folder = directory.appendingPathComponent(UUID().uuidString)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let at = head ?? only
                 let report: [String: Any] = [
                     "commit": ["sha": at, "dirty": false], "interrupted": false, "unevaluatedCount": 0,
-                    "pendingKeys": [String](), "startedAt": started, "finishedAt": "2026-12-30T11:50:00Z",
+                    "pendingKeys": [String](), "startedAt": started, "finishedAt": finished,
                     "results": [["status": status, "mutant": ["key": detected], "killedBy": ["BTests/addedLater()"]]]]
                 let selection: [String: Any] = ["head": at, "builtFromHead": true, "exitStatus": 0, "arguments": arguments]
                 try JSONSerialization.data(withJSONObject: report).write(to: folder.appendingPathComponent("report.json"))
@@ -1236,27 +1238,51 @@ import Testing
                     == "incomplete")
             #expect(try status([record()], runs: [onlyRun(arguments: ["--only", detected, "--timeout-factor", "0.01"])])
                     == "incomplete")
-            // The newest whole run at that code decides: a later one with a survivor that nothing detects
+            // A run of --only with the tests of the whole run says nothing new; at one head, a run that did not detect
+            // it decides over a later one that did; a later head with more tests decides
+            #expect(try status([record()], runs: [onlyRun(head: earlier)]) == "incomplete")
+            #expect(try status([record()], runs: [onlyRun("Survived"), onlyRun(finished: "2026-12-30T11:55:00Z")]) == "incomplete")
+            #expect(try status([record()], runs: [onlyRun("Survived"), onlyRun(head: second, finished: "2026-12-30T11:55:00Z")])
+                    == "passed")
+            // The newest whole run at that code decides, also when it does not count: a later one with a survivor that
+            // nothing detects, or one that failed for another reason
             #expect(try status([record(result: "passed", survived: nil),
                                 record(change: ["ended": "2026-12-30T11:45:00Z"])], runs: [onlyRun()]) == "incomplete")
-            // A line without its base, its end or its killing tests
+            #expect(try status([record(result: "passed", survived: nil),
+                                record(change: ["ended": "2026-12-30T11:35:00Z",
+                                                "line": "self-mutation: FAILED (exit 1): the build failed"])], runs: [])
+                    == "incomplete")
+            // A line without its base or its end cannot be placed; one without its killing tests does not count
             #expect(try status([record(change: ["since": NSNull(), "baseCommit": NSNull()])], runs: [onlyRun()]) == "missing")
             #expect(try status([record(change: ["ended": NSNull()])], runs: [onlyRun()]) == "missing")
-            #expect(try status([record(change: ["killed": NSNull()])], runs: [onlyRun()]) == "missing")
+            #expect(try status([record(change: ["killed": NSNull()])], runs: [onlyRun()]) == "incomplete")
+            // Rebased onto a later main without a change of its code: the whole run counts with the run of --only, and
+            // its own line, read as a run of the same change, does not keep the row failed
+            let paths = "Sources/ Package.swift Package.resolved xcmutate.accepted.json xcmutate.yml xcmutate.yaml"
+                + " xcmutate.config.json scripts/self-mutation.sh"
+            let rebased: [String: Any] = [
+                "code diff \(earlier) \(Self.pullHead)": "Sources/B.swift\n",
+                "change \(Self.pullSince) \(Self.pullHead) \(paths)": ["base": Self.pullSince, "id": "c0de"],
+                "change \(Self.pullSince) \(earlier) \(paths)": ["base": base, "id": "c0de"],
+                "change \(Self.pullSince) \(Self.pullHead)": ["base": Self.pullSince, "id": "1d"],
+                "change \(base) \(earlier)": ["base": base, "id": "1d"]]
+            let afterRebase = try #require(try judged([record()], runs: [onlyRun()], facts: rebased).pulls["#501"])
+            #expect(afterRebase["status"] as? String == "passed", "\(afterRebase)")
             // (2) The code changed after the whole run
             #expect(try status([record()], runs: [onlyRun()], facts: ["code diff \(earlier) \(Self.pullHead)": "Sources/A.swift\n"])
                     == "missing")
-            // (1) Not the whole diff of the pull request, scripts that pass whatever survives, or a run that does not count
+            // (1) Not the whole diff of the pull request: not that pull request's run. Scripts that pass whatever survives,
+            // or a run that does not count: the newest run at that code proves nothing
             #expect(try status([record()], runs: [onlyRun()], facts: ["merge base \(base) \(earlier)": String(repeating: "9", count: 40)])
                     == "missing")
             #expect(try status([record()], runs: [onlyRun()], facts: ["contains \(earlier) 4dffaf741c4934ddf5e05de591dc251b84b4bdc8": false])
-                    == "missing")
-            #expect(try status([record(change: ["dirty": true])], runs: [onlyRun()]) == "missing")
-            #expect(try status([record(change: ["builtFromHead": false])], runs: [onlyRun()]) == "missing")
-            #expect(try status([record(survived: nil)], runs: [onlyRun()]) == "missing")
+                    == "incomplete")
+            #expect(try status([record(change: ["dirty": true])], runs: [onlyRun()]) == "incomplete")
+            #expect(try status([record(change: ["builtFromHead": false])], runs: [onlyRun()]) == "incomplete")
+            #expect(try status([record(survived: nil)], runs: [onlyRun()]) == "incomplete")
             // A line that failed for another reason than its survivors
             #expect(try status([record(change: ["line": "self-mutation: FAILED (exit 1): 3 mutants: 1 Killed, 2 Survived"])],
-                               runs: [onlyRun()]) == "missing")
+                               runs: [onlyRun()]) == "incomplete")
             // (4) A test that the pull request changed after the whole run: what it killed is run again at the candidate
             let retested = try judged([record()], runs: [onlyRun()],
                                       facts: ["test names changed \(earlier) \(Self.pullHead)": ["keepsTheLine"]])
