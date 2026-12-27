@@ -23,9 +23,9 @@
 # The tool: XCMUTATE_BIN, or this checkout built with `swift build -c release --product xcmutate` (the time of that
 # build is written to environment.txt and is not part of any run's time).
 #
-# Output: <output-dir>/runs/<part>-<config>-<round>/<phase>/ holds the command, the log, the JSON report, the
-# progress file and run.json (start, end, exit status) of each run; <output-dir>/summary.md and summary.json are
-# written by scripts/benchmark/report.py, which exits with 1 when a run failed, an edit is missing, extra or
+# Output, in a new directory (one that already has runs/ is refused): <output-dir>/runs/<part>-<config>-<round>/
+# <phase>/ holds the command, the log, the JSON report, the progress file and run.json (start, end, exit status) of
+# each run; <output-dir>/summary.md and summary.json are written by scripts/benchmark/report.py, which exits with 1 when a run failed, an edit is missing, extra or
 # duplicated, or a verdict differs from Fixtures/Benchmark/expected.json.
 set -uo pipefail
 
@@ -45,6 +45,13 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown option: $1" >&2; exit 64 ;;
   esac
 done
+
+# The report reads every run under runs/: runs of an earlier invocation would be summarized with this one's
+# environment.txt
+if [[ -e "$OUT/runs" ]]; then
+  echo "$OUT already holds runs of an earlier benchmark: give a new output directory" >&2
+  exit 64
+fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FIXTURE="$ROOT/Fixtures/Benchmark"
