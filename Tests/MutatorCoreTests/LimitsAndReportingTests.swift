@@ -787,6 +787,40 @@ struct LimitsAndReportingTests {
         #expect(SharedProcessChoice.decide(mutants: 34, launchSeconds: 6.4, startupRunSeconds: 24.6, units: 4).used == false)
     }
 
+    /// The edges of the per-unit rule: a saving equal to the start pays for it, the second run's time is reported only
+    /// when it was narrowed, and a launch time of zero or none leaves nothing to weigh.
+    @Test func thePerUnitRuleAtItsEdges() throws {
+        let starts: [SharedProcessChoice.UnitStart] = [.init(target: "A", firstSeconds: 3, secondSeconds: 1), .init(target: "B", firstSeconds: 5, secondSeconds: 2)]
+        // 2 units × 2 s + 8 s + 8 s = 20 s, saved by exactly 10 mutants × 2 s
+        let even = SharedProcessChoice.decide(mutants: 10, launchSeconds: 2, starts: starts.map { .init(target: $0.target, firstSeconds: $0.firstSeconds, secondSeconds: $0.firstSeconds) }, narrowed: false)
+        #expect(even.used == true)
+        #expect(even.reason.contains("= 20 s ≥ 2 units"))
+        #expect(even.secondRunSeconds == nil)
+        let reached = SharedProcessChoice.decide(mutants: 100, launchSeconds: 2, starts: starts, narrowed: true)
+        #expect(reached.used == true)
+        #expect(reached.secondRunSeconds == 3)
+        #expect(SharedProcessChoice.decide(mutants: 1, launchSeconds: 2, starts: starts, narrowed: true).secondRunSeconds == 3)
+        #expect(SharedProcessChoice.decide(mutants: 1, launchSeconds: 2, starts: starts, narrowed: false).secondRunSeconds == nil)
+
+        // No launch to weigh: one process per mutant, still marked as charged per unit
+        for launch in [nil, 0.0] as [Double?] {
+            let none = SharedProcessChoice.decide(mutants: 100, launchSeconds: launch, starts: starts, narrowed: false)
+            #expect(none.used == false)
+            #expect(none.perUnit == true)
+            #expect(none.secondRunSeconds == nil)
+            #expect(none.reason.contains("does not show what a launch of the test host costs"))
+            #expect(SharedProcessChoice.decide(mutants: 100, launchSeconds: launch, starts: starts, narrowed: true).secondRunSeconds == 3)
+        }
+
+        // Without suite times nothing is narrowed, so no second run is reported
+        #expect(SharedProcessChoice.decide(mutants: 100, launchSeconds: 6.4, allUnitsTestSeconds: 24.6, units: 4).secondRunSeconds == nil)
+
+        // No unit at all: nothing to charge, with the reason
+        let empty = SharedProcessChoice.unitStarts(targets: [], suiteSeconds: [:], narrowed: nil)
+        #expect(empty.starts == nil)
+        #expect(empty.unresolved == "no unit is known")
+    }
+
     /// A choice that an earlier version wrote (without `perUnit`) is still read on --resume.
     @Test func aSavedChoiceWithoutPerUnitIsRead() throws {
         let old = #"{"used":true,"mutants":3,"launchSeconds":5,"startupRunSeconds":1,"units":1,"reason":"r"}"#
