@@ -185,8 +185,8 @@ calls.
    on; for an older line, the report kept next to `results.jsonl`). (2) A and the merged head hold the same
    `Sources/`, `Package.swift`, `Package.resolved`, `xcmutate.accepted.json`, config files (`xcmutate.yml`,
    `xcmutate.yaml`, `xcmutate.config.json`) and `scripts/self-mutation.sh`: the diff between them touches none of
-   these and both have the same merge base, or what each one changed of them since its merge base is the same diff
-   (after a rebase, the same files alone are not enough).
+   these and both have the same merge base, or what each one changed of them since its merge base is the same diff and
+   `main` changed none of them between the two merge bases (after a rebase, the same files alone are not enough).
    (3) Each mutant that Survived on A is detected (Killed, Crash, Timeout or Accepted) by the newest run of `--only`
    that names it, given nothing but `--only`, made after the run on A at a head B with the same code, by a test added
    after A (no function of its name in `Tests/` at A), and no run of `--only` at B, or at another head with the same
@@ -199,7 +199,7 @@ calls.
    incomplete line, not a pass from an older one of them (runs on the merged head and other runs of the same change
    count as described above); so does a newer one whose head git cannot place. The runs of `--only` are
    read from `only-runs.jsonl`, which `scripts/self-mutation.sh` appends each of them to (in `.build/self-mutation`,
-   or `SELF_MUTATION_OUT`), given with `--self-mutation-dir`: keep that file, as `results.jsonl` is kept. Only a
+   or `SELF_MUTATION_OUT`), given with `--self-mutation-dir` (that file, or the folder that holds it): keep that file, as `results.jsonl` is kept. Only a
    detection recorded there counts, since it also holds the runs whose reports a later run replaced; a folder of
    reports given with `--self-mutation-dir` can only show that a mutant was not detected. Every line of code of the merged head was mutated in a whole run with the same code, each
    survivor of it was detected later by a new test with the same code or explained, and what later tests may change is

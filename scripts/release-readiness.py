@@ -52,7 +52,7 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   runs of --only for its survivors after it, when nothing of CODE_PATHS (the code, the accepted mutants, the config,
   scripts/self-mutation.sh) changed from that head on and each
   survivor is detected by such a run at a head with the same code, or explained (#542, whole_then_only_items; the
-  runs are read from the folders given with --self-mutation-dir). A run that goes on (given the head, or a
+  runs are read from only-runs.jsonl, given with --self-mutation-dir as that file or its folder). A run that goes on (given the head, or a
   branch now at it) is running. Each is decided as a check on the candidate is, and the commands start only those
   without a run. A head whose run-checks.py passed self-mutation whatever survived (before #226) counts only
   through the run at the candidate. A run at the candidate since that commit also stands for the pull request (it mutates those lines
@@ -1306,10 +1306,17 @@ def same_code(source, commit, head, before):
     ours, theirs = change_id(source, before, head, CODE_PATHS), change_id(source, before, commit, CODE_PATHS)
     if not (ours and theirs):
         return False
+    if ours["base"] != theirs["base"]:
+        # Rebased: the same change, on bases between which main changed none of the code either (otherwise the
+        # merged head runs that change with other code than the whole run did)
+        if ours["id"] != theirs["id"]:
+            return False
+        between = source.fact(f"code diff {theirs['base']} {ours['base']}",
+                              lambda: git("diff", "--name-only", "--no-renames", theirs["base"], ours["base"], "--",
+                                          *CODE_PATHS))
+        return between is not None and not between.strip()
     if ours["id"] == theirs["id"]:
         return True
-    if ours["base"] != theirs["base"]:
-        return False
     names = source.fact(f"code diff {commit} {head}",
                         lambda: git("diff", "--name-only", "--no-renames", commit, head, "--", *CODE_PATHS))
     return names is not None and not names.strip()
@@ -1325,7 +1332,14 @@ def only_runs(directories):
     detected (also one with another option, such as a timeout, or one cut short)."""
     found, kept_runs = [], []
     run_checks = load("run-checks") if directories else None
+    # A folder of reports also holds the log of its runs of --only
+    given = []
     for directory in directories:
+        given.append(directory)
+        log = os.path.join(directory, "only-runs.jsonl")
+        if os.path.isdir(directory) and os.path.isfile(log):
+            given.append(log)
+    for directory in given:
         if os.path.isfile(directory) and directory.endswith(".jsonl"):
             try:
                 with open(directory, encoding="utf-8") as f:

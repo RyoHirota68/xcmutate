@@ -1310,10 +1310,18 @@ import Testing
                 "change \(Self.pullSince) \(Self.pullHead) \(paths)": ["base": Self.pullSince, "id": "c0de"],
                 "change \(Self.pullSince) \(earlier) \(paths)": ["base": base, "id": "c0de"],
                 "change \(Self.pullSince) \(only) \(paths)": ["base": base, "id": "c0de"],
+                "code diff \(base) \(Self.pullSince)": "",
                 "change \(Self.pullSince) \(Self.pullHead)": ["base": Self.pullSince, "id": "1d"],
                 "change \(base) \(earlier)": ["base": base, "id": "1d"]]
             let afterRebase = try #require(try judged([record()], runs: [onlyRun()], facts: rebased).pulls["#501"])
             #expect(afterRebase["status"] as? String == "passed", "\(afterRebase)")
+            // ... nor when main changed code between the two merge bases
+            #expect(try status([record()], runs: [onlyRun()],
+                               facts: rebased.merging(["code diff \(base) \(Self.pullSince)": "Sources/C.swift\n"]) { $1 })
+                    == "failed")
+            // A folder of reports holds the log of its runs of --only
+            let logged = try onlyRun()
+            #expect(try status([record()], runs: [URL(fileURLWithPath: logged).deletingLastPathComponent().path]) == "passed")
             // ... but not on the same files alone: after a rebase, a line of main that the rebase kept as it was is a
             // change of the merged head, and the whole run's own line (the same whole change) keeps its survivors
             var kept = rebased
