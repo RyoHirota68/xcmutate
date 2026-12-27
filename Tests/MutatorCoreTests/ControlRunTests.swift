@@ -825,8 +825,8 @@ struct ControlRunTests {
     }
 
     /// A detection by every test that stopped at its first failing test is counted in `wholeSelectionStopped` when its
-    /// result is settled; a recheck that stops there keeps the flag on its result but is not counted, and neither is a
-    /// survivor (#472).
+    /// result is settled; a recheck or a confirmation against every test that stops there keeps the flag on its result
+    /// but is not counted, and neither is a survivor (#472).
     @Test func aStoppedRunOfEveryTestIsCountedWhenItsResultIsSettled() throws {
         try withTemporaryDirectory { directory in
             let project = Project()
@@ -840,6 +840,19 @@ struct ControlRunTests {
             #expect(executor.results[2]?.status == .survived && executor.results[2]?.stoppedAtFirstFailure == nil, "\(project.log)")
             #expect(executor.breakdown.wholeSelectionStopped == 1, "\(project.log)")
             expectRunCountersMatchTheLog(executor, project, "\(project.log)")
+        }
+        // Nor is the run against every test that confirms a narrowed detection (`--confirm-kills full`)
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.fullConfirmation = true
+            project.followsSelection = true
+            project.stopsAtFirstFailure = true
+            project.suites = [0: "A"]
+            project.behaviours = [0: .fails]
+            let executor = try run(project, mutants: 1, confirmation: .full, in: directory)
+            #expect(project.log.filter { $0.hasPrefix("m") } == ["m0", "m0:all"], "\(project.log)")
+            #expect(executor.results[0]?.status == .killed && executor.results[0]?.stoppedAtFirstFailure == true, "\(project.log)")
+            #expect(executor.breakdown.wholeSelectionStopped == 0, "\(project.log)")
         }
     }
 
