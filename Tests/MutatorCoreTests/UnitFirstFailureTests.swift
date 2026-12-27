@@ -103,5 +103,9 @@ import Testing
         breakdown.unitFallbacks = ["test count": 1]
         #expect(breakdown.unitNote == "; 2 test target launches skipped after a detection in an earlier target; 1 run one target after another made again under xcodebuild (1 test count)")
         #expect(breakdown.line.contains("2 stopped at the first failing test; 2 test target launches skipped"))
+        // No launch skipped: no word about it; the reasons by count first, then by name
+        breakdown.unitLaunchesSkipped = 0
+        breakdown.unitFallbacks = ["no result": 1, "not activated": 2, "test count": 1]
+        #expect(breakdown.unitNote == "; 4 runs one target after another made again under xcodebuild (2 not activated, 1 no result, 1 test count)")
     }
 }
