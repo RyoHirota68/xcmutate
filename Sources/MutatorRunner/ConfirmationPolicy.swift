@@ -59,9 +59,12 @@ enum ConfirmationPolicy {
     /// Whether a failure of a run only in suites that do not reach the mutant is repeated after a passing run without
     /// mutants (`failedOnlyOutsideReach` of `repeatsAfterControl`): a run against all selected tests (`narrowed`
     /// false), the recheck of a survivor or a run alone for another reason (#559). Not the run of `--confirm-kills full`
-    /// after a detection by narrowed tests (`confirmingAgainstAll`): that run decides by itself.
-    static func repeatsFailureOutsideReach(narrowed: Bool, confirmingAgainstAll: Bool, failedOnlyOutsideReach: Bool) -> Bool {
-        !narrowed && !confirmingAgainstAll && failedOnlyOutsideReach
+    /// after a detection by narrowed tests (`confirmingAgainstAll`): that run decides by itself. Not a mutant that a
+    /// shared process saw evaluated before the tests started (`evaluatedAtLaunch`): what it set is there for every
+    /// suite, so no failure is outside its reach.
+    static func repeatsFailureOutsideReach(narrowed: Bool, confirmingAgainstAll: Bool, evaluatedAtLaunch: Bool = false,
+                                           failedOnlyOutsideReach: Bool) -> Bool {
+        !narrowed && !confirmingAgainstAll && !evaluatedAtLaunch && failedOnlyOutsideReach
     }
 
     /// Whether a run follows the same mutant's passing run of some of the tests (`afterOwnPassingRun` of

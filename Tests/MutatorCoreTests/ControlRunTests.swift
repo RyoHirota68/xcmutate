@@ -708,6 +708,11 @@ struct ControlRunTests {
         let launched = ReachSelector(reach: atLaunch, suites: selector.suites, totalTestCount: 5)
         #expect(!launched.failedOnlyOutsideReach(of: 0, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
         #expect(launched.failedOnlyOutsideReach(of: 1, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
+        // A reach that cannot narrow (tests overlapped in the trace): which suite ran a switch is not known
+        var overlapped = reach
+        overlapped.reliable = false
+        let unknown = ReachSelector(reach: overlapped, suites: selector.suites, totalTestCount: 5)
+        #expect(!unknown.failedOnlyOutsideReach(of: 1, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
     }
 
     /// A suite that passes in a run of all tests and fails when it is run by itself (it needs what
