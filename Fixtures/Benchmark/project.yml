@@ -1,0 +1,47 @@
+# The iOS app of scripts/benchmark-xcmutate.sh (docs/comparison.md#swift-mutation-testing).
+# `xcodegen generate` writes Bench.xcodeproj. One app-hosted test target holds XCTest and Swift Testing tests.
+name: Bench
+options:
+  bundleIdPrefix: dev.xcmutate
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+targets:
+  Bench:
+    type: application
+    platform: iOS
+    sources:
+      - path: Bench
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.xcmutate.Bench
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  BenchTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: BenchTests
+    dependencies:
+      - target: Bench
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.xcmutate.BenchTests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Bench:
+    build:
+      targets:
+        Bench: all
+        BenchTests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - BenchTests

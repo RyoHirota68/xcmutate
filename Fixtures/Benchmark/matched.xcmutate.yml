@@ -1,0 +1,23 @@
+# The matched workload of scripts/benchmark-xcmutate.sh: equality-flip only (== <-> !=). swift-mutation-testing's
+# RelationalOperatorReplacement documents the same edit for equality ("equality negated"). Every other operator
+# that is on by default is turned off here.
+disabledOperators:
+  - boundary
+  - logical-connector
+  - negation-removal
+  - boolean-literal
+  - ternary-swap
+  - side-effect-removal
+  - return-value
+  - early-return
+  - loop-control
+  - normalization-removal
+  - condition-negation
+  - return-negation
+  - operand-removal
+  - min-max
+  - empty-body
+  - switch-case-removal
+  - condition-constant
+  - guard-removal
+  - nil-coalescing-default

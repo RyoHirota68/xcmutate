@@ -1,0 +1,36 @@
+diff --git a/Bench/Checkout.swift b/Bench/Checkout.swift
+index 887fad2..118a6d4 100644
+--- a/Bench/Checkout.swift
++++ b/Bench/Checkout.swift
+@@ -29,6 +29,13 @@ enum Checkout {
+         order.itemCount == 1
+     }
+ 
++    static func shipsFree(_ order: Order) -> Bool {
++        if order.region == .domestic {
++            return order.itemCount >= 3
++        }
++        return false
++    }
++
+     static func carrier(_ order: Order) -> String {
+         if order.region != .domestic {
+             return "Air"
+diff --git a/BenchTests/FreeShippingTests.swift b/BenchTests/FreeShippingTests.swift
+new file mode 100644
+index 0000000..4f628b3
+--- /dev/null
++++ b/BenchTests/FreeShippingTests.swift
+@@ -0,0 +1,12 @@
++import Testing
++@testable import Bench
++
++// Added with shipsFree. It checks a large domestic order and an international one, but not the limit itself;
++// scripts/benchmark-xcmutate.sh turns the marked line into an assertion for its run "after the assertion".
++struct FreeShippingTests {
++    @Test func largeDomesticOrdersShipFree() {
++        #expect(Checkout.shipsFree(Order(region: .domestic, itemCount: 5, couponCode: "")))
++        #expect(!Checkout.shipsFree(Order(region: .international, itemCount: 5, couponCode: "")))
++        // missing assertion (pr): #expect(Checkout.shipsFree(Order(region: .domestic, itemCount: 3, couponCode: "")))
++    }
++}

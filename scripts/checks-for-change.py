@@ -78,6 +78,7 @@ CHECKS = {
     "links": ("swift test --filter DocumentationLinkTests (the links of every Markdown file)", "ci"),
     "publish-release": ("scripts/verify-publish-release.py", "ci"),
     "assemble-release": ("scripts/verify-assemble-release.py", "ci"),
+    "benchmark-report": ("scripts/verify-benchmark-report.py", "ci"),
     "fixture": ("scripts/verify-fixture.sh <UDID> --select-tests reach --shared-process", "run"),
     "fixture-one-process": ("scripts/verify-fixture.sh <UDID>", "run"),
     "fixture-units": ("scripts/verify-fixture-units.sh <UDID>", "run"),
@@ -282,6 +283,9 @@ RULES = [
     ("`Fixtures/SampleApp`",
      ["Fixtures/SampleApp/*", "scripts/verify-fixture.sh", "scripts/build-fixture.sh", "scripts/compare-fixture.py"],
      [], ["swift-test", "fixture"]),
+    ("`scripts/benchmark-xcmutate.sh`, `scripts/benchmark/`, `Fixtures/Benchmark`",
+     ["scripts/benchmark-xcmutate.sh", "scripts/benchmark/*", "scripts/verify-benchmark-report.py",
+      "Fixtures/Benchmark/*"], [], ["benchmark-report"]),
 ]
 
 RELEASE_SCRIPT_ROW = "a changed check of the release"
