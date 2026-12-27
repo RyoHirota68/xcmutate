@@ -49,7 +49,8 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   request's lines (also a run of another head with the same diff); it decides only when it is newer than every other
   pass or failure of the row, and the commits of
   main after its merge base count as later for the tests changed later (below). A run of checks.yml counts only on the head itself. A whole run on an earlier head also counts with the
-  runs of --only for its survivors after it, when only tests and documents changed from that head on and each
+  runs of --only for its survivors after it, when nothing of Sources/, Package.swift or Package.resolved changed from
+  that head on and each
   survivor is detected by such a run at a head with the same code, or explained (#542, whole_then_only_items; the
   runs are read from the folders given with --self-mutation-dir). A run that goes on (given the head, or a
   branch now at it) is running. Each is decided as a check on the candidate is, and the commands start only those
