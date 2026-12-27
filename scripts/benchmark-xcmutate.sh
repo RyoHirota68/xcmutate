@@ -132,7 +132,9 @@ fixed_git() {
 make_repo() {
   local dir="$1" part="$2" file
   rm -rf "$dir" && mkdir -p "$dir" || return 1
-  (cd "$FIXTURE" && find . -type f ! -path './Bench.xcodeproj/*' ! -name '.DS_Store') | while IFS= read -r file; do
+  # The files of the fixture that git tracks, or would track (not ignored ones: builds, DerivedData, xcuserdata)
+  git -C "$FIXTURE" ls-files --cached --others --exclude-standard . | while IFS= read -r file; do
+    [[ -f "$FIXTURE/$file" ]] || continue
     mkdir -p "$dir/$(dirname "$file")" && cp "$FIXTURE/$file" "$dir/$file"
   done
   (cd "$dir" && xcodegen generate --quiet --spec project.yml) >"$dir.xcodegen.log" 2>&1 || { cat "$dir.xcodegen.log"; return 1; }

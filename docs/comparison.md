@@ -149,7 +149,7 @@ The page says: "There is no Xcode app in this campaign." The README and the usag
 
 Each configuration of each round starts in a new copy of the fixture with a new work directory and runs three times: cold (nothing built, nothing kept), an unchanged repeat, and a repeat after the missing assertion is added. All three pass `--reuse`, and the work directory keeps DerivedData, so the repeats build incrementally and take over the Killed results. [`scripts/benchmark/report.py`](../scripts/benchmark/report.py) checks every run against `Fixtures/Benchmark/expected.json`: a run that fails, an edit that is missing, extra or made twice, or a verdict other than the expected one fails the benchmark, and a group with a failed run gets no median.
 
-Measured on 2026-12-27 with xcmutate 0.22.0 (built from commit `91119d5`), Xcode 27.2 and an iPhone 18 Pro simulator with iOS 27.2, on a Mac with an Apple M4 Pro and 48 GB that other work was using at the same time (load averages of 126 to 360 during the runs). Three rounds, every second one in the opposite order of configurations. Times are wall times of the tool from start to exit, in seconds; building xcmutate, generating the project and creating the simulator are not included.
+Measured on 2026-12-27 with xcmutate 0.22.0 (built from commit `91119d5`), Xcode 27.2 and an iPhone 18 Pro simulator with iOS 27.2, on a Mac with an Apple M4 Pro and 48 GB that other work was using at the same time (load averages of 126 to 360 during the runs). Three rounds, every second one in the opposite order of configurations. Times are wall times of the tool from start to exit, in seconds; building xcmutate, creating the simulator and generating the project are not included.
 
 | Part | Configuration | Run | Times by round | Median | Verdicts | Results taken over by `--reuse` |
 |---|---|---|---|---|---|---|
@@ -167,9 +167,9 @@ Measured on 2026-12-27 with xcmutate 0.22.0 (built from commit `91119d5`), Xcode
 | | | after the assertion | 26, 10, 9 | 10 | 4 Killed | 0 |
 
 - Every run made the edits of `expected.json`, none missing, extra or twice, with the expected verdicts. In the matched part the survivor is `==` to `!=` in `isSingleItem`; in the pr part it is `>=` to `>` at the new limit. The added assertion killed it in every round.
-- The first cold run (100 s) was the first run on the simulator that the script had just created: its build took 29 s and its mutant phase 47 s, against 5 to 6 s and 20 to 21 s in the other two rounds. Why was not looked into. In the cold runs of one process per mutant, the mutant phase took 21 s (median) for five mutants; with `--shared-process` it took 2 s.
+- The first cold run (100 s) was the first run on a simulator created with `scripts/temp-simulator.sh` just before the script started: its build took 29 s and its mutant phase 47 s, against 5 to 6 s and 20 to 21 s in the other two rounds. Why was not looked into. In the cold runs of one process per mutant, the mutant phase took 21 s (median) for five mutants; with `--shared-process` it took 2 s.
 - After the assertion, the pr part takes over nothing: the edited test file is the one whose test killed the other three mutants, and `--reuse` runs a mutant again when a file that declares its killing test changed. In the matched part the assertion is in a file of its own, and the four Killed results are taken over.
-- The repeats take 8 to 15 s, mostly the incremental build (3 s), the baseline (3 s) and the final baseline. On five mutants those fixed costs are most of a run.
+- The medians of the repeats are 8 to 15 s (single runs up to 26 s), mostly the incremental build (3 s), the baseline (3 s) and the final baseline. On five mutants those fixed costs are most of a run.
 
 The summaries and the exact commands of these runs are in [a comment on #486](https://github.com/RyoHirota68/xcmutate/issues/486). To run it again, boot a simulator and run:
 
@@ -181,7 +181,8 @@ These numbers and those of swift-mutation-testing do not describe equal workload
 
 ## What was not compared
 
-- Speed on more than one app. The measurements above are of one small iOS app with app-hosted XCTest, on one kind of runner, with a cold build cache. Muter's parallel workers (Swift Package Manager only), UI tests and Swift packages were not measured. [speed.md](speed.md) has measurements of xcmutate alone on two of the sample projects that ship with Muter.
+- Muter's speed on more than one app. The measurements against Muter are of one small iOS app with app-hosted XCTest, on one kind of runner, with a cold build cache. Muter's parallel workers (Swift Package Manager only), UI tests and Swift packages were not measured. [speed.md](speed.md) has measurements of xcmutate alone on two of the sample projects that ship with Muter.
+- swift-mutation-testing in a run of its own: this project does not run it, and its times above are those it published ([swift-mutation-testing](#swift-mutation-testing)).
 - Whether Muter has an equivalent of the checks, gates and files named above. Its README does not describe one; its source was not read again for this page.
 
 ## Where the facts about Muter come from

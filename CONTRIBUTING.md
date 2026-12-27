@@ -400,7 +400,7 @@ and the slot-minutes left idle at the end. Both scripts describe the details.
 | `action.yml`, `action/`, `examples/` | `scripts/verify-action.sh`, and for `action/run.sh`, `action/compare-tests.py`, `action/comparison-gate.sh`, `action/result.sh` and `action/comment.sh` also `scripts/verify-action-compare.sh` (CI runs it as well); say in the pull request that the change was not run on GitHub, or where it was |
 | `scripts/make-release.sh`, `scripts/publish-release.py`, `scripts/assemble-release.py`, `packaging/`, `.github/workflows/release.yml`, `Package.swift` | `scripts/make-release.sh`, `scripts/verify-publish-release.py` and `scripts/verify-assemble-release.py` (CI runs these two as well) |
 | `Fixtures/SampleApp` | `swift test` and the full fixture check |
-| `scripts/benchmark-xcmutate.sh`, `scripts/benchmark/`, `Fixtures/Benchmark` | `scripts/verify-benchmark-report.py` (CI runs it as well); when the fixture or the runs change, one round of the benchmark on a simulator of your own, as below |
+| `scripts/benchmark-xcmutate.sh`, `scripts/benchmark/`, `Fixtures/Benchmark` | `scripts/verify-benchmark-report.py` (CI runs it as well); when the fixture or the runs change, also one round of the benchmark on a simulator of your own, as below, which the list of checks leaves out: say in the pull request whether it was run |
 
 The long checks do not run in CI ([docs/ci.md](docs/ci.md) explains why), so the pull request states which ones were run and their result lines.
 

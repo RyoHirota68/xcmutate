@@ -33,11 +33,11 @@ import sys
 KINDS = [
     ("expectations", "expected results of fixtures, accepted mutants, the fixtures' configuration and test plans",
      ["Fixtures/*expected*.json", "*.accepted.json", "Fixtures/*xcmutate.yml", "Fixtures/*.xctestplan",
-      "Fixtures/*project.yml", "Fixtures/*Package.swift", "scripts/swiftpm-runner/expected/*"]),
+      "Fixtures/*project.yml", "Fixtures/*Package.swift", "scripts/swiftpm-runner/expected/*", "Fixtures/*.patch"]),
     ("checks", "scripts that run or select the checks, the git hook, the merge helper",
      ["scripts/verify-*", "scripts/check-*", "scripts/compare-*", "scripts/muter/compare-*",
       "scripts/fuzz/*_check.py", "scripts/swiftpm-runner/*", "scripts/build-fixture.sh", "scripts/make-guard-fixture.sh", "scripts/run-checks.py", "scripts/checks-for-change.py",
-      "scripts/regression-batches.py",
+      "scripts/regression-batches.py", "scripts/benchmark-xcmutate.sh", "scripts/benchmark/*",
       "scripts/self-mutation.sh", "scripts/agent-stop-check.sh", "scripts/changed-gates.py",
       "scripts/merge-when-ready.py", "scripts/merge-batch.py", "scripts/git-hooks/*", "scripts/collect-changelog.py",
       "scripts/generate-agent-guide.py", "Package.swift"]),
