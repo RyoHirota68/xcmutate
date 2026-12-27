@@ -373,6 +373,22 @@ public struct RunDurations: Codable, Sendable {
         public var units: Int
         /// The choice and its reason in one sentence.
         public var reason: String
+        /// True: `startupRunSeconds` and `secondRunSeconds` are sums over the units: each unit's own target's tests
+        /// (`SharedProcessChoice.unitStarts`), or, without suite times, the baseline's tests of all units together.
+        /// Nil: each unit was charged the whole selection (one unit, a choice written by an earlier version, or
+        /// suite times that could not be put in the units' targets).
+        public var perUnit: Bool?
+
+        public init(used: Bool, mutants: Int, launchSeconds: Double, startupRunSeconds: Double, secondRunSeconds: Double?, units: Int, reason: String, perUnit: Bool? = nil) {
+            self.used = used
+            self.mutants = mutants
+            self.launchSeconds = launchSeconds
+            self.startupRunSeconds = startupRunSeconds
+            self.secondRunSeconds = secondRunSeconds
+            self.units = units
+            self.reason = reason
+            self.perUnit = perUnit
+        }
     }
 
     public struct SharedProcessStatistics: Codable, Sendable {

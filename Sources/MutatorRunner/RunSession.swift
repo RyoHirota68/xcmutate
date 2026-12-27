@@ -1279,6 +1279,7 @@ public final class RunSession {
             let toRun = active.filter { reached.contains($0.id) }
             // The second run at the start of a shared process: the suites of the mutants (`MutantExecutor.narrowedGate`)
             var secondRun: Double?
+            var reachedSuites: [String]?
             if config.narrowGate, let selector, selector.usable {
                 var union: Set<String> = []
                 var narrowed = !toRun.isEmpty
@@ -1286,10 +1287,16 @@ public final class RunSession {
                     guard let selection = selector.selection(for: mutant.id, evenlyEvaluated: true) else { narrowed = false; break }
                     union.formUnion(selection.onlyTesting)
                 }
-                if narrowed { secondRun = timeouts.testSeconds(of: union.sorted()) }
+                if narrowed {
+                    reachedSuites = union.sorted()
+                    secondRun = timeouts.testSeconds(of: union.sorted())
+                }
             }
-            let choice = sharedProcessChoice(units: (try? SharedProcess.units(xctestrun: xctestrun, options: runXcode.options).get().count) ?? 1,
-                                             mutants: toRun.count, timeouts: timeouts, baselineSeconds: baselineOutcome.duration, secondRun: secondRun)
+            let targets = (try? SharedProcess.units(xctestrun: xctestrun, options: runXcode.options).get().map(\.blueprintName)) ?? []
+            // A suite without an identifier has no time in `suiteSeconds`: its target's tests would be undercounted
+            let suitesNamed = selector.map { $0.suites.allSatisfy { !$0.identifier.isEmpty } } ?? false
+            let choice = sharedProcessChoice(targets: targets, mutants: toRun.count, timeouts: timeouts, baselineSeconds: baselineOutcome.duration,
+                                             secondRun: secondRun, reachedSuites: reachedSuites, suitesNamed: suitesNamed)
             durations.sharedProcessChoice = choice
             sharedChosen = choice.used
             progress("--shared-process auto\((policy.processSharingOrigin == .byDefault) ? " (the default; --shared-process off: one process per mutant)" : ""): \(choice.reason)")
@@ -1983,7 +1990,9 @@ public final class RunSession {
             + "on a GitHub macOS runner with three cores and seven GB, two workers finished fewer mutants in the same time than one. The verdicts are not affected."
     }
 
-    func sharedProcessChoice(units: Int, mutants: Int, timeouts: TimeoutPolicy, baselineSeconds: Double, secondRun: Double?) -> RunDurations.SharedProcessChoice {
+    func sharedProcessChoice(targets: [String], mutants: Int, timeouts: TimeoutPolicy, baselineSeconds: Double, secondRun: Double?,
+                             reachedSuites: [String]?, suitesNamed: Bool) -> RunDurations.SharedProcessChoice {
+        let units = max(targets.count, 1)
         let file = config.workDirectory.appendingPathComponent("shared-process-choice.json")
         if config.resume, let data = try? Data(contentsOf: file),
            var earlier = try? JSONDecoder().decode(RunDurations.SharedProcessChoice.self, from: data) {
@@ -1994,8 +2003,21 @@ public final class RunSession {
         let launch = timeouts.startupSeconds ?? (timeouts.suiteSeconds.isEmpty ? nil : timeouts.overheadSeconds)
         // One run without mutants at the start: the tests of the whole selection
         let tests = timeouts.suiteSeconds.isEmpty ? max(baselineSeconds - (launch ?? 0), 0) : timeouts.suiteSeconds.values.reduce(0, +)
-        let choice = SharedProcessChoice.decide(mutants: mutants, launchSeconds: launch, startupRunSeconds: tests,
+        var choice = SharedProcessChoice.decide(mutants: mutants, launchSeconds: launch, startupRunSeconds: tests,
                                                 secondRunSeconds: units == 1 ? secondRun : nil, units: units)
+        // Several units: each runs only its own target's tests at its start, when the baseline's suite times say which;
+        // without them, the baseline's tests are those of all units together
+        if units > 1, timeouts.suiteSeconds.isEmpty {
+            choice = SharedProcessChoice.decide(mutants: mutants, launchSeconds: launch, allUnitsTestSeconds: tests, units: units)
+        } else if units > 1 {
+            let resolved = suitesNamed ? SharedProcessChoice.unitStarts(targets: targets, suiteSeconds: timeouts.suiteSeconds, narrowed: reachedSuites)
+                                       : (starts: nil, unresolved: "a suite of the baseline has no identifier")
+            if let starts = resolved.starts {
+                choice = SharedProcessChoice.decide(mutants: mutants, launchSeconds: launch, starts: starts, narrowed: reachedSuites != nil)
+            } else if let why = resolved.unresolved {
+                choice.reason += "; each unit is charged all selected tests, since the tests of each unit's target are not known: \(why)"
+            }
+        }
         if let data = try? JSONEncoder().encode(choice) { try? data.write(to: file) }
         return choice
     }

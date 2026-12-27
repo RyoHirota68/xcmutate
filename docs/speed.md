@@ -144,10 +144,10 @@ It helps little, or costs time, when
 This is the default. With `--shared-process auto` the tool weighs, after the baseline, what shared processes save against what they cost ([usage.md](usage.md#--shared-process-auto)):
 
 ```
-mutants × launch  ≥  units × (2 × tests of one run without mutants + launch)
+mutants × launch  ≥  units × launch + first runs + second runs
 ```
 
-The left side counts one saved launch per mutant. The measurements above saved more than that: on the fixture 9.6 s per mutant (11.0 s against 1.4 s) with a launch of about 5 s, and on the load fixture about 9 s per mutant (75 mutants with `--select-tests reach`: 1,617 s with one process per mutant, measured on its variant in which two suites reach every mutant, and 946 s with `--shared-process`). That is close to two launches per mutant: one for the mutant and one for the run without mutants after a detection. The rule asks for one, so it still holds where crashes and hangs take about half of that saving away (FFCParserCombinator above saved 1.9 s per mutant). The right side is the start of a shared process in each unit: a launch and the two runs of the tests without mutants. With `--select-tests reach` the second of them is the time of the mutants' suites in the baseline.
+The left side counts one saved launch per mutant. The measurements above saved more than that: on the fixture 9.6 s per mutant (11.0 s against 1.4 s) with a launch of about 5 s, and on the load fixture about 9 s per mutant (75 mutants with `--select-tests reach`: 1,617 s with one process per mutant, measured on its variant in which two suites reach every mutant, and 946 s with `--shared-process`). That is close to two launches per mutant: one for the mutant and one for the run without mutants after a detection. The rule asks for one, so it still holds where crashes and hangs take about half of that saving away (FFCParserCombinator above saved 1.9 s per mutant). The right side is the start of a shared process in each unit: a launch and the two runs of the tests without mutants. A unit's process runs only the tests of its own target, so each unit is charged the baseline's time of that target, and with `--select-tests reach` the second run the time of that target's suites that reach the mutants. Without times per suite, several units are charged the tests of all of them once for each of the two runs. Every project in the table below has one unit, where both runs are the whole selection.
 
 What the rule gives for the projects on this page:
 
