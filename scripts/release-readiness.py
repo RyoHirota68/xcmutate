@@ -1297,20 +1297,22 @@ CODE_PATHS = ("Sources/", "Package.swift", "Package.resolved", "xcmutate.accepte
 
 
 def same_code(source, commit, head, before):
-    """Whether two heads of a pull request hold the same code (CODE_PATHS): the diff between them touches none of it,
-    or, when the later one was rebased onto a later main, what each one changed of it since its merge base with
-    `before` (main before the merge) is the same diff (change_id of CODE_PATHS)."""
+    """Whether two heads of a pull request hold the same code (CODE_PATHS) and the same change of it: what each one
+    changed of it since its merge base with `before` (main before the merge) is the same diff (change_id of
+    CODE_PATHS), or, with the same merge base, the diff between them touches none of it. (After a rebase, the same
+    files are not enough: a line that main changed and the rebase kept as it was is a change of the later head.)"""
     if commit == head:
         return True
-    try:
-        names = source.fact(f"code diff {commit} {head}",
-                            lambda: git("diff", "--name-only", "--no-renames", commit, head, "--", *CODE_PATHS))
-    except Failure:
-        names = None
-    if names is not None and not names.strip():
-        return True
     ours, theirs = change_id(source, before, head, CODE_PATHS), change_id(source, before, commit, CODE_PATHS)
-    return bool(ours and theirs and ours["id"] == theirs["id"])
+    if not (ours and theirs):
+        return False
+    if ours["id"] == theirs["id"]:
+        return True
+    if ours["base"] != theirs["base"]:
+        return False
+    names = source.fact(f"code diff {commit} {head}",
+                        lambda: git("diff", "--name-only", "--no-renames", commit, head, "--", *CODE_PATHS))
+    return names is not None and not names.strip()
 
 
 def only_runs(directories):
@@ -1445,10 +1447,11 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
         return [item("self-mutation", "incomplete", f"the newest whole run at the merged head's code, on"
                      f" {earlier[:12]}, {why}", at=ended, **common)]
     # A run since the same commit that git cannot place, which may be newer, keeps the older one from deciding
-    newer = [u for u in unplaced if u[2] in (since, base) and (not u[0] or u[0] > ended)]
+    # (any: after a rebase, a newer run of this pull request has a newer base)
+    newer = [u for u in unplaced if not u[0] or u[0] > ended]
     if newer:
-        return unusable(f"is not shown to be the newest: git cannot place the run on {newer[0][1][:12]} since the same"
-                        " commit (fetch its head, or give its line a time)")
+        return unusable(f"is not shown to be the newest: git cannot place the run on {newer[0][1][:12]}, which may be"
+                        " a newer one of this pull request (fetch its head, or give its line a time)")
     try:
         current = contains(source, earlier, FAILS_ON_SURVIVED)
     except Failure:

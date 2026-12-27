@@ -139,7 +139,7 @@ func repositoryIsAGitWorkTree() -> Bool {
                 #expect(finished.status == 0, "\(finished.output)")
             }
             try run(["--only", "Sources/A.swift::f()::op::1"], status: "Survived")
-            try run(["--only", "Sources/A.swift::f()::op::1"], status: "Killed")
+            try run(["--only=Sources/A.swift::f()::op::1"], status: "Killed")
             try run(["--since", "HEAD"], status: "Killed")
             let lines = try String(contentsOf: out.appendingPathComponent("only-runs.jsonl"), encoding: .utf8)
                 .split(separator: "\n").map { try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]) }

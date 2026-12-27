@@ -112,7 +112,7 @@ elif action == "finish":
     data["exitStatus"] = int(args[0])
     data["finishedAt"] = now()
     write(data)
-    if "--only" in (data.get("arguments") or []):
+    if any(a == "--only" or str(a).startswith("--only=") for a in data.get("arguments") or []):
         try:
             with open(report) as f:
                 done = json.load(f)

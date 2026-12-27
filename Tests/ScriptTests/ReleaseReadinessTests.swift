@@ -1172,6 +1172,8 @@ import Testing
             let killed = "Sources/A.swift::f()::op::3", second = "0c0c" + String(repeating: "0", count: 36)
             let line = "self-mutation: 3 mutants: 1 Killed, 2 Survived (Survived: add a test, accept an equivalent mutant,"
                 + " or explain it in the pull request: its stable key, then \"Reason:\" and why; see reports/self-mutation/report.md)"
+            let paths = "Sources/ Package.swift Package.resolved xcmutate.accepted.json xcmutate.yml xcmutate.yaml"
+                + " xcmutate.config.json scripts/self-mutation.sh"
             func facts(_ change: [String: Any]) -> [String: Any] {
                 var facts: [String: Any] = [
                     "merge base \(base) \(earlier)": base, "merge base \(Self.pullSince) \(earlier)": base,
@@ -1183,6 +1185,11 @@ import Testing
                     "code diff \(second) \(Self.pullHead)": "", "test names changed \(second) \(Self.pullHead)": [String]()]
                 for commit in [String(repeating: "a1", count: 20), String(repeating: "b2", count: 20), candidate] {
                     facts["contains \(earlier) \(commit)"] = false
+                }
+                // The code that each head changed since its merge base: the same base, other diffs (so the diff between
+                // the heads decides)
+                for (commit, id) in [(Self.pullHead, "h"), (earlier, "a"), (only, "o"), (second, "s")] {
+                    facts["change \(Self.pullSince) \(commit) \(paths)"] = ["base": base, "id": id]
                 }
                 // An earlier head that main does not have, and the tests declared at each head
                 facts["contains \(Self.pullHead) \(earlier)"] = false
@@ -1298,16 +1305,22 @@ import Testing
             #expect(try status([record(change: ["killed": NSNull()])], runs: [onlyRun()]) == "incomplete")
             // Rebased onto a later main without a change of its code: the whole run counts with the run of --only, and
             // its own line, read as a run of the same change, does not keep the row failed
-            let paths = "Sources/ Package.swift Package.resolved xcmutate.accepted.json xcmutate.yml xcmutate.yaml"
-                + " xcmutate.config.json scripts/self-mutation.sh"
             let rebased: [String: Any] = [
                 "code diff \(earlier) \(Self.pullHead)": "Sources/B.swift\n",
                 "change \(Self.pullSince) \(Self.pullHead) \(paths)": ["base": Self.pullSince, "id": "c0de"],
                 "change \(Self.pullSince) \(earlier) \(paths)": ["base": base, "id": "c0de"],
+                "change \(Self.pullSince) \(only) \(paths)": ["base": base, "id": "c0de"],
                 "change \(Self.pullSince) \(Self.pullHead)": ["base": Self.pullSince, "id": "1d"],
                 "change \(base) \(earlier)": ["base": base, "id": "1d"]]
             let afterRebase = try #require(try judged([record()], runs: [onlyRun()], facts: rebased).pulls["#501"])
             #expect(afterRebase["status"] as? String == "passed", "\(afterRebase)")
+            // ... but not on the same files alone: after a rebase, a line of main that the rebase kept as it was is a
+            // change of the merged head, and the whole run's own line (the same whole change) keeps its survivors
+            var kept = rebased
+            kept["code diff \(earlier) \(Self.pullHead)"] = ""
+            kept["change \(Self.pullSince) \(Self.pullHead) \(paths)"] = ["base": Self.pullSince, "id": "other"]
+            let keptRow = try #require(try judged([record()], runs: [onlyRun()], facts: kept).pulls["#501"])
+            #expect(keptRow["status"] as? String == "failed", "\(keptRow)")
             // (2) The code changed after the whole run
             #expect(try status([record()], runs: [onlyRun()], facts: ["code diff \(earlier) \(Self.pullHead)": "Sources/A.swift\n"])
                     == "missing")
