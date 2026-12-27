@@ -98,6 +98,9 @@ struct ControlRunTests {
         /// What a run leaves for B is removed only by a run in which suite A runs too (A cleans up, B does not).
         var onlyARemovesTheLeftover = false
         var recheck = false
+        /// A run of every test that fails reports that it stopped at its first failing test (as the runs of the shared
+        /// process's driver and of the tool's own launches do).
+        var stopsAtFirstFailure = false
         /// A run is narrowed as the executor selected it, instead of by how often the mutant was run (the second run
         /// taken for the recheck or the full confirmation).
         var followsSelection = false
@@ -278,7 +281,9 @@ struct ControlRunTests {
                 return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: -1, timedOut: true, summary: nil, activated: true,
                                           runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
             }
-            return (observation(mutant, attempt: attempt, failed: failed, tests: suite == nil ? 4 : 2), "log")
+            var observed = observation(mutant, attempt: attempt, failed: failed, tests: suite == nil ? 4 : 2)
+            if stopsAtFirstFailure, suite == nil, failed != nil { observed.stoppedAtFirstFailure = true }
+            return (observed, "log")
         }
 
         func control(worker: Int, only: [String]?) -> (passed: Bool, failed: [String], log: String, seconds: Double) {
@@ -780,6 +785,141 @@ struct ControlRunTests {
                     #expect(two.executedCount == one.executedCount, "\(label)")
                     #expect(two.recheckedSurvivors == one.recheckedSurvivors, "\(label)")
                     #expect(two.recheckedDetected == one.recheckedDetected, "\(label)")
+                }
+            }
+        }
+    }
+
+    /// The runs of a mutant in the fake runner's log (each takes 0.1 s).
+    private func mutantRuns(_ project: Project) -> Int { project.log.filter { $0.hasPrefix("m") }.count }
+
+    /// The counters of runs (#472) against the fake runner's log, without shared processes: every run of a mutant adds
+    /// its time to `mutantSeconds`, whatever came next (a result, a recheck, a deferral to the serial runs), and each
+    /// run alone is in one part of the breakdown.
+    private func expectRunCountersMatchTheLog(_ executor: MutantExecutor, _ project: Project, _ label: String) {
+        #expect(abs(executor.mutantSeconds - 0.1 * Double(mutantRuns(project))) < 1e-9, "\(label): \(executor.mutantSeconds) s, \(project.log)")
+        let b = executor.breakdown
+        #expect(b.ownTestsMutants + b.wholeSelectionMutants + b.recheckMutants == executor.aloneCount, "\(label)")
+        #expect(abs(b.ownTestsSeconds + b.wholeSelectionSeconds + b.recheckSeconds - executor.mutantSeconds) < 1e-9, "\(label)")
+        #expect(executor.sharedKilled == 0 && executor.sharedSurvived == 0 && executor.confirmedDirectly == 0, "\(label)")
+    }
+
+    /// A narrowed survivor that is rechecked is two runs alone, one against its own tests and one against all, and one
+    /// settled mutant, with one worker and with two (#472).
+    @Test func aRecheckedSurvivorIsTwoRunsAndOneResult() throws {
+        for workers in [1, 2] {
+            try withTemporaryDirectory { directory in
+                let project = Project()
+                project.recheck = true
+                project.suites = [0: "A"]
+                project.behaviours = [0: .passes]
+                let executor = try run(project, mutants: 1, workers: workers, in: directory)
+                #expect(project.log == ["m0", "m0:all"], "workers=\(workers)")
+                #expect(executor.results[0]?.status == .survived)
+                #expect(executor.executedCount == 1)
+                #expect(executor.aloneCount == 2)
+                #expect(executor.breakdown.ownTestsMutants == 1 && executor.breakdown.recheckMutants == 1 && executor.breakdown.wholeSelectionMutants == 0)
+                expectRunCountersMatchTheLog(executor, project, "workers=\(workers)")
+            }
+        }
+    }
+
+    /// A detection by every test that stopped at its first failing test is counted in `wholeSelectionStopped` when its
+    /// result is settled; a recheck or a confirmation against every test that stops there keeps the flag on its result
+    /// but is not counted, and neither is a survivor (#472).
+    @Test func aStoppedRunOfEveryTestIsCountedWhenItsResultIsSettled() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.recheck = true
+            project.stopsAtFirstFailure = true
+            project.suites = [1: "A"]
+            project.behaviours = [0: .fails, 1: .failsOnlyWhenEveryTestRuns, 2: .passes]
+            let executor = try run(project, mutants: 3, in: directory)
+            #expect(executor.results[0]?.status == .killed && executor.results[0]?.stoppedAtFirstFailure == true, "\(project.log)")
+            #expect(executor.results[1]?.status == .killed && executor.results[1]?.stoppedAtFirstFailure == true, "\(project.log)")
+            #expect(executor.results[2]?.status == .survived && executor.results[2]?.stoppedAtFirstFailure == nil, "\(project.log)")
+            #expect(executor.breakdown.wholeSelectionStopped == 1, "\(project.log)")
+            expectRunCountersMatchTheLog(executor, project, "\(project.log)")
+        }
+        // Nor is the run against every test that confirms a narrowed detection (`--confirm-kills full`)
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.fullConfirmation = true
+            project.followsSelection = true
+            project.stopsAtFirstFailure = true
+            project.suites = [0: "A"]
+            project.behaviours = [0: .fails]
+            let executor = try run(project, mutants: 1, confirmation: .full, in: directory)
+            #expect(project.log.filter { $0.hasPrefix("m") } == ["m0", "m0:all"], "\(project.log)")
+            #expect(executor.results[0]?.status == .killed && executor.results[0]?.stoppedAtFirstFailure == true, "\(project.log)")
+            #expect(executor.breakdown.wholeSelectionStopped == 0, "\(project.log)")
+        }
+    }
+
+    /// A narrowed detection that the whole selection reports as Survived (`--confirm-kills full`): two runs alone (the
+    /// detection, then the run against all), one settled mutant, with one worker and with two (#472).
+    @Test func aDetectionThatTheWholeSelectionDoesNotConfirmCountsEveryRun() throws {
+        for workers in [1, 2] {
+            try withTemporaryDirectory { directory in
+                let project = Project()
+                project.fullConfirmation = true
+                project.followsSelection = true
+                project.suites = [0: "A"]
+                project.behaviours = [0: .failsOnlyWhenNarrowed]
+                let executor = try run(project, mutants: 1, confirmation: .full, workers: workers, in: directory)
+                let label = "workers=\(workers): \(project.log)"
+                #expect(executor.results[0]?.status == .survived, "\(label)")
+                #expect(executor.detectionsNotConfirmedByAll == 1, "\(label)")
+                #expect(executor.executedCount == 1)
+                #expect(executor.aloneCount == mutantRuns(project), "\(label)")
+                #expect(executor.breakdown.recheckMutants == 1, "\(label)")
+                #expect(executor.aloneCount == 2 && executor.breakdown.ownTestsMutants == 1, "\(label)")
+                expectRunCountersMatchTheLog(executor, project, label)
+            }
+        }
+    }
+
+    /// A detection made while two workers ran side by side is deferred to the serial runs at the end (`--confirm-kills
+    /// all`). That run is counted as a run alone, with its time, on top of the runs that one worker makes (#472).
+    @Test func aRunDeferredToTheSerialRunsIsCounted() throws {
+        try withTemporaryDirectory { directory in
+            func project() -> Project {
+                let project = Project()
+                project.suites = [0: "A", 1: "B", 2: "A", 3: "B"]
+                project.behaviours = [0: .fails, 1: .fails, 2: .fails, 3: .fails]
+                return project
+            }
+            let oneProject = project()
+            let one = try run(oneProject, mutants: 4, confirmation: .all, in: directory)
+            let twoProject = project()
+            let two = try run(twoProject, mutants: 4, confirmation: .all, workers: 2, in: directory)
+            let label = "\(oneProject.log) / \(twoProject.log)"
+            #expect(two.serialConfirmations > 0, "\(label)")
+            #expect(two.executedCount == one.executedCount && two.executedCount == 4)
+            #expect(two.aloneCount == one.aloneCount + two.serialConfirmations, "\(label)")
+            #expect(abs(two.mutantSeconds - one.mutantSeconds - 0.1 * Double(two.serialConfirmations)) < 1e-9, "\(label)")
+            expectRunCountersMatchTheLog(one, oneProject, "one worker")
+            expectRunCountersMatchTheLog(two, twoProject, "two workers")
+        }
+    }
+
+    /// One worker and two give the same settled counters. The run counters of each match its own runs: two workers make
+    /// more of them (a run side by side that is deferred to the serial runs is a run), never fewer (#472).
+    @Test func twoWorkersCountTheRunsTheyMakeAndTheResultsOfOne() throws {
+        let count = Self.schedulingBehaviours.count * 2
+        for confirmation in KillConfirmation.allCases where confirmation != .restore {
+            for recheck in [false, true] {
+                try withTemporaryDirectory { directory in
+                    let oneProject = schedulingProject(recheck: recheck, confirmation: confirmation)
+                    let one = try run(oneProject, mutants: count, confirmation: confirmation, in: directory)
+                    let twoProject = schedulingProject(recheck: recheck, confirmation: confirmation)
+                    let two = try run(twoProject, mutants: count, confirmation: confirmation, workers: 2, in: directory)
+                    let label = "\(confirmation.rawValue) recheck=\(recheck)"
+                    expectRunCountersMatchTheLog(one, oneProject, label + ", one worker")
+                    expectRunCountersMatchTheLog(two, twoProject, label + ", two workers")
+                    #expect(two.executedCount == one.executedCount, "\(label)")
+                    #expect(two.breakdown.wholeSelectionStopped == one.breakdown.wholeSelectionStopped, "\(label)")
+                    #expect(two.aloneCount >= one.aloneCount && two.mutantSeconds >= one.mutantSeconds - 1e-9, "\(label)")
                 }
             }
         }
