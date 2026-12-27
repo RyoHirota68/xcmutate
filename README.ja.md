@@ -193,7 +193,7 @@ Swift のミューテーションテストツールとしては [Muter](https://
 | [CI](docs/ci.md) | GitHub Action、ワークフローの例、シェルスクリプト、時間の予算 |
 | [How it works](docs/how-it-works.md) | 設計の目標、埋め込みの仕組み、自己検査 |
 | [Verification](docs/verification.md) | 各判定に必要な条件と、判定を何と突き合わせて確かめているか |
-| [Comparison](docs/comparison.md) | Muter との違いと、その根拠 |
+| [Comparison](docs/comparison.md) | Muter・swift-mutation-testing との違いと、その根拠 |
 | [Agents](docs/agent-integration.md) | プロンプト、手順（`agent-guide`）、`agent-guide --install` が書き出すファイル、コーディングエージェント向けのレポート |
 | [Contributing](CONTRIBUTING.md)、[Changelog](CHANGELOG.md) | ビルドの方法と、変更ごとに実行する確認。版ごとの変更 |
 

@@ -6,6 +6,7 @@ xcuserdata/
 .DS_Store
 /Fixtures/SampleApp/SampleApp.xcodeproj/
 /Fixtures/SampleApp/.instrumented/
+/Fixtures/Benchmark/Bench.xcodeproj/
 __pycache__/
 *.pyc
 

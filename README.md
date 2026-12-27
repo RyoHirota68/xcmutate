@@ -191,7 +191,7 @@ Muter is the better choice if you want a tool with a longer history, need UI tes
 | [CI](docs/ci.md) | The GitHub Action, example workflows, a shell script, time budgets |
 | [How it works](docs/how-it-works.md) | Design goals, the instrumentation, the self-checks |
 | [Verification](docs/verification.md) | What each verdict needs, and what the verdicts are checked against |
-| [Comparison](docs/comparison.md) | How the tool differs from Muter, with sources |
+| [Comparison](docs/comparison.md) | How the tool differs from Muter and swift-mutation-testing, with sources |
 | [Agents](docs/agent-integration.md) | The prompt, the guide (`agent-guide`), the files that `agent-guide --install` writes, and the report for coding agents |
 | [Contributing](CONTRIBUTING.md), [Changelog](CHANGELOG.md) | Building, the checks to run for a change; changes per version |
 
