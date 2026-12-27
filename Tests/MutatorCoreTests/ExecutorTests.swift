@@ -587,8 +587,8 @@ import Testing
     /// for a run that the decision cut short: the mutants that had not run are left out. With `runStop`, nothing is
     /// recorded: the decision cuts short the session whose stop that is, as in the tool.
     private func gateRun(_ gate: Gate, count: Int, settled: [Int: MutantStatus], reached: Set<Int>, behaviours: [Int: Model.Behaviour],
-                         resumed: [Int: Bool] = [:], accepted: Set<Int> = [], stop: Bool = true, interruptedAlready: Bool = false,
-                         runStop: RunStop? = nil, in directory: URL) throws -> GateRun {
+                         resumed: [Int: Bool] = [:], resumedRunnerErrors: [Int: Int] = [:], accepted: Set<Int> = [], stop: Bool = true,
+                         interruptedAlready: Bool = false, runStop: RunStop? = nil, in directory: URL) throws -> GateRun {
         let model = Model()
         model.behaviours = behaviours
         let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
@@ -596,7 +596,7 @@ import Testing
         var config = RunConfiguration(root: directory, files: [], changedLines: nil, onlyKeys: [], xcode: xcode, prepareCommand: nil,
                                       workDirectory: directory.appendingPathComponent("work"))
         config.stopWhenGateDecided = stop ? gate : nil
-        config.resume = !resumed.isEmpty
+        config.resume = !resumed.isEmpty || !resumedRunnerErrors.isEmpty
         let mutants = (0..<count).map { ConfigJournalAndReportTests.mutant($0) }
         config.accepted = AcceptedFile(accepted: accepted.sorted().map { AcceptedFile.Entry(key: mutants[$0].key, reason: "known", location: nil, acceptedAt: "2026-12-01") })
         let before = settled.sorted { $0.key < $1.key }.map { id, status -> MutantResult in
@@ -618,6 +618,18 @@ import Testing
             try journal.record(ConfigJournalAndReportTests.settled(MutantObservation(key: mutants[id].key, id: id, attempt: 1, exitStatus: failed ? 65 : 0,
                                                                                     timedOut: false, summary: summary, activated: true, runnerErrorPattern: nil,
                                                                                     durationSeconds: 0.1, timeoutSeconds: 60)))
+        }
+        // A mutant whose runs in the journal all ended as RunnerError (the simulator did not boot), as many times as given
+        for (id, runs) in resumedRunnerErrors.sorted(by: { $0.key < $1.key }) {
+            let observations = (1...runs).map { attempt in
+                MutantObservation(key: mutants[id].key, id: id, attempt: attempt, exitStatus: 70, timedOut: false, summary: nil, activated: false,
+                                  runnerErrorPattern: "Unable to boot", durationSeconds: 0.1, timeoutSeconds: 60)
+            }
+            let evidence = BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0)
+            let judged = Judgement.classify(observations[runs - 1], baseline: evidence)
+            #expect(judged.status == .runnerError)
+            try journal.record(SettledMutant(key: mutants[id].key, id: id, observations: observations, evidence: evidence, status: judged.status,
+                                             killedBy: judged.killedBy, detail: judged.detail, durationSeconds: 0.1, attempts: runs, selectedTests: nil))
         }
         let invocation = Xcode(options: xcode, derivedData: directory)
         let record: @Sendable (String) -> Bool = { [model] reason in
@@ -787,6 +799,22 @@ import Testing
             #expect(run.log.isEmpty)
             #expect(run.report.score == 0.75)
             #expect(run.failures.isEmpty)
+        }
+    }
+}
+
+/// The survivor of the self-mutation of #399, run again before 0.23.0 (#551).
+extension ExecutorTests {
+    /// A resumed run takes over a RunnerError only when the journal holds two runs of the mutant that ended so: one
+    /// alone may have been the simulator's, and the mutant runs again.
+    @Test func aResumedRunRunsAgainAMutantWithASingleRunnerError() throws {
+        try withTemporaryDirectory { directory in
+            let run = try gateRun(Gate(failUnder: 0), count: 2, settled: [:], reached: [0, 1], behaviours: [0: .fails, 1: .fails],
+                                  resumedRunnerErrors: [0: 1, 1: 2], stop: false, in: directory)
+            #expect(run.log.contains("m0"))
+            #expect(!run.log.contains("m1"))
+            #expect(run.report.resumedCount == 1)
+            #expect(run.report.results.map(\.status) == [.killed, .runnerError])
         }
     }
 }
