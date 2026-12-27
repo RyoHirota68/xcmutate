@@ -2603,20 +2603,17 @@ final class MutantExecutor: @unchecked Sendable {
                         // another count), and may have left state there: the tests pass again without mutants before
                         // the run under xcodebuild, whatever --confirm-kills says, so that a failure there is the
                         // mutant's and comes directly after such a run
-                        // A process started by the tool that ended without a result: the destination may not take
-                        // such processes any more, and the run without mutants would be one of them; the run under
-                        // xcodebuild comes first, as before (with --launch-directly it settles that, `settleLostLaunch`;
-                        // with shared processes the next one finds out)
+                        // A process started by the tool that ended without a result (it did not launch, crashed or
+                        // hung): whether such processes work on this destination is not known any more, so the run
+                        // without mutants below runs under xcodebuild, and the next process the tool would start checks
+                        // that again first (`directLaunchWorks`, the runs without mutants of a shared process)
+                        if lost != nil || noResult { locked { directGate[worker.index] = nil } }
                         locked { noteRun(worker, passed: false, mutant: mutant) }
-                        if lost == nil, !noResult {
-                            guard ensureClean(worker, scope: scope) else {
-                                locked { setBack(mutant, note: note, worker: worker) }
-                                return false
-                            }
-                            cleanBefore = locked { ledgers[worker.index]?.isDirectlyAfterControl(of: scope) == true }
-                        } else {
-                            cleanBefore = false
+                        guard ensureClean(worker, scope: scope) else {
+                            locked { setBack(mutant, note: note, worker: worker) }
+                            return false
                         }
+                        cleanBefore = locked { ledgers[worker.index]?.isDirectlyAfterControl(of: scope) == true }
                     }
                 }
                 func once() throws -> (MutantObservation, log: String) {
