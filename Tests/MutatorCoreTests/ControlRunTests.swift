@@ -599,6 +599,8 @@ struct ControlRunTests {
             #expect(executor.recheckFailuresNotRepeated == 0)
             let detail = executor.results[0]?.detail ?? ""
             #expect(detail.hasPrefix("against the whole selection, only tests of suites that do not reach it failed (B/one()"), "\(detail)")
+            // No run of its own came before: the mutant did not cause the failure
+            #expect(detail.hasSuffix("passed: the failure was not the mutant's doing"), "\(detail)")
             let warning = executor.warnings.first { $0.kind == "unconfirmedKill" }
             #expect(warning?.key == ConfigJournalAndReportTests.mutant(0).key)
             #expect(warning?.message.contains("was run against the whole selection, and only tests of suites that do not reach it failed (B/one())") == true,
@@ -640,6 +642,10 @@ struct ControlRunTests {
             #expect(executor.results[0]?.selectedTests == nil)
             #expect(executor.warnings.filter { $0.kind == "unconfirmedKill" }.map(\.key) == [ConfigJournalAndReportTests.mutant(0).key])
             #expect(executor.results[0]?.detail?.contains("and the run right after the tests had passed without mutants passed") == true)
+            // No passing run without mutants came between its narrowed run and the recheck: what that run left is a
+            // cause too, and the detail names both
+            #expect(executor.results[0]?.detail?.hasSuffix("the failure came from a test that does not always pass, or from state that the mutant's own run of the tests that reach it left behind") == true,
+                    "\(executor.results[0]?.detail ?? "")")
 
             // --confirm-kills restore: the texts say that the destination may have been put back instead. (The snapshot
             // of a simulator that does not exist cannot be put back: the tests are run without mutants as with auto.)

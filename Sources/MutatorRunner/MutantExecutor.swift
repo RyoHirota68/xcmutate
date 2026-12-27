@@ -2931,7 +2931,11 @@ final class MutantExecutor: @unchecked Sendable {
                         let clean = inputs.restore != nil ? "the tests had passed without mutants or the destination had been put back (--confirm-kills restore)"
                             : "the tests had passed without mutants"
                         let passedOwn = rechecking ? "passed the tests that reach it; " : ""
-                        outcome?.detail = "\(passedOwn)against the whole selection, only tests of suites that do not reach it failed (\(tests); \(first.detail ?? first.status.rawValue)), and the run right after \(clean) passed: the failure was not the mutant's doing"
+                        // A recheck with no passing run without mutants since the narrowed run: that run may have left
+                        // what the test outside the reach failed on, which was not seen either way
+                        let cause = ownLeftoverPossible ? "the failure came from a test that does not always pass, or from state that the mutant's own run of the tests that reach it left behind"
+                            : "the failure was not the mutant's doing"
+                        outcome?.detail = "\(passedOwn)against the whole selection, only tests of suites that do not reach it failed (\(tests); \(first.detail ?? first.status.rawValue)), and the run right after \(clean) passed: \(cause)"
                         let ran = rechecking ? "passed the tests that reach it, and in its run against the whole selection"
                             : "was run against the whole selection, and"
                         warn(about: mutant, RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) \(ran) only tests of suites that do not reach it failed (\(tests)). Run again right after \(clean), it passed. It is reported as Survived; the failure came from a test that does not always pass, or from state that an earlier run left behind.", key: mutant.key))
