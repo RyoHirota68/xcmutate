@@ -160,8 +160,9 @@ calls.
    description of the pull request explains each of them; of the local lines at one head, the newest decides. A local
    line on an earlier head of the pull request counts as one on its head when the two changed the same: the diff from
    each head's merge base with that line's base to the head, made with fixed options whatever the git config, is the
-   same apart from the headers of its hunks and the blob ids of its `index` lines (as `git patch-id --verbatim`
-   compares, and also over the contents of binary files). Another head with the same diff counts as well; a commit
+   same apart from the line numbers of its hunks and the blob ids of its `index` lines (stricter than
+   `git patch-id --verbatim`: the contents of binary files and the declaration that git names in each hunk's header
+   count too, so the same lines in another declaration do not match). Another head with the same diff counts as well; a commit
    pushed without a pull request is matched only on itself. That is the case when the pull request was rebased onto a
    later `main` before its merge without a change of its own lines
    ([#534](https://github.com/RyoHirota68/xcmutate/issues/534)). A resolved conflict, a changed line or a changed line

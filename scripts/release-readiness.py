@@ -45,7 +45,7 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   results.jsonl, when it is provably that run's);
   of the local lines on the head, the newest decides, as in results.json. A local line on an earlier head counts as
   one on the head of a pull request when the two changed the same (#534): the same diff from each one's merge base to it apart from the
-  headers of hunks and the blob ids (change_id), as after a rebase onto a later main that changed none of the pull
+  line numbers of hunks and the blob ids (change_id), as after a rebase onto a later main that changed none of the pull
   request's lines (also a run of another head with the same diff); it decides only when it is newer than every other
   pass or failure of the row, and the commits of
   main after its merge base count as later for the tests changed later (below). A run of checks.yml counts only on the head itself. A run that goes on (given the head, or a
@@ -1128,17 +1128,20 @@ CHANGE_DIFF = ["-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "
                "-c", "diff.relative=false", "-c", "core.quotePath=true", "diff", "--no-color", "--no-ext-diff",
                "--no-textconv", "--binary", "--full-index", "--no-renames", "-U3", "--diff-algorithm=myers",
                "--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/", "-O/dev/null"]
-# The header of a hunk: its line numbers, which a rebase moves, and the line that git shows after them (the nearest
-# line above that looks like a function's), which may be outside the hunk's lines of context
-HUNK_HEADER = re.compile(rb"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*$")
+# The line numbers of a hunk's header, which a rebase moves. The text that git shows after them (the nearest line above
+# that starts a declaration at the start of a line: in Swift, usually the type around the hunk) is kept, so that the
+# same lines between the same context in another declaration are another change; a rebase that put a new such line
+# above the hunk gives another id too, and the run is then not counted
+HUNK_NUMBERS = re.compile(rb"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
 
 
 def change_id(source, since, head):
     """What a head changed since a commit, as an id: the diff from the merge base of the two to the head, made with
     fixed options whatever the git config (three lines of context, no textconv or external diff, the contents of
-    binary files, no renames), without what a rebase changes by itself (the blob ids of its `index` lines and the headers
-    of its hunks), hashed whole. As `git patch-id --verbatim`, a rebase that changed none of those lines gives
-    the same id; unlike it, a binary file's contents count too. A resolved conflict, an added commit, a changed line
+    binary files, no renames), without what a rebase changes by itself (the blob ids of its `index` lines and the line
+    numbers of its hunks), hashed whole. As with `git patch-id --verbatim`, a rebase that changed none of those lines
+    gives the same id; unlike it, a binary file's contents and the declaration that git names in each hunk's header
+    count too, so that the same lines in another declaration are not the same change. A resolved conflict, an added commit, a changed line
     or a changed line of context gives another. None when git cannot tell (a commit not in the clone) or the head
     changed nothing since it."""
     def compute():
@@ -1148,7 +1151,7 @@ def change_id(source, since, head):
         diff = subprocess.run(["git", "-C", REPO, *CHANGE_DIFF, base.strip(), head], capture_output=True)
         if diff.returncode != 0 or not diff.stdout:
             return None
-        lines = [HUNK_HEADER.sub(b"@@", line) for line in diff.stdout.split(b"\n")
+        lines = [HUNK_NUMBERS.sub(b"@@ @@", line) for line in diff.stdout.split(b"\n")
                  if not line.startswith(b"index ")]
         return {"base": base.strip(), "id": hashlib.sha256(b"\n".join(lines)).hexdigest()}
     if not (since and head):

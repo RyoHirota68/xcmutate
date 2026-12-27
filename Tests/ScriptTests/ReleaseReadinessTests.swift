@@ -1141,7 +1141,7 @@ import Testing
         # main changes line 8, a line of the pull request's context
         git("checkout", "-q", "-b", "near", base); change([7], ["main 8"]); near = commit("near")
         git("checkout", "-q", "-b", "context", near); change([7, 9], ["main 8", "changed 10"], b"\x00\x02"); context = commit("pr")
-        # main changes line 6, just above the context: the line that git shows after the numbers of the hunk
+        # main changes line 6, just above the context: the line that git names in the hunk's header, which counts
         git("checkout", "-q", "-b", "above", base); change([5], ["main 6"]); above = commit("above")
         git("checkout", "-q", "-b", "header", above); change([5, 9], ["main 6", "changed 10"], b"\x00\x02"); header = commit("pr")
         # The same lines, another binary content
@@ -1158,7 +1158,7 @@ import Testing
         """#
         let result = try #require(runProcess("/usr/bin/python3", ["-c", code, Self.script]))
         #expect(result.status == 0, "\(result.output)")
-        #expect(result.output.split(separator: "\n").last == "[true, true, false, false, true, null]", "\(result.output)")
+        #expect(result.output.split(separator: "\n").last == "[true, true, false, false, false, null]", "\(result.output)")
     }
 
     /// A local run counts for a pull request only on its head, on a clean tree, with the tool built from it and --since
@@ -1882,8 +1882,10 @@ import Testing
         let changeDiff = try #require(source.components(separatedBy: "\nCHANGE_DIFF = [").dropFirst().first?
             .prefix { $0 != "]" })
         let options = changeDiff.components(separatedBy: CharacterSet(charactersIn: ", \n")).filter { !$0.isEmpty }
-        #expect(options.filter { $0 == "\"diff\"" }.count == 1 && !changeDiff.contains("output"), "\(options)")
-        #expect(options.allSatisfy { $0.hasPrefix("\"-") || $0 == "\"diff\"" || $0.hasPrefix("\"diff.") || $0.hasPrefix("\"core.") },
+        #expect(options == ["-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.suppressBlankEmpty=false",
+                            "-c", "diff.relative=false", "-c", "core.quotePath=true", "diff", "--no-color", "--no-ext-diff",
+                            "--no-textconv", "--binary", "--full-index", "--no-renames", "-U3", "--diff-algorithm=myers",
+                            "--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/", "-O/dev/null"].map { "\"\($0)\"" },
                 "\(options)")
         let gitCalls = source.components(separatedBy: "git(\"").dropFirst().map { $0.prefix { $0 != "\"" } }
         #expect(!gitCalls.isEmpty)
