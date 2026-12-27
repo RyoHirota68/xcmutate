@@ -486,3 +486,55 @@ extension RetryUnresolvedTests {
         }
     }
 }
+
+/// The survivors of the self-mutation of #337's pull request (#344), run again before 0.23.0.
+extension RetryUnresolvedTests {
+    @Test func textOfAnotherReportLosesTheFormatCharactersThatNamesKeep() {
+        // A joiner, a non-joiner and a soft hyphen are parts of a path (pathBreaksLines keeps them), but not of one
+        // line of another report's text: they are control characters there too
+        #expect(RetryUnresolved.plainLine("a\u{200D}b\u{200C}c\u{00AD}d") == "a b c d")
+    }
+
+    @Test func anEmptyOrDotComponentAfterALinkToAFileDoesNotMakeItALinkToADirectory() throws {
+        try withTemporaryDirectory { root in
+            let fm = FileManager.default
+            try fm.createDirectory(at: root.appendingPathComponent("Real"), withIntermediateDirectories: true)
+            let outside = root.deletingLastPathComponent().appendingPathComponent(root.lastPathComponent + "-outside.swift")
+            try "let b = 1\n".write(to: outside, atomically: true, encoding: .utf8)
+            defer { try? fm.removeItem(at: outside) }
+            try fm.createSymbolicLink(atPath: root.appendingPathComponent("Real/Out.swift").path, withDestinationPath: outside.path)
+            try "Real/Out.swift\n".write(to: root.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+            try #require(runProcess("/usr/bin/git", ["init", "-q", root.path])?.status == 0)
+            let outsideMessage = "it is a symbolic link to a file outside the root that the project does not hold"
+            #expect(RetryUnresolved.linkProblem("Real/Out.swift", under: root) == outsideMessage)
+            #expect(RetryUnresolved.linkProblem("Real/Out.swift/", under: root) == outsideMessage)
+            #expect(RetryUnresolved.linkProblem("Real/Out.swift/.", under: root) == outsideMessage)
+            #expect(RetryUnresolved.linkProblem("./Real//Out.swift", under: root) == outsideMessage)
+        }
+    }
+
+    @Test func theRootBeingALinkIsNotALinkOfTheFile() throws {
+        try withTemporaryDirectory { root in
+            let fm = FileManager.default
+            try fm.createDirectory(at: root.appendingPathComponent("Real"), withIntermediateDirectories: true)
+            try "".write(to: root.appendingPathComponent("Real/A.swift"), atomically: true, encoding: .utf8)
+            let linkedRoot = root.appendingPathComponent("LinkedRoot")
+            try fm.createSymbolicLink(atPath: linkedRoot.path, withDestinationPath: root.appendingPathComponent("Real").path)
+            // An empty component names the root again, which the components of the file do not include
+            #expect(!RetryUnresolved.passesThroughLink("A.swift", under: linkedRoot))
+            #expect(!RetryUnresolved.passesThroughLink("/A.swift", under: linkedRoot))
+            #expect(RetryUnresolved.linkProblem("/A.swift", under: linkedRoot) == nil)
+        }
+    }
+
+    @Test func aFileOutsideARepositoryIsInTheWorkCopyWhenItIsListed() throws {
+        try withTemporaryDirectory { root in
+            try "let a = 1\n".write(to: root.appendingPathComponent("A.swift"), atomically: true, encoding: .utf8)
+            // git fails outside a repository, and the files are then listed one by one (a temporary directory inside a
+            // checkout has the checkout's root instead)
+            guard runProcess("/usr/bin/git", ["-C", root.path, "rev-parse", "--show-toplevel"])?.status != 0 else { return }
+            #expect(RetryUnresolved.inWorkCopy("A.swift", root: root, interruptedBy: nil))
+            #expect(!RetryUnresolved.inWorkCopy("B.swift", root: root, interruptedBy: nil))
+        }
+    }
+}
