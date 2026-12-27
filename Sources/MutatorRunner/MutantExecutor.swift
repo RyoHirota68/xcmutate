@@ -218,6 +218,9 @@ final class MutantExecutor: @unchecked Sendable {
     private var directAllowed = false
     /// Workers on whose destination the tests passed in a process started by the tool.
     private var directGate: [Int: Bool] = [:]
+    /// Workers whose next run without mutants runs under xcodebuild, once: a process that the tool started there has
+    /// just ended without a result, and a run without mutants in such a process might go the same way.
+    private var xcodebuildControlNext: Set<Int> = []
     /// Number of tests in the first run without mutants, per unit.
     private var unitTests: [Int: Int] = [:]
     /// The last outcomes that cost or saved a launch (false: a shared process was lost, true: a mutant was killed).
@@ -1632,7 +1635,7 @@ final class MutantExecutor: @unchecked Sendable {
         let session = inputs.session
         let limit = timeout(for: only)
         // In a process that the tool starts itself, where that is known to work on this destination (much faster)
-        if let setup = inputs.shared, locked({ directUnusable == nil && directGate[worker.index] == true }) {
+        if let setup = inputs.shared, locked({ directUnusable == nil && directGate[worker.index] == true && xcodebuildControlNext.remove(worker.index) == nil }) {
             locked { launchDirectly?.directControls += 1 }
             let start = Date()
             var counts: [Int: Int] = [:]
@@ -2604,12 +2607,14 @@ final class MutantExecutor: @unchecked Sendable {
                         // the run under xcodebuild, whatever --confirm-kills says, so that a failure there is the
                         // mutant's and comes directly after such a run
                         // A process started by the tool that ended without a result (it did not launch, crashed or
-                        // hung): whether such processes work on this destination is not known any more, so the run
-                        // without mutants below runs under xcodebuild, and the next process the tool would start checks
-                        // that again first (`directLaunchWorks`, the runs without mutants of a shared process)
-                        if lost != nil || noResult { locked { directGate[worker.index] = nil } }
+                        // hung): the run without mutants below runs under xcodebuild, so that it gives a result even if
+                        // the destination no longer takes such processes. Whether direct launch is given up is decided
+                        // as before (`settleLostLaunch`, `giveUpAfterBackground`)
+                        if lost != nil || noResult { locked { _ = xcodebuildControlNext.insert(worker.index) } }
                         locked { noteRun(worker, passed: false, mutant: mutant) }
-                        guard ensureClean(worker, scope: scope) else {
+                        let clean = ensureClean(worker, scope: scope)
+                        locked { _ = xcodebuildControlNext.remove(worker.index) }
+                        guard clean else {
                             locked { setBack(mutant, note: note, worker: worker) }
                             return false
                         }
