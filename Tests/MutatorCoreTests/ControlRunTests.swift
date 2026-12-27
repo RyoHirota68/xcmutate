@@ -118,6 +118,12 @@ struct ControlRunTests {
         var workerThatStopsAtASecondRun: Int?
         /// After the first run of this mutant, no run without mutants passes.
         var everythingStopsAfter: Int?
+        /// The runs of mutants on the other workers wait until this worker has made its first run of a mutant, so that it
+        /// runs one while the workers run side by side however the threads are scheduled (on a busy machine its thread
+        /// may start after the other workers have taken every mutant).
+        var othersWaitForAFirstRunOn: Int?
+        private let firstRun = NSCondition()
+        private var ranOn: Set<Int> = []
         /// The tests do not pass without mutants on this worker at the start: it is not used.
         var workerNotUsed: Int?
         /// On this worker a run of the whole selection ends without a result (RunnerError), and from then on its runs
@@ -168,6 +174,18 @@ struct ControlRunTests {
         }
 
         func execute(_ mutant: Mutant, worker: Int, attempt: Int, selected: [String]?) throws -> (MutantObservation, log: String) {
+            if let first = othersWaitForAFirstRunOn {
+                firstRun.lock()
+                if worker == first {
+                    ranOn.insert(worker)
+                    firstRun.broadcast()
+                } else {
+                    // (A limit, so that a worker that never runs a mutant fails the test instead of hanging it)
+                    let deadline = Date().addingTimeInterval(60)
+                    while !ranOn.contains(first), firstRun.wait(until: deadline) {}
+                }
+                firstRun.unlock()
+            }
             lock.lock()
             defer { lock.unlock() }
             // The run is narrowed to the mutant's suite; a mutant without one runs all four tests
@@ -880,8 +898,12 @@ struct ControlRunTests {
                 project.suites[id] = id % 2 == 0 ? "A" : "B"
                 project.behaviours[id] = .failsTheFirstTimeOnly
             }
-            // The serial runs start on worker 1 (index 0), which stops working at its first run there
+            // The serial runs start on worker 1 (index 0), which stops working at its first run there. It must have run a
+            // mutant side by side with worker 2: otherwise nothing is due before its serial runs (its tests passed without
+            // mutants at the start, and every mutant it runs then passes), no run without mutants fails, and it is never
+            // given up (#526)
             project.workerThatStopsAtASecondRun = 0
+            project.othersWaitForAFirstRunOn = 0
             let executor = try run(project, mutants: 4, confirmation: .all, workers: 2, in: directory)
             #expect(executor.warnings.filter { $0.kind == "workerDropped" }.count == 1, "\(project.log)")
             for id in 0..<4 {
@@ -928,9 +950,10 @@ struct ControlRunTests {
                 project.behaviours[id] = .failsTheFirstTimeOnly
             }
             project.workerThatLosesARunOfEveryTest = 0
+            project.othersWaitForAFirstRunOn = 0
             let executor = try run(project, mutants: 4, confirmation: .all, workers: 2, in: directory)
             #expect(project.log.contains { $0.hasSuffix(":lost") }, "\(project.log)")
-            #expect(executor.results.values.allSatisfy { $0.status == .survived }, "\(project.log)")
+            #expect(executor.results.values.allSatisfy { $0.status == .survived }, "\(executor.results.mapValues { "\($0.status.rawValue) \($0.detail ?? "")" }) \(project.log)")
             #expect(executor.recheckedSurvivors == 4)
             #expect(executor.executedCount == 4)
             #expect(executor.narrowedCount + executor.unnarrowedCount == 4)

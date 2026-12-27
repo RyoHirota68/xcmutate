@@ -446,9 +446,23 @@ import Testing
                     let model: Model
                     var controls = 0
                     let lock: NSLock
+                    /// Worker 1's runs of mutants wait until worker 2 has started one: on a busy machine worker 2's
+                    /// thread may start after worker 1 has taken every mutant, and it would never run one (#526).
+                    let firstRun = NSCondition()
+                    var worker2Ran = false
                     init(_ model: Model, _ lock: NSLock) { self.model = model; self.lock = lock }
                     func execute(_ mutant: Mutant, worker: Int, attempt: Int) throws -> (MutantObservation, log: String) {
-                        try model.execute(mutant, worker: worker, attempt: attempt)
+                        firstRun.lock()
+                        if worker == 1 {
+                            worker2Ran = true
+                            firstRun.broadcast()
+                        } else {
+                            // (A limit, so that a worker 2 that never runs a mutant fails the test instead of hanging it)
+                            let deadline = Date().addingTimeInterval(60)
+                            while !worker2Ran, firstRun.wait(until: deadline) {}
+                        }
+                        firstRun.unlock()
+                        return try model.execute(mutant, worker: worker, attempt: attempt)
                     }
                     func control(worker: Int, only: [String]?) -> (passed: Bool, failed: [String], log: String, seconds: Double) {
                         let result = model.control(worker: worker, only: only)
