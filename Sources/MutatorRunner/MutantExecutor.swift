@@ -619,16 +619,22 @@ final class MutantExecutor: @unchecked Sendable {
     /// in one unit, not in random order, not while workers run side by side unless each has a simulator of its own
     /// (`--launch-directly`), and not for the rechecks (a survivor's run against all tests has its own path).
     ///
-    /// Several units (test targets) of one configuration: one process per unit, one after another, against the whole
-    /// selection (`unitCounts`), only where every unit's count is known from a run without mutants and they add up to
-    /// the baseline's, and not with `--launch-directly` (`UnitFirstFailure`).
+    /// Several units (test targets) of one configuration: against the whole selection, one process per unit, one after
+    /// another (`unitCounts`), only where every unit's count is known from a run without mutants and they add up to
+    /// the baseline's; the suites run first, in the process of the one unit that holds them all (`firstSuitesUnit`).
+    /// Neither with `--launch-directly` (`UnitFirstFailure`).
     private func stopsAtFirstFailure(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?), mutant: Mutant, provisional: Bool) -> Bool {
         guard inputs.runner == nil, inputs.config.stopAtFirstFailure, let setup = inputs.shared else { return false }
         if setup.units.count == 1 {
             guard planned.selected == nil || planned.selected == firstSuites(of: mutant.id)?.suites,
                   !provisional || (directOnly && !inputs.sharedDestination) else { return false }
         } else {
-            guard planned.selected == nil, !provisional, !directOnly, unitCounts(planned: planned) != nil else { return false }
+            guard !provisional, !directOnly else { return false }
+            if planned.selected == nil {
+                guard unitCounts(planned: planned) != nil else { return false }
+            } else {
+                guard firstSuitesUnit(planned: planned, mutant: mutant) != nil else { return false }
+            }
         }
         return locked {
             guard sharedUnusable == nil, !schedule.isRechecking(mutant.id), !schedule.isConfirmingAgainstAll(mutant.id) else { return false }
@@ -656,6 +662,38 @@ final class MutantExecutor: @unchecked Sendable {
         return Self.unitCounts(setup, known: locked { unitTests }, total: planned.evidence.testCount)
     }
 
+    /// With several units: the unit that holds every suite run first for `mutant` (`chooseFirstSuites`), which
+    /// `planned` selects, with their identifiers without the target's name (`unitHoldingAll`).
+    private func firstSuitesUnit(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?), mutant: Mutant) -> UnitHolding? {
+        guard let setup = inputs.shared, setup.units.count > 1, let selected = planned.selected, selected == firstSuites(of: mutant.id)?.suites,
+              let selector = inputs.selector else { return nil }
+        return Self.unitHoldingAll(selected, targets: setup.units.map(\.target.blueprintName), known: locked { unitTests },
+                                   expectedTests: planned.evidence.testCount, testCount: { selector.testCount(of: $0) })
+    }
+
+    /// A unit and the `-only-testing:` identifiers of its suites without the target's name (`unitHoldingAll`).
+    struct UnitHolding: Equatable {
+        var unit: Int
+        var only: [String]
+    }
+
+    /// The unit whose target holds every one of `selected` (`-only-testing:` identifiers, `<target>/<suite>`), and
+    /// those identifiers without the target's name. nil when they are in more than one unit, when that unit's driver
+    /// has not run its tests without mutants yet (no count in `known`), or when their number of tests is not
+    /// `expectedTests`. The suites run by themselves in either launcher, so only the launcher differs from a run of
+    /// them under `xcodebuild` with `-only-testing`.
+    static func unitHoldingAll(_ selected: [String], targets: [String], known: [Int: Int], expectedTests: Int,
+                               testCount: ([String]) -> Int?) -> UnitHolding? {
+        guard !selected.isEmpty else { return nil }
+        for (unit, target) in targets.enumerated() {
+            let prefix = target + "/"
+            guard selected.contains(where: { $0.hasPrefix(prefix) }) else { continue }
+            guard selected.allSatisfy({ $0.hasPrefix(prefix) }), known[unit] != nil, testCount(selected) == expectedTests else { return nil }
+            return UnitHolding(unit: unit, only: selected.map { String($0.dropFirst(prefix.count)) })
+        }
+        return nil
+    }
+
     /// The counts of `unitCounts` from the counts known so far (`unitTests`), without the lock. Only for units taken
     /// from the test-plan configurations of the `.xctestrun` file (each with its configuration's name), whose order is
     /// the file's and so the order in which `xcodebuild` runs them; an older file lists its targets as the keys of a
@@ -677,22 +715,35 @@ final class MutantExecutor: @unchecked Sendable {
     private func runToFirstFailure(_ mutant: Mutant, worker: Worker, planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?),
                                    attempt: Int, lost: inout String?, noResult: inout Bool) throws -> (MutantObservation, log: String)? {
         guard let setup = inputs.shared else { return nil }
-        if setup.units.count > 1 { return try runUnitsToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt, lost: &lost, noResult: &noResult) }
+        // The suites run first (`chooseFirstSuites`) run in the unit that holds them: their `-only-testing:`
+        // identifiers without the target's name
+        let unit: Int
+        let only: [String]?
+        if setup.units.count > 1 {
+            guard planned.selected != nil else {
+                return try runUnitsToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt, lost: &lost, noResult: &noResult)
+            }
+            guard let first = firstSuitesUnit(planned: planned, mutant: mutant) else { return nil }
+            (unit, only) = (first.unit, first.only)
+        } else {
+            let prefix = setup.units[0].target.blueprintName + "/"
+            (unit, only) = (0, planned.selected.map { $0.map { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : $0 } })
+        }
         let launcher = locked { firstFailureLauncher(worker) }
-        let directory = inputs.session.sessionsDirectory.appendingPathComponent("first-failure-w\(worker.index)")
-        let trace = inputs.session.tracesDirectory.appendingPathComponent("\(mutant.id)-first-failure.trace")
+        // (With several units, named apart from the runs one unit after another of `runUnitsToFirstFailure`)
+        let kind = setup.units.count > 1 ? "first-suites" : "first-failure"
+        let suffix = setup.units.count > 1 ? "-u\(unit)" : ""
+        let directory = inputs.session.sessionsDirectory.appendingPathComponent("\(kind)-w\(worker.index)\(suffix)")
+        let trace = inputs.session.tracesDirectory.appendingPathComponent("\(mutant.id)-\(kind)\(suffix).trace")
         try? FileManager.default.removeItem(at: trace)
-        // The suites run first (`chooseFirstSuites`): their `-only-testing:` identifiers without the target's name
-        let prefix = setup.units[0].target.blueprintName + "/"
-        let only = planned.selected.map { $0.map { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : $0 } }
         let entry = SharedProcess.Entry(id: mutant.id, only: only, tests: only == nil ? nil : planned.evidence.testCount)
         let started = Date()
-        let outcome = try SharedProcess.runSession(.single(entry, active: mutant.id, trace: trace), setup: setup, unit: 0, launcher: launcher,
+        let outcome = try SharedProcess.runSession(.single(entry, active: mutant.id, trace: trace), setup: setup, unit: unit, launcher: launcher,
                                                    expectedTests: nil, xcode: worker.xcode, directory: directory, singleTimeout: timeout(for: planned.selected))
         let seconds = Date().timeIntervalSince(started)
         if runStop.isStopped { return nil }
         let activated = Trace.read(trace).activated.contains(mutant.id)
-        if launcher == .direct { giveUpAfterBackground(outcome, worker: worker, directory: directory, name: "direct-launch-first-failure-\(mutant.id)") }
+        if launcher == .direct { giveUpAfterBackground(outcome, worker: worker, directory: directory, name: "direct-launch-\(kind)-\(mutant.id)\(suffix)") }
         if launcher == .direct, outcome.unusable != nil || outcome.ending != .done || outcome.events.single == nil { noResult = true }
         countFirstFailureLaunch(worker, launcher: launcher, noResult: noResult, outcome: outcome, lost: &lost)
         let expected = planned.evidence.testCount
@@ -738,9 +789,9 @@ final class MutantExecutor: @unchecked Sendable {
             observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 0, timedOut: false, summary: summary,
                                             activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: timeout(for: planned.selected))
         } else if single.status == "fail", !single.failed.isEmpty {
-            // The run has one unit (`stopsAtFirstFailure`): its target holds the failing test
+            // The run is in one unit (`stopsAtFirstFailure`): its target holds the failing test
             let failures = single.failed.map { TestSummary.Failure(test: $0, message: "failed with the mutant on; the run was stopped here",
-                                                                   target: setup.units.count == 1 ? setup.units[0].target.blueprintName : nil) }
+                                                                   target: setup.units[unit].target.blueprintName) }
             let summary = TestSummary(result: "Failed", totalTestCount: single.tests, passedTests: max(single.tests - single.failed.count, 0),
                                       failedTests: single.failed.count, skippedTests: 0, expectedFailures: 0, failures: failures)
             observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 1, timedOut: false, summary: summary,

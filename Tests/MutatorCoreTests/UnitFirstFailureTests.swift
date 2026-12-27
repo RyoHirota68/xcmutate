@@ -108,4 +108,29 @@ import Testing
         breakdown.unitFallbacks = ["no result": 1, "not activated": 2, "test count": 1]
         #expect(breakdown.unitNote == "; 4 runs one target after another made again under xcodebuild (2 not activated, 1 no result, 1 test count)")
     }
+
+    @Test func theSuitesRunFirstRunInTheirUnitOnlyWhenOneUnitHoldsThemAllAndItsCountIsKnown() {
+        let targets = ["AppATests", "AppBTests"]
+        let counts = ["AppATests/SlowTests": 5, "AppBTests/FareTests": 1, "AppBTests/TollTests": 2]
+        func unit(_ selected: [String], known: [Int: Int] = [0: 6, 1: 3], expected: Int) -> MutantExecutor.UnitHolding? {
+            MutantExecutor.unitHoldingAll(selected, targets: targets, known: known, expectedTests: expected,
+                                          testCount: { ids in ids.reduce(0) { $0 + (counts[$1] ?? 0) } })
+        }
+        // In the second target: run there, without the target's name
+        #expect(unit(["AppBTests/FareTests"], expected: 1) == .init(unit: 1, only: ["FareTests"]))
+        #expect(unit(["AppBTests/FareTests", "AppBTests/TollTests"], expected: 3) == .init(unit: 1, only: ["FareTests", "TollTests"]))
+        #expect(unit(["AppATests/SlowTests"], expected: 5) == .init(unit: 0, only: ["SlowTests"]))
+        // In two targets: under xcodebuild
+        #expect(unit(["AppATests/SlowTests", "AppBTests/FareTests"], expected: 6) == nil)
+        #expect(unit(["AppBTests/FareTests", "AppATests/SlowTests"], expected: 6) == nil)
+        // The unit's driver has not run its tests without mutants yet
+        #expect(unit(["AppBTests/FareTests"], known: [0: 6], expected: 1) == nil)
+        // Another number of tests than the run expects
+        #expect(unit(["AppBTests/FareTests"], expected: 2) == nil)
+        // In no target of the run, or nothing
+        #expect(unit(["OtherTests/FareTests"], expected: 0) == nil)
+        #expect(unit([], expected: 0) == nil)
+        // A target whose name begins with another's is not taken for it
+        #expect(MutantExecutor.unitHoldingAll(["AppBTestsMore/FareTests"], targets: targets, known: [0: 6, 1: 3], expectedTests: 0, testCount: { _ in 0 }) == nil)
+    }
 }
