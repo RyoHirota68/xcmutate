@@ -1014,6 +1014,153 @@ import Testing
         #expect(timing["pulls_to_run"] as? [String] == ["#501", "5ca1ab1e0000"])
     }
 
+    /// A pull request brought up to date with main before its merge gets a new head without a change of its own lines:
+    /// a local run on the earlier head counts when what it changed since its merge base has the same patch-id as what
+    /// the merged head changed since its own (#534). The description explains its survivors as for a run on the head,
+    /// and the tests that main changed after the earlier merge base count as changed later (#435).
+    @Test func aRunOnAnEarlierHeadOfTheSameChangeCounts() throws {
+        try Self.withTemporaryDirectory { directory in
+            let earlier = "e0e0" + String(repeating: "0", count: 36), other = "f0f0" + String(repeating: "0", count: 36)
+            let earlierSince = "ba5e" + String(repeating: "0", count: 36)
+            let a1 = String(repeating: "a1", count: 20), b2 = String(repeating: "b2", count: 20)
+            func replay(_ facts: [String: Any], _ name: String) throws -> String {
+                let path = try Self.replayFile(name, in: directory)
+                var answers = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [String: Any])
+                var merged = answers["facts"] as? [String: Any] ?? [:]
+                merged["change \(Self.pullSince) \(Self.pullHead)"] = ["base": Self.pullSince, "id": "1d"]
+                merged["change \(earlierSince) \(earlier)"] = ["base": earlierSince, "id": "1d"]
+                merged["change \(earlierSince) \(other)"] = ["base": earlierSince, "id": "2d"]
+                for commit in [a1, b2, Self.fixture.candidate] { merged["contains \(earlier) \(commit)"] = false }
+                merged["contains \(earlier) 4dffaf741c4934ddf5e05de591dc251b84b4bdc8"] = true
+                merged.merge(facts) { $1 }
+                answers["facts"] = merged
+                let file = directory.appendingPathComponent("replay-\(UUID().uuidString).json")
+                try JSONSerialization.data(withJSONObject: answers).write(to: file)
+                return file.path
+            }
+            func on(_ head: String, _ record: String) -> String {
+                record.replacingOccurrences(of: Self.pullHead, with: head)
+            }
+            func judged(_ lines: [String], facts: [String: Any] = [:], replay name: String = "per-pull") throws -> Result {
+                let path = directory.appendingPathComponent("results-\(UUID().uuidString).jsonl")
+                try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
+                return try Self.run(replay(facts, name), ["--local", path.path])
+            }
+            func row(_ lines: [String]) throws -> [String: Any] { try #require(try judged(lines).pulls["#501"]) }
+
+            let counted = try row([on(earlier, Self.pullRecord(since: earlierSince))])
+            #expect(counted["status"] as? String == "passed", "\(counted)")
+            #expect((counted["reason"] as? String)?.contains("on e0e000000000, which changed the same since its merge base") == true,
+                    "\(counted)")
+            // Another change, a head whose change git cannot tell, or a run that would not count on the head either
+            #expect(try row([on(other, Self.pullRecord(since: earlierSince))])["status"] as? String == "missing")
+            let unknown = "c0c0" + String(repeating: "0", count: 36)
+            #expect(try row([on(unknown, Self.pullRecord(since: earlierSince))])["status"] as? String == "missing")
+            #expect(try row([on(earlier, Self.pullRecord(since: earlierSince, dirty: true))])["status"] as? String == "stale")
+            #expect(try row([on(earlier, Self.pullRecord(since: earlierSince, builtFromHead: false))])["status"] as? String
+                    == "incomplete")
+            // The earlier head's scripts passed self-mutation whatever survived (before #226): its line proves nothing
+            let oldScripts = try #require(try judged([on(earlier, Self.pullRecord(since: earlierSince))],
+                                                     facts: ["contains \(earlier) 4dffaf741c4934ddf5e05de591dc251b84b4bdc8": false]).pulls["#501"])
+            #expect(oldScripts["status"] as? String == "incomplete", "\(oldScripts)")
+            // The description explains the survivors of the earlier head's run, as it would those of the head's
+            let note = "self-mutation: 2 mutants: 1 Killed, 1 Survived (Survived: add a test, ...)"
+            let explained = try row([on(earlier, Self.pullRecord(result: "failed", since: earlierSince,
+                                                                 survived: ["Sources/A.swift::f()::op::1"], line: note))])
+            #expect(explained["status"] as? String == "passed", "\(explained)")
+            #expect((explained["reason"] as? String)?.contains("explains each survivor") == true)
+            #expect(try row([on(earlier, Self.pullRecord(result: "failed", since: earlierSince,
+                                                         survived: ["Sources/A.swift::f()::op::2"], line: note))])["status"]
+                    as? String == "failed")
+            // The newest run of the same change decides, on whichever head
+            let later = { (record: String) in record.replacingOccurrences(of: "2026-12-30T11:30:00Z", with: "2026-12-30T11:45:00Z") }
+            #expect(try row([on(earlier, Self.pullRecord(result: "failed", since: earlierSince)), later(Self.pullRecord())])["status"]
+                    as? String == "passed")
+            #expect(try row([Self.pullRecord(), later(on(earlier, Self.pullRecord(result: "failed", since: earlierSince)))])["status"]
+                    as? String == "failed")
+
+            // A pass on the head itself on GitHub (at 09:45) decides over an older failure on the earlier head, not over
+            // a newer one
+            let at = { (time: String, record: String) in record.replacingOccurrences(of: "2026-12-30T11:30:00Z", with: time) }
+            let failedEarlier = { (time: String) in at(time, on(earlier, Self.pullRecord(result: "failed", since: earlierSince))) }
+            #expect(try judged([failedEarlier("2026-12-26T08:00:00Z")], replay: "per-pull-github").pulls["#501"]?["status"]
+                    as? String == "passed")
+            #expect(try judged([failedEarlier("2026-12-26T10:00:00Z")], replay: "per-pull-github").pulls["#501"]?["status"]
+                    as? String == "failed")
+            // A run of the same change never replaces a failure on the head itself, even a newer pass
+            #expect(try row([at("2026-12-30T10:00:00Z", Self.pullRecord(result: "failed")),
+                             at("2026-12-30T11:00:00Z", on(earlier, Self.pullRecord(since: earlierSince)))])["status"]
+                    as? String == "failed")
+
+            // A test that main changed in b2, which the merged head has and the earlier head did not
+            let key = "Sources/A.swift::f()::op::1"
+            let killing = { (record: String) in record.replacingOccurrences(of: "\"exit\"", with: "\"killed\":{\"\(key)\":"
+                + "[\"ATests/keepsTheLine()\"]},\"exit\"") }
+            let testsChanged: [String: Any] = ["contains \(Self.pullHead) \(b2)": true]
+            func retests(_ result: Result) -> [[String: Any]] {
+                (result.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
+            }
+            #expect(retests(try judged([killing(Self.pullRecord())], facts: testsChanged, replay: "per-pull-tests-changed")).isEmpty)
+            let fromEarlier = try judged([killing(on(earlier, Self.pullRecord(since: earlierSince)))], facts: testsChanged,
+                                         replay: "per-pull-tests-changed")
+            #expect(retests(fromEarlier).first?["keys"] as? [String] == [key], "\(retests(fromEarlier))")
+        }
+    }
+
+    /// The id of what a head changed is the same after a rebase that changed none of its lines, whatever the git config
+    /// says about diffs, and differs when a line of context or a binary file's contents differ (#534).
+    @Test func whatAHeadChangedSurvivesARebaseOnly() throws {
+        let code = #"""
+        import importlib.util, json, os, subprocess, sys, tempfile
+        spec = importlib.util.spec_from_file_location("rr", sys.argv[1])
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        repo = tempfile.mkdtemp()
+        def git(*args):
+            return subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        def write(name, text):
+            with open(os.path.join(repo, name), "wb") as f:
+                f.write(text if isinstance(text, bytes) else text.encode())
+        def commit(message):
+            git("add", "-A"); git("commit", "-q", "-m", message); return git("rev-parse", "HEAD")
+        lines = [f"line {n}" for n in range(1, 21)]
+        git("init", "-q", "-b", "main")
+        git("config", "diff.context", "0")
+        write("f.swift", "\n".join(lines) + "\n"); write("blob.dat", b"\x00\x01")
+        base = commit("base")
+        def change(at, text, blob=None):
+            copy = list(lines)
+            for n, t in zip(at, text): copy[n] = t
+            write("f.swift", "\n".join(copy) + "\n")
+            if blob is not None: write("blob.dat", blob)
+        # The pull request changes line 10 and the binary file
+        git("checkout", "-q", "-b", "pr", base); change([9], ["changed 10"], b"\x00\x02"); earlier = commit("pr")
+        # main changes line 1, far from it: a rebase changes none of the pull request's lines
+        git("checkout", "-q", "main"); change([0], ["main 1"]); far = commit("far")
+        git("checkout", "-q", "-b", "rebased", far); change([0, 9], ["main 1", "changed 10"], b"\x00\x02"); rebased = commit("pr")
+        # main changes line 8, a line of the pull request's context
+        git("checkout", "-q", "-b", "near", base); change([7], ["main 8"]); near = commit("near")
+        git("checkout", "-q", "-b", "context", near); change([7, 9], ["main 8", "changed 10"], b"\x00\x02"); context = commit("pr")
+        # main changes line 6, just above the context: the line that git names in the hunk's header, which counts
+        git("checkout", "-q", "-b", "above", base); change([5], ["main 6"]); above = commit("above")
+        git("checkout", "-q", "-b", "header", above); change([5, 9], ["main 6", "changed 10"], b"\x00\x02"); header = commit("pr")
+        # The same lines, another binary content
+        git("checkout", "-q", "-b", "binary", far); change([0, 9], ["main 1", "changed 10"], b"\x00\x03"); binary = commit("pr")
+        m.REPO = repo
+        class Source:
+            def fact(self, key, compute): return compute()
+        ids = {name: m.change_id(Source(), since, head)
+               for name, since, head in [("earlier", base, earlier), ("rebased", far, rebased),
+                                         ("context", near, context), ("binary", far, binary), ("header", above, header)]}
+        print(json.dumps([ids["earlier"]["id"] == ids["rebased"]["id"], ids["rebased"]["base"] == far,
+                          ids["earlier"]["id"] == ids["context"]["id"], ids["earlier"]["id"] == ids["binary"]["id"],
+                          ids["earlier"]["id"] == ids["header"]["id"], m.change_id(Source(), far, far)]))
+        """#
+        let result = try #require(runProcess("/usr/bin/python3", ["-c", code, Self.script]))
+        #expect(result.status == 0, "\(result.output)")
+        #expect(result.output.split(separator: "\n").last == "[true, true, false, false, false, null]", "\(result.output)")
+    }
+
     /// A local run counts for a pull request only on its head, on a clean tree, with the tool built from it and --since
     /// its merge base; survivors count as passed only when the description explains each one, as verify-pr.py reads it.
     @Test func aLocalRunCountsForThePullRequestItRanOn() throws {
@@ -1719,19 +1866,29 @@ import Testing
             #expect(result.output.contains("no answer for"))
         }
         // Every command it can run reads: `gh api` without a method (GET; also for an artifact's zip), `gh repo view`,
-        // git show, ls-tree, rev-parse, diff --name-only, log, blame and merge-base, and checks-for-change.py
-        // --release-names
+        // git show, ls-tree, rev-parse, diff (also with the fixed options of CHANGE_DIFF), log, blame and merge-base, and
+        // checks-for-change.py --release-names
         let source = try String(contentsOfFile: Self.script, encoding: .utf8)
         let allowed = ["[self.gh, \"repo\", \"view\"", "[self.gh, \"api\", \"-H\", \"Accept: application/vnd.github+json\", path]",
                        "[self.gh, \"api\", path]", "[\"git\", \"-C\", REPO, *args]", "[\"git\", \"-C\", REPO, \"merge-base\", \"--is-ancestor\"",
+                       "[\"git\", \"-C\", REPO, *CHANGE_DIFF, base.strip(), head]",
                        "[sys.executable, \"-I\", path, \"--release-names\"]"]
         let calls = source.components(separatedBy: "\n").filter { $0.contains("subprocess.run(") }
         #expect(calls.count == allowed.count)
         for call in calls {
             #expect(allowed.contains { call.contains("subprocess.run(\($0)") }, "\(call)")
         }
+        // The fixed options of the diff that change_id hashes: a diff that writes nothing
+        let changeDiff = try #require(source.components(separatedBy: "\nCHANGE_DIFF = [").dropFirst().first?
+            .prefix { $0 != "]" })
+        let options = changeDiff.components(separatedBy: CharacterSet(charactersIn: ", \n")).filter { !$0.isEmpty }
+        #expect(options == ["-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.suppressBlankEmpty=false",
+                            "-c", "diff.relative=false", "-c", "core.quotePath=true", "diff", "--no-color", "--no-ext-diff",
+                            "--no-textconv", "--binary", "--full-index", "--no-renames", "-U3", "--diff-algorithm=myers",
+                            "--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/", "-O/dev/null"].map { "\"\($0)\"" },
+                "\(options)")
         let gitCalls = source.components(separatedBy: "git(\"").dropFirst().map { $0.prefix { $0 != "\"" } }
         #expect(!gitCalls.isEmpty)
-        #expect(Set(gitCalls).isSubset(of: ["show", "ls-tree", "rev-parse", "diff", "log", "blame"]), "\(Set(gitCalls))")
+        #expect(Set(gitCalls).isSubset(of: ["show", "ls-tree", "rev-parse", "diff", "log", "blame", "merge-base"]), "\(Set(gitCalls))")
     }
 }
