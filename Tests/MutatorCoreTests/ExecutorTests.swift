@@ -457,9 +457,12 @@ import Testing
                             worker2Ran = true
                             firstRun.broadcast()
                         } else {
-                            // (A limit, so that a worker 2 that never runs a mutant fails the test instead of hanging it)
+                            // A limit, so that a worker 2 that never runs a mutant fails the test instead of hanging it:
+                            // once it is reached, no run waits any more
                             let deadline = Date().addingTimeInterval(60)
-                            while !worker2Ran, firstRun.wait(until: deadline) {}
+                            while !worker2Ran {
+                                if !firstRun.wait(until: deadline) { worker2Ran = true }
+                            }
                         }
                         firstRun.unlock()
                         return try model.execute(mutant, worker: worker, attempt: attempt)

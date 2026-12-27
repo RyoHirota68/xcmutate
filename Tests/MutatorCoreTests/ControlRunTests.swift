@@ -180,9 +180,12 @@ struct ControlRunTests {
                     ranOn.insert(worker)
                     firstRun.broadcast()
                 } else {
-                    // (A limit, so that a worker that never runs a mutant fails the test instead of hanging it)
+                    // A limit, so that a worker that never runs a mutant fails the test instead of hanging it: once it is
+                    // reached, no run waits any more
                     let deadline = Date().addingTimeInterval(60)
-                    while !ranOn.contains(first), firstRun.wait(until: deadline) {}
+                    while !ranOn.contains(first) {
+                        if !firstRun.wait(until: deadline) { ranOn.insert(first) }
+                    }
                 }
                 firstRun.unlock()
             }
