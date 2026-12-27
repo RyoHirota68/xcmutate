@@ -414,6 +414,31 @@ import Testing
         }
     }
 
+    /// Workers on one destination: a detection seen side by side says on the progress output that it will be run again
+    /// alone, and its result there says it ran alone, while a result of the runs side by side names its worker.
+    @Test func theProgressOutputSaysWhichRunsWereSideBySideAndWhichAlone() throws {
+        try withTemporaryDirectory { directory in
+            let model = Model()
+            model.sharedDestination = true
+            model.behaviours = [0: .fails, 1: .passes]
+            let recorder = ProgressRecorder(heartbeat: .manual)
+            let url = directory.appendingPathComponent("progress.jsonl")
+            try recorder.open(url, append: false)
+            let executor = try run(model, mutants: 2, workers: 2, progress: recorder, in: directory)
+            recorder.finish(exitCode: 0)
+            #expect(statuses(executor) == [.killed, .survived])
+            let events = try ProgressRecorderTests.events(url)
+            let messages = events.filter { $0["event"] as? String == "message" }.compactMap { $0["text"] as? String }
+            #expect(messages.contains { $0.hasPrefix("#0 was detected (Killed) while 2 workers were running; it will be run again alone at the end") },
+                    "\(messages)")
+            let how = Dictionary(events.filter { $0["event"] as? String == "mutant" }.compactMap { event in
+                (event["id"] as? Int).flatMap { id in (event["how"] as? String).map { (id, $0) } }
+            }, uniquingKeysWith: { _, last in last })
+            #expect(how[0]?.hasPrefix("alone") == true, "\(how)")
+            #expect(how[1]?.hasPrefix("worker ") == true, "\(how)")
+        }
+    }
+
     /// Workers on one destination: the serial runs at the end start with a run without mutants on each worker they
     /// use (nothing is known about what the runs side by side left there), and a mutant set back because that worker
     /// was then given up is not counted towards `Schedule.serialPutBackLimit` (#466). Here the serial runs give up
