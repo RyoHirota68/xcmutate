@@ -642,9 +642,9 @@ struct ControlRunTests {
             #expect(executor.results[0]?.selectedTests == nil)
             #expect(executor.warnings.filter { $0.kind == "unconfirmedKill" }.map(\.key) == [ConfigJournalAndReportTests.mutant(0).key])
             #expect(executor.results[0]?.detail?.contains("and the run right after the tests had passed without mutants passed") == true)
-            // No passing run without mutants came between its narrowed run and the recheck: what that run left is a
-            // cause too, and the detail names both
-            #expect(executor.results[0]?.detail?.hasSuffix("the failure came from a test that does not always pass, or from state that the mutant's own run of the tests that reach it left behind") == true,
+            // No passing run without mutants came right before the recheck (mutant 1's narrowed run did): what an
+            // earlier run left is a cause too, and the detail names both
+            #expect(executor.results[0]?.detail?.hasSuffix("the failure came from a test that does not always pass, or from state that an earlier run left behind") == true,
                     "\(executor.results[0]?.detail ?? "")")
 
             // --confirm-kills restore: the texts say that the destination may have been put back instead. (The snapshot

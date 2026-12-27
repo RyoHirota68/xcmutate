@@ -2909,8 +2909,8 @@ final class MutantExecutor: @unchecked Sendable {
         }
         let repeatAfterControl = ConfirmationPolicy.repeatsAfterControl(controlsApply: controlsApply, status: outcome?.status, confirmation: inputs.confirmation,
                                                                         cleanAtRun: cleanAtRun, failedOnlyOutsideReach: outsideReach, afterOwnPassingRun: afterOwnRun)
-        // What the mutant's own passing run left can have caused this failure: no passing run without mutants came between
-        // (taken before the repeat, which comes right after one)
+        // What an earlier run left (the mutant's own passing run, or another one) can have caused this failure: no passing
+        // run without mutants came right before (taken before the repeat, which comes right after one)
         let ownLeftoverPossible = afterOwnRun && !cleanAtRun
         if repeatAfterControl, let first = outcome {
             guard ensureClean(worker, scope: scope) else {
@@ -2931,9 +2931,10 @@ final class MutantExecutor: @unchecked Sendable {
                         let clean = inputs.restore != nil ? "the tests had passed without mutants or the destination had been put back (--confirm-kills restore)"
                             : "the tests had passed without mutants"
                         let passedOwn = rechecking ? "passed the tests that reach it; " : ""
-                        // A recheck with no passing run without mutants since the narrowed run: that run may have left
-                        // what the test outside the reach failed on, which was not seen either way
-                        let cause = ownLeftoverPossible ? "the failure came from a test that does not always pass, or from state that the mutant's own run of the tests that reach it left behind"
+                        // A recheck with no passing run without mutants right before it: an earlier run (its narrowed
+                        // run, or another mutant's) may have left what the test outside the reach failed on, which was
+                        // not seen either way
+                        let cause = ownLeftoverPossible ? "the failure came from a test that does not always pass, or from state that an earlier run left behind"
                             : "the failure was not the mutant's doing"
                         outcome?.detail = "\(passedOwn)against the whole selection, only tests of suites that do not reach it failed (\(tests); \(first.detail ?? first.status.rawValue)), and the run right after \(clean) passed: \(cause)"
                         let ran = rechecking ? "passed the tests that reach it, and in its run against the whole selection"
@@ -2942,12 +2943,12 @@ final class MutantExecutor: @unchecked Sendable {
                     } else if second.status == .survived, firstSuites(of: mutant.id).map({ planned.selected == $0.suites }) != true {
                         // (After a run of the suites run first, the mutant goes on to the run of all tests, which decides)
                         unconfirmedKills += 1
-                        // Only tests outside the reach failed, after the mutant passed the suites run first: what that run
-                        // left is one cause, a test that does not always pass is the other, and neither was seen
-                        let cause = outsideReach ? "state left by an earlier run (the mutant's own run of the suites run first), or a test outside its reach that does not always pass"
+                        // Only tests outside the reach failed, after the mutant passed the suites run first: what an earlier
+                        // run left is one cause, a test that does not always pass is the other, and neither was seen
+                        let cause = outsideReach ? "state left by an earlier run, or a test outside its reach that does not always pass"
                             : "state left by an earlier run"
                         outcome?.detail = "the first run failed (\(first.detail ?? first.status.rawValue)), the run right after the tests had passed without mutants passed: the first failure came from \(cause)"
-                        warn(about: mutant, RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(first.killedBy.prefix(3).joined(separator: ", "))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from \(outsideReach ? "state that an earlier run left behind (its own run of the suites run first), or from a test outside its reach that does not always pass" : "state that an earlier run left behind").", key: mutant.key))
+                        warn(about: mutant, RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(first.killedBy.prefix(3).joined(separator: ", "))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from \(outsideReach ? "state that an earlier run left behind, or from a test outside its reach that does not always pass" : "state that an earlier run left behind").", key: mutant.key))
                     }
                 }
             }
