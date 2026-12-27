@@ -658,7 +658,8 @@ import Testing
         }
     }
 
-    /// The limit of bisect builds applies to these builds too: those that it leaves unchecked go as collateral.
+    /// The limit of bisect builds applies to these builds too: those that it leaves unchecked go as collateral, and
+    /// the build without them that passed is the one whose products are tested.
     @Test func theOnlyMutantsOfLinesLeftUncheckedAtTheLimitGoAsCollateral() throws {
         try withSession({ $0.recordInfection = false; $0.maxBisectBuilds = 0 }) { session, selection in
             let fake = Fake(session: session)
@@ -671,8 +672,8 @@ import Testing
             #expect(built.warnings.map(\.kind) == ["compileErrorLineUnresolved"])
             #expect(built.warnings.first?.message.hasPrefix("3 mutants alone on lines with build errors in none of their mutated branches were removed") == true)
             #expect(built.warnings.first?.message.hasSuffix("(Calc.swift:1, Calc.swift:2, Calc.swift:4)") == true, "\(built.warnings.first?.message ?? "")")
-            // No check build: the build without them is made again, as the last build is not known to be one that passed
-            #expect(fake.builds == [Set(0...5), [2, 3, 4], [2, 3, 4]], "\(fake.builds)")
+            // No check build: the build without them that passed is the one to test, not built again (#544)
+            #expect(fake.builds == [Set(0...5), [2, 3, 4]], "\(fake.builds)")
         }
     }
 
