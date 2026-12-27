@@ -122,6 +122,26 @@ import Testing
         #expect(keys[1] == keys[0] + "#2")
     }
 
+    /// Two mutants whose hash inputs differ and whose hashes collide: the later one is numbered, and the generator warns.
+    /// The two parameter types were found by a search for a collision of FNV-1a 64 after the start of a hash input.
+    @Test func aCollisionOfTheHashIsNumberedAndReported() throws {
+        let (a, b) = ("Tombeibhdihnibdoc", "Thjeieohnaimkmpeb")
+        #expect(StableKey.fnv1a64("v\(MutantKeyScheme.version)\u{1F}(_:\(a))") == StableKey.fnv1a64("v\(MutantKeyScheme.version)\u{1F}(_:\(b))"))
+        let result = MutantGenerator(options: GeneratorOptions(operators: [.boundary])).generate(source: """
+        func f(_ x: \(a)) -> Bool { c > 1 }
+        func f(_ x: \(b)) -> Bool { c > 1 }
+
+        """, filePath: "K.swift")
+        let keys = result.mutants.map(\.key)
+        try #require(keys.count == 2)
+        #expect(keys[1] == keys[0] + "#2")
+        #expect(result.warnings.map(\.line) == [2])
+        #expect(result.warnings.first?.message.hasPrefix("stable key collision: \(keys[0]) also names another mutant of this file") == true)
+        // The same declaration twice is no collision: numbered, without a warning
+        let same = MutantGenerator(options: GeneratorOptions(operators: [.boundary])).generate(source: "func f(_ x: \(a)) -> Bool { c > 1 }\n" + "func f(_ x: \(a)) -> Bool { c > 1 }\n", filePath: "K.swift")
+        #expect(same.mutants.map(\.key).last == keys[0] + "#2" && same.warnings.isEmpty)
+    }
+
     /// Top-level code: a declaration added before a statement does not change the statement's keys.
     @Test func topLevelKeysDoNotDependOnWhatComesBefore() {
         let source = "let a = 3\nif a > 1 { print(\"x\") }\nfunc f(_ x: Int) -> Bool { x > 1 }\n"
