@@ -1347,7 +1347,7 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
     (3) each mutant that Survived on A is detected (Killed, Crash, Timeout or Accepted) by the newest run of --only
         that names it, made after the run on A at a head B with the same code as the merged head, or the description
         explains it as scripts/verify-pr.py reads it;
-    (3) counts a detection only by a test that changed from A to B: with A's tests the mutant survived on A;
+    (3) counts a detection only by a test added from A to B: with A's tests the mutant survived on A;
     (4) the mutants killed on A, and those detected on a head B, whose killing tests changed from A (or B) to the
         merged head or in a commit of main after A's merge base, and, when any test changed from A to the merged
         head, the mutants NotReached on A, are run again at the candidate: the item names the head of each key's
@@ -1376,6 +1376,14 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
             since, ended = record.get("since") or record.get("baseCommit"), record.get("ended")
             ended = normal_time(ended) if isinstance(ended, str) else None
             if not isinstance(earlier, str) or earlier == head or not isinstance(since, str) or not since or not ended:
+                continue
+            # An earlier head of this pull request: a commit that its merged head has, or one that main does not have
+            # (a head before a rebase); a commit of main that the merged head does not have, such as the candidate, is
+            # no head of it
+            try:
+                if not contains(source, head, earlier) and contains(source, candidate, earlier):
+                    continue
+            except Failure:
                 continue
             # (1) the whole diff of the pull request at A: compared with A's merge base with main before the merge
             try:
@@ -1439,16 +1447,20 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
     # Which head each key's killing tests are from: the tests that changed from there on are run again (4)
     heads = {earlier: sorted(killed)}
     def new_killer(commit, result):
-        """Whether a test that detected it at a head of a run of --only changed from A to that head: with A's tests,
-        which let it survive on A, a detection says nothing new."""
+        """Whether a test that detected it at a head of a run of --only is new there: declared in Tests/ at that head
+        and no function of its name at A. With A's tests, which let it survive on A, a detection says nothing new
+        (a test that was changed, not added, is not told apart from one that only ran differently: such a survivor
+        is explained instead)."""
         killers = [test_function(t) for t in result.get("killedBy") or [] if isinstance(t, str)]
         if commit == earlier or not killers or None in killers:
             return False
         try:
-            names = test_names_changed(source, earlier, commit)
+            before, after = test_functions(source, earlier), test_functions(source, commit)
         except Failure:
             return False
-        return bool(names) and ("*" in names or any(k in names for k in killers))
+        if before is None or after is None:
+            return False
+        return any(k in after and k not in before for k in killers)
     for key in survived:
         results, weak = [], {}
         for report, selection, plain in runs:
@@ -2413,6 +2425,22 @@ def test_names_changed(source, parent, commit):
             found |= reached or {"*"}
         return sorted(found)
     return source.fact(f"test names changed {parent} {commit}", compute)
+
+
+def test_functions(source, commit):
+    """The names of the functions declared in the Swift files of Tests/ at a commit, or None when git cannot tell."""
+    def compute():
+        listing = git("ls-tree", "-r", "--name-only", commit, "--", "Tests/")
+        if listing is None:
+            return None
+        found = set()
+        for file in (f for f in listing.splitlines() if f.endswith(".swift")):
+            text = git("show", f"{commit}:{file}")
+            if text is None:
+                return None
+            found |= {raw or plain for raw, plain in TEST_FUNCTION.findall(text)}
+        return sorted(found)
+    return source.fact(f"test functions {commit}", compute)
 
 
 def contains(source, head, commit):

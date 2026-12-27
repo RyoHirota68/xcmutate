@@ -1184,6 +1184,12 @@ import Testing
                 for commit in [String(repeating: "a1", count: 20), String(repeating: "b2", count: 20), candidate] {
                     facts["contains \(earlier) \(commit)"] = false
                 }
+                // An earlier head that main does not have, and the tests declared at each head
+                facts["contains \(Self.pullHead) \(earlier)"] = false
+                facts["contains \(candidate) \(earlier)"] = false
+                facts["test functions \(earlier)"] = ["keepsTheLine"]
+                facts["test functions \(only)"] = ["keepsTheLine", "addedLater"]
+                facts["test functions \(second)"] = ["keepsTheLine", "addedLater"]
                 return facts.merging(change) { $1 }
             }
             func record(result: String = "failed", survived: [String]? = [explained, detected], change: [String: Any] = [:]) -> String {
@@ -1288,9 +1294,11 @@ import Testing
             // A line that failed for another reason than its survivors
             #expect(try status([record(change: ["line": "self-mutation: FAILED (exit 1): 3 mutants: 1 Killed, 2 Survived"])],
                                runs: [onlyRun()]) == "incomplete")
-            // A detection by a test that did not change after the whole run, which let it survive there
-            #expect(try status([record()], runs: [onlyRun()], facts: ["test names changed \(earlier) \(only)": ["other"]])
+            // A detection by a test that the whole run had already, which let it survive there
+            #expect(try status([record()], runs: [onlyRun()], facts: ["test functions \(earlier)": ["keepsTheLine", "addedLater"]])
                     == "incomplete")
+            // A whole run on a commit of main that the merged head does not have (the candidate) is no head of it
+            #expect(try status([record()], runs: [onlyRun()], facts: ["contains \(candidate) \(earlier)": true]) == "missing")
             // (4) A test that the pull request changed after the whole run: what it killed is run again at the candidate
             let retested = try judged([record()], runs: [onlyRun()],
                                       facts: ["test names changed \(earlier) \(Self.pullHead)": ["keepsTheLine", "addedLater"]])

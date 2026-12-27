@@ -185,9 +185,10 @@ calls.
    `xcmutate.yaml`, `xcmutate.config.json`) and `scripts/self-mutation.sh`: the diff between them touches none of these, or, after a rebase onto a later `main`, what each
    one changed of them since its merge base is the same diff, as above; (3) each mutant that Survived on A is detected
    (Killed, Crash, Timeout or Accepted) by the newest run of `--only` that names it (given nothing but `--only`), made
-   after the run on A at a head B with the same code, by a test that changed from A to B, where no run of `--only` at
+   after the run on A at a head B with the same code, by a test added after A (no function of its name in `Tests/` at A), where no run of `--only` at
    B (with any options, at any time) left it undetected, or
-   the description explains it; (4) the mutants killed on A (or
+   the description explains it; A run on another commit of `main` than the merged head's own (such as the candidate) is no earlier head.
+   (4) the mutants killed on A (or
    detected on B), whose killing tests changed from A (or B) to the merged head or in a commit of `main` after A's
    merge base, and, when any test changed from A to the merged head, the mutants that were NotReached on A, are run
    again at the candidate as below (where NotReached still counts for the latter). Of the whole runs on earlier heads with that code, the newest decides,
