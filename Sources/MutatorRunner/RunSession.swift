@@ -1979,7 +1979,8 @@ public final class RunSession {
     /// time; one that fails is built with nothing else added: it fails, a CompileError of its own (`.direct`); it
     /// builds, its error needs mutants put back before it, and it goes as collateral. A mutant is counted as examined
     /// only on a build that differs from one that passes by that mutant alone. At most `budget` builds; what is left
-    /// then goes as collateral. `lastBuilt`: the last build was the one with every mutant of `compiling`, and passed.
+    /// then goes as collateral. `lastBuilt`: the last build was the one with every mutant of `compiling`, and passed;
+    /// when no build is made here, that is the build without them that passed, so its products are tested (#544).
     static func confirmRemovedTogether(_ pending: [CompileCulprit], budget: Int, build: ([Mutant]) throws -> Bool) rethrows
         -> (direct: [CompileCulprit], compiling: [Mutant], collateral: [CompileCulprit], builds: Int, lastBuilt: Bool) {
         var direct: [CompileCulprit] = [], compiling: [Mutant] = [], collateral: [CompileCulprit] = []
@@ -1989,8 +1990,8 @@ public final class RunSession {
             CompileCulprit(mutant: culprit.mutant, attribution: .line,
                            detail: "excluded as the only mutant of its line together with other mutants, and not checked without them (the limit of bisect builds, --max-bisect-builds, was reached): \(culprit.detail)")
         }
-        guard !pending.isEmpty else { return ([], [], [], 0, false) }
-        guard builds < budget else { return ([], [], pending.map(limit), 0, false) }
+        guard !pending.isEmpty else { return ([], [], [], 0, true) }
+        guard builds < budget else { return ([], [], pending.map(limit), 0, true) }
         builds += 1
         if try build(pending.map(\.mutant)) { return ([], pending.map(\.mutant), [], builds, true) }
         // (With one, that build was the base and this mutant alone)
