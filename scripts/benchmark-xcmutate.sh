@@ -73,6 +73,10 @@ if [[ -z "$XCMUTATE" ]]; then
   SETUP="xcmutate build: $(python3 -c "print(round($(now) - $START, 1))") s"
   XCMUTATE="$ROOT/.build/release/xcmutate"
 fi
+# The runs start the tool inside the copy of the fixture: a relative path is made absolute here
+if [[ "$XCMUTATE" == */* && "$XCMUTATE" != /* ]]; then
+  XCMUTATE="$(cd "$(dirname "$XCMUTATE")" && pwd)/$(basename "$XCMUTATE")" || exit 1
+fi
 "$XCMUTATE" --version >/dev/null || exit 1
 
 # --- What the runs ran on ----------------------------------------------------------------------------------------
@@ -116,11 +120,12 @@ reset_simulator() {
   true
 }
 
-# git with a fixed author and date, so that every copy of the fixture gets the same commits
+# git with a fixed author and date, so that every copy of the fixture gets the same commits, and without the
+# signing, hooks and default branch of the user's configuration
 fixed_git() {
   GIT_AUTHOR_NAME=bench GIT_AUTHOR_EMAIL=bench@example.invalid GIT_AUTHOR_DATE=2026-12-01T00:00:00Z \
   GIT_COMMITTER_NAME=bench GIT_COMMITTER_EMAIL=bench@example.invalid GIT_COMMITTER_DATE=2026-12-01T00:00:00Z \
-    git "$@"
+    git -c commit.gpgsign=false -c core.hooksPath=/dev/null -c init.defaultBranch=main "$@"
 }
 
 # make_repo <dir> <part>: a new copy of the fixture, with its project, committed; pr adds pr.patch as a second commit
