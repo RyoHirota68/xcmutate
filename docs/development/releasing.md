@@ -188,8 +188,8 @@ calls.
    these, or, after a rebase onto a later `main`, what each one changed of them since its merge base is the same diff.
    (3) Each mutant that Survived on A is detected (Killed, Crash, Timeout or Accepted) by the newest run of `--only`
    that names it, given nothing but `--only`, made after the run on A at a head B with the same code, by a test added
-   after A (no function of its name in `Tests/` at A), and no run of `--only` at B (with any options, at any time) left
-   it undetected; or the description explains it. (4) The mutants killed on A (or detected on B) whose killing tests
+   after A (no function of its name in `Tests/` at A), and no run of `--only` at B, or at another head with the same
+   code that has that test (with any options, at any time), left it undetected; or the description explains it. (4) The mutants killed on A (or detected on B) whose killing tests
    changed from A (or B) to the merged head, or in a commit of `main` after A's merge base, are run again at the
    candidate as below; so are the mutants NotReached on A when any test changed from A to the merged head, for which
    NotReached at the candidate still counts. Of the whole runs on earlier heads with that code, the newest decides,

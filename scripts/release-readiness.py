@@ -1462,7 +1462,7 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
             return False
         return any(k in after and k not in before for k in killers)
     for key in survived:
-        results, weak = [], {}
+        results, weak = [], []
         for report, selection, plain in runs:
             if key not in only_keys(selection.get("arguments")):
                 continue
@@ -1471,17 +1471,26 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate):
             if result is None:
                 continue
             if result.get("status") not in DETECTED:
-                # Any clean run at a head that did not detect it, whatever its options or time
-                weak.setdefault(selection["head"], result)
+                # Any clean run that did not detect it, whatever its options or time
+                weak.append((selection["head"], result))
             if (not plain or (normal_time(report.get("startedAt")) or "") < ended
                     or not same_code(source, selection["head"], head, target["since"])
                     or (result.get("status") in DETECTED and not new_killer(selection["head"], result))):
                 continue
             results.append((normal_time(report.get("finishedAt")) or "", result, selection["head"]))
         newest = max(results, key=lambda r: r[0], default=None)
-        if newest and newest[2] in weak:
-            # At the newest run's head, a run that did not detect it decides over one that did (as at the candidate)
-            newest = (newest[0], weak[newest[2]], newest[2])
+        if newest and newest[1].get("status") in DETECTED:
+            # A run that did not detect it decides over one that did (as at the candidate): at the same head, or at
+            # any head with the same code that has a test that detected it
+            killers = {test_function(t) for t in newest[1].get("killedBy") or [] if isinstance(t, str)}
+            def vetoes(commit):
+                if commit == newest[2]:
+                    return True
+                declared = test_functions(source, commit)
+                return (declared is None or bool(killers & set(declared))) and same_code(source, commit, head, target["since"])
+            miss = next((r for h, r in weak if vetoes(h)), None)
+            if miss is not None:
+                newest = (newest[0], miss, newest[2])
         if newest and newest[1].get("status") in DETECTED:
             detected.append(newest[2][:12])
             at = max(at, newest[0])

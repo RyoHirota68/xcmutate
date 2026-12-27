@@ -1248,8 +1248,12 @@ import Testing
             // it decides over a later one that did; a later head with more tests decides
             #expect(try status([record()], runs: [onlyRun(head: earlier)]) == "incomplete")
             #expect(try status([record()], runs: [onlyRun("Survived"), onlyRun(finished: "2026-12-30T11:55:00Z")]) == "incomplete")
+            // ... or at another head with the same code that has the test that detected it; a head without that test
+            // does not
             #expect(try status([record()], runs: [onlyRun("Survived"), onlyRun(head: second, finished: "2026-12-30T11:55:00Z")])
-                    == "passed")
+                    == "incomplete")
+            #expect(try status([record()], runs: [onlyRun("Survived"), onlyRun(head: second, finished: "2026-12-30T11:55:00Z")],
+                               facts: ["test functions \(only)": ["keepsTheLine"]]) == "passed")
             // ... also a run at that head with another option, or from before the whole run
             #expect(try status([record()], runs: [onlyRun("Survived", arguments: ["--only", detected, "--timeout-factor", "5"]),
                                                   onlyRun()]) == "incomplete")
