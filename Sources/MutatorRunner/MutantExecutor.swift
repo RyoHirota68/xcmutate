@@ -225,7 +225,8 @@ final class MutantExecutor: @unchecked Sendable {
     /// What a run stopped at its first failing test, with shared processes, says about whether `launchLosses` should
     /// count: nil when the tool did not start its process (xcodebuild did); true when that process ended without a
     /// result (it did not launch, crashed or hung), settled by the run under xcodebuild that follows; false when it
-    /// gave a result, which shows that the destination still takes hosts started by the tool.
+    /// gave a result, which shows that the destination still takes such hosts. Only these runs count: a shared process
+    /// that gives results says nothing about them, and the switch (`launchFirstFailuresByXcodebuild`) is about them alone.
     static func firstFailureLoss(launcher: SharedProcess.Launcher, noResult: Bool) -> Bool? {
         launcher == .direct ? noResult : nil
     }
@@ -2375,8 +2376,6 @@ final class MutantExecutor: @unchecked Sendable {
                             return
                         }
                     }
-                    // A host started by the tool that gave results: the destination still takes them (`countFirstFailureLaunch`)
-                    if launcher == .direct, outcome.unusable == nil, outcome.ending == .done { _ = launchLosses.shouldDisable(worker: worker.index, fallback: nil) }
                     if gate == .full {
                         if let tests = outcome.events.controls[1]?.tests { unitTests[unit] = tests }
                         guard setup.countsAgree(unitTests) else {
