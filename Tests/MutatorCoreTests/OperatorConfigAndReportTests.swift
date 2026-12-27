@@ -1525,6 +1525,29 @@ struct ConfigJournalAndReportTests {
             == ["note", "", "/out/wxyz/C.swift:4:9: error: outside too", "/work/src/D.swift:4:9: error: another file", "/other/C.swift:4:9: error: outside"])
     }
 
+    /// The failed build without the suspects while lines wait for their bisection (#518): a log without compiler
+    /// errors stops the run instead of giving the lines up; one that pins mutants removes them and keeps the lines;
+    /// one with errors that pin nothing gives the lines up.
+    @Test func aFailedBuildWithoutTheSuspectsIsReadBeforeTheLinesGo() {
+        var m = ConfigJournalAndReportTests.mutant(0, file: "C.swift", line: 4)
+        m.regionLines = LineSpan(start: 4, end: 4)
+        let line = RunSession.UnpinpointedLine(file: "C.swift", line: 4, mutants: [m], description: "C.swift:4:9: x")
+        let other = ConfigJournalAndReportTests.mutant(1, file: "C.swift", line: 9)
+        let root = URL(fileURLWithPath: "/work/src")
+        func read(_ log: String, pins: Bool) -> RunSession.FailedBaseReading {
+            RunSession.readingFailedBase(log, base: [other], lines: [line], root: root) { text in
+                pins && text.contains(":9:9:") ? [CompileCulprit(mutant: other, attribution: .direct, detail: "C.swift:9:9: b")] : []
+            }
+        }
+        for log in ["", "Command PhaseScriptExecution failed with a nonzero exit code", "error: Segmentation fault: 11"] {
+            #expect(read(log, pins: true) == .withoutCompilerErrors, "\(log)")
+        }
+        let pinned = read("/work/src/C.swift:9:9: error: b", pins: true)
+        guard case .pinned(let culprits) = pinned else { Issue.record("\(pinned)"); return }
+        #expect(culprits.map(\.mutant.id) == [1] && culprits.allSatisfy { $0.attribution.isCollateral })
+        #expect(read("/work/src/C.swift:9:9: error: b", pins: false) == .nothingPinned)
+    }
+
     /// What a failed build without the lines' mutants pins goes as collateral, never as an examined CompileError: that
     /// build fails for a cause not pinned yet. The log is read without the lines' errors first, then with them.
     @Test func whatAFailedBaseBuildPinsGoesAsCollateral() {

@@ -771,17 +771,18 @@ public final class RunSession {
             // Without the suspects the build still fails with lines that could not be bisected: the lines go as
             // collateral (their mutants were never built without the suspects, and the project's own build is not in doubt yet)
             if !baseOK, !pendingLines.lines.isEmpty {
-                // What the build without the suspects pins among its own mutants goes first, and the lines stay
                 let baseText = (try? String(contentsOf: baseLog, encoding: .utf8)) ?? ""
-                let pinned = Self.pinnedOutside(in: baseText, base: base, lines: pendingLines.lines.map(\.line), root: sourceDirectory) { analyzeCompileErrors(in: $0, mutants: base).culprits }
-                if !pinned.isEmpty {
+                switch Self.readingFailedBase(baseText, base: base, lines: pendingLines.lines.map(\.line), root: sourceDirectory, analyze: { analyzeCompileErrors(in: $0, mutants: base).culprits }) {
+                case .withoutCompilerErrors:
+                    throw noCompilerErrors(baseText, log: baseLog)
+                case .pinned(let pinned):
                     for culprit in pinned { try recordCompileError(culprit) }
                     let removed = Set(pinned.map(\.mutant.id))
                     active.removeAll { removed.contains($0.id) }
                     progress("excluded \(pinned.count) mutants that do not compile (found in the build without the suspects)")
-                    continue
+                case .nothingPinned:
+                    try giveUp(pendingLines.lines, reason: pendingLines.reason)
                 }
-                try giveUp(pendingLines.lines, reason: pendingLines.reason)
                 continue
             }
             guard baseOK else {
@@ -2323,6 +2324,24 @@ public final class RunSession {
                                           places: Set(group.lines.flatMap(\.places))))
         }
         return (culprits.values.sorted { $0.mutant.id < $1.mutant.id }, suspects.values.sorted { $0.id < $1.id }, lines)
+    }
+
+    /// What the log of a failed build without the suspects says while lines wait for their bisection (#518).
+    enum FailedBaseReading: Equatable {
+        /// No compiler error (a crash of the compiler, a full disk, a failed script phase): it says nothing about the
+        /// mutants in the build, and the run stops as for any build that fails without compiler errors
+        case withoutCompilerErrors
+        /// Mutants of the build that it pins: they go first, as collateral, and the lines stay in the build
+        case pinned([CompileCulprit])
+        /// Compiler errors that pin no mutant: the lines go as collateral
+        case nothingPinned
+    }
+
+    static func readingFailedBase(_ log: String, base: [Mutant], lines: [UnpinpointedLine], root: URL,
+                                  analyze: (String) -> [CompileCulprit]) -> FailedBaseReading {
+        guard !CompilerDiagnostic.errors(inLog: log).isEmpty else { return .withoutCompilerErrors }
+        let pinned = pinnedOutside(in: log, base: base, lines: lines, root: root, analyze: analyze)
+        return pinned.isEmpty ? .nothingPinned : .pinned(pinned)
     }
 
     /// The mutants of `base` that the log of a failed build of `base` pins (`analyze`, as `analyzeCompileErrors` reads a
