@@ -97,6 +97,8 @@ public struct RunConfiguration: Sendable {
     public var reproduction: RunReport.Reproduction?
     /// `--trust-shared-survivors`: do not run again, alone, the mutants whose tests passed in a shared process.
     public var trustSharedSurvivors = false
+    /// The verdicts of the report of `--baseline-report`, for `--shared-process auto` (#539); nil without one.
+    public var earlierVerdicts: SharedProcessChoice.EarlierVerdicts?
     /// `--workers`: number of test destinations that run mutants at the same time.
     public var workers = 1
     /// `--no-direct-launch` (false): with `--shared-process`, let `xcodebuild` start every test process. By default
@@ -726,8 +728,8 @@ public final class RunSession {
             let targets = (try? SharedProcess.units(xctestrun: xctestrun, options: runXcode.options).get().map(\.blueprintName)) ?? []
             // A suite without an identifier has no time in `suiteSeconds`: its target's tests would be undercounted
             let suitesNamed = selector.map { $0.suites.allSatisfy { !$0.identifier.isEmpty } } ?? false
-            let choice = sharedProcessChoice(targets: targets, mutants: toRun.count, timeouts: timeouts, baselineSeconds: baselineOutcome.duration,
-                                             secondRun: secondRun, reachedSuites: reachedSuites, suitesNamed: suitesNamed)
+            let choice = sharedProcessChoice(targets: targets, toRun: toRun, timeouts: timeouts, baselineSeconds: baselineOutcome.duration,
+                                             secondRun: secondRun, reachedSuites: reachedSuites, suitesNamed: suitesNamed, selector: selector)
             durations.sharedProcessChoice = choice
             sharedChosen = choice.used
             progress("--shared-process auto\((policy.processSharingOrigin == .byDefault) ? " (the default; --shared-process off: one process per mutant)" : ""): \(choice.reason)")
@@ -1421,8 +1423,9 @@ public final class RunSession {
             + "on a GitHub macOS runner with three cores and seven GB, two workers finished fewer mutants in the same time than one. The verdicts are not affected."
     }
 
-    func sharedProcessChoice(targets: [String], mutants: Int, timeouts: TimeoutPolicy, baselineSeconds: Double, secondRun: Double?,
-                             reachedSuites: [String]?, suitesNamed: Bool) -> RunDurations.SharedProcessChoice {
+    func sharedProcessChoice(targets: [String], toRun: [Mutant], timeouts: TimeoutPolicy, baselineSeconds: Double, secondRun: Double?,
+                             reachedSuites: [String]?, suitesNamed: Bool, selector: ReachSelector?) -> RunDurations.SharedProcessChoice {
+        let mutants = toRun.count
         let units = max(targets.count, 1)
         let file = config.workDirectory.appendingPathComponent("shared-process-choice.json")
         if config.resume, let data = try? Data(contentsOf: file),
@@ -1447,6 +1450,32 @@ public final class RunSession {
                 choice = SharedProcessChoice.decide(mutants: mutants, launchSeconds: launch, starts: starts, narrowed: reachedSuites != nil)
             } else if let why = resolved.unresolved {
                 choice.reason += "; each unit is charged all selected tests, since the tests of each unit's target are not known: \(why)"
+            }
+        }
+        // An earlier report: what each mutant costs in each mode, with the chance that it is detected (#539)
+        if let verdicts = config.earlierVerdicts, let launch, launch > 0 {
+            // All selected tests of all units together: each unit's own target, when the suite times say which
+            var whole: Double?
+            if units == 1 || timeouts.suiteSeconds.isEmpty {
+                whole = tests
+            } else if suitesNamed, let starts = SharedProcessChoice.unitStarts(targets: targets, suiteSeconds: timeouts.suiteSeconds, narrowed: nil).starts {
+                whole = starts.reduce(0) { $0 + $1.firstSeconds }
+            }
+            let chances = toRun.map { verdicts.chance(key: $0.key) }
+            let unknown = chances.filter { $0 == nil }.count
+            if let whole, unknown == 0, !toRun.isEmpty {
+                let times = SharedProcessChoice.UnitTimes(targets: targets, wholeSeconds: whole, suiteSeconds: timeouts.suiteSeconds)
+                let costs = zip(toRun, chances).map { mutant, chance in
+                    times.cost(alone: selector?.selection(for: mutant.id)?.onlyTesting, shared: selector?.selection(for: mutant.id, evenlyEvaluated: true)?.onlyTesting,
+                               launchSeconds: launch, chance: chance ?? 0)
+                }
+                if let counted = SharedProcessChoice.decide(costs: costs, earlier: choice, trustSurvivors: policy.trustSharedSurvivors, source: verdicts.source) {
+                    choice = counted
+                }
+            } else if unknown > 0 {
+                choice.reason += "; detections are not counted: the earlier report \(verdicts.source) has no verdict for \(unknown) of the mutants, and fewer than \(SharedProcessChoice.EarlierVerdicts.minimumVerdicts) verdicts of their files or in all to take a share from"
+            } else if whole == nil {
+                choice.reason += "; detections are not counted: the tests of each unit's target are not known"
             }
         }
         if let data = try? JSONEncoder().encode(choice) { try? data.write(to: file) }

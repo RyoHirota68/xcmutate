@@ -1582,6 +1582,10 @@ struct Run: ParsableCommand {
         let (gate, earlierCommit) = try Self.gate(failUnder: failUnder, failOnSurvived: failOnSurvived, baselineReport: baselineReport, cwd: cwd)
 
         if reports.stopWhenGateDecided { config.stopWhenGateDecided = gate }
+        // --shared-process auto counts the detections that the earlier report expects (#539)
+        if let baselineReport, let data = FileManager.default.contents(atPath: URL(fileURLWithPath: baselineReport, relativeTo: cwd).path) {
+            config.earlierVerdicts = SharedProcessChoice.EarlierVerdicts.read(data, source: baselineReport)
+        }
         InterruptHandler.install(routingTo: stop)
         if !noCaffeinate { SleepPrevention.start() }
         let runReport: RunReport

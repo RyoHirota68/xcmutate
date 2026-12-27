@@ -787,6 +787,131 @@ struct LimitsAndReportingTests {
         #expect(SharedProcessChoice.decide(mutants: 34, launchSeconds: 6.4, startupRunSeconds: 24.6, units: 4).used == false)
     }
 
+    /// With an earlier report (#539): a detected mutant saves its run alone minus its run in a shared process, and a
+    /// survivor costs its run in a shared process, since it is run again in a process of its own. The numbers are
+    /// those of the load fixture: 2 configurations × 2 targets, 6 s of tests per target, 2.4 s until the first test.
+    @Test func detectionsThatAnEarlierReportExpectsAreCounted() throws {
+        let targets = ["A", "B", "A", "B"]
+        let suites: [String: Double] = ["A/UnitA": 1, "A/LoadA": 5, "B/UnitB": 1, "B/LoadB": 5]
+        let times = SharedProcessChoice.UnitTimes(targets: targets, wholeSeconds: 24, suiteSeconds: suites)
+        let starts = try #require(SharedProcessChoice.unitStarts(targets: targets, suiteSeconds: suites, narrowed: nil).starts)
+        // The start: 4 × 2.4 s + 24 s + 24 s = 57.6 s
+        let earlier = SharedProcessChoice.decide(mutants: 15, launchSeconds: 2.4, starts: starts, narrowed: false)
+        #expect(SharedProcessChoice.startSeconds(of: earlier) == 4 * 2.4 + 48)
+
+        // A run of the whole selection launches every unit; one narrowed to a suite of A launches A's two units
+        let whole = times.cost(alone: nil, shared: nil, launchSeconds: 2.4, chance: 1)
+        #expect(whole == .init(alone: 4 * 2.4 + 24, inShared: 24, chance: 1))
+        let narrowed = times.cost(alone: ["A/UnitA"], shared: ["A/UnitA"], launchSeconds: 2.4, chance: 0)
+        #expect(narrowed == .init(alone: 2 * 2.4 + 2, inShared: 2, chance: 0))
+        // A suite without a time, or in none of the targets: the whole selection
+        #expect(times.cost(alone: ["A/Gone"], shared: ["X/S"], launchSeconds: 2.4, chance: 1) == whole)
+
+        // Survivors only: each costs its run in a shared process on top of its run alone
+        let survivors = try #require(SharedProcessChoice.decide(costs: Array(repeating: times.cost(alone: nil, shared: nil, launchSeconds: 2.4, chance: 0), count: 4),
+                                                               earlier: earlier, trustSurvivors: false, source: "base.json"))
+        #expect(survivors.used == false)
+        #expect(survivors.expectedDetections == 0)
+        #expect(abs((survivors.savingSeconds ?? 0) + 96) < 1e-9)
+        // Trusted survivors are not run again: each saves its launches, 4 × 9.6 s
+        let trusted = try #require(SharedProcessChoice.decide(costs: Array(repeating: times.cost(alone: nil, shared: nil, launchSeconds: 2.4, chance: 0), count: 4),
+                                                             earlier: earlier, trustSurvivors: true, source: "base.json"))
+        #expect(abs((trusted.savingSeconds ?? 0) - 38.4) < 1e-9)
+        #expect(trusted.reason.contains("each mutant's run alone − its run in a shared process ="))
+
+        // Detected mutants against the whole selection (--select-tests none): 9.6 s each, so 5 do not pay for the
+        // start of 57.6 s and 6 do (the earlier rule, one launch of 2.4 s per mutant, asked for 24)
+        let detected = times.cost(alone: nil, shared: nil, launchSeconds: 2.4, chance: 1)
+        #expect(try #require(SharedProcessChoice.decide(costs: Array(repeating: detected, count: 5), earlier: earlier, trustSurvivors: false, source: "b")).used == false)
+        #expect(try #require(SharedProcessChoice.decide(costs: Array(repeating: detected, count: 6), earlier: earlier, trustSurvivors: false, source: "b")).used == true)
+        let seven = try #require(SharedProcessChoice.decide(costs: Array(repeating: detected, count: 7), earlier: earlier, trustSurvivors: false, source: "base.json"))
+        #expect(seven.used == true)
+        #expect(seven.expectedDetections == 7)
+        #expect(seven.units == 4)
+        #expect(seven.reason == "shared processes: what they save on the mutants, with the detections that an earlier report expects, outweighs their start (7 mutants, 7.0 expected to be detected from base.json: each mutant's run alone − its run in a shared process − (1 − its chance of detection) × its run alone again, as a survivor = 67 s ≥ 58 s for the start)")
+
+        // --select-tests reach: 4 mutants that only a shared process narrows (one test reaches each), all detected;
+        // a run alone is of the whole selection, a run in a shared process of one suite in two units
+        let reach = times.cost(alone: nil, shared: ["B/UnitB"], launchSeconds: 2.4, chance: 1)
+        let four = try #require(SharedProcessChoice.decide(costs: Array(repeating: reach, count: 4), earlier: earlier, trustSurvivors: false, source: "b"))
+        #expect(four.used == true)
+        #expect(abs((four.savingSeconds ?? 0) - 4 * (33.6 - 2)) < 1e-9)
+        // Half of them expected to survive: each survivor costs its 2 s in a shared process
+        let half = [reach, reach, times.cost(alone: nil, shared: ["B/UnitB"], launchSeconds: 2.4, chance: 0), times.cost(alone: nil, shared: ["B/UnitB"], launchSeconds: 2.4, chance: 0)]
+        let mixed = try #require(SharedProcessChoice.decide(costs: half, earlier: earlier, trustSurvivors: false, source: "b"))
+        #expect(mixed.used == true)
+        #expect(abs((mixed.savingSeconds ?? 0) - (2 * 31.6 - 4)) < 1e-9)
+
+        // Nothing to weigh without a launch
+        var noLaunch = earlier
+        noLaunch.launchSeconds = 0
+        #expect(SharedProcessChoice.decide(costs: [detected], earlier: noLaunch, trustSurvivors: false, source: "b") == nil)
+    }
+
+    /// The edges of the rule with chances: a saving equal to the start, and the suites that a unit's time is charged for.
+    @Test func theRuleWithChancesAtItsEdges() throws {
+        let targets = ["A", "B"]
+        let suites: [String: Double] = ["A/S": 1, "B/S": 1]
+        let starts = try #require(SharedProcessChoice.unitStarts(targets: targets, suiteSeconds: suites, narrowed: nil).starts)
+        let earlier = SharedProcessChoice.decide(mutants: 2, launchSeconds: 0.5, starts: starts, narrowed: false)
+        let start = SharedProcessChoice.startSeconds(of: earlier)
+        // A saving equal to the start pays for it; one a little smaller does not
+        let even = try #require(SharedProcessChoice.decide(costs: [.init(alone: start, inShared: 0, chance: 1)], earlier: earlier, trustSurvivors: false, source: "b"))
+        #expect(even.savingSeconds == start)
+        #expect(even.used == true)
+        let short = try #require(SharedProcessChoice.decide(costs: [.init(alone: start - 0.25, inShared: 0, chance: 1)], earlier: earlier, trustSurvivors: false, source: "b"))
+        #expect(short.used == false)
+
+        // One unit: its suites are charged whether or not they carry the target's name
+        let one = SharedProcessChoice.UnitTimes(targets: ["A"], wholeSeconds: 10, suiteSeconds: ["Suite": 3])
+        #expect(one.narrowed(["Suite"])?.seconds == 3)
+        #expect(one.narrowed(["Suite"])?.units == 1)
+        // Several units: a suite with a time that is in none of the targets makes the selection the whole one
+        let two = SharedProcessChoice.UnitTimes(targets: targets, wholeSeconds: 10, suiteSeconds: ["A/S": 1, "X/S": 2])
+        #expect(two.narrowed(["A/S", "X/S"]) == nil)
+        #expect(two.cost(alone: ["A/S", "X/S"], shared: ["A/S", "X/S"], launchSeconds: 0.5, chance: 1) == .init(alone: 2 * 0.5 + 10, inShared: 10, chance: 1))
+    }
+
+    /// The chance that a mutant is detected, from the verdicts of an earlier report.
+    @Test func theChanceOfADetectionComesFromTheEarlierVerdicts() throws {
+        func result(_ key: String, _ status: String) -> [String: Any] { ["status": status, "mutant": ["key": key]] }
+        var results: [[String: Any]] = [result("a.swift::f()::boundary::1", "Killed"), result("a.swift::f()::boundary::2", "Survived"),
+                                        result("a.swift::f()::boundary::3", "Accepted"), result("a.swift::f()::boundary::4", "Crash"),
+                                        result("a.swift::f()::boundary::5", "NotReached"), result("a.swift::f()::boundary::6", "RunnerError")]
+        let data = try JSONSerialization.data(withJSONObject: ["keyVersion": MutantKeyScheme.version, "results": results])
+        let few = try #require(SharedProcessChoice.EarlierVerdicts.read(data, source: "base.json"))
+        // Only detected and undetected verdicts count
+        #expect(few.byKey.count == 4)
+        #expect(few.chance(key: "a.swift::f()::boundary::1") == 1)
+        #expect(few.chance(key: "a.swift::f()::boundary::2") == 0)
+        #expect(few.chance(key: "a.swift::f()::boundary::3") == 0)
+        #expect(few.chance(key: "a.swift::f()::boundary::4") == 1)
+        // Without its own verdict, fewer than 20 verdicts of its file and in all: no chance
+        #expect(few.chance(key: "a.swift::f()::boundary::5") == nil)
+        #expect(few.chance(key: "a.swift::g()::boundary::9") == nil)
+
+        // 20 verdicts of b.swift, 15 of them detected; 5 of c.swift, none detected
+        for index in 0..<20 { results.append(result("b.swift::h()::boundary::\(index)", index < 15 ? "Killed" : "Survived")) }
+        for index in 0..<5 { results.append(result("c.swift::k()::boundary::\(index)", "Survived")) }
+        let many = try #require(SharedProcessChoice.EarlierVerdicts.read(try JSONSerialization.data(withJSONObject: ["keyVersion": MutantKeyScheme.version, "results": results]), source: "b"))
+        #expect(many.chance(key: "b.swift::h()::boundary::new") == 0.75)
+        // A file with fewer verdicts, or a new one: the share of the whole report, 17 of 29
+        #expect(many.chance(key: "c.swift::k()::boundary::new") == 17.0 / 29)
+        #expect(many.chance(key: "d.swift::new()::boundary::1") == 17.0 / 29)
+
+        // Exactly 20 verdicts in all, none of their files with 20: the share of the whole report; 19: no chance
+        func spread(_ count: Int) -> [[String: Any]] { (0..<count).map { result("f\($0 % 2).swift::m()::boundary::\($0)", $0 < 5 ? "Killed" : "Survived") } }
+        let twenty = try #require(SharedProcessChoice.EarlierVerdicts.read(try JSONSerialization.data(withJSONObject: ["keyVersion": MutantKeyScheme.version, "results": spread(20)]), source: "b"))
+        #expect(twenty.chance(key: "f0.swift::m()::boundary::new") == 0.25)
+        let nineteen = try #require(SharedProcessChoice.EarlierVerdicts.read(try JSONSerialization.data(withJSONObject: ["keyVersion": MutantKeyScheme.version, "results": spread(19)]), source: "b"))
+        #expect(nineteen.chance(key: "f0.swift::m()::boundary::new") == nil)
+
+        // Not a report, keys of another scheme, or no verdict at all: nothing
+        #expect(SharedProcessChoice.EarlierVerdicts.read(Data("{}".utf8), source: "b") == nil)
+        #expect(SharedProcessChoice.EarlierVerdicts.read(try JSONSerialization.data(withJSONObject: ["keyVersion": MutantKeyScheme.version + 1, "results": results]), source: "b") == nil)
+        #expect(SharedProcessChoice.EarlierVerdicts.read(try JSONSerialization.data(withJSONObject: ["keyVersion": MutantKeyScheme.version, "results": [result("x::y::z::1", "NotReached")]]), source: "b") == nil)
+    }
+
     /// The edges of the per-unit rule: a saving equal to the start pays for it, the second run's time is reported only
     /// when it was narrowed, and a launch time of zero or none leaves nothing to weigh.
     @Test func thePerUnitRuleAtItsEdges() throws {

@@ -378,6 +378,12 @@ public struct RunDurations: Codable, Sendable {
         /// Nil: each unit was charged the whole selection (one unit, a choice written by an earlier version, or
         /// suite times that could not be put in the units' targets).
         public var perUnit: Bool?
+        /// With an earlier report (`--baseline-report`): how many of the mutants it expects to be detected, added over
+        /// their chances (`SharedProcessChoice.EarlierVerdicts`). Nil: the choice did not count detections.
+        public var expectedDetections: Double?
+        /// With `expectedDetections`: what shared processes were expected to save on the mutants, against the start
+        /// (`SharedProcessChoice.decide(costs:earlier:trustSurvivors:source:)`).
+        public var savingSeconds: Double?
 
         public init(used: Bool, mutants: Int, launchSeconds: Double, startupRunSeconds: Double, secondRunSeconds: Double?, units: Int, reason: String, perUnit: Bool? = nil) {
             self.used = used
