@@ -42,7 +42,8 @@ enum ConfirmationPolicy {
     /// - `--confirm-kills all` and the run did not come right after one (`cleanAtRun` false);
     /// - it crashed (a test host dies for many reasons besides the mutant, and Crash is given although the number of
     ///   tests differs);
-    /// - it was the recheck of a survivor and only tests of suites that do not reach the mutant failed;
+    /// - it was a run against all selected tests (the recheck of a survivor, or a run alone for another reason) and
+    ///   only tests of suites that do not reach the mutant failed (#559);
     /// - it was the run against all selected tests of a mutant that passed a run of some of them just before (the
     ///   recheck of a survivor of its narrowed tests, or the run after the suites run first: `afterOwnPassingRun`),
     ///   and it did not come right after a passing run without mutants. The mutant's own passing run may have left
