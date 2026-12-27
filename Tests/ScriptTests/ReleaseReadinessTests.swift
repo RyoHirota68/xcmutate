@@ -1050,7 +1050,7 @@ import Testing
 
             let counted = try row([on(earlier, Self.pullRecord(since: earlierSince))])
             #expect(counted["status"] as? String == "passed", "\(counted)")
-            #expect((counted["reason"] as? String)?.contains("on e0e000000000, the same change before a rebase") == true,
+            #expect((counted["reason"] as? String)?.contains("on e0e000000000, which changed the same since its merge base") == true,
                     "\(counted)")
             // Another change, a head whose change git cannot tell, or a run that would not count on the head either
             #expect(try row([on(other, Self.pullRecord(since: earlierSince))])["status"] as? String == "missing")
@@ -1086,6 +1086,10 @@ import Testing
             #expect(try judged([failedEarlier("2026-12-26T08:00:00Z")], replay: "per-pull-github").pulls["#501"]?["status"]
                     as? String == "passed")
             #expect(try judged([failedEarlier("2026-12-26T10:00:00Z")], replay: "per-pull-github").pulls["#501"]?["status"]
+                    as? String == "failed")
+            // A run of the same change never replaces a failure on the head itself, even a newer pass
+            #expect(try row([at("2026-12-30T10:00:00Z", Self.pullRecord(result: "failed")),
+                             at("2026-12-30T11:00:00Z", on(earlier, Self.pullRecord(since: earlierSince)))])["status"]
                     as? String == "failed")
 
             // A test that main changed in b2, which the merged head has and the earlier head did not
@@ -1137,6 +1141,9 @@ import Testing
         # main changes line 8, a line of the pull request's context
         git("checkout", "-q", "-b", "near", base); change([7], ["main 8"]); near = commit("near")
         git("checkout", "-q", "-b", "context", near); change([7, 9], ["main 8", "changed 10"], b"\x00\x02"); context = commit("pr")
+        # main changes line 6, just above the context: the line that git shows after the numbers of the hunk
+        git("checkout", "-q", "-b", "above", base); change([5], ["main 6"]); above = commit("above")
+        git("checkout", "-q", "-b", "header", above); change([5, 9], ["main 6", "changed 10"], b"\x00\x02"); header = commit("pr")
         # The same lines, another binary content
         git("checkout", "-q", "-b", "binary", far); change([0, 9], ["main 1", "changed 10"], b"\x00\x03"); binary = commit("pr")
         m.REPO = repo
@@ -1144,14 +1151,14 @@ import Testing
             def fact(self, key, compute): return compute()
         ids = {name: m.change_id(Source(), since, head)
                for name, since, head in [("earlier", base, earlier), ("rebased", far, rebased),
-                                         ("context", near, context), ("binary", far, binary)]}
+                                         ("context", near, context), ("binary", far, binary), ("header", above, header)]}
         print(json.dumps([ids["earlier"]["id"] == ids["rebased"]["id"], ids["rebased"]["base"] == far,
                           ids["earlier"]["id"] == ids["context"]["id"], ids["earlier"]["id"] == ids["binary"]["id"],
-                          m.change_id(Source(), far, far)]))
+                          ids["earlier"]["id"] == ids["header"]["id"], m.change_id(Source(), far, far)]))
         """#
         let result = try #require(runProcess("/usr/bin/python3", ["-c", code, Self.script]))
         #expect(result.status == 0, "\(result.output)")
-        #expect(result.output.split(separator: "\n").last == "[true, true, false, false, null]", "\(result.output)")
+        #expect(result.output.split(separator: "\n").last == "[true, true, false, false, true, null]", "\(result.output)")
     }
 
     /// A local run counts for a pull request only on its head, on a clean tree, with the tool built from it and --since
@@ -1871,6 +1878,13 @@ import Testing
         for call in calls {
             #expect(allowed.contains { call.contains("subprocess.run(\($0)") }, "\(call)")
         }
+        // The fixed options of the diff that change_id hashes: a diff that writes nothing
+        let changeDiff = try #require(source.components(separatedBy: "\nCHANGE_DIFF = [").dropFirst().first?
+            .prefix { $0 != "]" })
+        let options = changeDiff.components(separatedBy: CharacterSet(charactersIn: ", \n")).filter { !$0.isEmpty }
+        #expect(options.filter { $0 == "\"diff\"" }.count == 1 && !changeDiff.contains("output"), "\(options)")
+        #expect(options.allSatisfy { $0.hasPrefix("\"-") || $0 == "\"diff\"" || $0.hasPrefix("\"diff.") || $0.hasPrefix("\"core.") },
+                "\(options)")
         let gitCalls = source.components(separatedBy: "git(\"").dropFirst().map { $0.prefix { $0 != "\"" } }
         #expect(!gitCalls.isEmpty)
         #expect(Set(gitCalls).isSubset(of: ["show", "ls-tree", "rev-parse", "diff", "log", "blame", "merge-base"]), "\(Set(gitCalls))")

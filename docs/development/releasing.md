@@ -160,12 +160,13 @@ calls.
    description of the pull request explains each of them; of the local lines at one head, the newest decides. A local
    line on an earlier head of the pull request counts as one on its head when the two changed the same: the diff from
    each head's merge base with that line's base to the head, made with fixed options whatever the git config, is the
-   same apart from the line numbers of its hunks and the blob ids of its `index` lines (as `git patch-id --verbatim`
-   compares, and also over the contents of binary files). That is the case when the pull request was rebased onto a
+   same apart from the headers of its hunks and the blob ids of its `index` lines (as `git patch-id --verbatim`
+   compares, and also over the contents of binary files). Another head with the same diff counts as well; a commit
+   pushed without a pull request is matched only on itself. That is the case when the pull request was rebased onto a
    later `main` before its merge without a change of its own lines
    ([#534](https://github.com/RyoHirota68/xcmutate/issues/534)). A resolved conflict, a changed line or a changed line
-   of context gives another diff, and that line does not count. It decides only when it is newer than every pass or
-   failure on the head itself; of the matching lines the newest decides, and the description explains its survivors in
+   of context gives another diff, and that line does not count. It never replaces a run on the head and decides only
+   when it is newer than every other pass or failure of the row (on the head, local or on GitHub, or of its batch); of the matching lines the newest decides, and the description explains its survivors in
    the same way. Such a run had the tests of `main` at its own merge base, so the commits of
    `main` after that one, which its head did not have, count as later commits below; the code that `main` changed
    between the two merge bases is treated as that of pull requests merged after it, whose runs do not mutate its lines
