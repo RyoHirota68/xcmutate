@@ -61,10 +61,11 @@ enum ConfirmationPolicy {
     /// false), the recheck of a survivor or a run alone for another reason (#559). Not the run of `--confirm-kills full`
     /// after a detection by narrowed tests (`confirmingAgainstAll`): that run decides by itself. Not a mutant that a
     /// shared process saw evaluated before the tests started (`evaluatedAtLaunch`): what it set is there for every
-    /// suite, so no failure is outside its reach.
-    static func repeatsFailureOutsideReach(narrowed: Bool, confirmingAgainstAll: Bool, evaluatedAtLaunch: Bool = false,
+    /// suite, so no failure is outside its reach. The recheck of a survivor is repeated even so (`rechecking`), as it was
+    /// before #559: the launch may have been seen in another unit than the one whose suites failed.
+    static func repeatsFailureOutsideReach(narrowed: Bool, confirmingAgainstAll: Bool, evaluatedAtLaunch: Bool = false, rechecking: Bool = false,
                                            failedOnlyOutsideReach: Bool) -> Bool {
-        !narrowed && !confirmingAgainstAll && !evaluatedAtLaunch && failedOnlyOutsideReach
+        !narrowed && !confirmingAgainstAll && (rechecking || !evaluatedAtLaunch) && failedOnlyOutsideReach
     }
 
     /// Whether a failure outside the reach that passed when repeated (`repeatsFailureOutsideReach`) is told as such. Not
