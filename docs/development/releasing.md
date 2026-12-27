@@ -173,7 +173,22 @@ calls.
    between the two merge bases is treated as that of pull requests merged after it, whose runs do not mutate its lines
    again either. Its scripts, too, must fail self-mutation on a Survived mutant (#226). When the merged head is not in
    the clone, the row says so (`git fetch origin pull/<number>/head`). A run of `checks.yml` counts only on the head
-   itself. A pull request that changes only tests gets no row, and no pull request's run mutates the lines of earlier
+   itself.
+   A whole run on an earlier head A also counts with runs of `--only` for its survivors, when all of these hold
+   ([#542](https://github.com/RyoHirota68/xcmutate/issues/542)); if one is missing, the row has no evidence from it:
+   (1) a local line records the whole run on A, over the pull request's diff at A (compared with A's merge base with
+   `main`), on a clean tree, with the tool built from A, whose scripts fail on survivors, and it passed or failed only
+   on Survived mutants whose keys it recorded; (2) A and the merged head hold the same `Sources/`, `Package.swift` and
+   `Package.resolved`: the diff between them touches none of these, or, after a rebase onto a later `main`, what each
+   one changed of them since its merge base is the same diff, as above; (3) each mutant that Survived on A is detected
+   (Killed, Crash, Timeout or Accepted) by the newest run of `--only` that names it, made after the run on A at a head
+   with the same code, or the description explains it; (4) the mutants that its tests killed on A, whose killing tests
+   changed from A to the merged head or in a commit of `main` after A's merge base, are run again at the candidate as
+   below. The runs of `--only` are read from the folders of `scripts/self-mutation.sh` given with
+   `--self-mutation-dir` (its `report.json` and `selection.json`): keep that folder after such a run, as
+   `results.jsonl` is kept. Every line of code of the merged head was mutated in a whole run with the same code, and
+   each survivor of it was detected later with the same code or explained, so no verdict rests on less evidence than
+   a whole run on the merged head would give. A pull request that changes only tests gets no row, and no pull request's run mutates the lines of earlier
    ones again.
    A later commit that rewrites or removes a test that killed one of those mutants is caught only in part
    ([#435](https://github.com/RyoHirota68/xcmutate/issues/435)): `scripts/run-checks.py` records the tests that
