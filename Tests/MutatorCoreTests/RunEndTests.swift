@@ -514,6 +514,11 @@ extension RunEndTests {
             let folder = RunWarning(kind: "stateLeak", message: "After mutant #3, the tests failed. Log: \(logs.path) was removed.")
             #expect(RunSession.keepingLogs(of: [folder], in: kept, stamp: "2") == [folder])
             #expect(!FileManager.default.fileExists(atPath: kept.appendingPathComponent("2-logs").path))
+            // A log that is gone does not stop the search: a log named after it is still copied
+            let gone = base.appendingPathComponent("logs/gone.log")
+            let after = RunWarning(kind: "stateLeak", message: "After mutant #4, the tests failed. Log: \(gone.path) The tests failed once more. Log: \(second.path)")
+            #expect(RunSession.keepingLogs(of: [after], in: kept, stamp: "3")[0].message
+                == "After mutant #4, the tests failed. Log: \(gone.path) The tests failed once more. Log: \(kept.appendingPathComponent("3-control 3.log").path) (a copy kept for --resume)")
             #expect(try String(contentsOf: copy, encoding: .utf8) == "failed")
             let journal = Journal(url: base.appendingPathComponent("journal/observations.jsonl"))
             try journal.start(fingerprint: "f")
