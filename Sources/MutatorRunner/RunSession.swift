@@ -2512,7 +2512,8 @@ public final class RunSession {
         // (With one, that build was the base and this mutant alone)
         if pending.count == 1 { return ([CompileCulprit(mutant: pending[0].mutant, attribution: .direct, detail: pending[0].detail)], [], [], builds, false) }
         for (index, culprit) in pending.enumerated() {
-            guard builds < budget else { collateral += pending[index...].map(limit); lastBuilt = false; break }
+            // (The last build, when it passed, is still the one with every mutant of `compiling`)
+            guard builds < budget else { collateral += pending[index...].map(limit); break }
             builds += 1
             if try build(compiling + [culprit.mutant]) {
                 compiling.append(culprit.mutant)

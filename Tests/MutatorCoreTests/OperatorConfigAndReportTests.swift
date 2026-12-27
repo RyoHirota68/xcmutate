@@ -1673,10 +1673,20 @@ struct ConfigJournalAndReportTests {
         // The first fails alone, the second compiles: the last build is the one to test
         let firstFails = check([1, 2]) { $0.contains(1) }
         #expect(firstFails.direct == [1] && firstFails.compiling == [2] && firstFails.made == [[1, 2], [1], [2]] && firstFails.lastBuilt)
-        // The limit: none left at all, then none left for the mutants after the first ones
-        #expect(check([1, 2], budget: 0) { _ in true }.collateral == [1, 2])
+        // Nothing to check: no build
+        let nothing = check([]) { _ in false }
+        #expect(nothing.made.isEmpty && nothing.compiling.isEmpty && !nothing.lastBuilt)
+        // The limit: none left at all (no build), then none left for the mutants after the first ones
+        let noneLeft = check([1, 2], budget: 0) { _ in false }
+        #expect(noneLeft.collateral == [1, 2] && noneLeft.made.isEmpty && noneLeft.compiling.isEmpty && !noneLeft.lastBuilt)
         let limited = check([1, 2, 3], budget: 3) { $0.contains(2) }
         #expect(limited.compiling == [1] && limited.direct.isEmpty && limited.collateral == [2, 3] && limited.made.count == 3)
+        // The limit after the build of all of them failed: nothing left to test
+        let afterAll = check([1, 2], budget: 1) { _ in true }
+        #expect(afterAll.collateral == [1, 2] && afterAll.made == [[1, 2]] && !afterAll.lastBuilt)
+        // The limit right after one was put back: each of the rest once, and that build is still the one to test
+        let afterOne = check([1, 2, 3, 4], budget: 2) { $0.count > 1 }
+        #expect(afterOne.compiling == [1] && afterOne.collateral == [2, 3, 4] && afterOne.made == [[1, 2, 3, 4], [1]] && afterOne.lastBuilt)
     }
 
     @Test func aStatementRemovalAloneOnItsLineIsItsOwnError() throws {

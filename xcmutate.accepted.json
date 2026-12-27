@@ -221,6 +221,12 @@
       "reason" : "Equivalent: the comparator only orders the values of a dictionary keyed by mutant id, so no two elements it compares have the same id. For distinct ids, < and <= give the same answer, and the sorted order is the same."
     },
     {
+      "acceptedAt" : "2026-12-27T00:23:49Z",
+      "key" : "Sources/MutatorRunner/RunSession.swift::RunSession.analyzeCompileErrors(in:mutants:)::loop-control::5474e9e9b907b54f",
+      "location" : "Sources/MutatorRunner/RunSession.swift:2395:21 continue -> break",
+      "reason" : "Equivalent: the loop runs over at most one mutant. With no pinpointed branch, a line with several covering mutants went to bisection before this loop, so onLine has one; with a pinpointed branch, the list is narrowed to the shortest one. After the only element, break and continue both leave the loop."
+    },
+    {
       "acceptedAt" : "2026-12-25T10:44:30Z",
       "key" : "Sources/MutatorRunner/ShardMerge.swift::ShardMerge.merge(_:)::boundary::a202519e20806539",
       "location" : "Sources/MutatorRunner/ShardMerge.swift:105:38 < -> <=",
