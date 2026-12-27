@@ -66,6 +66,18 @@ struct RunTimeEstimateEdgeTests {
         #expect(measured.startupSeconds == 20 && measured.fixedStartupSeconds == 10)
     }
 
+    /// When the report started no more processes than every run starts, their runs are taken as measured, not scaled
+    /// by a ratio of 1 (0.1 × 3 / 3 is not 0.1 in floating point).
+    @Test func noMoreProcessesThanEveryRunStartsKeepTheirTimeAsMeasured() throws {
+        let measured = try Self.read(Self.report(startup: 0.1, workers: 3, durations: { durations in
+            durations["sharedProcess"] = ["processes": 3, "units": 1]
+            var breakdown = durations["breakdown"] as! [String: Any]
+            breakdown["startupRunProcesses"] = 3
+            durations["breakdown"] = breakdown
+        }))
+        #expect(measured.fixedStartupSeconds == 0.1)
+    }
+
     /// Either an interruption or mutants left pending make a run cut short: its final baseline of 0 s is not a time.
     @Test func eitherSignOfARunCutShortLeavesTheFinalBaselineUnknown() throws {
         let interrupted = try Self.read(RunTimeEstimateTests.report(final: 0) { $0["interrupted"] = true })
@@ -297,6 +309,9 @@ struct RunTimeEstimateEdgeTests {
         #expect(RunTimeEstimate.guideRange(package).map { [$0.low, $0.high] } == [2, 4])
         let workspace = RunTimeEstimateTests.planned(runner: "xcodebuild", platform: "platform iOS simulator", container: .init(kind: "workspace", path: "App.xcworkspace"))
         #expect(RunTimeEstimate.guideRange(workspace).map { [$0.low, $0.high] } == [5, 11])
+        // A project on macOS under xcodebuild is neither a package nor hosted on a simulator
+        let macOSProject = RunTimeEstimateTests.planned(runner: "xcodebuild", container: .init(kind: "project", path: "App.xcodeproj"))
+        #expect(RunTimeEstimate.guideRange(macOSProject) == nil)
         let none = RunTimeEstimate.fromGuide(RunTimeEstimateTests.planned(runner: "xcodebuild", platform: nil))
         #expect(none.source == "none" && none.afterBuild)
     }
@@ -356,6 +371,14 @@ struct RunTimeEstimateEdgeTests {
         controls.parts = [.init(name: "runs without mutants between mutants", seconds: 100)]
         let simulator = RunTimeEstimateTests.planned(runner: "xcodebuild", platform: "platform iOS simulator", sharing: "on")
         #expect(Self.dominant(controls, simulator, mutants: 100) == ("runs without mutants between mutants", ["--confirm-kills restore"]))
+        // Shared processes are suggested only on macOS, when neither the report's run nor the planned run uses them
+        var unshared = controls
+        unshared.sharedProcessUsed = false
+        #expect(Self.dominant(unshared, RunTimeEstimateTests.planned(sharing: "off"), mutants: 100).options == ["--shared-process"])
+        #expect(Self.dominant(unshared, RunTimeEstimateTests.planned(sharing: "on"), mutants: 100).options.isEmpty)
+        var linux = RunTimeEstimateTests.planned(sharing: "off")
+        linux.onLinux = true
+        #expect(Self.dominant(unshared, linux, mutants: 100).options.isEmpty)
 
         var baselines = Self.measured()
         baselines.baselineSeconds = 100
