@@ -255,7 +255,8 @@ extension PreparationStageTests {
             let fake = Fake(session: session)
             let m = Instrumenter.testTraceMarker
             let trace = session.tracesDirectory.appendingPathComponent("infection.trace")
-            try ["\(m) P 100", "Test Case '-[App.OldTests testOld]' started.", "\(m) I 0 100", ""].joined(separator: "\n").write(to: trace, atomically: true, encoding: .utf8)
+            try ["\(m) P 100", "Test Case '-[App.OldTests testOld]' started.", "\(m) I 0 100",
+                 "Test Case '-[App.OldTests testOld]' passed (0.001 seconds).", ""].joined(separator: "\n").write(to: trace, atomically: true, encoding: .utf8)
             fake.appendsTrace = true
             fake.trace = ""
             fake.duringTests = {
