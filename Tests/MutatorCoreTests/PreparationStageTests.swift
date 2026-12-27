@@ -370,6 +370,9 @@ import Testing
             #expect(recording.printed.lines.contains("build-for-testing..."))
             #expect(recording.printed.lines.contains("excluded \(onFirstLine.count) mutants that do not compile"))
             #expect(recording.printed.lines.contains("rebuilding without \(onFirstLine.count) mutants (attempt 1)..."))
+            // The only mutant of its line, and the only difference from the build that failed: confirmed without a build
+            #expect(Set(session.journal.compileErrors.keys) == Set(onFirstLine.map(\.key)))
+            #expect(session.journal.compileErrors.values.allSatisfy { $0.attribution == .direct })
         }
     }
 
@@ -550,6 +553,10 @@ import Testing
                     let built = try build(session, selection, fake)
                     #expect(Set(built.compileErrors.map(\.mutant.id)) == [2, 3, 4])
                     #expect(built.warnings.map(\.kind) == ["compileErrorLineUnresolved"])
+                    // The lines go at once: the next build is the one without them, and it passes
+                    #expect(fake.builds == [Set(0...5), [], [2, 3, 4], [0, 1, 5]], "\(fake.builds)")
+                    #expect(built.warnings.first?.message.hasSuffix("the limit of bisect builds (--max-bisect-builds) was reached (Calc.swift:3)") == true,
+                            "\(built.warnings.first?.message ?? "")")
                 }
                 // The first build, the one without the lines' mutants, and the one without the suspects (the lines' mutants)
                 #expect(Array(fake.builds.prefix(3)) == [Set(0...5), [], [2, 3, 4]], "\(fake.builds)")
@@ -601,6 +608,163 @@ import Testing
             }
         }
         #expect(needed >= 2)
+    }
+
+    /// The only mutants of two lines with errors in none of their branches are removed together; when the build
+    /// without them passes, each is added back: one that fails alone is a CompileError of its own, one that builds is
+    /// back in the run.
+    @Test func theOnlyMutantsOfLinesRemovedTogetherAreAddedBackOneByOne() throws {
+        let recording = try Recording()
+        try withSession({ $0.recordInfection = false }, progress: recording.recorder) { session, selection in
+            let fake = Fake(session: session)
+            fake.breaking = [0]
+            fake.log = error(session, line: 1) + error(session, line: 2)
+            let built = try build(session, selection, fake)
+            #expect(built.compileErrors.map(\.mutant.id) == [0])
+            #expect(built.compileErrors.first?.collateral != true)
+            #expect(built.active.map(\.id).sorted() == [1, 2, 3, 4, 5])
+            #expect(Set(session.journal.compileErrors.keys) == [selection.selected[0].key])
+            #expect(built.warnings.isEmpty)
+            // The first build, the one without both, both added back, then one at a time
+            #expect(fake.builds == [Set(0...5), [2, 3, 4, 5], Set(0...5), [0, 2, 3, 4, 5], [1, 2, 3, 4, 5]], "\(fake.builds)")
+            #expect(recording.printed.lines.contains("checking 2 mutants removed with others for a build error on their line..."))
+            #expect(recording.printed.lines.contains("checking 1 mutant removed with others for a build error on their line..."))
+            #expect(recording.printed.lines.contains("1 mutant removed with others compiles: back in the run"))
+        }
+    }
+
+    /// A mutant that fails only beside another that compiles is not counted as examined: it goes as collateral, and
+    /// the run goes on with a build of those that compile.
+    @Test func aMutantThatFailsOnlyWithOthersGoesAsCollateral() throws {
+        let recording = try Recording()
+        try withSession({ $0.recordInfection = false }, progress: recording.recorder) { session, selection in
+            let fake = Fake(session: session)
+            fake.failsWhen = { $0.isSuperset(of: [0, 1]) }
+            fake.log = error(session, line: 1) + error(session, line: 2)
+            let built = try build(session, selection, fake)
+            #expect(built.compileErrors.map(\.mutant.id) == [1])
+            #expect(built.compileErrors.first?.collateral == true)
+            #expect(built.compileErrors.first?.detail?.hasPrefix("excluded as the only mutant of its line together with other mutants: it builds without them") == true,
+                    "\(built.compileErrors.first?.detail ?? "")")
+            #expect(built.active.map(\.id).sorted() == [0, 2, 3, 4, 5])
+            #expect(session.journal.compileErrors[selection.selected[1].key]?.attribution == .line)
+            #expect(built.warnings.map(\.kind) == ["compileErrorLineUnresolved"])
+            #expect(built.warnings.first?.message.hasPrefix("1 mutant alone on lines with build errors in none of their mutated branches was removed without being examined: ") == true,
+                    "\(built.warnings.first?.message ?? "")")
+            #expect(built.warnings.first?.message.hasSuffix("(Calc.swift:2)") == true, "\(built.warnings.first?.message ?? "")")
+            #expect(recording.printed.lines.contains("warning: " + (built.warnings.first?.message ?? "")))
+            // ... both added back, 0 alone, 1 beside 0, 1 alone, then a build with 0 back in it
+            #expect(fake.builds == [Set(0...5), [2, 3, 4, 5], Set(0...5), [0, 2, 3, 4, 5], Set(0...5), [1, 2, 3, 4, 5], [0, 2, 3, 4, 5]], "\(fake.builds)")
+        }
+    }
+
+    /// The limit of bisect builds applies to these builds too: those that it leaves unchecked go as collateral.
+    @Test func theOnlyMutantsOfLinesLeftUncheckedAtTheLimitGoAsCollateral() throws {
+        try withSession({ $0.recordInfection = false; $0.maxBisectBuilds = 0 }) { session, selection in
+            let fake = Fake(session: session)
+            fake.breaking = [0]
+            // The three lines with one mutant each: 1, 2 and 4
+            fake.log = error(session, line: 1) + error(session, line: 2) + error(session, line: 4)
+            let built = try build(session, selection, fake)
+            #expect(built.compileErrors.map(\.mutant.id) == [0, 1, 5])
+            #expect(built.compileErrors.allSatisfy { $0.collateral == true && $0.detail?.contains("--max-bisect-builds, was reached") == true })
+            #expect(built.warnings.map(\.kind) == ["compileErrorLineUnresolved"])
+            #expect(built.warnings.first?.message.hasPrefix("3 mutants alone on lines with build errors in none of their mutated branches were removed") == true)
+            #expect(built.warnings.first?.message.hasSuffix("(Calc.swift:1, Calc.swift:2, Calc.swift:4)") == true, "\(built.warnings.first?.message ?? "")")
+            // No check build: the build without them is made again, as the last build is not known to be one that passed
+            #expect(fake.builds == [Set(0...5), [2, 3, 4], [2, 3, 4]], "\(fake.builds)")
+        }
+    }
+
+
+    /// A build without the only mutant of a line that fails on that line again: the mutant was not the cause, or not
+    /// the only one, and goes as collateral; the other line's mutant, the only difference from the build that failed
+    /// before the one that passed, is confirmed.
+    @Test func theOnlyMutantOfALineWhoseLineFailsAgainWithoutItGoesAsCollateral() throws {
+        let recording = try Recording()
+        try withSession({ $0.recordInfection = false }, progress: recording.recorder) { session, selection in
+            let fake = Fake(session: session)
+            fake.failsWhen = { _ in fake.builds.count <= 2 }
+            fake.duringBuild = { log, _ in
+                let text = fake.builds.count == 1 ? self.error(session, line: 1) : self.error(session, line: 1) + self.error(session, line: 2)
+                if fake.builds.count <= 2 { try? text.write(to: log, atomically: true, encoding: .utf8) }
+            }
+            let built = try build(session, selection, fake)
+            #expect(built.compileErrors.map(\.mutant.id) == [0, 1])
+            #expect(built.compileErrors.map { $0.collateral == true } == [true, false])
+            #expect(built.compileErrors.first?.detail?.hasPrefix("excluded as the only mutant on line Calc.swift:1, but the build still fails on that line without it") == true,
+                    "\(built.compileErrors.first?.detail ?? "")")
+            #expect(session.journal.compileErrors[selection.selected[0].key]?.attribution == .line)
+            #expect(session.journal.compileErrors[selection.selected[1].key]?.attribution == .direct)
+            #expect(recording.printed.lines.contains("mutant #0 is not examined: the build still fails on its line without it"))
+            #expect(built.warnings.map(\.kind) == ["compileErrorLineUnresolved"])
+            #expect(built.warnings.first?.message.hasSuffix("(Calc.swift:1)") == true, "\(built.warnings.first?.message ?? "")")
+            #expect(fake.builds == [Set(0...5), [1, 2, 3, 4, 5], [2, 3, 4, 5]], "\(fake.builds)")
+        }
+    }
+
+    /// A check build that fails with an error that the comparisons of the infection check may have caused blames no
+    /// mutant: it is made again without the comparisons.
+    @Test func aCheckBuildThatFailsOnlyWithTheInfectionCheckIsMadeAgainWithoutIt() throws {
+        let recording = try Recording()
+        try withSession(progress: recording.recorder) { session, selection in
+            let fake = Fake(session: session)
+            // An error where mutant 0's comparison may have put it (its comparison goes, and no mutant is blamed), and one
+            // on line 4 outside the branch of mutant 5, its only mutant, which has no infection check: 5 is removed, but
+            // the build that passes differs by more than 5 (the comparison of 0 went too), so a build adds 5 back. That
+            // build fails with an error that a comparison may cause
+            fake.failsWhen = { _ in fake.builds.count == 1 || fake.builds.count == 3 }
+            fake.duringBuild = { log, _ in
+                let branch = (try? self.position(of: 0, in: session)) ?? (line: 0, column: 0)
+                let text = fake.builds.count == 1 ? self.error(session, line: branch.line, column: branch.column) + self.error(session, line: 4)
+                    : self.error(session, line: 100000)
+                try? text.write(to: log, atomically: true, encoding: .utf8)
+            }
+            let built = try build(session, selection, fake)
+            #expect(built.compileErrors.isEmpty)
+            #expect(built.active.map(\.id).sorted() == Array(0...5))
+            #expect(session.journal.compileErrors.isEmpty)
+            #expect(session.observing.isEmpty)
+            #expect(built.warnings.map(\.kind) == ["infectionCheckDropped"])
+            #expect(fake.builds == [Set(0...5), [0, 1, 2, 3, 4], Set(0...5), Set(0...5)], "\(fake.builds)")
+            #expect(recording.printed.lines.contains("1 mutant removed with others compiles: back in the run"))
+            #expect(recording.printed.lines.filter { $0 == "checking 1 mutant removed with others for a build error on their line..." }.count == 2)
+        }
+    }
+
+    /// A check of mutants removed together whose build fails without a compiler error blames none of them: the run
+    /// stops, and nothing unconfirmed is journaled.
+    @Test func aCheckBuildThatFailsWithoutACompilerErrorStopsTheRun() throws {
+        try withSession({ $0.recordInfection = false }) { session, selection in
+            let fake = Fake(session: session)
+            fake.failsWhen = { _ in fake.builds.count != 2 }
+            fake.duringBuild = { log, _ in
+                if fake.builds.count == 3 { try? "Command PhaseScriptExecution failed with a nonzero exit code\n".write(to: log, atomically: true, encoding: .utf8) }
+            }
+            fake.log = error(session, line: 1) + error(session, line: 2)
+            let stopped = refusal { _ = try build(session, selection, fake) }
+            #expect(stopped?.stage == "build")
+            #expect(fake.builds.count == 3)
+            #expect(session.journal.compileErrors.isEmpty)
+        }
+    }
+
+    /// While a line waits for the suspects' bisection, a build without the suspects that fails without a compiler
+    /// error gives up no line: the run stops as for any such build.
+    @Test func aBuildWithoutTheSuspectsThatFailsWithoutACompilerErrorGivesUpNoLine() throws {
+        try withSession({ $0.recordInfection = false; $0.maxBisectBuilds = 1 }) { session, selection in
+            let fake = Fake(session: session)
+            fake.breaking = [3]
+            fake.log = error(session, line: 3) + error(session, line: 1000)
+            fake.duringBuild = { log, _ in
+                if fake.builds.count == 3 { try? "Command PhaseScriptExecution failed with a nonzero exit code\n".write(to: log, atomically: true, encoding: .utf8) }
+            }
+            let stopped = refusal { _ = try build(session, selection, fake) }
+            #expect(stopped?.stage == "build")
+            #expect(stopped?.message.contains("bisect build limit") == false, "\(stopped?.message ?? "")")
+            #expect(Array(fake.builds) == [Set(0...5), [], [2, 3, 4]], "\(fake.builds)")
+            #expect(session.journal.compileErrors.isEmpty)
+        }
     }
 
     @Test func aSwiftPMBuildWithoutTestProductsSaysSo() throws {
