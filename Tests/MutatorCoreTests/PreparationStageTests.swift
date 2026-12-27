@@ -546,6 +546,8 @@ import Testing
             #expect(built.warnings.first?.message.hasPrefix("3 mutants on 1 line with build errors in none of their mutated branches were removed without being examined: ") == true,
                     "\(built.warnings.first?.message ?? "")")
             #expect(recording.printed.lines.contains("warning: " + (built.warnings.first?.message ?? "")))
+            // The progress output names the line as it goes
+            #expect(recording.printed.lines.contains { $0.hasPrefix("excluded 3 mutants of Calc.swift:3 without examining them: ") }, "\(recording.printed.lines)")
             #expect(fake.builds.count == 2)
         }
     }
@@ -857,6 +859,17 @@ import Testing
             #expect(chosen.xcode.options.onlyTesting.isEmpty)
             #expect(chosen.warnings.map(\.kind) == ["testSelectionFallback"])
             #expect(chosen.warnings.first?.message == "--select-tests auto found no test file named after Sources/Other.swift; ran all tests for every mutant instead of the tests found for the other files")
+        }
+        // Five such files are all named, without a count; the progress output says it too
+        var five = testFiles
+        for n in 1...5 { five["Sources/Other\(n).swift"] = "func one\(n)(_ a: Int, _ b: Int) -> Bool { a == b }\n" }
+        let fallback = try Recording()
+        try withSession({ $0.selectTestsAutomatically = true }, others: five, progress: fallback.recorder) { session, selection in
+            let chosen = try session.chooseTests(active: selection.selected, xctestrun: try xctestrun(session))
+            let names = (1...5).map { "Sources/Other\($0).swift" }.joined(separator: ", ")
+            let message = "--select-tests auto found no test file named after \(names); ran all tests for every mutant instead of the tests found for the other files"
+            #expect(chosen.warnings.first?.message == message, "\(chosen.warnings.first?.message ?? "")")
+            #expect(fallback.printed.lines.contains(message), "\(fallback.printed.lines)")
         }
         // No test file at all, with --only-testing
         let alone = try Recording()
