@@ -582,6 +582,23 @@ import Testing
     static let pullSince = "3e46e" + String(repeating: "0", count: 35)
 
     /// A line of results.jsonl for self-mutation on the head of pull request #501 of the fixture.
+    /// A line of plans.jsonl, as `scripts/self-mutation.sh --plan` appends it at the merged head (#558).
+    static func plan(_ keys: [String], change: [String: Any] = [:]) -> [String: Any] {
+        ["head": pullHead, "since": pullSince, "sinceCommit": pullSince, "arguments": ["--since", pullSince],
+         "builtFromHead": true, "dirty": false, "runOptionsOf": "head", "exitStatus": 0, "status": "ready", "keys": keys,
+         "candidates": keys.count, "selected": keys.count, "skipped": [String: String]()].merging(change) { $1 }
+    }
+
+    /// `--self-mutation-dir` of a folder with those lines in plans.jsonl, or nothing for none.
+    static func plansFolder(_ plans: [[String: Any]], in directory: URL) throws -> [String] {
+        guard !plans.isEmpty else { return [] }
+        let folder = directory.appendingPathComponent("plans-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let lines = try plans.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
+        try (lines.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("plans.jsonl"), atomically: true, encoding: .utf8)
+        return ["--self-mutation-dir", folder.path]
+    }
+
     static func pullRecord(result: String = "passed", since: String? = pullSince, survived: [String]? = nil,
                            line: String? = nil, dirty: Bool = false, builtFromHead: Bool = true,
                            baseCommit: String = String(repeating: "7", count: 40)) -> String {
@@ -1043,10 +1060,11 @@ import Testing
             func on(_ head: String, _ record: String) -> String {
                 record.replacingOccurrences(of: Self.pullHead, with: head)
             }
-            func judged(_ lines: [String], facts: [String: Any] = [:], replay name: String = "per-pull") throws -> Result {
+            func judged(_ lines: [String], facts: [String: Any] = [:], replay name: String = "per-pull",
+                        plans: [[String: Any]] = []) throws -> Result {
                 let path = directory.appendingPathComponent("results-\(UUID().uuidString).jsonl")
                 try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
-                return try Self.run(replay(facts, name), ["--local", path.path])
+                return try Self.run(replay(facts, name), ["--local", path.path] + (try Self.plansFolder(plans, in: directory)))
             }
             func row(_ lines: [String]) throws -> [String: Any] { try #require(try judged(lines).pulls["#501"]) }
 
@@ -1124,6 +1142,31 @@ import Testing
                                 later(on(earlier, Self.pullRecord(since: earlierSince)))],
                                facts: ["code diff \(earlierSince) \(Self.pullSince)": "Sources/Other.swift\n"])
                     .pulls["#501"]?["status"] as? String == "incomplete")
+            // ... unless a plan at the merged head, since its merge base, makes the same mutants as the run (#558): then
+            // the run counts, and every mutant it detected runs again at the candidate, whether a test changed or not
+            let counting = { (line: String) in killing(on(earlier, Self.pullRecord(since: earlierSince, line: line))) }
+            let one = "self-mutation: 1 mutants: 1 Killed"
+            let moved: [String: Any] = ["code diff \(earlierSince) \(Self.pullSince)": "Sources/Other.swift\n",
+                                        "contains \(earlier) \(a1)": true, "contains \(earlier) \(b2)": true]
+            let agreed = try judged([counting(one)], facts: moved, replay: "per-pull-tests-changed", plans: [Self.plan([key])])
+            #expect(agreed.pulls["#501"]?["status"] as? String == "passed", "\(agreed.pulls)")
+            let again = try #require(retests(agreed).first)
+            #expect(again["keys"] as? [String] == [key] && again["status"] as? String == "missing", "\(again)")
+            #expect((again["reason"] as? String)?.contains("main changed code after the run's merge base") == true, "\(again)")
+            // ... not with other keys, a plan that does not count, another head, or a run whose results do not name
+            // every mutant it made
+            for (plans, line) in [([Self.plan([key, "Sources/A.swift::f()::op::9"])], one),
+                                  ([Self.plan([key], change: ["dirty": true])], one),
+                                  ([Self.plan([key], change: ["builtFromHead": false])], one),
+                                  ([Self.plan([key], change: ["runOptionsOf": NSNull()])], one),
+                                  ([Self.plan([key], change: ["status": "needsInput"])], one),
+                                  ([Self.plan([key], change: ["head": earlier])], one),
+                                  ([Self.plan([key], change: ["arguments": ["--since", Self.pullSince, "--max-mutants", "1"]])], one),
+                                  ([Self.plan([key]), Self.plan([key, "Sources/A.swift::f()::op::9"])], one),
+                                  ([Self.plan([key])], "self-mutation: 2 mutants: 1 Killed, 1 CompileError")] {
+                let row = try judged([counting(line)], facts: moved, replay: "per-pull-tests-changed", plans: plans)
+                #expect(row.pulls["#501"]?["status"] as? String == "incomplete", "\(plans) \(line): \(row.pulls)")
+            }
             // ... and a failure of such a run still fails the row: a newer failure is not hidden behind an older pass
             #expect(try judged([Self.pullRecord(), later(on(earlier, Self.pullRecord(result: "failed", since: earlierSince)))],
                                facts: ["code diff \(earlierSince) \(Self.pullSince)": "Sources/Other.swift\n"])
@@ -1359,6 +1402,19 @@ import Testing
                                                 .pulls["#501"])
             #expect(passedBefore["status"] as? String == "incomplete", "\(passedBefore)")
             #expect((passedBefore["reason"] as? String)?.contains("main changed code") == true, "\(passedBefore)")
+            // ... unless a plan at the merged head makes the same mutants as the whole run (#558): then it counts with
+            // the run of --only, and every mutant detected runs again at the candidate
+            let movedFacts = rebased.merging(["code diff \(base) \(Self.pullSince)": "Sources/C.swift\n"]) { $1 }
+            let planned = try Self.plansFolder([Self.plan([explained, detected, killed])], in: directory)[1]
+            let afterPlan = try judged([record()], runs: [onlyRun(), planned], facts: movedFacts)
+            let planRow = try #require(afterPlan.pulls["#501"])
+            #expect(planRow["status"] as? String == "passed", "\(planRow)")
+            #expect((planRow["reason"] as? String)?.contains("a plan at the merged head makes the same 3 mutants") == true, "\(planRow)")
+            let planRetests = (afterPlan.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
+            #expect(planRetests.first?["keys"] as? [String] == [detected, killed].sorted(), "\(planRetests)")
+            // ... not when the plan makes another mutant
+            let otherPlan = try Self.plansFolder([Self.plan([explained, detected, killed, "Sources/A.swift::f()::op::9"])], in: directory)[1]
+            #expect(try status([record()], runs: [onlyRun(), otherPlan], facts: movedFacts) == "failed")
             // ... but not when the pull request's own change of the code differs after the rebase
             #expect(try status([record()], runs: [onlyRun()],
                                facts: rebased.merging(["change \(Self.pullSince) \(Self.pullHead) \(paths)":

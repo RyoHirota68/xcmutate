@@ -173,7 +173,20 @@ calls.
    the two merge bases (the files of (2) below), the run does not count: that code is the tool that makes and judges
    the mutants of the pull request's lines, so the merged head may have mutants that the run did not make, or tests
    that no longer detect what it detected. A pass of such a run leaves the row incomplete, and a failure of it still
-   fails the row ([#557](https://github.com/RyoHirota68/xcmutate/issues/557)). Its scripts, too, must fail self-mutation on a Survived mutant (#226). When the merged head is not in
+   fails the row ([#557](https://github.com/RyoHirota68/xcmutate/issues/557)). It counts again when
+   `scripts/self-mutation.sh --plan`, run at the merged head on a clean tree (given nothing, or `--since` the merged
+   head's merge base), shows that the merged head makes the same mutants
+   ([#558](https://github.com/RyoHirota68/xcmutate/issues/558)). A head merged before #558 has a script without
+   `--plan`: there run the script of a newer checkout with `SELF_MUTATION_TREE=<a clean worktree at the merged head>`,
+   which plans in that worktree after checking that its own script gives the run the same options. `--plan` builds the
+   tool from the head (the HEAD and the state of the tree are taken before the build and checked after it) and runs
+   `xcmutate plan` with the options of the run, which takes the steps of `run` up to the list of mutants without a
+   build of the package or a test, and appends the keys of the mutants to `plans.jsonl` next to `selection.json`; give
+   that folder with `--self-mutation-dir`. The keys must be the same set as those that the run's line names: the
+   mutants its tests detected, the Survived and the NotReached ones, as many as its line counts (a run with another
+   result, such as a mutant that did not compile, cannot be compared). Then every mutant that the run detected, and
+   every one it did not reach, runs again at the candidate as below, whether a test changed or not: the code that its
+   tests run changed. Its scripts, too, must fail self-mutation on a Survived mutant (#226). When the merged head is not in
    the clone, the row says so (`git fetch origin pull/<number>/head`). A run of `checks.yml` counts only on the head
    itself. A pull request that changes only tests gets no row, and no pull request's run mutates the lines of earlier
    ones again.
@@ -192,6 +205,9 @@ calls.
    the same files alone are not enough). A newest whole run whose merge base `main` changed code after leaves the row
    incomplete, as a run of the same change does ([#557](https://github.com/RyoHirota68/xcmutate/issues/557)), and
    a detection by a run of `--only` at such a head counts for nothing, while a miss there still decides as below.
+   With a plan at the merged head that makes the same mutants as the whole run, both count, and every mutant detected
+   on A or by such a run of `--only`, and every one NotReached on A, runs again at the candidate
+   ([#558](https://github.com/RyoHirota68/xcmutate/issues/558)).
    (3) Each mutant that Survived on A is detected (Killed, Crash, Timeout or Accepted) by the newest run of `--only`
    that names it, given nothing but `--only`, made after the run on A at a head B with the same code, by a test added
    after A (no function of its name in `Tests/` at A), and no run of `--only` at B, or at another head with the same
