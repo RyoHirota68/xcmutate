@@ -32,6 +32,8 @@ import Testing
         var summary: TestSummary? = Fake.passed(3)
         var suites: [TestSuiteInfo]?
         var trace = "R 0\nA 1\n"
+        /// The trace is added to what the file holds, as the helper appends its lines, instead of replacing it.
+        var appendsTrace = false
         var testLog = ""
         /// Called during each run of the tests, after its log was written.
         var duringTests: () -> Void = {}
@@ -62,7 +64,10 @@ import Testing
         func testWithoutBuilding(_ xcode: Xcode, xctestrun: URL, environment: [String: String], resultBundle: URL, log: URL,
                                  timeout: TimeInterval?, watch: LogWatch?) throws -> ProcessOutcome {
             environments.append(environment)
-            if let path = environment["TEST_RUNNER_\(session.names.trace)"] { try trace.write(toFile: path, atomically: true, encoding: .utf8) }
+            if let path = environment["TEST_RUNNER_\(session.names.trace)"] {
+                let earlier = appendsTrace ? (try? String(contentsOfFile: path, encoding: .utf8)) ?? "" : ""
+                try (earlier + trace).write(toFile: path, atomically: true, encoding: .utf8)
+            }
             try testLog.write(to: log, atomically: true, encoding: .utf8)
             if let suites {
                 try FileManager.default.createDirectory(at: resultBundle, withIntermediateDirectories: true)
@@ -74,8 +79,11 @@ import Testing
 
         /// Called each time the summary of a run is read.
         var duringSummary: () -> Void = {}
+        /// How many times the summary of a run was read.
+        var summariesRead = 0
 
         func summary(of bundle: URL) -> TestSummary? {
+            summariesRead += 1
             duringSummary()
             return summary
         }

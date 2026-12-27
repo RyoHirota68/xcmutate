@@ -69,6 +69,8 @@ extension PreparationStageTests {
                 let final = try session.finalBaseline(worker: 0, xcode: session.xcode, xctestrun: fake.xctestrunFiles.chosen!, expectedTests: 3,
                                                       numbered: false, runner: fake) { _, _ in }
                 #expect(final.check == .stopped && final.warning == nil && final.seconds == 10)
+                // A run that the stop ended has no result worth reading
+                #expect(fake.summariesRead == (duringRead ? 1 : 0))
             }
         }
     }
@@ -180,6 +182,92 @@ extension PreparationStageTests {
         }
     }
 
+    /// A survivor that the selection by reach cannot narrow makes the run take every selected test.
+    @Test func anInfectionRunTakesEveryTestWhenASurvivorHasNoSelection() throws {
+        try withSession { session, _ in
+            let fake = Fake(session: session)
+            var reach = TestReach()
+            reach.reached = [0, 1]
+            reach.suites = [0: ["A"]]
+            reach.tests = [0: ["A/one()", "A/two()"]]
+            let selector = ReachSelector(reach: reach, suites: [TestSuiteInfo(bundle: "T", name: "A", identifier: "A", testCount: 2, seconds: 1),
+                                                               TestSuiteInfo(bundle: "T", name: "B", identifier: "B", testCount: 2, seconds: 1)], totalTestCount: 4)
+            var xcodes: [Xcode] = []
+            let runner = RecordingXcode(fake: fake) { xcodes.append($0) }
+            _ = session.infectionPass(observedSurvivors: [0, 1], interrupted: false, selector: selector, xcode: session.xcode,
+                                      xctestrun: fake.xctestrunFiles.chosen!, baselineSeconds: 10, runner: runner)
+            #expect(xcodes.count == 1 && xcodes[0].options.onlyTesting == session.xcode.options.onlyTesting)
+        }
+    }
+
+    /// With `--runner swiftpm` the run does not trace its tests, even with `--select-tests reach`.
+    @Test func anInfectionRunWithSwiftPMIsNotTraced() throws {
+        try withSession({ $0.selectTestsByReach = true }) { session, _ in
+            let fake = Fake(session: session)
+            var xcode = session.xcode
+            xcode.options.runner = .swiftpm
+            _ = session.infectionPass(observedSurvivors: [0], interrupted: false, selector: nil, xcode: xcode,
+                                      xctestrun: fake.xctestrunFiles.chosen!, baselineSeconds: 10, runner: fake)
+            #expect(fake.environments.count == 1)
+            #expect(fake.environments[0]["TEST_RUNNER_\(session.names.trace)"] == nil && fake.environments[0]["TEST_RUNNER_\(session.names.testTrace)"] == nil)
+        }
+    }
+
+    /// What an earlier run left in the record, the trace, the traced log and the result bundle is not read as this
+    /// run's: the record starts empty (and exists, since the helper only appends to it), the trace starts empty, the
+    /// traced log is replaced, and the result bundle is removed unless the bundles are kept.
+    @Test func anInfectionRunReadsNothingThatAnEarlierRunLeft() throws {
+        for keep in [false, true] {
+            try withSession({ $0.selectTestsByReach = true; $0.keepResultBundles = keep }) { session, _ in
+                let fake = Fake(session: session)
+                let m = Instrumenter.testTraceMarker
+                let record = session.tracesDirectory.appendingPathComponent("infection")
+                let trace = session.tracesDirectory.appendingPathComponent("infection.trace")
+                let tracedLog = session.logsDirectory.appendingPathComponent("infection-traced.log")
+                let bundle = session.resultsDirectory.appendingPathComponent("infection.xcresult")
+                try "E 1\nI 1\n".write(to: record, atomically: true, encoding: .utf8)
+                try ["\(m) P 100", "Test Case '-[App.OldTests testOld]' started.", "\(m) I 0 100"].joined(separator: "\n").write(to: trace, atomically: true, encoding: .utf8)
+                try "an earlier traced run\n".write(to: tracedLog, atomically: true, encoding: .utf8)
+                fake.appendsTrace = true
+                fake.trace = "\n"
+                fake.testLog = "this run\n"
+                fake.duringTests = {
+                    let environment = fake.environments.last ?? [:]
+                    let path = environment["TEST_RUNNER_\(session.names.infection)"] ?? ""
+                    #expect(FileManager.default.fileExists(atPath: path))
+                    if let handle = FileHandle(forWritingAtPath: path) { handle.seekToEndOfFile(); handle.write(Data("E 0\nI 0\n".utf8)); try? handle.close() }
+                    try? FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+                    // The traced run fails, so that it is made again without the trace
+                    fake.outcome = ProcessOutcome(status: environment["TEST_RUNNER_\(session.names.trace)"] != nil ? 65 : 0, timedOut: false, duration: 10)
+                }
+                let pass = try #require(session.infectionPass(observedSurvivors: [0, 1], interrupted: false, selector: nil, xcode: session.xcode,
+                                                              xctestrun: fake.xctestrunFiles.chosen!, baselineSeconds: 10, runner: fake))
+                #expect(pass.record?.infected == [0] && pass.record?.observed == [0])
+                #expect(try String(contentsOf: tracedLog, encoding: .utf8) == "this run\n")
+                #expect(FileManager.default.fileExists(atPath: bundle.path) == keep)
+            }
+        }
+    }
+
+    /// The trace of an earlier run names no test of this one.
+    @Test func aTracedInfectionRunDoesNotNameATestOfAnEarlierTrace() throws {
+        try withSession({ $0.selectTestsByReach = true }) { session, _ in
+            let fake = Fake(session: session)
+            let m = Instrumenter.testTraceMarker
+            let trace = session.tracesDirectory.appendingPathComponent("infection.trace")
+            try ["\(m) P 100", "Test Case '-[App.OldTests testOld]' started.", "\(m) I 0 100", ""].joined(separator: "\n").write(to: trace, atomically: true, encoding: .utf8)
+            fake.appendsTrace = true
+            fake.trace = ""
+            fake.duringTests = {
+                try? "E 0\nI 0\n".write(toFile: fake.environments.last?["TEST_RUNNER_\(session.names.infection)"] ?? "", atomically: true, encoding: .utf8)
+            }
+            let pass = try #require(session.infectionPass(observedSurvivors: [0], interrupted: false, selector: nil, xcode: session.xcode,
+                                                          xctestrun: fake.xctestrunFiles.chosen!, baselineSeconds: 10, runner: fake))
+            #expect(pass.record?.infected == [0])
+            #expect(pass.infectedBy.isEmpty)
+        }
+    }
+
     // MARK: - The store of --reuse
 
     /// What this run detected is kept only after every check passed, with the toolchain known and no warning
@@ -226,11 +314,11 @@ extension PreparationStageTests {
         try withSession({ config in
             let entries = ["Calc.swift::gone::boundary::0000000000000000", "Gone.swift::f::boundary::0000000000000000",
                            "Calc.swift::gone::no-such-operator::0000000000000000", "Calc.swift::gone::min-max::0000000000000000",
-                           "Skipped.swift::f::boundary::0000000000000000"]
+                           "Skipped.swift::f::boundary::0000000000000000", "Unscanned.swift::f::boundary::0000000000000000"]
             config.generatorOptions.operators.remove(.minMax)
             config.accepted = AcceptedFile(accepted: entries.map { .init(key: $0, reason: "test", location: nil, acceptedAt: "2026-12-27") })
             config.files.append("Skipped.swift")
-        }, others: ["Skipped.swift": "func f() {}\n"]) { session, selection in
+        }, others: ["Skipped.swift": "func f() {}\n", "Unscanned.swift": "func f() {}\n"]) { session, selection in
             let m = selection.selected
             keys = [m[0].key, m[1].key, m[2].key]
             var config = session.config
