@@ -775,6 +775,16 @@ struct LimitsAndReportingTests {
         #expect(SharedProcessChoice.unitStarts(targets: [], suiteSeconds: ["A/S": 1], narrowed: nil).starts == nil)
         // Without a launch time there is nothing to weigh
         #expect(SharedProcessChoice.decide(mutants: 100, launchSeconds: nil, starts: four, narrowed: false).used == false)
+
+        // Without suite times: the baseline after its first launch ran the tests of all units together (measured on
+        // the fixture's two targets in two configurations with 5 s of tests each: 31.0 s, 6.4 s until the first test)
+        let together = SharedProcessChoice.decide(mutants: 9, launchSeconds: 6.4, allUnitsTestSeconds: 24.6, units: 4)
+        #expect(together.used == false)
+        #expect(together.perUnit == true)
+        #expect(together.reason == "one process per mutant: too few mutants for the start of a shared process to pay off (9 mutants × 6.4 s per launch = 58 s < 4 units × 6.4 s launch + 24.6 s + 24.6 s of the tests without mutants of all units together, as long as the baseline after its first launch = 75 s)")
+        #expect(SharedProcessChoice.decide(mutants: 12, launchSeconds: 6.4, allUnitsTestSeconds: 24.6, units: 4).used == true)
+        // Charged once per unit, the same tests asked for 35 mutants
+        #expect(SharedProcessChoice.decide(mutants: 34, launchSeconds: 6.4, startupRunSeconds: 24.6, units: 4).used == false)
     }
 
     /// A choice that an earlier version wrote (without `perUnit`) is still read on --resume.

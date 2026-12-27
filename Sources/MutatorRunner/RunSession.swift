@@ -2005,8 +2005,11 @@ public final class RunSession {
         let tests = timeouts.suiteSeconds.isEmpty ? max(baselineSeconds - (launch ?? 0), 0) : timeouts.suiteSeconds.values.reduce(0, +)
         var choice = SharedProcessChoice.decide(mutants: mutants, launchSeconds: launch, startupRunSeconds: tests,
                                                 secondRunSeconds: units == 1 ? secondRun : nil, units: units)
-        // Several units: each runs only its own target's tests at its start, when the baseline's suite times say which
-        if units > 1, !timeouts.suiteSeconds.isEmpty {
+        // Several units: each runs only its own target's tests at its start, when the baseline's suite times say which;
+        // without them, the baseline's tests are those of all units together
+        if units > 1, timeouts.suiteSeconds.isEmpty {
+            choice = SharedProcessChoice.decide(mutants: mutants, launchSeconds: launch, allUnitsTestSeconds: tests, units: units)
+        } else if units > 1 {
             let resolved = suitesNamed ? SharedProcessChoice.unitStarts(targets: targets, suiteSeconds: timeouts.suiteSeconds, narrowed: reachedSuites)
                                        : (starts: nil, unresolved: "a suite of the baseline has no identifier")
             if let starts = resolved.starts {
