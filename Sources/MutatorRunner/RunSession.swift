@@ -962,28 +962,11 @@ public final class RunSession {
             finalBaseline: { index in
                 // Run the baseline once more at the end. If it fails, either app data (UserDefaults, DB, etc.) was carried
                 // over between mutant runs or there are flaky tests, and the results cannot be trusted
-                let suffix = index == 0 ? "" : "-w\(index)"
-                let finalLog = logsDirectory.appendingPathComponent("baseline-final\(suffix).log")
-                finalRun.value = (finalLog, finalBaselineCount > 1 ? index : nil)
-                let finalBundle = resultsDirectory.appendingPathComponent("baseline-final\(suffix).xcresult")
-                let finalOutcome = try workers[index].xcode.testWithoutBuilding(xctestrun: xctestrun, environment: [:], resultBundle: finalBundle,
-                                                                                log: finalLog, timeout: config.baselineTimeout)
-                durations.finalBaselineSeconds += finalOutcome.duration
-                // A run that the stop ended says nothing about state left behind, nor does a result that the stop kept
-                // from being read
-                guard !stop.isStopped else { return .stopped }
-                let finalSummary = TestSummary.load(finalBundle, interruptedBy: stop)
-                guard !stop.isStopped else { return .stopped }
-                let place = Self.finalBaselinePlace(worker: index, description: workers[index].xcode.placeDescription)
-                if finalOutcome.status != 0 || finalOutcome.timedOut || (finalSummary?.failedTests ?? 1) > 0 {
-                    let failures = finalSummary?.failures.prefix(3).map(\.test).joined(separator: ", ") ?? "unknown"
-                    warnings.append(RunWarning(kind: "stateLeak", message: "The baseline failed when run again after all mutants\(place) (\(failures)). State left by earlier runs (UserDefaults, files, databases) or flaky tests may have affected the results. Log: \(finalLog.path)"))
-                    return .stateLeak
-                } else if let finalSummary, finalSummary.totalTestCount != evidence.testCount {
-                    warnings.append(RunWarning(kind: "stateLeak", message: "The baseline ran \(finalSummary.totalTestCount) tests when run again after all mutants\(place); the first baseline ran \(evidence.testCount). The set of tests is not stable, so the results may not be comparable. Log: \(finalLog.path)"))
-                    return .stateLeak
-                }
-                return .passed
+                let final = try finalBaseline(worker: index, xcode: workers[index].xcode, xctestrun: xctestrun, expectedTests: evidence.testCount,
+                                              numbered: finalBaselineCount > 1, runner: preparation) { log, worker in finalRun.value = (log, worker) }
+                durations.finalBaselineSeconds += final.seconds
+                if let warning = final.warning { warnings.append(warning) }
+                return final.check
             },
             onStop: { phase in
                 switch phase {
@@ -1005,79 +988,13 @@ public final class RunSession {
             warnings.append(RunWarning(kind: "journal", message: message))
         }
 
-        // Infection (--record-infection): with every verdict made and the final baseline done, the tests that reach the
-        // observed survivors run once more with all mutants off, and their switches compare the mutated values with
-        // the original ones. Nothing that decides a verdict, a timeout or a test selection comes after this run; if it
-        // does not pass, the survivors are reported without infection. Not with --time-limit, which this run could
-        // exceed, and not after an interrupt
+        // Infection (--record-infection): the survivors' comparisons, after every verdict and the final baseline
         let observedSurvivors = results.values.filter { $0.status == .survived && observing.contains($0.mutant.id) }.map(\.mutant.id)
-        if !observedSurvivors.isEmpty, !interrupted, config.timeLimit == nil {
-            var suites: Set<String> = []
-            var whole = selector == nil
-            for id in observedSurvivors {
-                if let selection = selector?.selection(for: id) { suites.formUnion(selection.onlyTesting) } else { whole = true }
-            }
-            var infectionXcode = runXcode
-            if !whole { infectionXcode.options.onlyTesting = suites.sorted() }
-            let record = tracesDirectory.appendingPathComponent("infection")
-            let infectionLog = logsDirectory.appendingPathComponent("infection.log")
-            let infectionBundle = resultsDirectory.appendingPathComponent("infection.xcresult")
-            // With --select-tests reach and xcodebuild, the test process writes its standard error into a trace of its
-            // own, as in the baseline, and the helper marks there the first difference of each switch between the lines
-            // of the tests: that names the test that saw it (`InfectionWitness`). Not with swift test, whose traced run
-            // is made of other commands
-            let witnessTrace = tracesDirectory.appendingPathComponent("infection.trace")
-            var tracesTests = policy.narrowsByReach && infectionXcode.options.runner != .swiftpm
-            beginPhase("infection", hint: {
-                RunProgress.testProgress(inLogs: RunProgress.testLogs(infectionLog.path, trace: tracesTests ? witnessTrace.path : nil))?.text("so far")
-            })
-            progress("infection: running \(whole ? "the selected tests" : "the \(suites.count) suites that reach them") once more without mutants, comparing the mutated values of \(observedSurvivors.count) Survived...")
-            func compare(traced: Bool) -> (outcome: ProcessOutcome?, summary: TestSummary?, passed: Bool) {
-                // The helper opens the record for each line it appends and does not create it
-                try? FileManager.default.removeItem(at: record)
-                FileManager.default.createFile(atPath: record.path, contents: nil)
-                var environment = ["TEST_RUNNER_\(names.infection)": record.path]
-                if traced {
-                    try? FileManager.default.removeItem(at: witnessTrace)
-                    environment["TEST_RUNNER_\(names.trace)"] = witnessTrace.path
-                    environment["TEST_RUNNER_\(names.testTrace)"] = "1"
-                }
-                let outcome = try? infectionXcode.testWithoutBuilding(
-                    xctestrun: xctestrun, environment: environment,
-                    resultBundle: infectionBundle, log: infectionLog, timeout: baselineOutcome.duration * config.timeoutFactor + config.timeoutConstant)
-                let summary = TestSummary.load(infectionBundle, interruptedBy: stop)
-                if !config.keepResultBundles { try? FileManager.default.removeItem(at: infectionBundle) }
-                let passed = outcome.map { $0.status == 0 && !$0.timedOut } == true && summary.map { $0.failedTests == 0 && $0.totalTestCount > 0 } == true
-                return (outcome, summary, passed)
-            }
-            var (outcome, _, passed) = compare(traced: tracesTests)
-            // The selection of this run is not the baseline's, so the test running when a file's first switch redirects
-            // the standard error may be another one, and a test that reads its own standard error can fail for it.
-            // Then the run is made once more as without the trace, so that only `infectedBy` is lost (not after a
-            // timeout or an interrupt)
-            if tracesTests, !passed, outcome?.timedOut != true, !stop.isStopped {
-                let tracedLog = logsDirectory.appendingPathComponent("infection-traced.log")
-                try? FileManager.default.removeItem(at: tracedLog)
-                try? FileManager.default.moveItem(at: infectionLog, to: tracedLog)
-                progress("infection: the run with the trace of the tests did not pass (log: \(tracedLog.path)); running it again without that trace, so no test is named")
-                tracesTests = false
-                (outcome, _, passed) = compare(traced: false)
-            }
-            if let outcome, passed {
-                let parsed = InfectionRecord.parse((try? String(contentsOf: record, encoding: .utf8)) ?? "")
-                infection = parsed
-                let differed = parsed.infected.intersection(observedSurvivors)
-                progress(String(format: "infection: %.1fs; of %d Survived compared, %d never had another value, %d had one", outcome.duration,
-                                observedSurvivors.count, parsed.observed.intersection(observedSurvivors).subtracting(parsed.infected).count,
-                                differed.count))
-                if tracesTests, !differed.isEmpty {
-                    let text = (try? Data(contentsOf: witnessTrace)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-                    infectedBy = InfectionWitness.parse(text).tests.filter { differed.contains($0.key) }
-                    progress("infection: the test that saw the other value is known for \(infectedBy.count) of them (trace: \(text.utf8.count) bytes)")
-                }
-            } else {
-                warnings.append(RunWarning(kind: "infectionCheckDropped", message: "The run that compares the mutated values of the Survived did not pass\(outcome?.timedOut == true ? " (timed out)" : ""); they are reported without telling whether the tests changed the mutated value. The verdicts are not affected. Log: \(infectionLog.path)"))
-            }
+        if let pass = infectionPass(observedSurvivors: observedSurvivors, interrupted: interrupted, selector: selector, xcode: runXcode,
+                                    xctestrun: xctestrun, baselineSeconds: baselineOutcome.duration, runner: preparation) {
+            infection = pass.record
+            infectedBy = pass.infectedBy
+            if let warning = pass.warning { warnings.append(warning) }
         }
 
         durations.confirmation = .init(mode: config.confirmKills.rawValue, controlRuns: executor.controlRuns, controlSeconds: executor.controlSeconds,
@@ -1140,49 +1057,18 @@ public final class RunSession {
             progress(breakdown.line)
         }
 
-        // Keep what this run killed for later runs (--reuse). A run whose final baseline failed, or did not take place
-        // because the run was interrupted, is not a source of results, nor one that continued a run whose check cannot
-        // be repeated
-        if config.reuse, let state = reuseState, !reuseEnvironment.isEmpty, runEnd.allowsReuse, checksNotRepeated.isEmpty,
-           !warnings.contains(where: { $0.kind == "stateLeak" }) {
-            let store = Reuse.updated(reuseStore, environment: reuseEnvironment, state: state, results: selected.compactMap { results[$0.id] },
-                                      declarations: reuseDeclarations, commit: commit.flatMap { $0.dirty ? nil : $0.sha },
-                                      confirmation: config.confirmKills)
-            do {
-                try store.save(to: reuseStoreURL)
-                reuseSummary?.storedCount = store.entries.count
-            } catch {
-                warnings.append(RunWarning(kind: "reuseStore", message: "The results for --reuse could not be written to \(reuseStoreURL.path): \(error)"))
-            }
-        }
+        // Keep what this run killed for later runs (--reuse), when every check passed
+        let stored = storeForReuse(state: reuseState, environment: reuseEnvironment, store: reuseStore, declarations: reuseDeclarations,
+                                   results: selected.compactMap { results[$0.id] }, commit: commit, allowed: runEnd.allowsReuse,
+                                   checksNotRepeated: checksNotRepeated, warnings: warnings)
+        if let count = stored.storedCount { reuseSummary?.storedCount = count }
+        if let warning = stored.warning { warnings.append(warning) }
 
         // Accepted: Accepted if not detected, a warning if detected. Those that no longer exist also produce a warning
-        let acceptedKeys = config.accepted.keys
-        if !acceptedKeys.isEmpty {
-            var killed: [String] = []
-            for (id, result) in results where acceptedKeys.contains(result.mutant.key) {
-                if result.status.isUndetected {
-                    results[id]?.status = .accepted
-                } else if result.status.isDetected {
-                    killed.append(result.mutant.key)
-                    warnings.append(RunWarning(kind: "acceptedButKilled", message: "accepted mutant is detected now; remove it from \(AcceptedFile.defaultName)", key: result.mutant.key))
-                }
-            }
-            let scannedFiles = Set(config.files)
-            let stale = acceptedKeys.filter { key in
-                let parts = key.components(separatedBy: "::")
-                let file = parts.first ?? ""
-                // An entry for an operator that is switched off now is not stale: it applies again when the operator is back
-                if parts.count >= 4, let op = MutationOperator(rawValue: parts[2]), !config.generatorOptions.operators.contains(op) { return false }
-                // A file that no longer exists (deleted, renamed or moved) has no mutant under its old path, whatever was scanned
-                if !fm.fileExists(atPath: config.root.appendingPathComponent(file).path) { return true }
-                return scannedFiles.contains(file) && skipped[file] == nil && !allKeys.contains(key)
-            }.sorted()
-            for key in stale {
-                warnings.append(RunWarning(kind: "staleAccepted", message: "accepted mutant no longer exists; remove it from \(AcceptedFile.defaultName)", key: key))
-            }
-            acceptance = RunReport.Acceptance(killed: killed.sorted(), stale: stale)
-        }
+        let accepted = self.acceptance(of: results, allKeys: allKeys, skipped: skipped)
+        for id in accepted.acceptedIDs { results[id]?.status = .accepted }
+        warnings += accepted.warnings
+        acceptance = accepted.acceptance
 
         return finalize(baseline: baseline)
     }

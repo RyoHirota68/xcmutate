@@ -72,12 +72,18 @@ import Testing
             return outcome
         }
 
-        func summary(of bundle: URL) -> TestSummary? { summary }
+        /// Called each time the summary of a run is read.
+        var duringSummary: () -> Void = {}
+
+        func summary(of bundle: URL) -> TestSummary? {
+            duringSummary()
+            return summary
+        }
     }
 
     /// A session over one file of four functions, with the files of `others` (by path) beside it, its work copy, logs
     /// and journal in place, and its selection. Those of `others` under `Sources/` are mutated too.
-    private func withSession(_ change: (inout RunConfiguration) -> Void = { _ in }, others: [String: String] = [:],
+    func withSession(_ change: (inout RunConfiguration) -> Void = { _ in }, others: [String: String] = [:],
                              progress: ProgressRecorder = .process, stop: RunStop = RunStop(),
                              beforeJournal: (RunSession) throws -> Void = { _ in },
                              _ body: (RunSession, SelectedMutants) throws -> Void) throws {
@@ -118,21 +124,21 @@ import Testing
         try body(session, selection)
     }
 
-    private func build(_ session: RunSession, _ selection: SelectedMutants, _ fake: Fake) throws -> BuiltMutants {
+    func build(_ session: RunSession, _ selection: SelectedMutants, _ fake: Fake) throws -> BuiltMutants {
         try session.buildMutants(selection.selected, sources: selection.sources, removedBesidePackage: [], runner: fake)
     }
 
     /// A compiler error at `line` and `column` of the work copy's `Calc.swift`, as a log line. In the embedded file,
     /// line 1 holds mutant 0, line 2 mutant 1, line 3 mutants 2 to 4 (3 with no infection check) and line 4 mutant 5
     /// (with none); column 1 is in no mutant's branch.
-    private func error(_ session: RunSession, line: Int, column: Int = 1, file: String = "Calc.swift") -> String {
+    func error(_ session: RunSession, line: Int, column: Int = 1, file: String = "Calc.swift") -> String {
         session.sourceDirectory.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent(file).path
             + ":\(line):\(column): error: cannot convert value of type 'Int' to expected argument type 'Bool'\n"
     }
 
     /// The position of the start of mutant `id`'s branch, or of the copy that its infection check holds, in the
     /// embedded `Calc.swift`.
-    private func position(of id: Int, copy: Bool = false, in session: RunSession) throws -> (line: Int, column: Int) {
+    func position(of id: Int, copy: Bool = false, in session: RunSession) throws -> (line: Int, column: Int) {
         let map = try #require(session.branchMaps["Calc.swift"])
         let start = try #require(copy ? session.copyMaps["Calc.swift"]?[id]?.start : map.branches[id]?.start)
         let before = Array(map.text.utf8.prefix(start))
@@ -141,7 +147,7 @@ import Testing
     }
 
     /// The stage and message of the `RunError` that `body` throws.
-    private func refusal(_ body: () throws -> Void) -> (stage: String, message: String)? {
+    func refusal(_ body: () throws -> Void) -> (stage: String, message: String)? {
         do {
             try body()
             return nil
@@ -153,7 +159,7 @@ import Testing
     }
 
     /// Whether `body` throws `RunError.interrupted`.
-    private func interrupts(_ body: () throws -> Void) -> Bool {
+    func interrupts(_ body: () throws -> Void) -> Bool {
         do {
             try body()
             return false
@@ -882,7 +888,7 @@ import Testing
 
     // MARK: - The baseline
 
-    private func baseline(_ session: RunSession, _ selection: SelectedMutants, _ fake: Fake, mode: String? = "all") throws -> BaselineResult {
+    func baseline(_ session: RunSession, _ selection: SelectedMutants, _ fake: Fake, mode: String? = "all") throws -> BaselineResult {
         try session.runBaseline(Xcode(options: session.config.xcode, derivedData: session.derivedData), xctestrun: fake.xctestrunFiles.chosen!,
                                 active: selection.selected, sampling: nil, shard: nil, testSelectionMode: mode, runner: fake)
     }
