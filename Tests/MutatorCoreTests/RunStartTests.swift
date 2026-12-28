@@ -111,6 +111,56 @@ import Testing
         }
     }
 
+    /// A journal of the form that records one observation per line has the same fingerprint (the form is part of it
+    /// only through the tool's version), and is still refused: a line may be half of a mutant's result.
+    @Test func aResumeOfAJournalOfTheOlderFormIsRefused() throws {
+        try withRepository { _, config in
+            let (first, selected) = try session(config)
+            _ = try first.startJournal(selected: selected)
+            first.journal.close()
+            try Self.appendOlderObservation(to: first.journal.url)
+            var resuming = config
+            resuming.resume = true
+            let (second, _) = try session(resuming)
+            do {
+                _ = try second.startJournal(selected: selected)
+                Issue.record("the resume was not refused")
+            } catch let RunError.stage(stage, message, _) {
+                #expect(stage == "resume")
+                #expect(message.contains("records one observation per line, a form this version does not continue"))
+            }
+        }
+    }
+
+    /// A run started anew over the record of a run with the same sources and options that did not finish says that
+    /// it discards those results.
+    @Test func aNewRunSaysThatItDiscardsTheResultsOfAnUnfinishedOne() throws {
+        try withRepository { _, config in
+            let (first, selected) = try session(config)
+            _ = try first.startJournal(selected: selected)
+            first.journal.close()
+            try Self.appendOlderObservation(to: first.journal.url)
+            let recording = try PreparationStageTests.Recording()
+            let (second, _) = try session(config, progress: recording.recorder)
+            let started = try second.startJournal(selected: selected)
+            second.journal.close()
+            #expect(started.checksNotRepeated.isEmpty && started.stateLeaks.isEmpty)
+            #expect(recording.printed.lines.contains { $0.hasPrefix("note: the run started at ") && $0.hasSuffix(" with the same sources and options did not finish; its 1 results are discarded now. --resume would have continued from them") })
+            // The new record replaces the earlier one
+            let started2 = Journal(url: second.journal.url)
+            #expect(started2.load() && started2.recordedCount == 0)
+        }
+    }
+
+    /// Appends one line of the older form (one observation by itself) to the journal at `url`.
+    static func appendOlderObservation(to url: URL) throws {
+        let line = #"{"observation":{"key":"k1","id":0,"attempt":1,"exitStatus":0,"timedOut":false,"activated":true,"durationSeconds":1,"timeoutSeconds":10}}"# + "\n"
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(line.utf8))
+    }
+
     // MARK: - The work copy
 
     @Test func theWorkCopyHoldsTheFilesThatGitKnowsAndIsAPhase() throws {
@@ -153,6 +203,50 @@ import Testing
         }
     }
 
+    /// A run that is stopped while `--prepare` runs ends as interrupted, not as a failed command: the command was
+    /// stopped by the run.
+    @Test func aRunStoppedDuringThePrepareCommandIsInterrupted() throws {
+        try withRepository { _, config in
+            var prepared = config
+            prepared.prepareCommand = "sleep 60"
+            let session = RunSession(config: prepared)
+            try FileManager.default.createDirectory(at: session.logsDirectory, withIntermediateDirectories: true)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { session.stop.stop(.interrupted) }
+            do {
+                _ = try session.prepareWorkCopy()
+                Issue.record("the stop did not end the stage")
+            } catch RunError.interrupted {
+            }
+        }
+    }
+
+    /// `--package`: the workspaces and projects beside `Package.swift` are removed from the copy, not from the tree.
+    @Test func thePackageBuildRemovesTheProjectsBesideItInTheCopy() throws {
+        try withRepository { root, config in
+            try "// swift-tools-version:5.9\n".write(to: root.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+            let project = root.appendingPathComponent("App.xcodeproj")
+            try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+            try "{}\n".write(to: project.appendingPathComponent("project.pbxproj"), atomically: true, encoding: .utf8)
+            var package = config
+            package.xcode.workingDirectory = RunSession(config: config).sourceDirectory.path
+            let recording = try PreparationStageTests.Recording()
+            let session = RunSession(config: package, progress: recording.recorder)
+            try FileManager.default.createDirectory(at: session.logsDirectory, withIntermediateDirectories: true)
+            let copy = try session.prepareWorkCopy()
+            #expect(copy.removedBesidePackage == ["App.xcodeproj"])
+            #expect(!FileManager.default.fileExists(atPath: session.sourceDirectory.appendingPathComponent("App.xcodeproj").path))
+            #expect(FileManager.default.fileExists(atPath: project.path))
+            #expect(recording.printed.lines.contains("work copy: removed App.xcodeproj beside Package.swift in the copy, so that xcodebuild builds the package (--package)"))
+
+            // With a project or workspace given, xcodebuild builds that one: nothing is removed
+            var given = package
+            given.xcode.container = ["-project", "App.xcodeproj"]
+            let kept = RunSession(config: given)
+            #expect(try kept.prepareWorkCopy().removedBesidePackage.isEmpty)
+            #expect(FileManager.default.fileExists(atPath: kept.sourceDirectory.appendingPathComponent("App.xcodeproj").path))
+        }
+    }
+
     #if os(macOS)
     /// macOS only: the clone is `cp -c` (APFS), and runs on Linux refuse `--package-cache`.
     @Test func thePackageCacheIsClonedOnceIntoDerivedData() throws {
@@ -172,6 +266,40 @@ import Testing
             // A clone that is there already is kept
             _ = try session.prepareWorkCopy()
             #expect(recording.printed.lines.filter { $0.hasPrefix("package cache cloned") }.count == 1)
+        }
+    }
+
+    /// DerivedData of an earlier run without the cache is there already: the clone is made into it.
+    @Test func thePackageCacheIsClonedIntoDerivedDataThatIsThereAlready() throws {
+        try withRepository { root, config in
+            let cache = root.appendingPathComponent(".build/cache")
+            try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+            try "a package\n".write(to: cache.appendingPathComponent("Package.resolved"), atomically: true, encoding: .utf8)
+            var cached = config
+            cached.packageCache = cache
+            let session = RunSession(config: cached)
+            try FileManager.default.createDirectory(at: session.logsDirectory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: session.derivedData.appendingPathComponent("Build"), withIntermediateDirectories: true)
+            _ = try session.prepareWorkCopy()
+            #expect(FileManager.default.fileExists(atPath: session.derivedData.appendingPathComponent("SourcePackages/Package.resolved").path))
+        }
+    }
+
+    @Test func aPackageCacheThatCannotBeClonedStopsTheRunWithItsLog() throws {
+        try withRepository { root, config in
+            var cached = config
+            cached.packageCache = root.appendingPathComponent(".build/no-cache")
+            let session = RunSession(config: cached)
+            try FileManager.default.createDirectory(at: session.logsDirectory, withIntermediateDirectories: true)
+            do {
+                _ = try session.prepareWorkCopy()
+                Issue.record("the failed clone did not stop the run")
+            } catch let RunError.stage(stage, message, log) {
+                #expect(stage == "prepare")
+                #expect(message == "failed to clone the package cache \(cached.packageCache!.path)")
+                #expect(log == session.logsDirectory.appendingPathComponent("package-cache.log").path)
+            }
+            #expect(!FileManager.default.fileExists(atPath: session.derivedData.appendingPathComponent("SourcePackages").path))
         }
     }
     #endif
@@ -202,6 +330,29 @@ import Testing
             #expect(!FileManager.default.fileExists(atPath: session.sourceDirectory.path))
             let lock = try WorkDirectoryLock.acquire(config.workDirectory, purpose: "test")
             lock.release()
+        }
+    }
+
+    /// A resume that takes over checks it cannot repeat says so before the work copy, also when a later stage stops
+    /// the run (here: `--prepare` fails).
+    @Test func aRunThatResumesSaysWhichChecksItCannotRepeat() throws {
+        try withRepository { _, config in
+            // An earlier run that started its record (and stopped at its `--prepare`), and whose record then says that
+            // the checks after its last mutant were started
+            var failing = config
+            failing.prepareCommand = "exit 3"
+            let first = RunSession(config: failing)
+            #expect(throws: RunError.self) { _ = try first.run() }
+            let earlier = Journal(url: first.journal.url)
+            #expect(earlier.load())
+            try earlier.record(checksStarted: [0])
+            earlier.close()
+
+            var resuming = failing
+            resuming.resume = true
+            let recording = try PreparationStageTests.Recording()
+            #expect(throws: RunError.self) { _ = try RunSession(config: resuming, progress: recording.recorder).run() }
+            #expect(recording.printed.lines.contains { $0.hasPrefix("warning: The earlier run ended before its check for state left by earlier runs had an outcome on worker 1. This run cannot repeat that check") })
         }
     }
 }
