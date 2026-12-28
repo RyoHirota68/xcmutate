@@ -648,7 +648,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// another (`unitCounts`), only where every unit's count is known from a run without mutants and they add up to
     /// the baseline's; the suites run first, in the process of the one unit that holds them all (`firstSuitesUnit`).
     /// Neither with `--launch-directly` (`UnitFirstFailure`).
-    private func stopsAtFirstFailure(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?), mutant: Mutant, provisional: Bool) -> Bool {
+    func stopsAtFirstFailure(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?), mutant: Mutant, provisional: Bool) -> Bool {
         guard inputs.runner == nil, inputs.config.stopAtFirstFailure, let setup = inputs.shared else { return false }
         if setup.units.count == 1 {
             guard planned.selected == nil || planned.selected == firstSuites(of: mutant.id)?.suites,
