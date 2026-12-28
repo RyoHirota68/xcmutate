@@ -390,6 +390,16 @@ enum Subprocess {
         func testsWentOn() {
             if extended?.withdrawn == false, !stillEnding() { extended?.withdrawn = true }
         }
+        /// During an extension that is not withdrawn: whether a test started or ended after the line, which withdraws it.
+        func wentOnSinceLine() -> Bool {
+            guard extended?.withdrawn == false, !stillEnding() else { return false }
+            extended?.withdrawn = true
+            return true
+        }
+        /// The extension was withdrawn and its limit is still exceeded: every limit but the one for one test, which a
+        /// test that starts or ends sets back. The run then stops where that limit was reached, also when xcodebuild
+        /// writes the restart line or the process ends before the next look.
+        var stillExceeded: Bool { extended.map { $0.withdrawn && $0.limit != "stall" } ?? false }
         func stopping(_ limit: String?, reached: TimeInterval) -> Bool {
             stopLimit = limit
             limitReachedAt = extended == nil ? nil : reached
@@ -467,8 +477,17 @@ enum Subprocess {
                 if crashSeen || elapsed - lastProgressLook >= 0.25, !timedOut {
                     lastProgressLook = elapsed
                     if let crashes, crashSeen || crashes.sawMarker() {
+                        crashSeen = true
+                        // A crash during an extension counts only for the line it was given for: tests that went on
+                        // after the line mean that the limit stopped the run before this crash
+                        _ = wentOnSinceLine()
                         timedOut = true
-                        watchLimit = "crash"
+                        if stillExceeded, let current = extended {
+                            watchLimit = current.limit
+                            limitReachedAt = current.at
+                        } else {
+                            watchLimit = "crash"
+                        }
                         stopGroup()
                     } else if let progress, let ended = progress.lastMarkerIsEndingAnywhere(LogWatch.endMarkers) {
                         testsWentOn()
@@ -508,14 +527,21 @@ enum Subprocess {
         // restart line it is a crash, as in that time; otherwise it counts as stopped where the limit was reached,
         // as it would have been without the extension
         var endedOnItsOwn = false
-        if let current = extended, !current.withdrawn, !timedOut, !interruptSent {
-            timedOut = true
-            if crashSeen || crashes?.sawMarker() == true {
-                watchLimit = "crash"
-            } else {
-                endedOnItsOwn = true
+        if extended != nil, !timedOut, !interruptSent {
+            _ = wentOnSinceLine()
+            if let current = extended, stillExceeded {
+                timedOut = true
                 watchLimit = current.limit
                 limitReachedAt = current.at
+            } else if let current = extended, !current.withdrawn {
+                timedOut = true
+                if crashSeen || crashes?.sawMarker() == true {
+                    watchLimit = "crash"
+                } else {
+                    endedOnItsOwn = true
+                    watchLimit = current.limit
+                    limitReachedAt = current.at
+                }
             }
         }
         // Also stop the descendants remaining in the group

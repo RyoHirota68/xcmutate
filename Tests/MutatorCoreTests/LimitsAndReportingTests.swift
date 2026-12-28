@@ -1122,7 +1122,19 @@ struct LimitsAndReportingTests {
                  LogWatch(startupLimit: 20, afterStart: 60, stallLimit: 2, stopAtCrash: true)),
                 // The process ends on its own in the time given once more: as if stopped at the limit
                 (start + fatal + "sleep 2.5; exit 0", LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // A test starts after the line and the process ends right after it: stopped at the limit all the same
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; exit 0",
+                 LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // A test starts after the line and then the host restarts: the limit had stopped the run before this crash
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; " + restart + "sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
             ], in: directory)
+            for (outcome, what) in [(outcomes[9], "ends"), (outcomes[10], "restarts")] {
+                #expect(outcome.timedOut, "\(what)")
+                #expect(outcome.watchLimit == "afterStart", "\(what)")
+                #expect(outcome.hostEnding?.withdrawn == true, "\(what)")
+                #expect(outcome.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true, "\(what)")
+            }
             let ended = outcomes[8]
             #expect(ended.timedOut)
             #expect(ended.watchLimit == "afterStart")
