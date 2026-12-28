@@ -112,6 +112,12 @@ struct ShardTests {
             guard case .invalidShard? = error else { Issue.record("\(index)/\(count): \(String(describing: error))"); continue }
         }
         guard case .invalidShard? = refusal({ $0.shard?.candidates = -1 }) else { Issue.record("negative candidates"); return }
+        // Each check says what is wrong with the field it checks (a count of 0 fails the index's check too, with another message)
+        guard case let .invalidShard(_, message)? = refusal({ $0.shard?.count = 0 }) else { Issue.record("count 0"); return }
+        #expect(message.contains("its shard count is 0"), "\(message)")
+        // A split of no mutants is a split: its only shard merges
+        let empty = try ShardMerge.merge(Self.named([Self.shard(1, of: 1, keys: [])]))
+        #expect(empty.results.isEmpty)
         guard case .invalidShard? = refusal({ $0.retry = RetryUnresolved.Summary(report: "r.json", gaps: 0, counts: [:], duplicateKeys: 0, acceptedThen: 0,
                                                                                     notExaminedThen: [], entries: []) }) else {
             Issue.record("a shard of --retry-unresolved"); return
