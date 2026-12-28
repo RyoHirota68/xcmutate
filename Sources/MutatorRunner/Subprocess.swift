@@ -43,7 +43,7 @@ public struct ProcessOutcome: Sendable {
         /// Seconds from the moment the limit was reached until the run ended (at the restart line, when the time
         /// given once more ran out, or when it was withdrawn).
         public var afterLimit: TimeInterval
-        /// A test started or ended after the line, so it was not the host's end: the run was stopped then.
+        /// A test started after the line, so it was not the host's end: the run was stopped then.
         public var withdrawn = false
         /// The process ended on its own in the time given once more, without xcodebuild's restart line: it counts as
         /// stopped where the limit was reached.
@@ -86,7 +86,7 @@ struct LogWatch: Sendable, Equatable {
                                     "*** Terminating app due to uncaught exception", "libc++abi: terminating"]
 
     /// The first line that says that a process ends at a trap or an uncaught exception (`hostEndingMarkers`), when no
-    /// test or suite started or ended after it; nil otherwise. The line does not say which process wrote it (the host,
+    /// test or suite started after it; nil otherwise. The line does not say which process wrote it (the host,
     /// or a process that a test started), so it is not evidence of a crash: it only says that xcodebuild may be about
     /// to write that it restarts the host, which is.
     static func hostEndingLine(in log: String) -> String? { hostEnding(in: log)?.line }
@@ -98,9 +98,11 @@ struct LogWatch: Sendable, Equatable {
         for (number, line) in log.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             // Swift Testing puts a zero-width space before some of its lines
             let raw = line.drop { $0 == "\u{200B}" }
-            let event = raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '") || raw.hasPrefix("\u{2714} Test ") || raw.hasPrefix("\u{2718} Test ")
+            // Only a test or suite that starts shows that the host went on: Swift Testing runs tests side by side, and
+            // other tests of a host that has trapped can still end while it goes down
+            let started = (raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '")) && raw.contains("' started")
                 || (raw.hasPrefix("\u{25C7} Test ") && raw.hasSuffix(" started."))
-            if event {
+            if started {
                 found = nil
             } else if found == nil, hostEndingMarkers.contains(where: { raw.contains($0) }) {
                 found = (String(raw.prefix(300)), number)
@@ -369,7 +371,7 @@ enum Subprocess {
         var longestQuiet = 0.0
         /// A limit that was reached while the host was going down (`LogWatch.hostEnding`): which one (as
         /// `watchLimit`), the time it allowed once more, when it was reached, the line and its number in the log, and
-        /// whether it was withdrawn because a test started or ended after that line. A run is extended once at most.
+        /// whether it was withdrawn because a test started after that line. A run is extended once at most.
         var extended: (limit: String?, seconds: TimeInterval, at: TimeInterval, line: String, number: Int, withdrawn: Bool)?
         var lastEndingLook = 0.0
         /// The restart line was seen by `limitStops`: the run stops as a crash at the next look.
@@ -397,7 +399,7 @@ enum Subprocess {
         func testsWentOn() {
             if extended?.withdrawn == false, !stillEnding() { extended?.withdrawn = true }
         }
-        /// During an extension that is not withdrawn: whether a test started or ended after the line, which withdraws it.
+        /// During an extension that is not withdrawn: whether a test started after the line, which withdraws it.
         func wentOnSinceLine() -> Bool {
             guard extended?.withdrawn == false, !stillEnding() else { return false }
             extended?.withdrawn = true
@@ -518,7 +520,7 @@ enum Subprocess {
                     }
                 }
             }
-            // An extension withdrawn by a test that started or ended after the line: stopped where its limit was reached
+            // An extension withdrawn by a test that started after the line: stopped where its limit was reached
             if !timedOut, stillExceeded, let current = extended {
                 timedOut = true
                 watchLimit = current.limit

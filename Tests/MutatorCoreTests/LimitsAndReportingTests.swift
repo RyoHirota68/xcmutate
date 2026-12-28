@@ -1222,24 +1222,39 @@ struct LimitsAndReportingTests {
         #expect(LogWatch.hostEndingLine(in: "\u{200B}Fatal error: x\n\u{25C7} Test load() started.\n") == nil)
         #expect(LogWatch.hostEndingLine(in: "Test Case '-[T a]' started.\nall well\n") == nil)
         #expect(LogWatch.hostEnding(in: "Test Case '-[T a]' started.\n\nFatal error: x\n")?.number == 2)
+        // A test that ends after the line does not show that the host went on (Swift Testing runs tests side by side); one that starts does
+        #expect(LogWatch.hostEndingLine(in: "\u{25C7} Test a() started.\nFatal error: x\n\u{2714} Test b() passed after 0.1 seconds.\n") == "Fatal error: x")
+        #expect(LogWatch.hostEndingLine(in: "Fatal error: x\nTest Suite 'More' started at 2026-12-29 10:00:00.000.\n") == nil)
+
+        // After a withdrawn extension, only the crash reports written by the time the limit was reached
+        try withTemporaryDirectory { directory in
+            let early = directory.appendingPathComponent("App-1.ips").path
+            let late = directory.appendingPathComponent("App-2.ips").path
+            let reached = Date()
+            for (path, date) in [(early, reached.addingTimeInterval(-3)), (late, reached.addingTimeInterval(5))] {
+                FileManager.default.createFile(atPath: path, contents: Data("{}".utf8))
+                try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: path)
+            }
+            #expect(RunSession.reports([early, late], writtenBy: reached) == [early])
+        }
 
         // What the report says
         let watch = LogWatch(startupLimit: 48, afterStart: 35, stopAtCrash: true)
         let line = "App/Tab.swift:95: Fatal error: boom"
         #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 12.4), crashed: true, watch: watch, timeout: 53, limitNote: nil)
-                == "xcodebuild wrote that it starts the host again 12 s after the limit after the first test, 35 s had been reached; the log had \"App/Tab.swift:95: Fatal error: boom\" after its last line of a test (a line that can mean that the host is going down), and the run was given as long again as that limit")
+                == "xcodebuild wrote that it starts the host again 12 s after the limit after the first test, 35 s had been reached; the log had \"App/Tab.swift:95: Fatal error: boom\" with no test started after it (a line that can mean that the host is going down), and the run was given as long again as that limit")
         #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: "stall", afterLimit: 20), crashed: true,
                                               watch: LogWatch(stallLimit: 20, stopAtCrash: true), timeout: 53, limitNote: nil)?.hasPrefix("xcodebuild wrote that it starts the host again 20 s after the limit for one test, 20 s had been reached;") == true)
         #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: nil, afterLimit: 53.2), crashed: false, watch: nil, timeout: 53, limitNote: nil)
-                == "the run went on for more than the limit of the run, 53 s; the log had \"App/Tab.swift:95: Fatal error: boom\" after its last line of a test, and in the 53 s the run was given after that, xcodebuild did not write that it starts the host again")
+                == "the run went on for more than the limit of the run, 53 s; the log had \"App/Tab.swift:95: Fatal error: boom\" with no test started after it, and in the 53 s the run was given after that, xcodebuild did not write that it starts the host again")
         #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 35), crashed: false, watch: watch, timeout: 53, limitNote: "the note")?.hasPrefix("the note; the log had") == true)
         #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 3, endedOnItsOwn: true), crashed: false,
                                           watch: watch, timeout: 53, limitNote: "the note")
-                == "the note; the log had \"App/Tab.swift:95: Fatal error: boom\" after its last line of a test, and the run, given as long again as that limit for the host to end, ended 3 s later without xcodebuild writing that it starts the host again; it counts as stopped at the limit")
+                == "the note; the log had \"App/Tab.swift:95: Fatal error: boom\" with no test started after it, and the run, given as long again as that limit for the host to end, ended 3 s later without xcodebuild writing that it starts the host again; it counts as stopped at the limit")
         let withdrawn = ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 30.2, withdrawn: true)
         #expect(RunSession.hostEndingNote(withdrawn, crashed: true, watch: watch, timeout: 53, limitNote: nil) == nil)
         #expect(RunSession.hostEndingNote(withdrawn, crashed: false, watch: watch, timeout: 53, limitNote: "the note")
-                == "the note; when it was reached, the log had \"App/Tab.swift:95: Fatal error: boom\" after its last line of a test, and the run was given more time for the host to end, until a test started or ended after that line 30 s later")
+                == "the note; when it was reached, the log had \"App/Tab.swift:95: Fatal error: boom\" with no test started after it, and the run was given more time for the host to end, until a test started after that line 30 s later")
 
         // The verdict: a Crash, from the restart line, whose detail says why it came after the limit
         var observation = MutantObservation(key: "k", id: 1, attempt: 1, exitStatus: 137, timedOut: false, summary: nil, activated: true,

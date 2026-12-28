@@ -1773,6 +1773,14 @@ public final class RunSession {
         outcome.watchLimit == nil ? timeout : (outcome.limitReachedAt ?? outcome.duration).rounded(.down)
     }
 
+    /// The crash reports among `paths` that were last written no later than `end` (with a second of slack, as for the start).
+    static func reports(_ paths: [String], writtenBy end: Date) -> [String] {
+        paths.filter { path in
+            let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantFuture
+            return modified <= end.addingTimeInterval(1)
+        }
+    }
+
     /// What a run whose limit was extended for a host that was going down (`ProcessOutcome.hostEnding`) says: when it
     /// ended at xcodebuild's restart line (`crashed`), the crash evidence, which says why the restart came after a
     /// limit; otherwise the note of the limit that stopped it (`limitNote`), with what was waited for.
@@ -1789,18 +1797,18 @@ public final class RunSession {
         if ending.withdrawn {
             if crashed { return nil }
             return (limitNote ?? "the run went on for more than \(limit)")
-                + "; when it was reached, the log had \"\(ending.line)\" after its last line of a test, and the run was given more time for the host to end, until a test started or ended after that line \(after) later"
+                + "; when it was reached, the log had \"\(ending.line)\" with no test started after it, and the run was given more time for the host to end, until a test started after that line \(after) later"
         }
         if crashed {
             // The evidence is xcodebuild's restart line, as for any crash; what is said here is why it came after a limit
-            return "xcodebuild wrote that it starts the host again \(after) after \(limit) had been reached; the log had \"\(ending.line)\" after its last line of a test (a line that can mean that the host is going down), and the run was given as long again as that limit"
+            return "xcodebuild wrote that it starts the host again \(after) after \(limit) had been reached; the log had \"\(ending.line)\" with no test started after it (a line that can mean that the host is going down), and the run was given as long again as that limit"
         }
         if ending.endedOnItsOwn {
             return (limitNote ?? "the run went on for more than \(limit)")
-                + "; the log had \"\(ending.line)\" after its last line of a test, and the run, given as long again as that limit for the host to end, ended \(after) later without xcodebuild writing that it starts the host again; it counts as stopped at the limit"
+                + "; the log had \"\(ending.line)\" with no test started after it, and the run, given as long again as that limit for the host to end, ended \(after) later without xcodebuild writing that it starts the host again; it counts as stopped at the limit"
         }
         return (limitNote ?? "the run went on for more than \(limit)")
-            + "; the log had \"\(ending.line)\" after its last line of a test, and in the \(after) the run was given after that, xcodebuild did not write that it starts the host again"
+            + "; the log had \"\(ending.line)\" with no test started after it, and in the \(after) the run was given after that, xcodebuild did not write that it starts the host again"
     }
 
     func execute(_ mutant: Mutant, xcode: Xcode, xctestrun: URL, timeout: Double, attempt: Int, watch: LogWatch? = nil) throws -> (MutantObservation, log: String) {
@@ -1876,11 +1884,14 @@ public final class RunSession {
         // report written during the run says so, also when xcodebuild had not yet written that it starts the host
         // again (then the first crash would have stopped the run). Only looked for here, in a run that is about to
         // be a Timeout, so it costs a run that passes or fails nothing.
-        // Not after an extension that a test going on withdrew: the host went on after the line, so it had not crashed
-        // when the limit was reached, and a crash report written later (the host ran on past the limit) is not this one
-        if outcome.timedOut, outcome.watchLimit != "startup", outcome.watchLimit != "crash", outcome.hostEnding?.withdrawn != true, !stop.isStopped {
-            let reports = SharedProcess.crashReports(bundleIdentifiers: Xcode.hostBundleIdentifiers(xctestrun: xctestrun), since: started,
+        if outcome.timedOut, outcome.watchLimit != "startup", outcome.watchLimit != "crash", !stop.isStopped {
+            var reports = SharedProcess.crashReports(bundleIdentifiers: Xcode.hostBundleIdentifiers(xctestrun: xctestrun), since: started,
                                                      device: xcode.simulatorUDID ?? SimulatorCheck.simulator(forDestination: xcode.options.destination, interruptedBy: stop)?.udid)
+            // After an extension that a test starting withdrew, the host ran on past the limit: only a report written
+            // by the time the limit was reached is of a crash before it
+            if outcome.hostEnding?.withdrawn == true, let reached = outcome.limitReachedAt {
+                reports = Self.reports(reports, writtenBy: started.addingTimeInterval(reached))
+            }
             // Without a crash report (one is not written for every crash, and on a busy Mac it can come late): the
             // host's own line that it terminates, when no test started or ended after it (`LogWatch.terminationLine`)
             let terminated = reports.isEmpty ? LogWatch.terminationLine(in: logText, hosts: Xcode.hostExecutableNames(xctestrun: xctestrun)) : nil
