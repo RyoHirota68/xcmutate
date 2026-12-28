@@ -2899,9 +2899,9 @@ def moved_keys(source, keys, heads, candidate, plans):
     key of that file with its operator and hash; at the candidate, every plan of that file (or of its rename by git)
     lacks the key and has exactly one key of it with that operator and hash, the same in every such plan. The whole
     declaration moved: the operators and hashes of every key of the key's declaration at the head are those of every
-    key of that one's declaration at the candidate; and, in the same file, the key's declaration has no key at the
-    candidate and that one's declaration none at the head (a rename or a move, not two declarations whose code
-    changed). No two keys get the same one, and none gets a key of `keys`. A key not shown so is left out: it stays a
+    key of that one's declaration at the candidate; and, when the two declarations differ, the key's declaration has
+    no key at the candidate and that one's declaration none at the head (a rename or a move, not two declarations
+    whose code changed). No two keys get the same one, and none gets a key of `keys`. A key not shown so is left out: it stays a
     key that names no mutant."""
     at_candidate = [p for p in plans if p["head"] == candidate]
     found = {}
@@ -2932,8 +2932,8 @@ def moved_keys(source, keys, heads, candidate, plans):
                     doubt = True
                     break
                 other = key_declaration(same[0])
-                if declaration_groups(p["keys"], target, other) != moved or (target == file and (
-                        declaration_groups(p["keys"], file, declaration)
+                if declaration_groups(p["keys"], target, other) != moved or (other != declaration and (
+                        declaration_groups(p["keys"], target, declaration)
                         or declaration_groups(plan["keys"], file, other))):
                     doubt = True
                     break

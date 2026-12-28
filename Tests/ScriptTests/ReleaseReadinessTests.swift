@@ -899,6 +899,14 @@ import Testing
             #expect(retest(try judged([atHead, filePlan([moved], at: candidate, files: ["Sources/B.swift"])],
                                       paths: ["path at \(Self.pullHead) \(candidate) Sources/A.swift": NSNull()]))?["keys"]
                     as? [String] == [old])
+            // ... renamed too, but not the declaration of the key, which is still there with other code
+            #expect(retest(try judged([atHead, filePlan(["Sources/B.swift::S.f()::boundary::00000000000000dd",
+                                                         "Sources/B.swift::S.g()::negate-conditional::\(hash)"],
+                                                        at: candidate, files: ["Sources/B.swift"])], paths: gone))?["keys"]
+                    as? [String] == [old])
+            #expect(retest(try judged([atHead, filePlan(["Sources/B.swift::S.g()::negate-conditional::\(hash)"], at: candidate,
+                                                        files: ["Sources/B.swift"])], paths: gone))?["keys"]
+                    as? [String] == ["Sources/B.swift::S.g()::negate-conditional::\(hash)"])
 
             // Two keys of the row that would name the same mutant: neither is mapped
             let elsewhere = "Sources/C.swift::S.f()::negate-conditional::\(hash)"
