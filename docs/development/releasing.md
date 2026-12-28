@@ -298,7 +298,13 @@ calls.
    the line's start and end, with as many Survived mutants as the line counts), so keep that folder with
    `results.jsonl` ([#434](https://github.com/RyoHirota68/xcmutate/issues/434)). Otherwise stop the release: a new pull request adds
    the tests or accepts the equivalent mutants, and then a pass at the candidate since the failed pull request's
-   merge base replaces the failure (the report prints that command). A pull request merged by
+   merge base replaces the failure (the report prints that command). A survivor of that run at the candidate counts
+   as explained by the description only as it was on the head: the description explains that key, a deciding pass on
+   the head (or of the same change) counted it as explained and recorded where it was, and the declaration around it
+   (from the end of the declaration before it, so with its comments and attributes) has the same text in that run's
+   commit and at the candidate; the run's other
+   survivors must still be on lines that later pull requests changed
+   ([#601](https://github.com/RyoHirota68/xcmutate/issues/601)). A pull request merged by
    `scripts/merge-batch.py` counts with the self-mutation of its batch commit, which `batches.jsonl` records (give it
    with `--batches`, the file or its directory: `XCMUTATE_MERGE_BATCH_DIR`, by default `/tmp/xcmutate-merge-batch`, so
    keep a copy): that run mutated the lines of the whole batch since its `main`, with the tests of the whole batch. It

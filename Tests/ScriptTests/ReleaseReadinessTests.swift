@@ -982,6 +982,193 @@ import Testing
         }
     }
 
+    /// A survivor of a run at the candidate since a merged pull request's merge base counts as explained by its
+    /// description only as on its head (#601): the description explains that key, a deciding pass on the head counted
+    /// it as explained there, and the declaration that encloses it has the same text in that run's commit and at the
+    /// candidate. Each counterexample keeps the run failed.
+    @Test func aRunAtTheCandidateUsesTheDescriptionOnlyAsOnTheHead() throws {
+        let key = "Sources/A.swift::S.f()::boundary::00000000000000aa"
+        let other = "Sources/A.swift::S.g()::boundary::00000000000000bb"
+        let later = "Sources/A.swift::T.h()::boundary::00000000000000cc"
+        let own = "Sources/A.swift::T.k()::boundary::00000000000000dd"
+        let declaration = "    /// Whether it is positive.\n    @inline(__always) func f() -> Bool {\n        let a = 1\n        return a > 0\n    }\n"
+        let atHead = "struct S {\n" + declaration + "}\n"
+        // At the candidate, four lines were added before the declaration: the survivor is on line 9, not 5
+        let atCandidate = "import Foundation\n\n// Added later\nstruct S {\n    var x = 0\n" + declaration + "}\n"
+        let survivedLine = { (count: Int) in
+            "self-mutation: \(count) mutants: \(count) Survived (Survived: add a test, accept an equivalent mutant, or"
+                + " explain it in the pull request: its stable key, then \"Reason:\" and why; see reports/self-mutation/report.md)"
+        }
+        try Self.withTemporaryDirectory { directory in
+            /// The row of #501 and its run at the candidate, with the head's run explaining `headSpans` (nil: the
+            /// head's run does not say where they are) and the candidate's run failing on `candidateSpans`.
+            func judged(headSpans: [String: (Int, Int)]?, headKeys: [String]? = nil, candidateSpans: [String: (Int, Int)],
+                        body: String? = nil, head: String = atHead, candidate: String = atCandidate)
+                throws -> (row: [String: Any], atCandidate: [String: Any], pulls: [String: [String: Any]]) {
+                var answers = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath:
+                    try Self.replayFile("per-pull-survivors-later", in: directory)))) as? [String: Any])
+                var facts = try #require(answers["facts"] as? [String: Any])
+                facts["show \(Self.pullHead) Sources/A.swift"] = head
+                facts["show \(Self.fixture.candidate) Sources/A.swift"] = candidate
+                // The lines of the survivor at the candidate were changed last by #501 itself
+                for line in [1, 9, 10] {
+                    facts["blame \(Self.fixture.candidate) Sources/A.swift \(line) \(line)"] = [String(repeating: "a1", count: 20)]
+                }
+                answers["facts"] = facts
+                var responses = try #require(answers["responses"] as? [String: Any])
+                let pullsPath = "repos/RyoHirota68/xcmutate/commits/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/pulls"
+                var pull = try #require((responses[pullsPath] as? [[String: Any]])?.first)
+                pull["body"] = body ?? "Fixes a bug.\n\n- `\(key)` is equivalent. Reason: `a` is 1, so `>` and `>=` agree\n"
+                responses[pullsPath] = [pull]
+                answers["responses"] = responses
+                let replay = directory.appendingPathComponent("replay-\(UUID().uuidString).json")
+                try JSONSerialization.data(withJSONObject: answers).write(to: replay)
+
+                let keys = headKeys ?? (headSpans ?? [:]).keys.sorted()
+                var onHead = try #require(try JSONSerialization.jsonObject(with: Data(Self.pullRecord(
+                    result: "failed", survived: keys, line: survivedLine(keys.count)).utf8)) as? [String: Any])
+                if let headSpans {
+                    onHead["survivedLines"] = headSpans.mapValues { ["Sources/A.swift", $0.0, $0.1] as [Any] }
+                }
+                let candidateKeys = candidateSpans.keys.sorted()
+                var there = try #require(try JSONSerialization.jsonObject(with: Data(Self.pullRecord(
+                    result: "failed", survived: candidateKeys, line: survivedLine(candidateKeys.count)).utf8)) as? [String: Any])
+                there["head"] = Self.fixture.candidate
+                there["ended"] = "2026-12-30T12:30:00Z"
+                there["survivedLines"] = candidateSpans.mapValues { ["Sources/A.swift", $0.0, $0.1] as [Any] }
+                let lines = try [onHead, there].map {
+                    String(decoding: try JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]), as: UTF8.self)
+                }
+                let path = directory.appendingPathComponent("results-\(UUID().uuidString).jsonl")
+                try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
+                let pulls = try Self.run(replay.path, ["--local", path.path]).pulls
+                let row = try #require(pulls["#501"])
+                let evidence = try #require(row["evidence"] as? [[String: Any]])
+                let found = try #require(evidence.first { $0["atCandidate"] as? Bool == true }, "\(row)")
+                return (row, found, pulls)
+            }
+            func status(_ result: (row: [String: Any], atCandidate: [String: Any], pulls: [String: [String: Any]])) -> String? {
+                result.atCandidate["status"] as? String
+            }
+
+            // The same declaration at both ends, explained on the head: the run at the candidate passes for #501
+            let carried = try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9)])
+            #expect(carried.row["status"] as? String == "passed", "\(carried.row)")
+            #expect(status(carried) == "passed", "\(carried.atCandidate)")
+            #expect((carried.atCandidate["reason"] as? String)?.contains("explains \(key) as on its head") == true,
+                    "\(carried.atCandidate)")
+            #expect(carried.atCandidate["carried"] as? [String] == [key])
+
+            // A line of the declaration's body changed (not the mutated one, so the key is the same), or its comment
+            let changedBody = atCandidate.replacingOccurrences(of: "let a = 1", with: "let a = 2")
+            #expect(status(try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9)], candidate: changedBody))
+                    == "failed")
+            let changedComment = atCandidate.replacingOccurrences(of: "let a = 1", with: "let a = 1 // one")
+            #expect(status(try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9)], candidate: changedComment))
+                    == "failed")
+            // Its documentation comment, from the end of the declaration before it
+            let changedDocumentation = atCandidate.replacingOccurrences(of: "Whether it is positive", with: "Whether it is above 0")
+            #expect(status(try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9)],
+                                      candidate: changedDocumentation)) == "failed")
+            // An attribute on a line of its own, with parentheses in its arguments
+            let attributed = { (text: String, help: String) in
+                text.replacingOccurrences(of: "@inline(__always) ", with: "@Option(help: Help(\"\(help)\"))\n    ")
+            }
+            #expect(status(try judged(headSpans: [key: (6, 6)], candidateSpans: [key: (10, 10)], head: attributed(atHead, "n"),
+                                      candidate: attributed(atCandidate, "n"))) == "passed")
+            #expect(status(try judged(headSpans: [key: (6, 6)], candidateSpans: [key: (10, 10)], head: attributed(atHead, "n"),
+                                      candidate: attributed(atCandidate, "m"))) == "failed")
+            // An attribute of the declaration changed
+            let changedAttribute = atCandidate.replacingOccurrences(of: "@inline(__always) ", with: "")
+            #expect(status(try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9)],
+                                      candidate: changedAttribute)) == "failed")
+            // The description does not explain the key (the head's run then fails too)
+            let unexplained = try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9)], body: "Fixes a bug.\n")
+            #expect(status(unexplained) == "failed")
+            #expect(unexplained.row["status"] as? String == "failed")
+            // The description explains it, but the head's run did not have it among its survivors: the explanation was
+            // not written for that mutant's run
+            let both = "Fixes a bug.\n\n- `\(key)` Reason: both values agree here\n- `\(other)` Reason: both values agree here\n"
+            let notOnHead = try judged(headSpans: [other: (5, 5)], candidateSpans: [key: (9, 9)], body: both)
+            #expect(notOnHead.row["status"] as? String == "passed", "\(notOnHead.row)")
+            #expect(status(notOnHead) == "failed")
+            // The head's run does not say where its survivors are
+            #expect(status(try judged(headSpans: nil, headKeys: [key], candidateSpans: [key: (9, 9)])) == "failed")
+            // The lines are outside any declaration
+            let topLevel = "_ = 1 > 0\n"
+            #expect(status(try judged(headSpans: [key: (1, 1)], candidateSpans: [key: (1, 1)], head: topLevel,
+                                      candidate: topLevel)) == "failed")
+            // The file may hold a regex literal, which the reader of declarations does not parse
+            let regex = atCandidate + "let pattern = /a+/\n"
+            #expect(status(try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9)], head: atHead + "let pattern = /a+/\n",
+                                      candidate: regex)) == "failed")
+            // The declaration around the lines is not the key's (`S.f()`)
+            let renamed = { (text: String) in text.replacingOccurrences(of: "func f()", with: "func g()") }
+            #expect(status(try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9)], head: renamed(atHead),
+                                      candidate: renamed(atCandidate))) == "failed")
+            // Another survivor on the pull request's own lines: the run still fails
+            #expect(status(try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9), own: (20, 20)])) == "failed")
+            // Another survivor on lines that a later pull request changed last: passed, and that one is handed to its row
+            let mixed = try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9), later: (10, 12)])
+            #expect(status(mixed) == "passed", "\(mixed.atCandidate)")
+            #expect((mixed.atCandidate["handed"] as? [String: [String]])?["5ca1ab1e0000"] == [later], "\(mixed.atCandidate)")
+            #expect(mixed.atCandidate["carried"] as? [String] == [key])
+            // #501 passed on its head, and this run answers the tests changed later: the survivor handed on still
+            // fails the row of the pull request that changed its lines last
+            #expect(mixed.row["status"] as? String == "passed")
+            #expect(mixed.pulls["5ca1ab1e0000"]?["status"] as? String == "failed", "\(String(describing: mixed.pulls["5ca1ab1e0000"]))")
+        }
+    }
+
+    /// What a run at the candidate reads of the head (#601): only the pass that decided the row on the head, the
+    /// declaration around the survivor past a protocol's requirement, and a run of checks.yml at the candidate too.
+    @Test func theExplanationAtTheCandidateComesFromTheDecidingPassAndReachesRunsOnGitHub() throws {
+        let code = #"""
+        import importlib.util, json, sys
+        spec = importlib.util.spec_from_file_location("rr", sys.argv[1])
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        key = "Sources/A.swift::S.f()::boundary::00000000000000aa"
+        span = ["Sources/A.swift", 5, 5]
+        passed = {"status": "passed", "commit": "c" * 40, "explained": {key: span}}
+        # Only a pass that decided the row: not a failure, not a run at the candidate, not a pass without the spans
+        print(json.dumps([sorted(m.explained_on_head(d)) for d in (
+            passed, dict(passed, status="failed"), dict(passed, atCandidate=True), {"status": "passed", "commit": "c" * 40},
+            None, dict(passed, explained={key: None}))]))
+        # A protocol's requirement before the type: not the declaration around the survivor
+        class Source:
+            def __init__(self, texts): self.texts = texts
+            def fact(self, name, compute): return self.texts[name]
+        text = "protocol P {\n    func run()\n}\nstruct S {\n    func f() -> Bool {\n        return 1 > 0\n    }\n}\n"
+        source = Source({"show c Sources/A.swift": text})
+        print(json.dumps(m.declaration_text(source, "c", "Sources/A.swift", 6, 6, key)))
+        # A run of checks.yml at the candidate that failed on that survivor alone
+        line = ("self-mutation: 1 mutants: 1 Survived (Survived: add a test, accept an equivalent mutant, or explain it"
+                " in the pull request: its stable key, then \"Reason:\" and why; see reports/self-mutation/report.md)")
+        candidate, since = "5" * 40, "3" * 40
+        m.jobs_of = lambda source, run_id, every_attempt=False: [
+            {"name": "checks", "id": 7, "runner_name": "r", "status": "completed", "completed_at": "2026-12-30T12:00:00Z",
+             "started_at": "2026-12-30T11:00:00Z", "html_url": "u"}]
+        m.pull_log = lambda source, job_id: {"commit": candidate, "checks": ["self-mutation"], "xcode": None, "swift": None,
+                                             "base": since, "results": {"self-mutation": ("failed", 60, line, None)}}
+        m.resolve = lambda source, ref: ref
+        m.artifact_results = lambda source, kept: [{"key": key, "status": "Survived", "killedBy": [],
+                                                   "file": "Sources/A.swift", "start": 9, "end": 9}]
+        run = {"id": 1, "event": "workflow_dispatch", "head_branch": "main", "status": "completed",
+               "display_title": f"Checks of {candidate}: self-mutation (since {since})", "created_at": "2026-12-30T10:00:00Z",
+               "html_url": "u"}
+        target = {"head": "4" * 40, "since": since, "since_is": "its merge base", "merged": None, "head_in_main": True}
+        for carried in (lambda k, f, a, b: k == key and (f, a, b) == ("Sources/A.swift", 9, 9), None):
+            got = m.github_pull_items(None, [run], target, [], candidate, None, carried)
+            print(json.dumps([(e["status"], e.get("carried")) for e in got]))
+        """#
+        let result = try #require(runProcess("/usr/bin/python3", ["-c", code, Self.script]))
+        let lines = result.output.split(separator: "\n").map(String.init)
+        #expect(lines == ["[[\"Sources/A.swift::S.f()::boundary::00000000000000aa\"], [], [], [], [], []]",
+                          "\"    func f() -> Bool {\\n        return 1 > 0\\n    }\"",
+                          "[[\"passed\", [\"Sources/A.swift::S.f()::boundary::00000000000000aa\"]]]",
+                          "[[\"failed\", null]]"], "\(result.output)")
+    }
+
     /// A helper of tests changed in another file than the tests that use it reaches them by name: the tests of every
     /// file that names what the changed file declares, and the tests that name those, and so on. Comments and text do
     /// not count, and what a file keeps private is looked for only there (#435).
