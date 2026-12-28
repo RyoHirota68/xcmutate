@@ -211,7 +211,9 @@ import Testing
             prepared.prepareCommand = "sleep 60"
             let session = RunSession(config: prepared)
             try FileManager.default.createDirectory(at: session.logsDirectory, withIntermediateDirectories: true)
-            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { session.stop.stop(.interrupted) }
+            // The stop alone goes to the other thread: it is Sendable, the session is not
+            let stop = session.stop
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { stop.stop(.interrupted) }
             do {
                 _ = try session.prepareWorkCopy()
                 Issue.record("the stop did not end the stage")
