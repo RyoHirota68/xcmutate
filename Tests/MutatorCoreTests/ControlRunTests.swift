@@ -353,7 +353,7 @@ struct ControlRunTests {
     private func run(_ project: Project, mutants count: Int, confirmation: KillConfirmation = .auto, resuming earlier: URL? = nil,
                      runner: TestRunner = .xcodebuild, destination: String = "platform=macOS", restore: (any DestinationRestoring)? = nil,
                      leftovers: WorkCopyLeftovers? = nil, progress: MutantExecutor.ProgressSink? = nil, trustSharedSurvivors: Bool = false,
-                     workers: Int = 1, in directory: URL) throws -> MutantExecutor {
+                     workers: Int = 1, recorder: ProgressRecorder = .process, in directory: URL) throws -> MutantExecutor {
         var xcode = XcodeOptions(container: [], scheme: "S", destination: destination, testPlan: nil, extraBuildArguments: [],
                                  extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
         xcode.runner = runner
@@ -370,7 +370,7 @@ struct ControlRunTests {
         project.journal = journal.url
         let invocation = Xcode(options: xcode, derivedData: directory)
         let executor = MutantExecutor(
-            inputs: .init(session: RunSession(config: config, stop: project.stop), config: config, journal: journal, xctestrun: directory.appendingPathComponent("none.xctestrun"),
+            inputs: .init(session: RunSession(config: config, stop: project.stop, progress: recorder), config: config, journal: journal, xctestrun: directory.appendingPathComponent("none.xctestrun"),
                           xcode: invocation, evidence: BaselineEvidence(testCount: 4, passedTests: 4, skippedTests: 0), selector: project.selector, timeout: 60,
                           baselineTimeout: 60, shared: nil, switchCount: count, confirmation: confirmation, restore: restore, sharedDestination: false,
                           recheckSurvivors: project.recheck, runner: project, leftovers: leftovers, cleanupProgress: progress),
@@ -975,6 +975,27 @@ struct ControlRunTests {
                 #expect(executor.breakdown.ownTestsMutants == 1 && executor.breakdown.recheckMutants == 1 && executor.breakdown.wholeSelectionMutants == 0)
                 expectRunCountersMatchTheLog(executor, project, "workers=\(workers)")
             }
+        }
+    }
+
+    /// The runs that recheck survivors against the whole selection are timed as rechecks, and the runs against the
+    /// mutants' own tests as runs alone: the time left that goes with each result of a recheck rests on the rechecks
+    /// measured so far, and only from `RemainingTime.enough` of them on is it more than a rough one.
+    @Test func theTimeLeftForRechecksRestsOnTheRechecksMeasured() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.recheck = true
+            project.suites = [0: "A", 1: "A", 2: "A", 3: "A"]
+            let recorder = ProgressRecorder(heartbeat: .manual)
+            let url = directory.appendingPathComponent("progress.jsonl")
+            try recorder.open(url, append: false)
+            let executor = try run(project, mutants: 4, recorder: recorder, in: directory)
+            recorder.finish(exitCode: 0)
+            #expect(project.log == ["m0", "m1", "m2", "m3", "m0:all", "m1:all", "m2:all", "m3:all"])
+            #expect((0..<4).allSatisfy { executor.results[$0]?.status == .survived })
+            let reliable = try ProgressRecorderTests.events(url).filter { $0["event"] as? String == "mutant" }.map { $0["remainingReliable"] as? Bool }
+            // After one and two rechecks the others still waiting are timed roughly; after three, and with none left, not
+            #expect(reliable == [false, false, true, true])
         }
     }
 
