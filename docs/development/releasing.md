@@ -301,7 +301,8 @@ calls.
    merge base replaces the failure (the report prints that command). A survivor of that run at the candidate counts
    as explained by the description only as it was on the head: the description explains that key, a deciding pass on
    the head (or of the same change) counted it as explained and recorded where it was, and the declaration around it
-   (with its attributes and modifiers) has the same text in that run's commit and at the candidate; the run's other
+   (from the end of the declaration before it, so with its comments and attributes) has the same text in that run's
+   commit and at the candidate; the run's other
    survivors must still be on lines that later pull requests changed
    ([#601](https://github.com/RyoHirota68/xcmutate/issues/601)). A pull request merged by
    `scripts/merge-batch.py` counts with the self-mutation of its batch commit, which `batches.jsonl` records (give it

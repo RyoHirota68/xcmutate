@@ -1011,7 +1011,7 @@ import Testing
                 facts["show \(Self.pullHead) Sources/A.swift"] = head
                 facts["show \(Self.fixture.candidate) Sources/A.swift"] = candidate
                 // The lines of the survivor at the candidate were changed last by #501 itself
-                for line in [1, 9] {
+                for line in [1, 9, 10] {
                     facts["blame \(Self.fixture.candidate) Sources/A.swift \(line) \(line)"] = [String(repeating: "a1", count: 20)]
                 }
                 answers["facts"] = facts
@@ -1066,10 +1066,18 @@ import Testing
             let changedComment = atCandidate.replacingOccurrences(of: "let a = 1", with: "let a = 1 // one")
             #expect(status(try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9)], candidate: changedComment))
                     == "failed")
-            // The documentation comment before the declaration is not part of it (its attributes and modifiers are)
+            // Its documentation comment, from the end of the declaration before it
             let changedDocumentation = atCandidate.replacingOccurrences(of: "Whether it is positive", with: "Whether it is above 0")
             #expect(status(try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9)],
-                                      candidate: changedDocumentation)) == "passed")
+                                      candidate: changedDocumentation)) == "failed")
+            // An attribute on a line of its own, with parentheses in its arguments
+            let attributed = { (text: String, help: String) in
+                text.replacingOccurrences(of: "@inline(__always) ", with: "@Option(help: Help(\"\(help)\"))\n    ")
+            }
+            #expect(status(try judged(headSpans: [key: (6, 6)], candidateSpans: [key: (10, 10)], head: attributed(atHead, "n"),
+                                      candidate: attributed(atCandidate, "n"))) == "passed")
+            #expect(status(try judged(headSpans: [key: (6, 6)], candidateSpans: [key: (10, 10)], head: attributed(atHead, "n"),
+                                      candidate: attributed(atCandidate, "m"))) == "failed")
             // An attribute of the declaration changed
             let changedAttribute = atCandidate.replacingOccurrences(of: "@inline(__always) ", with: "")
             #expect(status(try judged(headSpans: [key: (5, 5)], candidateSpans: [key: (9, 9)],

@@ -2328,9 +2328,9 @@ CONTAINERS = ("struct", "class", "enum", "actor", "protocol", "extension")
 
 
 def declaration_text(source, commit, file, first, last, key):
-    """The text of the declaration that encloses lines `first` to `last` of `file` at `commit`, with the attributes and
-    modifiers before it (#601): the outermost one that is not a type or an extension, else the innermost type or
-    extension. None when git does not give the file, the file may hold a regex literal (which swift_declarations does
+    """The text of the declaration that encloses lines `first` to `last` of `file` at `commit`, from the end of the
+    declaration before it (or the opening brace of the type around it), so with its comments, attributes and modifiers
+    (#601): the outermost one that is not a type or an extension, else the innermost type or extension. None when git does not give the file, the file may hold a regex literal (which swift_declarations does
     not read), no declaration encloses the lines, or the declaration's name is not in the key's declaration path."""
     text = source.fact(f"show {commit} {file}", lambda: git("show", f"{commit}:{file}"))
     if not isinstance(text, str) or has_regex(text):
@@ -2359,9 +2359,17 @@ def declaration_text(source, commit, file, first, last, key):
         chosen["kind"], rf"(?:extension )?{name}(?:\.|$)")
     if not re.search(r"(?:^|\.)" + pattern, path):
         return None
-    prefix = DECLARATION_PREFIX.search(blank_swift(text)[:chosen["start"]])
-    start = text.rfind("\n", 0, prefix.start() if prefix else chosen["start"]) + 1
-    return text[start:chosen["end"] + 1]
+    # From the end of the declaration before it, or the opening brace of the type around it: its comments, attributes
+    # (on lines of their own, over several lines) and modifiers are part of it
+    before = [d["end"] + 1 for d in found if d["end"] < chosen["start"]]
+    braces = [code.find("{", d["start"]) + 1 for d in found
+              if d["kind"] in CONTAINERS and d["start"] < chosen["start"] <= d["end"]]
+    start = max([0] + before + [b for b in braces if 0 < b <= chosen["start"]])
+    # Without the blank lines in front (and the rest of the line where the one before ended), which mean nothing
+    lines = text[start:chosen["end"] + 1].split("\n")
+    while len(lines) > 1 and not lines[0].strip():
+        lines.pop(0)
+    return "\n".join(lines)
 
 
 def carried_explanation(source, candidate, target, explained, explains, key, file, first, last):
