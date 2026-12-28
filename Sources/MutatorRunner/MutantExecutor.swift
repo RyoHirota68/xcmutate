@@ -1232,6 +1232,19 @@ final class MutantExecutor: @unchecked Sendable {
     /// 30 s instead of about 120 s, with chunks of 200, and the run took as long).
     static let sharedChunk = 25
 
+    /// The mutants given to one shared process: an equal share of all mutants per worker (workers still installing
+    /// the host app will want theirs), and at most `sharedChunk`.
+    static func chunk(mutants total: Int, workers: Int) -> Int {
+        min(Int((Double(total) / Double(max(workers, 1))).rounded(.up)), sharedChunk)
+    }
+
+    /// What `Schedule.next` is told when a worker asks for work: shared processes are usable while no reason against
+    /// them is known (`sharedUnusable`).
+    static func conditions(sharedUnusable: String?, recentOutcomes: [Bool], mutants total: Int, workers: Int, directUsable: Bool) -> Schedule.Conditions {
+        Schedule.Conditions(sharingUsable: sharedUnusable == nil, sharingPaused: sharingUnfavourable(recentOutcomes),
+                            chunk: chunk(mutants: total, workers: workers), directUsable: directUsable)
+    }
+
     /// Call with the lock held.
     private func store(_ mutant: Mutant, _ status: MutantStatus, killedBy: [String] = [], duration: Double? = nil, attempts: Int = 0,
                        detail: String? = nil, selected: [String]? = nil, sharedProcess: Bool? = nil, directLaunch: Bool? = nil,
@@ -1549,10 +1562,8 @@ final class MutantExecutor: @unchecked Sendable {
     /// The next work for a worker (`Schedule.next` keeps the order), with what taking it changes outside the queues.
     private func takeNext() -> Schedule.Assignment? {
         locked {
-            // An equal share of all mutants per worker (workers still installing the host app will want theirs)
-            let share = Int((Double(total) / Double(max(workers.count, 1))).rounded(.up))
-            let conditions = Schedule.Conditions(sharingUsable: sharedUnusable == nil, sharingPaused: Self.sharingUnfavourable(recentOutcomes),
-                                                 chunk: min(share, Self.sharedChunk), directUsable: directUsable)
+            let conditions = Self.conditions(sharedUnusable: sharedUnusable, recentOutcomes: recentOutcomes, mutants: total,
+                                             workers: workers.count, directUsable: directUsable)
             let assignment = schedule.next(conditions)
             if case let .paused(mutant, sentBackBeforePause) = assignment {
                 // While shared processes are paused: the next mutant that waits for one, to be run alone
