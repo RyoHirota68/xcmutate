@@ -314,7 +314,7 @@ import Testing
         let bin = directory.appendingPathComponent("bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let gh = bin.appendingPathComponent("gh")
-        try #"""
+        try writeExecutable(#"""
         #!/usr/bin/python3
         import io, json, os, sys, zipfile
         path = sys.argv[-1]
@@ -354,8 +354,7 @@ import Testing
                 sys.exit(0)
         print(f"unexpected: {path}", file=sys.stderr)
         sys.exit(1)
-        """#.write(to: gh, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
+        """#, to: gh)
         return bin
     }
 
