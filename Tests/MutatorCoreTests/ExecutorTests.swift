@@ -195,6 +195,26 @@ import Testing
         }
     }
 
+    /// Without shared processes every mutant left waits for a run alone: once enough of those were measured, the time
+    /// left that goes with each result rests on them alone, and no time for confirmations or rechecks that nothing
+    /// waits for makes it a rough one.
+    @Test func theTimeLeftRestsOnTheRunsAloneOnceEnoughWereMeasured() throws {
+        try withTemporaryDirectory { directory in
+            let model = Model()
+            let recorder = ProgressRecorder(heartbeat: .manual)
+            let url = directory.appendingPathComponent("progress.jsonl")
+            try recorder.open(url, append: false)
+            let executor = try run(model, mutants: 6, progress: recorder, in: directory)
+            recorder.finish(exitCode: 0)
+            #expect(statuses(executor) == Array(repeating: .survived, count: 6))
+            let mutants = try ProgressRecorderTests.events(url).filter { $0["event"] as? String == "mutant" }
+            let reliable = mutants.map { $0["remainingReliable"] as? Bool }
+            #expect(reliable.count == 6)
+            // Before the third result fewer runs alone than `RemainingTime.enough` were measured
+            #expect(reliable.dropFirst(RemainingTime.enough - 1).allSatisfy { $0 == true }, "\(reliable)")
+        }
+    }
+
     /// The run of mutant 0 leaves a file behind; the test that meets it fails once and removes it.
     @Test func stateLeftByAFailingRunIsNotCountedAsADetection() throws {
         try withTemporaryDirectory { directory in

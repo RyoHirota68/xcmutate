@@ -80,6 +80,15 @@ import Testing
         #expect(drain(&schedule) == ["confirm:4", "alone:3(n)", "recheck:2+direct"])
     }
 
+    /// Two assignments are equal when they are of one kind and name the same mutants, in the same order.
+    @Test func assignmentsOfOneKindAreEqualWhenTheyNameTheSameMutants() {
+        #expect(Schedule.Assignment.shared([m(0), m(1)]) == .shared([m(0), m(1)]))
+        #expect(Schedule.Assignment.shared([m(0), m(1)]) != .shared([m(1), m(0)]))
+        #expect(Schedule.Assignment.confirm(m(0)) == .confirm(m(0)))
+        #expect(Schedule.Assignment.confirm(m(0)) != .confirm(m(1)))
+        #expect(Schedule.Assignment.confirm(m(0)) != .alone(m(0), note: nil))
+    }
+
     @Test func sharedProcessesGetAChunkAtMost() {
         var schedule = Schedule()
         schedule.start((0..<5).map(m), sharedProcesses: true)
