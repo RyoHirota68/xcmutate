@@ -288,7 +288,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// just ended without a result, and a run without mutants in such a process might go the same way.
     private var xcodebuildControlNext: Set<Int> = []
     /// Number of tests in the first run without mutants, per unit.
-    private var unitTests: [Int: Int] = [:]
+    var unitTests: [Int: Int] = [:]
     /// The outcomes that cost or saved a launch, per unit, and which units are paused.
     private var pause: SharingPause
     /// Mutants given to run alone during a pause → the units whose pause their result counts for.
@@ -575,7 +575,7 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Call with the lock held. Every unit is paused, or one is that cannot be left out: one whose number of tests is
     /// not known yet, without which no mutant can be settled in the others. What waits for a shared process runs alone.
-    private var sharingPausedEverywhere: Bool {
+    var sharingPausedEverywhere: Bool {
         Self.sharingPausedEverywhere(allPaused: pause.allPaused, pausedUnits: pause.pausedUnits, unitTests: unitTests)
     }
 
@@ -1710,8 +1710,14 @@ final class MutantExecutor: @unchecked Sendable {
             try runConfirm(mutant, worker: worker)
         case let .alone(mutant, note, paused):
             // During a pause the note says which units were paused, and whether the others ran it (`pausedNote`)
-            try runAlone(mutant, note: paused ? pausedNote(mutant) : note, worker: worker, provisional: provisional, paused: paused)
+            try runAlone(mutant, note: Self.aloneNote(note, paused: paused, pausedNote: pausedNote(mutant)), worker: worker, provisional: provisional,
+                         paused: paused)
         }
+    }
+
+    /// The note of a run alone: during a pause, the one that says which units were paused (`pausedNote`).
+    static func aloneNote(_ note: String?, paused: Bool, pausedNote: @autoclosure () -> String) -> String? {
+        paused ? pausedNote() : note
     }
 
     /// How `perform` runs an assignment of `Schedule.next`.
