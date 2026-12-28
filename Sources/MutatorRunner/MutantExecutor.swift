@@ -299,7 +299,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// unit showed the switch even (`pausedRunReach`). Not decided earlier: a run in a shared process, or its
     /// settlement there, uses the narrowed tests.
     private var leftByPaused: [Int: Set<Int>] = [:]
-    /// Mutant → the units whose shared processes began it (and so may have marked its switch even).
+    /// Mutant → the units whose shared processes began it (and so marked its switch even, `markEven`).
     private var begunIn: [Int: Set<Int>] = [:]
     /// The failures of a unit's tests with a mutant on that have counted as a gain (`SharingPause.countsFailuresWhenSeen`).
     private var countedFailures: Set<SharingPause.Pair> = []
@@ -1803,6 +1803,11 @@ final class MutantExecutor: @unchecked Sendable {
         return true
     }
 
+    /// Call with the lock held. The units whose tests reach `mutant`.
+    private func reaching(_ mutant: Mutant, units: Int) -> Set<Int> {
+        Set((0..<units).filter { entry(mutant, unit: $0) != nil })
+    }
+
     /// The next work for a worker (`Schedule.next` keeps the order), with what taking it changes outside the queues.
     private func takeNext() -> Schedule.Assignment? {
         locked {
@@ -1813,7 +1818,8 @@ final class MutantExecutor: @unchecked Sendable {
             switch assignment {
             case let .alone(mutant, _)?, let .paused(mutant, _)?:
                 if let left = leftByPaused.removeValue(forKey: mutant.id), let setup = inputs.shared,
-                   Self.pausedRunReach(mutant.id, classes: classes, units: setup.units.count, owedBy: left, begunIn: begunIn[mutant.id] ?? []) == .all {
+                   Self.pausedRunReach(mutant.id, classes: classes, units: setup.units.count, owedBy: left, begunIn: begunIn[mutant.id] ?? [],
+                                       reaching: reaching(mutant, units: setup.units.count)) == .all {
                     markUnnarrowed(mutant.id)
                 }
             default:
@@ -1844,7 +1850,8 @@ final class MutantExecutor: @unchecked Sendable {
                 // is evaluated equally often in every run of the tests is narrowed to the tests that reach it, also when
                 // that is one test (otherwise the run alone would be a run of every test, with the limit of one)
                 if let setup = inputs.shared {
-                    switch Self.pausedRunReach(mutant.id, classes: classes, units: setup.units.count, owedBy: owed, begunIn: begunIn[mutant.id] ?? []) {
+                    switch Self.pausedRunReach(mutant.id, classes: classes, units: setup.units.count, owedBy: owed, begunIn: begunIn[mutant.id] ?? [],
+                                               reaching: reaching(mutant, units: setup.units.count)) {
                     case .even: markEven([mutant.id])
                     case .all: markUnnarrowed(mutant.id)
                     case .asPlanned: break
@@ -1916,13 +1923,16 @@ final class MutantExecutor: @unchecked Sendable {
     enum PausedRunReach: Equatable { case even, all, asPlanned }
 
     /// A mutant run alone during a pause: `.even` when every unit's earlier process showed its switch evaluated
-    /// equally often (narrowed to the tests that reach it, also one test); `.all` when a unit other than the paused
-    /// ones that did not run it (`owedBy`) began it in a shared process (`begunIn`) without that being known for every
-    /// unit: that unit marked it even in its own processes only, so the run is against all selected tests; otherwise
-    /// as planned (no other unit's process began it, so no even mark came from elsewhere).
-    static func pausedRunReach(_ id: Int, classes: [Int: SharedProcess.Classes], units: Int, owedBy: Set<Int>, begunIn: Set<Int>) -> PausedRunReach {
+    /// equally often (narrowed to the tests that reach it, also one test). Otherwise, for a mutant that paused units
+    /// did not run (`owedBy`): as planned when no shared process began it (`begunIn`), so no even mark was made, or
+    /// when every unit whose tests reach it (`reaching`) began it or showed its switch even; `.all` when the even mark
+    /// may come from some of those units only, so the run is against all selected tests. As planned when it is owed
+    /// by none.
+    static func pausedRunReach(_ id: Int, classes: [Int: SharedProcess.Classes], units: Int, owedBy: Set<Int>, begunIn: Set<Int>,
+                               reaching: Set<Int>) -> PausedRunReach {
         if isKnownEven(id, classes: classes, units: units) { return .even }
-        return owedBy.isEmpty || begunIn.isSubset(of: owedBy) ? .asPlanned : .all
+        if owedBy.isEmpty || begunIn.isEmpty { return .asPlanned }
+        return reaching.allSatisfy { begunIn.contains($0) || classes[$0]?.even.contains(id) == true } ? .asPlanned : .all
     }
 
     static func isKnownEven(_ id: Int, classes: [Int: SharedProcess.Classes], units: Int) -> Bool {

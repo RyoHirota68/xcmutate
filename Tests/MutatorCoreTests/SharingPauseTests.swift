@@ -142,17 +142,22 @@ import Testing
         var uneven = SharedProcess.Classes()
         uneven.uneven = [7]
         // Unit 1 paused before its first process: nothing known there
-        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even], units: 2, owedBy: [1], begunIn: [0]) == .all)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even], units: 2, owedBy: [1], begunIn: [0], reaching: [0, 1]) == .all)
         // Unit 1's earlier process saw the switch evaluated unequally often
-        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even, 1: uneven], units: 2, owedBy: [1], begunIn: [0]) == .all)
-        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even, 1: even], units: 2, owedBy: [1], begunIn: [0]) == .even)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even, 1: uneven], units: 2, owedBy: [1], begunIn: [0], reaching: [0, 1]) == .all)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even, 1: even], units: 2, owedBy: [1], begunIn: [0], reaching: [0, 1]) == .even)
         // Not run by any unit yet (every unit paused): as planned, as before #494
-        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even], units: 2, owedBy: [], begunIn: []) == .asPlanned)
-        // Only the paused unit's tests reach it, so no other unit's process began it: the even mark, if any, is its own
-        #expect(MutantExecutor.pausedRunReach(7, classes: [1: even], units: 2, owedBy: [1], begunIn: [1]) == .asPlanned)
-        #expect(MutantExecutor.pausedRunReach(7, classes: [:], units: 2, owedBy: [1], begunIn: []) == .asPlanned)
-        // Begun in the paused unit's earlier process and in another unit's: the other's mark may be the only one
-        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even], units: 2, owedBy: [1], begunIn: [0, 1]) == .all)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even], units: 2, owedBy: [], begunIn: [0], reaching: [0, 1]) == .asPlanned)
+        // Only the paused unit's tests reach it: the even mark, if any, is its own
+        #expect(MutantExecutor.pausedRunReach(7, classes: [1: even], units: 2, owedBy: [1], begunIn: [1], reaching: [1]) == .asPlanned)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [:], units: 2, owedBy: [1], begunIn: [], reaching: [1]) == .asPlanned)
+        // Both units reach it and only the paused one began it (the other's process ended before its turn): the mark
+        // says nothing for unit 0's tests
+        #expect(MutantExecutor.pausedRunReach(7, classes: [1: even], units: 2, owedBy: [1], begunIn: [1], reaching: [0, 1]) == .all)
+        // Unit 0's earlier process showed it even without beginning it
+        var known = SharedProcess.Classes()
+        known.even = [7]
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: known, 2: uneven], units: 3, owedBy: [1], begunIn: [1], reaching: [0, 1]) == .asPlanned)
     }
 
     // MARK: Replay
