@@ -1112,8 +1112,9 @@ struct LimitsAndReportingTests {
                 (start + fatal + "sleep 3; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 2, stopAtCrash: true)),
                 // Without stopping at a crash, nothing is waited for
                 (start + fatal + "sleep 4; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 1)),
-                // A test starts during the time given once more: the line was not the host's end, and the run is stopped
-                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; sleep 30",
+                // A test starts during the time given once more, and another such line follows: the first line was not
+                // the host's end, the run is stopped, and it is not given more time for the second one
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; echo 'Fatal error: second'; sleep 30",
                  LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
                 // A byte that is not UTF-8 in the log does not hide the line
                 ("printf 'binary \\377\\n'; " + start + fatal + "sleep 3; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
@@ -1130,8 +1131,10 @@ struct LimitsAndReportingTests {
             #expect(stallResumed.duration > 4.4 && stallResumed.duration < 7)
             #expect(resumed.timedOut)
             #expect(resumed.watchLimit == "afterStart")
-            #expect(resumed.hostEnding == nil)
+            #expect(resumed.hostEnding?.withdrawn == true)
+            #expect(resumed.hostEnding?.line.hasSuffix("NSParagraphStyleAttributeName.") == true)
             #expect(resumed.duration > 2.4 && resumed.duration < 3.9)
+            #expect(resumed.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true)
             #expect(binary.watchLimit == "crash")
             #expect(binary.hostEnding != nil)
             #expect(late.watchLimit == "crash")
@@ -1175,6 +1178,7 @@ struct LimitsAndReportingTests {
         #expect(LogWatch.hostEndingLine(in: "Test Case '-[T a]' started.\nFatal error: one\nPrecondition failed: two\n") == "Fatal error: one")
         #expect(LogWatch.hostEndingLine(in: "\u{200B}Fatal error: x\n\u{25C7} Test load() started.\n") == nil)
         #expect(LogWatch.hostEndingLine(in: "Test Case '-[T a]' started.\nall well\n") == nil)
+        #expect(LogWatch.hostEnding(in: "Test Case '-[T a]' started.\n\nFatal error: x\n")?.number == 2)
 
         // What the report says
         let watch = LogWatch(startupLimit: 48, afterStart: 35, stopAtCrash: true)
@@ -1182,12 +1186,14 @@ struct LimitsAndReportingTests {
         #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 12.4), crashed: true, watch: watch, timeout: 53, limitNote: nil)
                 == "xcodebuild wrote that it starts the host again 12 s after the limit after the first test, 35 s had been reached; the log had \"App/Tab.swift:95: Fatal error: boom\" after its last line of a test, and the run was given as long again as that limit for the host to end")
         #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: "stall", afterLimit: 20), crashed: true,
-                                              watch: LogWatch(stallLimit: 20, stopAtCrash: true), timeout: 53, limitNote: nil)
-                .hasPrefix("xcodebuild wrote that it starts the host again 20 s after the limit for one test, 20 s had been reached;"))
+                                              watch: LogWatch(stallLimit: 20, stopAtCrash: true), timeout: 53, limitNote: nil)?.hasPrefix("xcodebuild wrote that it starts the host again 20 s after the limit for one test, 20 s had been reached;") == true)
         #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: nil, afterLimit: 53.2), crashed: false, watch: nil, timeout: 53, limitNote: nil)
                 == "the run went on for more than the limit of the run, 53 s; the log had \"App/Tab.swift:95: Fatal error: boom\" after its last line of a test, and in the 53 s the run was given after that, xcodebuild did not write that it starts the host again")
-        #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 35), crashed: false, watch: watch, timeout: 53, limitNote: "the note")
-                .hasPrefix("the note; the log had"))
+        #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 35), crashed: false, watch: watch, timeout: 53, limitNote: "the note")?.hasPrefix("the note; the log had") == true)
+        let withdrawn = ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 30.2, withdrawn: true)
+        #expect(RunSession.hostEndingNote(withdrawn, crashed: true, watch: watch, timeout: 53, limitNote: nil) == nil)
+        #expect(RunSession.hostEndingNote(withdrawn, crashed: false, watch: watch, timeout: 53, limitNote: "the note")
+                == "the note; when it was reached, the log had \"App/Tab.swift:95: Fatal error: boom\" after its last line of a test, and the run was given more time for the host to end, until a test started or ended after that line 30 s later")
 
         // The verdict: a Crash, from the restart line, whose detail says why it came after the limit
         var observation = MutantObservation(key: "k", id: 1, attempt: 1, exitStatus: 137, timedOut: false, summary: nil, activated: true,
@@ -1343,6 +1349,7 @@ struct LimitsAndReportingTests {
         // Given the limit once more for a host that was going down (#596): the limit was exceeded when that began
         var extended = ProcessOutcome(status: 137, timedOut: true, duration: 83.6, watchLimit: "afterStart")
         extended.hostEnding = ProcessOutcome.HostEnding(line: "Fatal error: x", limit: "afterStart", afterLimit: 35.2)
+        extended.limitReachedAt = 48.4
         #expect(RunSession.exceededLimit(extended, timeout: 53) == 48)
     }
 
