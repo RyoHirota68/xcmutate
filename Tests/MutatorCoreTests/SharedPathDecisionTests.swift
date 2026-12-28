@@ -99,6 +99,42 @@ struct SharedPathDecisionTests {
         }
     }
 
+    /// Only a run alone (also one while shared processes are paused) decides again whether a mutant that a paused unit
+    /// left keeps its narrowed tests.
+    @Test func runsAloneAreTheTakesThatDecideTheNarrowingOfAPausedUnitsMutant() {
+        #expect(MutantExecutor.takenAlone(.alone(m(1), note: nil))?.id == 1)
+        #expect(MutantExecutor.takenAlone(.paused(m(2), sentBackBeforePause: false))?.id == 2)
+        #expect(MutantExecutor.takenAlone(.shared([m(3)])) == nil)
+        #expect(MutantExecutor.takenAlone(.confirm(m(4))) == nil)
+        #expect(MutantExecutor.takenAlone(.recheck(m(5), direct: false)) == nil)
+        #expect(MutantExecutor.takenAlone(nil) == nil)
+    }
+
+    /// A run alone during a pause counts once for the units it was taken for: Killed as a gain, Crash or Timeout as a
+    /// loss, other results not at all; a run that was not taken during a pause does not count.
+    @Test func aRunAloneDuringAPauseCountsOnceForTheUnitsItWasTakenFor() throws {
+        try withTemporaryDirectory { directory in
+            let executor = try executor(workers: 1, confirmation: .auto, in: directory)
+            let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
+                                     extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+            let worker = MutantExecutor.Worker(index: 0, xcode: Xcode(options: xcode, derivedData: directory))
+            executor.notePausedAlone(m(0), status: .killed, worker: worker)
+            #expect(executor.pauseTrace.isEmpty)
+            executor.notePausedTake(1, owing: [0], othersShared: false)
+            executor.notePausedAlone(m(1), status: .killed, worker: worker)
+            #expect(executor.pauseTrace.map(\.kind) == [.aloneDetected])
+            // Counted once: a second result of the same run says nothing more
+            executor.notePausedAlone(m(1), status: .crash, worker: worker)
+            #expect(executor.pauseTrace.count == 1)
+            for (id, status) in [(2, MutantStatus.crash), (3, .timeout), (4, .survived)] {
+                executor.notePausedTake(id, owing: [0], othersShared: false)
+                executor.notePausedAlone(m(id), status: status, worker: worker)
+            }
+            #expect(executor.pauseTrace.map(\.kind) == [.aloneDetected, .aloneLost, .aloneLost])
+            #expect(executor.pauseTrace.allSatisfy { $0.unit == 0 })
+        }
+    }
+
     /// Direct launch is given up through a shared process only when one ends that way; before that, a warning that
     /// direct launch is unavailable for another reason is kept when shared processes turn out unusable.
     @Test func noSharedProcessHasGivenUpDirectLaunchAtTheStart() throws {

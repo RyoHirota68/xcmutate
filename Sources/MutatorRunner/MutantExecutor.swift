@@ -593,13 +593,20 @@ final class MutantExecutor: @unchecked Sendable {
     /// Call with the lock held. A mutant ran alone because units were paused, with `status`: while shared processes are
     /// paused, the runs alone show whether sharing would pay again (Killed counts as a gain for the units it was run
     /// for, Crash and Timeout as a loss). Counted once per run during a pause.
-    private func notePausedAlone(_ mutant: Mutant, status: MutantStatus, worker: Worker) {
+    func notePausedAlone(_ mutant: Mutant, status: MutantStatus, worker: Worker) {
         guard let owing = pausedOwing.removeValue(forKey: mutant.id) else { return }
         pausedWhileOthersShared[mutant.id] = nil
         let count = pause.trace.count
         if status == .killed { pause.alone(killed: true, units: owing, pauseContext(mutant, worker: worker, launcher: nil)) }
         if status == .crash || status == .timeout { pause.alone(killed: false, units: owing, pauseContext(mutant, worker: worker, launcher: nil)) }
         notePauseChange(since: count)
+    }
+
+    /// Call with the lock held. A mutant was taken to run alone during a pause: its result counts for the paused units
+    /// `owing` (`notePausedAlone`); `othersShared`: the other units ran it in shared processes and did not detect it.
+    func notePausedTake(_ id: Int, owing: Set<Int>, othersShared: Bool) {
+        pausedOwing[id] = owing
+        pausedWhileOthersShared[id] = othersShared
     }
 
     /// Call with the lock held. Says once per unit when a unit is paused while others go on, and when it runs shared
@@ -1808,6 +1815,15 @@ final class MutantExecutor: @unchecked Sendable {
         Set((0..<units).filter { entry(mutant, unit: $0) != nil })
     }
 
+    /// The mutant of an assignment that runs it alone (a run alone, or one while shared processes are paused): such
+    /// a take decides again whether a mutant that a paused unit left keeps its narrowed tests.
+    static func takenAlone(_ assignment: Schedule.Assignment?) -> Mutant? {
+        switch assignment {
+        case let .alone(mutant, _)?, let .paused(mutant, _)?: return mutant
+        default: return nil
+        }
+    }
+
     /// The next work for a worker (`Schedule.next` keeps the order), with what taking it changes outside the queues.
     private func takeNext() -> Schedule.Assignment? {
         locked {
@@ -1815,17 +1831,14 @@ final class MutantExecutor: @unchecked Sendable {
             let conditions = Self.conditions(sharedUnusable: sharedUnusable, pausedEverywhere: everywhere, pausedUnits: pause.pausedUnits,
                                              mutants: total, workers: workers.count, directUsable: directUsable)
             let assignment = schedule.next(conditions)
-            switch assignment {
-            case let .alone(mutant, _)?, let .paused(mutant, _)?:
-                // Decided again on every take (the entry stays): a run put back without a result is taken again,
-                // and what the units showed may have changed since
+            // Decided again on every take (the entry stays): a run put back without a result is taken again, and what
+            // the units showed may have changed since
+            if let mutant = Self.takenAlone(assignment) {
                 if let left = leftByPaused[mutant.id], let setup = inputs.shared,
                    Self.pausedRunReach(mutant.id, classes: classes, units: setup.units.count, owedBy: left, begunIn: begunIn[mutant.id] ?? [],
                                        reaching: reaching(mutant, units: setup.units.count)) == .all {
                     markUnnarrowed(mutant.id)
                 }
-            default:
-                break
             }
             if case let .paused(mutant, sentBackBeforePause) = assignment {
                 // While shared processes are paused: the next mutant that waits for one, to be run alone. The units
@@ -1834,14 +1847,14 @@ final class MutantExecutor: @unchecked Sendable {
                 let owed = schedule.takeOwing(mutant.id)
                 var owing = owed.intersection(pause.pausedUnits)
                 // Whether the other units ran it and did not detect it (what the note of its run says)
-                pausedWhileOthersShared[mutant.id] = !everywhere && !owing.isEmpty
+                let othersShared = !everywhere && !owing.isEmpty
                 if owing.isEmpty, let setup = inputs.shared {
                     owing = Set(setup.units.indices.filter { pause.isPaused($0) && entry(mutant, unit: $0) != nil })
                     // No paused unit reaches it: with every unit paused, its result counts for all of them (as with one
                     // window for the run); otherwise for none, since no paused unit would have run it
                     if owing.isEmpty, pause.allPaused { owing = pause.pausedUnits }
                 }
-                pausedOwing[mutant.id] = owing
+                notePausedTake(mutant.id, owing: owing, othersShared: othersShared)
                 if everywhere, !pauseNoted {
                     pauseNoted = true
                     progress("shared processes are paused: crashes and hangs cost more launches than kills save; the next mutants run alone until that changes")
