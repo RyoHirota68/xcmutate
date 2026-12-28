@@ -288,7 +288,7 @@ final class MutantExecutor: @unchecked Sendable {
     private var recentOutcomes: [Bool] = []
     private var pauseNoted = false
     /// The tool stopped starting hosts itself because a shared process that it started could not be used.
-    private var directGivenUpBySession = false
+    private(set) var directGivenUpBySession = false
     /// Per worker: which tests have passed without mutants on its destination since the last run that did not pass.
     /// (The first destination starts right after the baseline.)
     private var ledgers: [Int: ControlLedger] = [0: ControlLedger()]
@@ -475,7 +475,7 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Call with the lock held. A run gave the mutant `status`, with the tests `selected` (nil: the whole selection).
     /// `provisional`: workers ran side by side; `note` goes with a deferred mutant to its run alone at the end.
-    private func conclude(_ mutant: Mutant, status: MutantStatus, selected: [String]?, provisional: Bool, note: String?) -> Next {
+    func conclude(_ mutant: Mutant, status: MutantStatus, selected: [String]?, provisional: Bool, note: String?) -> Next {
         if deferIfProvisional(mutant, status: status, provisional: provisional, note: note) { return .deferred }
         if status == .survived { return queueRecheck(mutant, selected: selected) ? .queued : .settle }
         if status.isDetected { return queueFullConfirmation(mutant, selected: selected) ? .queued : .settle }
@@ -933,6 +933,13 @@ final class MutantExecutor: @unchecked Sendable {
         !sharedProcesses || directOnly ? nil : false
     }
 
+    /// How the progress line describes the run of a mutant alone: on which worker while several run side by side, in a
+    /// process that the tool started (`--launch-directly` without sessions, when the last run was one), or alone.
+    static func aloneHow(workers: Int, parallelPhase: Bool, worker: Int, directOnly: Bool, lastRun: MutantObservation?, note: String?) -> String {
+        (workers > 1 && parallelPhase ? "worker \(worker + 1)" : directOnly && lastRun?.directLaunch == true ? "started by the tool" : "alone")
+            + (note.map { ": \($0)" } ?? "")
+    }
+
     /// Whether the result of a mutant run alone says it came from a process started by the tool: only with
     /// `--launch-directly` without sessions, and only when the run that gave the verdict was one (not the run under
     /// xcodebuild that follows a run without a verdict). A first-failure run in a session's process started by the
@@ -1364,14 +1371,8 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Call with the lock held. What the mutants without a result still cost, by the kind of run each of them needs.
     private func remainingEstimate() -> RemainingTime.Estimate {
-        let left = max(total - executedCount, 0)
-        // Mutants whose run against the whole selection is still to come (queued, or handed on to xcodebuild)
-        let waiting = schedule.waiting
-        let recheck = min(waiting.recheck, left)
-        let confirm = min(waiting.confirm, left - recheck)
-        let alone = min(waiting.alone, left - recheck - confirm)
-        // Everything else is in, or waits for, a shared process (without the option: nothing)
-        let shared = inputs.shared == nil || directOnly ? 0 : left - recheck - confirm - alone
+        let counts = Self.waitingCounts(total: total, executed: executedCount, waiting: schedule.waiting,
+                                        sharedGiven: inputs.shared != nil, directOnly: directOnly)
         var remaining = remaining
         // A shared process that is still running: its time so far (the start of the process and the runs without
         // mutants included) for the mutants that have had a result since it started. Without this, the estimate
@@ -1389,9 +1390,26 @@ final class MutantExecutor: @unchecked Sendable {
         if directUsable, let whole = gates.values.map(\.seconds).max() {
             remaining.recheckPrior = (remaining.confirm.average ?? remaining.confirmPrior) + whole
         }
-        return remaining.estimate(waitingShared: shared, waitingConfirm: confirm, waitingAlone: inputs.shared == nil || directOnly ? left - recheck : alone,
-                                  waitingRecheck: recheck, workers: max(liveWorkers.count - schedule.dropped.count, 1))
+        return remaining.estimate(waitingShared: counts.shared, waitingConfirm: counts.confirm, waitingAlone: counts.alone,
+                                  waitingRecheck: counts.recheck, workers: Self.estimateWorkers(live: liveWorkers.count, dropped: schedule.dropped.count))
     }
+
+    /// The mutants without a result (of `total`, `executed` have one) by the run that each still needs, for the
+    /// estimate of the time left. Those queued for a run against the whole selection, a run in a new process and a run
+    /// alone count first, each at most what is left; while shared processes are in use (given, and not given up for
+    /// processes started by the tool: `directOnly`) the rest is in, or waits for, one, and otherwise the rest runs alone.
+    static func waitingCounts(total: Int, executed: Int, waiting: (recheck: Int, confirm: Int, alone: Int), sharedGiven: Bool,
+                              directOnly: Bool) -> (shared: Int, confirm: Int, alone: Int, recheck: Int) {
+        let left = max(total - executed, 0)
+        let recheck = min(waiting.recheck, left)
+        let confirm = min(waiting.confirm, left - recheck)
+        let alone = min(waiting.alone, left - recheck - confirm)
+        guard sharedGiven, !directOnly else { return (0, confirm, left - recheck, recheck) }
+        return (left - recheck - confirm - alone, confirm, alone, recheck)
+    }
+
+    /// The workers that the estimate divides the time left by: those still working, and at least one.
+    static func estimateWorkers(live: Int, dropped: Int) -> Int { max(live - dropped, 1) }
 
     /// Runs `active` (the mutants that compiled). Mutants not in `reached` become NotReached.
     func run(active: [Mutant], reached: Set<Int>) throws {
@@ -1520,21 +1538,53 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Runs what `takeNext` gave. `provisional`: workers run side by side, so a detection may be decided later.
     private func perform(_ assignment: Schedule.Assignment, worker: Worker, provisional: Bool) throws {
-        switch assignment {
+        switch Self.route(assignment) {
         case let .shared(chunk):
             try runShared(chunk, worker: worker)
-        case let .paused(mutant, _):
-            try runAlone(mutant, note: "shared processes are paused", worker: worker, provisional: provisional, paused: true)
         case let .confirm(mutant):
             try runConfirm(mutant, worker: worker)
-        case let .alone(mutant, note):
-            try runAlone(mutant, note: note, worker: worker, provisional: provisional, paused: false)
-        case let .recheck(mutant, direct):
-            if direct {
-                try runConfirm(mutant, worker: worker)
-            } else {
-                try runAlone(mutant, note: Self.recheckNote, worker: worker, provisional: provisional, paused: false)
+        case let .alone(mutant, note, paused):
+            try runAlone(mutant, note: note, worker: worker, provisional: provisional, paused: paused)
+        }
+    }
+
+    /// How `perform` runs an assignment of `Schedule.next`.
+    enum Route: Equatable {
+        case shared([Int])
+        /// In a new process that the tool starts.
+        case confirm(Int)
+        /// `paused`: shared processes are paused, and the run shows whether sharing would pay again.
+        case alone(Int, note: String?, paused: Bool)
+    }
+
+    enum RoutedRun {
+        case shared([Mutant])
+        case confirm(Mutant)
+        case alone(Mutant, note: String?, paused: Bool)
+
+        var route: Route {
+            switch self {
+            case let .shared(chunk): return .shared(chunk.map(\.id))
+            case let .confirm(mutant): return .confirm(mutant.id)
+            case let .alone(mutant, note, paused): return .alone(mutant.id, note: note, paused: paused)
             }
+        }
+    }
+
+    /// The run that an assignment gets: a recheck goes to a new process when one can be started, and otherwise runs
+    /// alone under `xcodebuild`; a mutant that waits for a shared process while sharing is paused runs alone.
+    static func route(_ assignment: Schedule.Assignment) -> RoutedRun {
+        switch assignment {
+        case let .shared(chunk):
+            return .shared(chunk)
+        case let .paused(mutant, _):
+            return .alone(mutant, note: "shared processes are paused", paused: true)
+        case let .confirm(mutant):
+            return .confirm(mutant)
+        case let .alone(mutant, note):
+            return .alone(mutant, note: note, paused: false)
+        case let .recheck(mutant, direct):
+            return direct ? .confirm(mutant) : .alone(mutant, note: recheckNote, paused: false)
         }
     }
 
@@ -3056,8 +3106,8 @@ final class MutantExecutor: @unchecked Sendable {
                              sharedProcess: Self.aloneSharedProcess(sharedProcesses: inputs.shared != nil, directOnly: directOnly),
                              directLaunch: Self.aloneDirectLaunch(directOnly: directOnly, lastRun: observed.last), stoppedAtFirstFailure: stopped ? true : nil,
                              via: .alone(stoppedWholeSelection: stoppedWholeSelection),
-                             how: (workers.count > 1 && parallelPhase ? "worker \(worker.index + 1)" : directOnly && observed.last?.directLaunch == true ? "started by the tool" : "alone")
-                                + (note.map { ": \($0)" } ?? ""),
+                             how: Self.aloneHow(workers: workers.count, parallelPhase: parallelPhase, worker: worker.index, directOnly: directOnly,
+                                                lastRun: observed.last, note: note),
                              plain: (inputs.shared == nil || (directOnly && observed.last?.directLaunch != true)) && workers.count == 1)
             // Canary: the first mutant run alone must produce a record of being evaluated as active.
             // A timeout or an infrastructure error may have stopped before the tests started, so the next one is used then.
