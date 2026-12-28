@@ -614,73 +614,36 @@ public final class RunSession {
                 record(mutant, .runnerError, detail: "no result was recorded for this mutant (a defect of \(ToolInfo.name); please report it)")
             }
         }
-        resumedCount = executor.resumedCount
+        // The executor's counters, read once: what the mutant phase adds to the report and to the progress lines
+        let phaseTally = executor.tally
+        resumedCount = phaseTally.resumedCount
         let warningsStart = warnings.count
         warnings += executor.warnings
         let warningsTaken = executor.warnings.count
-        durations.mutantSeconds = executor.mutantSeconds
-        durations.executedMutants = executor.executedCount
+        durations.mutantSeconds = phaseTally.mutantSeconds
+        durations.executedMutants = phaseTally.executedCount
         durations.mutantPhaseSeconds = Date().timeIntervalSince(mutantPhaseStart)
         durations.workers = executor.liveWorkers.count
-        if var statistics = launchDirectly {
-            if statistics.unavailable == nil { executor.launchDirectly.map { statistics.merge($0) } }
-            durations.launchDirectly = statistics
-            if statistics.unavailable == nil || statistics.runs > 0 {
-                progress(String(format: "--launch-directly: driver %.1fs, check against the baseline %@, %d runs in processes started by the tool (%.0fs; %d Killed, %d Survived, %d made again under xcodebuild%@), %d runs without mutants there",
-                                statistics.driverSeconds, statistics.validationSeconds.map { String(format: "%.1fs", $0) } ?? "not made",
-                                statistics.runs, statistics.runSeconds, statistics.killed, statistics.survived, statistics.fallbacks.values.reduce(0, +),
-                                statistics.fallbacks.isEmpty ? "" : ": " + statistics.fallbacks.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", "),
-                                statistics.directControls))
-            }
+        if let given = launchDirectly {
+            let summary = MutantPhaseSummary.launchDirectly(given, executor: phaseTally.launchDirectly)
+            durations.launchDirectly = summary.statistics
+            if let line = summary.line { progress(line) }
         }
-        if sharedSetup != nil, launchDirectly == nil {
-            durations.sharedProcess = .init(processes: executor.sharedProcesses, seconds: executor.sharedSeconds, killed: executor.sharedKilled,
-                                            passed: executor.sharedSurvived, alone: executor.aloneCount, trustedSurvivors: policy.trustSharedSurvivors,
-                                            units: sharedSetup?.units.count, directProcesses: executor.directSessions,
-                                            confirmedDirectly: executor.confirmedDirectly, pausedAlone: executor.pausedCount,
-                                            withoutStartupRuns: executor.ungatedSessions, narrowedStartupRuns: executor.narrowedGates,
-                                            timedOut: executor.sharedTimeouts,
-                                            killedInsteadOfAlone: (sharedSetup?.units.count ?? 1) > 1 ? executor.killedInsteadOfAlone : nil,
-                                            killedWhilePaused: (sharedSetup?.units.count ?? 1) > 1 ? executor.killedWhilePaused : nil)
-            let killedNotes = [executor.killedInsteadOfAlone > 0 ? "\(executor.killedInsteadOfAlone) by another target than one that could not run them" : nil,
-                               executor.killedWhilePaused > 0 ? "\(executor.killedWhilePaused) by another target while one that reaches them was paused" : nil].compactMap { $0 }
-            progress(String(format: "shared processes: %d (%.0fs in total, %d started without xcodebuild, %d without the two runs at the start), %d mutants killed there%@, %d timed out there, %d passed there%@, %d runs under xcodebuild%@",
-                            executor.sharedProcesses, executor.sharedSeconds, executor.directSessions, executor.ungatedSessions, executor.sharedKilled,
-                            killedNotes.isEmpty ? "" : " (" + killedNotes.joined(separator: "; ") + ")",
-                            executor.sharedTimeouts, executor.sharedSurvived,
-                            policy.trustSharedSurvivors ? " (not run again)" : " (\(executor.confirmedDirectly) confirmed in a new process started by the tool)",
-                            executor.aloneCount, executor.pausedCount > 0 ? " (\(executor.pausedCount) of them while shared processes were paused)" : ""))
+        if let sharedSetup, launchDirectly == nil {
+            let summary = MutantPhaseSummary.sharedProcesses(phaseTally, units: sharedSetup.units.count, trustedSurvivors: policy.trustSharedSurvivors)
+            durations.sharedProcess = summary.statistics
+            progress(summary.line)
         }
         if let executorError { throw executorError }
-        let narrowedCount = executor.narrowedCount
-        let unnarrowedCount = executor.unnarrowedCount
         interrupted = stop.isStopped
         if selector != nil {
-            if testSelection?.mode != "impact" { testSelection?.mode = "reach" }
-            testSelection?.narrowedMutants = narrowedCount
-            testSelection?.unnarrowedMutants = unnarrowedCount
-            testSelection?.allSuitesMutants = executor.allSuitesCount
-            let allSuites = executor.allSuitesCount > 0 ? " (\(executor.allSuitesCount) of them because the suites that reach them are all the suites)" : ""
-            progress("tests selected by reach for \(narrowedCount) mutants; \(unnarrowedCount) were run against the whole selection\(allSuites)")
-            testSelection?.recheckSurvivors = policy.recheckSurvivors
-            let narrowedOnly = executor.results.values.filter { $0.narrowedOnly == true && $0.status == .survived }.count
-            // A Killed taken over by --reuse keeps the mark of its run: counted with the detections of this run
-            let detections = Array(executor.results.values) + results.values.filter { $0.reused == true }
-            testSelection?.detectedNarrowedOnly = detections.filter { $0.narrowedOnly == true && $0.status.isDetected }.count
-            testSelection?.detectedNarrowedOnlyShared = detections.filter { $0.narrowedOnly == true && $0.status.isDetected && $0.sharedProcess == true }.count
-            testSelection?.survivedNarrowedOnly = narrowedOnly
-            if narrowedOnly > 0 {
-                let message = "\(narrowedOnly) mutants are reported as Survived after passing only the tests that reach them; they were not run against the other tests (--no-recheck-survivors). A test that reads state left by a test that runs the mutated code (a singleton that one suite configures and another reads) could still detect them. They are marked `narrowedOnly` in the reports; run without --no-recheck-survivors to have them run against every test."
-                progress(message)
-                warnings.append(RunWarning(kind: "survivorsNotRechecked", message: message))
-            }
+            let summary = MutantPhaseSummary.testSelection(phaseTally, selection: testSelection, recheckSurvivors: policy.recheckSurvivors,
+                                                           executorResults: Array(executor.results.values), reused: results.values.filter { $0.reused == true })
+            testSelection = summary.selection
+            for line in summary.lines { progress(line) }
+            if let warning = summary.warning { warnings.append(warning) }
         }
-        if resumedCount > 0 { progress("\(resumedCount) results taken from the journal of the earlier run") }
-        if executor.recheckedSurvivors > 0 {
-            let notRepeated = executor.recheckFailuresNotRepeated > 0
-                ? "; failed there only in suites that do not reach them and passed when run again after a passing run without mutants (Survived): \(executor.recheckFailuresNotRepeated)" : ""
-            progress("recheck of survivors: \(executor.recheckedSurvivors) mutants that survived the tests that reach them were run against the whole selection; detected there: \(executor.recheckedDetected)" + notRepeated)
-        }
+        for line in MutantPhaseSummary.resumeAndRecheckLines(phaseTally) { progress(line) }
 
         // The end of the required work (#474): every mutant has a result and every destination's check for state left
         // by earlier runs reached its outcome, or the phase in which the run was stopped. The journal is marked
@@ -746,35 +709,15 @@ public final class RunSession {
             if let warning = pass.warning { warnings.append(warning) }
         }
 
-        durations.confirmation = .init(mode: config.confirmKills.rawValue, controlRuns: executor.controlRuns, controlSeconds: executor.controlSeconds,
-                                       repeatedRuns: executor.confirmationRuns, notConfirmed: executor.unconfirmedKills,
-                                       runAgainAlone: executor.serialConfirmations,
-                                       recheckedSurvivors: policy.recheckSurvivors ? executor.recheckedSurvivors : nil,
-                                       recheckedDetected: policy.recheckSurvivors ? executor.recheckedDetected : nil,
-                                       detectionsRunAgainstAll: config.confirmKills == .full ? executor.detectionsRunAgainstAll : nil,
-                                       detectionsNotConfirmedByAll: config.confirmKills == .full ? executor.detectionsNotConfirmedByAll : nil,
-                                       restoredStates: restore != nil ? executor.restoredStates : nil,
-                                       restoreFallbacks: restore != nil ? executor.restoreFallbacks.values.reduce(0, +) : nil)
-        if restore != nil {
-            let fallbacks = executor.restoreFallbacks.values.reduce(0, +)
-            progress("--confirm-kills restore: \(executor.restoredStates) runs without mutants replaced by putting the snapshot back; \(fallbacks) run as with auto because it could not be done")
-            if fallbacks > 0 {
-                let reasons = executor.restoreFallbacks.sorted { $0.value > $1.value }.prefix(5).map { "\($0.value)× \($0.key)" }.joined(separator: "; ")
-                warnings.append(RunWarning(kind: "restoreFellBack", message: "--confirm-kills restore: \(fallbacks) times the snapshot could not stand for a run without mutants, and the tests were run instead: \(reasons)\(SimulatorRestore.pasteboardNote(restore?.differingPasteboards ?? []))\(SimulatorRestore.calendarNote(restore?.differingCalendars ?? []))"))
-            }
-        }
-        if config.confirmKills == .full, executor.detectionsRunAgainstAll > 0 {
-            progress("--confirm-kills full: \(executor.detectionsRunAgainstAll) mutants that their narrowed tests detected were run against the whole selection; passed there (Survived): \(executor.detectionsNotConfirmedByAll)")
-        }
-        if executor.controlRuns + executor.confirmationRuns + executor.serialConfirmations > 0 {
-            progress(String(format: "confirmation of detections (--confirm-kills %@): %d runs without mutants between mutants (%.0fs), %d mutants run a second time (%d passed then), %d detections seen in parallel run again alone",
-                            config.confirmKills.rawValue, executor.controlRuns, executor.controlSeconds, executor.confirmationRuns, executor.unconfirmedKills, executor.serialConfirmations))
-            // Not after --shared-process auto has weighed it, and not for a handful of runs
-            if durations.sharedProcessChoice == nil, executor.controlRuns >= 5,
-               let hint = Self.controlShareHint(controlSeconds: executor.controlSeconds, mutantPhaseSeconds: durations.mutantPhaseSeconds ?? 0, sharedProcess: sharedSetup != nil) {
-                progress(hint)
-            }
-        }
+        // The counters again: the checks at the end ran tests without mutants too
+        let endTally = executor.tally
+        let confirmation = MutantPhaseSummary.confirmation(
+            endTally, mode: config.confirmKills, recheckSurvivors: policy.recheckSurvivors,
+            restore: restore.map { MutantPhaseSummary.RestoreNotes(differingPasteboards: $0.differingPasteboards, differingCalendars: $0.differingCalendars) },
+            shareHintAllowed: durations.sharedProcessChoice == nil, mutantPhaseSeconds: durations.mutantPhaseSeconds ?? 0, sharedProcess: sharedSetup != nil)
+        durations.confirmation = confirmation.statistics
+        for line in confirmation.lines { progress(line) }
+        warnings += confirmation.warnings
 
         if let cleanup {
             let summary = cleanup.finish(logs: logsDirectory)
@@ -783,26 +726,7 @@ public final class RunSession {
         }
 
         // Where the time went: the parts that are as long as runs of the tests, and the rest
-        if let phase = durations.mutantPhaseSeconds, executor.executedCount > 0 {
-            let b = executor.breakdown
-            // The parts are summed over the workers; `fitted` makes those of the time they ran side by side shares of it
-            let breakdown = RunDurations.Breakdown.fitted(RunDurations.Breakdown(
-                startupRunSeconds: b.startupRunSeconds, startupRunProcesses: b.startupRunProcesses,
-                wholeSelectionSeconds: b.wholeSelectionSeconds, wholeSelectionMutants: b.wholeSelectionMutants, wholeSelectionReasons: b.wholeSelectionReasons,
-                wholeSelectionStopped: b.wholeSelectionStopped, firstRuns: executor.firstRunCount > 0 ? executor.firstRunCount : nil,
-                firstRunDetected: executor.firstRunCount > 0 ? executor.firstRunDetected : nil,
-                unitLaunchesSkipped: executor.unitLaunchesSkipped > 0 ? executor.unitLaunchesSkipped : nil,
-                unitFallbacks: executor.unitFallbacks.isEmpty ? nil : executor.unitFallbacks,
-                firstFailureSkipped: executor.firstFailureSkipped.isEmpty ? nil : executor.firstFailureSkipped,
-                ownTestsSeconds: b.ownTestsSeconds, ownTestsMutants: b.ownTestsMutants, recheckSeconds: b.recheckSeconds, recheckMutants: b.recheckMutants,
-                controlSeconds: executor.controlSeconds, finalBaselineSeconds: durations.finalBaselineSeconds, lostProcesses: b.lostProcesses,
-                otherSeconds: 0, totalSeconds: 0), phaseSeconds: phase, parallel: executor.parallelSpan.map { span in
-                    (RunDurations.Breakdown(startupRunSeconds: span.breakdown.startupRunSeconds, startupRunProcesses: 0, wholeSelectionSeconds: span.breakdown.wholeSelectionSeconds,
-                                            wholeSelectionMutants: 0, wholeSelectionReasons: [:], ownTestsSeconds: span.breakdown.ownTestsSeconds, ownTestsMutants: 0,
-                                            recheckSeconds: span.breakdown.recheckSeconds, recheckMutants: 0, controlSeconds: span.controlSeconds, finalBaselineSeconds: 0,
-                                            lostProcesses: 0, otherSeconds: 0, totalSeconds: 0),
-                     span.seconds, span.workerSeconds, executor.workerCount)
-                })
+        if let breakdown = MutantPhaseSummary.breakdown(endTally, phaseSeconds: durations.mutantPhaseSeconds, finalBaselineSeconds: durations.finalBaselineSeconds) {
             durations.breakdown = breakdown
             progress(breakdown.line)
         }
