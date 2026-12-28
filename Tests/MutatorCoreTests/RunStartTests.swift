@@ -204,21 +204,31 @@ import Testing
     }
 
     /// A run that is stopped while `--prepare` runs ends as interrupted, not as a failed command: the command was
-    /// stopped by the run.
+    /// stopped by the run before it finished.
     @Test func aRunStoppedDuringThePrepareCommandIsInterrupted() throws {
         try withRepository { _, config in
             var prepared = config
-            prepared.prepareCommand = "sleep 60"
+            prepared.prepareCommand = "touch started && sleep 60 && touch finished"
             let session = RunSession(config: prepared)
             try FileManager.default.createDirectory(at: session.logsDirectory, withIntermediateDirectories: true)
-            // The stop alone goes to the other thread: it is Sendable, the session is not
+            let started = session.sourceDirectory.appendingPathComponent("started")
+            // The run is stopped once the command has started, from a thread of its own: a timer on a shared queue may
+            // not fire until the command has ended when the other tests keep that queue's threads busy (#603). The
+            // stop alone goes to the thread: it is Sendable, the session is not
             let stop = session.stop
-            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { stop.stop(.interrupted) }
+            let stopper = Thread {
+                let deadline = Date().addingTimeInterval(120)
+                while !FileManager.default.fileExists(atPath: started.path), Date() < deadline { usleep(20_000) }
+                stop.stop(.interrupted)
+            }
+            stopper.start()
             do {
                 _ = try session.prepareWorkCopy()
                 Issue.record("the stop did not end the stage")
             } catch RunError.interrupted {
             }
+            #expect(FileManager.default.fileExists(atPath: started.path))
+            #expect(!FileManager.default.fileExists(atPath: session.sourceDirectory.appendingPathComponent("finished").path))
         }
     }
 
