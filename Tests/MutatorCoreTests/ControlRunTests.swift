@@ -960,6 +960,10 @@ struct ControlRunTests {
         #expect(b.ownTestsMutants + b.wholeSelectionMutants + b.recheckMutants == executor.aloneCount, "\(label)")
         #expect(abs(b.ownTestsSeconds + b.wholeSelectionSeconds + b.recheckSeconds - executor.mutantSeconds) < 1e-9, "\(label)")
         #expect(executor.sharedKilled == 0 && executor.sharedSurvived == 0 && executor.confirmedDirectly == 0, "\(label)")
+        // Why they were not stopped at the first failure (#565): with the fake runner, once for each mutant whose result
+        // came from a run alone against every test; a run set back or deferred adds nothing, nor a narrowed result
+        let fromAll = executor.results.values.filter { $0.selectedTests == nil }.count
+        #expect(executor.firstFailureSkipped == (fromAll > 0 ? ["runner": fromAll] : [:]), "\(label): \(executor.firstFailureSkipped)")
     }
 
     /// A narrowed survivor that is rechecked is two runs alone, one against its own tests and one against all, and one
@@ -1038,6 +1042,10 @@ struct ControlRunTests {
             #expect(executor.results[2]?.status == .survived && executor.results[2]?.stoppedAtFirstFailure == nil, "\(project.log)")
             #expect(executor.breakdown.wholeSelectionStopped == 1, "\(project.log)")
             expectRunCountersMatchTheLog(executor, project, "\(project.log)")
+            // Why runs against every test were not stopped at their first failing test by the tool's driver (#565): the
+            // fake runner is a runner of its own, which decides that first. One count per mutant: the narrowed run of
+            // mutant 1 is not counted, and its recheck against every test is its one count
+            #expect(executor.firstFailureSkipped == ["runner": 3], "\(executor.firstFailureSkipped) \(project.log)")
         }
         // Nor is the run against every test that confirms a narrowed detection (`--confirm-kills full`)
         try withTemporaryDirectory { directory in
@@ -1051,6 +1059,7 @@ struct ControlRunTests {
             #expect(project.log.filter { $0.hasPrefix("m") } == ["m0", "m0:all"], "\(project.log)")
             #expect(executor.results[0]?.status == .killed && executor.results[0]?.stoppedAtFirstFailure == true, "\(project.log)")
             #expect(executor.breakdown.wholeSelectionStopped == 0, "\(project.log)")
+            #expect(executor.firstFailureSkipped == ["runner": 1], "\(executor.firstFailureSkipped) \(project.log)")
         }
     }
 
