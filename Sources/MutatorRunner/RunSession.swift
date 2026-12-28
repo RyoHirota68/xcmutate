@@ -1865,6 +1865,11 @@ public final class RunSession {
         case "stall":
             observation.stoppedInTest = true
             observation.limitNote = "one test did not end: no test or suite started or ended for \(seconds(watch?.stallLimit)) (the limit for one test: --timeout-factor × the longest such time of the baseline + --timeout-constant; the run was made twice\(running))"
+        case "allowance":
+            // xcodebuild ended a test that went past the execution time allowance of the test plan, and wrote the line
+            // it writes after a crash: a stop in that test, as at the limit for one test, not a crash
+            observation.stoppedInTest = true
+            observation.limitNote = "one test went past the execution time allowance of the test plan, and xcodebuild ended it and started the host again: \"\(outcome.allowanceLine ?? "")\" (the run was made twice\(running))"
         case "afterStart":
             observation.limitNote = "the run went on for more than \(seconds(watch?.afterStart)) after its first test had started (the limit of the run, \(String(format: "%.0f s", timeout)), less what it allows for starting the host)"
         case "crash":
@@ -1888,8 +1893,9 @@ public final class RunSession {
         // A limit stopped the run after its tests had started. Before that is a Timeout: did the host crash? A crash
         // report written during the run says so, also when xcodebuild had not yet written that it starts the host
         // again (then the first crash would have stopped the run). Only looked for here, in a run that is about to
-        // be a Timeout, so it costs a run that passes or fails nothing.
-        if outcome.timedOut, outcome.watchLimit != "startup", outcome.watchLimit != "crash", !stop.isStopped {
+        // be a Timeout, so it costs a run that passes or fails nothing. Not after xcodebuild ended a test at the execution
+        // time allowance of the test plan: the log says why the host ended.
+        if outcome.timedOut, outcome.watchLimit != "startup", outcome.watchLimit != "crash", outcome.watchLimit != "allowance", !stop.isStopped {
             var reports = SharedProcess.crashReports(bundleIdentifiers: Xcode.hostBundleIdentifiers(xctestrun: xctestrun), since: started,
                                                      device: xcode.simulatorUDID ?? SimulatorCheck.simulator(forDestination: xcode.options.destination, interruptedBy: stop)?.udid)
             // After an extension that a test starting withdrew, the host ran on past the limit: only a report written

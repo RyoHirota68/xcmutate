@@ -304,6 +304,63 @@ struct LimitsAndReportingTests {
         #expect(plain.killedBy == ["ZListTests/testCount()"])
     }
 
+    /// xcodebuild writes the line it writes after a crash also when it ends a test that went past the execution time
+    /// allowance of a test plan (#598). The lines are those of Xcode 27.2 (the same strings are in Xcode 26.6).
+    static let xctestAllowance = "Test Case '-[AppTests.FormTests testSave]' exceeded execution time allowance of 1 minute. The test may have hung; check Xcode's test report for additional diagnostics. If the test requires additional time, use -[XCTestCase executionTimeAllowance] or one of xcodebuild's command-line overrides."
+    static let swiftTestingAllowance = "\u{2718} Test save() recorded an issue at FormTests.swift:12:6: Time limit was exceeded: 60.000 seconds"
+
+    @Test func aTestThatWentPastTheAllowanceIsToldFromACrash() {
+        let start = "Test Case '-[AppTests.FormTests testSave]' started.\n"
+        let exceeded = LogWatch.allowanceExceeded(in: start + Self.xctestAllowance + "\n\n*** If you believe this error represents a bug, …\n")
+        #expect(exceeded?.test == "FormTests/testSave()")
+        #expect(exceeded?.line == Self.xctestAllowance)
+        let swiftTesting = LogWatch.allowanceExceeded(in: "\u{25C7} Test run started.\n\u{25C7} Test save() started.\n\u{200B}" + Self.swiftTestingAllowance + "\n")
+        #expect(swiftTesting?.test == "save()")
+        #expect(swiftTesting?.line == Self.swiftTestingAllowance)
+        // A test that started after the line: the host went on, and what restarted it is not that line
+        #expect(LogWatch.allowanceExceeded(in: start + Self.xctestAllowance + "\nTest Case '-[AppTests.FormTests testLoad]' started.\n") == nil)
+        #expect(LogWatch.allowanceExceeded(in: start + Self.xctestAllowance + "\nTest Suite 'ListTests' started at 2026-12-29 01:20:43.527.\n") == nil)
+        // A test that had not started, or had ended, before the line
+        #expect(LogWatch.allowanceExceeded(in: Self.xctestAllowance + "\n") == nil)
+        #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{2714} Test save() passed after 0.001 seconds.\n" + Self.swiftTestingAllowance + "\n") == nil)
+        // The form for a process paused in the debugger does not stop the test; a failed assertion and another issue are not the allowance
+        #expect(LogWatch.allowanceExceeded(in: start + "Test Case '-[AppTests.FormTests testSave]' exceeded execution time allowance of 60, however enforcement is disabled due to the process having been paused in the debugger.\n") == nil)
+        #expect(LogWatch.allowanceExceeded(in: start + "Form.swift:3: error: -[AppTests.FormTests testSave] : XCTAssertEqual failed\n") == nil)
+        #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{2718} Test save() recorded an issue at FormTests.swift:3:5: Expectation failed: 1 == 2\n") == nil)
+        // That the run went on after a line of a host going down: also the issue that the test harness records
+        #expect(LogWatch.mentionsAllowanceExceeded(Self.xctestAllowance))
+        #expect(LogWatch.mentionsAllowanceExceeded(Self.swiftTestingAllowance))
+        #expect(LogWatch.mentionsAllowanceExceeded("<unknown>:0: error: -[AppTests.FormTests testSave] : Test exceeded execution time allowance of 1 minute"))
+        #expect(!LogWatch.mentionsAllowanceExceeded("Test Case '-[AppTests.FormTests testSave]' exceeded execution time allowance of 60, however enforcement is disabled due to the process having been paused in the debugger."))
+        #expect(!LogWatch.mentionsAllowanceExceeded("Form.swift:3: error: -[AppTests.FormTests testSave] : XCTAssertEqual failed"))
+    }
+
+    @Test func aRestartAfterATestWentPastTheAllowanceStopsTheRunInThatTest() async throws {
+        try await withTemporaryDirectory { directory in
+            let restart = "echo \"Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.\"; "
+            let xctest = "echo \"Test Case '-[AppTests.FormTests testSave]' started.\"; sleep 1; echo \"\(Self.xctestAllowance)\"; " + restart
+                + "echo \"Test Case '-[AppTests.FormTests testZ]' started.\"; sleep 30"
+            let swiftTesting = "echo '\u{25C7} Test save() started.'; sleep 1; echo '\(Self.swiftTestingAllowance)'; " + restart + "sleep 30"
+            // A test started after the line: the restart is a crash, as before
+            let wentOn = "echo \"Test Case '-[AppTests.FormTests testSave]' started.\"; echo \"\(Self.xctestAllowance)\"; "
+                + "echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; sleep 1; " + restart + "sleep 30"
+            let watch = LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 30, stopAtCrash: true)
+            let outcomes = try await Self.sideBySide([(xctest, watch), (swiftTesting, watch), (wentOn, watch)], in: directory)
+            #expect(outcomes[0].watchLimit == "allowance")
+            #expect(outcomes[0].timedOut)
+            #expect(outcomes[0].crashedIn == nil)
+            #expect(outcomes[0].runningAtStop == ["FormTests/testSave()"])
+            #expect(outcomes[0].allowanceLine?.hasPrefix("Test Case '-[AppTests.FormTests testSave]' exceeded execution time allowance") == true)
+            #expect(outcomes[0].duration < 10)
+            #expect(outcomes[1].watchLimit == "allowance")
+            #expect(outcomes[1].runningAtStop == ["save()"])
+            #expect(outcomes[1].allowanceLine == Self.swiftTestingAllowance)
+            #expect(outcomes[2].watchLimit == "crash")
+            #expect(outcomes[2].crashedIn == "FormTests/testLoad()")
+            #expect(outcomes[2].allowanceLine == nil)
+        }
+    }
+
     /// A Crash that was stopped at the first crash named the Swift Testing test
     /// by what the log holds, its display name; that is not an identifier and is said in the detail only.
     @Test func aCrashStoppedInASwiftTestingTestDoesNotListItsDisplayName() {
@@ -1139,11 +1196,15 @@ struct LimitsAndReportingTests {
                 // The restart line after a test exceeded the execution time allowance of a test plan: not the host going down
                 (start + fatal + "sleep 2.5; echo \"<unknown>:0: error: -[AppTests.FormTests testSave] : Test exceeded execution time allowance of 1 minute\"; " + restart + "sleep 30",
                  LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // The same with XCTest's and Swift Testing's own lines (#598)
+                (start + fatal + "sleep 2.5; echo \"\(Self.xctestAllowance)\"; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                (start + fatal + "sleep 2.5; echo \"\(Self.swiftTestingAllowance)\"; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
             ], in: directory)
-            let allowance = outcomes[13]
-            #expect(allowance.timedOut)
-            #expect(allowance.watchLimit == "afterStart")
-            #expect(allowance.hostEnding?.withdrawn == true)
+            for allowance in outcomes[13...15] {
+                #expect(allowance.timedOut)
+                #expect(allowance.watchLimit == "afterStart")
+                #expect(allowance.hostEnding?.withdrawn == true)
+            }
             let stallRanOut = outcomes[11]
             #expect(stallRanOut.timedOut)
             #expect(stallRanOut.watchLimit == "stall")
