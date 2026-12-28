@@ -403,7 +403,10 @@ public enum WorkDirectoryInfo {
     /// removes at its start. Only a directory directly under `cacheRoot` with a default name, the marker file of this
     /// tool and a readable time of last use qualifies; never a symbolic link, one of `keeping`, or one that a process
     /// holds (the lock is taken while it is removed, so a run that starts meanwhile takes another directory).
-    public static func removeUnused(olderThanDays days: Int, keeping: [URL], cacheRoot: URL = cacheRoot, now: Date = Date()) -> [Removed] {
+    /// - Parameter measure: The size of a directory before it is removed, or nil when it is not known (`size(of:)`
+    ///   gives `du` 5 seconds, which a loaded Mac may exceed); a test gives its own.
+    public static func removeUnused(olderThanDays days: Int, keeping: [URL], cacheRoot: URL = cacheRoot, now: Date = Date(),
+                                    measure: (URL) -> Int64? = { size(of: $0, timeout: 5, interruptedBy: nil) }) -> [Removed] {
         let fm = FileManager.default
         let names = ((try? fm.contentsOfDirectory(atPath: cacheRoot.path)) ?? []).sorted()
         // What an earlier removal left (it was stopped while deleting), also when nothing is removed for its age
@@ -426,7 +429,7 @@ public enum WorkDirectoryInfo {
                 lock.release()
                 continue
             }
-            let size = size(of: url, timeout: 5, interruptedBy: nil)
+            let size = measure(url)
             if (try? remove(url, holding: lock)) != nil {
                 removed.append(Removed(entry: Entry(url: url, info: info, sizeBytes: size), unusedDays: Int(age / 86_400)))
             }
