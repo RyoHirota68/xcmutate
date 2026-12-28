@@ -897,6 +897,23 @@ enum SharedProcess {
         var tests: Int?
     }
 
+    /// The entries of one process, those that run the same tests next to each other: the groups in the order of
+    /// their first entry, the entries of a group in their order. The first entry stays first (the mutant that a
+    /// process must start with, such as one whose run did not end in time in the last process).
+    ///
+    /// The driver counts a failing run as it is only when the mutant's tests have just passed without mutants, and
+    /// after a failing run it runs that mutant's tests without mutants anyway. So a mutant that follows a detected
+    /// mutant with the same tests needs no second run, which one that follows other tests does (#583).
+    static func groupedByTests(_ entries: [Entry]) -> [Entry] {
+        var order: [[String]?] = []
+        var groups: [[String]?: [Entry]] = [:]
+        for entry in entries {
+            if groups[entry.only] == nil { order.append(entry.only) }
+            groups[entry.only, default: []].append(entry)
+        }
+        return order.flatMap { groups[$0] ?? [] }
+    }
+
     private struct Plan: Encodable {
         var bundlePath: String
         var bundleName: String

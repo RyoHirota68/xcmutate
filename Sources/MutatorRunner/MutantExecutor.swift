@@ -2521,7 +2521,7 @@ final class MutantExecutor: @unchecked Sendable {
                     return (sharedProcesses, gate != .full ? nil : (units.count == 1 ? setup.expectedTests : unitTests[unit]))
                 }
                 let directory = inputs.session.sessionsDirectory.appendingPathComponent("\(index)")
-                let entries = todo.compactMap { entry($0, unit: unit) }
+                let entries = SharedProcess.groupedByTests(todo.compactMap { entry($0, unit: unit) })
                 locked { liveSessionDirectories[worker.index] = (directory, Date(), entries.count) }
                 let narrowedGate = gate == .full ? self.narrowedGate(todo, unit: unit) : nil
                 if let narrowedGate {

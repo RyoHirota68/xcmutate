@@ -75,6 +75,22 @@ struct SharedProcessTests {
     END 5 fail 1 3 0.01\tA/c()
     """
 
+    @Test func entriesWithTheSameTestsAreRunOneAfterAnother() {
+        let a = ["A"], b = ["B", "C"]
+        let entries: [SharedProcess.Entry] = [
+            .init(id: 5, only: b, tests: 2), .init(id: 1, only: a, tests: 1), .init(id: 2, only: nil, tests: nil),
+            .init(id: 3, only: b, tests: 2), .init(id: 4, only: a, tests: 1), .init(id: 6, only: nil, tests: nil),
+            .init(id: 7, only: ["C", "B"], tests: 2),
+        ]
+        let grouped = SharedProcess.groupedByTests(entries)
+        // Groups in the order of their first entry, the entries of each in their order; the first entry stays first.
+        // The same tests named in another order are another group, as the driver compares them
+        #expect(grouped.map(\.id) == [5, 3, 1, 4, 2, 6, 7])
+        #expect(grouped.map(\.only) == [b, b, a, a, nil, nil, ["C", "B"]])
+        #expect(grouped.map(\.tests) == [2, 2, 1, 1, nil, nil, 2])
+        #expect(SharedProcess.groupedByTests([]).isEmpty)
+    }
+
     @Test func eventsAreParsed() {
         let events = Self.events(Self.log)
         #expect(events.processID == 4242)
