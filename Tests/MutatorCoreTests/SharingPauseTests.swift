@@ -313,7 +313,7 @@ import Testing
             case let .paused(mutant, _):
                 var owing = schedule.takeOwing(mutant.id).intersection(pause.pausedUnits)
                 if owing.isEmpty { owing = Set((0..<units).filter { pause.isPaused($0) && effects[mutant.id][$0] != .none }) }
-                runAlone(mutant.id, owing: owing.isEmpty ? pause.pausedUnits : owing)
+                runAlone(mutant.id, owing: owing.isEmpty && pause.allPaused ? pause.pausedUnits : owing)
             case let .alone(mutant, _):
                 runAlone(mutant.id, owing: nil)
             case .confirm, .recheck:

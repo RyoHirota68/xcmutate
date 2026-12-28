@@ -1807,8 +1807,9 @@ final class MutantExecutor: @unchecked Sendable {
                 pausedWhileOthersShared[mutant.id] = !everywhere && !owing.isEmpty
                 if owing.isEmpty, let setup = inputs.shared {
                     owing = Set(setup.units.indices.filter { pause.isPaused($0) && entry(mutant, unit: $0) != nil })
-                    // No paused unit reaches it: its result counts for the paused units, never for one that shares
-                    if owing.isEmpty { owing = pause.pausedUnits }
+                    // No paused unit reaches it: with every unit paused, its result counts for all of them (as with one
+                    // window for the run); otherwise for none, since no paused unit would have run it
+                    if owing.isEmpty, pause.allPaused { owing = pause.pausedUnits }
                 }
                 pausedOwing[mutant.id] = owing
                 if everywhere, !pauseNoted {
@@ -2483,6 +2484,10 @@ final class MutantExecutor: @unchecked Sendable {
             for mutant in todo where verdicts[mutant.id]?[unit] == nil {
                 verdicts[mutant.id, default: [:]][unit] = .alone("shared processes of \(units[unit].target.label) are paused")
                 pausedBy[mutant.id, default: []].insert(unit)
+                // The units that run it mark its switch even in their own processes only: whatever run alone it gets
+                // (owed, after a crash elsewhere, deferred, or when shared processes become unusable) is against all
+                // selected tests, unless every unit showed the switch even
+                if !Self.isKnownEven(mutant.id, classes: classes, units: units.count) { markUnnarrowed(mutant.id) }
             }
         }
 
@@ -2602,20 +2607,25 @@ final class MutantExecutor: @unchecked Sendable {
                 var seconds = 0.0
                 var killed = false
                 var reached = false
+                // The tests that the units which ran it ran with the mutant on (not those of a unit that sent it back
+                // or was paused)
+                var ranTests = 0
                 for unit in units.indices {
                     switch own[unit] {
-                    case let .killed(names, _, time):
+                    case let .killed(names, count, time):
                         killed = true
                         reached = true
                         seconds += time
+                        ranTests += count
                         for name in names {
                             if !failed.contains(name) { failed.append(name) }
                             let target = units[unit].target.blueprintName
                             if failedIn[name, default: []].contains(target) == false { failedIn[name, default: []].append(target) }
                         }
-                    case let .survived(_, time):
+                    case let .survived(count, time):
                         reached = true
                         seconds += time
+                        ranTests += count
                     default:
                         break
                     }
@@ -2633,8 +2643,9 @@ final class MutantExecutor: @unchecked Sendable {
                 if killed {
                     let next = conclude(mutant, status: .killed, selected: planned.selected, provisional: workers.count > 1 && parallelPhase,
                                         note: "failed in a shared process while \(workers.count) workers were running")
-                    if !pausedHere.isEmpty {
+                    if !pausedHere.isEmpty, !confirmsSerially {
                         // The paused units count the run alone it saved as a gain, whatever comes next for the mutant
+                        // (not while every detection waits for the serial runs: no unit's own failures count then)
                         let count = pause.trace.count
                         pause.detectedElsewhere(units: pausedHere.intersection(pause.pausedUnits), pauseContext(mutant, worker: worker, launcher: nil))
                         notePauseChange(since: count)
@@ -2650,8 +2661,10 @@ final class MutantExecutor: @unchecked Sendable {
                         pause.detected(units: killing, pauseContext(mutant, worker: worker, launcher: nil))
                     }
                     if next == .queued { continue }
-                    let summary = TestSummary(result: "Failed", totalTestCount: tests, passedTests: max(tests - failed.count, 0), failedTests: max(failed.count, 1),
-                                              skippedTests: 0, expectedFailures: 0,
+                    // The tests of the units that did not run it are not counted as passed: they did not run
+                    let notRun = max(tests - ranTests, 0)
+                    let summary = TestSummary(result: "Failed", totalTestCount: tests, passedTests: max(tests - failed.count - notRun, 0), failedTests: max(failed.count, 1),
+                                              skippedTests: notRun, expectedFailures: 0,
                                               failures: failed.flatMap { name in
                                                   (failedIn[name] ?? []).map { TestSummary.Failure(test: name, message: "failed with the mutant on in a shared process", target: $0) }
                                               })
@@ -3226,8 +3239,9 @@ final class MutantExecutor: @unchecked Sendable {
                 let deferred = locked { () -> Bool in
                     let kind = aloneKind(mutant, selected: planned.selected)
                     guard deferIfProvisional(mutant, status: judged.status, provisional: provisional, note: note) else { return false }
-                    // Its run at the end is not one during a pause: what this run showed counts now
-                    if paused { notePausedAlone(mutant, status: judged.status, worker: worker) }
+                    // Decided by the serial runs at the end, as the units' own failures then: not counted for the pause
+                    pausedOwing[mutant.id] = nil
+                    pausedWhileOthersShared[mutant.id] = nil
                     // A run with an outcome, which the serial runs at the end decide: counted as a run (#472). The time of
                     // a run of the suites run first stays with the run that gives the result
                     ledger.ran(.alone(kind), seconds: (outcome?.duration ?? 0) + observation.durationSeconds + stoppedRunSeconds)
@@ -3363,7 +3377,9 @@ final class MutantExecutor: @unchecked Sendable {
                 remaining.alone.add(Date().timeIntervalSince(aloneStart))
             }
             // Counted before `conclude`: a detection queued for another run (`--confirm-kills full`) is a gain all the same
-            if paused { notePausedAlone(mutant, status: outcome.status, worker: worker) }
+            // Also when the run was queued again after a run of the suites run first or a set-back: the units it is owed to
+            // say whether it counts (`pausedOwing`), not how this run was taken
+            notePausedAlone(mutant, status: outcome.status, worker: worker)
             // (Not deferred here: a provisional run was deferred as soon as it was judged)
             guard conclude(mutant, status: outcome.status, selected: planned.selected, provisional: false, note: note) == .settle else { return }
             var outcome = outcome
