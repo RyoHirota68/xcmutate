@@ -331,6 +331,10 @@ struct TestOnlyChangeTests {
         #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["ShopTests"]) == nil)
         #expect(DetectionComparison.attribution(killedBy: ["PriceTests/testA()"], selectedTests: ["ShopTests/CartTests"]) == false)
         #expect(!TestScope.covers("ShopTests/Price", "ShopTests/PriceTests"))
+        // A selection that holds the failing test only below a suite of the same names cannot tell its target; a later
+        // selection that holds it whole still credits it
+        #expect(DetectionComparison.attribution(killedBy: ["ShopTests/PriceTests/testA()"], selectedTests: ["OtherTests/ShopTests/PriceTests"]) == nil)
+        #expect(DetectionComparison.attribution(killedBy: ["ShopTests/PriceTests/testA()"], selectedTests: ["OtherTests/ShopTests/PriceTests", "ShopTests/PriceTests"]) == true)
     }
 
     @Test func aSuiteOfTheSameNameInAnotherTargetIsNotCreditedToTheSelectedOne() {
