@@ -296,8 +296,8 @@ final class MutantExecutor: @unchecked Sendable {
     /// Mutants that paused units left to the others → those units (#494). When another unit's process began one, the
     /// even mark of its switch may come from there only, so its next run alone, however it is queued (owed, after a
     /// crash elsewhere, deferred, or when shared processes become unusable), is against all selected tests unless every
-    /// unit showed the switch even (`pausedRunReach`). Not decided earlier: a run in a shared process, or its
-    /// settlement there, uses the narrowed tests.
+    /// unit showed the switch even (`pausedRunReach`), decided at every such take. Not decided earlier: a run in a
+    /// shared process, or its settlement there, uses the narrowed tests.
     private var leftByPaused: [Int: Set<Int>] = [:]
     /// Mutant → the units whose shared processes began it (and so marked its switch even, `markEven`).
     private var begunIn: [Int: Set<Int>] = [:]
@@ -1817,7 +1817,9 @@ final class MutantExecutor: @unchecked Sendable {
             let assignment = schedule.next(conditions)
             switch assignment {
             case let .alone(mutant, _)?, let .paused(mutant, _)?:
-                if let left = leftByPaused.removeValue(forKey: mutant.id), let setup = inputs.shared,
+                // Decided again on every take (the entry stays): a run put back without a result is taken again,
+                // and what the units showed may have changed since
+                if let left = leftByPaused[mutant.id], let setup = inputs.shared,
                    Self.pausedRunReach(mutant.id, classes: classes, units: setup.units.count, owedBy: left, begunIn: begunIn[mutant.id] ?? [],
                                        reaching: reaching(mutant, units: setup.units.count)) == .all {
                     markUnnarrowed(mutant.id)
