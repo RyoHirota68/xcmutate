@@ -340,6 +340,44 @@ extension PreparationStageTests {
         #expect(reasons[true] != reasons[false])
     }
 
+    /// `--shared-process auto` charges each unit its own target's tests only when there are several units: one unit
+    /// keeps the rule of one start, with the narrowed second run, whether or not the baseline gave suite times.
+    @Test func sharedProcessAutoChargesUnitsTheirOwnTargetsOnlyWhenThereAreSeveral() throws {
+        try withSession { session, selection in
+            func policy(_ suiteSeconds: [String: Double]) -> TimeoutPolicy {
+                TimeoutPolicy(full: 300, overheadSeconds: 5, factor: 2, constant: 10, suiteSeconds: suiteSeconds, startupSeconds: 5, longestTestSeconds: nil)
+            }
+            // One unit without suite times: the baseline's tests after its launch (100 s - 5 s), and the narrowed second run
+            let alone = session.sharedProcessChoice(targets: ["T"], toRun: selection.selected, timeouts: policy([:]), baselineSeconds: 100, secondRun: 10,
+                                                    reachedSuites: nil, suitesNamed: true, selector: nil)
+            #expect(alone.units == 1)
+            #expect(alone.perUnit == nil)
+            #expect(alone.launchSeconds == 5)
+            #expect(alone.startupRunSeconds == 95)
+            #expect(alone.secondRunSeconds == 10)
+            #expect(alone.reason.contains("1 unit × (95.0 s + 10.0 s of tests without mutants + 5.0 s launch) = 110 s"))
+
+            // One unit with suite times: their sum, twice, and no reason that the units' tests are not known
+            let timed = session.sharedProcessChoice(targets: ["T"], toRun: selection.selected, timeouts: policy(["T/A": 20, "T/B": 30]), baselineSeconds: 100,
+                                                    secondRun: nil, reachedSuites: nil, suitesNamed: true, selector: nil)
+            #expect(timed.units == 1)
+            #expect(timed.perUnit == nil)
+            #expect(timed.startupRunSeconds == 50)
+            #expect(timed.secondRunSeconds == nil)
+            #expect(timed.reason.contains("1 unit × (2 × 50.0 s of tests without mutants + 5.0 s launch) = 105 s"))
+            #expect(!timed.reason.contains("each unit is charged"))
+
+            // Two units with suite times: each its own target's suites (10 s and 30 s), not the whole selection each
+            let units = session.sharedProcessChoice(targets: ["A", "B"], toRun: selection.selected, timeouts: policy(["A/S": 10, "B/S": 30]), baselineSeconds: 100,
+                                                    secondRun: nil, reachedSuites: nil, suitesNamed: true, selector: nil)
+            #expect(units.units == 2)
+            #expect(units.perUnit == true)
+            #expect(units.startupRunSeconds == 40)
+            #expect(units.secondRunSeconds == nil)
+            #expect(units.reason.contains("2 units × 5.0 s launch + 40.0 s + 40.0 s of the tests without mutants of each unit's own target = 90 s"))
+        }
+    }
+
     /// A mutant that one test reaches is narrowed in a shared process (the driver runs it only once its switch was
     /// evaluated equally often), so `--shared-process auto` weighs the narrowed second run for it too.
     @Test func sharedProcessAutoWeighsTheNarrowedGateForMutantsThatOneTestReaches() throws {
