@@ -777,6 +777,149 @@ import Testing
         }
     }
 
+    /// A key of a run again whose declaration was renamed or moved within its file names no mutant at the candidate.
+    /// It stands for one mutant there only when plans of the whole file at the head and at the candidate each have
+    /// exactly one mutant of that file with its operator and hash (#595); anything else leaves the key as it was.
+    @Test func aKeyWhoseDeclarationMovedIsMappedOnlyOneToOne() throws {
+        try Self.withTemporaryDirectory { directory in
+            let hash = "00000000000000aa", candidate = Self.fixture.candidate
+            let old = "Sources/A.swift::S.f()::negate-conditional::\(hash)"
+            let renamed = "Sources/A.swift::S.g()::negate-conditional::\(hash)"
+            let inExtension = "Sources/A.swift::extension S.f()::negate-conditional::\(hash)"
+            let other = "Sources/A.swift::S.h()::negate-conditional::00000000000000bb"
+            let path = directory.appendingPathComponent("results.jsonl")
+            func write(_ killed: [String]) throws {
+                let list = killed.map { "\"\($0)\":[\"ATests/keepsTheLine()\"]" }.joined(separator: ",")
+                let record = Self.pullRecord().replacingOccurrences(of: "\"exit\"", with: "\"killed\":{\(list)},\"exit\"")
+                try (record + "\n").write(to: path, atomically: true, encoding: .utf8)
+            }
+            try write([old])
+            /// A line of plans.jsonl of the whole files given.
+            func filePlan(_ keys: [String], at head: String = Self.pullHead, files: [String] = ["Sources/A.swift"],
+                          change: [String: Any] = [:]) -> [String: Any] {
+                Self.plan(keys, change: ["head": head, "arguments": files, "since": NSNull(), "sinceCommit": NSNull()])
+                    .merging(change) { $1 }
+            }
+            func judged(_ plans: [[String: Any]], rerun: [String: Any]? = nil, only: [String]? = nil,
+                        paths: [String: Any] = [:]) throws -> Result {
+                var extra = ["--local", path.path] + (try Self.plansFolder(plans, in: directory))
+                if let rerun {
+                    let folder = directory.appendingPathComponent(UUID().uuidString)
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    var report: [String: Any] = [
+                        "commit": ["sha": candidate, "dirty": false], "interrupted": false, "unevaluatedCount": 0,
+                        "pendingKeys": [String](), "startedAt": "2026-12-30T12:00:00Z",
+                        "finishedAt": "2026-12-30T12:10:00Z", "results": [[String: Any]]()]
+                    report.merge(rerun) { $1 }
+                    let selection: [String: Any] = ["head": candidate, "builtFromHead": true, "exitStatus": 0,
+                                                    "arguments": (only ?? [renamed]).flatMap { ["--only", $0] }]
+                    try JSONSerialization.data(withJSONObject: report).write(to: folder.appendingPathComponent("report.json"))
+                    try JSONSerialization.data(withJSONObject: selection).write(to: folder.appendingPathComponent("selection.json"))
+                    extra += ["--self-mutation-dir", folder.path]
+                }
+                // Where each file of the head is at the candidate, as git tells it
+                let replay = try Self.replayFile("per-pull-tests-changed", in: directory)
+                var answers = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: replay))) as? [String: Any])
+                var facts = answers["facts"] as? [String: Any] ?? [:]
+                facts["path at \(Self.pullHead) \(candidate) Sources/A.swift"] = "Sources/A.swift"
+                facts.merge(paths) { $1 }
+                answers["facts"] = facts
+                try JSONSerialization.data(withJSONObject: answers).write(to: URL(fileURLWithPath: replay))
+                return try Self.run(replay, extra)
+            }
+            func retest(_ result: Result) -> [String: Any]? {
+                ((result.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]])?.first
+            }
+            let atHead = filePlan([old, other]), atCandidate = filePlan([renamed, other], at: candidate)
+            // A declaration with more mutants moves with all of them
+            let second = "Sources/A.swift::S.f()::boundary::00000000000000ee"
+            #expect(retest(try judged([filePlan([old, second, other]),
+                                       filePlan([renamed, "Sources/A.swift::S.g()::boundary::00000000000000ee", other], at: candidate)]))?["keys"]
+                    as? [String] == [renamed])
+
+            // Renamed: the run again names the mutant under its key at the candidate
+            let mapped = try judged([atHead, atCandidate])
+            let row = try #require(retest(mapped), "\(mapped.output)")
+            #expect(row["status"] as? String == "missing" && row["keys"] as? [String] == [renamed], "\(row)")
+            #expect(row["moved"] as? [String: String] == [old: renamed], "\(row)")
+            #expect((mapped.report["commands"] as? [String])?.contains { $0.hasPrefix("scripts/self-mutation.sh --only '\(renamed)'") } == true,
+                    "\(mapped.report["commands"] ?? "")")
+            // ... and its verdict there decides
+            let killed = ["mutant": ["key": renamed], "status": "Killed"] as [String: Any]
+            let passed = try #require(retest(try judged([atHead, atCandidate], rerun: ["results": [killed]])))
+            #expect(passed["status"] as? String == "passed", "\(passed)")
+            #expect((passed["reason"] as? String)?.contains("\(old) -> \(renamed)") == true, "\(passed)")
+            let survived = ["mutant": ["key": renamed], "status": "Survived"] as [String: Any]
+            #expect(retest(try judged([atHead, atCandidate], rerun: ["results": [survived]]))?["status"] as? String == "failed")
+            // A run again that named the old key is not a run of the mutant at the candidate
+            #expect(retest(try judged([atHead, atCandidate], rerun: [:], only: [old]))?["status"] as? String == "missing")
+            // Moved into an extension of the same type: the same
+            #expect(retest(try judged([atHead, filePlan([inExtension, other], at: candidate)]))?["keys"] as? [String] == [inExtension])
+
+            // Not one to one: the key stays, and a run again of it that finds no mutant is incomplete
+            let twin = "Sources/A.swift::S.k()::negate-conditional::\(hash)"
+            for plans in [[atHead, filePlan([renamed, twin, other], at: candidate)],
+                          [atHead, filePlan([renamed, "\(twin)#2", other], at: candidate)],
+                          [filePlan([old, twin]), filePlan([renamed, other], at: candidate)],
+                          // Still a mutant at the candidate, or two plans there that disagree
+                          [atHead, filePlan([old, renamed], at: candidate)],
+                          [atHead, atCandidate, filePlan([inExtension], at: candidate)],
+                          // No plan at one end, or one that does not count
+                          [atCandidate], [atHead],
+                          [filePlan([old, other], change: ["arguments": ["--since", Self.pullSince], "since": Self.pullSince,
+                                                           "sinceCommit": Self.pullSince]), atCandidate],
+                          [filePlan([old, other], change: ["builtFromHead": false]), atCandidate],
+                          [filePlan([old, other], change: ["dirty": true]), atCandidate],
+                          [filePlan([old, other], change: ["maxMutants": 5]), atCandidate],
+                          [filePlan([old, other], change: ["skipped": ["Sources/A.swift": "syntax error"]]), atCandidate],
+                          [filePlan([old, other], at: Self.fixture.other), atCandidate],
+                          [filePlan([other]), atCandidate],
+                          [atHead, filePlan([renamed, other], at: candidate, change: ["status": "needsInput"])],
+                          [atHead, filePlan([renamed], at: candidate, files: ["Sources/B.swift"])],
+                          // Two declarations whose code changed, not a rename: the old one still has mutants at the
+                          // candidate, and the other had some at the head
+                          [filePlan([old, "Sources/A.swift::T.g()::negate-conditional::00000000000000cc"]),
+                           filePlan(["Sources/A.swift::S.f()::negate-conditional::00000000000000dd",
+                                     "Sources/A.swift::T.g()::negate-conditional::\(hash)"], at: candidate)],
+                          [atHead, filePlan([renamed, "Sources/A.swift::S.f()::boundary::00000000000000dd"], at: candidate)],
+                          [filePlan([old, "Sources/A.swift::S.g()::boundary::00000000000000ee"]), atCandidate],
+                          // Only part of the declaration moved: it lost a mutant, or gained one
+                          [filePlan([old, "Sources/A.swift::S.f()::boundary::00000000000000ee"]), atCandidate],
+                          [atHead, filePlan([renamed, "Sources/A.swift::S.g()::boundary::00000000000000ee"], at: candidate)]] {
+                #expect(retest(try judged(plans))?["keys"] as? [String] == [old], "\(plans)")
+            }
+            #expect(retest(try judged([atHead, filePlan([renamed, twin], at: candidate)], rerun: [:], only: [old]))?["status"]
+                    as? String == "incomplete")
+
+            // A file renamed, as git tells it: the mutant of its new path
+            let moved = "Sources/B.swift::S.f()::negate-conditional::\(hash)"
+            let gone = ["path at \(Self.pullHead) \(candidate) Sources/A.swift": "Sources/B.swift"]
+            #expect(retest(try judged([atHead, filePlan([moved], at: candidate, files: ["Sources/B.swift"])], paths: gone))?["keys"]
+                    as? [String] == [moved])
+            #expect(retest(try judged([atHead, filePlan([moved], at: candidate, files: ["Sources/B.swift"])],
+                                      paths: ["path at \(Self.pullHead) \(candidate) Sources/A.swift": NSNull()]))?["keys"]
+                    as? [String] == [old])
+            // ... renamed too, but not the declaration of the key, which is still there with other code
+            #expect(retest(try judged([atHead, filePlan(["Sources/B.swift::S.f()::boundary::00000000000000dd",
+                                                         "Sources/B.swift::S.g()::negate-conditional::\(hash)"],
+                                                        at: candidate, files: ["Sources/B.swift"])], paths: gone))?["keys"]
+                    as? [String] == [old])
+            #expect(retest(try judged([atHead, filePlan(["Sources/B.swift::S.g()::negate-conditional::\(hash)"], at: candidate,
+                                                        files: ["Sources/B.swift"])], paths: gone))?["keys"]
+                    as? [String] == ["Sources/B.swift::S.g()::negate-conditional::\(hash)"])
+
+            // Two keys of the row that would name the same mutant: neither is mapped
+            let elsewhere = "Sources/C.swift::S.f()::negate-conditional::\(hash)"
+            try write([old, elsewhere])
+            let both = try judged([atHead, filePlan([elsewhere], files: ["Sources/C.swift"]), atCandidate],
+                                  paths: ["path at \(Self.pullHead) \(candidate) Sources/C.swift": "Sources/A.swift"])
+            #expect(retest(both)?["keys"] as? [String] == [old, elsewhere].sorted(), "\(retest(both) ?? [:])")
+            // ... nor one whose mutant at the candidate is another key of the row
+            try write([old, renamed])
+            #expect(retest(try judged([atHead, atCandidate]))?["keys"] as? [String] == [old, renamed].sorted())
+        }
+    }
+
     /// A pass of checks.yml records its killing tests in the report of its artifact, which GitHub keeps 14 days: read
     /// when a later commit changed tests, the pull request is checked as a local pass is (#435); once it expired, the
     /// pull request is named as not checked.

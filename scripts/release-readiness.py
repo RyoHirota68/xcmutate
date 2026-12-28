@@ -70,7 +70,11 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   passed when every one is detected there, failed on one that Survived or is NotReached, incomplete on a key that
   names no mutant there (a run at the candidate since its merge base answers that, and any of these rows; when its
   survivors are all on lines that other rows of the release changed last, it counts, and those rows fail on them
-  unless their descriptions explain them). A pull request whose run records
+  unless their descriptions explain them). Such a key stands for one mutant of the candidate (#595) only when plans of
+  whole files (scripts/self-mutation.sh --plan <files>, in plans.jsonl) at a head that made it and at the candidate
+  each have exactly one mutant of the file (or of its rename by git) with its operator and hash, and the whole
+  declaration moved with all its mutants (renamed or moved within the file, its old name gone and its new one not at
+  the head); the run again then names that mutant instead. A pull request whose run records
   no killing tests is named as not checked, and does not stop the release.
 - **Local records**: `--local` (a file, or a directory whose *.jsonl files are read: the results.jsonl of each
   worktree, kept under a name of its own before the worktree was removed) reads the lines that scripts/run-checks.py
@@ -2812,6 +2816,136 @@ def reruns_at(directories, candidate):
     return found
 
 
+def file_plans(directories):
+    """[{head, files, keys}] of the plans of whole files that scripts/self-mutation.sh --plan recorded in plans.jsonl
+    (#595): given Swift files of Sources/ and nothing else, ready, at a full SHA on a clean tree, with the tool built
+    from it and the options of that commit's own script, its selection whole (no --max-mutants or --shard, no file it
+    could not read). Every mutant of those files is among its keys, also those on lines that no commit changed."""
+    found, given = [], []
+    for directory in directories or []:
+        log = directory if directory.endswith("plans.jsonl") else os.path.join(directory, "plans.jsonl")
+        if os.path.isfile(log) and log not in given:
+            given.append(log)
+    for log in given:
+        try:
+            with open(log, encoding="utf-8") as f:
+                lines = f.readlines()
+        except OSError as error:
+            raise Failure(f"--self-mutation-dir {log}: {error.strerror}")
+        for text in lines:
+            try:
+                entry = json.loads(text)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            head, keys, arguments = entry.get("head"), entry.get("keys"), entry.get("arguments")
+            if not (isinstance(head, str) and SHA.match(head) and isinstance(arguments, list) and arguments
+                    and all(isinstance(a, str) and a.endswith(".swift") and not a.startswith("-")
+                            and os.path.normpath(a) == a and a.startswith("Sources/") for a in arguments)
+                    and entry.get("sinceCommit") is None and entry.get("since") is None
+                    and entry.get("builtFromHead") is True and entry.get("dirty") is False
+                    and entry.get("runOptionsOf") == "head"
+                    and entry.get("exitStatus") == 0 and entry.get("status") == "ready"
+                    and isinstance(keys, list) and all(isinstance(k, str) and k for k in keys)
+                    and entry.get("selected") == len(keys) and entry.get("candidates") == len(keys)
+                    and entry.get("maxMutants") is None and entry.get("shard") is None and not entry.get("skipped")):
+                continue
+            found.append({"head": head, "files": set(arguments), "keys": set(keys)})
+    return found
+
+
+def key_group(key):
+    """(file, operator, hash without its #n) of a stable key (`file::declaration::operator::hash`), or None: what two
+    keys of one mutant have in common when only the names of its enclosing declarations changed (#595)."""
+    parts = key.split("::") if isinstance(key, str) else []
+    if len(parts) < 4 or not re.match(r"^[0-9a-f]{16}(#\d+)?$", parts[-1]):
+        return None
+    return parts[0], parts[-2], parts[-1].split("#")[0]
+
+
+def key_declaration(key):
+    """The path of the declaration that encloses a stable key's mutant: what lies between its file and its operator."""
+    return "::".join(key.split("::")[1:-2])
+
+
+def declaration_groups(keys, file, declaration):
+    """The operators and hashes (without #n) of the keys of a declaration of a file, as a sorted list (a multiset)."""
+    return sorted(key_group(k)[1:] for k in keys if key_group(k) and key_group(k)[0] == file
+                  and key_declaration(k) == declaration)
+
+
+def path_at(source, commit, candidate, file):
+    """The path of `file` of `commit` at the candidate: itself when the candidate has it, else the one file that git
+    reports as its rename between them; None when there is none or more than one."""
+    def compute():
+        listed = git("ls-tree", "--name-only", candidate, "--", file)
+        if listed is None:
+            return None
+        if listed.strip() == file:
+            return file
+        out = git("diff", "-M", "--name-status", "--diff-filter=R", commit, candidate)
+        if out is None:
+            return None
+        renamed = [fields[2] for fields in (l.split("\t") for l in out.splitlines())
+                   if len(fields) == 3 and fields[1] == file]
+        return renamed[0] if len(renamed) == 1 else None
+    return source.fact(f"path at {commit} {candidate} {file}", compute)
+
+
+def moved_keys(source, keys, heads, candidate, plans):
+    """{key: the key of the same mutant at the candidate} for the keys that name no mutant there (#595), when plans of
+    whole files show the mutant one to one: at a commit of `heads`, a plan of the key's file has the key, and no other
+    key of that file with its operator and hash; at the candidate, every plan of that file (or of its rename by git)
+    lacks the key and has exactly one key of it with that operator and hash, the same in every such plan. The whole
+    declaration moved: the operators and hashes of every key of the key's declaration at the head are those of every
+    key of that one's declaration at the candidate; and, when the two declarations differ, the key's declaration has
+    no key at the candidate and that one's declaration none at the head (a rename or a move, not two declarations
+    whose code changed). No two keys get the same one, and none gets a key of `keys`. A key not shown so is left out: it stays a
+    key that names no mutant."""
+    at_candidate = [p for p in plans if p["head"] == candidate]
+    found = {}
+    for key in keys:
+        group = key_group(key)
+        if not group or not at_candidate:
+            continue
+        file = group[0]
+        made = [p for p in plans if p["head"] in heads and p["head"] != candidate and file in p["files"]
+                and key in p["keys"]]
+        if not made:
+            continue
+        chosen, doubt = set(), False
+        for plan in made:
+            if [k for k in plan["keys"] if key_group(k) == group] != [key]:
+                doubt = True
+                break
+            target = path_at(source, plan["head"], candidate, file)
+            there = [p for p in at_candidate if target and target in p["files"]]
+            if not there:
+                doubt = True
+                break
+            declaration = key_declaration(key)
+            moved = declaration_groups(plan["keys"], file, declaration)
+            for p in there:
+                same = [k for k in p["keys"] if key_group(k) == (target,) + group[1:]]
+                if key in p["keys"] or len(same) != 1:
+                    doubt = True
+                    break
+                other = key_declaration(same[0])
+                if declaration_groups(p["keys"], target, other) != moved or (other != declaration and (
+                        declaration_groups(p["keys"], target, declaration)
+                        or declaration_groups(plan["keys"], file, other))):
+                    doubt = True
+                    break
+                chosen.add(same[0])
+            if doubt:
+                break
+        if not doubt and len(chosen) == 1:
+            found[key] = chosen.pop()
+    taken = [v for v in found.values()]
+    return {k: v for k, v in found.items() if taken.count(v) == 1 and v not in keys}
+
+
 def retest_items(source, facts, candidate, pulls, directories, unread):
     """(rows, unchecked): for each pull request whose self-mutation passed on its head, the mutants that its tests
     killed there and whose killing tests a later commit of main changed (the file of the test, before or after it):
@@ -2824,6 +2958,7 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
     commits = first_parents(source, facts["baseCommit"], candidate) or []
     order = {c["commit"]: i for i, c in enumerate(commits)}
     reruns = reruns_at(directories, candidate)
+    plans = file_plans(directories)
     for pull in pulls:
         decided = pull.get("decided_by") or {}
         # A run at the candidate since its merge base mutated its lines with the candidate's tests: nothing to run again
@@ -2918,6 +3053,14 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
             (h == reach.get("head") and reached) or any(k in keys and hit(killed.get(k) or [], got) for k in groups.get(h, [])))]
         if everything:
             by.append("main changed code after the run's merge base")
+        # A key whose declaration was renamed or moved within its file names the same mutant at the candidate under
+        # another key, when plans of the whole file show it one to one (#595): the run again names that one
+        heads = {pull["head"], newest.get("commit"), same.get("head"), reach.get("head"), *groups} - {None}
+        moved = moved_keys(source, keys, heads, candidate, plans)
+        if moved:
+            row["moved"] = moved
+            keys = sorted(moved.get(k, k) for k in keys)
+            reached = sorted(moved.get(k, k) for k in reached)
         row["keys"] = keys
         covering = sorted((r for r in reruns if set(keys) <= set(only_keys(r[1].get("arguments")))),
                           key=lambda r: (r[0] or {}).get("finishedAt") or r[1].get("finishedAt") or "")
@@ -2925,7 +3068,9 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
             rows.append(dict(row, status="missing", reason=f"{len(keys)} mutant{'s' if len(keys) != 1 else ''} that"
                              f" its tests killed{' or did not reach' if reached else ''},"
                              f" {'after code or tests changed' if everything else 'whose tests changed later'}"
-                             f" ({', '.join(by) or 'a fixture of Tests/'}): run them again at the candidate"))
+                             f" ({', '.join(by) or 'a fixture of Tests/'}): run them again at the candidate"
+                             + (f" ({len(moved)} under the key of the same mutant there, its declaration renamed or"
+                                f" moved)" if moved else "")))
             continue
         # A mutant that a run at the candidate did not detect stays so: a later run at the same commit does not hide it
         def weak_of(run):
@@ -2960,12 +3105,16 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
             # mutant that no longer compiles there, or was not judged, is no answer either
             status, reason = "incomplete", ("; ".join(
                 ([f"{len(gone)} of its keys name no mutant at the candidate (their code, file or declaration"
-                  " changed)"] if gone else [])
+                  " changed; plans of their whole files at the head and at the candidate, scripts/self-mutation.sh"
+                  " --plan <files>, map a renamed or moved declaration one to one)"] if gone else [])
                 + ([f"not judged at the candidate: {', '.join(f'{k}: {results[k]}' for k in odd)}"] if odd else []))
                 + f": run self-mutation at the candidate since its merge base {str(pull.get('since'))[:12]},"
                   " which answers it when it passes (its survivors on lines that other pull requests changed last go to their rows)")
         else:
             status, reason = "passed", f"{len(keys)} detected again at the candidate"
+        if moved:
+            reason += (f" ({len(moved)} under the key of the same mutant there, its declaration renamed or moved:"
+                       f" {', '.join(f'{k} -> {v}' for k, v in sorted(moved.items()))})")
         evidence = dict(evidence, status=status, reason=reason)
         rows.append(dict(row, status=status, reason=reason, decided_by=evidence, evidence=[evidence]))
     return rows, unchecked
