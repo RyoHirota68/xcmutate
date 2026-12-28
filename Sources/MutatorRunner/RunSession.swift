@@ -596,222 +596,38 @@ public final class RunSession {
         var reuseDeclarations: [String: String] = [:]
         var reuseStore: ReuseStore?
         if config.reuse {
-            // Without the version of the toolchain nothing is known to be built as before: nothing is reused or kept
-            let toolchain = BuildTestIdentity.toolchain(runner: config.xcode.runner, cwd: config.xcode.workingDirectory, interruptedBy: stop)
-            reuseEnvironment = toolchain.map { Reuse.environment(config: config, toolchain: $0) } ?? ""
-            let state = ReuseState.scan(root: layout.copyRoot, ignoring: config.fingerprintIgnoredPaths, interruptedBy: stop)
-            reuseState = state
-            for mutant in selected {
-                if let source = sources[mutant.file] { reuseDeclarations[mutant.key] = Reuse.declarationHash(source: source, mutant: mutant) }
-            }
-            reuseStore = ReuseStore.load(reuseStoreURL)
-            let candidates = active.filter { reached.contains($0.id) }
-            let candidateKeys = Set(candidates.map(\.key))
-            let decision = toolchain == nil ? Reuse.Decision(refusal: "the version of the toolchain (\(config.xcode.runner == .swiftpm ? "swift --version" : "xcodebuild -version")) could not be read")
-                : Reuse.decide(store: reuseStore, environment: reuseEnvironment, state: state,
-                               declarations: reuseDeclarations.filter { candidateKeys.contains($0.key) },
-                               baselineTests: TestCaseList.load(baselineBundle, interruptedBy: stop), confirmation: config.confirmKills)
-            for result in Reuse.replay(decision, store: reuseStore, mutants: candidates) { results[result.mutant.id] = result }
-            let reusedIDs = Set(results.values.filter { $0.reused == true }.map(\.mutant.id))
-            active.removeAll { reusedIDs.contains($0.id) }
-            reuseSummary = RunReport.ReuseSummary(reusedCount: reusedIDs.count, refusal: decision.refusal, storedCount: 0)
-            if let refusal = decision.refusal {
-                progress("--reuse: nothing is reused: \(refusal)")
-            } else {
-                progress("--reuse: \(reusedIDs.count) of \(candidates.count) reached mutants take over the Killed of an earlier run; \(candidates.count - reusedIDs.count) are run")
-            }
-            if !decision.unconfirmed.isEmpty {
-                progress("--reuse: \(decision.unconfirmed.count) earlier Killed are run again: they were not confirmed as --confirm-kills \(config.confirmKills.rawValue) asks (detected by the tests that reach the mutant alone, another mode, or stored before the mode was recorded)")
-            }
+            let pass = reusePass(selected: selected, active: active, reached: reached, sources: sources,
+                                 toolchain: BuildTestIdentity.toolchain(runner: config.xcode.runner, cwd: config.xcode.workingDirectory, interruptedBy: stop),
+                                 baselineTests: { TestCaseList.load(baselineBundle, interruptedBy: self.stop) })
+            reuseState = pass.state
+            reuseEnvironment = pass.environment
+            reuseDeclarations = pass.declarations
+            reuseStore = pass.store
+            for result in pass.replayed { results[result.mutant.id] = result }
+            active.removeAll { pass.reusedIDs.contains($0.id) }
+            reuseSummary = pass.summary
         }
 
         // 5. Per-mutant runs. Mutants that are not reached are not run
-        // Workers: the destination given first, any further --destination, and simulators created for --workers
-        var destinations = [config.xcode.destination] + config.additionalDestinations
         var createdSimulators: [SimulatorWorkers.Device] = []
         defer { createdSimulators.forEach { SimulatorWorkers.delete($0.udid) } }
-        // The rule is for simulators (`swift test` and macOS run no simulator per worker)
-        let workerCount = max(config.workers, destinations.count)
-        if workerCount > 1, config.xcode.runner == .xcodebuild, SimulatorCheck.simulator(forDestination: config.xcode.destination, interruptedBy: stop) != nil,
-           let message = Self.workersAboveMachine(workers: workerCount, cores: ProcessInfo.processInfo.activeProcessorCount,
-                                                  memoryGB: Int(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)) {
-            progress("warning: \(message)")
-            warnings.append(RunWarning(kind: "workersAboveMachine", message: message))
-        }
-        if config.workers > destinations.count {
-            let missing = config.workers - destinations.count
-            beginPhase("workers")
-            if let udid = SimulatorCheck.simulator(forDestination: config.xcode.destination, interruptedBy: stop)?.udid {
-                let removed = SimulatorWorkers.removeOrphans(interruptedBy: stop)
-                if !removed.isEmpty { progress("removed \(removed.count) worker simulators left by earlier runs: \(removed.joined(separator: ", "))") }
-                progress("creating \(missing) worker simulator\(missing == 1 ? "" : "s") like \(udid)...")
-                createdSimulators = try SimulatorWorkers.create(count: missing, like: udid, interruptedBy: stop)
-                destinations += createdSimulators.map { "id=\($0.udid)" }
-                // A new simulator has decided nothing: a permission dialog there stops tests that pass on the first one
-                if let problem = SimulatorWorkers.copyPrivacy(from: udid, to: createdSimulators.map(\.udid), bundles: Xcode.hostBundleIdentifiers(xctestrun: xctestrun), interruptedBy: stop) {
-                    let message = "The privacy settings of \(udid) for the app under test could not all be given to the worker simulators (\(problem)). A permission dialog there can stop shared processes and fail tests that pass on \(udid); a worker whose tests do not pass without mutants is not used."
-                    progress(message)
-                    warnings.append(RunWarning(kind: "workerPrivacy", message: message))
-                }
-            } else {
-                // Not a simulator (macOS): the workers share the destination
-                destinations += Array(repeating: config.xcode.destination, count: missing)
-            }
-        }
-        // Test processes that run side by side on one machine can fail each other (a fixed port, a lock file, a
-        // file with a fixed name in the temporary directory). What is detected in such a run is not final.
-        let sharedDestination = Set(destinations).count < destinations.count
-        if sharedDestination {
-            let message = Self.sharedDestinationMessage(workers: destinations.count, xcode: config.xcode, confirmKills: config.confirmKills)
-            progress(message)
-            warnings.append(RunWarning(kind: "sharedDestination", message: message))
-        }
-        try stopIfInterrupted()
-        let workers = try destinations.enumerated().map { index, destination -> MutantExecutor.Worker in
-            var worker = runXcode
-            worker.options.destination = destination
-            if index > 0 {
-                worker.testDerivedDataName = "TestDerivedData-w\(index)"
-                // swift test: a build directory of its own, which SwiftPM can lock while the other workers test
-                if worker.options.runner == .swiftpm {
-                    worker.scratchName = "SwiftPM-w\(index)"
-                    try worker.cloneScratchPath(from: runXcode)
-                }
-            }
-            return MutantExecutor.Worker(index: index, xcode: worker)
-        }
-        // A destination that shares the CPU with others is slower
-        let workerFactor = config.timeoutFactor * (1 + 0.25 * Double(workers.count - 1))
-        let workerTimeout = baselineOutcome.duration * workerFactor + config.timeoutConstant
-        // A run of narrowed tests gets a timeout from the time those tests took in the baseline
-        // For the checks of the fixture only: behave as if no output of the baseline had shown its tests, so that
-        // the times from the result bundle (with --select-tests reach) and the warning (without) are exercised
-        let blind = ProcessInfo.processInfo.environment[ToolNaming.environmentPrefix + "IGNORE_BASELINE_TEST_LINES"] != nil
-        let timeouts = TimeoutPolicy.make(baselineSeconds: baselineOutcome.duration, suiteSeconds: selector?.suiteSeconds,
-                                          factor: workerFactor, constant: config.timeoutConstant, startupSeconds: blind ? nil : baselineOutcome.firstMarkerAfter,
-                                          // What one test may take: the longest test of the baseline, or the longest time between two lines of
-                                          // tests in its log (which also holds what runs between tests), whichever is longer
-                                          longestTestSeconds: [(try? String(contentsOf: baselineLog, encoding: .utf8)).flatMap(TimeoutPolicy.longestTest),
-                                                               (try? String(contentsOf: baselineTrace, encoding: .utf8)).flatMap(TimeoutPolicy.longestTest),
-                                                               baselineOutcome.longestQuiet]
-                                              .compactMap { $0 }.max().flatMap { blind ? nil : $0 })
-        // swift test (--runner swiftpm) runs without the log watch: only the limit of the whole run applies, by design
-        if config.xcode.runner == .xcodebuild, let notInUse = timeouts.limitsNotInUse {
-            progress("warning: \(notInUse)")
-            warnings.append(RunWarning(kind: "limitsNotInUse", message: notInUse))
-        } else if let inUse = timeouts.limitsInUse {
-            // (Said in every run: when these limits were silently off, only the time of the run showed it)
-            progress(inUse)
-        }
-
-        // Shared processes: one per unit (test-plan configuration × unit-test target); a selection with a UI test target runs alone
-        var sharedSetup: SharedProcess.Setup?
-        var sharedUnavailable: String?
-        var sharedChosen = policy.processSharing == .on
-        if policy.processSharing == .auto {
-            let toRun = active.filter { reached.contains($0.id) }
-            // The second run at the start of a shared process: the suites of the mutants (`MutantExecutor.narrowedGate`)
-            var secondRun: Double?
-            var reachedSuites: [String]?
-            if config.narrowGate, let selector, selector.usable {
-                var union: Set<String> = []
-                var narrowed = !toRun.isEmpty
-                for mutant in toRun {
-                    guard let selection = selector.selection(for: mutant.id, evenlyEvaluated: true) else { narrowed = false; break }
-                    union.formUnion(selection.onlyTesting)
-                }
-                if narrowed {
-                    reachedSuites = union.sorted()
-                    secondRun = timeouts.testSeconds(of: union.sorted())
-                }
-            }
-            let targets = (try? SharedProcess.units(xctestrun: xctestrun, options: runXcode.options).get().map(\.blueprintName)) ?? []
-            // A suite without an identifier has no time in `suiteSeconds`: its target's tests would be undercounted
-            let suitesNamed = selector.map { $0.suites.allSatisfy { !$0.identifier.isEmpty } } ?? false
-            let choice = sharedProcessChoice(targets: targets, toRun: toRun, timeouts: timeouts, baselineSeconds: baselineOutcome.duration,
-                                             secondRun: secondRun, reachedSuites: reachedSuites, suitesNamed: suitesNamed, selector: selector)
-            durations.sharedProcessChoice = choice
-            sharedChosen = choice.used
-            progress("--shared-process auto\((policy.processSharingOrigin == .byDefault) ? " (the default; --shared-process off: one process per mutant)" : ""): \(choice.reason)")
-        }
-        // The tool's driver: for shared processes, or for `--launch-directly` (one process per mutant, started by the tool)
-        let cleanup = config.removeCrashReports ? CrashReportCleanup() : nil
-        func prepareSetup(targets: [SharedProcess.Target]) throws -> SharedProcess.Setup {
-            let units = try targets.map { target in
-                SharedProcess.Unit(target: target, driver: try SharedProcess.buildDriver(for: target, in: sessionsDirectory,
-                                                                                         log: logsDirectory.appendingPathComponent("shared-process-driver.log"),
-                                                                                         interruptedBy: stop))
-            }
-            // In separate statements: with the mutants of the tool's own runs in it, one expression took too long to type-check
-            var developer = ""
-            if let selected = try? Subprocess.capture(["/usr/bin/xcode-select", "-p"], timeout: 60, interruptedBy: stop), selected.status == 0 {
-                developer = selected.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            // The runtime root of each worker's simulator: `__SIMRUNTIMEROOT__` differs between simulators of different runtimes
-            let runtimeRoots = SharedProcess.Placeholders.resolveSimulatorRuntimeRoots(udids: workers.compactMap(\.xcode.simulatorUDID), interruptedBy: stop)
-            return SharedProcess.Setup(units: units, originalXctestrun: xctestrun, switchCount: nextID,
-                                       expectedTests: evidence.testCount, launchTimeout: max(workerTimeout, 180),
-                                       timeoutFactor: config.timeoutFactor, timeoutConstant: config.timeoutConstant,
-                                       placeholders: .init(developerDirectory: developer, productsDirectory: xctestrun.deletingLastPathComponent().path,
-                                                           derivedData: derivedData.path,
-                                                           simulatorRuntimeRoots: runtimeRoots.roots, unresolvedSimulatorRuntimeRoots: runtimeRoots.unresolved),
-                                       directLaunch: policy.sharedDirectLaunch && !developer.isEmpty, names: names,
-                                       confirmation: config.confirmKills, cleanup: cleanup)
-        }
-        var launchDirectly: RunDurations.LaunchDirectlyStatistics?
-        if sharedChosen {
-            switch SharedProcess.units(xctestrun: xctestrun, options: runXcode.options) {
-            case let .failure(reason):
-                sharedUnavailable = reason.description
-            case let .success(targets):
-                do {
-                    let setup = try prepareSetup(targets: targets)
-                    sharedSetup = setup
-                    if setup.units.count > 1 {
-                        progress("shared processes: \(setup.units.count) units per round (\(setup.units.map(\.target.label).joined(separator: ", ")))")
-                    }
-                } catch let reason as SharedProcess.Unavailable {
-                    sharedUnavailable = reason.description
-                }
-            }
-            if let sharedUnavailable {
-                progress("shared processes cannot be used (\(sharedUnavailable)); running every mutant in a process of its own")
-                warnings.append(RunWarning(kind: "sharedProcessUnavailable", message: Self.sharedProcessUnavailableMessage(sharedUnavailable, byDefault: (policy.processSharingOrigin == .byDefault))))
-            }
-            if policy.launchDirectly {
-                let message = "--launch-directly was not used: shared processes run the mutants, and they start the test host themselves already."
-                progress(message)
-                warnings.append(RunWarning(kind: "launchDirectlyUnavailable", message: message))
-            }
-        } else if policy.launchDirectly {
-            var statistics = RunDurations.LaunchDirectlyStatistics()
-            let start = Date()
-            do {
-                let targets = try SharedProcess.units(xctestrun: xctestrun, options: runXcode.options).get()
-                if let reason = Self.launchDirectlyUnsupported(targets: targets, simulatorUDID: xcode.simulatorUDID, workers: config.workers,
-                                                               destinations: 1 + config.additionalDestinations.count, runner: config.xcode.runner) {
-                    throw SharedProcess.Unavailable(reason)
-                }
-                guard !sharedDestination, workers.allSatisfy({ $0.xcode.simulatorUDID != nil }) else {
-                    throw SharedProcess.Unavailable("each worker needs a separate simulator named by id")
-                }
-                let setup = try prepareSetup(targets: targets)
-                guard setup.directLaunch else { throw SharedProcess.Unavailable("the developer directory (xcode-select -p) is not known") }
-                sharedSetup = setup
-            } catch let reason as SharedProcess.Unavailable {
-                statistics.unavailable = reason.description
-            }
-            statistics.driverSeconds = Date().timeIntervalSince(start)
-            if let reason = statistics.unavailable {
-                let message = "--launch-directly was not used: \(reason). Every mutant was run under xcodebuild."
-                progress(message)
-                warnings.append(RunWarning(kind: "launchDirectlyUnavailable", message: message))
-            } else {
-                progress(String(format: "--launch-directly: the driver is ready (%.1fs); each mutant that runs all selected tests runs in a process started by the tool", statistics.driverSeconds))
-            }
-            launchDirectly = statistics
-        }
-
+        let workerSetup = try workerSetup(xcode: runXcode, xctestrun: xctestrun, created: &createdSimulators)
+        warnings += workerSetup.warnings
+        let workers = workerSetup.workers
+        let sharedDestination = workerSetup.sharedDestination
+        let limits = workerTimeouts(workers: workers.count, baseline: baselineOutcome, suiteSeconds: selector?.suiteSeconds,
+                                    log: baselineLog, trace: baselineTrace)
+        if let warning = limits.warning { warnings.append(warning) }
+        let workerTimeout = limits.timeout
+        let timeouts = limits.policy
+        let processes = try processSetup(toRun: active.filter { reached.contains($0.id) }, selector: selector, timeouts: limits,
+                                         baselineSeconds: baselineOutcome.duration, xcode: runXcode, xctestrun: xctestrun, workers: workerSetup,
+                                         expectedTests: evidence.testCount, switchCount: nextID)
+        warnings += processes.warnings
+        if let choice = processes.choice { durations.sharedProcessChoice = choice }
+        let sharedSetup = processes.shared
+        let launchDirectly = processes.launchDirectly
+        let cleanup = processes.cleanup
         // The work copy as the baseline left it: what tests leave there later can be found and removed
         let leftovers = WorkCopyLeftovers.snapshot(layout.sourceDirectory)
         let executor = MutantExecutor(
