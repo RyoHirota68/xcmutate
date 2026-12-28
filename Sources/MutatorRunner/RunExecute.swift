@@ -90,12 +90,15 @@ extension RunSession {
     /// The workers: the destination given first, any further `--destination`, and simulators created for `--workers`
     /// like the first one (on macOS the workers share the destination). Each simulator is added to `created` as soon as
     /// it exists, so that the caller deletes it whatever happens later; the caller owns them.
-    func workerSetup(xcode runXcode: Xcode, xctestrun: URL, created: inout [SimulatorWorkers.Device]) throws -> WorkerSetup {
+    /// - Parameter simulator: the simulator that a destination names, if any; nil: as `simctl` lists them.
+    func workerSetup(xcode runXcode: Xcode, xctestrun: URL, created: inout [SimulatorWorkers.Device],
+                     simulator: ((String) -> SimulatorCheck.Device?)? = nil) throws -> WorkerSetup {
+        let simulator = simulator ?? { SimulatorCheck.simulator(forDestination: $0, interruptedBy: self.stop) }
         var warnings: [RunWarning] = []
         var destinations = [config.xcode.destination] + config.additionalDestinations
         // The rule is for simulators (`swift test` and macOS run no simulator per worker)
         let workerCount = max(config.workers, destinations.count)
-        if workerCount > 1, config.xcode.runner == .xcodebuild, SimulatorCheck.simulator(forDestination: config.xcode.destination, interruptedBy: stop) != nil,
+        if workerCount > 1, config.xcode.runner == .xcodebuild, simulator(config.xcode.destination) != nil,
            let message = Self.workersAboveMachine(workers: workerCount, cores: ProcessInfo.processInfo.activeProcessorCount,
                                                   memoryGB: Int(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)) {
             progress("warning: \(message)")
@@ -104,7 +107,7 @@ extension RunSession {
         if config.workers > destinations.count {
             let missing = config.workers - destinations.count
             beginPhase("workers")
-            if let udid = SimulatorCheck.simulator(forDestination: config.xcode.destination, interruptedBy: stop)?.udid {
+            if let udid = simulator(config.xcode.destination)?.udid {
                 let removed = SimulatorWorkers.removeOrphans(interruptedBy: stop)
                 if !removed.isEmpty { progress("removed \(removed.count) worker simulators left by earlier runs: \(removed.joined(separator: ", "))") }
                 progress("creating \(missing) worker simulator\(missing == 1 ? "" : "s") like \(udid)...")

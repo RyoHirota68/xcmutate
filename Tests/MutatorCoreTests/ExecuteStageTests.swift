@@ -171,6 +171,34 @@ extension PreparationStageTests {
         }
     }
 
+    /// More workers than the Mac carries on simulators is a warning under xcodebuild; not on a destination that is not
+    /// a simulator, and not with `swift test`.
+    @Test func moreSimulatorWorkersThanTheMacCarriesAreAWarning() throws {
+        let destinations = (1..<64).map { "id=W\($0)" }
+        let device = SimulatorCheck.Device(udid: "A", name: "A", state: "Booted")
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        let memoryGB = Int(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)
+        let expected = try #require(RunSession.workersAboveMachine(workers: 64, cores: cores, memoryGB: memoryGB))
+        let recording = try Recording()
+        try withSession({ $0.xcode.destination = "id=A"; $0.additionalDestinations = destinations }, progress: recording.recorder) { session, _ in
+            var created: [SimulatorWorkers.Device] = []
+            let xctestrun = Fake(session: session).xctestrunFiles.chosen!
+            let setup = try session.workerSetup(xcode: session.xcode, xctestrun: xctestrun, created: &created, simulator: { _ in device })
+            #expect(setup.workers.count == 64 && !setup.sharedDestination)
+            #expect(setup.warnings == [RunWarning(kind: "workersAboveMachine", message: expected)])
+            #expect(recording.printed.lines.contains("warning: " + expected))
+            let notASimulator = try session.workerSetup(xcode: session.xcode, xctestrun: xctestrun, created: &created, simulator: { _ in nil })
+            #expect(notASimulator.warnings.isEmpty)
+        }
+        try withSession({ $0.xcode.destination = "id=A"; $0.additionalDestinations = destinations; $0.xcode.runner = .swiftpm }) { session, _ in
+            try FileManager.default.createDirectory(at: session.xcode.scratchPath, withIntermediateDirectories: true)
+            var created: [SimulatorWorkers.Device] = []
+            let setup = try session.workerSetup(xcode: session.xcode, xctestrun: Fake(session: session).xctestrunFiles.chosen!, created: &created,
+                                                simulator: { _ in device })
+            #expect(setup.workers.count == 64 && setup.warnings.isEmpty)
+        }
+    }
+
     // MARK: - The limits
 
     /// The limit of a run grows by a quarter for each further worker; without a line that shows when the tests start,
@@ -241,22 +269,31 @@ extension PreparationStageTests {
 
     /// Shared processes that cannot be used are a warning, and so is `--launch-directly` beside them.
     @Test func sharedProcessesThatCannotBeUsedAreAWarning() throws {
-        try withSession({ $0.sharedProcess = true; $0.launchDirectly = true }) { session, selection in
+        let recording = try Recording()
+        try withSession({ $0.sharedProcess = true; $0.launchDirectly = true }, progress: recording.recorder) { session, selection in
             let setup = try processSetup(session, selection)
             #expect(setup.shared == nil && setup.launchDirectly == nil)
             #expect(setup.warnings.map(\.kind) == ["sharedProcessUnavailable", "launchDirectlyUnavailable"])
-            #expect(setup.warnings.last?.message == "--launch-directly was not used: shared processes run the mutants, and they start the test host themselves already.")
+            // Asked for: the message does not call them the default
+            #expect(setup.warnings.first?.message.hasPrefix("Shared processes were not used: ") == true)
+            let launchDirectly = "--launch-directly was not used: shared processes run the mutants, and they start the test host themselves already."
+            #expect(setup.warnings.last?.message == launchDirectly)
+            #expect(recording.printed.lines.contains { $0.hasPrefix("shared processes cannot be used (") && $0.hasSuffix("); running every mutant in a process of its own") })
+            #expect(recording.printed.lines.contains(launchDirectly))
         }
     }
 
     /// `--launch-directly` that cannot be used is a warning, with what its attempt took.
     @Test func launchDirectlyThatCannotBeUsedIsAWarning() throws {
-        try withSession({ $0.launchDirectly = true }) { session, selection in
+        let recording = try Recording()
+        try withSession({ $0.launchDirectly = true }, progress: recording.recorder) { session, selection in
             let setup = try processSetup(session, selection)
             #expect(setup.shared == nil)
             let statistics = try #require(setup.launchDirectly)
             let reason = try #require(statistics.unavailable)
-            #expect(setup.warnings == [RunWarning(kind: "launchDirectlyUnavailable", message: "--launch-directly was not used: \(reason). Every mutant was run under xcodebuild.")])
+            let message = "--launch-directly was not used: \(reason). Every mutant was run under xcodebuild."
+            #expect(setup.warnings == [RunWarning(kind: "launchDirectlyUnavailable", message: message)])
+            #expect(recording.printed.lines.contains(message))
         }
     }
 
@@ -271,14 +308,46 @@ extension PreparationStageTests {
         }
     }
 
-    private func processSetup(_ session: RunSession, _ selection: SelectedMutants) throws -> ProcessSetup {
+    /// With `--select-tests reach`, `--shared-process auto` weighs the second run at the start of a shared process with
+    /// the suites that reach the mutants, unless the gate is not narrowed (`--no-narrow-gate`).
+    @Test func sharedProcessAutoWeighsTheNarrowedGateOnlyWhenItIsNarrowed() throws {
+        var reasons: [Bool: String] = [:]
+        for narrowGate in [true, false] {
+            try withSession({ $0.sharedProcessAuto = true; $0.narrowGate = narrowGate }) { session, selection in
+                var reach = TestReach()
+                for mutant in selection.selected {
+                    reach.reached.insert(mutant.id)
+                    reach.suites[mutant.id] = ["A"]
+                    reach.tests[mutant.id] = ["A/one()", "A/two()"]
+                }
+                let selector = ReachSelector(reach: reach, suites: [TestSuiteInfo(bundle: "T", name: "A", identifier: "A", testCount: 2, seconds: 1),
+                                                                    TestSuiteInfo(bundle: "T", name: "B", identifier: "B", testCount: 2, seconds: 30)],
+                                             totalTestCount: 4)
+                #expect(selector.usable)
+                let setup = try processSetup(session, selection, selector: selector)
+                let choice = try #require(setup.choice)
+                let limits = session.workerTimeouts(workers: 1, baseline: ProcessOutcome(status: 0, timedOut: false, duration: 100), suiteSeconds: selector.suiteSeconds,
+                                                    log: session.logsDirectory.appendingPathComponent("baseline.log"),
+                                                    trace: session.tracesDirectory.appendingPathComponent("baseline.trace"))
+                let suites = Set(selection.selected.flatMap { selector.selection(for: $0.id, evenlyEvaluated: true)?.onlyTesting ?? [] }).sorted()
+                let expected = session.sharedProcessChoice(targets: [], toRun: selection.selected, timeouts: limits.policy, baselineSeconds: 100,
+                                                           secondRun: narrowGate ? limits.policy.testSeconds(of: suites) : nil,
+                                                           reachedSuites: narrowGate ? suites : nil, suitesNamed: true, selector: selector)
+                #expect(choice.reason == expected.reason)
+                reasons[narrowGate] = choice.reason
+            }
+        }
+        #expect(reasons[true] != reasons[false])
+    }
+
+    private func processSetup(_ session: RunSession, _ selection: SelectedMutants, selector: ReachSelector? = nil) throws -> ProcessSetup {
         let xctestrun = Fake(session: session).xctestrunFiles.chosen!
         var created: [SimulatorWorkers.Device] = []
         let workers = try session.workerSetup(xcode: session.xcode, xctestrun: xctestrun, created: &created)
-        let limits = session.workerTimeouts(workers: 1, baseline: ProcessOutcome(status: 0, timedOut: false, duration: 100), suiteSeconds: nil,
+        let limits = session.workerTimeouts(workers: 1, baseline: ProcessOutcome(status: 0, timedOut: false, duration: 100), suiteSeconds: selector?.suiteSeconds,
                                             log: session.logsDirectory.appendingPathComponent("baseline.log"),
                                             trace: session.tracesDirectory.appendingPathComponent("baseline.trace"))
-        return try session.processSetup(toRun: selection.selected, selector: nil, timeouts: limits, baselineSeconds: 100, xcode: session.xcode,
+        return try session.processSetup(toRun: selection.selected, selector: selector, timeouts: limits, baselineSeconds: 100, xcode: session.xcode,
                                         xctestrun: xctestrun, workers: workers, expectedTests: 3, switchCount: selection.switchCount)
     }
 }
