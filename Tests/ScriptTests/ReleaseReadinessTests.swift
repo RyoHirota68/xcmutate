@@ -1112,6 +1112,55 @@ import Testing
         }
     }
 
+    /// What a run at the candidate reads of the head (#601): only the pass that decided the row on the head, the
+    /// declaration around the survivor past a protocol's requirement, and a run of checks.yml at the candidate too.
+    @Test func theExplanationAtTheCandidateComesFromTheDecidingPassAndReachesRunsOnGitHub() throws {
+        let code = #"""
+        import importlib.util, json, sys
+        spec = importlib.util.spec_from_file_location("rr", sys.argv[1])
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        key = "Sources/A.swift::S.f()::boundary::00000000000000aa"
+        span = ["Sources/A.swift", 5, 5]
+        passed = {"status": "passed", "commit": "c" * 40, "explained": {key: span}}
+        # Only a pass that decided the row: not a failure, not a run at the candidate, not a pass without the spans
+        print(json.dumps([sorted(m.explained_on_head(d)) for d in (
+            passed, dict(passed, status="failed"), dict(passed, atCandidate=True), {"status": "passed", "commit": "c" * 40},
+            None, dict(passed, explained={key: None}))]))
+        # A protocol's requirement before the type: not the declaration around the survivor
+        class Source:
+            def __init__(self, texts): self.texts = texts
+            def fact(self, name, compute): return self.texts[name]
+        text = "protocol P {\n    func run()\n}\nstruct S {\n    func f() -> Bool {\n        return 1 > 0\n    }\n}\n"
+        source = Source({"show c Sources/A.swift": text})
+        print(json.dumps(m.declaration_text(source, "c", "Sources/A.swift", 6, 6, key)))
+        # A run of checks.yml at the candidate that failed on that survivor alone
+        line = ("self-mutation: 1 mutants: 1 Survived (Survived: add a test, accept an equivalent mutant, or explain it"
+                " in the pull request: its stable key, then \"Reason:\" and why; see reports/self-mutation/report.md)")
+        candidate, since = "5" * 40, "3" * 40
+        m.jobs_of = lambda source, run_id, every_attempt=False: [
+            {"name": "checks", "id": 7, "runner_name": "r", "status": "completed", "completed_at": "2026-12-30T12:00:00Z",
+             "started_at": "2026-12-30T11:00:00Z", "html_url": "u"}]
+        m.pull_log = lambda source, job_id: {"commit": candidate, "checks": ["self-mutation"], "xcode": None, "swift": None,
+                                             "base": since, "results": {"self-mutation": ("failed", 60, line, None)}}
+        m.resolve = lambda source, ref: ref
+        m.artifact_results = lambda source, kept: [{"key": key, "status": "Survived", "killedBy": [],
+                                                   "file": "Sources/A.swift", "start": 9, "end": 9}]
+        run = {"id": 1, "event": "workflow_dispatch", "head_branch": "main", "status": "completed",
+               "display_title": f"Checks of {candidate}: self-mutation (since {since})", "created_at": "2026-12-30T10:00:00Z",
+               "html_url": "u"}
+        target = {"head": "4" * 40, "since": since, "since_is": "its merge base", "merged": None, "head_in_main": True}
+        for carried in (lambda k, f, a, b: k == key and (f, a, b) == ("Sources/A.swift", 9, 9), None):
+            got = m.github_pull_items(None, [run], target, [], candidate, None, carried)
+            print(json.dumps([(e["status"], e.get("carried")) for e in got]))
+        """#
+        let result = try #require(runProcess("/usr/bin/python3", ["-c", code, Self.script]))
+        let lines = result.output.split(separator: "\n").map(String.init)
+        #expect(lines == ["[[\"Sources/A.swift::S.f()::boundary::00000000000000aa\"], [], [], [], [], []]",
+                          "\"    func f() -> Bool {\\n        return 1 > 0\\n    }\"",
+                          "[[\"passed\", [\"Sources/A.swift::S.f()::boundary::00000000000000aa\"]]]",
+                          "[[\"failed\", null]]"], "\(result.output)")
+    }
+
     /// A helper of tests changed in another file than the tests that use it reaches them by name: the tests of every
     /// file that names what the changed file declares, and the tests that name those, and so on. Comments and text do
     /// not count, and what a file keeps private is looked for only there (#435).

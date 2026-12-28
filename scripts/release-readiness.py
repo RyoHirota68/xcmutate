@@ -1821,8 +1821,12 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate, plan
     parts.append("the same code since")
     if rerun:
         parts.append(f"{rerun}: every mutant detected or not reached runs again at the candidate")
+    # Where each explained survivor was on the whole run's head, for a run at the candidate (#601)
+    spans = {r["key"]: [r["file"], r["start"], r["end"]] for r in local_results(path, record) or []
+             if r["status"] == "Survived" and r["file"] and r["start"] and r["end"]}
     return [item("self-mutation", "passed", "; ".join(parts), at=at, killed=killed, testsFrom=heads,
-                 reach={"head": earlier, "keys": reach}, rerunAll=rerun, **common)]
+                 reach={"head": earlier, "keys": reach}, rerunAll=rerun,
+                 **({"explained": {k: spans.get(k) for k in explained}} if explained else {}), **common)]
 
 
 def branch_head(source, branch):
@@ -2064,7 +2068,7 @@ def pull_log(source, job_id, logs={}):
     return logs[job_id]
 
 
-def github_pull_items(source, listed, target, unread, head=None, others=None):
+def github_pull_items(source, listed, target, unread, head=None, others=None, carried=None):
     """Evidence for one target from runs of checks.yml: a job that checked out its head (or `head`, the candidate) and
     ran self-mutation with its merge base as BASE. Survivors of a run on GitHub are not explained there (verify-pr.py
     counts local ones)."""
@@ -2167,14 +2171,16 @@ def github_pull_items(source, listed, target, unread, head=None, others=None):
             kept = {"run": run["id"], "commit": info["commit"], "since": target["since"],
                     "started": job.get("started_at"), "ended": job.get("completed_at")}
             reason = line or outcome
-            if status == "failed" and others and failed_on_survivors(line):
-                theirs = others(survivor_spans(artifact_results(source, kept), line))
-                if theirs:
-                    status, reason = "passed", f"{line.split(' (Survived:')[0]}; {theirs[0]}"
-                    kept = dict(kept, handed=theirs[1])
-            handed = kept.pop("handed", None)
+            if status == "failed" and (others or carried) and failed_on_survivors(line):
+                # At the candidate: each survivor on lines of a later pull request, or explained as on the head (#601)
+                answered = answered_at_candidate(survivor_spans(artifact_results(source, kept), line), others, carried)
+                if answered:
+                    status, reason = "passed", f"{line.split(' (Survived:')[0]}; {answered[0]}"
+                    kept = dict(kept, handed=answered[1], carried=answered[2])
+            handed, carried_keys = kept.pop("handed", None), kept.pop("carried", None)
             items.append(item("self-mutation", status, reason, minutes=minutes, run=run["id"], artifact=kept,
-                              **({"handed": handed} if handed else {}), **common))
+                              **({"handed": handed} if handed else {}),
+                              **({"carried": carried_keys} if carried_keys else {}), **common))
     # A run given a branch is read in every attempt: at the same head and base, its latest attempt replaces an earlier
     # one (gh run rerun --failed after a runner failed), as the latest attempt of a run given the SHA does
     # (only a pass or a failure replaces: an attempt cut short proves nothing)
@@ -2302,18 +2308,17 @@ def answered_at_candidate(spans, others, carried):
     return "; ".join(notes), handed, kept
 
 
-def explained_on_head(evidence):
-    """{stable key: (commit, file, first line, last line)} of the survivors that a deciding pass on the head (or of the
-    same change on an earlier head) counted as explained by the description, where that run recorded them (#601)."""
+def explained_on_head(decided):
+    """{stable key: (commit, file, first line, last line)} of the survivors that the pass that decided the row on the
+    head (`decided`: a local run on the head, of the same change on an earlier head, or a whole run with runs of --only
+    after it) counted as explained by the description, where that run recorded them (#601); empty for anything else."""
     found = {}
-    # The head's own run first: its code is the merged head's
-    for e in sorted(evidence, key=lambda e: bool(e.get("sameChange"))):
-        if e["status"] != "passed" or e.get("atCandidate") or not isinstance(e.get("explained"), dict):
-            continue
-        for key, span in e["explained"].items():
-            if (isinstance(span, list) and len(span) == 3 and isinstance(span[0], str) and isinstance(span[1], int)
-                    and isinstance(span[2], int) and isinstance(e.get("commit"), str)):
-                found.setdefault(key, (e["commit"], *span))
+    if not isinstance(decided, dict) or decided.get("status") != "passed" or decided.get("atCandidate"):
+        return found
+    for key, span in (decided.get("explained") or {}).items():
+        if (isinstance(span, list) and len(span) == 3 and isinstance(span[0], str) and isinstance(span[1], int)
+                and isinstance(span[2], int) and isinstance(decided.get("commit"), str)):
+            found[key] = (decided["commit"], *span)
     return found
 
 
@@ -2333,7 +2338,16 @@ def declaration_text(source, commit, file, first, last, key):
     if not 1 <= first <= last <= text.count("\n") + 1:
         return None
     line_of = lambda offset: text.count("\n", 0, offset) + 1
-    around = [d for d in swift_declarations(text) if line_of(d["start"]) <= first and last <= line_of(d["end"])]
+    found = swift_declarations(text)
+    code = blank_swift(text)
+    def bodiless(d):
+        # A function, an initializer or a subscript without a body (a requirement of a protocol): swift_declarations
+        # runs it to the end of the next brace block, past the declarations that start before that brace
+        if d["kind"] not in ("func", "init", "subscript"):
+            return False
+        brace = code.find("{", d["start"])
+        return brace < 0 or any(d["start"] < other["start"] < brace for other in found)
+    around = [d for d in found if line_of(d["start"]) <= first and last <= line_of(d["end"]) and not bodiless(d)]
     members = [d for d in around if d["kind"] not in CONTAINERS]
     types = [d for d in around if d["kind"] in CONTAINERS]
     chosen = (min(members, key=lambda d: d["start"]) if members
@@ -2495,13 +2509,13 @@ def pull_items(source, facts, candidate, local, unread, batches=(), directories=
         # (carried_explanation, #601)
         # (also read over a head that passed: it then decides nothing here, and answers the tests changed later)
         others = lambda spans, target=target: later_survivors(source, candidate, target, owners, spans)
-        explained = explained_on_head(evidence)
+        explained = explained_on_head(decided if status == "passed" else None)
         carried = (lambda key, file, first, last, target=target, explained=explained: carried_explanation(
             source, candidate, target, explained, explains, key, file, first, last)) if explained else None
         later = [] if target["head"] == candidate else [
             dict(e, atCandidate=True) for e in local_pull_items(local, target, lambda line, key: False, candidate, others,
                                                                 carried=carried)
-            + github_pull_items(source, listed, target, unread, candidate, others)]
+            + github_pull_items(source, listed, target, unread, candidate, others, carried)]
         at_candidate = decide("self-mutation", later, []) if later else None
         # A failure there decides only over a head that failed too: it may be a later pull request's survivor, and a
         # head without a run still gets its own command
