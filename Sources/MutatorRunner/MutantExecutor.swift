@@ -293,11 +293,14 @@ final class MutantExecutor: @unchecked Sendable {
     private var pause: SharingPause
     /// Mutants given to run alone during a pause → the units whose pause their result counts for.
     private var pausedOwing: [Int: Set<Int>] = [:]
-    /// Mutants that a paused unit left to the others (#494). The even mark of their switch comes from the other
-    /// units' processes only, so their next run alone, however it is queued (owed, after a crash elsewhere, deferred,
-    /// or when shared processes become unusable), is against all selected tests unless every unit showed the switch
-    /// even. Not decided earlier: a run in a shared process, or its settlement there, uses the narrowed tests.
-    private var leftByPaused: Set<Int> = []
+    /// Mutants that paused units left to the others → those units (#494). When another unit's process began one, the
+    /// even mark of its switch may come from there only, so its next run alone, however it is queued (owed, after a
+    /// crash elsewhere, deferred, or when shared processes become unusable), is against all selected tests unless every
+    /// unit showed the switch even (`pausedRunReach`). Not decided earlier: a run in a shared process, or its
+    /// settlement there, uses the narrowed tests.
+    private var leftByPaused: [Int: Set<Int>] = [:]
+    /// Mutant → the units whose shared processes began it (and so may have marked its switch even).
+    private var begunIn: [Int: Set<Int>] = [:]
     /// The failures of a unit's tests with a mutant on that have counted as a gain (`SharingPause.countsFailuresWhenSeen`).
     private var countedFailures: Set<SharingPause.Pair> = []
     /// Of `pausedOwing`: mutants that the units that were not paused ran in shared processes and did not detect.
@@ -1809,8 +1812,10 @@ final class MutantExecutor: @unchecked Sendable {
             let assignment = schedule.next(conditions)
             switch assignment {
             case let .alone(mutant, _)?, let .paused(mutant, _)?:
-                if leftByPaused.remove(mutant.id) != nil, let setup = inputs.shared,
-                   !Self.isKnownEven(mutant.id, classes: classes, units: setup.units.count) { markUnnarrowed(mutant.id) }
+                if let left = leftByPaused.removeValue(forKey: mutant.id), let setup = inputs.shared,
+                   Self.pausedRunReach(mutant.id, classes: classes, units: setup.units.count, owedBy: left, begunIn: begunIn[mutant.id] ?? []) == .all {
+                    markUnnarrowed(mutant.id)
+                }
             default:
                 break
             }
@@ -1839,7 +1844,7 @@ final class MutantExecutor: @unchecked Sendable {
                 // is evaluated equally often in every run of the tests is narrowed to the tests that reach it, also when
                 // that is one test (otherwise the run alone would be a run of every test, with the limit of one)
                 if let setup = inputs.shared {
-                    switch Self.pausedRunReach(mutant.id, classes: classes, units: setup.units.count, owedBy: owed) {
+                    switch Self.pausedRunReach(mutant.id, classes: classes, units: setup.units.count, owedBy: owed, begunIn: begunIn[mutant.id] ?? []) {
                     case .even: markEven([mutant.id])
                     case .all: markUnnarrowed(mutant.id)
                     case .asPlanned: break
@@ -1911,12 +1916,13 @@ final class MutantExecutor: @unchecked Sendable {
     enum PausedRunReach: Equatable { case even, all, asPlanned }
 
     /// A mutant run alone during a pause: `.even` when every unit's earlier process showed its switch evaluated
-    /// equally often (narrowed to the tests that reach it, also one test); `.all` when units ran it in shared processes
-    /// (`owedBy` names the paused units that did not) without that being known for every unit: those units marked it
-    /// even in their own processes only, so the run is against all selected tests; otherwise as planned.
-    static func pausedRunReach(_ id: Int, classes: [Int: SharedProcess.Classes], units: Int, owedBy: Set<Int>) -> PausedRunReach {
+    /// equally often (narrowed to the tests that reach it, also one test); `.all` when a unit other than the paused
+    /// ones that did not run it (`owedBy`) began it in a shared process (`begunIn`) without that being known for every
+    /// unit: that unit marked it even in its own processes only, so the run is against all selected tests; otherwise
+    /// as planned (no other unit's process began it, so no even mark came from elsewhere).
+    static func pausedRunReach(_ id: Int, classes: [Int: SharedProcess.Classes], units: Int, owedBy: Set<Int>, begunIn: Set<Int>) -> PausedRunReach {
         if isKnownEven(id, classes: classes, units: units) { return .even }
-        return owedBy.isEmpty ? .asPlanned : .all
+        return owedBy.isEmpty || begunIn.isSubset(of: owedBy) ? .asPlanned : .all
     }
 
     static func isKnownEven(_ id: Int, classes: [Int: SharedProcess.Classes], units: Int) -> Bool {
@@ -2503,13 +2509,14 @@ final class MutantExecutor: @unchecked Sendable {
                 pausedBy[mutant.id, default: []].insert(unit)
                 // The units that run it mark its switch even in their own processes only: its next run alone is
                 // against all selected tests unless every unit showed the switch even (`takeNext`)
-                leftByPaused.insert(mutant.id)
+                leftByPaused[mutant.id, default: []].insert(unit)
             }
         }
 
         /// Call with the lock held. Takes over what a process says about the mutants of `todo` in unit `unit`.
         func absorb(_ events: SharedProcess.Events, ending: SharedProcess.Ending?, unit: Int, todo: [Mutant], hang: SharedProcess.Hang? = nil) {
             markEven(events.begun)
+            for id in events.begun { begunIn[id, default: []].insert(unit) }
             for mutant in todo where verdicts[mutant.id]?[unit] == nil {
                 let verdict = SharedProcess.verdict(for: mutant.id, events: events, ending: ending ?? .exited, confirmation: setup.confirmation, hang: hang)
                 if let reason = events.skipped[mutant.id], reason == "launch" || reason == "uneven" {

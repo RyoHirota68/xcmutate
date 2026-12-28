@@ -135,18 +135,24 @@ import Testing
 
     /// A mutant that the other units ran while a unit was paused is narrowed in its run alone only when every unit
     /// showed its switch even; the even mark the others made in their own processes says nothing for the paused unit.
+    /// A mutant that no other unit's process began keeps its plan.
     @Test func aPausedRunIsNarrowedOnlyWhenEveryUnitShowedItEven() {
         var even = SharedProcess.Classes()
         even.even = [7]
         var uneven = SharedProcess.Classes()
         uneven.uneven = [7]
         // Unit 1 paused before its first process: nothing known there
-        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even], units: 2, owedBy: [1]) == .all)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even], units: 2, owedBy: [1], begunIn: [0]) == .all)
         // Unit 1's earlier process saw the switch evaluated unequally often
-        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even, 1: uneven], units: 2, owedBy: [1]) == .all)
-        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even, 1: even], units: 2, owedBy: [1]) == .even)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even, 1: uneven], units: 2, owedBy: [1], begunIn: [0]) == .all)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even, 1: even], units: 2, owedBy: [1], begunIn: [0]) == .even)
         // Not run by any unit yet (every unit paused): as planned, as before #494
-        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even], units: 2, owedBy: []) == .asPlanned)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even], units: 2, owedBy: [], begunIn: []) == .asPlanned)
+        // Only the paused unit's tests reach it, so no other unit's process began it: the even mark, if any, is its own
+        #expect(MutantExecutor.pausedRunReach(7, classes: [1: even], units: 2, owedBy: [1], begunIn: [1]) == .asPlanned)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [:], units: 2, owedBy: [1], begunIn: []) == .asPlanned)
+        // Begun in the paused unit's earlier process and in another unit's: the other's mark may be the only one
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even], units: 2, owedBy: [1], begunIn: [0, 1]) == .all)
     }
 
     // MARK: Replay
