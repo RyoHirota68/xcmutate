@@ -158,6 +158,11 @@ import Testing
         var known = SharedProcess.Classes()
         known.even = [7]
         #expect(MutantExecutor.pausedRunReach(7, classes: [0: known, 2: uneven], units: 3, owedBy: [1], begunIn: [1], reaching: [0, 1]) == .asPlanned)
+        // Unit 0 began it, and a later process of unit 0 found the switch uneven (or evaluated at launch): that holds
+        var launch = SharedProcess.Classes()
+        launch.launch = [7]
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: uneven, 1: known], units: 2, owedBy: [1], begunIn: [0], reaching: [0, 1]) == .all)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: launch, 1: known], units: 2, owedBy: [1], begunIn: [0], reaching: [0, 1]) == .all)
     }
 
     // MARK: Replay
