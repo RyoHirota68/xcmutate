@@ -1132,7 +1132,14 @@ struct LimitsAndReportingTests {
                 // line is the new host's)
                 (start + fatal + "sleep 2.5; " + restart + "echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; exit 0",
                  LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // The restart line after a test exceeded the execution time allowance of a test plan: not the host going down
+                (start + fatal + "sleep 2.5; echo \"<unknown>:0: error: -[AppTests.FormTests testSave] : Test exceeded execution time allowance of 1 minute\"; " + restart + "sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
             ], in: directory)
+            let allowance = outcomes[12]
+            #expect(allowance.timedOut)
+            #expect(allowance.watchLimit == "afterStart")
+            #expect(allowance.hostEnding?.withdrawn == true)
             let restartedAndWentOn = outcomes[11]
             #expect(restartedAndWentOn.watchLimit == "crash")
             #expect(restartedAndWentOn.hostEnding?.withdrawn == false)
@@ -1150,12 +1157,13 @@ struct LimitsAndReportingTests {
             #expect(RunSession.exceededLimit(ended, timeout: 60) == 2)
             let (late, never, wentOn, stall, plain) = (outcomes[0], outcomes[1], outcomes[2], outcomes[3], outcomes[4])
             let (resumed, binary, stallResumed) = (outcomes[5], outcomes[6], outcomes[7])
-            // The extension that the limit for one test began is withdrawn when a test starts: the next stop is that of
-            // a test that does not end, with nothing said about the line
+            // The extension that the limit for one test began is withdrawn when a test starts: that test had not ended
+            // in time, and the run is stopped where the limit was reached
             #expect(stallResumed.timedOut)
             #expect(stallResumed.watchLimit == "stall")
-            #expect(stallResumed.hostEnding == nil)
-            #expect(stallResumed.duration > 4.4 && stallResumed.duration < 7)
+            #expect(stallResumed.hostEnding?.withdrawn == true)
+            #expect(stallResumed.duration > 2.4 && stallResumed.duration < 4)
+            #expect(stallResumed.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true)
             #expect(resumed.timedOut)
             #expect(resumed.watchLimit == "afterStart")
             #expect(resumed.hostEnding?.withdrawn == true)

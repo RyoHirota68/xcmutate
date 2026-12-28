@@ -385,7 +385,11 @@ enum Subprocess {
             // Only up to xcodebuild's restart line: what follows is the host that it started again
             var text = String(decoding: data, as: UTF8.self)
             if let marker = text.range(of: LogWatch.crashMarker) { text = String(text[..<marker.lowerBound]) }
-            return LogWatch.hostEnding(in: text)?.number == extended.number
+            guard let ending = LogWatch.hostEnding(in: text), ending.number == extended.number else { return false }
+            // xcodebuild writes the same restart line when a test exceeds the execution time allowance of a test plan:
+            // then the run was going on, not going down
+            return !text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).dropFirst(ending.number)
+                .contains { $0.contains("execution time allowance") }
         }
         /// A test or suite started or ended. During the time given once more: if that came after the line, the line
         /// was not the host's end, and the extension is withdrawn (a limit that is still exceeded stops the run at its
@@ -399,10 +403,10 @@ enum Subprocess {
             extended?.withdrawn = true
             return true
         }
-        /// The extension was withdrawn and its limit is still exceeded: every limit but the one for one test, which a
-        /// test that starts or ends sets back. The run then stops where that limit was reached, also when xcodebuild
-        /// writes the restart line or the process ends before the next look.
-        var stillExceeded: Bool { extended.map { $0.withdrawn && $0.limit != "stall" } ?? false }
+        /// The extension was withdrawn: the limit had been exceeded with nothing that excuses it, and the run stops
+        /// where that limit was reached, also when xcodebuild writes the restart line or the process ends before the
+        /// next look. (A test that starts or ends after the limit for one test was reached does not undo it.)
+        var stillExceeded: Bool { extended?.withdrawn ?? false }
         func stopping(_ limit: String?, reached: TimeInterval) -> Bool {
             stopLimit = limit
             limitReachedAt = extended == nil ? nil : reached
@@ -423,13 +427,13 @@ enum Subprocess {
             if let current = extended {
                 // The limit that was extended was reached when the extension began; the limit for one test can be
                 // reached again later, after tests went on
-                if current.withdrawn { return stillExceeded ? stopping(current.limit, reached: current.at) : stopping(name, reached: elapsed) }
+                if current.withdrawn { return stopping(current.limit, reached: current.at) }
                 if elapsed > current.at + current.seconds { return stopping(current.limit, reached: current.at) }
                 guard elapsed - lastEndingLook >= 1 else { return false }
                 lastEndingLook = elapsed
                 if stillEnding() { return false }
                 extended?.withdrawn = true
-                return stillExceeded ? stopping(current.limit, reached: current.at) : stopping(name, reached: elapsed)
+                return stopping(current.limit, reached: current.at)
             }
             let data = FileManager.default.contents(atPath: logPath) ?? Data()
             guard let ending = LogWatch.hostEnding(in: String(decoding: data, as: UTF8.self)) else { return stopping(name, reached: elapsed) }
@@ -514,6 +518,13 @@ enum Subprocess {
                     }
                 }
             }
+            // An extension withdrawn by a test that started or ended after the line: stopped where its limit was reached
+            if !timedOut, stillExceeded, let current = extended {
+                timedOut = true
+                watchLimit = current.limit
+                limitReachedAt = current.at
+                stopGroup()
+            }
             // Interrupt (Ctrl-C): stop the child process group (counted separately from a timeout)
             if runStop?.isStopped == true, !interruptSent {
                 interruptSent = true
@@ -568,9 +579,7 @@ enum Subprocess {
         }
         return ProcessOutcome(status: exitCode, timedOut: timedOut, duration: Date().timeIntervalSince(start), firstMarkerAfter: firstMarker, watchLimit: watchLimit,
                               crashedIn: crashedIn, runningAtStop: running, failedBeforeCrash: failedBeforeCrash, longestQuiet: progress != nil && firstMarker != nil ? longestQuiet : nil,
-                              // Not after a withdrawn extension when what stopped the run came later and had nothing to do with it
-                              hostEnding: extended.flatMap { $0.withdrawn && limitReachedAt != $0.at ? nil
-                                  : ProcessOutcome.HostEnding(line: $0.line, limit: $0.limit, afterLimit: max(0, endedAt - $0.at), withdrawn: $0.withdrawn,
+                              hostEnding: extended.map { ProcessOutcome.HostEnding(line: $0.line, limit: $0.limit, afterLimit: max(0, endedAt - $0.at), withdrawn: $0.withdrawn,
                                                               endedOnItsOwn: endedOnItsOwn) },
                               limitReachedAt: limitReachedAt)
     }
