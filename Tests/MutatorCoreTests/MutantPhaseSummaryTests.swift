@@ -124,7 +124,9 @@ import Testing
             Self.result(3, .killed, narrowedOnly: false, shared: true),
             Self.result(4, .survived),
         ]
-        let reused = [Self.result(5, .killed, narrowedOnly: true, shared: true, reused: true), Self.result(6, .survived, narrowedOnly: true, reused: true)]
+        // A Survived taken over by --reuse is not a detection, also when its run was in a shared process
+        let reused = [Self.result(5, .killed, narrowedOnly: true, shared: true, reused: true), Self.result(6, .survived, narrowedOnly: true, reused: true),
+                      Self.result(7, .survived, narrowedOnly: true, shared: true, reused: true)]
         let summary = MutantPhaseSummary.testSelection(t, selection: selection, recheckSurvivors: true, executorResults: executorResults, reused: reused)
         let s = try #require(summary.selection)
         #expect(s.mode == "reach")
@@ -227,6 +229,16 @@ import Testing
             "confirmation of detections (--confirm-kills full): 2 runs without mutants between mutants (30s), 1 mutants run a second time (1 passed then), 3 detections seen in parallel run again alone",
         ])
         #expect(summary.warnings.isEmpty)
+
+        // No detection run against the whole selection: no line about it
+        t.detectionsRunAgainstAll = 0
+        t.detectionsNotConfirmedByAll = 0
+        let none = MutantPhaseSummary.confirmation(t, mode: .full, recheckSurvivors: true, restore: nil, shareHintAllowed: true,
+                                                   mutantPhaseSeconds: 100, sharedProcess: true)
+        #expect(none.statistics.detectionsRunAgainstAll == 0)
+        #expect(none.lines == [
+            "confirmation of detections (--confirm-kills full): 2 runs without mutants between mutants (30s), 1 mutants run a second time (1 passed then), 3 detections seen in parallel run again alone",
+        ])
     }
 
     @Test func theConfirmationByRestoreSaysWhatItCouldNotPutBack() {
