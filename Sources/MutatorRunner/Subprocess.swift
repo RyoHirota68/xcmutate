@@ -520,8 +520,10 @@ enum Subprocess {
                     }
                 }
             }
-            // An extension withdrawn by a test that started after the line: stopped where its limit was reached
-            if !timedOut, stillExceeded, let current = extended {
+            // An extension withdrawn by a test that started after the line, or one whose time ran out (also when no
+            // limit is exceeded any more: a test that ended set the limit for one test back): stopped where its limit
+            // was reached
+            if !timedOut, !crashSeen, let current = extended, current.withdrawn || Date().timeIntervalSince(start) > current.at + current.seconds {
                 timedOut = true
                 watchLimit = current.limit
                 limitReachedAt = current.at
@@ -543,6 +545,11 @@ enum Subprocess {
         // restart line it is a crash, as in that time; otherwise it counts as stopped where the limit was reached,
         // as it would have been without the extension
         var endedOnItsOwn = false
+        // The restart line was read as a limit was reached, and the process ended before the next look: a crash
+        if extended == nil, crashSeen, !timedOut, !interruptSent {
+            timedOut = true
+            watchLimit = "crash"
+        }
         if extended != nil, !timedOut, !interruptSent {
             _ = wentOnSinceLine()
             if let current = extended, stillExceeded {

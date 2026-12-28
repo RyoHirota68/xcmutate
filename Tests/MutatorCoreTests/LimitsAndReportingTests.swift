@@ -1128,6 +1128,10 @@ struct LimitsAndReportingTests {
                 // A test starts after the line and then the host restarts: the limit had stopped the run before this crash
                 (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; " + restart + "sleep 30",
                  LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // The limit for one test, then a test ends after the line (the limit is set back) and the restart comes
+                // only after the time given once more: stopped when that time ran out
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testSave]' passed (2.5 seconds).\"; sleep 3; " + restart + "sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 60, stallLimit: 2, stopAtCrash: true)),
                 // The host restarts and the new host starts a test at once: still a crash (the log after the restart
                 // line is the new host's)
                 (start + fatal + "sleep 2.5; " + restart + "echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; exit 0",
@@ -1136,11 +1140,17 @@ struct LimitsAndReportingTests {
                 (start + fatal + "sleep 2.5; echo \"<unknown>:0: error: -[AppTests.FormTests testSave] : Test exceeded execution time allowance of 1 minute\"; " + restart + "sleep 30",
                  LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
             ], in: directory)
-            let allowance = outcomes[12]
+            let allowance = outcomes[13]
             #expect(allowance.timedOut)
             #expect(allowance.watchLimit == "afterStart")
             #expect(allowance.hostEnding?.withdrawn == true)
-            let restartedAndWentOn = outcomes[11]
+            let stallRanOut = outcomes[11]
+            #expect(stallRanOut.timedOut)
+            #expect(stallRanOut.watchLimit == "stall")
+            #expect(stallRanOut.hostEnding?.withdrawn == false)
+            #expect(stallRanOut.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true)
+            #expect(stallRanOut.duration > 3.9 && stallRanOut.duration < 5)
+            let restartedAndWentOn = outcomes[12]
             #expect(restartedAndWentOn.watchLimit == "crash")
             #expect(restartedAndWentOn.hostEnding?.withdrawn == false)
             for (outcome, what) in [(outcomes[9], "ends"), (outcomes[10], "restarts")] {
@@ -1254,7 +1264,7 @@ struct LimitsAndReportingTests {
         let withdrawn = ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 30.2, withdrawn: true)
         #expect(RunSession.hostEndingNote(withdrawn, crashed: true, watch: watch, timeout: 53, limitNote: nil) == nil)
         #expect(RunSession.hostEndingNote(withdrawn, crashed: false, watch: watch, timeout: 53, limitNote: "the note")
-                == "the note; when it was reached, the log had \"App/Tab.swift:95: Fatal error: boom\" with no test started after it, and the run was given more time for the host to end, until a test started after that line 30 s later")
+                == "the note; when it was reached, the log had \"App/Tab.swift:95: Fatal error: boom\" with no test started after it, and the run was given more time for the host to end, until the log showed 30 s later that the run went on (a test that started after that line, or a test that exceeded the execution time allowance of a test plan)")
 
         // The verdict: a Crash, from the restart line, whose detail says why it came after the limit
         var observation = MutantObservation(key: "k", id: 1, attempt: 1, exitStatus: 137, timedOut: false, summary: nil, activated: true,
