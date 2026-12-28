@@ -1128,7 +1128,14 @@ struct LimitsAndReportingTests {
                 // A test starts after the line and then the host restarts: the limit had stopped the run before this crash
                 (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; " + restart + "sleep 30",
                  LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // The host restarts and the new host starts a test at once: still a crash (the log after the restart
+                // line is the new host's)
+                (start + fatal + "sleep 2.5; " + restart + "echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; exit 0",
+                 LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
             ], in: directory)
+            let restartedAndWentOn = outcomes[11]
+            #expect(restartedAndWentOn.watchLimit == "crash")
+            #expect(restartedAndWentOn.hostEnding?.withdrawn == false)
             for (outcome, what) in [(outcomes[9], "ends"), (outcomes[10], "restarts")] {
                 #expect(outcome.timedOut, "\(what)")
                 #expect(outcome.watchLimit == "afterStart", "\(what)")
@@ -1192,6 +1199,14 @@ struct LimitsAndReportingTests {
             #expect(whole.hostEnding != nil)
             #expect(whole.hostEnding?.limit == nil)
             #expect(whole.duration < 10)
+            // An extension of the limit after the first test that the check of the whole run's limit finds withdrawn:
+            // stopped by the limit that was extended, where it was reached
+            let noticed = try Subprocess.run(["/bin/sh", "-c", start + fatal + "sleep 4.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; sleep 30"],
+                                             logPath: directory.appendingPathComponent("noticed.log").path, timeout: 4, stop: .immediate,
+                                             interruptedBy: nil, watch: LogWatch(startupLimit: 20, afterStart: 3, stopAtCrash: true))
+            #expect(noticed.watchLimit == "afterStart")
+            #expect(noticed.hostEnding?.withdrawn == true)
+            #expect(noticed.limitReachedAt.map { $0 > 2.9 && $0 < 3.4 } == true)
         }
 
         #expect(LogWatch.hostEndingLine(in: "Test Case '-[T a]' started.\nlibc++abi: terminating due to uncaught exception\n") == "libc++abi: terminating due to uncaught exception")

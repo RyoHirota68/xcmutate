@@ -382,7 +382,10 @@ enum Subprocess {
             guard let extended else { return false }
             // Read leniently: the log is being written, and a character cut in two at its end is not UTF-8
             let data = FileManager.default.contents(atPath: logPath) ?? Data()
-            return LogWatch.hostEnding(in: String(decoding: data, as: UTF8.self))?.number == extended.number
+            // Only up to xcodebuild's restart line: what follows is the host that it started again
+            var text = String(decoding: data, as: UTF8.self)
+            if let marker = text.range(of: LogWatch.crashMarker) { text = String(text[..<marker.lowerBound]) }
+            return LogWatch.hostEnding(in: text)?.number == extended.number
         }
         /// A test or suite started or ended. During the time given once more: if that came after the line, the line
         /// was not the host's end, and the extension is withdrawn (a limit that is still exceeded stops the run at its
@@ -420,13 +423,13 @@ enum Subprocess {
             if let current = extended {
                 // The limit that was extended was reached when the extension began; the limit for one test can be
                 // reached again later, after tests went on
-                if current.withdrawn { return stopping(name, reached: name == current.limit && name != "stall" ? current.at : elapsed) }
+                if current.withdrawn { return stillExceeded ? stopping(current.limit, reached: current.at) : stopping(name, reached: elapsed) }
                 if elapsed > current.at + current.seconds { return stopping(current.limit, reached: current.at) }
                 guard elapsed - lastEndingLook >= 1 else { return false }
                 lastEndingLook = elapsed
                 if stillEnding() { return false }
                 extended?.withdrawn = true
-                return stopping(name, reached: name == current.limit ? current.at : elapsed)
+                return stillExceeded ? stopping(current.limit, reached: current.at) : stopping(name, reached: elapsed)
             }
             let data = FileManager.default.contents(atPath: logPath) ?? Data()
             guard let ending = LogWatch.hostEnding(in: String(decoding: data, as: UTF8.self)) else { return stopping(name, reached: elapsed) }
