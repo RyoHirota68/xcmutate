@@ -27,6 +27,41 @@ import Testing
         return taken
     }
 
+    /// #525: waiting confirmations and rechecks come before the next chunk, so survivors are settled between chunks.
+    @Test func confirmationsAndRechecksComeBeforeTheNextChunk() {
+        var schedule = Schedule()
+        schedule.start([m(0), m(1), m(2)], sharedProcesses: true)
+        var turns = Self.open
+        turns.chunk = 1
+        #expect(schedule.next(turns) == .shared([m(0)]))
+        schedule.finish()
+        schedule.queueConfirm(m(0))
+        schedule.beginRecheck(m(9))
+        #expect(drain(&schedule, turns) == ["confirm:0", "recheck:9+direct", "shared:1", "shared:2"])
+    }
+
+    /// #525: a shared process gets an equal share of the mutants per worker, and at most 25, so that survivors are
+    /// settled between chunks.
+    @Test func theExecutorsChunkIsAShareOfTheMutantsAndAtMost25() {
+        #expect(MutantExecutor.sharedChunk == 25)
+        #expect(MutantExecutor.chunk(mutants: 200, workers: 1) == 25)
+        #expect(MutantExecutor.chunk(mutants: 26, workers: 1) == 25)
+        #expect(MutantExecutor.chunk(mutants: 10, workers: 1) == 10)
+        #expect(MutantExecutor.chunk(mutants: 30, workers: 2) == 15)
+        #expect(MutantExecutor.chunk(mutants: 31, workers: 2) == 16)
+        #expect(MutantExecutor.chunk(mutants: 7, workers: 0) == 7)
+    }
+
+    /// What the executor tells the schedule: shared processes are usable until a reason against them is known.
+    @Test func theExecutorsConditionsFollowWhatItKnows() {
+        let usable = MutantExecutor.conditions(sharedUnusable: nil, recentOutcomes: [], mutants: 40, workers: 1, directUsable: true)
+        #expect(usable == Schedule.Conditions(sharingUsable: true, sharingPaused: false, chunk: 25, directUsable: true))
+        let unusable = MutantExecutor.conditions(sharedUnusable: "the host crashed", recentOutcomes: [], mutants: 8, workers: 2, directUsable: false)
+        #expect(unusable == Schedule.Conditions(sharingUsable: false, sharingPaused: false, chunk: 4, directUsable: false))
+        // Three shared processes lost and no kill: what waits for one runs alone for now
+        #expect(MutantExecutor.conditions(sharedUnusable: nil, recentOutcomes: [false, false, false], mutants: 1, workers: 1, directUsable: true).sharingPaused)
+    }
+
     @Test func workIsTakenInTheOrderOfTheExecutor() {
         var schedule = Schedule()
         schedule.start([m(0), m(1)], sharedProcesses: true)
@@ -34,8 +69,15 @@ import Testing
         schedule.queueAlone(m(3), note: "n")
         schedule.queueConfirm(m(4))
         schedule.beginFullConfirmation(m(5), note: "full")
-        // Shared processes first, then a new process started by the tool, runs alone, and the whole selection last
-        #expect(drain(&schedule) == ["shared:0,1", "confirm:4", "alone:3(n)", "alone:5(full)", "recheck:2+direct"])
+        // While mutants wait for shared processes, the confirmations and rechecks of survivors come first (#525);
+        // then the shared processes, and the runs alone
+        #expect(drain(&schedule) == ["confirm:4", "recheck:2+direct", "shared:0,1", "alone:3(n)", "alone:5(full)"])
+        // Without mutants waiting for shared processes: a new process started by the tool, runs alone, and the whole
+        // selection last
+        schedule.beginRecheck(m(2))
+        schedule.queueAlone(m(3), note: "n")
+        schedule.queueConfirm(m(4))
+        #expect(drain(&schedule) == ["confirm:4", "alone:3(n)", "recheck:2+direct"])
     }
 
     @Test func sharedProcessesGetAChunkAtMost() {

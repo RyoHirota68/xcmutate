@@ -941,9 +941,13 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// The suites of every mutant of a shared process of `unit`, and their number of tests, for the second run
     /// without mutants at its start; nil when that run is to be of the whole selection: `--no-narrow-gate`, tests
-    /// that are not narrowed, or a mutant among them that runs the whole selection.
+    /// that are not narrowed, a mutant among them that runs the whole selection, or mutants still waiting for later
+    /// shared processes. Those processes take the classes of the switches from this one, and a switch outside the
+    /// suites of this process's mutants would look evaluated unequally often and run alone (#525: with chunks of 25
+    /// mutants and a narrowed second run, 181 of 253 mutants of a self-mutation run ran alone instead of 13).
     private func narrowedGate(_ mutants: [Mutant], unit: Int) -> (only: [String], tests: Int)? {
-        guard inputs.config.narrowGate, let selector = inputs.selector, selector.usable, !mutants.isEmpty else { return nil }
+        guard inputs.config.narrowGate, let selector = inputs.selector, selector.usable, !mutants.isEmpty,
+              locked({ schedule.shared.isEmpty }) else { return nil }
         var union: Set<String> = []
         for mutant in mutants {
             guard let selection = selector.selection(for: mutant.id, evenlyEvaluated: true) else { return nil }
@@ -1221,6 +1225,24 @@ final class MutantExecutor: @unchecked Sendable {
             named += found.compactMap { $0 }.sorted()
         }
         return named
+    }
+
+    /// The most mutants given to one shared process. Confirmations and rechecks of survivors run between chunks, so
+    /// a smaller chunk gives survivors their verdicts earlier (#525: on the fixture the first Survived came after about
+    /// 30 s instead of about 120 s, with chunks of 200, and the run took as long).
+    static let sharedChunk = 25
+
+    /// The mutants given to one shared process: an equal share of all mutants per worker (workers still installing
+    /// the host app will want theirs), and at most `sharedChunk`.
+    static func chunk(mutants total: Int, workers: Int) -> Int {
+        min(Int((Double(total) / Double(max(workers, 1))).rounded(.up)), sharedChunk)
+    }
+
+    /// What `Schedule.next` is told when a worker asks for work: shared processes are usable while no reason against
+    /// them is known (`sharedUnusable`).
+    static func conditions(sharedUnusable: String?, recentOutcomes: [Bool], mutants total: Int, workers: Int, directUsable: Bool) -> Schedule.Conditions {
+        Schedule.Conditions(sharingUsable: sharedUnusable == nil, sharingPaused: sharingUnfavourable(recentOutcomes),
+                            chunk: chunk(mutants: total, workers: workers), directUsable: directUsable)
     }
 
     /// Call with the lock held.
@@ -1540,10 +1562,8 @@ final class MutantExecutor: @unchecked Sendable {
     /// The next work for a worker (`Schedule.next` keeps the order), with what taking it changes outside the queues.
     private func takeNext() -> Schedule.Assignment? {
         locked {
-            // An equal share of all mutants per worker (workers still installing the host app will want theirs)
-            let share = Int((Double(total) / Double(max(workers.count, 1))).rounded(.up))
-            let conditions = Schedule.Conditions(sharingUsable: sharedUnusable == nil, sharingPaused: Self.sharingUnfavourable(recentOutcomes),
-                                                 chunk: min(share, 200), directUsable: directUsable)
+            let conditions = Self.conditions(sharedUnusable: sharedUnusable, recentOutcomes: recentOutcomes, mutants: total,
+                                             workers: workers.count, directUsable: directUsable)
             let assignment = schedule.next(conditions)
             if case let .paused(mutant, sentBackBeforePause) = assignment {
                 // While shared processes are paused: the next mutant that waits for one, to be run alone
